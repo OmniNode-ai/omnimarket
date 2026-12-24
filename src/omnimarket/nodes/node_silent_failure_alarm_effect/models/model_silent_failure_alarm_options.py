@@ -4,6 +4,7 @@
 
 import json
 import os
+import shutil
 import socket
 import sys
 from pathlib import Path
@@ -11,10 +12,14 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from omnimarket.handlers.handler_packaged_contract_loader import (
+    load_packaged_contract_section,
+)
 from omnimarket.models.alarm_post_policy import ModelAlarmPostPolicy
 
 from ..host_table import HostTableError, own_host_id, read_host_aliases
 from .model_closer_liveness_options import ModelCloserLivenessOptions
+from .model_delivery_results_options import ModelDeliveryResultsOptions
 from .model_drainer_watch_options import ModelDrainerWatchOptions
 from .model_quiet_host_repair import ModelHostDrainerCommand
 from .model_settings_wait_options import ModelSettingsWaitOptions
@@ -25,6 +30,10 @@ from .model_settings_wait_options import ModelSettingsWaitOptions
 ALARM_CLASS_TICKETS: dict[str, str] = {
     "controller-merges": "OMN-26950",  # sibling on the same count: OMN-27710
     "drainer-dead": "OMN-23976",
+    "daily-backup": "OMN-26619",
+    "decision-pin": "OMN-28075",
+    "failed-delivery": "OMN-26619",
+    "failed-units": "OMN-28152",
     "settings-store-wait": "OMN-24052",
 }
 # The open ticket that owns each launchd job, by label: the rows loader and answerer timeout.
@@ -49,6 +58,36 @@ CALENDAR_JOB_INTERVALS: dict[str, int] = {
 # Where the marketplace install keeps the omni plugin, relative to the home directory (OMN-23280).
 PLUGIN_UNDER_HOME = Path(".claude/plugins/marketplaces/omninode-internal/plugins/omni")
 _RUNNER_UNDER_PLUGIN = Path("skills/remote-lane/scripts/onex_remote_lane.py")
+
+
+FAILED_UNITS_COMMAND: tuple[str, ...] = (
+    "systemctl",
+    "--user",
+    "list-units",
+    "--state=failed",
+    "--type=service",
+    "--plain",
+    "--no-legend",
+    "onex-*",
+)
+
+
+class ModelDecisionPinDeclaration(BaseModel):
+    """The node contract's ``decision_pin`` section (OMN-28075)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    installed_file: str
+    ref: str
+    also_pinned: tuple[str, ...]
+
+    @classmethod
+    def packaged(cls) -> "ModelDecisionPinDeclaration":
+        return cls.model_validate(
+            load_packaged_contract_section(
+                "node_silent_failure_alarm_effect", "decision_pin"
+            )
+        )
 
 
 class ModelSilentFailureAlarmOptions(BaseModel):
@@ -87,6 +126,14 @@ class ModelSilentFailureAlarmOptions(BaseModel):
     # No state file posts every alert as before.
     post_policy: ModelAlarmPostPolicy | None = None
     post_policy_state_file: Path | None = None
+    # The command that lists this host's failed service units, one unit name first on each line (OMN-26619).
+    # None is off; ``from_environment`` fills the systemd command on a host that has systemctl.
+    failed_units_command: tuple[str, ...] | None = None
+    # Raise the daily ledger backup from its check's newest ledger row (OMN-26619); ``from_environment`` turns it on.
+    watch_daily_backup: bool = False
+    # The installed commit pin of the landing decision, read against the merged changes of the nodes it pins (OMN-28075).
+    # None is off; ``from_environment`` fills it on the host whose landing controller install holds the file.
+    decision_pin_file: Path | None = None
     # The command that reads the hook-event table: it prints ``<hostname>|<UTC stamp>``, one line
     # for each host, the stamp being that host's newest hook event (OMN-19998). None means this
     # host has none configured, which the tick reports and never treats as a pass.
@@ -188,6 +235,9 @@ class ModelSilentFailureAlarmOptions(BaseModel):
     # The settings store's writer this host watches (OMN-24052). None means this caller configured none, which the
     # tick reports as UNCONFIGURED and never treats as a pass.
     settings_wait: ModelSettingsWaitOptions | None = None
+    # The bus the lab alarm delivery publishes its results on (OMN-26619). None means this caller configured none,
+    # which the tick reports as UNCONFIGURED and never treats as a pass.
+    delivery_results: ModelDeliveryResultsOptions | None = None
     bash: str = "bash"
     python: str = Field(default_factory=lambda: sys.executable)
 
@@ -237,6 +287,22 @@ class ModelSilentFailureAlarmOptions(BaseModel):
             options.host_id, socket.gethostname(), options.host_aliases
         )
         options = options.model_copy(update={"host_id": host_id})
+        # The two host conditions are on wherever the alarm runs from its environment (OMN-26619): a host
+        # configuration rendered before them names neither, and nothing re-renders it.
+        if "watch_daily_backup" not in options.model_fields_set:
+            options = options.model_copy(update={"watch_daily_backup": True})
+        if (
+            "failed_units_command" not in options.model_fields_set
+            and shutil.which("systemctl") is not None
+        ):
+            options = options.model_copy(
+                update={"failed_units_command": FAILED_UNITS_COMMAND}
+            )
+        pin_file = Path(
+            ModelDecisionPinDeclaration.packaged().installed_file
+        ).expanduser()
+        if "decision_pin_file" not in options.model_fields_set and pin_file.is_file():
+            options = options.model_copy(update={"decision_pin_file": pin_file})
         if options.drainer is not None:
             options = options.model_copy(
                 update={"drainer": options.drainer.model_copy(update={"host": host_id})}

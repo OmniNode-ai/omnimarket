@@ -14,6 +14,8 @@ class ModelHostReconcileCommand(BaseModel):
     workspace_root: str = Field(min_length=1)
     mode: Literal["check", "repair"] = "repair"
     branch: str = "dev"
+    # ``pinned_trees`` runs only the pinned tree pass: no clone, venv or guard surface and no receipt.
+    scope: Literal["host", "pinned_trees"] = "host"
     target_host: str = Field(min_length=1)
     step_timeout_s: int = Field(default=1800, gt=0)
     run_timeout_s: int = Field(default=3900, gt=0)
@@ -215,7 +217,7 @@ class ModelPinnedTreeRow(BaseModel):
     revision: str
     # Commits the tree's revision is behind the dev branch; None when unreadable.
     behind_dev: int | None
-    # rerendered, stale (check mode), held, dirty, unexpired, unreadable or rerender-failed.
+    # rerendered, stale (check mode), not-installed, held, dirty, unexpired, unreadable or rerender-failed.
     action: str
     checkout: str = ""
     # Whether the tree's own change is already in the dev branch; None when unreadable.

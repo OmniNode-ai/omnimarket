@@ -57,7 +57,7 @@ def _issue(number: int, **changes: Any) -> dict[str, Any]:
         "status": "Todo",
         "statusType": "unstarted",
         "assignee": OPERATOR,
-        "description": f"{SITE}\n\n- [ ] AC1: the change does its thing -- falsifier: f",
+        "description": f"{SITE}\n\n- [ ] AC1: the change does its thing -- falsifier: pytest",
         "project": "p",
         "children": [],
         "updatedAt": "2026-12-21T00:00:00.000Z",
@@ -118,6 +118,8 @@ class _Lab:
         self.sent: list[str] = []
         self.alarms: list[ModelLabAlarmDeliveryRequest] = []
         self.fail_delivery = False
+        #: Every placement finds no host, so no line places.
+        self.no_host = False
 
     def write_snapshot(
         self, issues: list[dict[str, Any]], *, age: timedelta = timedelta(minutes=5)
@@ -143,6 +145,8 @@ class _Lab:
 
     def _make_placer(self, settings: lane_queue.ModelLaneQueueSettings, /) -> Placer:
         def place(line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
+            if self.no_host:
+                return 75, "every host is over the load bar"
             self.sent.append(line.lane)
             return 0, f"PLACED lane={line.lane}"
 
@@ -228,13 +232,15 @@ def test_only_open_unclaimed_unqueued_tickets_of_the_operator_or_nobody(
         _issue(9005, children=["OMN-9006"]),
         _issue(9007),
         _issue(9008),
-        _issue(9009, description="- [ ] AC1: no site declared -- falsifier: f"),
+        _issue(9009, description="- [ ] AC1: no site declared -- falsifier: pytest"),
         _issue(9010, description=f"{SITE}\nno criteria"),
-        _issue(9011, description=f"{SITE}\n- [x] AC1: already met -- falsifier: f"),
+        _issue(
+            9011, description=f"{SITE}\n- [x] AC1: already met -- falsifier: pytest"
+        ),
     ]
     queued = (
         "old-name\tOMN-9008\tomnimarket\tlab\t-\tfix it\\nticket-criteria: OMN-9008\\n"
-        "> AC1: c -- falsifier: f\\nproves: AC1\tsonnet\n"
+        "> AC1: c -- falsifier: pytest\\nproves: AC1\tsonnet\n"
     )
     lab = _Lab(tmp_path, issues, claimed_tickets=("OMN-9007",), queued=queued)
     assert lab.queue.lease("old-name", "p")
@@ -281,7 +287,7 @@ def test_a_line_the_intake_refuses_is_not_stored(tmp_path: Path) -> None:
 def test_no_line_is_derived_while_a_line_is_still_queued(tmp_path: Path) -> None:
     queued = (
         "q-1\tOMN-1\tomnimarket\tlab\t-\tfix 1\\nticket-criteria: OMN-1\\n"
-        "> AC1: c -- falsifier: f\\nproves: AC1\tsonnet\n"
+        "> AC1: c -- falsifier: pytest\\nproves: AC1\tsonnet\n"
     )
     lab = _Lab(tmp_path, [_issue(9001)], queued=queued)
     started = tmp_path / "started"
@@ -371,3 +377,42 @@ def test_a_dry_run_derives_nothing_and_counts_no_pass(tmp_path: Path) -> None:
     assert lab.run(30, "--dry-run") == 0
     assert lab.lanes() == []
     assert lab.alarms == []
+
+
+_WAITING = (
+    "q-held\tOMN-9001\tomnimarket\tlab\t-\tfix 1\\nticket-criteria: OMN-9001\\n"
+    "> AC1: c -- falsifier: pytest\\nproves: AC1\tsonnet\n"
+)
+
+
+def test_a_pass_derives_with_unplaced_lines_waiting(tmp_path: Path) -> None:
+    lab = _Lab(tmp_path, [_issue(9001), _issue(9002)], queued=_WAITING)
+    lab.no_host = True
+    started = tmp_path / "started"
+    started.write_text(f"{int((T0 - timedelta(minutes=1)).timestamp())}\n")
+    assert lab.run(30, "--started-at-file", str(started)) == 0
+    assert "q-held" in lab.queue.pending()
+    assert sorted(lab.lanes()) == ["q-held", "q-sprint-omn-9002"]
+    assert lab.kept()["floor"]["skipped"] == {"already-queued": 1}
+
+
+def test_a_derived_line_proves_only_lane_provable_labels(tmp_path: Path) -> None:
+    description = (
+        f"{SITE}\n\n"
+        "- [ ] AC1: the change does its thing -- falsifier: uv run pytest tests/test_x.py\n"
+        "- [ ] AC2: a person reads it -- falsifier: the operator reads the page\n"
+        "- [ ] AC3: integrated: the job runs on the lab -- falsifier: uv run pytest tests/test_x.py"
+    )
+    lab = _Lab(tmp_path, [_issue(9001, description=description)])
+    assert lab.run() == 0
+    line = lane_queue.parse_line(lab.queue.document("q-sprint-omn-9001") or "")
+    assert "proves: AC1\n" in f"{line.brief}\n"
+    assert "> AC2: a person reads it" in line.brief
+
+
+def test_no_line_is_derived_when_no_criterion_is_lane_provable(tmp_path: Path) -> None:
+    description = f"{SITE}\n\n- [ ] AC1: seen -- falsifier: the operator reads the page"
+    lab = _Lab(tmp_path, [_issue(9001, description=description)])
+    assert lab.run() == 0
+    assert lab.lanes() == []
+    assert lab.kept()["floor"]["skipped"] == {"needs-criteria": 1}

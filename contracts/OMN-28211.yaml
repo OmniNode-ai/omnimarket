@@ -1,0 +1,153 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-28211"
+title: "The landing controller and the superseded-run sweep read GitHub on the reader App"
+summary: >-
+  The controller-tick step of node_landing_temporal_workflow can put the gh read-routing shim and the reader token command in the
+  tick's environment; the contract ships it off and the settings store's node_landing_temporal_workflow overlay turns it on. A
+  stored controller plan keeps the interpreter placeholder, so the serving worker's code runs the tick. The superseded-run sweep
+  reads on the reader App and cancels on the login. The gateway read client's in-process reads take the credential the
+  gateway's own reader App resolver chooses, and each usage row names the calling node and the operation.
+  AC1, AC2 and AC4 were delivered by omnimarket#8706, and AC8 by omnimarket#8804: a new node cannot take the login token
+  without naming which of its calls use the reader App. This change delivers AC9: the delegation check scan reads once per its declared scan
+  interval, not once per one-second runtime tick.
+delivers: ["AC9"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28211-tick-read-routing"
+    statement: "the controller tick's environment routes reads through the shim only when the node contract turns it on"
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: the landing controller tick command built by node_landing_temporal_workflow puts the read-routing shim and the reader token command in the tick's environment when its contract turns read routing on, and leaves writes and admin-only reads on the login -- falsifier: uv run pytest tests/nodes/node_landing_temporal_workflow/test_tick_read_routing.py -q, failing at the merge base"
+  - id: "req-omn28211-sweep-reader-identity"
+    statement: "the superseded-run sweep reads as the reader App and only its cancels are the login's"
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: node_superseded_run_cancel_effect reads run lists and the merge queue on the reader App token and sends only its cancel requests on the login token -- falsifier: uv run pytest tests/nodes/node_superseded_run_cancel_effect/test_reader_identity.py -q, failing at the merge base"
+  - id: "req-omn28211-inproc-reader-credential"
+    statement: "every in-process gateway read is sent with the credential the gateway's resolver chooses"
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: every in-process read of HandlerGatewayReadClient is sent with the credential the gateway's own reader App resolver chooses, never directly with the personal token -- falsifier: uv run pytest tests/unit/handlers/scm/test_handler_gateway_read_client.py -q -k reader_app, failing at the merge base"
+  - id: "req-omn28211-login-token-names-read-identity"
+    statement: "a node contract that takes the login token names its read identity"
+    acceptance:
+      - id: "AC8"
+        statement: "AC8: a node contract under src/omnimarket/nodes that declares the GITHUB_TOKEN secret and no github_identity block fails the CI tests unless the node is in the named list of nodes already on the login -- falsifier: uv run pytest tests/ci/test_login_token_contract_names_read_identity_omn28211.py -q, failing at the merge base"
+  - id: "req-omn28211-scan-once-per-interval"
+    statement: "the delegation check scan reads once per its declared scan interval"
+    acceptance:
+      - id: "AC9"
+        statement: "AC9: the contract-built delegation check scan handler, fed one tick a second, scans once per the settings' scan_interval_seconds of tick time and reads nothing on the ticks between -- falsifier: uv run pytest tests/unit/test_regression_autowire.py -q -k one_second, failing at the merge base"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28211-tick-read-routing"
+    description: >-
+      With routing on, the tick sees the shim first on PATH and both routing variables; off, or with no shim or command, it sees
+      what was installed. Writes and admin-only reads stay on the login by the shim's own classification, which this repo does not
+      hold. The on cases fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_landing_temporal_workflow/test_tick_read_routing.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28211-sweep-reader-identity"
+    description: >-
+      The live transport is built with the App token for every read and the login for every cancel; with no App refs the reads use
+      the login and the result says so; a refused mint or a token GitHub refuses cancels nothing.
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_superseded_run_cancel_effect/test_reader_identity.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28211-inproc-reader-credential"
+    description: >-
+      The read client runs through the gateway's real resolver with the App token in its cache; the token its transport is
+      built with is the App's, a personal operation still gets the personal one, and the usage row names the calling node
+      and the operation.
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/handlers/scm/test_handler_gateway_read_client.py -q -k reader_app --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28211-login-token-names-read-identity"
+    description: >-
+      The test walks every node contract and refuses one that declares the login token and no read identity outside the named
+      list; its second case shows the rule refusing a bare contract and accepting a declared one. The file is absent at the
+      merge base.
+    source: "manual"
+    binds_ac: ["AC8"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/ci/test_login_token_contract_names_read_identity_omn28211.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28211-deploy-head-content"
+    description: >-
+      Deploy-gate evidence: no topic, migration or image is added and routing ships off. Reads the checked-out head's step command.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "grep -F 'def with_read_routing(' src/omnimarket/nodes/node_landing_temporal_workflow/runtime_landing_temporal.py"
+        cwd: "."
+  - id: "dod-omn28211-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the step's routing cases pass. It binds no acceptance criterion.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28211 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_landing_temporal_workflow/test_tick_read_routing.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28211-scan-once-per-interval"
+    description: >-
+      Over two scan intervals of one-second ticks the handler opens its ports three times. At the merge base it opens them
+      on every tick. Measured on the lab on 2026-12-24 before the change: one member opened about 65 GitHub connections a
+      minute, every sampled request stack in this scan.
+    source: "manual"
+    binds_ac: ["AC9"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/test_regression_autowire.py -q -k one_second --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28211-sweep-step-names-read-identity"
+    description: >-
+      The superseded-run sweep step (OMN-27690) declares the login token and, without a read identity, failed the AC8 rule on
+      dev. The rule's test walks every node contract and passes only when that contract carries github_identity. The sweep
+      step's identity test compares that block with the cancel node's and runs one sweep: reads on the reader App, cancels
+      on the login. Both fail at the merge base. The grep reads the checked-out head's contract; no topic, migration or
+      image changes.
+    source: "manual"
+    binds_ac: ["AC8"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/ci/test_login_token_contract_names_read_identity_omn28211.py -q --no-cov -p no:randomly"
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_superseded_run_sweep_effect/test_reader_identity.py -q --no-cov -p no:randomly"
+        cwd: "."
+      - check_type: "command"
+        check_value: "grep -F 'cancel_run: \"Actions: Read and write (repository)\"' src/omnimarket/nodes/node_superseded_run_sweep_effect/contract.yaml"
+        cwd: "."
+  - id: "dod-omn28211-integration-proof-sweep-identity"
+    description: >-
+      On a lab host, at the pushed sha, the rule and the sweep step's golden chain pass against the changed contract.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28211-sweep --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/ci/test_login_token_contract_names_read_identity_omn28211.py tests/nodes/node_superseded_run_sweep_effect/test_golden_chain_superseded_run_sweep.py tests/nodes/node_superseded_run_sweep_effect/test_reader_identity.py -q --no-cov -p no:randomly"
+        cwd: "."

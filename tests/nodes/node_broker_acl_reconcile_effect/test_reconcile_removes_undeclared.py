@@ -81,7 +81,7 @@ class FakeBroker(FakeRemote):
 
     def __call__(self, target: str, script: str) -> str:
         for text in script.splitlines():
-            if not text.startswith("docker exec "):
+            if not text.startswith(("docker exec ", "rpk ")):
                 continue
             argv = shlex.split(text)
             args = argv[argv.index("rpk") + 1 : argv.index("-X")]

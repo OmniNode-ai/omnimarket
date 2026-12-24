@@ -26,6 +26,29 @@ class ModelNetUnitsRequest(BaseModel):
     units_file: str = ""
 
 
+class ModelBinaryReading(BaseModel):
+    """One binary read back from a host: found on PATH or in a packaged directory, with the path it was found at."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str
+    present: bool
+    path: str = ""
+    on_path: bool = False
+
+
+class ModelHostCapabilityReadback(BaseModel):
+    """One typed record per host for a `server-package` unit: every declared binary, and the names that are missing."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    host_name: str
+    package: str
+    binaries: list[ModelBinaryReading]
+    missing: list[str]
+    present: bool
+
+
 class ModelNetUnitsResult(BaseModel):
     """``status`` is ``success``, ``failure`` or ``refused``; a refusal carries a typed ``reason``.
 
@@ -48,6 +71,7 @@ class ModelNetUnitsResult(BaseModel):
     interface: str = ""
     digests: dict[str, str] = Field(default_factory=dict)
     gpu_memory_utilization: str = ""
+    capability: ModelHostCapabilityReadback | None = None
 
 
 class ModelGpuBudget(BaseModel):

@@ -33,6 +33,11 @@ hosts:
       #   The same windows apply to each pytest-N folder; the pytest-current link is an entry like any other and pytest makes it again.
       - path: /tmp/pytest-of-jonah
         lock_name_patterns: ['.*\.lock', '.*\.lck', 'lock']
+      # /var/tmp is on the root disk and had no rule (OMN-28172). It ages out on the host's windows. The pre-PR slot staging folder is removed
+      #   only by its own teardown, the lane guard folder is in use, and the system private folders belong to the service manager.
+      - path: /var/tmp
+        protected_name_patterns: ['onex-prepr', 'onex-lane-guard', 'systemd-private-.*']
+        lock_name_patterns: ['.*\.lock', '.*\.lck', 'lock']
     store_ceilings:
       - {path: /data/lab-run/runs/.pnpm-store, kind: pnpm, ceiling_mib: 2048}
   - name: h053

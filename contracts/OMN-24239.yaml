@@ -3,7 +3,7 @@ ticket_id: OMN-24239
 title: Each open host drift item past its limit gets one owned fix lane
 summary: A new effect node reads the host drift checker's open items, renders each as the FRICTION row the alarm owner responder reads, and starts one lane per cause that no live lane covers, through the remote-lane runner. The runner path, the bounds, the actor and the paths are the node's overlay; the unit that runs it is declared in the registry units installer, so the dispatch command is no longer set by hand.
 delivers:
-- AC24
+- AC23
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -34,6 +34,21 @@ requirements:
   acceptance:
   - id: AC24
     statement: 'AC24: an open drift item whose owner lane never started, or ended while the item is still open, gets its next step on the following owner pass, not after the redispatch window: a successor for a lane that never started or ended partial or failed, at most 3 lanes per cause per window, and no further lane plus one MSG naming the decision for a lane that ended blocked -- falsifier: uv run pytest tests/nodes/node_host_drift_owner_dispatch_effect/test_lane_end_omn24239.py -q fails at the merge base and passes on the change'
+- id: req-omn24239-lane-credential-map
+  statement: The bus logins a forwarder reads from one file are written from stored names, by reference, whole or not at all.
+  acceptance:
+  - id: AC27
+    statement: 'AC27: isolated: node_secret_store_effect writes a lane credential map (one entry per declared credential ref with username and password) from stored names a contract binding declares, mode 0600, and its receipt carries names and digests only -- falsifier: uv run pytest tests/unit/nodes/node_secret_store_effect/test_lane_credential_map_omn24239.py -q fails at the merge base, and fails when a value appears in the receipt or one of the stored names is absent and a file is still written'
+- id: req-omn24239-reader-rows-parts
+  statement: A long rows window taken to a file is read in parts, and a part that is not read makes the whole answer unread.
+  acceptance:
+  - id: AC32
+    statement: 'AC32: isolated: with --out, a rows window longer than a part is read as consecutive parts and a failed part answers unreadable -- falsifier: uv run pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_rows_parts_omn24239.py -q fails at the merge base and passes on the change'
+- id: req-omn24239-no-flagged-env-delivery
+  statement: The secret store node declares no env file delivery that writes a file the host drift settings-file check flags.
+  acceptance:
+  - id: AC23
+    statement: 'AC23: the secret store node declares no env file delivery that writes a file the host drift settings-file check flags -- falsifier: uv run pytest tests/unit/nodes/node_secret_store_effect/test_seam_deploy_agent_dev_signing_key.py fails when such a delivery is declared'
 evidence_requirements:
 - kind: tests
   description: The tests of the owner dispatch node and of its installer unit pass.
@@ -43,6 +58,22 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+- id: dod-omn24239-ac23
+  description: The seam check reads the node's contract and refuses a delivery into a flagged file or the retired delivery id, with two failing controls. Red at the merge base, where the contract still declares the delivery.
+  source: manual
+  binds_ac:
+  - AC23
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_secret_store_effect/test_seam_deploy_agent_dev_signing_key.py -q --no-cov -p no:randomly
+- id: dod-omn24239-ac27
+  description: Two credential refs with four stored names become one file at mode 0600 whose content the forwarder's loader shape reads back; the receipt holds names and digests; one absent name, an unusable setting or an undeclared binding writes no file. Red at the merge base, where the operation does not exist.
+  source: manual
+  binds_ac:
+  - AC27
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_secret_store_effect/test_lane_credential_map_omn24239.py -q --no-cov -p no:randomly
 - id: dod-omn24239-ac24
   description: Over the real ledger query port, a recorded lane with no CLAIM past the bound or a partial or failed TERMINAL gets a successor, at most three per window, and a blocked one gets one message and none.
   source: manual
@@ -223,3 +254,12 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24239-c15-c28 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_golden_chain_c15_check_trigger_effect.py tests/test_golden_chain_c28_check_trigger_effect.py tests/unit/nodes/node_c15_check_trigger_effect tests/unit/nodes/node_c28_check_trigger_effect -q --no-cov -n 0
+- id: dod-omn24239-reader-rows-parts
+  description: The reader takes a rows window longer than a part to a file as consecutive parts, asks a failed part again and answers unreadable when it still is not read; a read without --out is unchanged. The new cases fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC32
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_rows_parts_omn24239.py -q --no-cov -n 0 -p no:cacheprovider
+    cwd: .

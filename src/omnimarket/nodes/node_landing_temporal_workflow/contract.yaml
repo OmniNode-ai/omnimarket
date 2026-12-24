@@ -81,7 +81,8 @@ metadata:
   description: Run one landing pass at a time as a durable workflow whose decide step is the landing bus tick node.
   author: OmniNode Team
   created: '2026-12-14'
-# The declared settings of the landing pass. Every step argv names a node command; {python} is the worker's interpreter.
+# The declared settings of the landing pass. Every step argv names a node command; {python} stays in a stored
+# plan and is the serving worker's interpreter at run time.
 landing_temporal:
   workflow_id: onex-landing-pass
   task_queue: onex-landing-pass
@@ -114,5 +115,17 @@ landing_temporal:
     before_timeout_seconds: 120
     step_timeout_seconds: 1800
     execution_timeout_seconds: 1900
+    # OMN-28211: route the tick's GitHub REST reads to the reader App through the gh read-routing shim. When enabled,
+    # the directory of the shim file (relative to the tick's home) goes first on the tick's PATH and the two routing variables are
+    # set; the shim keeps writes and admin-only reads on the login, and a read with no reader token runs on the login and is
+    # recorded so. These are the defaults: the settings store's node_landing_temporal_workflow overlay (read_routing.enabled,
+    # read_routing.token_command) is read on every tick from this host's snapshot of the store, under store_snapshot_root, and
+    # wins. The token command is the tick environment's GH_READ_TOKEN_CMD, else token_command. Without the shim, a command or a
+    # usable snapshot the tick runs as installed.
+    read_routing:
+      store_snapshot_root: ~/.local/state/onex/overlay-store
+      enabled: false
+      shim_file: .local/share/omni/lane-bin/gh
+      token_command: ""
     steps:
       decide: ["{python}", "-m", "omnimarket.nodes.node_landing_temporal_workflow", "controller-tick"]

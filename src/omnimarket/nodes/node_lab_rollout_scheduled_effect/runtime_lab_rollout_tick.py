@@ -24,8 +24,12 @@ from pathlib import Path
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.handlers.host_store_environment import host_store_environment
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_alert_channel import (
+    AlertChannelSender,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
     FileBranchPin,
+    FileFailedRollAlarm,
     FilePinAlarm,
     FileRollHold,
     ModelCommandResult,
@@ -37,6 +41,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_proven_
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.container.container_lab_rollout_scheduled import (
     create_handler,
+    load_lab_alarm_channel_settings,
     load_lab_rollout_keys,
 )
 
@@ -120,6 +125,7 @@ def run_once(
         sys.stderr.write("--state-dir is required for a run\n")
         return EXIT_UNREADABLE
     followed = environ.get(FOLLOWS_ENV, "").strip()
+    alert_library, alert_timeout_s = load_lab_alarm_channel_settings()
     handler = create_handler(
         reader=StoreSettingsReader(values),
         runner=SubprocessCommandPort(
@@ -133,6 +139,16 @@ def run_once(
         proven=FileProvenBuild(state_dir / PROVEN_BUILD_FILE),
         registry_root=registry_root,
         lag_alarm=FilePinAlarm(state_dir / "merged-lag-alarm.json"),
+        runtime_lag_alarm=FilePinAlarm(state_dir / "runtime-lag-alarm.json"),
+        alarm_state=FileFailedRollAlarm(state_dir / "failed-roll-alarm.json"),
+        alarm_send=AlertChannelSender(
+            {k: v for k, v in environ.items() if k not in set(keys.values())},
+            registry_root=registry_root,
+            log=state_dir / "alert-delivery-failures.log",
+            library=alert_library,
+            timeout_s=alert_timeout_s,
+        ),
+        alarm_gate_file=state_dir / "alarm-post-gate.json",
         follows=(
             FileProvenBuild(state_dir.parent / followed / PROVEN_BUILD_FILE)
             if followed

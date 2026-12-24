@@ -19,9 +19,11 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import UUID
 
 import yaml
 
+from omnimarket.enums.enum_pr_landing_goal_verdict import EnumPrLandingGoalVerdict
 from omnimarket.models.goal_scope_admission import ModelGoalCandidate
 from omnimarket.models.landing_decision import (
     SHA_PATTERN,
@@ -33,6 +35,7 @@ from omnimarket.models.landing_decision import (
     ModelLandingLabLineFact,
     ModelLandingPrFacts,
 )
+from omnimarket.models.pr_landing_goal import ModelPrLandingGoalJudged
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_errors import (
     WatcherFactsSourceError,
 )
@@ -156,12 +159,15 @@ def _pr_key(facts: Mapping[str, object], overlay: ModelWatcherFactsOverlay) -> s
     return f"{overlay.owner}/{facts.get('repo')}#{facts.get('number')}"
 
 
-def goal_held(
+def goal_verdicts(
     state: object,
     overlay: ModelWatcherFactsOverlay,
     source: ProtocolGoalAdmissionSource,
-) -> dict[str, str]:
-    """The open pull requests the goal-scope rule keeps out, and why (OMN-28008).
+) -> dict[str, str | None]:
+    """What the goal-scope rule answered for each open pull request (OMN-28008).
+
+    None is admitted; a string is why it is kept out. An empty map is the rule
+    off, which is no answer (OMN-20866).
 
     A person's pull request and a declared write login's are judged by the one rule, alike.
     A bot under any other login gets no writer treatment: it is never admitted. With no rule
@@ -192,7 +198,49 @@ def goal_held(
     if request is None:
         return {}
     verdict = source.admit(request)
-    return {**undeclared, **verdict.not_admitted, **verdict.unread}
+    return {
+        **dict.fromkeys(candidates),
+        **undeclared,
+        **verdict.not_admitted,
+        **verdict.unread,
+    }
+
+
+def _goal_judgments(
+    state: object,
+    overlay: ModelWatcherFactsOverlay,
+    verdicts: Mapping[str, str | None],
+    correlation_id: UUID,
+    at: datetime,
+) -> list[ModelPrLandingGoalJudged]:
+    """One judgment per judged pull request whose head the state names (OMN-20866)."""
+    _, table = _table(state)
+    judged: list[ModelPrLandingGoalJudged] = []
+    for entry in table.values():
+        facts = entry.get("facts") if isinstance(entry, dict) else None
+        if not isinstance(facts, dict):
+            continue
+        key = _pr_key(facts, overlay)
+        head, number = facts.get("head_sha"), facts.get("number")
+        if key not in verdicts or not isinstance(number, int):
+            continue
+        if not isinstance(head, str) or not _FULL_SHA.match(head):
+            continue
+        reason = verdicts[key]
+        judged.append(
+            ModelPrLandingGoalJudged(
+                correlation_id=correlation_id,
+                repository=key.partition("#")[0],
+                pr_number=number,
+                head_sha=head,
+                verdict=EnumPrLandingGoalVerdict.ADMITTED
+                if reason is None
+                else EnumPrLandingGoalVerdict.HELD,
+                reason=reason or "",
+                observed_at=at,
+            )
+        )
+    return judged
 
 
 def _pr_facts(
@@ -362,11 +410,12 @@ class HandlerPrLandingWatcherFacts:
                 f"{self._overlay.watcher_max_age_seconds}s",
             )
         try:
-            held = goal_held(state, self._overlay, self._goal)
+            verdicts = goal_verdicts(state, self._overlay, self._goal)
         except WatcherFactsSourceError as exc:
             return self._fail(
                 request, EnumWatcherFactsFailureReason.GOAL_UNREADABLE, str(exc)
             )
+        held = {key: why for key, why in verdicts.items() if why is not None}
         try:
             facts = map_watcher_state(state, self._overlay, self._required, held=held)
             where = self._sink.write(facts)
@@ -385,6 +434,11 @@ class HandlerPrLandingWatcherFacts:
             goal_held=held,
         )
         self._publisher.publish(self._overlay.written_topic, written)
+        if self._overlay.goal_judged_topic is not None:
+            for judged in _goal_judgments(
+                state, self._overlay, verdicts, request.correlation_id, at
+            ):
+                self._publisher.publish(self._overlay.goal_judged_topic, judged)
         return ModelWatcherFactsResult(
             status=EnumWatcherFactsStatus.WRITTEN,
             correlation_id=request.correlation_id,

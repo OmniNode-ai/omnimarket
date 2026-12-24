@@ -804,16 +804,16 @@ class HandlerProjectionDelegation:
         OMN-27557: a boundary failure terminal (a failure_code and no
         task_type) is counted and acknowledged here, before the database
         adapter is read, a model is built or the dispatch can raise into the
-        dead letter route. Every other delivery is timed.
+        dead letter route. Every delivery is timed, acknowledged ones too.
         """
-        if acknowledge_boundary_failure_terminal(
-            input_data, node="node_projection_delegation_dispatch"
-        ):
-            return ModelProjectionResult().model_dump(mode="json")
         with log_delivery_duration(
             "node_projection_delegation_dispatch",
             str(input_data.get("_event_type", "")),
         ):
+            if acknowledge_boundary_failure_terminal(
+                input_data, node="node_projection_delegation_dispatch"
+            ):
+                return ModelProjectionResult().model_dump(mode="json")
             return self._handle_delivery(input_data)
 
     def _handle_delivery(self, input_data: dict[str, object]) -> dict[str, object]:

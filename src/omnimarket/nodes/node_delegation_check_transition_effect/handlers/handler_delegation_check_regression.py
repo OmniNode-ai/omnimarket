@@ -14,6 +14,12 @@ A flap (a red run that the next run turned green inside one interval) is counted
 a check inside the flap window raises a flap alarm. Every id is derived from the check and the run, so a repeated scan,
 a replay or a restarted node raises nothing twice.
 
+A tick whose settings are refused, or name no registry_root, does not scan: it returns nothing, logs one ERROR per distinct
+cause and reads the settings again at most once in 60 seconds (OMN-28229). It never raises into the runtime's shared tick topic.
+
+The runtime's shared tick arrives every second, so the contract-built handler scans once per the settings'
+``scan_interval_seconds`` of tick time; the ticks between return nothing and read neither GitHub nor the ledger (OMN-28211).
+
 A tick with no ledger route cannot scan. It returns every watched check as unread with the missing setting named, and hands
 one alarm that says the scan cannot run to the same delivery path; the next tick that reads the ledger ends that episode.
 """
@@ -21,6 +27,7 @@ one alarm that says the scan cannot run to the same delivery path; the next tick
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
@@ -30,6 +37,8 @@ from pydantic import BaseModel
 
 from omnimarket.config.state_root import resolve_onex_state_root
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.handlers.schedule_gate import REFUSED_DECLARATION_RETRY_SECONDS
+from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
 from omnimarket.models.lab_alarm_delivery import (
     EnumDeliveryCondition,
     ModelLabAlarm,
@@ -57,6 +66,7 @@ from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regre
     ModelWatchedCheck,
 )
 from omnimarket.nodes.node_delegation_check_transition_effect.overlay import (
+    OVERLAY_ID,
     load_settings,
 )
 from omnimarket.nodes.node_delegation_check_transition_effect.protocols import (
@@ -183,6 +193,7 @@ class RegressionScan:
         failures: list[str] = []
         regression_alarms: list[ModelLabAlarm] = []
         fixed_checks: set[str] = set()
+        still_red: list[str] = []
         window_start = now - timedelta(seconds=settings.flap_window_seconds)
 
         for check in selected:
@@ -195,6 +206,13 @@ class RegressionScan:
                     ModelUnreadCheck(check_id=check.check_id, reason=str(exc)[:240])
                 )
                 continue
+            judged = [
+                r
+                for r in runs
+                if r.verdict in (EnumRunVerdict.PASS, EnumRunVerdict.FAIL)
+            ]
+            if not judged or judged[-1].verdict is EnumRunVerdict.FAIL:
+                still_red.append(check.check_id)
             flaps = [
                 f
                 for f in find_flaps(runs, check, settings.flap_grace_seconds)
@@ -265,6 +283,19 @@ class RegressionScan:
                     )
 
         alarms = self._alarm_requests(now, regression_alarms, flap_counts)
+        # One message says the fault ended (OMN-26619): only a scan of every watched check that read each one and found
+        # each newest run green says so. The delivery sends it once per posted episode and drops it when none is open.
+        if not (regression_alarms or request.check_ids or unread or still_red):
+            alarms.append(
+                ModelLabAlarmDeliveryRequest(
+                    correlation_id=str(
+                        uuid5(NAMESPACE_URL, f"regression-clear:{_stamp(now)}")
+                    ),
+                    condition=settings.regression_condition,
+                    outcome=EnumDeliveryCondition.OK,
+                    recovery_detail="every watched delegation check reads green again",
+                )
+            )
         if self._ends_refusal:
             alarms.append(
                 ModelLabAlarmDeliveryRequest(
@@ -444,6 +475,9 @@ class HandlerDelegationCheckRegression:
     ) -> None:
         self._scan: RegressionScan | None = None
         self._topics = topics
+        self._refused_at: float | None = None
+        self._refusals: ScheduledOverlayRefusalLatch | None = None
+        self._scanned_at: datetime | None = None
         given = (settings, runs, changes, claims, seen, publisher)
         if any(p is not None for p in given):
             if (
@@ -467,14 +501,21 @@ class HandlerDelegationCheckRegression:
                 topics=topics,
             )
 
-    def handle(self, request: ModelRegressionScanRequest) -> ModelRegressionScanResult:
+    def handle(
+        self, request: ModelRegressionScanRequest
+    ) -> ModelRegressionScanResult | None:
         if self._scan is not None:
             return self._scan.handle(request)
-        settings = load_settings()
-        if settings.registry_root is None:
-            raise NodeOverlayError(
-                "the overlay names no registry_root, so the scan has nowhere to read the clones, the ledger and the state"
-            )
+        settings = self._loaded_settings()
+        if settings is None or settings.registry_root is None:
+            return None
+        if (
+            self._scanned_at is not None
+            and (request.now - self._scanned_at).total_seconds()
+            < settings.scan_interval_seconds
+        ):
+            return None
+        self._scanned_at = request.now
         try:
             with open_ports(
                 settings,
@@ -500,6 +541,31 @@ class HandlerDelegationCheckRegression:
         except LedgerRouteError as exc:
             self._refuse_once_per_hour(str(exc), request.now)
             return self._refused_scan(settings, request, str(exc))
+
+    def _loaded_settings(self) -> ModelRegressionSettings | None:
+        """The settings of a scan that can run, or ``None``: a refused read is not repeated until the retry window ends."""
+        if (
+            self._refused_at is not None
+            and time.monotonic() - self._refused_at < REFUSED_DECLARATION_RETRY_SECONDS
+        ):
+            return None
+        # Made on the first read, as this handler makes its ports: __init__ builds nothing.
+        if self._refusals is None:
+            self._refusals = ScheduledOverlayRefusalLatch(OVERLAY_ID)
+        try:
+            settings = load_settings()
+            if settings.registry_root is None:
+                raise NodeOverlayError(
+                    "the overlay names no registry_root, so the scan has nowhere to read the clones, the ledger and the state",
+                    overlay_id=OVERLAY_ID,
+                )
+        except NodeOverlayError as exc:
+            self._refused_at = time.monotonic()
+            self._refusals.refuse(exc)
+            return None
+        self._refused_at = None
+        self._refusals.recovered()
+        return settings
 
     def _refused_scan(
         self,

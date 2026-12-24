@@ -103,6 +103,9 @@ class ModelReaderRequest(BaseModel):
     lanes: tuple[Annotated[str, Field(pattern=_LANE)], ...] = ()
     # Only a repo-rows read names a repository: the rows naming it, with the window's pause rows (OMN-27896).
     repo: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,100}$")
+    # Only a rows read of the last window_hours: read the window as consecutive parts, each with its own
+    # route bound and attempts (the node's rows_window_parts, OMN-24239). The CLI sets it with --out.
+    in_parts: bool = False
 
     @model_validator(mode="after")
     def _window_matches_query(self) -> ModelReaderRequest:
@@ -161,6 +164,10 @@ class ModelReaderRequest(BaseModel):
 
     @model_validator(mode="after")
     def _filters_only_for_rows(self) -> ModelReaderRequest:
+        if self.in_parts and (
+            self.query is not EnumReaderQuery.ROWS or self.window_hours is None
+        ):
+            raise ValueError("in_parts is only for a rows read naming window_hours")
         narrows = self.query in (EnumReaderQuery.ROWS, EnumReaderQuery.ROW_AT)
         if not narrows and (self.kinds or self.term):
             raise ValueError("kinds and term are only for a rows read")
@@ -333,6 +340,13 @@ class ModelReaderOverlay(BaseModel):
     # Optional; absent means False so every overlay document written before this key still loads.
     # True asks the query node for lines-only rows pages.
     rows_lines_only: bool = False
+    # A rows read of a window_hours window taken to a file (--out) longer than rows_part_hours is
+    # read as consecutive parts of that many hours, newest last, each asked up to
+    # rows_part_attempts times. A week is about 90,000 rows in one request against the route's
+    # request bound; a part still not read makes the whole answer unreadable. Optional, so every
+    # overlay document written before these keys still loads and reads in parts.
+    rows_part_hours: int = Field(default=24, ge=1)
+    rows_part_attempts: int = Field(default=2, ge=1, le=5)
     route: ModelCommandReadRoute | ModelInMemoryReadRoute | ModelBusSessionReadRoute = (
         Field(discriminator="kind")
     )

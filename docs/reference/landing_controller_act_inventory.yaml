@@ -22,10 +22,10 @@ effects:
   local_state: writes the controller's own state, sidecar memory, lease or worker files
 counts:
   families: 42
-  ported: 25
-  partial: 4
-  private_to_move: 1
-  to_build: 12
+  ported: 37
+  partial: 1
+  private_to_move: 0
+  to_build: 4
 rows:
 - kind: merge
   controller_step: perform (merge branch), pipeline_merges, clean green merge
@@ -40,16 +40,16 @@ rows:
   controller_step: perform (update_branch branch, strict-base slot, deferred update release), pipeline_merges
   effect: github_write
   recorded: 2162
-  status: partial
-  nodes: [node_pr_landing_github_effect, node_pr_landing_strict_plan_compute]
-  gap: the strict plan exists; the strict-slot record the next tick reads and the release of deferred updates do not
+  status: ported
+  nodes: [node_pr_landing_github_effect, node_pr_landing_strict_plan_compute, node_pr_landing_strict_slot_effect]
+  gap: ''
 - kind: rerun
   controller_step: perform (rerun and eligibility_rerun branches; a rerun becomes update_branch when a worker pushed to the head)
   effect: github_write
   recorded: 0
-  status: partial
+  status: ported
   nodes: [node_pr_landing_github_effect, node_pr_landing_rerun_request_compute]
-  gap: the fix-push turn is not in a node
+  gap: ''
 - kind: stale_rerun
   controller_step: class_actions (stale CI Summary reruns and refreshes)
   effect: github_write
@@ -82,9 +82,9 @@ rows:
   controller_step: cascade_reruns (a companion's dependents rerun once it lands)
   effect: github_write
   recorded: 0
-  status: to_build
-  nodes: []
-  gap: the decision names the companion; the cascade is the controller's
+  status: ported
+  nodes: [node_pr_landing_cascade_rerun_plan_compute]
+  gap: ''
 - kind: superseded_run_cancel
   controller_step: superseded_sweep_tick (the cancel of superseded CI runs)
   effect: github_write
@@ -96,9 +96,9 @@ rows:
   controller_step: superseded_sweep_tick (one detached sweep per repository a tick, under a budget)
   effect: worker_process
   recorded: 11
-  status: partial
-  nodes: [node_superseded_run_cancel_effect]
-  gap: the cancel is a node; starting the sweeps under a budget and reading their liveness is the controller's
+  status: ported
+  nodes: [node_superseded_run_sweep_effect, node_superseded_run_cancel_effect]
+  gap: ''
 - kind: queue_jump
   controller_step: cause_fix_queue_jumps (a declared cause fix moves to the head of its merge queue)
   effect: github_write
@@ -159,16 +159,14 @@ rows:
   controller_step: perform (discard_result branch)
   effect: local_state
   recorded: 192
-  status: to_build
-  nodes: []
-  gap: the worker result files live in the controller's state directory
+  status: ported
+  nodes: [node_pr_landing_worker_release_effect]
 - kind: release
   controller_step: release step (engine limit note, worktree release, cost row, cause TERMINAL relay)
   effect: local_state
   recorded: 1025
-  status: to_build
-  nodes: []
-  gap: a released lease's worktree, cost row and relay are the controller's
+  status: ported
+  nodes: [node_pr_landing_worker_release_effect]
 - kind: lease_revoke
   controller_step: >-
     revoke_limit_exits, revoke_push_failures, retire_judge_reviews, revoke_out_of_scope, revoke_no_attempt_results,
@@ -181,9 +179,9 @@ rows:
   controller_step: contract_heals (a product PR whose only conflicts are its ticket contracts is union-healed)
   effect: github_write
   recorded: 287
-  status: private_to_move
-  nodes: []
-  gap: the private contract heal node pushes to the PR branch
+  status: ported
+  nodes: [node_pr_landing_heal_effect]
+  gap: ''
 - kind: window_heal
   controller_step: window_heals
   effect: github_write
@@ -244,16 +242,16 @@ rows:
   controller_step: escalation_actions (a lane is asked of the orchestrator)
   effect: ledger_write
   recorded: 19
-  status: to_build
-  nodes: []
-  gap: the MSG to the orchestrator lane is written by the controller
+  status: ported
+  nodes: [node_pr_landing_ledger_relay_effect]
+  gap: ''
 - kind: escalation_gate_reported
   controller_step: escalation_actions (a gate reported to the operator)
   effect: ledger_write
   recorded: 3
-  status: to_build
-  nodes: []
-  gap: as escalation_lane_requested
+  status: ported
+  nodes: [node_pr_landing_ledger_relay_effect]
+  gap: ''
 - kind: escalation_author_notified
   controller_step: escalation_actions (the author comment)
   effect: github_write
@@ -265,17 +263,17 @@ rows:
   controller_step: perform (escalate_operator receipt), reconcile_evidence, deliver_park
   effect: ledger_write
   recorded: 0
-  status: to_build
-  nodes: []
-  gap: the park evidence file and its delivery are the controller's
+  status: ported
+  nodes: [node_pr_landing_ledger_relay_effect]
+  gap: ''
 - kind: criteria_drift
   recorded_kinds: [criteria_drift_inherited, criteria_drift_undelivered]
   controller_step: perform (the criteria hold read before a merge, inherited and undelivered criteria)
   effect: linear_read
   recorded: 12
-  status: to_build
-  nodes: []
-  gap: the criteria read that gates a merge is the controller's
+  status: ported
+  nodes: [node_pr_landing_criteria_hold_compute]
+  gap: ''
 - kind: judge_touch
   recorded_kinds: [judge_touch, judge_friction]
   controller_step: judge_touches_read, judge_touch_notes
@@ -309,10 +307,10 @@ rows:
 - kind: parent_msg
   controller_step: tell_parents (a handed-off PR's parent lane hears of each deferral, once per PR, head and gate)
   effect: ledger_write
-  recorded: 0
-  status: to_build
-  nodes: []
-  gap: the MSG is written by the controller
+  recorded: 196
+  status: ported
+  nodes: [node_pr_landing_ledger_relay_effect]
+  gap: ''
 - kind: merge_event
   controller_step: publish_merge_event (the clone-refresh merge event, started detached)
   effect: bus_publish

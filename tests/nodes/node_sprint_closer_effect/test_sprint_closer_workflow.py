@@ -43,9 +43,15 @@ from omnimarket.nodes.node_sprint_closer_effect.models import (
 pytestmark = pytest.mark.unit
 
 QUEUE = "sprint-closer-test"
-DESC = "## Acceptance criteria\n\n- [ ] AC1: one\n"
+DESC = "## Acceptance criteria\n\n- [ ] AC1: one -- falsifier: uv run pytest tests/test_one.py\n"
 PASS = (
-    ModelCheckResult(evidence_id="c1", status=EnumCheckStatus.PASS, binds=("AC1",)),
+    ModelCheckResult(
+        evidence_id="c1",
+        status=EnumCheckStatus.PASS,
+        binds=("AC1",),
+        proof_class="behavior",
+        test_commands=("uv run pytest tests/test_one.py -q",),
+    ),
 )
 FAIL = (
     ModelCheckResult(
@@ -70,7 +76,7 @@ class FakeLinear:
             identifier=ticket_id,
             title=ticket_id,
             description=DESC,
-            state="In Review",
+            state="Done" if ticket_id in self.states else "In Review",
             assignee=self.tickets[ticket_id],
         )
 
@@ -198,7 +204,10 @@ async def test_repeatedly_failing_ticket_resumes_without_rerunning_finished(
     linear = FakeLinear({"OMN-1": "Owner", "OMN-2": "Owner", "OMN-3": "Owner"})
     dod = FakeDod({"OMN-1": PASS, "OMN-2": PASS, "OMN-3": PASS})
     dod.gated = {"OMN-2"}
-    sources = LiveSprintCloserSources(linear=cast(Any, linear), dod=cast(Any, dod))
+    # one ticket at a time, so the ticket after the failing one is not yet started
+    sources = LiveSprintCloserSources(
+        linear=cast(Any, linear), dod=cast(Any, dod), batch_width=1
+    )
     wf_id = f"closer-{uuid.uuid4()}"
     with ThreadPoolExecutor(max_workers=2) as pool:
         async with _worker(env.client, sources, pool):

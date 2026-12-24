@@ -1,0 +1,572 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""node_rsd_read_first_effect on real git worktrees running real pytest (OMN-28203)."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import shlex
+import subprocess
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
+
+from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
+from omnimarket.nodes.node_rsd_read_first_effect.handlers import (
+    handler_rsd_read_first,
+)
+from omnimarket.nodes.node_rsd_read_first_effect.handlers.handler_rsd_read_first import (
+    HandlerRsdReadFirst,
+    load_read_first_settings,
+)
+from omnimarket.nodes.node_rsd_read_first_effect.models import (
+    EnumReadFirstVerdict,
+    ModelReadFirstReading,
+    ModelReadFirstRequest,
+    ModelReadFirstResult,
+)
+from omnimarket.nodes.node_rsd_read_first_effect.runtime_rsd_read_first import (
+    main,
+    render,
+)
+
+pytestmark = pytest.mark.unit
+
+RUNNERS = (("python", "-m", "pytest"),)
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            *args,
+        ],
+        check=True,
+        capture_output=True,
+        env=scrub_git_location_env(os.environ),
+    )
+
+
+def _worktree(tmp_path: Path) -> Path:
+    repo = tmp_path / "repo"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "pytest.ini").write_text("[pytest]\n")
+    (repo / "tests" / "test_done.py").write_text(
+        "import pytest\n\n\n"
+        "def test_built():\n    print('built-marker')\n\n\n"
+        "def test_broken():\n    assert False\n\n\n"
+        "@pytest.mark.skip(reason='x')\ndef test_skipped():\n    pass\n\n\n"
+        "def test_slow():\n    import time\n\n    time.sleep(30)\n"
+    )
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "base")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    return repo
+
+
+def _line(label: str, falsifier: str) -> str:
+    return f"> - [ ] {label}: the thing works -- falsifier: {falsifier}\n"
+
+
+def _command(selector: str, target: str = "tests/test_done.py") -> str:
+    return f"`python -m pytest {target} -q -s -k {selector}` fails at the merge base"
+
+
+def _store(document: dict[str, object] | None = None) -> InMemoryOverlayStore:
+    """A settings store, holding this node's record when a document is given."""
+    store = InMemoryOverlayStore()
+    if document is not None:
+        asyncio.run(
+            store.write_version(
+                {
+                    "overlay_id": "node_rsd_read_first_effect",
+                    "document": document,
+                    "loaded_at": datetime.now(tz=UTC).isoformat(),
+                }
+            )
+        )
+    return store
+
+
+def _declare(patch: pytest.MonkeyPatch, store: InMemoryOverlayStore) -> None:
+    """Make ``store`` the store the process declares, whatever this host declares."""
+    patch.setattr(
+        handler_rsd_read_first, "resolve_declared_overlay_store", lambda _: store
+    )
+
+
+def _run(
+    tmp_path: Path,
+    lines: str,
+    labels: tuple[str, ...] = ("AC1",),
+    *,
+    repo: Path | None = None,
+    time_limit: float = 120,
+    runners: tuple[tuple[str, ...], ...] = RUNNERS,
+) -> ModelReadFirstResult:
+    repo = repo or _worktree(tmp_path)
+    criteria = tmp_path / "criteria.txt"
+    criteria.write_text(f"ticket-criteria: OMN-1\n{lines}")
+    request = ModelReadFirstRequest(
+        ticket="OMN-1",
+        labels=labels,
+        criteria_file=str(criteria),
+        worktree=str(repo),
+    )
+    store = _store(
+        {
+            "time_limit_seconds": time_limit,
+            "allowed_runners": [list(runner) for runner in runners],
+        }
+    )
+    with pytest.MonkeyPatch.context() as patch:
+        _declare(patch, store)
+        return HandlerRsdReadFirst().handle(request)
+
+
+def _assert_proceed(result: ModelReadFirstResult, *needles: str) -> None:
+    assert result.verdict is EnumReadFirstVerdict.PROCEED
+    assert render(result).startswith("RSD-READ-FIRST PROCEED reason=")
+    assert "NOTHING-CHANGED" not in render(result)
+    for needle in needles:
+        assert needle in result.reason
+
+
+def test_already_met_answers_nothing_changed_with_readings(tmp_path: Path) -> None:
+    lines = _line("AC1", _command("built")) + _line("AC2", _command("built"))
+    result = _run(tmp_path, lines, ("AC1", "AC2"))
+
+    assert result.verdict is EnumReadFirstVerdict.NOTHING_CHANGED, result.reason
+    assert [r.label for r in result.readings] == ["AC1", "AC2"]
+    assert all(r.exit_code == 0 for r in result.readings)
+    assert "built-marker" in result.readings[0].output_tail
+    text = render(result)
+    assert text.startswith("RSD-READ-FIRST NOTHING-CHANGED")
+    assert "command=python -m pytest tests/test_done.py -q -s -k built" in text
+    assert "exit=0" in text
+
+
+def test_proceed_no_runnable_falsifier(tmp_path: Path) -> None:
+    _assert_proceed(
+        _run(tmp_path, _line("AC1", "read the TERMINAL row")),
+        "AC1",
+        "no runnable command",
+    )
+
+
+def test_proceed_command_outside_the_runner_list(tmp_path: Path) -> None:
+    repo = _worktree(tmp_path)
+    marker = tmp_path / "ran"
+    result = _run(tmp_path, _line("AC1", f"`touch {marker}` passes"), repo=repo)
+
+    _assert_proceed(result, "AC1", "not an allowed test runner")
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        "tests/test_done.py && touch x",
+        "tests/test_done.py --basetemp=tests",
+        "tests/test_done.py -p evil",
+        "tests/test_done.py --co",
+        "../outside.py",
+        "-q",
+    ],
+)
+def test_proceed_refused_arguments(tmp_path: Path, arguments: str) -> None:
+    result = _run(tmp_path, _line("AC1", f"`python -m pytest {arguments}` passes"))
+
+    _assert_proceed(result, "AC1")
+    assert result.readings == ()
+
+
+def test_proceed_selects_no_test(tmp_path: Path) -> None:
+    _assert_proceed(
+        _run(tmp_path, _line("AC1", _command("absent_name"))), "AC1", "selects no test"
+    )
+
+
+def test_proceed_every_selected_test_skipped(tmp_path: Path) -> None:
+    _assert_proceed(_run(tmp_path, _line("AC1", _command("skipped"))), "AC1", "skipped")
+
+
+def test_proceed_missing_test_file(tmp_path: Path) -> None:
+    lines = _line("AC1", _command("built", "tests/test_absent.py"))
+    _assert_proceed(_run(tmp_path, lines), "AC1", "missing file tests/test_absent.py")
+
+
+def test_proceed_non_zero_exit_names_the_failing_criterion(tmp_path: Path) -> None:
+    lines = _line("AC1", _command("built")) + _line("AC2", _command("broken"))
+    result = _run(tmp_path, lines, ("AC1", "AC2"))
+
+    _assert_proceed(result, "AC2", "exit 1")
+    assert [r.exit_code for r in result.readings] == [0, 1]
+
+
+def test_proceed_label_not_quoted(tmp_path: Path) -> None:
+    _assert_proceed(
+        _run(tmp_path, _line("AC1", _command("built")), ("AC1", "AC9")), "AC9"
+    )
+
+
+def test_proceed_dirty_worktree(tmp_path: Path) -> None:
+    repo = _worktree(tmp_path)
+    (repo / "new.txt").write_text("x")
+    _assert_proceed(
+        _run(tmp_path, _line("AC1", _command("built")), repo=repo), "not clean"
+    )
+
+
+def test_proceed_head_is_not_the_default_branch_head(tmp_path: Path) -> None:
+    repo = _worktree(tmp_path)
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "ahead")
+    _assert_proceed(
+        _run(tmp_path, _line("AC1", _command("built")), repo=repo),
+        "default branch head",
+    )
+
+
+def test_time_limit_stops_the_run_and_names_the_limit(tmp_path: Path) -> None:
+    started = datetime.now(tz=UTC)
+    result = _run(tmp_path, _line("AC1", _command("slow")), time_limit=3)
+
+    assert (datetime.now(tz=UTC) - started).total_seconds() < 20
+    _assert_proceed(result, "AC1", "time limit of 3s")
+
+
+def test_time_limit_has_a_contract_default_with_no_store_record() -> None:
+    settings = load_read_first_settings(environ={}, store=_store())
+
+    assert settings.time_limit_seconds == 540
+    assert ("uv", "run", "pytest") in (settings.allowed_runners or ())
+
+
+def test_time_limit_has_a_contract_default_with_no_store() -> None:
+    assert load_read_first_settings(environ={}).time_limit_seconds == 540
+
+
+def test_time_limit_settings_store_override_replaces_the_default() -> None:
+    settings = load_read_first_settings(
+        environ={}, store=_store({"time_limit_seconds": 7})
+    )
+
+    assert settings.time_limit_seconds == 7
+    assert ("uv", "run", "pytest") in (settings.allowed_runners or ())
+
+
+def test_proceed_settings_record_is_invalid(tmp_path: Path) -> None:
+    _assert_proceed(
+        _run(tmp_path, _line("AC1", _command("built")), time_limit=-1),
+        "settings could not be read",
+    )
+
+
+def test_already_met_command_line_reads_the_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _declare(monkeypatch, _store({"allowed_runners": [list(RUNNERS[0])]}))
+    repo = _worktree(tmp_path)
+    criteria = tmp_path / "criteria.txt"
+    criteria.write_text(_line("AC1", _command("built")))
+
+    code = main(
+        [
+            "--ticket",
+            "OMN-1",
+            "--labels",
+            "AC1",
+            "--criteria-file",
+            str(criteria),
+            "--worktree",
+            str(repo),
+        ]
+    )
+
+    assert code == 0
+    assert capsys.readouterr().out.startswith("RSD-READ-FIRST NOTHING-CHANGED")
+
+
+_RECORDED = {
+    "uv run pytest tests/nodes/x/test_y.py -q, failing at the merge base": (
+        "uv run pytest tests/nodes/x/test_y.py -q"
+    ),
+    "uv run pytest tests/k8s -q -k render_landing fails at the merge base, and on the change passes": (
+        "uv run pytest tests/k8s -q -k render_landing"
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("falsifier", "command"),
+    [
+        *_RECORDED.items(),
+        ("uv run pytest tests/k8s passes on the change", "uv run pytest tests/k8s"),
+        ("uv run pytest tests/k8s -q which is red today", "uv run pytest tests/k8s -q"),
+        (
+            "uv run pytest tests/k8s -q where the node is new",
+            "uv run pytest tests/k8s -q",
+        ),
+        (
+            "uv run pytest tests/k8s -q with the new renderer",
+            "uv run pytest tests/k8s -q",
+        ),
+        ("uv run pytest tests/k8s -q on the change", "uv run pytest tests/k8s -q"),
+        ("uv run pytest tests/k8s -q at the merge base", "uv run pytest tests/k8s -q"),
+        ("uv run pytest tests/k8s -q (red today)", "uv run pytest tests/k8s -q"),
+        ("uv run pytest tests/k8s -q -- red today", "uv run pytest tests/k8s -q"),
+        (
+            'uv run pytest tests/k8s -k "render and (a or b)" fails today',
+            'uv run pytest tests/k8s -k "render and (a or b)"',
+        ),
+        (
+            "uv run python -m pytest tests/k8s -q",
+            "uv run python -m pytest tests/k8s -q",
+        ),
+    ],
+)
+def test_already_met_plain_falsifier_command_is_cut_before_the_prose(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    falsifier: str,
+    command: str,
+) -> None:
+    """The runner is replaced: what is asserted is the argv taken from the line."""
+    repo = _worktree(tmp_path)
+    for name in ("tests/nodes/x/test_y.py", "tests/k8s/test_render.py"):
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text("def test_render_landing():\n    pass\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "targets")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    ran: list[list[str]] = []
+
+    def passing(
+        label: str,
+        text: str,
+        argv: list[str],
+        worktree: Path,
+        report: Path,
+        deadline: float,
+        limit: float,
+    ) -> ModelReadFirstReading:
+        ran.append(argv)
+        report.write_text('<testsuites><testsuite tests="1"/></testsuites>')
+        report.with_suffix(".standins").write_text("armed\n")
+        return ModelReadFirstReading(
+            label=label, command=text, exit_code=0, output_tail=""
+        )
+
+    monkeypatch.setattr(handler_rsd_read_first, "_run", passing)
+    result = _run(
+        tmp_path,
+        _line("AC1", falsifier),
+        repo=repo,
+        runners=(("uv", "run", "pytest"), ("uv", "run", "python", "-m", "pytest")),
+    )
+
+    assert result.verdict is EnumReadFirstVerdict.NOTHING_CHANGED, result.reason
+    assert [r.command for r in result.readings] == [command]
+    assert ran == [shlex.split(command)]
+
+
+def test_already_met_plain_falsifier_runs_real_pytest(tmp_path: Path) -> None:
+    lines = _line(
+        "AC1",
+        "python -m pytest tests/test_done.py -q -s -k built, failing at the merge base",
+    )
+    result = _run(tmp_path, lines)
+
+    assert result.verdict is EnumReadFirstVerdict.NOTHING_CHANGED, result.reason
+    assert "built-marker" in result.readings[0].output_tail
+
+
+@pytest.mark.parametrize(
+    ("falsifier", "needle"),
+    [
+        # A second file or option after the cut would be left out of the run.
+        ("python -m pytest tests/test_done.py -k built, tests/test_other.py", "cut"),
+        ("python -m pytest tests/test_done.py -k built with -m slow", "cut"),
+        # A second command after the cut would not be run.
+        (
+            "python -m pytest tests/test_done.py -k built, and python -m pytest tests/b",
+            "cut",
+        ),
+        # A stop word where an option's value belongs.
+        ("python -m pytest tests/test_done.py -k passes", "cut"),
+        # A comma or parenthesis inside a word.
+        ("python -m pytest tests/test_done.py::test_built[a,b]", "cut"),
+        ("python -m pytest tests/test_done.py -k built(x)", "cut"),
+        # An unclosed quote.
+        ("python -m pytest tests/test_done.py -k 'built fails", "cut"),
+        # Prose that no stop word ends is read as an argument and refused.
+        ("python -m pytest tests/test_done.py -k built exits 0", "missing file exits"),
+        ("python -m pytest tests/test_done.py && touch x", "&&"),
+        ("python -m pytest tests/test_absent.py fails today", "missing file"),
+        ("python -m pytest tests/test_done.py -q -k absent_name, red", "no test"),
+        ("python -m pytest fails at the merge base", "names no test file"),
+        ("run python -m pytest tests/test_done.py", "no runnable command"),
+    ],
+)
+def test_proceed_plain_falsifier_in_doubt(
+    tmp_path: Path, falsifier: str, needle: str
+) -> None:
+    _assert_proceed(_run(tmp_path, _line("AC1", falsifier)), "AC1", needle)
+
+
+# OMN-28221: the recorded case. The component calls a handler it holds; the test hands it its own handler, which
+# raises an error the real handler never raises (it returns a failed outcome instead), so the defect stays live.
+_REAL_HANDLER = """
+class Handler:
+    def handle(self, request):
+        return {"published": False}
+"""
+_COMPONENT = """
+def drain(handler, record):
+    try:
+        result = handler.handle(record)
+    except TimeoutError:
+        return "kept"
+    return "sent" if result["published"] else "dropped"
+"""
+_STAND_IN_TEST = """
+from product.component import drain
+
+
+class _ScriptedHandler:
+    def handle(self, request):
+        raise TimeoutError
+
+
+def test_timeout_keeps_the_record():
+    assert drain(_ScriptedHandler(), 1) == "kept"
+"""
+# Fakes that must stay NOTHING-CHANGED: an outside service's client, a test calling its own fake, a socket server's
+# argument-less handle, and the real handler over a faked broker.
+_OUTSIDE_FAKE_TEST = """
+from product.component import drain
+from product.real import Handler
+
+
+class _Broker:
+    def publish(self, request):
+        return {"published": True}
+
+
+class _Client:
+    def handle(self, request):
+        return {"published": True}
+
+
+class _Server:
+    def handle(self):
+        return None
+
+
+def test_real_handler_over_a_faked_broker():
+    assert drain(Handler(), 1) == "dropped"
+    assert _Broker().publish(1)["published"]
+
+
+def test_the_test_calls_its_own_fake():
+    assert _Client().handle(1)["published"]
+    _Server().handle()
+"""
+
+
+def _component_repo(tmp_path: Path, test_source: str) -> Path:
+    repo = _worktree(tmp_path)
+    (repo / "pytest.ini").write_text("[pytest]\npythonpath = .\n")
+    (repo / "product").mkdir()
+    (repo / "product" / "__init__.py").write_text("")
+    (repo / "product" / "real.py").write_text(_REAL_HANDLER)
+    (repo / "product" / "component.py").write_text(_COMPONENT)
+    (repo / "tests" / "test_component.py").write_text(test_source)
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "component")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    return repo
+
+
+_COMPONENT_COMMAND = "`python -m pytest tests/test_component.py -q` passes"
+
+
+def test_stand_in_handler_in_a_passing_falsifier_answers_proceed(
+    tmp_path: Path,
+) -> None:
+    repo = _component_repo(tmp_path, _STAND_IN_TEST)
+    result = _run(tmp_path, _line("AC1", _COMPONENT_COMMAND), repo=repo)
+
+    _assert_proceed(
+        result,
+        "AC1",
+        "tests/test_component.py:_ScriptedHandler.handle",
+        "add that failing test",
+    )
+    assert [r.exit_code for r in result.readings] == [0]
+
+
+def test_outside_fake_answers_nothing_changed(tmp_path: Path) -> None:
+    repo = _component_repo(tmp_path, _OUTSIDE_FAKE_TEST)
+    result = _run(tmp_path, _line("AC1", _COMPONENT_COMMAND), repo=repo)
+
+    assert result.verdict is EnumReadFirstVerdict.NOTHING_CHANGED, result.reason
+
+    # The same repository with the stand-in: the pass above was read with the watch on, not left unread.
+    (repo / "tests" / "test_component.py").write_text(_STAND_IN_TEST)
+    _git(repo, "commit", "-q", "-am", "stand-in")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _assert_proceed(
+        _run(tmp_path, _line("AC1", _COMPONENT_COMMAND), repo=repo),
+        "_ScriptedHandler.handle",
+    )
+
+
+def test_watch_not_loaded_answers_proceed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run that writes no watch file is one whose stand-ins are unread."""
+    monkeypatch.setattr(handler_rsd_read_first, "_WATCH_SUFFIX", ".unwritten")
+    real = handler_rsd_read_first._run
+
+    def without_watch_file(
+        label: str,
+        command: str,
+        argv: list[str],
+        worktree: Path,
+        report: Path,
+        deadline: float,
+        limit: float,
+    ) -> ModelReadFirstReading:
+        reading = real(label, command, argv, worktree, report, deadline, limit)
+        report.with_suffix(".unwritten").unlink()
+        return reading
+
+    monkeypatch.setattr(handler_rsd_read_first, "_run", without_watch_file)
+    result = _run(tmp_path, _line("AC1", _command("built")))
+
+    _assert_proceed(result, "AC1", "watch did not load")
+
+
+def test_node_loads_without_test_tools() -> None:
+    """The watch is a file the node copies into a falsifier's own run; no module the node loads imports pytest."""
+    code = (
+        "import sys; sys.modules['pytest'] = None; "
+        "import omnimarket.nodes.node_rsd_read_first_effect.runtime_rsd_read_first"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code], check=False, capture_output=True, text=True
+    )
+    assert done.returncode == 0, done.stderr

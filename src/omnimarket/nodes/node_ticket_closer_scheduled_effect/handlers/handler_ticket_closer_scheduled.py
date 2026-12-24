@@ -22,8 +22,10 @@ from datetime import UTC, datetime, timedelta
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.handlers.node_overlay_reader import (
-    NodeOverlayNotFoundError,
     load_structured_overlay,
+)
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    SETTINGS_UNLOADABLE_ERRORS,
 )
 from omnimarket.handlers.runtime_dispatch_budget import RUNTIME_DISPATCH_BUDGET_SECONDS
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
@@ -180,7 +182,7 @@ class HandlerTicketCloserScheduled:
     async def handle(self, request: ModelRuntimeTick) -> ModelTicketCloserResult | None:
         try:
             schedule = self._schedule_overlay()
-        except NodeOverlayNotFoundError as exc:
+        except SETTINGS_UNLOADABLE_ERRORS as exc:
             self._refusals.refuse(exc)
             return None
         now = request.now.astimezone(UTC)

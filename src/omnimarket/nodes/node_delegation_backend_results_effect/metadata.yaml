@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_delegation_backend_results_effect
+version: "0.1.0"
+description: "One read of the delegation projection per backend: runs, accepted by the quality gate, rejected, median latency and tokens per second over a window"
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_delegation_backend_results_effect: "omnimarket.nodes.node_delegation_backend_results_effect"
+capabilities:
+  standalone: true
+  full_runtime: true
+  requires_network: true
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: read
+dependencies:
+  - "omnibase_core>=0.39.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["effect", "delegation", "projection", "OMN-27910"]
+pack: "pipeline"
+display_name: "Delegation Backend Results Effect"
+node_role: "effect"

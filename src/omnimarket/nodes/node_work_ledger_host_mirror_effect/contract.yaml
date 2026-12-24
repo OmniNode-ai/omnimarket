@@ -80,3 +80,5 @@ delivery:
   tick_run_seconds: 100
   tick_start_allowance_seconds: 10
   projection_lag_seconds: 60
+  # Budget for a resumed tick's single re-read after a timeout.
+  resume_reread_budget_seconds: 90
