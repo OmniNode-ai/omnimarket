@@ -1,0 +1,10 @@
+# Written by node_code_finding_round_effect install (OMN-28236). Re-run it; do not hand-edit.
+[Unit]
+Description=One read-only round of code findings
+
+[Service]
+Type=oneshot
+ExecStart={python} -m omnimarket.nodes.node_code_finding_round_effect run --settings {settings}
+NoNewPrivileges=yes
+Nice=15
+TimeoutStartSec=3h
