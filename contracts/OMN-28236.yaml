@@ -1,0 +1,36 @@
+---
+schema_version: "1.0.0"
+ticket_id: "OMN-28236"
+title: "Agent messages: one row per message in the table, and the projection API serves them"
+summary: "The agent_messages projection keyed rows on the record's partition and offset alone, so a message sent twice made two rows, and its projection_api declared no bus_backed, so the read answered 503 not_yet_bus_backed. A readable row is now also unique by sender and message id (migration 0002, the writer's INSERT names no conflict target), and the exposure is declared bus_backed with its key columns. The lab dev member that consumes the topic from the dev bus is a change in the infrastructure repository and is not claimed here."
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-agent-messages-one-row-each-and-served"
+    statement: |-
+      A message is one row however often it was sent or delivered, and the projection API serves the rows.
+    acceptance:
+      - id: "AC1"
+        statement: |-
+          AC1: A message sent twice by one sender is one row -- falsifier: a resend adds a second row
+      - id: "AC2"
+        statement: |-
+          AC2: The agent message exposure is served -- falsifier: its read still answers `not_yet_bus_backed`
+evidence_requirements:
+  - kind: "tests"
+    description: "A resent message id from one sender is one row and the first is kept; two senders, records without a message id and refused records each keep their own rows; the exposure is served with its key columns."
+    command: "uv run pytest tests/unit/nodes/node_projection_agent_message -q"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28236-one-row-per-message-and-served"
+    description: "The message-id migration's index and the writer's INSERT keep one row for a resent message, and the exposure declares bus_backed with partition and offset as its key columns."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_projection_agent_message -q"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC1", "AC2"]
