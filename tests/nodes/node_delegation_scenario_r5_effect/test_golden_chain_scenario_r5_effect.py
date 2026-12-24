@@ -501,20 +501,16 @@ class NoTerminal:
         return None
 
 
-class UnansweredDelegator(RealDelegator):
-    """The production delegator over a handler that never answers."""
-
-    def _handler(self) -> NoTerminal:  # type: ignore[override]
-        return NoTerminal()
-
-
 def test_error_chain_a_probe_that_does_not_answer_is_a_red_run_with_a_readable_result(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The production delegator over a handler that never answers."""
+    monkeypatch.setattr(RealDelegator, "_handler", lambda *_: NoTerminal())
+
     def backend(inputs: ModelR5Inputs) -> ModelR5Backend:
         return ModelR5Backend(
             registry=ScriptedModelList(inputs.key_listed_models),
-            delegator=UnansweredDelegator(
+            delegator=RealDelegator(
                 inputs,
                 home=tmp_path / "probe-home",
                 work_dir=tmp_path / "probe-work",
