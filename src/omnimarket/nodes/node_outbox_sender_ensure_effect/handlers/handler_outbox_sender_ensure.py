@@ -53,7 +53,8 @@ Appender = Callable[[str, uuid.UUID], tuple[bool, str]]
 class ProtocolOutboxSettingStore(Protocol):
     """The settings store seam: one value by folder and name."""
 
-    async def read(self, folder: str, name: str) -> SecretStr | None: ...
+    async def read(self, folder: str, name: str) -> SecretStr | None:
+        """The value under ``folder`` and ``name``, or None when the store holds none."""
 
 
 def _expand(
@@ -107,7 +108,7 @@ def _count_and_oldest(directory: Path) -> tuple[int, float | None]:
 def _flock(path: Path) -> Iterator[bool]:
     """Yields whether the exclusive lock on ``path`` was free; holds it for the block."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o644)
+    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)

@@ -107,7 +107,7 @@ outbox_sender_ensure:
       directory:
         - "${ONEX_EMIT_EFFECT_SPOOL_DIR}"
         - "${XDG_RUNTIME_DIR}/onex/event-emit-effect-spool"
-        - "/tmp/onex-event-emit-effect-spool" # local-path-ok: the emit effect's own documented fallback
+        - "/tmp/onex-event-emit-effect-spool"
       age_limit_seconds: 3600
 
 topics:

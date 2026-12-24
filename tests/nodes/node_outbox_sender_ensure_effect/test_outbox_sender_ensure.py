@@ -18,6 +18,9 @@ from pathlib import Path
 import pytest
 from pydantic import SecretStr
 
+from omnimarket.handlers.handler_packaged_contract_loader import (
+    load_packaged_contract_section,
+)
 from omnimarket.nodes.node_ledger_row_grammar_compute.handlers.handler_ledger_row_grammar import (
     HandlerLedgerRowGrammar,
 )
@@ -28,7 +31,9 @@ from omnimarket.nodes.node_outbox_sender_ensure_effect.handlers.handler_outbox_s
     HandlerOutboxSenderEnsure,
 )
 from omnimarket.nodes.node_outbox_sender_ensure_effect.models.model_outbox_sender_ensure import (
+    ModelOutboxReport,
     ModelOutboxSenderEnsureCommand,
+    ModelOutboxSenderEnsureResult,
 )
 from omnimarket.nodes.node_outbox_sender_ensure_effect.runtime_outbox_sender_ensure import (
     load_config,
@@ -117,8 +122,8 @@ def _handler(
     )
 
 
-def _outbox(result: object, name: str):  # type: ignore[no-untyped-def]
-    return next(o for o in result.outboxes if o.name == name)  # type: ignore[attr-defined]
+def _outbox(result: ModelOutboxSenderEnsureResult, name: str) -> ModelOutboxReport:
+    return next(o for o in result.outboxes if o.name == name)
 
 
 def _starts(env: dict[str, str], count: int) -> list[dict[str, object]]:
@@ -151,8 +156,9 @@ def test_starts_one_sender_that_keeps_the_backlog(tmp_path: Path) -> None:
         assert _outbox(second, "hook_journal").sender == "running"
         assert len(_starts(env, 1)) == 1
         argv = starts[0]["argv"]
-        assert "--preserve-backlog" in argv  # type: ignore[operator]
-        assert argv[argv.index("--journal-dir") + 1] == str(journal)  # type: ignore[union-attr, index]
+        assert isinstance(argv, list)
+        assert "--preserve-backlog" in argv
+        assert argv[argv.index("--journal-dir") + 1] == str(journal)
         assert starts[0]["sid"] == starts[0]["pid"] != os.getsid(0)
         assert all(record.exists() for record in records)
     finally:
@@ -281,3 +287,14 @@ def test_the_command_line_entry_point_runs_on_an_empty_host(tmp_path: Path) -> N
     )
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout)["outboxes"][0]["name"] == "hook_journal"
+
+
+def test_the_contract_names_its_completed_event_as_terminal() -> None:
+    node = "node_outbox_sender_ensure_effect"
+    topics = load_packaged_contract_section(node, "topics")
+    consumed = load_packaged_contract_section(node, "externally_consumed_topics")
+    completed = "onex.evt.omnimarket.outbox-sender-ensure-completed.v1"
+    assert isinstance(topics, dict)
+    assert isinstance(consumed, list)
+    assert topics["outbox_sender_ensure_completed"] == completed
+    assert completed in consumed
