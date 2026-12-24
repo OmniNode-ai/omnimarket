@@ -42,6 +42,7 @@ A platform without MCP calls the command line from a shell.
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 from collections.abc import Callable
@@ -50,6 +51,9 @@ from typing import Any
 
 import click
 
+from omnimarket.nodes.node_agent_message_client_effect.concord_relay_settings import (
+    load_concord_relay_config,
+)
 from omnimarket.nodes.node_agent_message_client_effect.handlers.handler_agent_hub_relay import (
     AgentHubRelayRefusalError,
     HandlerAgentHubRelay,
@@ -60,6 +64,10 @@ from omnimarket.nodes.node_agent_message_client_effect.handlers.handler_agent_me
     kind_names,
     platform_names,
 )
+from omnimarket.nodes.node_agent_message_client_effect.handlers.handler_concord_relay import (
+    ConcordRelayRefusalError,
+    HandlerConcordRelay,
+)
 from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_hub_relay import (
     ModelAgentHubRelayConfig,
     ModelAgentHubRelayState,
@@ -68,8 +76,15 @@ from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_messag
     ModelAgentMessageReadRequest,
     ModelAgentMessageSendRequest,
 )
+from omnimarket.nodes.node_agent_message_client_effect.models.model_concord_relay import (
+    ModelConcordRelayRequest,
+    ModelConcordRelayState,
+)
 from omnimarket.nodes.node_agent_message_client_effect.models.refusal import (
     AgentMessageRefusalError,
+)
+from omnimarket.nodes.node_agent_message_client_effect.ports.protocol_concord_inbox import (
+    ConcordUnavailableError,
 )
 from omnimarket.nodes.node_agent_message_client_effect.render import (
     render_read,
@@ -505,6 +520,137 @@ def relay_agent_hub_command(
                 return
             time.sleep(interval)
     except AgentHubRelayRefusalError as refusal:
+        click.echo(f"refused: relay: {refusal}", err=True)
+        sys.exit(refusal.exit_code)
+    except AgentMessageRefusalError as refusal:
+        _refuse(refusal, as_json=False)
+
+
+def _load_concord_state(path: Path) -> ModelConcordRelayState:
+    if not path.exists():
+        return ModelConcordRelayState()
+    try:
+        return ModelConcordRelayState.model_validate_json(
+            path.read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        raise ConcordRelayRefusalError(
+            f"the state file {path} cannot be read as relay state"
+        ) from None
+
+
+def _save_concord_state(path: Path, state: ModelConcordRelayState) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    scratch = path.with_suffix(path.suffix + ".tmp")
+    descriptor = os.open(scratch, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+        stream.write(state.model_dump_json(indent=2))
+    scratch.replace(path)
+
+
+@agent_message_group.command("relay-concord")
+@click.option(
+    "--settings",
+    "settings_file",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="A YAML file of the contract's concord_relay keys that names the agent, the bus names and the allowlist.",
+)
+@click.option(
+    "--state-file",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="Where the relay keeps its position and dedup keys; else the settings' state_file.",
+)
+@click.option(
+    "--passes",
+    default=0,
+    type=int,
+    help="Stop after this many passes; 0 runs until stopped.",
+)
+@with_bus_options
+@click.pass_context
+def relay_concord_command(
+    ctx: click.Context,
+    settings_file: Path | None,
+    state_file: Path | None,
+    passes: int,
+    omnibase_path: Path | None,
+    bus: str,
+    bus_lane: str | None,
+    kafka_bootstrap: str | None,
+) -> None:
+    """Relay between one agent's Concord inbox and the agent message topic (OMN-17427).
+
+    Prints one JSON line per pass: ids carried each way and refusals by id, never message text. A
+    pass Concord or the bus fails says so on stderr, marks nothing unsent as sent, and is retried;
+    the run exits 3 when the last pass failed.
+    """
+    from omnimarket.nodes.node_agent_message_client_effect.adapter_concord_cli import (
+        ConcordCli,
+    )
+
+    try:
+        config = load_concord_relay_config(settings_file)
+        declared_state = config.state_file.strip()
+        if state_file is None and not declared_state:
+            raise ConcordRelayRefusalError(
+                "state_file is unset: name it in the settings file or pass --state-file"
+            )
+        path = state_file or Path(declared_state).expanduser()
+        _remember_bus(
+            ctx,
+            omnibase_path=omnibase_path,
+            bus=bus,
+            bus_lane=bus_lane or (None if kafka_bootstrap else config.bus_lane),
+            kafka_bootstrap=kafka_bootstrap,
+        )
+        runtime = _runtime(ctx)
+        concord = ConcordCli(
+            config.concord_command,
+            agent_id=config.concord_agent_id,
+            agent_kind=config.concord_agent_kind,
+            timeout=config.command_timeout_seconds,
+            environ=runtime.environ,
+        )
+        handler = HandlerConcordRelay()
+        done = 0
+        wait = 0.0
+        while True:
+            failure = ""
+            try:
+                report = handler.handle(
+                    ModelConcordRelayRequest(
+                        config=config, state=_load_concord_state(path)
+                    ),
+                    inbox=concord,
+                    runtime=runtime,
+                    checkpoint=lambda state: _save_concord_state(path, state),
+                )
+            except ConcordUnavailableError as down:
+                failure = str(down)
+            except AgentMessageRefusalError as refusal:
+                if refusal.exit_code == ConcordRelayRefusalError.exit_code:
+                    raise
+                failure = str(refusal)
+            done += 1
+            if failure:
+                click.echo(
+                    f"FAILED: relay pass, nothing unsent is marked sent: {failure}",
+                    err=True,
+                )
+                if passes and done >= passes:
+                    sys.exit(3)
+                wait = next_backoff(wait, config.interval_seconds)
+                time.sleep(wait)
+                continue
+            wait = 0.0
+            _save_concord_state(path, report.state)
+            click.echo(report.model_dump_json(exclude={"state"}))
+            if passes and done >= passes:
+                return
+            time.sleep(config.interval_seconds)
+    except ConcordRelayRefusalError as refusal:
         click.echo(f"refused: relay: {refusal}", err=True)
         sys.exit(refusal.exit_code)
     except AgentMessageRefusalError as refusal:

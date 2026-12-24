@@ -1,0 +1,54 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-24639"
+title: "Queue load refuses a falsifier that names a new test file in a src-frozen repository"
+summary: >-
+  The queue load refuses a code line whose quoted criteria name, in a falsifier command, a test file that is absent at the
+  base of a repository holding a src-freeze declaration, naming where the declaration sends the work. The other criteria of
+  the ticket stay open.
+delivers: ["AC5"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn24639-src-frozen-falsifier"
+    statement: "a falsifier that needs a new code file in a src-frozen repository is refused at queue load"
+    acceptance:
+      - id: "AC5"
+        statement: "AC5: queue load refuses a code line whose quoted ticket criteria name, in a falsifier command, a test file that is absent at the base of a repository that src-freeze closes to new code files, naming the destination repository, with no add verb needed -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect -q -k frozen_falsifier_file fails at the merge base and passes on the change"
+evidence_requirements:
+  - kind: "tests"
+    description: "The queue door cases pass at the pushed head."
+    command: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_frozen_falsifier.py -q --no-cov -p no:randomly"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn24639-src-frozen-falsifier"
+    description: >-
+      The two recorded criteria lines are refused and an existing test file is kept. The refusal cases fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC5"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_frozen_falsifier.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn24639-deploy-head-content"
+    description: >-
+      Deploy-gate evidence: the queue door's load changes and no topic, migration or image is added. Reads the checked-out
+      head's load path.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "grep -F 'base_file=base_file_reader(*at_base)' src/omnimarket/nodes/node_lab_fill_temporal_effect/runtime_lane_queue_fill.py"
+        cwd: "."
+  - id: "dod-omn24639-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the queue door cases pass.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-24639 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_frozen_falsifier.py -q --no-cov -p no:randomly"
+        cwd: "."

@@ -9368,6 +9368,7 @@
         "node_lab_state_alarm_scheduled_effect",
         "node_lab_test_harness_schedule_compute",
         "node_landing_canary_scheduled_effect",
+        "node_landing_temporal_workflow",
         "node_lane_fill_tick_effect",
         "node_lane_result_sweep_scheduled_effect",
         "node_ledger_outbox_drain_scheduled_effect",

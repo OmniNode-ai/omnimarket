@@ -56,11 +56,13 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     named_prs,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
+    NO_HOST,
     ModelPlacementVerdict,
     judge,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     READ_AT_FIX,
+    BaseFileReader,
     KeptOut,
     ModelFrozenRepo,
     OpenChanges,
@@ -199,6 +201,8 @@ class ModelLaneQueueBounds(BaseModel):
     max_attempts: int = Field(ge=1)
     #: This many no-host or host-fault answers in a row, with no line placed between them, stop the run.
     max_stop_answers_in_a_row: int = Field(ge=1)
+    #: A line's host cell that pins no host: the runner places it on any host with a free slot.
+    pool_host: str = Field(min_length=1)
     #: A run that placed under this share of ``min(room, pending)`` is flagged in its answer.
     shortfall_percent: int = Field(ge=1, le=100)
     #: A started line with no CLAIM is left alone this long: its runner may still be placing the lane.
@@ -285,6 +289,7 @@ def parse_line(
     open_changes: OpenChanges | None = None,
     dev_read_prefix: str = "",
     frozen_repos: Mapping[str, ModelFrozenRepo] | None = None,
+    base_file: BaseFileReader | None = None,
 ) -> ModelLaneQueueLine:
     cells = text.rstrip("\n").split("\t")
     if len(cells) not in (len(COLUMNS) - 1, len(COLUMNS)):
@@ -308,6 +313,7 @@ def parse_line(
         open_changes=open_changes,
         dev_read_prefix=dev_read_prefix,
         frozen_repos=frozen_repos,
+        base_file=base_file,
     ):
         raise LaneQueueError(f"{line.lane} refused at intake: " + "; ".join(problems))
     return line
@@ -338,6 +344,7 @@ def split_lines(
     open_changes: OpenChanges | None = None,
     dev_read_prefix: str = "",
     frozen_repos: Mapping[str, ModelFrozenRepo] | None = None,
+    base_file: BaseFileReader | None = None,
 ) -> tuple[dict[str, str], tuple[ModelLineRefusal, ...]]:
     """The queue file's lines by lane name, and each refused line: one that is not a lane, one that the runner's brief check
     will certainly refuse (``queue_intake``), one with no Read at line when ``require_read_at``, or a name used for two lines. A refused line never stops the others."""
@@ -349,7 +356,7 @@ def split_lines(
         lane, ticket = _cells_named(raw)
         try:
             line = parse_line(
-                raw, kept_out, open_changes, dev_read_prefix, frozen_repos
+                raw, kept_out, open_changes, dev_read_prefix, frozen_repos, base_file
             )
         except LaneQueueError as exc:
             refused.append(ModelLineRefusal(lane=lane, ticket=ticket, reason=str(exc)))
@@ -917,7 +924,8 @@ def launch_tick(
     uncounted. At most ``fill`` lines are placed (every leased one when it is None), so a run may lease more lines than its
     room and still never pass it: a refused line's slot goes to the next, and the lines left over go back uncounted. A worker that finishes a line takes the next leased one, so a refused line costs only its own attempt. Once
     ``bounds.max_stop_answers_in_a_row`` placements in a row find no host, or that this host cannot place, the lines not
-    yet started go back; a placed line starts the count again."""
+    yet started go back; a placed line starts the count again. A host-pinned line that finds no host asked one host
+    only, so it is not counted."""
     stopped = Event()
     stop_answers = 0
     counting = Lock()
@@ -940,12 +948,14 @@ def launch_tick(
         finally:
             room.settle(placed=held)
 
-    def count(verdict: ModelPlacementVerdict) -> None:
+    def count(verdict: ModelPlacementVerdict, host: str) -> None:
         nonlocal stop_answers
         with counting:
             if verdict.action == "placed":
                 stop_answers = 0
-            elif verdict.stops_run:
+            elif verdict.stops_run and (
+                verdict.reason != NO_HOST or host == bounds.pool_host
+            ):
                 stop_answers += 1
                 if stop_answers >= bounds.max_stop_answers_in_a_row:
                     stopped.set()
@@ -1000,7 +1010,7 @@ def launch_tick(
             attempts=int(row.get("attempts", 0)),
             max_attempts=bounds.max_attempts,
         )
-        count(verdict)
+        count(verdict, line.host)
         if verdict.action == "placed":
             queue.complete(lane, plan.placer)
         else:

@@ -20,6 +20,7 @@ from itertools import dropwhile, takewhile
 from pathlib import Path
 from typing import Any, NamedTuple
 
+import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.handlers.rules_frozen_repo import frozen_destination
@@ -79,6 +80,14 @@ _PATCH_ONLY = re.compile(r"(?<![\w-])patch-only=(\S*)")
 _TICKET = re.compile(r"OMN-\d+")
 #: Newest partial reading TERMINAL time of a ticket (None when it has none or its newest reading ended done).
 PartialAt = Callable[[str], str | None]
+#: ``(repo, base, path)`` to the file's text at ``origin/<base>`` of the canonical clone, or None when it cannot be read.
+BaseFileReader = Callable[[str, str, str], str | None]
+#: The file by which a repository declares that src-freeze closes it to new code files.
+SRC_FREEZE_DECLARATION = "config/migration/destinations.yaml"
+#: A test file as a falsifier command names it, its ``::`` selector and leading ``./`` left off.
+_TEST_FILE = re.compile(
+    r"(?<![\w./-])(?:\./)?((?:[\w.-]+/)*tests/(?:[\w.-]+/)*[\w.-]+\.py)\b"
+)
 #: Time of the latest dev image roll.
 RollAt = Callable[[], str | None]
 
@@ -233,6 +242,7 @@ def intake_problems(
     dev_read_prefix: str = "",
     live_criteria: Collection[str] = (),
     frozen_repos: Mapping[str, ModelFrozenRepo] | None = None,
+    base_file: BaseFileReader | None = None,
 ) -> tuple[str, ...]:
     """Every refusal of the runner's own checks that the line's cells show."""
     problems: list[str] = []
@@ -270,6 +280,10 @@ def intake_problems(
     problems.extend(_docker_dev_read_refusals(brief, dev_read_prefix))
     if pr == "-":
         problems.extend(_frozen_repo_refusals(repo, brief, frozen_repos or {}))
+    if base_file is not None and repo:
+        problems.extend(
+            _src_frozen_refusals(ticket, repo, brief, frozen_repos or {}, base_file)
+        )
     if pr == "-" and open_changes is not None and repo:
         named = set(_NAMES_CHANGE.findall(_unfenced(brief)))
         problems.extend(
@@ -290,20 +304,14 @@ ConfigReader = Callable[[str, str], str | None]
 _COMMENT_REF = re.compile(r"(?<=[\w.-])#(?=\d)")
 
 
-def base_config_reader(clone_root: Path, timeout_seconds: int) -> ConfigReader:
-    """Read a repository's pre-commit config at ``origin/<base>`` of its canonical clone, never its working tree."""
+def base_file_reader(clone_root: Path, timeout_seconds: int) -> BaseFileReader:
+    """Read one file of a repository at ``origin/<base>`` of its canonical clone, never its working tree."""
 
-    def read(repo: str, base: str) -> str | None:
+    def read(repo: str, base: str, path: str) -> str | None:
         clone = clone_root / repo.split("/")[-1]
         try:
             shown = subprocess.run(
-                [
-                    "git",
-                    "-C",
-                    str(clone),
-                    "show",
-                    f"origin/{base}:.pre-commit-config.yaml",
-                ],
+                ["git", "-C", str(clone), "show", f"origin/{base}:{path}"],
                 capture_output=True,
                 text=True,
                 timeout=timeout_seconds,
@@ -314,6 +322,12 @@ def base_config_reader(clone_root: Path, timeout_seconds: int) -> ConfigReader:
         return shown.stdout if shown.returncode == 0 else None
 
     return read
+
+
+def base_config_reader(clone_root: Path, timeout_seconds: int) -> ConfigReader:
+    """Read a repository's pre-commit config at ``origin/<base>`` of its canonical clone."""
+    read = base_file_reader(clone_root, timeout_seconds)
+    return lambda repo, base: read(repo, base, ".pre-commit-config.yaml")
 
 
 def repo_checks_block(brief: str, read_config: ConfigReader) -> str:
@@ -521,6 +535,66 @@ def _frozen_repo_refusals(
         f"there; fix: build it at {destination} and name that repository and site, or, for a live fault in code that has "
         "not moved yet, carry `patch-only=OMN-<n>` naming the ticket that moves it and make the file no larger"
     ]
+
+
+def _src_frozen_refusals(
+    ticket: str,
+    repo: str,
+    brief: str,
+    frozen_repos: Mapping[str, ModelFrozenRepo],
+    base_file: BaseFileReader,
+) -> list[str]:
+    """SRC-FROZEN-TEST for a test file a quoted falsifier names that a src-frozen repository lacks at its base.
+
+    A file that exists at the base is an edit and passes. A repository whose declaration cannot be read refuses nothing.
+    """
+    if is_read_only(brief):
+        return []
+    named = dict.fromkeys(
+        path
+        for criterion in _quoted(ticket, brief)
+        for path in _TEST_FILE.findall(criterion.partition("falsifier:")[2])
+    )
+    if not named:
+        return []
+    short = repo.split("/")[-1]
+    base = next(
+        (
+            m["base"]
+            for m in _SITE_LINE.finditer(_own_lines(brief))
+            if m["repo"] == short
+        ),
+        "HEAD",
+    )
+    declared = base_file(short, base, SRC_FREEZE_DECLARATION)
+    if declared is None:
+        return []
+    new = [path for path in named if base_file(short, base, path) is None]
+    if not new:
+        return []
+    destinations = yaml.safe_load(declared)
+    fallback = destinations["unlisted"]["destination"]
+    out: list[str] = []
+    for path in new:
+        covering = [
+            (len(prefix), item["destination"])
+            for item in destinations["items"]
+            for prefix in item["prefixes"]
+            if path.startswith(prefix)
+        ]
+        destination = (
+            frozen_repos[short].destination
+            if short in frozen_repos
+            else max(covering)[1]
+            if covering
+            else fallback
+        )
+        out.append(
+            f"SRC-FROZEN-TEST: a falsifier names {path}, which {short} lacks at origin/{base}, and src-freeze refuses "
+            f"a new code file there; fix: build it at {destination} and name that repository and its test file, or "
+            "change the criterion to a test file that exists at the base"
+        )
+    return out
 
 
 def _quoted(ticket: str, brief: str) -> list[str]:
