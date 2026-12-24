@@ -107,7 +107,7 @@ class Env:
         self.rows.append(text)
         return (not self.append_rc, "append failed" if self.append_rc else "")
 
-    def claim_rows(self) -> tuple[str, ...]:
+    def claim_rows(self, *_: object) -> tuple[str, ...]:
         """The bus reader double: the scratch rows this test wrote, unread when absent."""
         if self.read_error is not None:
             raise self.read_error

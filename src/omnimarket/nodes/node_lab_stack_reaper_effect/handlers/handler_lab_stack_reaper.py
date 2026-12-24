@@ -255,7 +255,7 @@ class HandlerLabStackReaper:
             # Validate the entire store before any removal: corrupt/unreadable is not unleased.
             records = {project: store.read(project) for project in projects}
             lanes, tickets, inventory = self._judged(request, records, end)
-            self._claim_rows = read_claim_rows(self._read_rows)
+            self._claim_rows = read_claim_rows(self._read_rows, lanes, tickets)
             closed = closed_claims(self._claim_rows, now, lanes, tickets)
             protected, names, _ = declared(request)
             listing = self._listing(request, end)
@@ -376,9 +376,7 @@ class HandlerLabStackReaper:
         With harnesses enabled it also returns the one container inventory it read, which the
         harness judgement reuses, so a pass lists and inspects the daemon once up front.
         """
-        lanes = {
-            lease.lane.lower() for record in records.values() for lease in record.leases
-        }
+        lanes = {lease.lane for record in records.values() for lease in record.leases}
         tickets: set[str] = set()
         inventory: tuple[list[str], list[dict[str, Any]]] | None = None
         if request.harnesses:
@@ -398,7 +396,7 @@ class HandlerLabStackReaper:
                 if not harness:
                     continue
                 tickets |= set().union(*(tickets_of(key) for key in harness))
-                if lane := str(labels.get("com.omninode.lane", "")).lower():
+                if lane := str(labels.get("com.omninode.lane", "")):
                     lanes.add(lane)
         return lanes, tickets, inventory
 

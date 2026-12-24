@@ -105,3 +105,9 @@ decision_pin:
   also_pinned: [src/omnimarket/nodes/node_pr_lifecycle_triage_compute]
 metadata:
   transport_type: inmemory
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run can start a second fix lane. The dispatched mark is written only after the lane has started."
