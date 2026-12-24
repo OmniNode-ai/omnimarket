@@ -314,3 +314,65 @@ def test_the_contract_declares_the_host_unit_and_the_installer_schedules_it() ->
     assert str(declared["module"]).startswith(
         "omnimarket.nodes.node_ci_job_record_collect_effect."
     )
+
+
+def test_declared_below_computed_names_the_repository_and_job(tmp_path: Path) -> None:
+    # 38 min successes size the job at 38 x 1.25 = 47.5, rounded up to 50.
+    logs = {
+        "r1/Worker_a.log": _log(1, 38, "Succeeded", job="slow"),
+        "r1/Worker_b.log": _log(2, 30, "Succeeded", job="slow"),
+        # A failed run is not a finished duration and sizes nothing.
+        "r1/Worker_c.log": _log(3, 39, "Failed", job="quick"),
+        "r1/Worker_d.log": _log(4, 10, "Succeeded", job="quick"),
+        # 32 min sizes to exactly the declared 40: not below it.
+        "r1/Worker_e.log": _log(5, 32, "Succeeded", job="exact"),
+    }
+    result = _tick(tmp_path, logs, _Deliver())
+
+    assert [
+        (f.repository, f.job, f.declared_limit_minutes, f.computed_limit_minutes)
+        for f in result.declared_below_computed
+    ] == [("ExampleOrg/example-repo", "slow", 40, 50)]
+
+
+def test_declared_below_computed_counts_a_cut_run_as_censored_at_its_limit(
+    tmp_path: Path,
+) -> None:
+    logs = {
+        "r1/Worker_a.log": _log(1, 46, job="cut"),
+        # Cancelled well before its limit: says nothing about the duration.
+        "r1/Worker_b.log": _log(2, 39, job="stopped-early", result="Canceled"),
+    }
+    result = _tick(tmp_path, logs, _Deliver())
+
+    (finding,) = result.declared_below_computed
+    assert finding.job == "cut"
+    # The 40 min limit enters the sample, never the 46 min the log ran to.
+    assert (finding.computed_limit_minutes, finding.censored_runs) == (50, 1)
+
+
+def test_declared_below_computed_reads_stored_records_and_the_newest_limit(
+    tmp_path: Path,
+) -> None:
+    _tick(tmp_path, {"r1/Worker_a.log": _log(1, 38, "Succeeded")}, _Deliver())
+    later = _tick(tmp_path, {}, _Deliver())
+    assert [f.job for f in later.declared_below_computed] == ["plugin-serial-tests"]
+
+    # A probe judges what it read without writing it.
+    probed = _tick(
+        tmp_path / "empty",
+        {"r1/Worker_a.log": _log(1, 38, "Succeeded")},
+        _Deliver(),
+        probe=True,
+    )
+    assert [f.job for f in probed.declared_below_computed] == ["plugin-serial-tests"]
+
+    # The limit the newest run declared is the one judged.
+    raised = _tick(
+        tmp_path,
+        {"r2/Worker_b.log": _log(2, 39, "Succeeded")},
+        _Deliver(),
+        limit=60,
+        now=_NOW + timedelta(minutes=10),
+    )
+    assert raised.declared_below_computed == ()

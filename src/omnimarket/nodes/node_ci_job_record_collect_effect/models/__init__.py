@@ -26,6 +26,21 @@ class ModelDeclaredLimit(BaseModel):
     source: str
 
 
+class ModelCiJobLimitFinding(BaseModel):
+    """A job whose declared limit is below the one its collected records compute."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    repository: str
+    job: str
+    declared_limit_minutes: int
+    computed_limit_minutes: int
+    #: Successful and cut runs the computed limit comes from.
+    sampled_runs: int
+    #: Of those, the runs cut at their limit.
+    censored_runs: int
+
+
 class ModelCiJobCollectResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -40,10 +55,13 @@ class ModelCiJobCollectResult(BaseModel):
     limit_hits: int
     alarms_raised: int
     alarms_failed: int
+    #: Over every stored record and this tick's reads, by repository then job.
+    declared_below_computed: tuple[ModelCiJobLimitFinding, ...] = ()
 
 
 __all__ = [
     "ModelCiJobCollectRequest",
     "ModelCiJobCollectResult",
+    "ModelCiJobLimitFinding",
     "ModelDeclaredLimit",
 ]

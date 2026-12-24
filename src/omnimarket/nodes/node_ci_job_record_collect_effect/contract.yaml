@@ -13,7 +13,15 @@ description: >
   On a host timer, read the finished job records in the worker logs of this host's CI runner containers, store one
   typed record per job (repository, job, start, end, conclusion, declared limit) and hand one alarm per job ended
   at its declared limit, once per job, to node_lab_alarm_deliver_effect. The declared limit is read from the job's
-  workflow file in the registry clone. It classifies and sizes nothing else.
+  workflow file in the registry clone. Each tick also names, per repository and job, every declared limit below the
+  limit computed from the collected records.
+
+settings:
+  defaults:
+    # Computed limit of a job: this percentile of its durations, times the headroom, rounded up to this step.
+    limit_percentile: 99
+    limit_headroom_factor: 1.25
+    limit_round_up_minutes: 5
 
 handler:
   module: omnimarket.nodes.node_ci_job_record_collect_effect.handlers.handler_ci_job_record_collect

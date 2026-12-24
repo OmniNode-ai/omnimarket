@@ -23,6 +23,9 @@ from omnimarket.models.lab_alarm_delivery import (
     ModelLabAlarmDeliveryRequest,
     ModelLabAlarmDeliveryResult,
 )
+from omnimarket.nodes.node_ci_job_record_collect_effect.handlers.declared_limit_check import (
+    declared_below_computed,
+)
 from omnimarket.nodes.node_ci_job_record_collect_effect.handlers.worker_log_parse import (
     ParsedJob,
     parse_worker_log,
@@ -77,6 +80,7 @@ class HandlerCiJobRecordCollect:
     def _tick(self, request: ModelCiJobCollectRequest) -> ModelCiJobCollectResult:
         read = stored = unfinished = unknown = hits = 0
         unreadable: list[str] = []
+        judged: dict[Path, ModelCiJobRecord] = {}
         timeout_s = request.read_timeout_seconds
         for name in self._logs.names(timeout_s=timeout_s):
             seen = self._state_dir / "seen" / _digest(name)
@@ -94,9 +98,10 @@ class HandlerCiJobRecordCollect:
             record = self._record(parsed, timeout_s)
             unknown += record.declared_limit_minutes is None
             hits += record.ended_at_declared_limit
+            path = self._record_path(record)
+            judged[path] = record
             if request.probe:
                 continue
-            path = self._record_path(record)
             if not path.exists():
                 _write(path, record.model_dump_json())
                 stored += 1
@@ -115,6 +120,9 @@ class HandlerCiJobRecordCollect:
             limit_hits=hits,
             alarms_raised=raised,
             alarms_failed=failed,
+            declared_below_computed=declared_below_computed(
+                (self._stored() | judged).values()
+            ),
         )
 
     def _record(self, parsed: ParsedJob, timeout_s: float) -> ModelCiJobRecord:
@@ -139,6 +147,12 @@ class HandlerCiJobRecordCollect:
             job_id=parsed.job_id,
             display_name=parsed.display_name,
         )
+
+    def _stored(self) -> dict[Path, ModelCiJobRecord]:
+        return {
+            path: ModelCiJobRecord.model_validate_json(path.read_bytes())
+            for path in (self._state_dir / "records").glob("*.json")
+        }
 
     def _record_path(self, record: ModelCiJobRecord) -> Path:
         name = _digest(record.repository, record.run_id, record.job_id)
