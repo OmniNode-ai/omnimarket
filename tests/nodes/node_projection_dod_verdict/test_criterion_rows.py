@@ -25,6 +25,7 @@ from omnimarket.models.model_dod_verify_state import (
     EnumEvidenceCheckStatus,
     ModelEvidenceCheckResult,
 )
+from omnimarket.models.model_projection_request import ModelProjectionRequest
 from omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify import (
     HandlerDodVerify,
 )
@@ -206,29 +207,24 @@ class _Db:
         ]
 
 
-async def _project(db: _Db, payload: dict[str, Any]) -> dict[str, Any]:
+def _project(db: _Db, payload: dict[str, Any]) -> dict[str, Any]:
+    """One message through the runtime's entry, with the database replaced."""
     writer = DodVerdictProjectionWriter()
-    writer._db = db  # type: ignore[assignment]
-    return await writer._project_one_message(
-        writer.topics[0],
-        payload,
-        None,  # type: ignore[arg-type]
-    )
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(writer, "_db", db)
+        return writer.project_request(ModelProjectionRequest(payload=payload))
 
 
-@pytest.mark.asyncio
-async def test_criterion_rows_replay_adds_no_row_and_a_later_run_keeps_the_old() -> (
-    None
-):
+def test_criterion_rows_replay_adds_no_row_and_a_later_run_keeps_the_old() -> None:
     db = _Db()
 
-    first = await _project(db, _payload())
-    replay = await _project(db, _payload())
+    first = _project(db, _payload())
+    replay = _project(db, _payload())
     later = _payload(
         correlation_id=UUID("11111111-1111-4111-8111-111111111111"),
         completed_at=datetime(2026, 12, 24, 10, 0, tzinfo=UTC),
     )
-    second = await _project(db, later)
+    second = _project(db, later)
 
     assert first["criterion_rows_written"] == 2
     assert replay["criterion_rows_written"] == 0
@@ -236,25 +232,23 @@ async def test_criterion_rows_replay_adds_no_row_and_a_later_run_keeps_the_old()
     assert len(db.criteria) == 4
 
 
-@pytest.mark.asyncio
-async def test_criterion_rows_replay_refuses_an_event_without_results() -> None:
+def test_criterion_rows_replay_refuses_an_event_without_results() -> None:
     db = _Db()
     # A run that names no criterion publishes no criterion_results field.
     payload = _payload(criteria=())
     assert "criterion_results" not in payload
 
-    report = await _project(db, payload)
+    report = _project(db, payload)
 
     assert report["criterion_rows_refusal"] == "no_criterion_results"
     assert report["criterion_rows_written"] == 0
     assert db.criteria == {}
 
 
-@pytest.mark.asyncio
-async def test_criterion_rows_replay_stores_no_row_for_a_rehearsal() -> None:
+def test_criterion_rows_replay_stores_no_row_for_a_rehearsal() -> None:
     db = _Db()
 
-    report = await _project(db, _payload(dry_run=True))
+    report = _project(db, _payload(dry_run=True))
 
     assert report["criterion_rows_written"] == 0
     assert db.criteria == {}
@@ -279,7 +273,9 @@ class _Collector:
         return [_check("dod-1", EnumEvidenceCheckStatus.VERIFIED, ("AC1",))]
 
 
-def test_criterion_rows_from_a_verification_run_of_a_two_criterion_contract() -> None:
+def test_criterion_rows_from_a_verification_run_of_a_two_criterion_contract(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Contract to stored row: the criterion no item binds is there, unproven."""
     contract = {
         "requirements": [
@@ -294,7 +290,7 @@ def test_criterion_rows_from_a_verification_run_of_a_two_criterion_contract() ->
         "dod_evidence": [{"id": "dod-1", "binds_ac": ["AC1"]}],
     }
     handler = HandlerDodVerify()
-    handler._make_collector = lambda: _Collector(contract)  # type: ignore[assignment,method-assign,return-value]
+    monkeypatch.setattr(handler, "_make_collector", lambda: _Collector(contract))
     command = ModelDodVerifyStartCommand(
         correlation_id=CORRELATION,
         ticket_id="OMN-28271",
