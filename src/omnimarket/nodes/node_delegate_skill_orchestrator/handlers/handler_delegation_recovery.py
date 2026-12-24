@@ -84,7 +84,8 @@ class HandlerDelegationRecovery:
                 execution_duration_ms=max(
                     0, int((now - claim.claimed_at).total_seconds() * 1000)
                 ),
-                budget_evidence=result.budget_evidence,
+                budget_evidence=result.budget_evidence or ctx.budget_evidence,
+                budget_source=ctx.budget_source,
             )
         ).model_copy(
             update={

@@ -48,6 +48,7 @@ class ModelJobFailureRules(BaseModel):
     min_failed_runs: int = Field(ge=2)
     min_unit_restarts: int = Field(ge=2)
     restart_window_minutes: int = Field(gt=0)
+    host_unit_journal_command: str = Field(min_length=1)
 
 
 class ModelFailureAlarmRules(BaseModel):

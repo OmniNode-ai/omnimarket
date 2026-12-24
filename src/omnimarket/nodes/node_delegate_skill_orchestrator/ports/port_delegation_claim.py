@@ -104,11 +104,24 @@ class ModelDelegationClaimOutcome:
     loss and only once the original run has recorded one, which is why it is
     optional even when the claim was lost: a redelivery can arrive while the
     first attempt is still in flight, and the honest answer then is "somebody
-    else owns this and has not finished".
+    else owns this and has not finished". ``content_conflict`` marks a loss
+    where this delivery id first arrived with different content (OMN-27774).
     """
 
     won: bool
     served_terminal: dict[str, object] | None = None
+    content_conflict: bool = False
+
+
+def _stored_input_identity(raw: object) -> str | None:
+    """The input digest of a stored reap context, ``None`` when it names none."""
+    try:
+        context = ModelDelegationReapContext.model_validate_json(str(raw))
+    except ValueError:
+        return None
+    if context.request is None:
+        return None
+    return request_input_identity(context.request)
 
 
 @dataclass(frozen=True)
@@ -342,12 +355,21 @@ class DelegationClaimPort:
     ) -> ModelDelegationClaimOutcome:
         mine = datetime.now(UTC).isoformat()
         if reap_context is not None:
-            self._insert_only(
+            offered = reap_context.model_dump_json()
+            stored = self._insert_only(
                 f"{REAP_CONTEXT_PREFIX}{delivery_id}",
                 str(correlation_id),
-                reap_context.model_dump_json(),
+                offered,
                 mine,
             )
+            # OMN-27774: the row keeps the FIRST delivery's request, so the
+            # returned value says whether this delivery asks for the same thing.
+            first = _stored_input_identity(
+                stored[0].get("terminal_json") if stored else None
+            )
+            second = _stored_input_identity(offered)
+            if first is not None and second is not None and first != second:
+                return ModelDelegationClaimOutcome(won=False, content_conflict=True)
         # OMN-27775: the verdict token is per attempt, not a bare instant. Two
         # in-flight deliveries that read the same clock tick would otherwise
         # both see their own value come back and both dispatch.

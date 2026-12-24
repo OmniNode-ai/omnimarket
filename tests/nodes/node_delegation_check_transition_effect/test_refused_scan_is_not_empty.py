@@ -48,6 +48,25 @@ CONDITION = "delegation_check_scan_refused"
 ALARM_TOPIC = TOPICS["alarm_delivery_requested"]
 
 
+class _Clock:
+    """The handler's process clock, moved to each tick's time: the ticks here are minutes apart in real time too."""
+
+    def __init__(self) -> None:
+        self.seconds = 0.0
+
+    def monotonic(self) -> float:
+        return self.seconds
+
+
+CLOCK = _Clock()
+
+
+@pytest.fixture(autouse=True)
+def _clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    CLOCK.seconds = 0.0
+    monkeypatch.setattr(module, "time", CLOCK)
+
+
 class _Bus(RecordingPublisher):
     """The bus the handler opens for itself on a refused tick; ``broken`` refuses every publish."""
 
@@ -103,6 +122,7 @@ def bus(monkeypatch: pytest.MonkeyPatch) -> _Bus:
 
 
 def _tick(minute: int = 0, **over: object) -> ModelRegressionScanRequest:
+    CLOCK.seconds = minute * 60.0
     return ModelRegressionScanRequest.model_validate(
         {"now": NOW + timedelta(minutes=minute), **over}
     )

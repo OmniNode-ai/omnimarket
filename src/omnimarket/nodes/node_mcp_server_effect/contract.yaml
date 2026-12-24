@@ -44,6 +44,12 @@ dependencies:
     module: omnimarket.nodes.node_mcp_server_effect.ports.protocol_mcp_registry_reader
     description: Reads every registration row with its contract's mcp block; the node refuses to start without it
     required: true
+  - name: event_bus
+    dependency_type: protocol
+    class_name: ProtocolEventBusPublisher
+    module: omnibase_core.protocols.event_bus
+    description: The runtime's event bus; every admitted tools/call is published and answered over it
+    required: true
 
 # Declared dependency injection (OMN-15920). The runtime builds HandlerMcpToolsList with no
 # argument; the handler takes its `registry` dependency from registry_factory, a callable this
@@ -71,6 +77,8 @@ config:
 http_mount:
   factory: "omnimarket.nodes.node_mcp_server_effect.handlers.http_app:create_mounted_app"
   path_prefix: "/mcp"
+  # The runtime resolves the dependencies above and passes them to the factory.
+  inject_dependencies: true
 
 descriptor:
   node_archetype: effect
