@@ -67,8 +67,11 @@ class Reply:
             {k: v for k, v in part.items() if v is not None and k != "error"}
         )
         if error := part.get("error"):  # it failed half way, and says why
-            told = isinstance(error, dict) and error.get("message")
-            self._body["error"] = error if told else {"message": str(error)}
+            told = error if isinstance(error, dict) else {"message": error}
+            words = told.get("message")
+            if not isinstance(words, str) or not words.strip():
+                words = repr(error)
+            self._body["error"] = {**told, "message": words}
             self.ended = True
         for choice in part.get("choices") or ():
             if choice.get("index"):  # one answer was asked for

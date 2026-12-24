@@ -35,6 +35,8 @@ Failure modes:
       for the whole one.
   A19 the error that comes half way is only words or only a number, or an empty one comes
       after it, and nobody sees it: a part of an answer is taken for the whole one.
+  A20 the error comes while the model asks for a file: the file is read, the model is
+      asked again, and what the server said is lost.
 """
 
 from __future__ import annotations
@@ -42,6 +44,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Iterable, Iterator
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -55,6 +58,10 @@ from omnimarket.handlers.answer_parts import (
 )
 from omnimarket.inference.provider_response_error import provider_error_from_body
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.read_only_file_tools import (
+    ReadOnlyFileTools,
+    run_tool_loop,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.transport import (
     read_in_parts,
 )
@@ -268,8 +275,16 @@ def test_an_error_that_is_none_does_not_end_the_answer(none: object) -> None:
 @pytest.mark.parametrize("after", [[], [{"error": ""}], [{"error": {}}]])
 @pytest.mark.parametrize(
     "said",
-    ["it went away", {"code": 502}, {"message": "it went away"}],
-    ids=["words", "a number", "both"],
+    [
+        "it went away",
+        {"code": 502},
+        {"message": "it went away"},
+        {"message": 502},
+        {"message": ["it", "went"], "code": 502},
+        {"message": " ", "code": 502},
+        " ",
+    ],
+    ids=["words", "a code", "a message", "no text", "a list", "blank", "a space"],
 )
 def test_an_error_half_way_is_seen_whatever_its_form(
     said: object, after: list[dict[str, Any]]
@@ -281,7 +296,9 @@ def test_an_error_half_way_is_seen_whatever_its_form(
         raise httpx.RemoteProtocolError("cut off")
 
     body, _, _ = _read(_Slow(written(), 0))
-    assert provider_error_from_body(body) is not None
+    error = provider_error_from_body(body)
+    assert error is not None
+    assert error.code == (said.get("code") if isinstance(said, dict) else None)
 
 
 def test_the_providers_own_charge_is_kept() -> None:
@@ -433,6 +450,40 @@ def test_ac196_a_file_asked_for_in_one_piece_is_read_too() -> None:
     message = _message(body)
     assert message["content"] is None
     assert [call["function"] for call in message["tool_calls"]] == [wish["function"]]
+
+
+@pytest.mark.parametrize(
+    ("ends", "posts", "said"),
+    [
+        ([_part(finish="tool_calls")], 2, None),  # the control: read, and asked again
+        ([{"error": "upstream died"}], 1, "upstream died"),
+        ([{"error": {"message": "upstream died", "code": 502}}], 1, "upstream died"),
+        ([_part(finish="tool_calls"), {"error": "upstream died"}], 2, "upstream died"),
+    ],
+    ids=["no error", "only words", "with a code", "at the second file"],
+)
+def test_ac196_an_error_while_a_file_is_asked_for_is_the_error(
+    ends: list[dict[str, Any]], posts: int, said: str | None, tmp_path: Path
+) -> None:
+    """A20: what the model asked for may be cut off there, so nothing is read."""
+    (tmp_path / "app.py").write_text("total = 1\n", encoding="utf-8")
+    wish = [_asks(piece) for piece in _call("app.py", number=0, name="c1")]
+    replies = [
+        *(_read(_stream([*wish, end]))[0] for end in ends),
+        _read(_stream([_part("It adds."), _part(finish="stop")]))[0],
+    ]
+    asked: list[dict[str, Any]] = []
+
+    def post(sent: dict[str, Any]) -> SimpleNamespace:
+        asked.append(sent)
+        return SimpleNamespace(json_body=replies[len(asked) - 1])
+
+    question = {"model": MODEL, "messages": [{"role": "user", "content": "Explain."}]}
+    response, read = run_tool_loop(post, question, ReadOnlyFileTools(tmp_path))
+    error = provider_error_from_body(response.json_body)
+    assert (error.message if error else None) == said
+    assert len(asked) == posts
+    assert len(read) == posts - 1
 
 
 def test_the_listener_is_told_ten_times_a_second_at_most() -> None:
