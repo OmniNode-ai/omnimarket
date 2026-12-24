@@ -1,0 +1,80 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# OMN-28283. Settings records product code reads and no settable_settings row of node_overlay_setting_set_effect declares.
+# This list only shrinks: give the record a row and remove its entry. A new reader is answered with a row, never with an
+# entry here; test_unsettable_record_omn28283.py refuses a name outside the set it freezes. read_by is under src/omnimarket.
+records:
+  - record: claude_code_hook_adapter
+    read_by: nodes/node_claude_code_hook_adapter_effect/overlay.py
+    decides: the deadline of hook session recovery
+  - record: delegation_step_order
+    read_by: handlers/delegation_step_order_overlay.py
+    decides: which code engine a delegation step tries first
+  - record: node_branch_deploy_request_entry
+    read_by: nodes/node_branch_deploy_orchestrator/entry_overlay.py
+    decides: where a branch deploy reads the dev runtime row and how long it waits
+  - record: node_ci_red_decision_shadow_effect
+    read_by: nodes/node_ci_red_decision_shadow_effect/handlers/handler_ci_red_decision_shadow.py
+    decides: which model endpoint and adapter judge a failed check, and its confidence threshold
+  - record: node_ci_red_shadow_report_effect
+    read_by: nodes/node_ci_red_shadow_report_effect/shadow_store.py
+    decides: where shadow records are kept and how a case is linked
+  - record: node_delegation_backend_results_effect
+    read_by: nodes/node_delegation_backend_results_effect/runtime_backend_results.py
+    decides: how the delegation results of each backend are read
+  - record: node_delegation_completion_rate_compute
+    read_by: nodes/node_delegation_completion_rate_effect/overlay.py
+    decides: the window and bounds of the delegation completion rate
+  - record: node_delegation_completion_rate_effect
+    read_by: nodes/node_delegation_completion_rate_effect/overlay.py
+    decides: where delegation rows are read and where the rate row is appended
+  - record: node_delegation_receipt_verdict_compute
+    read_by: nodes/node_delegation_receipt_verdict_compute/handlers/handler_receipt_verdict.py
+    decides: which task types an installed client is allowed
+  - record: node_dev_proof_tenant_token_effect
+    read_by: nodes/node_delegation_check_probe_effect/handlers/adapter_gateway.py
+    decides: where the delegation checks find the test tenant's token
+  - record: node_gateway_batch_pull_effect
+    read_by: nodes/node_gateway_batch_pull_effect/overlay.py
+    decides: which topics a batch pull may read and how much
+  - record: node_host_drift_check_effect
+    read_by: nodes/node_host_drift_check_effect/runtime_host_drift_lane_queue.py
+    decides: which host drift items become queue lines, and their bounds
+  - record: node_install_canary_effect
+    read_by: nodes/node_install_canary_effect/overlay.py
+    decides: which clone and install folder the daily install check uses
+  - record: node_llm_delegation_call_effect
+    read_by: nodes/node_llm_delegation_call_effect/own_machine_settings.py
+    decides: whether the runtime is a user's own machine, and its model endpoint
+  - record: node_runtime_bus_forward_effect
+    read_by: nodes/node_runtime_bus_forward_effect/overlay.py
+    decides: every setting of forwarding runtime events over HTTPS
+  - record: node_stability_gateway_key_provision_effect
+    read_by: nodes/node_stability_gateway_key_provision_effect/overlay.py
+    decides: which lane and identity database a stability gateway key is made in
+  - record: node_tenant_api_key_effect
+    read_by: nodes/node_tenant_api_key_effect/handlers/handler_tenant_api_key_register.py
+    decides: the lane and longest lifetime of a tenant gateway key
+  - record: node_tenant_outbox_flush_effect
+    read_by: nodes/node_tenant_outbox_flush_effect/overlay.py
+    decides: the database, broker lane and batch size of the outbox flush
+  - record: node_tenant_provision_effect
+    read_by: nodes/node_tenant_provision_effect/overlay.py
+    decides: the lane, realms and identity database of tenant provisioning
+  - record: pr_polish_dispatch
+    read_by: nodes/node_pr_lifecycle_fix_effect/handlers/adapter_pr_polish_dispatch.py
+    decides: how many pull request fix workers run at once
+# Calls whose record name the reading cannot resolve, by file and by the expression passed as the name.
+unresolved:
+  - read_by: nodes/node_delegation_check_probe_effect/handlers/adapter_gateway.py
+    argument: GATEWAY_OVERLAY_BY_TARGET[target]
+    decides: the gateway address the delegation checks call, per target
+  - read_by: nodes/node_floor_delegation_history_effect/handlers/handler_floor_delegation_history.py
+    argument: contract.overlay_id
+    decides: the database, reports and policy of the delegation history
+  - read_by: nodes/node_rsd_handover_check_effect/runtime_rsd_handover_check.py
+    argument: policy.overlay_id
+    decides: the time limit, workers and repository checks of the hand-over check
+  - read_by: nodes/node_secret_store_effect/runtime_secret_store_cli.py
+    argument: setting
+    decides: the stored names of a bus forwarder's logins
