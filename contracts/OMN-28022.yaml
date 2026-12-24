@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28022"
+title: "Delegation check probe runs as a lab Kubernetes CronJob in lab-checks"
+summary: >-
+  This change delivers AC6: a check the probe cannot read prints one journal line naming each missing part, and the run
+  exits as failed. AC1 to AC5 (the CronJob, its settings row, the retired host unit and the manifest tests) are not
+  delivered here.
+delivers: ["AC6"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28022-ac6-unread-check-is-red:
+      - label: AC6
+        criterion_hash: "75c9852a4dc5422ead7d4428a54d2a96cf7ca4d6c1d3500ac1cf8d510c1c4879"
+        proposed_by: lane=probeoverlay-2036
+requirements:
+  - id: "req-omn28022-ac6-unread-check-named-and-red"
+    statement: "a check the probe cannot read names its missing part and counts red"
+    acceptance:
+      - id: "AC6"
+        statement: >-
+          AC6: isolated: a check the probe cannot read prints one line naming each missing part and the run exits as failed -- falsifier: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_tick_unread_check_is_red.py fails when a check with an absent precondition prints no line naming it or the tick exits 0
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28022-ac6-unread-check-is-red"
+    description: >-
+      The tick runs with the real gateway caller against a settings store that answers and holds no record. Each check
+      prints one line naming the missing part and the tick exits as failed. Red at the merge base, where no such line is
+      printed. The second check is the deploy-gate evidence: the change adds no topic, migration or image, and the
+      probe node's tests run at the checkout on a hosted runner.
+    source: "manual"
+    binds_ac: ["AC6"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect/test_tick_unread_check_is_red.py -q --no-cov -p no:randomly"
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28022-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the node's tests run through the lab work unit. It binds no acceptance
+      criterion; the Lab line carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28022 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect -q --no-cov -p no:randomly"
+        cwd: "."
