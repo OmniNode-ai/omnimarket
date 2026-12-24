@@ -416,6 +416,12 @@ claim_grounding:
     - '^[ \t]*===[ \t]+\S.*$'
     - '^commit [0-9a-f]{7,40}\b.*$'
     - '^Title: .*$'
+  # OMN-20492. A source with no section header that names exactly one distinct
+  # ticket id is about that ticket, so a claim about the id is checked against
+  # the whole source, not only the line that holds the id. Ids are counted
+  # wherever they appear (paths and branch names too), so any second ticket
+  # keeps the rows apart.
+  ticket_id_pattern: '(?i)(?<![a-z0-9])OMN-\d+'
   excluded_answer_spans:
     - '```.*?(?:```|\Z)'
   # OMN-20492. The first word of a conventional commit subject is an imperative
