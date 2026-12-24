@@ -734,6 +734,17 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      # OMN-28227: every node's scenario tests sit beside the node, outside testpaths. The file left out is
+      # listed in tests/chains/scenarios/node_scenario_tests_not_run.yaml, and test_node_scenario_coverage.py holds
+      # this entry and the CI gate to that list. The CI gate is the "Event Chain Gate" job in ci.yml.
+      - id: node-chain-scenarios
+        name: Node chain scenario tests (OMN-28227)
+        language: system
+        entry: bash -c 'env -u PYTHONPATH uv run --frozen pytest tests/chains/scenarios/test_generated_scenario_tests.py tests/chains/scenarios/test_node_scenario_coverage.py src/omnimarket/nodes/*/tests/test_chain_scenarios.py --deselect=src/omnimarket/nodes/node_work_ledger_emit_effect/tests/test_chain_scenarios.py -q -n 0 -p no:randomly --no-cov'
+        files: ^(\.github/workflows/ci\.yml|\.pre-commit-config\.yaml|src/omnimarket/(handlers/chain_scenarios/.*|nodes/.+/(contract\.yaml|chain_scenario_receipts\.json|tests/test_chain_scenarios\.py))|tests/chains/scenarios/(test_generated_scenario_tests\.py|test_node_scenario_coverage\.py|node_scenario_tests_not_run\.yaml))$
+        pass_filenames: false
+        stages: [pre-commit]
+
       - id: queue-run-once-policy
         name: Queue full-suite admission policy (OMN-19998)
         language: system
