@@ -81,6 +81,7 @@ from textual.content import Content
 from textual.coordinate import Coordinate
 from textual.css.query import NoMatches
 from textual.driver import Driver
+from textual.message import Message
 from textual.notifications import Notification, SeverityLevel
 from textual.screen import ModalScreen, Screen
 from textual.theme import Theme
@@ -6961,20 +6962,20 @@ def _tests_stamp() -> tuple[int, int, int] | None:
     return found.st_mtime_ns, found.st_size, found.st_ino
 
 
-class _ModelDetailsWords(Static):
-    """The Model page's Details words. The screen folds them to this widget's
-    width, which the layout may apply after the fold (OMN-26905: a 54 column
-    panel holding words folded for a 39 column one), so a new width folds them
-    again."""
+class _FoldedText(Static):
+    """Text whose values are folded to its width. A width read before the
+    layout settles is narrower than the one drawn, so a change of width is
+    told to the screen, which folds the values again."""
 
-    #: The width the words were last folded to.
-    folded_to: int = 0
+    class Widened(Message):
+        """The width changed, either way."""
 
-    def on_resize(self) -> None:
-        screen = self.screen
-        width = self.content_size.width
-        if isinstance(screen, ModelPickScreen) and width != self.folded_to:
-            screen.fold_details()
+    _width = 0
+
+    def on_resize(self, event: events.Resize) -> None:
+        if event.size.width != self._width:
+            self._width = event.size.width
+            self.post_message(self.Widened())
 
 
 class ModelPickScreen(_TabbedScreen[None]):
@@ -7081,7 +7082,11 @@ class ModelPickScreen(_TabbedScreen[None]):
                 Panel("", id="model-details"),
                 VerticalScroll(id="model-scroll", can_focus=False),
             ):
-                yield _ModelDetailsWords("", id="model-text")
+                yield _FoldedText("", id="model-text")
+
+    @on(_FoldedText.Widened)
+    def _fold_again(self) -> None:
+        self._show_details()
 
     def _pick(self) -> ModelCatalogEntry | None:
         """The entry chosen to be tried first; a choice kept without its
@@ -7212,10 +7217,6 @@ class ModelPickScreen(_TabbedScreen[None]):
 
     def has_rows(self) -> bool:
         return bool(self._selection.entries)
-
-    def fold_details(self) -> None:
-        """Fold the Details words again, to the width they have now."""
-        self._show_details()
 
     def hint_key(self) -> str:
         """No keys that act on rows while there are none (screen review R1-13)."""
@@ -7421,7 +7422,7 @@ class ModelPickScreen(_TabbedScreen[None]):
         if not self.query("#model-text"):
             return
         table = self.query_one("#models", ModelTable)
-        shown = self.query_one("#model-text", _ModelDetailsWords)
+        shown = self.query_one("#model-text", Static)
         entry = table.current() if table.query("#mt-rows") else None
         if entry is None:
             shown.update("")
@@ -7434,7 +7435,6 @@ class ModelPickScreen(_TabbedScreen[None]):
         titled = cell_len(model.name) <= width - 6
         panel = self.query_one("#model-details", Panel)
         panel.border_title = model.name if titled else _say("config_details")
-        shown.folded_to = shown.content_size.width
         shown.update(
             model_details(
                 model,
@@ -7442,7 +7442,7 @@ class ModelPickScreen(_TabbedScreen[None]):
                 say=_say,
                 style=_style,
                 named=not titled,
-                width=shown.folded_to,
+                width=shown.content_size.width,
             )
         )
 

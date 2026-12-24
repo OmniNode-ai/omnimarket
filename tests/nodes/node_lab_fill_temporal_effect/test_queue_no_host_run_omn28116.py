@@ -55,6 +55,7 @@ def _bounds() -> lane_queue.ModelLaneQueueBounds:
 
 def _run(
     answers: list[tuple[int, str]],
+    hosts: list[str] | None = None,
 ) -> tuple[lane_queue.ModelLaneQueueLaunch, HandlerFloorFillWorkQueue, list[str]]:
     queue = HandlerFloorFillWorkQueue(
         store=InMemoryFloorStateStore(), now=lambda: T0, lease_ttl_seconds=600
@@ -62,7 +63,7 @@ def _run(
     queue.enqueue_documents(
         lane_queue.read_lines(
             "".join(
-                f"q-{n}\tOMN-{n}\tomnimarket\tlab\t-\tfix {n}\\nROUTE: x\\nkind: analysis\tsonnet\n"
+                f"q-{n}\tOMN-{n}\tomnimarket\t{hosts[n] if hosts else 'lab'}\t-\tfix {n}\\nROUTE: x\\nkind: analysis\tsonnet\n"
                 for n in range(len(answers))
             )
         )
@@ -128,4 +129,27 @@ def test_a_placed_line_resets_the_count() -> None:
 def test_a_refusal_of_a_line_s_own_brief_does_not_reset_the_count() -> None:
     launch, _queue, sent = _run([NO_HOST, NO_HOST, LINE_REFUSED, NO_HOST, PLACED])
     assert sent == ["q-0", "q-1", "q-2", "q-3"]
+    assert launch.stopped_by == lane_queue.STOPPED_BY_HOST
+
+
+def test_no_host_answers_of_host_pinned_lines_do_not_stop_the_pass() -> None:
+    """A pinned line asks one host, so its no-host answer says nothing about the hosts the next line may use."""
+    launch, queue, sent = _run(
+        [NO_HOST, NO_HOST, NO_HOST, PLACED],
+        hosts=["pinned-host", "pinned-host", "pinned-host", "lab"],
+    )
+    assert sent == ["q-0", "q-1", "q-2", "q-3"]
+    assert launch.placed == 1
+    assert launch.stopped_by == lane_queue.STOPPED_BY_DONE
+    row = queue.row("q-0") or {}
+    assert (row.get("state"), int(str(row.get("attempts", 0)))) == ("released", 0)
+
+
+def test_host_faults_of_pinned_lines_still_stop_the_pass() -> None:
+    """A host fault is the runner host's, whatever host the line asks for."""
+    launch, _queue, sent = _run(
+        [HOST_FAULT, HOST_FAULT, HOST_FAULT, PLACED],
+        hosts=["pinned-host", "pinned-host", "pinned-host", "lab"],
+    )
+    assert sent == ["q-0", "q-1", "q-2"]
     assert launch.stopped_by == lane_queue.STOPPED_BY_HOST
