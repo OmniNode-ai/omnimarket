@@ -17,6 +17,8 @@ description: >
   Pilot (OMN-26583): HandlerAgentHubRelay relays one pass between a loopback
   Agent Hub room channel and the topic, through `onex agent-message
   relay-agent-hub`, sending only as the one registered relay sender.
+  Concord relay (OMN-17427): HandlerConcordRelay relays one pass between one agent's Concord inbox
+  and the topic, through `onex agent-message relay-concord`, posting only to an allowlist.
   Waker (OMN-28238): HandlerAgentWake starts one agent turn for each message addressed to the agent and
   sends the answer back, through `runtime_agent_wake`, inside the limits of the agent_wake block.
 node_type: effect
@@ -63,6 +65,10 @@ handler_routing:
       handler:
         name: HandlerAgentHubRelay
         module: omnimarket.nodes.node_agent_message_client_effect.handlers.handler_agent_hub_relay
+    - operation: relay_concord
+      handler:
+        name: HandlerConcordRelay
+        module: omnimarket.nodes.node_agent_message_client_effect.handlers.handler_concord_relay
     - operation: wake_agent
       handler:
         name: HandlerAgentWake
@@ -74,7 +80,7 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
-  external_trigger: An agent runs onex agent-message send, read, serve-mcp or relay-agent-hub by hand or through its MCP client; nothing on the bus starts this node.
+  external_trigger: An agent runs onex agent-message send, read, serve-mcp, relay-agent-hub or relay-concord by hand or through its MCP client, and the waker (runtime_agent_wake) runs as a host unit; nothing on the bus starts this node.
   # An agent runs it by hand or through its MCP client; it never runs on a timer.
   on_demand:
     command: onex agent-message send | read | serve-mcp, which build the handlers in process and print their typed results
@@ -106,6 +112,28 @@ env_dependencies:
     required: false
     default: "dev"
     description: "The bus lane the relay sends and reads on."
+# The settings of `onex agent-message relay-concord` (OMN-17427). `--settings <file>` names a YAML mapping that
+# overrides any of these keys (the overlay). The values shipped here name no agent, bus name or thread, so the command
+# refuses until the overlay names them, and the empty allowlist sends nothing.
+concord_relay:
+  concord_command: [concord]        # the command and any leading arguments; run in the caller's folder
+  concord_agent_id: ""              # the Concord agent the relay registers for its peer
+  concord_agent_kind: hermes        # its Concord client kind
+  bus_sender: ""                    # the relay's own name on the topic; the peer sends to it
+  bus_recipient: ""                 # the peer's name on the topic; only its messages are posted
+  thread: ""
+  bus_lane: dev
+  platform: other                   # the platform stamped on what the relay sends
+  peer_label: Hermes                # how a posted message names its source
+  recipient_allowlist: []           # Concord agent ids a bus message may name; empty sends nothing
+  interval_seconds: 15              # under Concord's 90 second pull lease
+  command_timeout_seconds: 60
+  max_message_chars: 4000           # a longer bus message is refused
+  max_messages_per_hour: 30         # per direction; over it a bus message is refused, a Concord message waits
+  lookback_seconds: 3600            # how late a topic message may arrive and still be read
+  inbox_window: 1000                # the newest Concord messages of the agent that one pass lists
+  state_file: ""                    # the durable position and dedup keys, written mode 0600
+
 # The settings of the waker (OMN-28238), `runtime_agent_wake --settings <file>`, run by a host unit. The file is the
 # overlay: it overrides any key below. The values shipped here name no agent, thread or turn, so the waker refuses until
 # the overlay names them.
