@@ -22,6 +22,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     LaneQueueInputError,
+    ModelLaneRows,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill import (
     ModelFloorBackfillRequest,
@@ -31,6 +32,7 @@ from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick imp
     ModelLaneFillRefusal,
     ModelLaneFillTickRequest,
     ModelLaneFillTickResult,
+    ModelPreviousPass,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_tick import (
     ProtocolFloorKeeper,
@@ -46,6 +48,28 @@ from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_ti
 SETTINGS_ABSENT_TEXT = "holds none"
 #: A placer factory that finds this host without the runner starts its text with this.
 RUNNER_ABSENT_PREFIX = "runner:"
+
+
+def _ended_since(
+    previous: ModelPreviousPass | None,
+    lanes: ModelLaneRows,
+    settled: Sequence[str],
+) -> int:
+    """The remote lanes that ended since the previous pass: a TERMINAL it did not read, or one this pass writes.
+
+    Only a lane that could have been counted as running is one: its CLAIM names a host, and no newer CLAIM of it is open.
+    With no previous pass there is nothing to count from.
+    """
+    if previous is None:
+        return 0
+    closed = {
+        claim.lane
+        for claim in lanes.remote_claims
+        if (end := lanes.terminal_at.get(claim.lane)) is not None
+        and end >= claim.at
+        and end > previous.read_at
+    }
+    return len((closed | set(settled)) - set(previous.settled))
 
 
 def _left(lane: str, reason: str) -> str:
@@ -74,6 +98,8 @@ class HandlerLaneFillTick:
         placement_seconds: int,
         read_p0: Callable[[], Sequence[str]],
         keep_floor: ProtocolFloorKeeper,
+        read_previous: Callable[[], ModelPreviousPass | None],
+        keep_previous: Callable[[ModelPreviousPass], None],
     ) -> None:
         self._read_settings = read_settings
         self._read_lanes = read_lanes
@@ -90,6 +116,8 @@ class HandlerLaneFillTick:
         self._placement_seconds = placement_seconds
         self._read_p0 = read_p0
         self._keep_floor = keep_floor
+        self._read_previous = read_previous
+        self._keep_previous = keep_previous
 
     def _placeable(self) -> tuple[int, float]:
         """The lines this pass can still start, in whole waves, and the seconds left until its last start time."""
@@ -150,7 +178,13 @@ class HandlerLaneFillTick:
             "unread_hosts": settled.unread,
             "settled_lanes": tuple(f"{e.lane}:{e.outcome}" for e in settled.endings),
         }
-        room = max(0, min(request.min_lanes, ceiling) - running)
+        floor_bound = min(request.min_lanes, ceiling)
+        endings = tuple(e.lane for e in settled.endings)
+        ended = _ended_since(self._read_previous(), lanes, endings)
+        # Lanes end faster than passes come, so filling to the floor alone leaves the average under it (OMN-28003 AC11).
+        room = 0
+        if running < floor_bound:
+            room = min(ceiling - running, floor_bound - running + ended)
 
         try:
             placer = self._make_placer(settings)
@@ -170,6 +204,7 @@ class HandlerLaneFillTick:
                 ceiling=ceiling,
                 running=running,
                 room=room,
+                ended=ended,
                 leased=0,
                 placed=0,
                 pending=0,
@@ -208,6 +243,7 @@ class HandlerLaneFillTick:
             ceiling=ceiling,
             running=running,
             room=room,
+            ended=ended,
             leased=plan.leased,
             placed=launched.placed,
             pending=plan.pending,
@@ -222,10 +258,11 @@ class HandlerLaneFillTick:
             shortfall=late or launched.shortfall,
             **reading,
         )
+        self._keep_previous(ModelPreviousPass(read_at=self._now, settled=endings))
         floor = self._keep_floor(
             ModelFloorBackfillRequest(
                 count=running + launched.placed,
-                floor=min(request.min_lanes, ceiling),
+                floor=floor_bound,
                 pending=plan.pending - launched.placed,
                 unfilled=max(0, room - launched.placed),
                 claimed_tickets=tuple(sorted(lanes.claimed_tickets)),
