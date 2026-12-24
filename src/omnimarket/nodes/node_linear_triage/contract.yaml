@@ -157,3 +157,9 @@ timeouts:
   dod_verify_timeout_seconds: 300.0  # Bounds a dod_verify subprocess run, which executes the contract's checks.
   local_git_timeout_seconds: 60.0  # Bounds each git read against a canonical clone for local PR state.
   run_timeout_seconds: 300.0  # Wall-clock bound of one CLI triage run; --timeout overrides it.
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run posts the triage comment again."

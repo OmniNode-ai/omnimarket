@@ -1,0 +1,50 @@
+schema_version: 1.0.0
+ticket_id: OMN-19260
+title: Nodes that are not safe to run twice decline a second delivery
+summary: >-
+  The bus change of this ticket, in omnibase_infra, delivers a record again when its handler raised or was cut by a stop. This change declares failed_delivery.redeliver false, with the outside write a second run would repeat, on the 12 nodes of this repository that are not safe to run twice and that something runs. Nineteen more have no caller that is itself run, so they are not declared here. It must land before a runtime starts with the bus change. An older runtime ignores the key. Three of the nodes also name what runs them, because the trigger check asks it of a changed node.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn19260-declarations
+    statement: No outside write is repeated because the bus now delivers a failed record again.
+    acceptance:
+      - id: AC3
+        statement: 'AC3: a first delivery that raises any other exception is dead-lettered or delivered again under a bound per record; on this side, a node whose second run repeats an outside write is declared so it is dead-lettered -- falsifier: uv run pytest tests/unit/nodes/test_failed_delivery_declarations_omn19260.py -q fails at the merge base'
+evidence_requirements:
+  - kind: tests
+    description: Every listed node's contract declines redelivery and names the write.
+    command: uv run --frozen pytest tests/unit/nodes/test_failed_delivery_declarations_omn19260.py -q
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn19260-declarations
+    description: >-
+      Reads the packaged contract of each listed node. At the merge base none of them carries the key.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/test_failed_delivery_declarations_omn19260.py -q
+        cwd: .
+  - id: dod-omn19260-integration-proof-lab
+    description: >-
+      The declaration test runs on a lab host at the pushed head; hosted CI is not the lab, so only the local Done gate runs it. It binds no criterion. The read of a runtime that starts with both changes is AC5, after a deploy, and is not claimed here.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: uv run --frozen onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19260 --kind test --timeout 600 -- uv run --frozen pytest tests/unit/nodes/test_failed_delivery_declarations_omn19260.py -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn19260-deploy-head-content
+    description: >-
+      Deploy-gate evidence read from the pushed head: a node that is not safe to run twice carries the key.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_pr_landing_github_effect/contract.yaml?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep '^failed_delivery:' > /dev/null"
+        cwd: .
