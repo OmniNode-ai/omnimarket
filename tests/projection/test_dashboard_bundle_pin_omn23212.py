@@ -38,7 +38,7 @@ Amendment 8 (2026-12-24, OMN-27474): the pin moves to omnidash v1.1.21 (signed t
 merge ceedb5d1), which carries the dashboard changes merged since v1.1.20 (omnidash#580 and #582 to
 #589): hosted Settings shows the ten providers, cloud Access and cloud System status (omnidash#584),
 cloud provider rows name no terminal command and the System status pills show their colour
-(omnidash#586), and Runs gains an Experiments view (omnidash#580).
+(omnidash#586), and Runs gains a new view (omnidash#580).
 
 Failure modes:
 
