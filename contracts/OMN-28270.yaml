@@ -1,0 +1,136 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-28270"
+title: "The kept ticket closer refuses what the older closer refuses, and confirms every Done it writes"
+summary: >-
+  The closeout decision takes the facts behind the carried refusals as typed fields and holds on any it did not get;
+  the ticket read supplies children, attachments, history actors and the writer; a Done write is read back and
+  restored once when it cannot be confirmed. The replay over real tickets is run on a lab host.
+delivers: ["AC1", "AC2", "AC3", "AC4", "AC5", "AC6", "AC7"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28270-open-children"
+    statement: "A parent with an open or unread child is never closed."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a parent with an open child, or whose children were not read, is never closed, with the reason named -- falsifier: uv run pytest tests/nodes/node_dod_closeout_sweep_compute -k open_children -v in omnimarket"
+  - id: "req-omn28270-cited-prs"
+    statement: "A ticket citing an unmerged or unread product pull request is held."
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: a ticket is held while a product pull request it cites is open, closed without a merge and without a merged successor, or unread -- falsifier: uv run pytest tests/nodes/node_dod_closeout_sweep_compute -k cited_pull_requests -v in omnimarket"
+  - id: "req-omn28270-reopened"
+    statement: "A reopened Done is not set again on the same verdict."
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: a ticket that was set Done by the closer and reopened by a person is not set Done again until its verdict differs from the one that was reopened; an unread history holds it -- falsifier: uv run pytest tests/nodes/node_dod_closeout_sweep_compute -k reopened_ticket -v in omnimarket"
+  - id: "req-omn28270-exclusion"
+    statement: "An excluded ticket is refused before evidence is judged."
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: a ticket on the exclusion list, or an unread list, is refused before any evidence is judged -- falsifier: uv run pytest tests/nodes/node_dod_closeout_sweep_compute -k exclusion_list -v in omnimarket"
+  - id: "req-omn28270-done-readback"
+    statement: "A Done write counts only when read back, else the prior state is restored."
+    acceptance:
+      - id: "AC5"
+        statement: "AC5: a Done write counts only when the ticket reads back in the requested state with a new history entry; otherwise the prior state is restored, the restore is read back and the result says which of the two happened -- falsifier: uv run pytest tests/nodes/node_linear_ticket_write_effect -k done_readback -v in omnimarket"
+  - id: "req-omn28270-missing-fact"
+    statement: "A missing fact is a hold."
+    acceptance:
+      - id: "AC6"
+        statement: "AC6: the facts these rules need reach the decision through the declared contracts, and a missing fact is a hold and never a default that allows -- falsifier: uv run pytest tests/chains -k closer_carried_rules -v in omnimarket, with one case per missing fact"
+  - id: "req-omn28270-replay"
+    statement: "The replay over recorded real tickets proposes no Done the retired closer would hold."
+    acceptance:
+      - id: "AC7"
+        statement: "AC7: integrated: at the pushed revision a lab host replays at least 30 real tickets through the kept path with every write recorded and not sent, including one case per rule above, and no ticket is proposed Done that the older closer's rules would hold -- falsifier: the replay result file of that lab run, read back, lists such a ticket"
+evidence_requirements:
+  - kind: tests
+    description: "The tests of this change."
+    command: "uv run pytest tests/nodes/node_dod_closeout_sweep_compute/test_closer_carried_rules_dod_closeout_sweep_compute.py tests/nodes/node_linear_ticket_write_effect/test_done_readback_node_linear_ticket_write_effect.py tests/chains/closer_carried_rules -q --no-cov"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28270-open-children"
+    description: "A parent with an open or unread child is never closed."
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_dod_closeout_sweep_compute/test_closer_carried_rules_dod_closeout_sweep_compute.py -k open_children -q --no-cov"
+        cwd: "."
+  - id: "dod-omn28270-cited-prs"
+    description: "A ticket citing an unmerged or unread product pull request is held."
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_dod_closeout_sweep_compute/test_closer_carried_rules_dod_closeout_sweep_compute.py -k cited_pull_requests -q --no-cov"
+        cwd: "."
+  - id: "dod-omn28270-reopened"
+    description: "A reopened Done is not set again on the same verdict."
+    source: "manual"
+    binds_ac: ["AC3"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_dod_closeout_sweep_compute/test_closer_carried_rules_dod_closeout_sweep_compute.py -k reopened_ticket -q --no-cov"
+        cwd: "."
+  - id: "dod-omn28270-exclusion"
+    description: "An excluded ticket is refused before evidence is judged."
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_dod_closeout_sweep_compute/test_closer_carried_rules_dod_closeout_sweep_compute.py -k exclusion_list -q --no-cov"
+        cwd: "."
+  - id: "dod-omn28270-done-readback"
+    description: "A Done write counts only when read back, else the prior state is restored."
+    source: "manual"
+    binds_ac: ["AC5"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_linear_ticket_write_effect/test_done_readback_node_linear_ticket_write_effect.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn28270-missing-fact"
+    description: "A missing fact is a hold."
+    source: "manual"
+    binds_ac: ["AC6"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/chains/closer_carried_rules -k closer_carried_rules -q --no-cov"
+        cwd: "."
+  - id: "dod-omn28270-replay"
+    description: "The replay over the recorded real tickets proposes no Done the retired closer's guards would hold."
+    source: "manual"
+    binds_ac: ["AC7"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/chains/closer_carried_rules/test_closer_carried_rules_replay.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn28270-deploy-head-content"
+    description: >-
+      Deploy-gate evidence: handlers change and no topic, migration or image is added. The ticket write handler at the
+      checked-out head restores an unconfirmed Done, read from GitHub at that sha; the base does not.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "bash -o pipefail -c 'gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_create_ticket/handlers/handler_create_ticket.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -F \"done_unconfirmed_restored\"'"
+        cwd: "."
+  - id: "dod-omn28270-integration-proof"
+    description: "On a lab host, at the pushed sha, the chain and the replay over the recorded tickets pass."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28270 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/chains/closer_carried_rules -q --no-cov"
+        cwd: "."

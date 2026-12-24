@@ -9,3 +9,7 @@ work_ledger_reader_overlay:
 ci_job_record:
   # A job cancelled this close before its limit still counts as cut at it.
   limit_tolerance_seconds: 30
+ticket_io:
+  # transition to a completed state: reads of the new state and history, and the delay between them (OMN-28270).
+  readback_attempts: 5
+  readback_delay_s: 2.0

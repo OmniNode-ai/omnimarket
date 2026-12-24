@@ -36,6 +36,7 @@ from omnimarket.handlers.routing.delegation_backend_resolution import (
     ModelResolvedDelegationBackend,
 )
 from omnimarket.handlers.routing.local_byok_route import is_local_url_backend
+from omnimarket.handlers.task_context import STAYS, TaskContext, server_in
 from omnimarket.inference.delegation_config_provenance import resolve_path_config
 from omnimarket.inference.local_byok_credential_adapter import local_model_tests_path
 
@@ -187,6 +188,32 @@ def model_scope_skip_reason(
     )
 
 
+def earlier_answers_skip_reason(
+    backend: ModelResolvedDelegationBackend,
+    context: TaskContext,
+    *,
+    is_local_rung: Callable[[str], bool],
+) -> str | None:
+    """Why ``backend`` is not asked a follow-up, or ``None`` when it may be.
+
+    The answers before it go to a model the developer runs, or back to the server that
+    gave all of them. No other provider gets what it was not asked before
+    (OMN-26620 AC201)."""
+    if (
+        not context.earlier
+        or (
+            context.answered_at
+            and server_in(backend.endpoint_ref) == context.answered_at
+        )
+        or is_local_model(backend, is_local_rung=is_local_rung)
+    ):
+        return None
+    return (
+        f"{STAYS}: {backend.model_id} on {backend.backend_id} did not give the "
+        "answers before this task"
+    )
+
+
 def model_scope_refusal(
     rule: ModelScopeRule, skips: list[dict[str, object]]
 ) -> DelegationModelScopeRefusedError:
@@ -207,6 +234,7 @@ __all__: list[str] = [
     "DelegationModelScopeRefusedError",
     "ModelScopeRule",
     "clear_model_scope",
+    "earlier_answers_skip_reason",
     "is_free_model",
     "is_local_model",
     "model_scope_path",

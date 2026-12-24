@@ -26,6 +26,15 @@ def test_state_changes_before_the_one_comment(tmp_path: Path) -> None:
     assert "Set Done:" in tracker.comments[0]
 
 
+def test_an_applied_done_is_in_the_ticket_history(tmp_path: Path) -> None:
+    tracker = Linear(one_criterion())
+    run_closer(tracker, passing(), tmp_path)
+    assert [(t.from_state, t.to_state) for t in tracker.history] == [
+        ("In Review", "Done")
+    ]
+    assert tracker.writes == ["transition", "comment"]
+
+
 def test_refused_change_leaves_no_done_comment_on_this_run_or_the_next(
     tmp_path: Path,
 ) -> None:

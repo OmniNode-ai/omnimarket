@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import os
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -361,3 +362,40 @@ def test_history_import_resumes_by_chunk_and_matches_the_file_by_count_and_hash(
         assert report.parity.file.sha256 == report.parity.database.sha256
     assert second.parity is not None
     assert second.parity.file == importer.file_parity_digest(part)
+
+
+def test_split_head_rows_give_the_database_the_oldest_stamp(
+    database: tuple[str, str], tmp_path: Path
+) -> None:
+    """AC5: grammar rows are stored first, then the head rows before them, renumbering none."""
+    dsn, schema = database
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    (archive / "ROLLING_WORK_LEDGER_2026-08-29-split.md").write_text(
+        "# archive\n\n- 2026-07-10T17:0xZ (`S-A`): Ledger created\n"
+        "2026-07-16T07:22:30Z | STATUS | lane=a | first grammar row\n",
+        encoding="utf-8",
+    )
+    live = tmp_path / "live.md"
+    live.write_text("header\n", encoding="utf-8")
+    history = read_ledger_history(live, archive)
+    full = importer.plan_history_import(history, LEDGER_ID)
+    grammar_only = importer.plan_history_import(
+        replace(history, head_rows=()), LEDGER_ID
+    )
+
+    async def scenario() -> None:
+        conn = await asyncpg.connect(dsn)
+        try:
+            await importer.apply_history_import(conn, grammar_only, schema=schema)
+            report = await importer.apply_history_import(
+                conn, full, schema=schema, check_parity=True
+            )
+            assert report.inserted_rows == 1
+            assert report.after.min_row_ts == datetime(2026, 7, 10, 17, 0, tzinfo=UTC)
+            assert report.parity is not None
+            assert report.parity.exact
+        finally:
+            await conn.close()
+
+    asyncio.run(scenario())

@@ -37,6 +37,7 @@ from omnimarket.handlers.container.container_overlay_dependencies import (
 )
 from omnimarket.handlers.onex_launcher import onex_argv
 from omnimarket.handlers.run_progress import LISTENER, RunProgress, from_line
+from omnimarket.handlers.task_context import ON_STDIN, TaskContext
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 
 _DRAIN_SECONDS = float(
@@ -229,8 +230,8 @@ def _surface_off() -> None:
                 os.environ[_CORE_SURFACE_SWITCH] = _SURFACE_BEFORE
 
 
-async def _on_daemon_thread(call: Callable[[], int]) -> int:
-    """Run an in-TUI command on a daemon thread and await its exit code.
+async def on_daemon_thread[T](call: Callable[[], T]) -> T:
+    """Run ``call`` on a daemon thread and await what it returns.
 
     asyncio.to_thread uses the loop's default executor, which is joined when
     the loop closes, so a read that hangs (a network call with a timeout)
@@ -238,7 +239,7 @@ async def _on_daemon_thread(call: Callable[[], int]) -> int:
     a quit ends the program, whatever the thread is doing.
     """
     loop = asyncio.get_running_loop()
-    done: asyncio.Future[int] = loop.create_future()
+    done: asyncio.Future[T] = loop.create_future()
 
     def hand_back(settle: Callable[[], None]) -> None:
         if not done.done():
@@ -246,7 +247,7 @@ async def _on_daemon_thread(call: Callable[[], int]) -> int:
 
     def run() -> None:
         try:
-            code = call()
+            result = call()
         except BaseException as error:  # handed to the awaiting task
             failure = error
             with contextlib.suppress(RuntimeError):  # the loop has closed
@@ -255,7 +256,7 @@ async def _on_daemon_thread(call: Callable[[], int]) -> int:
                 )
             return
         with contextlib.suppress(RuntimeError):  # the loop has closed
-            loop.call_soon_threadsafe(hand_back, lambda: done.set_result(code))
+            loop.call_soon_threadsafe(hand_back, lambda: done.set_result(result))
 
     threading.Thread(target=run, name="onex-in-tui", daemon=True).start()
     return await done
@@ -263,6 +264,13 @@ async def _on_daemon_thread(call: Callable[[], int]) -> int:
 
 def _env() -> dict[str, str]:
     return {**os.environ, _CORE_SURFACE_SWITCH: "1"}
+
+
+def _input(stdin: str | TaskContext | None) -> bytes | None:
+    """What a run reads on its standard input."""
+    if isinstance(stdin, TaskContext):
+        stdin = stdin.to_text()
+    return None if stdin is None else stdin.encode()
 
 
 #: Loading a command is not safe from two threads at once: omnibase_core's lazy
@@ -320,7 +328,9 @@ class HandlerOnexCommand:
         self._onex = onex_argv()
         self._root = root
 
-    def _runs_here(self, argv: tuple[str, ...], stdin: str | None) -> bool:
+    def _runs_here(
+        self, argv: tuple[str, ...], stdin: str | TaskContext | None
+    ) -> bool:
         """Whether this command runs inside the TUI (see the module note)."""
         if SEPARATE_RUNS.get():
             return False
@@ -370,7 +380,7 @@ class HandlerOnexCommand:
     async def _launch(
         self,
         argv: tuple[str, ...],
-        stdin: str | None,
+        stdin: str | TaskContext | None,
         stderr: int,
         tells: io.FileIO | None = None,
     ) -> asyncio.subprocess.Process:
@@ -390,7 +400,9 @@ class HandlerOnexCommand:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=stderr,
                 start_new_session=True,
-                env=_env() | ({} if tells is None else {LISTENER: str(tells.fileno())}),
+                env=_env()
+                | ({} if tells is None else {LISTENER: str(tells.fileno())})
+                | ({ON_STDIN: "1"} if isinstance(stdin, TaskContext) else {}),
                 pass_fds=() if tells is None else (tells.fileno(),),
             )
         finally:
@@ -409,7 +421,7 @@ class HandlerOnexCommand:
     ) -> int:
         if self._runs_here(argv, stdin):
             merged = io.StringIO()  # one stream, as the subprocess merges stderr
-            code = await _on_daemon_thread(lambda: self._invoke(argv, merged, merged))
+            code = await on_daemon_thread(lambda: self._invoke(argv, merged, merged))
             for line in merged.getvalue().splitlines():
                 emit(line)
             return code
@@ -432,17 +444,15 @@ class HandlerOnexCommand:
             _RUNNING.discard(process)
 
     async def capture(
-        self, argv: tuple[str, ...], stdin: str | None = None
+        self, argv: tuple[str, ...], stdin: str | TaskContext | None = None
     ) -> tuple[int, str, str]:
         if self._runs_here(argv, stdin):
             said, complained = io.StringIO(), io.StringIO()
-            code = await _on_daemon_thread(lambda: self._invoke(argv, said, complained))
+            code = await on_daemon_thread(lambda: self._invoke(argv, said, complained))
             return code, said.getvalue(), complained.getvalue()
         process = await self._launch(argv, stdin, asyncio.subprocess.PIPE)
         try:
-            out, err = await process.communicate(
-                None if stdin is None else stdin.encode()
-            )
+            out, err = await process.communicate(_input(stdin))
         except asyncio.CancelledError:
             await _reap(process)
             raise
@@ -458,7 +468,7 @@ class HandlerOnexCommand:
         self,
         argv: tuple[str, ...],
         emit: Callable[[str], None],
-        stdin: str | None = None,
+        stdin: str | TaskContext | None = None,
         hear: Callable[[RunProgress], None] | None = None,
     ) -> tuple[int, str, str]:
         """Like ``capture``, but each stderr line is heard as the command writes it,
@@ -470,7 +480,7 @@ class HandlerOnexCommand:
         self,
         argv: tuple[str, ...],
         emit: Callable[[str], None],
-        stdin: str | None,
+        stdin: str | TaskContext | None,
         tells: io.FileIO | None,
     ) -> tuple[int, str, str]:
         process = await self._launch(argv, stdin, asyncio.subprocess.PIPE, tells)
@@ -487,9 +497,12 @@ class HandlerOnexCommand:
 
         try:
             try:
-                if stdin is not None and process.stdin is not None:
-                    process.stdin.write(stdin.encode())
-                    await process.stdin.drain()
+                given = _input(stdin)
+                if given is not None and process.stdin is not None:
+                    # A run that ends without reading it says why by itself.
+                    with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+                        process.stdin.write(given)
+                        await process.stdin.drain()
                     process.stdin.close()
                 out_raw, _ = await asyncio.gather(process.stdout.read(), _read_err())
                 code = await process.wait()

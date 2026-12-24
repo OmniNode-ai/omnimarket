@@ -19,3 +19,6 @@ model_process:
   copy_seconds: 10.0
   settle_poll_seconds: 0.02
   lookup_host: localhost
+# Threads that read the admit-bars document from sync code.
+admit_bars_overlay:
+  read_workers: 1

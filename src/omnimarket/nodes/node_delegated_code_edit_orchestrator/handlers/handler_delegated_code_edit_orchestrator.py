@@ -51,6 +51,12 @@ turns is this orchestrator:
 * At the turn cap the checks run once more; passing is ``accepted``, failing
   is ``budget_exhausted``.
 * An existing loop receipt refuses a fresh run before any turn.
+* A request that declares a code interface is sized before the first turn
+  against the limit the settings store holds for its model, and split when over
+  it: one turn per part, the answers joined and checked by name, the declared
+  checks run on the joined result, and the loop goes on from there if they fail
+  (OMN-28244). An unknown limit leaves the loop as above; the receipt's
+  ``code_job`` says so.
 
 The receipt holds every turn's run id, actions with their full arguments and
 observations, the sha256 of each file an action wrote (so
@@ -80,12 +86,24 @@ from omnimarket.handlers.code_edit_ports_from_overlay import (
 from omnimarket.models.model_code_edit_ports_overlay import (
     CODE_EDIT_PORTS_OVERLAY_ID,
 )
+from omnimarket.models.model_delegation_split_recombine import (
+    ModelDelegationSplitUnit,
+)
+from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.code_job import (
+    CodePartFailedError,
+    plan_code_job,
+    run_code_parts,
+)
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.turn_protocol import (
     RESPONSE_CONTRACT,
     TOOL_SCHEMAS,
     HistoryAction,
     HistoryTurn,
     build_turn_prompt,
+)
+from omnimarket.nodes.node_delegated_code_edit_orchestrator.models.model_code_job_record import (
+    ModelCodeJobCheck,
+    ModelCodeJobRecord,
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.models.model_delegated_code_edit import (
     MAX_BULK_FILES,
@@ -412,6 +430,23 @@ class _TerminalError(Exception):
         self.limit_reached = limit_reached
 
 
+def _refused_finish(turn: int, checks: tuple[ModelCheckResult, ...]) -> HistoryTurn:
+    """The history entry that feeds failed checks back to the model."""
+    return HistoryTurn(
+        turn,
+        message="FINISH REFUSED: these checks did not pass:\n"
+        + "".join(
+            f"- {c.name}: {c.status}\n{_cap(c.output_tail, 2_000)}\n"
+            for c in checks
+            if c.status != "passed"
+        ),
+    )
+
+
+def _job_checks(checks: tuple[ModelCheckResult, ...]) -> list[ModelCodeJobCheck]:
+    return [ModelCodeJobCheck(name=c.name, status=c.status) for c in checks]
+
+
 class HandlerDelegatedCodeEditOrchestrator:
     """ORCHESTRATOR: sequences the loop's turns through injected ports."""
 
@@ -469,10 +504,20 @@ class HandlerDelegatedCodeEditOrchestrator:
         detail = ""
         limit_reached = False
         manifest: tuple[tuple[str, int], ...] = ()
+        job: ModelCodeJobRecord | None = None
         try:
             manifest = self._ports.workspace_files(request)
             context = self._context(request)
-            status = self._turns(request, manifest, context, state, state.good_turn + 1)
+            finished: EnumCodeEditStatus | None = None
+            start_turn = state.good_turn + 1
+            if prior is None:
+                job, units = self._plan_job(request, state)
+                if units:
+                    finished = self._run_parts(request, manifest, state, job, units)
+                    start_turn = len(state.turns) + 1
+            status = finished or self._turns(
+                request, manifest, context, state, start_turn
+            )
         except _TerminalError as terminal:
             status, detail = terminal.status, terminal.detail
             limit_reached = terminal.limit_reached
@@ -529,10 +574,15 @@ class HandlerDelegatedCodeEditOrchestrator:
             ),
             limit_reached=limit_reached,
         )
+        if job is not None and not job.parent_checks:
+            job.parent_checks = _job_checks(state.last_checks)
         self._ports.write_loop_receipt(
             loop_run_id,
             {
                 "schema": RECEIPT_SCHEMA,
+                "code_job": job.model_dump(mode="json")
+                if job is not None
+                else (prior or {}).get("code_job"),
                 "loop_run_id": loop_run_id,
                 "correlation_id": request.correlation_id,
                 "request": request.model_dump(mode="json"),
@@ -742,43 +792,7 @@ class HandlerDelegatedCodeEditOrchestrator:
                 turn,
                 reads_paused=state.read_only_streak >= MAX_READ_ONLY_TURNS,
             )
-            turn_started = self._clock()
-            try:
-                reply = self._ports.delegate(request, prompt, RESPONSE_CONTRACT, turn)
-            except DelegatePinViolationError as exc:
-                # No further turn is sent once one left the pinned backend.
-                raise _TerminalError(
-                    EnumCodeEditStatus.DELEGATE_FAILED, bound_error(str(exc))
-                ) from exc
-            finally:
-                state.turn_seconds.append(self._clock() - turn_started)
-            if not reply.run_id and (reply.ok or reply.raw_text):
-                # Model output the receipt cannot name by its `onex delegate`
-                # run is a model call outside the delegation path (AC2 of
-                # OMN-20287): it is a failed delegate, never applied.
-                reply = ModelTurnReply(
-                    run_id="",
-                    ok=False,
-                    invalid_reason="the model reply carries no onex delegate run id",
-                    tokens_in=reply.tokens_in,
-                    tokens_out=reply.tokens_out,
-                    model=reply.model,
-                    model_revision=reply.model_revision,
-                )
-            state.replies.append(reply)
-            record: dict[str, object] = {
-                "turn": turn,
-                "run_id": reply.run_id,
-                "ok": reply.ok,
-                "model": reply.model,
-                "model_revision": reply.model_revision,
-                "tokens_in": reply.tokens_in,
-                "tokens_out": reply.tokens_out,
-                "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
-                "invalid_reason": bound_error(reply.invalid_reason),
-                "actions": [],
-            }
-            state.turns.append(record)
+            reply, record = self._ask(request, prompt, turn, state)
             if not reply.ok and not reply.raw_text:
                 failed_delegates += 1
                 state.history.append(
@@ -831,17 +845,7 @@ class HandlerDelegatedCodeEditOrchestrator:
                     self._record_finish(request, checks, state)
                     if all(c.status == "passed" for c in checks):
                         return EnumCodeEditStatus.ACCEPTED
-                    state.history.append(
-                        HistoryTurn(
-                            turn,
-                            message="FINISH REFUSED: these checks did not pass:\n"
-                            + "".join(
-                                f"- {c.name}: {c.status}\n{_cap(c.output_tail, 2_000)}\n"
-                                for c in checks
-                                if c.status != "passed"
-                            ),
-                        )
-                    )
+                    state.history.append(_refused_finish(turn, checks))
                     self._progress_or_stop(request, checks, state)
             finally:
                 state.record_good(turn)
@@ -866,6 +870,185 @@ class HandlerDelegatedCodeEditOrchestrator:
         raise _TerminalError(
             EnumCodeEditStatus.BUDGET_EXHAUSTED, detail, limit_reached=True
         )
+
+    def _ask(
+        self,
+        request: ModelDelegatedCodeEditRequest,
+        prompt: str,
+        turn: int,
+        state: _State,
+    ) -> tuple[ModelTurnReply, dict[str, object]]:
+        """One model turn: the delegate run and its record, before anything is applied."""
+        turn_started = self._clock()
+        try:
+            reply = self._ports.delegate(request, prompt, RESPONSE_CONTRACT, turn)
+        except DelegatePinViolationError as exc:
+            # No further turn is sent once one left the pinned backend.
+            raise _TerminalError(
+                EnumCodeEditStatus.DELEGATE_FAILED, bound_error(str(exc))
+            ) from exc
+        finally:
+            state.turn_seconds.append(self._clock() - turn_started)
+        if not reply.run_id and (reply.ok or reply.raw_text):
+            # Model output the receipt cannot name by its `onex delegate`
+            # run is a model call outside the delegation path (AC2 of
+            # OMN-20287): it is a failed delegate, never applied.
+            reply = ModelTurnReply(
+                run_id="",
+                ok=False,
+                invalid_reason="the model reply carries no onex delegate run id",
+                tokens_in=reply.tokens_in,
+                tokens_out=reply.tokens_out,
+                model=reply.model,
+                model_revision=reply.model_revision,
+            )
+        state.replies.append(reply)
+        record: dict[str, object] = {
+            "turn": turn,
+            "run_id": reply.run_id,
+            "ok": reply.ok,
+            "model": reply.model,
+            "model_revision": reply.model_revision,
+            "tokens_in": reply.tokens_in,
+            "tokens_out": reply.tokens_out,
+            "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
+            "invalid_reason": bound_error(reply.invalid_reason),
+            "actions": [],
+        }
+        state.turns.append(record)
+        return reply, record
+
+    def _plan_job(
+        self, request: ModelDelegatedCodeEditRequest, state: _State
+    ) -> tuple[ModelCodeJobRecord, tuple[ModelDelegationSplitUnit, ...]]:
+        """Size and split the job before the first model turn (OMN-28244)."""
+        interface = request.code_interface
+        unwritable = sorted(
+            {
+                item.path
+                for item in (interface.names if interface is not None else ())
+                if normalise_path(item.path) != item.path
+                or not writable(request, item.path)
+            }
+        )
+        if unwritable:
+            raise _TerminalError(
+                EnumCodeEditStatus.INFRA_ERROR,
+                "declared interface paths are not writable: " + ", ".join(unwritable),
+            )
+        return plan_code_job(
+            request,
+            at_ms=int((self._clock() - state.loop_started) * 1000),
+        )
+
+    def _run_parts(
+        self,
+        request: ModelDelegatedCodeEditRequest,
+        manifest: tuple[tuple[str, int], ...],
+        state: _State,
+        job: ModelCodeJobRecord,
+        units: tuple[ModelDelegationSplitUnit, ...],
+    ) -> EnumCodeEditStatus | None:
+        """One turn per part, then the joined modules and the declared checks on
+        them. ``None`` when the checks fail and the loop goes on."""
+        interface = request.code_interface
+        if interface is None:
+            return None
+        state.paths = tuple(path for path, _ in manifest)
+        base = {
+            unit.path: self._ports.read_file(request, unit.path)
+            if unit.path in state.paths
+            else ""
+            for unit in units
+        }
+        records: list[dict[str, object]] = []
+
+        def ask(prompt: str) -> tuple[int, int, ModelTurnReply]:
+            turn = len(state.turns) + 1
+            elapsed = self._clock() - state.loop_started
+            if turn > request.max_turns or (
+                request.wall_budget_seconds is not None
+                and state.turn_seconds
+                and elapsed + max(state.turn_seconds) > request.wall_budget_seconds
+            ):
+                raise _TerminalError(
+                    EnumCodeEditStatus.BUDGET_EXHAUSTED,
+                    f"the turn cap or wall budget was reached after {turn - 1} "
+                    "turns of a split job",
+                    limit_reached=True,
+                )
+            reply, record = self._ask(request, prompt, turn, state)
+            records.append(record)
+            state.history.append(
+                HistoryTurn(
+                    turn,
+                    message=f"TURN {turn}: one part of the change was asked for.\n",
+                )
+            )
+            state.record_good(turn)
+            return turn, int(elapsed * 1000), reply
+
+        try:
+            joined = run_code_parts(
+                interface,
+                request.correlation_id,
+                units,
+                base,
+                job,
+                ask,
+            )
+        except CodePartFailedError as exc:
+            raise _TerminalError(
+                EnumCodeEditStatus.DELEGATE_FAILED, bound_error(str(exc))
+            ) from exc
+        if joined.status == "refused":
+            raise _TerminalError(
+                EnumCodeEditStatus.CHECKS_FAILED,
+                "join refused: "
+                + "; ".join(
+                    f"{r.unit_id} {r.name} {r.reason}" for r in joined.refusals
+                ),
+            )
+        turn = len(state.turns)
+        writes = tuple(
+            ModelCodeEditAction(
+                tool=EnumCodeEditTool.WRITE, file_path=m.path, content=m.source
+            )
+            for m in joined.modules
+            if m.source != base[m.path]
+        )
+        if writes:
+            # The join is applied through the loop's own write step, so it is
+            # confined, recorded and replayed like any other write.
+            self._apply_turn(
+                request,
+                turn,
+                ModelTurnReply(
+                    run_id=state.replies[-1].run_id, ok=True, actions=writes
+                ),
+                records[-1],
+                state,
+            )
+            failed = [
+                str(action["output"])
+                for action in cast("list[dict[str, object]]", records[-1]["actions"])
+                if not action["ok"]
+            ]
+            if failed:
+                raise _TerminalError(
+                    EnumCodeEditStatus.INFRA_ERROR,
+                    "a joined module could not be written: " + "; ".join(failed),
+                )
+        if not self._ports.diff(request).strip():
+            return None
+        checks = self._run_checks(request, state)
+        job.parent_checks = _job_checks(checks)
+        if all(c.status == "passed" for c in checks):
+            return EnumCodeEditStatus.ACCEPTED
+        state.history.append(_refused_finish(turn, checks))
+        self._progress_or_stop(request, checks, state)
+        state.record_good(turn)
+        return None
 
     @staticmethod
     def _prompt(

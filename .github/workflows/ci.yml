@@ -1023,6 +1023,31 @@ jobs:
       # SYNC with pre-commit hook 'landing-stall-model'.
       - name: Landing stall model and verdict (OMN-21880)
         run: uv run pytest tests/formal/test_landing_stall_model.py -q -n 0 -p no:randomly --no-cov
+      # OMN-27106: a new node in the wrong shape cannot merge and the list of old breaks only gets shorter. The
+      # tests are the positive control (a planted break of each kind is refused); the check judges the tree against
+      # the committed lists and against the merge base's copies, so no list gains an entry.
+      # SYNC with pre-commit hook 'node-shape-ratchet'.
+      - name: Node shape ratchet positive control (OMN-27106)
+        run: uv run pytest tests/ci/test_node_purity_baseline_only_shrinks.py -q -n 0 -p no:randomly --no-cov
+      - name: Node shape ratchet (OMN-27106)
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          MQ_BASE: ${{ github.event.merge_group.base_sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          base="${PR_BASE:-${MQ_BASE:-${PUSH_BEFORE:-}}}"
+          args=(--root .)
+          if [ -n "$base" ] && git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            base=$(git merge-base "$base" HEAD)
+            mkdir -p "$RUNNER_TEMP/node-shape-base"
+            for list in .onex_ratchets/node_shape_*_ratchet.yaml; do
+              if git cat-file -e "${base}:${list}" 2>/dev/null; then
+                git show "${base}:${list}" > "$RUNNER_TEMP/node-shape-base/$(basename "$list")"
+              fi
+            done
+            args+=(--base-list-dir "$RUNNER_TEMP/node-shape-base")
+          fi
+          uv run python -m omnimarket.nodes.node_shape_ratchet_effect.runtime_shape_ratchet check "${args[@]}"
 
   lint-group-5:
     needs: repo-evidence-preflight
@@ -4518,7 +4543,7 @@ jobs:
           echo "In-memory bus only: no broker, no database."
           echo "A chain that dies into the quarantine sink FAILS here."
           echo "================================================================"
-          uv run pytest tests/chains/ -v --tb=short
+          uv run pytest tests/chains/ src/omnimarket/nodes/*/tests/test_chain_scenarios.py --deselect=src/omnimarket/nodes/node_work_ledger_emit_effect/tests/test_chain_scenarios.py -v --tb=short
 
   # ============================================================================
   # CUSTOMER PATH BOUNDARY (OMN-18012)
