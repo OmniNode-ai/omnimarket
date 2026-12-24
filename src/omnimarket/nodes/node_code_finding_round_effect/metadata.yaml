@@ -20,7 +20,8 @@ capabilities:
   requires_secrets: false
   requires_docker: false
   side_effect_class: external
-dependencies: []
+dependencies:
+  - "httpx>=0.27.0"
 authors:
 - OmniNode Platform Team
 license: MIT
