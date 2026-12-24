@@ -433,7 +433,10 @@ claim_grounding:
     deprioritized: [deprioriti, demot, shelv, backlog, postpon, defer, paus, sidelin, low priority, lower priority]
     cancelled: [cancel, abandon, withdr, retire, dropped, scrapp, supersed]
     delayed: [delay, displac, slip, pushed back]
-    failed: [fail, kill, crash, broke, error, abort, reject, refus]
+    # OMN-21367: a source row writes a failure as ci=RED, a Red check or state
+    # red. A trailing $ ends the word, so "state redesign" asserts nothing, and a
+    # bare "red" is not a term.
+    failed: [fail, kill, crash, broke, error, abort, reject, refus, "ci=red$", "red check$", "state red$", "state=red$"]
   unverified_markers:
     - '\(\s*unverified\s*\)'
     - '\[\s*unverified\s*\]'

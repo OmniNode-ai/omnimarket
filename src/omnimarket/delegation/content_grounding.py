@@ -357,9 +357,14 @@ _MARKUP_RE = re.compile(r"[*_`]+")
 
 
 def _term_re(term: str) -> re.Pattern[str]:
-    """A declared term as a word-start pattern; spaces match any whitespace run."""
-    body = r"\s+".join(re.escape(part) for part in term.split())
-    return _compiled(rf"(?<![a-z0-9]){body}", re.IGNORECASE)
+    """A declared term as a word-start pattern; spaces match any whitespace run.
+
+    A trailing ``$`` makes the term end its word too (``state red$`` matches
+    "state red", not "state redesign"), with an optional plural ``s``.
+    """
+    body = r"\s+".join(re.escape(part) for part in term.removesuffix("$").split())
+    end = r"(?=s?(?![a-z0-9]))" if term.endswith("$") else ""
+    return _compiled(rf"(?<![a-z0-9]){body}{end}", re.IGNORECASE)
 
 
 def _blank_verb(match: re.Match[str]) -> str:
