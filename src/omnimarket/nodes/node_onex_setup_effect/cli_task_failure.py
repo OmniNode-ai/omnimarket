@@ -17,7 +17,7 @@ from collections.abc import Callable
 from omnimarket.handlers.task_context import STAYS
 from omnimarket.nodes.node_onex_setup_effect.cli_config_page import _cause
 
-__all__ = ["task_failure"]
+__all__ = ["task_failure", "task_too_long"]
 
 Say = Callable[..., str]
 
@@ -52,6 +52,15 @@ _BY_CAUSE = {
 def no_model_set_up(raw: str) -> bool:
     """Whether the CLI refused the task because there is no model to send it to."""
     return _NO_MODEL.search(" ".join(raw.split()).lower()) is not None
+
+
+def task_too_long(say: Say, *, follows: bool) -> str:
+    """The one sentence for a task that every model's own limit kept back."""
+    if follows:
+        why, fix = say("task_why_too_long_along"), say("task_fix_too_long_along")
+    else:
+        why, fix = say("task_why_too_long"), say("task_fix_too_long")
+    return say("task_failed", why=why, fix=fix)
 
 
 def task_failure(raw: str, model: str, say: Say) -> str:

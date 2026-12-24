@@ -34,6 +34,10 @@ T19 a file is too long for OmniNode Cloud, nothing is sent, and the typed text i
 T20 a refused follow-up counts as running for good, and no other task is taken: on Python
     3.12 and later Textual runs a task at once as far as it goes, so one that waits for
     nothing has ended before onex notes it as running
+T21 every model's own limit keeps the task back: onex says that every model failed and
+    to test them, and the text that has to be made shorter is lost
+T22 OmniNode Cloud finds the task too long, and onex says how the model sees it, though
+    no model got it
 """
 
 from __future__ import annotations
@@ -553,6 +557,46 @@ async def test_ac201_the_model_that_was_asked_is_named_and_marked(
 
 
 @pytest.mark.parametrize(
+    ("typed", "why"),
+    [
+        (FAILS, "run: it is too long for your models. Shorten it"),
+        (
+            f"+ {FAILS}",
+            "with the answers before it, it is too long for your models. Type it without",
+        ),
+    ],
+)
+@pytest.mark.parametrize("sent", [False, True])
+async def test_ac201_a_task_too_long_for_every_model_can_be_changed(
+    models: _Models, typed: str, why: str, sent: bool
+) -> None:
+    """T21: as far as a model got it (``sent``), it is a failure like any other."""
+    attempts: list[dict[str, object]] = [
+        {
+            "model_id": "house-model:8b",
+            "failure_class": "context_too_large",
+            "input_token_budget": 300,
+        }
+    ]
+    if sent:
+        attempts.append({"model_id": "their-model", "input_token_budget": None})
+    payload = {"terminal_failure_reason": "every_rung_failed", "attempts": attempts}
+    the_app = _app(models)
+    async with the_app.run_test(size=(200, 40)) as pilot:
+        await settle(pilot, 6)
+        await _answered(pilot, models, FIRST.task)
+        models.report = json.dumps({"result": {"terminal_payload": payload}})
+        await _ask(pilot, typed, lambda: "did not run" in _shown(pilot))
+        assert await until(pilot, lambda: the_app._active_task is None)
+        await settle(pilot, 6)
+        said = _shown(pilot)
+        assert (why in said) is not sent
+        assert ("every model failed" in said) is sent
+        assert the_app.query_one("#prompt", Input).value == ("" if sent else typed)
+        assert ("A follow-up goes only to" in said) is (sent and typed != FAILS)
+
+
+@pytest.mark.parametrize(
     ("noted", "said"),
     [(LEFT_OUT, "too long to send along"), (FEWER, "the oldest of these answers")],
 )
@@ -575,13 +619,15 @@ async def test_ac201_what_the_cloud_command_left_out_is_said(
         assert (SHORTER.answer in _shown(pilot)) is not fails
 
 
+@pytest.mark.parametrize("noted", ["", LEFT_OUT, FEWER])
 async def test_ac202_a_task_the_cloud_finds_too_long_is_said_plainly(
-    models: _Models,
+    models: _Models, noted: str
 ) -> None:
-    """T10, T19: the command's own words name a contract; the reason and the fix are
-    shown, and what was typed is there to be changed."""
+    """T10, T19, T22: the command's own words name a contract; the reason and the fix
+    are shown, and what was typed is there to be changed."""
     the_app = _app(models)
-    models.refused = f"Error: the prompt is 70000 characters and {TOO_LONG} 65536"
+    long = f"Error: the prompt is 70000 characters and {TOO_LONG} 65536"
+    models.refused = f"{noted}\n{long}"
     async with the_app.run_test(size=(120, 34)) as pilot:
         await settle(pilot, 6)
         the_app._cloud = True
@@ -591,4 +637,6 @@ async def test_ac202_a_task_the_cloud_finds_too_long_is_said_plainly(
         shown = _shown(pilot)
         assert "too long for OmniNode Cloud" in shown
         assert "65536" not in shown
+        assert "too long to send along" not in shown
+        assert "the oldest of these answers" not in shown
         assert the_app.query_one("#prompt", Input).value == FIRST.task

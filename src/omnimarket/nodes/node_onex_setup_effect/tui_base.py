@@ -680,6 +680,13 @@ def _model_asked(document: dict[str, object] | None) -> str:
     return str((attempts[-1].get("model_id") if attempts else None) or named or "")
 
 
+def _kept_back(document: dict[str, object] | None) -> bool:
+    """Whether the run reached no model, for it is over the limit each one has in the
+    settings. An attempt names that limit only then."""
+    attempts = _find_attempts(document)
+    return bool(attempts) and all(one.get("input_token_budget") for one in attempts)
+
+
 def _status_timeout() -> float:
     """How long the status read may take before the bar says it could not read."""
     return tui_design().status_read_seconds

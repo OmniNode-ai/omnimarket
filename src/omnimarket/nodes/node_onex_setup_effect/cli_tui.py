@@ -67,6 +67,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_state_names import (
 from omnimarket.nodes.node_onex_setup_effect.cli_task_failure import (
     no_model_set_up,
     task_failure,
+    task_too_long,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_task_mark import marking_cause
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import colours_for, recolour
@@ -133,6 +134,7 @@ from omnimarket.nodes.node_onex_setup_effect.tui_base import (
     _hosted,
     _is_customer_command,
     _json_rows,
+    _kept_back,
     _key_host,
     _label,
     _last_json_object,
@@ -2449,21 +2451,21 @@ class OnexTui(OnexApp):
         waited = time.monotonic() - started  # AC181: as a local task's card
         document = _last_json_object(out)
         failed = _style("error")
+        refused = "" if document else cloud_failure_line(err, self._cloud_where())
+        too_long = refused == _say("cloud_too_long")  # it was not sent
         for noted, words in ((LEFT_OUT, "answer_left_out"), (FEWER, "answers_fewer")):
-            if noted in err:
+            if noted in err and not too_long:
                 self._write(Text(_say(words), style=_style("warning")))
         if not document:
             _LOG.warning("cloud task failed (exit %s): %r", code, err.strip())
-            said = cloud_failure_line(err, self._cloud_where()) or _say(
-                "cloud_could_not_start"
-            )
+            said = refused or _say("cloud_could_not_start")
             if cloud_failure_turns_off(err):  # E15: a refused key; Local again
                 self._cloud = False
                 with contextlib.suppress(OSError):
                     save_cloud(False)
                 self._render_status()
             self._write(Text(f"{tui_design().glyphs.failed} {said}", style=failed))
-            if said == _say("cloud_too_long"):  # it was not sent: it can be shortened
+            if too_long:  # it can be shortened
                 self._give_back(typed)
             self.toast(said, "error")
             self._notify_desktop(title, ok=False, started=started)
@@ -2580,15 +2582,20 @@ class OnexTui(OnexApp):
                     await self._keep_task(typed)
                     return
             asked = _model_asked(document)
-            said = task_failure(
-                _printable(raw),
-                _printable(str(asked or self._status.model or "")),
-                _say,
+            kept_back = _kept_back(document)
+            said = (
+                task_too_long(_say, follows=bool(along.earlier))
+                if kept_back
+                else task_failure(
+                    _printable(raw),
+                    _printable(str(asked or self._status.model or "")),
+                    _say,
+                )
             )
             self._write(
                 Text(f"{tui_design().glyphs.failed} {said}", style=_style("error"))
             )
-            if STAYS in raw:  # no model got it: it can be sent without its +
+            if kept_back or STAYS in raw:  # no model got it: it can be changed
                 self._give_back(typed)
             elif along.earlier:
                 self._write(Text(_say("follow_up_failed"), style=_style("muted")))
