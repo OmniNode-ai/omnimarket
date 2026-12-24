@@ -29,6 +29,9 @@ from typing import Literal
 
 import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
+from omnibase_infra.handlers.venv_atomic_install.dispatch_branch_install import (
+    read_live,
+)
 
 from omnimarket.handlers.repository_retirement_policy import load_retirement_policy
 from omnimarket.models.model_clone_lock_policy import ModelCloneLockPolicy
@@ -1041,6 +1044,13 @@ class _ReconcilePass:
                     if self.passed_through(market, observed, head_at_start, head_now)
                     else head_now
                 )
+                # A live declared branch install is the venv tool's own pin target (OMN-27896), so it is this
+                # reconcile's target too. Expired, merged or unreadable declarations leave the clone head.
+                declared, _ = read_live(
+                    self.root, int(time.time()), self.request.step_timeout_s
+                )
+                if declared is not None:
+                    target = declared.commit
                 self.movement("venv:omnimarket", before_commit, observed, target)
         if sp is not None:
             lock_fact = venv_build_lock_fact(
