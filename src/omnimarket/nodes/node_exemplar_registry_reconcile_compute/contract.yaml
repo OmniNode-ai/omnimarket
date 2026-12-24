@@ -62,6 +62,9 @@ outputs:
   policy: {type: object}
 terminal_event: onex.evt.omnimarket.exemplar-registry-reconciled.v1
 runtime_dispatch:
+  on_demand:
+    command: uv run onex node node_exemplar_registry_reconcile_compute --input <request.json>
+    owner: OmniNode Platform Team
   command_topic: onex.cmd.omnimarket.exemplar-registry-reconcile-requested.v1
 event_bus:
   subscribe_topics:
