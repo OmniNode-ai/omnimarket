@@ -31,6 +31,19 @@ class ModelDriftOwnerRequest(_Frozen):
     dry_run: bool
 
 
+class ModelLaneEnd(_Frozen):
+    """What the ledger shows of the lane the dispatch record names for a cause (OMN-24239)."""
+
+    lane: str
+    claimed: bool
+    #: The ``outcome=`` cell of its newest TERMINAL row; empty while it has none.
+    outcome: str = ""
+    #: That TERMINAL row's text.
+    terminal: str = ""
+    #: That TERMINAL row's ``blocker=`` cell; empty when it has none.
+    blocker: str = ""
+
+
 class ModelLiveLanes(_Frozen):
     """The lanes the ledger shows live for the cause keys asked about."""
 
@@ -40,6 +53,8 @@ class ModelLiveLanes(_Frozen):
     stopped_blockers: dict[str, str] = {}
     #: Cause keys whose lane read timed out or had no time (OMN-27916): neither covered nor free, held back this pass.
     unread_causes: tuple[str, ...] = ()
+    #: Cause key -> the state of the recorded lane asked about.
+    lane_ends: dict[str, ModelLaneEnd] = {}
 
 
 class ModelPlaceOutcome(_Frozen):
@@ -62,6 +77,24 @@ class ModelBriefPrepared(_Frozen):
     #: True when the pass's remaining time ran out before the brief was checked: the brief neither passed nor was
     #: refused, the next pass prepares it again (OMN-24239).
     deferred: bool = False
+
+
+class ModelSilentHost(_Frozen):
+    """A required host the fleet record shows silent: its heartbeat is stale or was never received (OMN-27878)."""
+
+    host: str
+    role: str
+    #: The newest heartbeat's UTC stamp; empty when none was ever received.
+    last_heartbeat_at: str
+    #: The manifest's heartbeat bound, the age past which a heartbeat is stale.
+    stale_after_seconds: int
+
+
+class ModelSilentHostRead(_Frozen):
+    """The silent required hosts of one read of the fleet record; ``unread`` names why the record is no evidence."""
+
+    silent: tuple[ModelSilentHost, ...] = ()
+    unread: str = ""
 
 
 class ModelDriftLanePlaced(_Frozen):
@@ -99,6 +132,8 @@ class ModelDriftOwnerResult(_Frozen):
     skipped: tuple[ModelCauseSkip, ...]
     refusals: tuple[ModelRowRefusal, ...]
     parked: tuple[ModelDriftParked, ...] = ()
+    #: Why this pass could not judge host silence from the fleet record; empty when it did or the reading is off.
+    silent_unread: str = ""
 
 
 __all__ = [
@@ -109,6 +144,9 @@ __all__ = [
     "ModelDriftOwnerResult",
     "ModelDriftParked",
     "ModelDriftState",
+    "ModelLaneEnd",
     "ModelLiveLanes",
     "ModelPlaceOutcome",
+    "ModelSilentHost",
+    "ModelSilentHostRead",
 ]

@@ -179,6 +179,12 @@ descriptor:
   purity: effectful
   idempotent: false
   timeout_ms: 1020000
+lab_proof_surface:
+  runs_by: schedule
+  reason: "The scheduled lab fill runs this node's tick module as a process in its plan and launch steps; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests and the lane queue door's tests at the change's exact head on a lab host"
+    host_classes: [lab]
 runtime_dispatch:
   command_topic: "onex.cmd.omnimarket.lab-fill-effect-requested.v1"
   terminal_events:

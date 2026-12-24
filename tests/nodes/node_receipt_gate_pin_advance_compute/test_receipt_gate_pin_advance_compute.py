@@ -69,6 +69,8 @@ NEWER_SAME_GATE = ModelCoreDevTag(
     receipt_gate_blob="d" * 40,
 )
 OLD_SHA = "4e4f5e0404d364e296c5d37db6aa3ab9e07f8ffa"
+VERIFIER = "dev-20261016000000-000000000001"
+VERIFIER_CONSTANTS = f'_VERIFIER_TAG = "{VERIFIER}"\nVERIFIER_TAG = "{VERIFIER}"\n'
 
 
 def load_pin_policy() -> ModelReceiptGatePinPolicy:
@@ -90,7 +92,10 @@ def _file_text(path: str, form: EnumPinForm, tag: str, sha: str, *, both: bool) 
     ref = tag if form is EnumPinForm.TAG else sha
     if path == WORKFLOW:
         comment = "" if form is EnumPinForm.TAG else f" # {tag}; the rest is prose"
-        return f"jobs:\n  repo-evidence:\n    uses: {GATE}@{ref}{comment}\n"
+        return (
+            f"jobs:\n  repo-evidence:\n    uses: {GATE}@{ref}{comment}\n"
+            f"    with:\n      verifier-tag: {VERIFIER}\n"
+        )
     if path == CHECKS:
         return f'gates:\n  - cross_repo_ref: "{GATE}@{ref}" # {tag}\n'
     if path.endswith("receipt_gate_pin.py"):
@@ -119,8 +124,14 @@ def _snapshot(
                 site.path, site.ref_form, pinned.tag, pinned.commit_sha, both=both
             )
         )
+    for site in caller.verifier_pin_sites:
+        if site.path != WORKFLOW:
+            files[site.path] = files.get(site.path, "") + VERIFIER_CONSTANTS
     if workflow_ref is not None:
-        files[WORKFLOW] = f"jobs:\n  repo-evidence:\n    uses: {GATE}@{workflow_ref}\n"
+        files[WORKFLOW] = (
+            f"jobs:\n  repo-evidence:\n    uses: {GATE}@{workflow_ref}\n"
+            f"    with:\n      verifier-tag: {VERIFIER}\n"
+        )
     return ModelCallerSnapshot(repository=repository, base_head_sha=HEAD, files=files)
 
 
@@ -132,6 +143,7 @@ def _request(
     return ModelReceiptGatePinAdvanceRequest(
         policy=policy,
         core_tags=tags,
+        newest_verifier_tag=VERIFIER,
         callers=tuple(_snapshot(policy, c.repository, pinned) for c in policy.callers),
     )
 

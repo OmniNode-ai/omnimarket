@@ -69,6 +69,10 @@ handler_routing:
         name: HandlerFailureAlarmRouter
         module: omnimarket.nodes.node_failure_alarm_router_effect.handler
 terminal_event: onex.evt.omnimarket.failure-alarm-router-completed.v1
+# OMN-28213 AC2 adds the caller this command topic lacks.
+caller_owed:
+  ticket: OMN-28213
+  criterion: AC2
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.failure-alarm-router-requested.v1
 descriptor:

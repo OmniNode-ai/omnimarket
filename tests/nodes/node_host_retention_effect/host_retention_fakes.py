@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import os
 import shutil
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
@@ -304,6 +304,31 @@ class FakeMounts:
         return self.sources
 
 
+class FakeSuperseded:
+    """The superseded folder port: ``mounts`` of every container, ``holder`` for a host process of the owner; records each
+    emptying and really empties the folder."""
+
+    def __init__(
+        self, mounts: Collection[str] | None = (), holder: bool | None = False
+    ) -> None:
+        self.mounts = mounts
+        self.holder = holder
+        self.emptied: list[tuple[str, int, str]] = []
+
+    def mount_sources(self) -> set[str] | None:
+        return None if self.mounts is None else set(self.mounts)
+
+    def unseen_holder(self, owner_uid: int) -> bool | None:
+        return self.holder
+
+    def empty_as(
+        self, folder: str, uid: int, gid: int, image: str, timeout_s: float
+    ) -> None:
+        self.emptied.append((folder, uid, image))
+        for child in Path(folder).iterdir():
+            shutil.rmtree(child) if child.is_dir() else child.unlink()
+
+
 class FakeUnits:
     def __init__(self, texts: list[str] | None) -> None:
         self.texts = texts
@@ -366,6 +391,7 @@ def make_ports(
     receipts: Any = None,
     archive: Any = None,
     disk: Any = None,
+    superseded: Any = None,
 ) -> HostRetentionPorts:
     return HostRetentionPorts(
         runner_state=runner_state or FakeRunnerState(),
@@ -381,6 +407,7 @@ def make_ports(
         lane_closure=closure if closure is not None else FakeClosure({}),
         lane_receipts=receipts or FakeReceipts(),
         archive=archive or FakeArchive(),
+        superseded=superseded or FakeSuperseded(),
     )
 
 

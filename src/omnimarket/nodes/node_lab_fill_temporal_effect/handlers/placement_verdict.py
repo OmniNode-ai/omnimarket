@@ -78,7 +78,7 @@ class ModelPlacementVerdict(BaseModel):
     pr: str
     delay_seconds: int = 0
     counted: bool = True
-    #: The cause is the lab's, not the line's: no other line of this run can place either.
+    #: The cause is the lab's, not the line's: enough of these in a row stop the run.
     stops_run: bool = False
 
 

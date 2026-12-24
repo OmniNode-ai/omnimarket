@@ -9,6 +9,10 @@ written in the handler.
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -26,9 +30,9 @@ from omnimarket.nodes.node_lane_container_budget_compute.handlers.handler_lane_c
 pytestmark = pytest.mark.unit
 
 FIXTURES = Path(__file__).parent / "fixtures"
+REPO_ROOT = Path(__file__).resolve().parents[3]
 CONTRACT = (
-    Path(__file__).resolve().parents[3]
-    / "src/omnimarket/nodes/node_lane_container_budget_compute/contract.yaml"
+    REPO_ROOT / "src/omnimarket/nodes/node_lane_container_budget_compute/contract.yaml"
 )
 HOST = "host-a"
 INFRASTRUCTURE = ("redpanda", "postgres")
@@ -289,3 +293,49 @@ def test_slack_changes_no_status_and_adds_no_alarm() -> None:
     assert verdict.status == "PASS"
     assert verdict.failed is False
     assert verdict.alarms == ()
+
+
+def test_packaged_node_dispatches_through_the_core_cli_module(tmp_path: Path) -> None:
+    """The deploy probe's launch path: the core CLI module, not an ``onex`` console script."""
+    request = ModelLaneContainerBudgetRequest(
+        host=HOST,
+        docker_ps=over_budget_fixture(),
+        declarations=(declaration("alpha", "proj-alpha", 2),),
+    )
+    input_path = tmp_path / "input.json"
+    input_path.write_text(request.model_dump_json(), encoding="utf-8")
+
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "omnibase_core.cli.cli_commands",
+            "node",
+            "node_lane_container_budget_compute",
+            "--input",
+            str(input_path),
+            "--state-root",
+            str(tmp_path / "state"),
+            "--backend",
+            "event_bus=inmemory",
+            "--timeout",
+            "30",
+            "--output",
+            "receipt",
+            "--omnibase-path",
+            str(REPO_ROOT),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+        env={**os.environ, "ONEX_LANE": "omn21892-launch-test"},
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    receipt = json.loads(completed.stdout)
+    assert receipt["status"] == "success", receipt
+    assert receipt["result"]["status"] == "FAIL", receipt
+    assert [alarm["key"] for alarm in receipt["result"]["alarms"]] == [
+        f"lane-budget:{HOST}:alpha"
+    ]

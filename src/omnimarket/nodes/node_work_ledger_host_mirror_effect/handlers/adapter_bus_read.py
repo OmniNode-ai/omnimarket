@@ -41,7 +41,12 @@ class BusLedgerRowsReader:
         self._kinds = list(kinds)
 
     def read_rows(
-        self, *, since: datetime, cursor: str | None, page_size: int
+        self,
+        *,
+        since: datetime,
+        cursor: str | None,
+        page_size: int,
+        timeout_seconds: float | None = None,
     ) -> ModelLedgerRowsPage:
         request: dict[str, object] = {
             "correlation_id": str(uuid.uuid4()),
@@ -59,7 +64,9 @@ class BusLedgerRowsReader:
                 input=json.dumps(request),
                 capture_output=True,
                 text=True,
-                timeout=self._timeout,
+                timeout=min(self._timeout, timeout_seconds)
+                if timeout_seconds is not None
+                else self._timeout,
                 check=False,
             )
         except subprocess.TimeoutExpired as exc:

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import shlex
 import subprocess
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -490,8 +490,23 @@ def _live_grant(
 
 def run_remote(target: str, script: str, *, timeout: float = 120) -> str:
     """Execute a remote script without fetching broker credentials locally."""
+    return _run_script(
+        ["ssh", "-o", "ConnectTimeout=10", target, "sh", "-s"], script, timeout
+    )
+
+
+def run_local(target: str, script: str, *, timeout: float) -> str:
+    """Run the same script on this host, for a unit that runs on the broker host itself.
+
+    No ssh and so no key: the script reads the broker credential by name from the declared env file on this host.
+    ``target`` is not used; it keeps the runner signature.
+    """
+    return _run_script(["sh", "-s"], script, timeout)
+
+
+def _run_script(argv: list[str], script: str, timeout: float) -> str:
     completed = subprocess.run(
-        ["ssh", "-o", "ConnectTimeout=10", target, "sh", "-s"],
+        argv,
         input=script,
         capture_output=True,
         text=True,
@@ -567,7 +582,10 @@ def apply(
     mode: Literal["dry_run", "apply"],
     runner: RemoteRunner = run_remote,
 ) -> str:
-    """Report the diff, add missing grants in apply mode, and report broker readback."""
+    """Report the diff, add missing grants in apply mode, and report broker readback.
+
+    Apply only creates. A row the broker refuses does not stop the others: the readback names it as missing.
+    """
     if mode not in {"dry_run", "apply"}:
         raise DeclarationError(f"invalid mode: {mode!r}")
     declared = frozenset(grants)
@@ -596,14 +614,32 @@ def apply(
     if mode == "dry_run":
         reports.extend(_grant_line("CREATE", grant) for grant in missing)
     elif missing:
-        runner(
-            connection.ssh_target,
-            build_remote_script(
-                connection, [rpk_create_args(grant) for grant in missing]
-            ),
-        )
+        _create_each_that_the_broker_takes(connection, missing, runner)
         read()
     return "\n".join(reports) + "\n"
+
+
+def _create_each_that_the_broker_takes(
+    connection: AclConnection, missing: Sequence[AclGrant], runner: RemoteRunner
+) -> None:
+    """Create the rows in one script; when it fails, one script per row, so one refused row blocks no other.
+
+    A failure is not reported here: the caller's readback names every row that is still missing.
+    """
+
+    def create(rows: Sequence[AclGrant]) -> bool:
+        script = build_remote_script(connection, [rpk_create_args(row) for row in rows])
+        try:
+            runner(connection.ssh_target, script)
+        except BrokerCredentialMissingError:
+            raise
+        except RuntimeError:
+            return False
+        return True
+
+    if not create(missing):
+        for grant in missing:
+            create([grant])
 
 
 def reconcile(

@@ -64,6 +64,11 @@ steps:
     node: node_pr_landing_strict_plan_compute
     command_topic: onex.cmd.omnimarket.pr-landing-strict-plan-requested.v1
     role: the order of merges and branch updates on strict bases
+  - id: strict_slot
+    node: node_pr_landing_strict_slot_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-strict-slot-requested.v1
+    replaces: the landing controller script's strict-base slot (update_branch deferral, strict branch, release of deferred updates and the strict-slot record the next tick reads)
+    role: the rows of the tick's branch updates, the loose-base deferral, the release of deferred updates and the strict-slot record, which the tick_state step keeps
   - id: class_plan
     node: node_pr_landing_class_plan_compute
     command_topic: onex.cmd.omnimarket.pr-landing-class-plan-requested.v1
@@ -80,6 +85,16 @@ steps:
     node: node_pr_landing_worker_kill_effect
     command_topic: onex.cmd.omnimarket.pr-landing-worker-kill-requested.v1
     role: replaces the controller's kill_worker action and kill_stray release step; kills the worker's group and attributable processes, and stray tagged processes, on the host that started them (OMN-27681)
+  - id: rerun_turn
+    node: node_pr_landing_rerun_request_compute
+    command_topic: onex.cmd.omnimarket.pr-landing-rerun-decision-requested.v1
+    replaces: the landing controller script's rerun turn (a rerun of a head a worker pushed to becomes an update_branch)
+    role: the fix-push turn of a rerun, as an update-branch with the rerun as its fallback
+  - id: cascade_rerun
+    node: node_pr_landing_cascade_rerun_plan_compute
+    command_topic: onex.cmd.omnimarket.pr-landing-cascade-rerun-plan-requested.v1
+    replaces: the landing controller script's cascade_reruns (a companion's dependents rerun once it lands)
+    role: the reruns of the PRs whose companion or named blocker merged or closed this tick, with their rows
   - id: engine
     node: node_landing_worker_engine_compute
     role: the engine of a fix worker at placement
@@ -87,23 +102,51 @@ steps:
     node: node_fixer_dispatcher
     command_topic: onex.cmd.omnimarket.fixer-dispatch-start.v1
     role: routes a red, conflicted or behind pull request to its fixer
+  - id: worker_spawn
+    node: node_pr_landing_worker_lease_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-worker-lease-requested.v1
+    role: replaces the controller's dispatch_worker and companion_rebuild steps (spawn_worker, _spawn_lease, preflight_resume); refuses a deferred, claim-refused or head-moved start, writes the brief and the lease through the lease store and starts the worker detached on a pool host; the companion rebuild request and its acknowledgement as a typed operation
   - id: escalation_plan
     node: node_pr_landing_escalation_plan_compute
     command_topic: onex.cmd.omnimarket.pr-landing-escalation-plan-requested.v1
     role: replaces the controller's escalation step (escalation_plan, escalation_slot, escalation_actions, superseded_close, release_misparked_causes); plans the conflict, triage and decide worker or the superseded close for each head whose worker budget is spent, and records the delivery rows; the worker start is the spawn node's and the close operation is the close node's
+  - id: criteria_check
+    node: node_dod_criteria_check_effect
+    command_topic: onex.cmd.omnimarket.dod-criteria-check-requested.v1
+    role: the read step of the criteria hold (OMN-27677) - the pull request's ticket criteria compared with the live ticket, read through the project tracker and never the tracker API; answers merge_blocked
+  - id: criteria_hold
+    node: node_pr_landing_criteria_hold_compute
+    command_topic: onex.cmd.omnimarket.pr-landing-criteria-hold-requested.v1
+    role: replaces the landing controller script's criteria hold step (OMN-27677) - the drift entries and the criteria_drift_undelivered and criteria_drift_inherited verdicts of the check; runs beside the script until the tick cutover
   - id: write
     node: node_pr_landing_github_effect
     command_topic: onex.cmd.omnimarket.pr-landing-github-requested.v1
     role: the only GitHub write (merge pinned to the head, rerun, update-branch, arm, disarm)
     writer: GithubEffectTickWriter of node_pr_landing_tick_orchestrator (merge is arm or enqueue at the head; other action kinds are refused as not a GitHub write; an action outside the cutover repository is refused; the PR node id and the head's failed run ids are read from the tick facts, pr_node_id and failed_run_ids of each PR, which the snapshot step fills)
+  - id: contract_heal
+    node: node_pr_landing_heal_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-heal-requested.v1
+    role: replaces the controller's contract_heals step (port unit cheal, OMN-27684) - a product PR whose only conflicts are its ticket contracts is union-healed over node_ticket_contract_merge_compute before the decision, with a backoff per head, a heal budget and a suspension per repository; the window, merge-conflict and change-control re-drives are added by the portheal unit
   - id: class_writes
     node: node_pr_landing_github_effect
     command_topic: onex.cmd.omnimarket.pr-landing-github-requested.v1
     role: replaces the script's post-decision writes (OMN-27675; the script's close_superseded, superseded_close, class_actions, escalation_actions and companion_close writes) - close with its comment, comment, retarget, and the re-run of a cancelled job, of the summary job alone and of a named check-run copy; the class plan's deferred actions and the effect's results fold to the script's decision-log kind and outcome through handlers/ghops_rows.py; observed beside the script, no cutover
+  - id: lab_prover
+    node: node_pr_landing_lab_prover_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-lab-prover-requested.v1
+    role: replaces the controller's lab step (OMN-27689); starts, probes and reaps the per-repository lab prover, the proof recorded through node_lab_proof_record_compute and judged by node_lab_proof_judge_compute; its state travels in the request and result, held in the store
+  - id: ledger_relay
+    node: node_pr_landing_ledger_relay_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-ledger-relay-requested.v1
+    role: replaces the controller's post-decision ledger writes (OMN-27687) - the escalation lane request and the gate report of escalation_actions, the park evidence of escalate_operator and the parent note of tell_parents; observed beside the script, no cutover
   - id: superseded_sweep
     node: node_superseded_run_cancel_effect
     command_topic: onex.cmd.omnimarket.superseded-run-sweep-requested.v1
     role: cancels the CI runs a later push or a queue exit left behind
+  - id: worker_release
+    node: node_pr_landing_worker_release_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-worker-release-requested.v1
+    role: releases each lease the decision dropped (engine limit note, lease and worktree release, cost row, cause TERMINAL relay) under one idempotent key, and discards a worker result; replaces the controller's release step and discard_result branch, which keep running until the tick cutover (OMN-27682)
   - id: exceptions
     node: node_exception_queue_effect
     command_topic: onex.cmd.omnimarket.exception-emit-requested.v1
@@ -144,14 +187,10 @@ steps:
     role: runs the chain for one tick and emits the compared or failed event
 to_build:
   - id: worker_lease
-    node: node_pr_landing_worker_lease_effect
-    what: spawn, probe and revoke detached fix workers under leases keyed repo#pr, calling node_pr_landing_worker_kill_effect for the kill
-  - id: heal
-    node: node_pr_landing_heal_effect
-    what: window, merge-conflict and change-control re-drives over node_rebase_effect and node_ticket_contract_merge_compute
+    host_node: node_pr_landing_worker_lease_effect
+    what: probe and revoke detached fix workers under leases keyed repo#pr (the spawn half is the worker_spawn step, the kill is the worker_kill step)
 private_nodes_to_move:
   - node_landing_shared_base_effect
-  - node_landing_contract_heal_effect
   - node_clean_green_merge_effect
   - node_landing_watcher_read_compute
   - node_ledger_verb_error_compute

@@ -30,6 +30,10 @@ dependencies:
     dependency_type: internal
     description: "the plan and launch steps, run as processes (runtime_lab_fill_tick --plan, tick_entry)."
     required: true
+  - name: omnimarket.nodes.node_repo_commit_checks_compute
+    dependency_type: internal
+    description: "which commit ratchets of a repository cover a code line's site, appended to its brief at queue-load."
+    required: true
   - name: temporalio
     dependency_type: library
     description: "the workflow, the activities, the worker and the schedule."
@@ -42,6 +46,10 @@ handler_routing:
       handler:
         name: HandlerLabFillRun
         module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_lab_fill_run
+    - operation: queue_already_met
+      handler:
+        name: HandlerQueueAlreadyMet
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_already_met
 event_bus:
   subscribe_topics: []
   publish_topics: []
@@ -81,6 +89,8 @@ lab_fill_temporal:
     ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
     # The append command of a line that ends refused (a STATUS row, state=queue-refused); the host name is the worker unit's own.
     ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
+    # The ticket read of the owed-criteria read (OMN-26961): the ticket write node's read command over the bus.
+    ONEX_TICKET_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnibase_core.cli.cli_commands ticket read --lane lane-queue-fill --bus-lane dev --omnibase-path {registry_root}"
     ONEX_CLI_SHOW_ALL_COMMANDS: "1"
     ONEX_STATE_DIR: "{registry_root}/.onex_state"
     # The overlay roots of the host's lab-fill tick unit (the schedule verb's --overlay-roots): the worker unit sets none for this overlay.
@@ -108,6 +118,11 @@ lane_queue:
     # runner no longer queues its host choice behind one lock (12 s each), so 20 start in one wave (OMN-28116).
     max_parallel: 20
     max_attempts: 4
+    # A run stops only after this many no-host or host-fault answers in a row; a placed line starts the count again. One such answer
+    # stopped whole runs of P0 lines on 2026-12-23: 07:20Z placed 2 of 6 (OMN-28116).
+    max_stop_answers_in_a_row: 3
+    # A queue line's host cell that pins no host. A no-host answer of a line pinned to one host does not count toward that stop.
+    pool_host: lab
     # A run that placed under this share of min(room, pending) names its cause in the launch answer and on stderr.
     shortfall_percent: 25
     settle_seconds: 900
@@ -151,6 +166,19 @@ lane_queue:
     clone_refs: [origin/dev, origin/main]
     clone_log_limit: 5000
     git_timeout_seconds: 20
+  # A merged change whose contract delivers list leaves a criterion of its ticket out (OMN-26961): the plan step loads one
+  # follow-up line for it, once, from the squash merges of the window on the pr_state clone refs. The reads are bounded so
+  # the plan step keeps its time; a change not read this pass is read the next.
+  owed_criteria:
+    # Every clone under the registry root that holds a contracts directory is read, but the change-control one, whose
+    # merges are companions of a change already read.
+    skip_repos: [onex_change_control]
+    line_host: lab
+    command_env: ONEX_TICKET_READ_COMMAND
+    lookback_seconds: 86400
+    max_ticket_reads: 4
+    budget_seconds: 45
+    read_timeout_seconds: 30
   # The append command of a line that ends refused: the step environment's command_env, the host's name (the unit's own, else the
   # machine's), and the lane the append is made as. The STATUS row names the line, never this lane.
   ledger_append:
@@ -158,6 +186,14 @@ lane_queue:
     host_env: ONEX_HOST_NAME
     lane: lane-queue-fill
     timeout_seconds: 60
+  # The reading queue-place takes before it sends a job (OMN-28209): node_rsd_read_first_effect, through the command the RSD
+  # version settings hold, as a lab work unit with no model. The settings document lane_queue_read_first overrides the defaults;
+  # an empty host is off. The host names are the deployment's, never here.
+  read_first:
+    command: "{registry_root}/omnimarket/.venv/bin/python -m omnimarket.lab_work.cli run --bus-lane dev --omnibase-path {registry_root}"
+    defaults:
+      host: ""
+      time_limit_seconds: 150
   # The host's own secret-store identity; a secret value is read by reference and reaches only the runner's process.
   identity_env_file: "{home}/.omnibase/.env"
   identity_env: [INFISICAL_ADDR, INFISICAL_CLIENT_ID, INFISICAL_CLIENT_SECRET, INFISICAL_PROJECT_ID, INFISICAL_ENVIRONMENT_SLUG]

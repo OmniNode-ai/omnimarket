@@ -309,6 +309,23 @@ def _same_filesystem(first: str, second: str) -> bool:
         return False
 
 
+def _with_early(
+    alarms: tuple[ModelDiskAlarm, ...], early: tuple[ModelDiskAlarm, ...]
+) -> tuple[ModelDiskAlarm, ...]:
+    """The run's alarms, each reporting the row and post that already went out for it before the scan."""
+    sent = {alarm.key: alarm for alarm in early}
+    merged: list[ModelDiskAlarm] = []
+    for alarm in alarms:
+        first = sent.get(alarm.key)
+        if first is not None and (first.written or first.posted):
+            update: dict[str, object] = {"posted": first.posted or alarm.posted}
+            if first.written:
+                update.update(written=True, row=first.row, note=first.note)
+            alarm = alarm.model_copy(update=update)
+        merged.append(alarm)
+    return tuple(merged)
+
+
 class HandlerLabDiskWatermark:
     """Take one reading; ``usage``, ``now``, ``home``, the class reader and the publisher are injected so a test names its own.
 
@@ -444,8 +461,13 @@ class HandlerLabDiskWatermark:
             cleanup_units_status=status_line(dead_units),
         )
         route = self._alarm_route(row)
+        early: tuple[ModelDiskAlarm, ...] = ()
         if not request.dry_run:
             self._write(reading_file, reading)
+            # Before the class scan, so a run the start timeout ends inside it has still raised a volume past its mark
+            # (OMN-28174). With no scan declared the one alarm call below is already ahead of nothing.
+            if settings is not None:
+                early = self._mark_alarms(row, reading, reading_file, route)
             # Before the class scan: the start timeout ends a run inside the scan, and such a run must still count in its
             # day and judge the day before (OMN-28174).
             self._disk_day(row, reading, reading_file, route)
@@ -473,8 +495,16 @@ class HandlerLabDiskWatermark:
         return reading.model_copy(
             update={
                 "host_disk": host_disk,
-                "disk_alarms": self._disk_alarms(
-                    row, reading, host_disk, reading_file, not request.dry_run, route
+                "disk_alarms": _with_early(
+                    self._disk_alarms(
+                        row,
+                        reading,
+                        host_disk,
+                        reading_file,
+                        not request.dry_run,
+                        route,
+                    ),
+                    early,
                 ),
                 "scan_skipped": tuple(
                     ModelClassScanSkip(class_name=name, skipped_entries=count)
@@ -551,6 +581,49 @@ class HandlerLabDiskWatermark:
             state_file=reading_file.with_name(f"{reading_file.name}.disk-alarm.json"),
             persist=persist,
             channel=route.channel,
+        )
+
+    def _mark_alarms(
+        self,
+        row: ModelWatermarkHost,
+        reading: ModelLabDiskWatermarkGrowthReading,
+        reading_file: Path,
+        route: _AlarmRoute,
+    ) -> tuple[ModelDiskAlarm, ...]:
+        """The alarms of the volumes past their page mark, naming folders from the last completed scan (OMN-28174)."""
+        declared, now = route.declared, self.now()
+        folders = load_history(
+            reading_file.with_name(f"{reading_file.name}.class-history.json")
+        )
+        baseline = baseline_of(folders, now, declared.min_span_minutes)
+        scanned_at, sizes = folders[-1] if folders else (None, {})
+        folder = grower(
+            baseline,
+            sizes,
+            [root.name for root in row.class_roots if root.name not in sizes],
+        )
+        if scanned_at is not None:
+            folder += (
+                f" (as of the last completed scan, {scanned_at:%Y-%m-%dT%H:%M:%SZ})"
+            )
+        faults = volume_faults(
+            row.name,
+            reading.volumes,
+            None,
+            now,
+            declared.horizon_hours,
+            folder,
+        )
+        return raise_disk_alarms(
+            row.name,
+            faults,
+            declared,
+            now=now,
+            appender=route.appender,
+            state_file=reading_file.with_name(f"{reading_file.name}.disk-alarm.json"),
+            persist=True,
+            channel=route.channel,
+            judged="mark:",
         )
 
     def _disk_day(

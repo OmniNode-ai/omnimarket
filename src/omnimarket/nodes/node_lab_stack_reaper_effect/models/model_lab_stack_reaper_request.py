@@ -30,7 +30,6 @@ class ModelLabStackReaperRequest(BaseModel):
 
     verb: str
     lease_dir: Path = Field(default_factory=default_lease_dir)
-    ledger: Path | None = None
     project: str = ""
     lane: str = ""
     claim: str = ""
@@ -47,6 +46,7 @@ class ModelLabStackReaperRequest(BaseModel):
     census: Path | None = None
     registry_root: Path | None = None
     now: datetime | None = None
+    # The census host command (lane census and ticket inventory); no ledger rows ride in it.
     ledger_snapshot_command: tuple[str, ...] = ()
     harnesses: bool = False
     worktree_roots: tuple[Path, ...] = ()

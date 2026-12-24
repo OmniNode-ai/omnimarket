@@ -224,8 +224,13 @@ class HandlerLaneFillTick:
             ModelFloorBackfillRequest(
                 count=running + launched.placed,
                 floor=min(request.min_lanes, ceiling),
-                pending=plan.pending,
+                pending=plan.pending - launched.placed,
+                unfilled=max(0, room - launched.placed),
                 claimed_tickets=tuple(sorted(lanes.claimed_tickets)),
+                remote_claims=lanes.remote_claims,
+                running_claims=tuple(
+                    c for c in lanes.open_claims if c.lane in settled.running
+                ),
             )
         )
         return result.model_copy(

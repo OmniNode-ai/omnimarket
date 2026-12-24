@@ -4,7 +4,7 @@ title: Delegation routing picks Qwen4-35B-A3B on the PC for real local tasks
 summary: First rung of OMN-26905 - the lab host row accepts extra serving ports beside model_port, so a host can declare :8112 beside :8111. The routing overlay rung that delivers AC1 to AC4 follows in a later change, which carries those bindings; this contract declares AC1 for the prerequisite item to bind and finishes none of AC1 to AC4.
 is_seam_ticket: false
 interface_change: false
-delivers: [AC5]
+delivers: [AC5, AC6]
 interfaces_touched: []
 requirements:
 - id: req-omn26905-routing-rung
@@ -14,6 +14,8 @@ requirements:
     statement: "AC1: the delegation routing declaration carries Qwen4-35B-A3B as an ordinary (not pin-only) local rung on dev, reached at the PC's Tailscale address -- falsifier: the rendered dev routing has no rung for it, or marks it explicit_pin_only"
   - id: AC5
     statement: "AC5: a harness reply published before the waiting run's consumer group is assigned reaches the waiter, so a harness-pinned delegation does not hold its slot until the wait budget ends -- falsifier: with the reply written before the group is assigned, the waiter ends with status timeout"
+  - id: AC6
+    statement: "AC6: the harness reply read joins no consumer group and ends with its request whatever the outcome, so no group member is left on the broker -- falsifier: a harness-pinned delegation that completed, was refused or timed out leaves a consumer group or an open reply read"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -91,4 +93,12 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_delegation_health_compute/test_local_rung_ruling_tick_omn26905.py tests/nodes/node_delegation_check_probe_effect/test_fall_through_next_rung_omn26905.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26905-harness-reply-read-joins-no-group
+  description: The harness waiter reads its reply with no consumer group and ends the read when the request ends, for a completed, a refused and an unanswered request; at the merge base it opens a group per request. It binds AC6 only.
+  source: manual
+  binds_ac: [AC6]
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_harness_reply_read_joins_no_group_omn26905.py -q --no-cov -n 0 -p no:randomly
     cwd: .

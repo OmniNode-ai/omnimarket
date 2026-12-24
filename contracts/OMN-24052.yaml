@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-24052
 title: The settings store projection runs in the shared services and reads and writes the main broker
 summary: The overlay store reader node_overlay_store_read_effect read the projection's snapshot topic from the one broker its overlay names, while the projection node now runs in the dev runtime, which listens on the dev broker only. The reader overlay gains an optional snapshot_bus_lane that names the lane the snapshot is read from; the reader's own readings, fleet record and fleet projection stay on the broker the overlay names today, where the floor reads them. Without the key the reader behaves exactly as before, and the key is refused for a backend with no bus. The overlay with the values, the loader's move to the dev lane and the broker rows for the lab host logins are a separate pull request in the overlays repository, held as a draft until this code is on dev.
+delivers:
+- AC9
 is_seam_ticket: true
 interface_change: true
 interfaces_touched:
@@ -26,6 +28,11 @@ requirements:
   acceptance:
   - id: AC14
     statement: "AC14: a settings store whose oldest waiting request is older than the declared bound raises one post while it lasts, from the lab-wide sender only, a queue that could not be read is said and never posted or called well, and the episode closes when the store answers -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_settings_wait_alarm_omn24052.py -q -n 0 --no-cov fails when a second tick posts again or an unread queue reads well"
+- id: req-omn24052-alarm-row-grammar
+  statement: Every ledger row the silent-failure alarm appends passes the ledger's row grammar.
+  acceptance:
+  - id: AC9
+    statement: "AC9: every ledger row the silent-failure alarm appends carries a ticket cell and passes the row grammar, so the tick-liveness row is written -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_friction_row_grammar.py -q, failing at the merge base"
 evidence_requirements:
 - kind: tests
   description: The overlay store tests pass at the pushed head.
@@ -35,6 +42,15 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+- id: dod-omn24052-alarm-row-grammar
+  description: 'AC9: rows of real alarm ticks pass the row grammar and carry a ticket cell; with the ticket cell change removed the four tests fail.'
+  source: manual
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_friction_row_grammar.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
 - id: dod-omn24052-settings-wait-alarm
   description: 'AC14: one post while the oldest request waits past the bound, from one host, closed when the store answers; the test file is absent at the merge base, so the check fails there'
   source: manual

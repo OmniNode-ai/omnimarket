@@ -31,7 +31,6 @@ import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
 from omnimarket.handlers.repository_retirement_policy import load_retirement_policy
-from omnimarket.models.host_installer_registry_units import ModelRegistryUnitsRequest
 from omnimarket.models.model_clone_lock_policy import ModelCloneLockPolicy
 from omnimarket.models.model_host_reconcile import (
     ModelGatePurityFact,
@@ -55,6 +54,7 @@ from omnimarket.nodes.node_host_reconcile_effect.protocols import (
     ProtocolHostReconcileEventPublisher,
 )
 
+from . import pinned_trees as trees
 from .adapter_holder import (
     ReconcileStopError,
     _live,
@@ -64,12 +64,6 @@ from .adapter_holder import (
     terminate_holder,
 )
 from .clone_lock_state import describe_lock_line, load_clone_lock_policy
-from .pinned_trees import (
-    branch_facts,
-    decide,
-    drift_line,
-    pinned_trees,
-)
 from .reconcile_failure_alarm import (
     append_friction,
     failure_alert_text,
@@ -145,10 +139,17 @@ class HandlerHostReconcileEffect:
             reconcile = _ReconcilePass(
                 command, self.evaluator, self.publisher, self.slack_topic
             )
-            result = reconcile.run()
+            result = (
+                reconcile.run_pinned_trees()
+                if command.scope == "pinned_trees"
+                else reconcile.run()
+            )
         finally:
             for restored_signum, handler in previous.items():
                 signal.signal(restored_signum, handler)
+        # A pinned tree pass is not a host reconcile run: it publishes no run-completed event.
+        if command.scope == "pinned_trees":
+            return result
         if result.exit_code:
             result = self._raise_failure(command, reconcile, result)
         try:
@@ -661,9 +662,10 @@ class _ReconcilePass:
     def receipt_path(self) -> str:
         if self.request.receipt:
             return self.request.receipt
-        # A check run must not overwrite the last repair receipt the wrapper reads.
-        suffix = ".check" if self.request.mode == "check" else ""
-        return str(self.root / f".onex-workspace-reconcile{suffix}.json")
+        # A check writes a receipt only when one is requested.
+        if self.request.mode == "check":
+            return ""
+        return str(self.root / ".onex-workspace-reconcile.json")
 
     def evaluate(
         self, facts: tuple[ModelSurfaceFact, ...]
@@ -674,7 +676,8 @@ class _ReconcilePass:
                 workspace_root=str(self.root),
                 scripts_dir=str(self.scripts),
                 rerun_command=f"python -m omnimarket.nodes.node_host_reconcile_effect --omni-home {self.root}",
-                receipt_path=self.receipt_path(),
+                # The evaluator always prints a receipt line, so say when there is none.
+                receipt_path=self.receipt_path() or "none requested",
                 facts=facts,
             )
         )
@@ -1272,9 +1275,12 @@ class _ReconcilePass:
         )
 
         path = self.receipt_path()
-        if self.command(
-            ["tee", path], owner=True, input_text=text, discard_stdout=True
-        ).returncode:
+        if (
+            path
+            and self.command(
+                ["tee", path], owner=True, input_text=text, discard_stdout=True
+            ).returncode
+        ):
             self.say(f"WARNING: could not write receipt to {path}")
         if decisions.stamp_floor:
             args = [
@@ -1312,7 +1318,8 @@ class _ReconcilePass:
                                 f"{s.surface}: {s.verdict} — {s.detail}"
                                 for s in failures
                             )
-                            + f"\nreceipt: {path}\nhost root: {self.root}",
+                            + (f"\nreceipt: {path}" if path else "")
+                            + f"\nhost root: {self.root}",
                         ]
                     )
                 elif self.env.get("SLACK_CHANNEL_ID"):
@@ -1327,7 +1334,9 @@ class _ReconcilePass:
                                 channel=self.env["SLACK_CHANNEL_ID"],
                                 text=(
                                     f"*OmniNode workspace reconcile FAILED* ({self.host})\n"
-                                    f"{message}\nreceipt: {path}\nhost root: {self.root}"
+                                    f"{message}\n"
+                                    + (f"receipt: {path}\n" if path else "")
+                                    + f"host root: {self.root}"
                                 ),
                                 idempotency_key=(
                                     f"host-reconcile|{self.host}|{self.request.correlation_id}"
@@ -1344,24 +1353,19 @@ class _ReconcilePass:
 
     def rerender(self, unit: str) -> bool:
         """Re-render one installed unit onto the canonical clone through the registry-units installer node."""
-        request = ModelRegistryUnitsRequest(
-            unit=unit,
-            mode="install",
+        request = trees.rerender_request(
+            self.root,
+            unit,
             home=str(Path.home()),
-            registry_root=str(self.root),
         )
         done = self.command(
             [sys.executable, "-m", _INSTALLER_MODULE],
             input_text=request.model_dump_json(),
         )
         if done.returncode:
-            try:
-                why = str(json.loads(done.stdout)["stderr"])
-            except (ValueError, KeyError, TypeError):
-                why = done.stderr or ""
             self.say(
                 f"pinned tree {unit}: re-render exited {done.returncode}: "
-                f"{' '.join(why.split())[-300:] or 'no reason given'}"
+                f"{trees.installer_reason(done.stdout, done.stderr)[-300:] or 'no reason given'}"
             )
         return done.returncode == 0
 
@@ -1377,7 +1381,7 @@ class _ReconcilePass:
                 ["git", "-C", str(canonical), *args], input_text=input_text
             )
 
-        for tree in pinned_trees(self.root):
+        for tree in trees.pinned_trees(self.root, self.env.get("HOME")):
             revision, behind, dirty = "", None, False
             facts = None
             head = self.command(["git", "-C", str(tree.project), "rev-parse", "HEAD"])
@@ -1400,12 +1404,14 @@ class _ReconcilePass:
                 if count.returncode == 0 and count.stdout.strip().isdigit():
                     behind = int(count.stdout.strip())
                 # A branch checkout's own origin refs are frozen at install; the canonical clone's are current.
-                facts = branch_facts(git, revision, f"origin/{self.request.branch}")
+                facts = trees.branch_facts(
+                    git, revision, f"origin/{self.request.branch}"
+                )
                 if facts is not None:
                     behind = len(facts.lacks)
             else:
                 tree = replace(tree, readable=False)
-            action = decide(
+            action = trees.decide(
                 tree,
                 dirty=dirty,
                 now=datetime.now(UTC),
@@ -1414,7 +1420,7 @@ class _ReconcilePass:
                 merged=bool(facts and facts.merged),
             )
             if action == "stale" and repair:
-                action = decide(
+                action = trees.decide(
                     tree,
                     dirty=dirty,
                     now=datetime.now(UTC),
@@ -1437,7 +1443,35 @@ class _ReconcilePass:
                 f"behind_dev={row.behind_dev} action={row.action}"
             )
             if row.action != "rerendered":
-                self.say(drift_line(tree, revision, facts, row.action))
+                self.say(trees.drift_line(tree, revision, facts, row.action))
+
+    def run_pinned_trees(self) -> ModelHostReconcileRunResult:
+        """The pinned tree pass alone, for a host whose scheduled reconciler runs another command.
+
+        It never takes the host lock, so it cannot make that reconciler skip its run; while a live
+        reconcile holds the lock it changes nothing (exit 4). The installer locks each unit itself.
+        """
+        code: Literal[0, 3, 4] = 0
+        try:
+            self.report_holder()
+            self.pinned_tree_pass()
+        except ReconcileStopError as exc:
+            self.say(exc.detail)
+            code = 4 if exc.code == 4 else 3
+        except (OSError, ValueError) as exc:
+            self.say(f"INDETERMINATE: {exc}")
+            code = 3
+        finally:
+            self.stop_child()
+        return ModelHostReconcileRunResult(
+            exit_code=code,
+            host=self.host,
+            correlation_id=self.request.correlation_id,
+            surfaces=(),
+            diagnostics=tuple(self.diagnostics),
+            floor_stamped=False,
+            pinned_trees=tuple(self.pinned),
+        )
 
     def run(self) -> ModelHostReconcileRunResult:
         try:
@@ -1491,7 +1525,7 @@ class _ReconcilePass:
             host=self.host,
             correlation_id=self.request.correlation_id,
             surfaces=tuple(self.surfaces),
-            diagnostics=tuple(self.diagnostics),
+            diagnostics=trees.downgrade_verdict(self.diagnostics, self.pinned),
             floor_stamped=self.floor_stamped,
             pinned_trees=tuple(self.pinned),
         )

@@ -6,7 +6,7 @@ title: "The lab Kubernetes namespace rolls to the newest registry tag on its own
 summary: >-
   Adds a pure rollout decision node and a scheduled rollout effect node. The ticket's three written criteria concern the
   k3s agent unit and the read-only kubectl in another repository, so this change binds AC4 (the two nodes) and AC5 (the row names the failing step).
-delivers: ["AC4", "AC5", "AC6", "AC7", "DOD1"]
+delivers: ["AC4", "AC5", "AC6", "AC7", "DOD1", "AC10", "AC11", "AC13", "AC14"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -36,6 +36,26 @@ requirements:
     acceptance:
       - id: "DOD1"
         statement: "DOD1: the omnimarket database readers run psql against the declared POSTGRES_HOST, POSTGRES_PORT and POSTGRES_USER, not docker exec into the removed database container; this is part of AC8, whose broker reads are not covered -- falsifier: uv run pytest tests/test_retired_docker_reader_omn27589.py -q fails at the merge base"
+  - id: "req-omn27589-ac10"
+    statement: "a failed or rolled-back scheduled lab roll raises one alarm through the shared alert channel"
+    acceptance:
+      - id: "AC10"
+        statement: "AC10: isolated: the first failed or rolled-back run of the scheduled lab roll in a namespace raises one alarm through the shared alert channel naming the namespace, the tag that did not roll, the tag still running and the recorded cause, raises the same cause once until the roll succeeds, and writes one resolved row on the next rolled run -- falsifier: uv run pytest tests/nodes/node_lab_rollout_scheduled_effect -q -k failed_roll_alarms fails at the merge base"
+  - id: "req-omn27589-ac11"
+    statement: "the polish dispatcher bounds its live worker processes"
+    acceptance:
+      - id: "AC11"
+        statement: "AC11: isolated: the pull request polish dispatcher counts its live worker processes, reaps the ended ones and refuses a new start at a cap that is a contract default with a settings store override, so one sweep cannot fill the memory of a lab dev member and stop every roll -- falsifier: uv run pytest tests/unit/nodes/node_pr_lifecycle_fix_effect/test_polish_worker_cap_omn27589.py -q fails at the merge base, and fails when five dispatches at a cap of two start more than two processes or an ended process still counts"
+  - id: "req-omn27589-ac13"
+    statement: "a declared node installs the needrestart file that leaves the k3s agent running through a package upgrade"
+    acceptance:
+      - id: "AC13"
+        statement: "AC13: a declared omnimarket node installs the needrestart file that keeps the daily package upgrade from restarting onex-k3s-agent.service, reads it back, and changes nothing on a rerun -- falsifier: uv run pytest tests/nodes/node_host_installer_needrestart_units/test_needrestart_omn27589.py -q fails at the merge base and passes on the change"
+  - id: "req-omn27589-ac14"
+    statement: "a runtime Deployment that lags merged runtime changes past the bound writes a row"
+    acceptance:
+      - id: "AC14"
+        statement: "AC14: the lab rollout tick writes a merged_not_running row for the runtime deployment too when its running image lacks a merged runtime change older than one hour (the bound a contract default with a settings store override), naming the newest change and the tag still running -- falsifier: uv run pytest tests/nodes/node_lab_rollout_scheduled_effect -q -k deployment_merged_not_running"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -230,4 +250,56 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_follow_the_roll.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27589-failed-roll-alarm"
+    description: >-
+      A failed or rolled-back run raises one alarm naming the namespace, the tag that did not roll, the tag still running
+      and the cause; the same cause is raised once across restarts and newer tags until a rolled run, which writes one
+      alarm_resolved row; an alarm the channel does not take fails the run naming the channel keys and is sent again.
+      The test file fails at the merge base, where neither the handler nor the sender exists.
+    source: "manual"
+    binds_ac: ["AC10"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect -q --no-cov -p no:randomly -k failed_roll_alarms"
+        cwd: "."
+  - id: "dod-omn27589-polish-worker-cap"
+    description: >-
+      Five dispatches at a cap of two start two processes and return three typed refusals, an ended process is reaped with
+      poll and no longer counts, the cap holds across adapters of one process, the contract default applies without a store
+      record and the sweep counts a refused start as skipped. The test file fails at the merge base, where the pool does not
+      exist and five dispatches start five processes.
+    source: "manual"
+    binds_ac: ["AC11"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_fix_effect/test_polish_worker_cap_omn27589.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27589-needrestart-unit"
+    description: >-
+      The node writes the declared needrestart file under a temporary root, perl loads it the way needrestart does and
+      reads onex-k3s-agent.service as 0 (not restarted by itself) with one setting and no other service covered, the file
+      is read back, a rerun runs no command and leaves the file untouched, and a write the read back does not find is a
+      failure. The test file fails at the merge base, where the node does not exist.
+    source: "manual"
+    binds_ac: ["AC13"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_host_installer_needrestart_units/test_needrestart_omn27589.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27589-deployment-merged-lag"
+    description: >-
+      A runtime Deployment whose image lacks a merged runtime change older than the bound writes one merged_not_running
+      row naming the newest such change and the tag still running; a younger change, a current image and a change outside
+      the runtime paths write none, the settings store overrides the bound, an unreadable image is named as unread, and a
+      branch pin counts only changes merged after its pin time. The tests fail without the change.
+    source: "manual"
+    binds_ac: ["AC14"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect -q --no-cov -p no:randomly -k deployment_merged_not_running"
         cwd: "."

@@ -33,6 +33,7 @@ _RUN_ID = re.compile(r"^[0-9]{8}T[0-9]{6}Z$")
 _DUMP = "store.dump"
 _MANIFEST = "manifest.json"
 _VERIFIED = "VERIFIED"
+_MARKER_READ_SECONDS = 60
 
 #: One line per user table, ``T|<schema.table>|<row count>``, counted inside the caller's transaction.
 _COUNT_SQL = (
@@ -40,8 +41,15 @@ _COUNT_SQL = (
     "format('select count(*) as c from %I.%I', n.nspname, c.relname), false, true, '')))[1]::text "
     "from pg_class c join pg_namespace n on n.oid = c.relnamespace "
     "where c.relkind = 'r' and n.nspname not in ('pg_catalog', 'information_schema') "
-    "and n.nspname not like 'pg_toast%' order by n.nspname, c.relname;"
+    "and n.nspname not like 'pg_toast%'{only} order by n.nspname, c.relname;"
 )
+
+
+def _count_sql(tables: tuple[str, ...]) -> str:
+    """The count query over every user table, or over the named ``schema.table`` set only."""
+    names = ", ".join(f"'{name}'" for name in tables)
+    only = f" and n.nspname || '.' || c.relname in ({names})" if tables else ""
+    return _COUNT_SQL.replace("{only}", only)
 
 
 def _parse_counts(out: str) -> tuple[ModelStoreTableCount, ...]:
@@ -130,6 +138,27 @@ class KubeStoreDumps:
         except ValueError as exc:
             raise CopyStepError("space", "free space could not be read") from exc
 
+    def newest_verified(self, store: str) -> str | None:
+        """The newest run directory of ``store`` that holds the verified marker; none when there is none.
+
+        The read is bounded well under the hourly unit's run limit, so a host that hangs on one store still leaves
+        time to read the others.
+        """
+        directory = shlex.quote(f"{self._s.directory}/{store}")
+        command = (
+            f"if [ -d {directory} ]; then for d in $(ls -1 {directory}); do "
+            f'if [ -f {directory}/"$d"/{_VERIFIED} ]; then echo "$d"; fi; done; fi'
+        )
+        done = self._run(
+            [*_SSH, self._s.ssh_target, command],
+            None,
+            min(self._s.timeout_seconds, _MARKER_READ_SECONDS),
+        )
+        if done.returncode:
+            raise CopyStepError("marker", f"marker read exit {done.returncode}")
+        runs = [n for n in done.stdout.split() if _RUN_ID.match(n)]
+        return max(runs, default=None)
+
     # -- dump -------------------------------------------------------------
     def dump(self, store: str, run_id: str) -> ModelStoreManifest:
         pod = self._s.database(store).pod
@@ -139,9 +168,15 @@ class KubeStoreDumps:
             pod, login + 'exec psql -U "$U" -d "$D" -X -q -At -v ON_ERROR_STOP=1'
         )
         # the snapshot id arrives on stdin, so it is never spliced into a command line
+        tables = self._s.database(store).tables
+        # ``--strict-names``: a named table that is not there fails the dump
+        only = "".join(f" -t {name}" for name in tables)
+        only = f" --strict-names{only}" if tables else ""
         pg_dump = self._inside(
             pod,
-            login + 'read -r S; exec pg_dump -U "$U" -d "$D" -Fc -Z 6 --snapshot="$S"',
+            login
+            + 'read -r S; exec pg_dump -U "$U" -d "$D" -Fc -Z 6 --snapshot="$S"'
+            + only,
         )
         receive = shlex.quote(
             f"umask 077; mkdir -p {shlex.quote(run_dir)} && cat > {shlex.quote(f'{run_dir}/{_DUMP}')}"
@@ -156,7 +191,7 @@ class KubeStoreDumps:
                 'echo "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;" >&"${P[1]}"',
                 'echo "SELECT pg_export_snapshot();" >&"${P[1]}"',
                 'IFS= read -r -u "${P[0]}" SNAP',
-                f'echo {shlex.quote(_COUNT_SQL)} >&"${{P[1]}}"',
+                f'echo {shlex.quote(_count_sql(tables))} >&"${{P[1]}}"',
                 'echo "SELECT \'END\';" >&"${P[1]}"',
                 'while IFS= read -r -u "${P[0]}" LINE; do [ "$LINE" = END ] && break; echo "$LINE"; done',
                 '[ "$LINE" = END ]',
@@ -215,6 +250,13 @@ class KubeStoreDumps:
                         {
                             "name": name,
                             "image": s.drill_image,
+                            # ``--overrides`` replaces the whole container list, so a
+                            # ``kubectl run --env`` flag would be dropped with it
+                            "env": [
+                                {"name": "POSTGRES_HOST_AUTH_METHOD", "value": "trust"}
+                            ],
+                            # no password, so the restored copy answers inside the pod only
+                            "args": ["-c", "listen_addresses=127.0.0.1"],
                             "resources": {"limits": {"memory": s.drill_memory_limit}},
                         }
                     ]
@@ -227,7 +269,6 @@ class KubeStoreDumps:
             name,
             f"--image={s.drill_image}",
             "--restart=Never",
-            "--env=POSTGRES_HOST_AUTH_METHOD=trust",
             f"--overrides={overrides}",
         )
         # the image's init server listens on the socket only, so a TCP answer is the final server
@@ -236,7 +277,14 @@ class KubeStoreDumps:
             f"for i in $(seq 1 {s.timeout_seconds}); do {ready} >/dev/null 2>&1 && exit 0; "
             "sleep 1; done; exit 1"
         )
-        create = self._inside(name, "createdb -U postgres scratch", stdin=False)
+        tables = s.database(store).tables
+        # a dump of named tables carries no CREATE SCHEMA of its own
+        schemas = sorted({t.split(".", 1)[0] for t in tables} - {"public"})
+        make = "createdb -U postgres scratch" + "".join(
+            f" && psql -U postgres -d scratch -q -v ON_ERROR_STOP=1 -c 'create schema {schema}'"
+            for schema in schemas
+        )
+        create = self._inside(name, make, stdin=False)
         restore = self._inside(
             name,
             "exec pg_restore -U postgres -d scratch --no-owner --no-privileges --exit-on-error",
@@ -257,7 +305,7 @@ class KubeStoreDumps:
             "-v",
             "ON_ERROR_STOP=1",
             "-c",
-            _COUNT_SQL,
+            _count_sql(tables),
         )
         try:
             self._shell("restore-start", start)

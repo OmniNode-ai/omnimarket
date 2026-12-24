@@ -17,7 +17,7 @@ import subprocess
 import uuid
 from collections import Counter
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -73,6 +73,10 @@ _TICKET = re.compile(r"(?<![\w-])OMN-\d+")
 _SNAPSHOT_NAME = re.compile(r"linear-\d{4}-\d{2}-\d{2}\.json")
 
 Deliver = Callable[[ModelLabAlarmDeliveryRequest], ModelLabAlarmDeliveryResult]
+
+
+class _OutOfTimeError(Exception):
+    """The pass has no time left for another read of the clones."""
 
 
 class SnapshotUnreadError(Exception):
@@ -133,14 +137,17 @@ def _watcher_unread(env: Mapping[str, str]) -> str:
     return ""
 
 
-def _git(clone: Path, bound_s: float, *args: str) -> str:
+Bound = Callable[[], float]
+
+
+def _git(clone: Path, bound: Bound, *args: str) -> str:
     """One read of a clone. The pod's clones belong to the host's user, so the clone is named safe for this call."""
     done = subprocess.run(
         ["git", "-C", str(clone), "-c", f"safe.directory={clone}", *args],
         capture_output=True,
         text=True,
         errors="replace",
-        timeout=bound_s,
+        timeout=bound(),
         check=False,
         env=scrub_git_location_env(),
     )
@@ -149,17 +156,17 @@ def _git(clone: Path, bound_s: float, *args: str) -> str:
     return done.stdout
 
 
-def _base_ref(clone: Path, bound_s: float) -> str:
+def _base_ref(clone: Path, bound: Bound) -> str:
     """The clone's default branch as ``origin/<branch>``."""
     try:
         return _git(
-            clone, bound_s, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"
+            clone, bound, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"
         ).strip()
     except OSError:
         pass
     for ref in ("origin/dev", "origin/main"):
         try:
-            _git(clone, bound_s, "rev-parse", "-q", "--verify", ref)
+            _git(clone, bound, "rev-parse", "-q", "--verify", ref)
         except OSError:
             continue
         return ref
@@ -167,19 +174,19 @@ def _base_ref(clone: Path, bound_s: float) -> str:
 
 
 def _read_repo(
-    clone: Path, settings: ModelFloorBackfillSettings, bound_s: float
+    clone: Path, settings: ModelFloorBackfillSettings, bound: Bound
 ) -> ModelSiteRepo:
-    ref = _base_ref(clone, bound_s)
+    ref = _base_ref(clone, bound)
     tree = frozenset(
-        _git(clone, bound_s, "ls-tree", "-r", "-z", "--name-only", ref).split("\0")
+        _git(clone, bound, "ls-tree", "-r", "-z", "--name-only", ref).split("\0")
     ) - {""}
     baseline: set[str] = set()
     for name in settings.shrink_only_baselines:
         if name in tree:
-            baseline |= load_baseline(_git(clone, bound_s, "show", f"{ref}:{name}"))
+            baseline |= load_baseline(_git(clone, bound, "show", f"{ref}:{name}"))
     log = _git(
         clone,
-        bound_s,
+        bound,
         "-c",
         "core.quotePath=false",
         "log",
@@ -222,28 +229,44 @@ def _clones(root: Path, settings: ModelFloorBackfillSettings) -> list[Path]:
 
 
 def _site_repos(
-    env: Mapping[str, str], settings: ModelFloorBackfillSettings
-) -> tuple[tuple[ModelSiteRepo, ...], list[str]]:
-    """Each repository this host holds, and why any could not be read."""
+    env: Mapping[str, str],
+    settings: ModelFloorBackfillSettings,
+    left_s: Callable[[], float],
+) -> tuple[tuple[ModelSiteRepo, ...], list[str], str]:
+    """Each repository this host holds, why any could not be read, and where the time ran out, if it did.
+
+    A part of the clones resolves a name that two repositories carry, so a read cut short gives no repository.
+    """
     named = env.get(CLONES_ENV, "").strip()
     if not named:
-        return (), [f"repo-trees: {CLONES_ENV} is not set"]
+        return (), [f"repo-trees: {CLONES_ENV} is not set"], ""
     timeouts = cast(
         "Mapping[str, float]",
         load_packaged_contract_section("node_lane_fill_tick_effect", "timeouts"),
     )
-    bound_s = float(timeouts["git_s"])
+
+    def bound() -> float:
+        left = left_s()
+        if left <= 0:
+            raise _OutOfTimeError
+        return min(float(timeouts["git_s"]), left)
+
     read: list[ModelSiteRepo] = []
     unread: list[str] = []
     clones = _clones(Path(named).resolve(), settings)
     if not clones:
         unread.append(f"repo-trees: no clone under {CLONES_ENV}")
-    for clone in clones:
+    for position, clone in enumerate(clones):
         try:
-            read.append(_read_repo(clone, settings, bound_s))
+            bound()
+            read.append(_read_repo(clone, settings, bound))
+        except _OutOfTimeError:
+            return (), unread, f"{position} of {len(clones)}"
         except (OSError, subprocess.TimeoutExpired) as exc:
+            if left_s() <= 0:
+                return (), unread, f"{position} of {len(clones)}"
             unread.append(f"repo-tree: {clone.name}: {exc}"[:200])
-    return tuple(read), unread
+    return tuple(read), unread, ""
 
 
 def _queued_tickets(queue: HandlerFloorFillWorkQueue) -> tuple[str, ...]:
@@ -274,23 +297,30 @@ def _save_state(path: Path, passes: int, *, attempted: bool, delivered: bool) ->
     scratch.replace(path)
 
 
-def _send(deliver: Deliver, outcome: EnumDeliveryCondition, detail: str) -> str:
+def send_alarm(
+    deliver: Deliver,
+    outcome: EnumDeliveryCondition,
+    detail: str,
+    *,
+    condition: str = ALARM_CONDITION,
+    subject: str = ALARM_SUBJECT,
+) -> str:
     """Hand one reading to the delivery node; answers why it was not delivered, else empty."""
     alarms: tuple[ModelLabAlarm, ...] = ()
     if outcome is EnumDeliveryCondition.ALARM:
-        alarms = (
-            ModelLabAlarm(
-                condition=ALARM_CONDITION, subject=ALARM_SUBJECT, detail=detail
-            ),
-        )
+        alarms = (ModelLabAlarm(condition=condition, subject=subject, detail=detail),)
     try:
         result = deliver(
             ModelLabAlarmDeliveryRequest(
                 correlation_id=str(uuid.uuid4()),
-                condition=ALARM_CONDITION,
+                condition=condition,
                 outcome=outcome,
                 alarms=alarms,
                 evidence=detail,
+                # The delivery sends it once, for an episode it posted, before it clears it (OMN-26619).
+                recovery_detail=f"{condition}: {detail}"
+                if outcome is EnumDeliveryCondition.OK
+                else "",
             )
         )
     except (OSError, ValueError, RuntimeError, NodeOverlayError) as exc:
@@ -309,8 +339,10 @@ def floor_keeper(
     deliver: Deliver,
     decision: ProtocolFloorDecision,
     backfill: ProtocolQueueBackfill,
+    *,
+    ends: datetime,
 ) -> ProtocolFloorKeeper:
-    """The floor step of one pass."""
+    """The floor step of one pass, which has until ``ends``."""
     settings = ModelFloorBackfillSettings.model_validate(
         load_packaged_contract_section("node_lane_fill_tick_effect", "floor_backfill")
     )
@@ -322,7 +354,7 @@ def floor_keeper(
         delivered = bool(state.get("delivered"))
         if reading.count >= reading.floor:
             # End the delivery's episode; when that cannot be said the state is kept, so a later pass says it.
-            if attempted and _send(
+            if attempted and send_alarm(
                 deliver,
                 EnumDeliveryCondition.OK,
                 f"the lab fill is at its floor: count={reading.count} floor={reading.floor}",
@@ -337,7 +369,16 @@ def floor_keeper(
         unread: list[str] = []
         snapshot: ModelFloorSnapshot | None = None
         queued: tuple[str, ...] = ()
-        derive = not reading.refusal and reading.pending == 0
+        derive = not reading.refusal and (reading.pending == 0 or reading.unfilled > 0)
+        deadline = ""
+        derive_until = ends - timedelta(seconds=settings.store_reserve_s)
+        left = int((ends - now()).total_seconds())
+        if derive and left < settings.derive_min_s:
+            derive = False
+            deadline = (
+                f"skipped: {max(0, left)}s left, under the {settings.derive_min_s}s "
+                "the derivation needs"
+            )
         try:
             path = _newest_snapshot(snapshot_dirs, now(), settings.snapshot_max_age_s)
             if derive:
@@ -356,8 +397,13 @@ def floor_keeper(
                 snapshot = None
         repos: tuple[ModelSiteRepo, ...] = ()
         if snapshot is not None:
-            repos, unread_repos = _site_repos(env, settings)
+            repos, unread_repos, cut_at = _site_repos(
+                env, settings, lambda: (derive_until - now()).total_seconds()
+            )
             unread.extend(unread_repos)
+            if cut_at:
+                snapshot = None
+                deadline = f"skipped: the clone reads ran out of time at {cut_at}"
 
         plan = decision.handle(
             ModelFloorPlanRequest(
@@ -369,8 +415,11 @@ def floor_keeper(
                 queued_tickets=queued,
                 unread=tuple(unread),
                 repos=repos,
+                out_of_time=lambda: now() >= derive_until,
             )
         )
+        if plan.tickets_unread:
+            deadline = f"stopped with {plan.tickets_unread} open tickets not read"
 
         skipped: Counter[str] = Counter(plan.skipped)
         accepted: dict[str, str] = {}
@@ -402,7 +451,9 @@ def floor_keeper(
         alarm, failure = "", ""
         if plan.alarm_detail:
             attempted = True
-            failure = _send(deliver, EnumDeliveryCondition.ALARM, plan.alarm_detail)
+            failure = send_alarm(
+                deliver, EnumDeliveryCondition.ALARM, plan.alarm_detail
+            )
             delivered = not failure
             alarm = "undelivered" if failure else "delivered"
         _save_state(
@@ -417,9 +468,10 @@ def floor_keeper(
             unread=tuple(unread),
             alarm=alarm,
             alarm_failure=failure,
+            deadline=deadline,
         )
 
     return keep
 
 
-__all__ = ["ALARM_CONDITION", "STATE_FILE", "Deliver", "floor_keeper"]
+__all__ = ["ALARM_CONDITION", "STATE_FILE", "Deliver", "floor_keeper", "send_alarm"]

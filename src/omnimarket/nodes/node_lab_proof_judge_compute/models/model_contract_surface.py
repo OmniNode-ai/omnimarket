@@ -19,6 +19,16 @@ from omnimarket.nodes.node_lab_proof_judge_compute.models.enum_surface_kind impo
 )
 
 SURFACE_KEY = "lab_proof_surface"
+CALLER_OWED_KEY = "caller_owed"
+
+
+class ModelCallerOwed(BaseModel):
+    """The ``caller_owed`` block of a node contract: the ticket criterion that will add the node's caller."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket: str = Field(..., pattern=r"^OMN-[0-9]+$")
+    criterion: str = Field(..., pattern=r"^AC[0-9]+$")
 
 
 class ModelSurfaceSubstituteProof(BaseModel):
@@ -56,6 +66,10 @@ class ModelNodeContractDocument(BaseModel):
 
     node: str = Field(..., min_length=1)
     document: Mapping[str, Any]
+    named_topics: frozenset[str] = Field(
+        default=frozenset(),
+        description="The node's command topics that a publisher, schedule, unit or workflow step outside it names.",
+    )
 
 
 class ModelContractSurfaceRequest(BaseModel):
@@ -77,7 +91,7 @@ class ModelContractSurfaceVerdict(BaseModel):
 
 
 class ModelContractSurfaceResult(BaseModel):
-    """The contract-surface check's answer: ``ok`` unless a node's surface is undetermined."""
+    """The contract-surface check's answer: ``ok`` unless a node's surface is undetermined or it has no caller."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 

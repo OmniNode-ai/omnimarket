@@ -251,6 +251,12 @@ class HandlerLabAlarmDeliver:
                 del active[key]
                 cleared.append(key)
 
+        for subject in request.cleared_subjects:
+            key = f"{prefix}{subject}"
+            if key in active:
+                del active[key]
+                cleared.append(key)
+
         work: dict[str, dict[str, str]] = dict(pending)
         owner_work: dict[str, dict[str, str]] = dict(owner_pending)
         retried = tuple(pending)

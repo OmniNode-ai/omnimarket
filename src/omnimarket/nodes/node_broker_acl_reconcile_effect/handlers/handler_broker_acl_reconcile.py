@@ -223,15 +223,19 @@ def derived_grants(
 def fill_source(
     settings: Mapping[str, Any], environ: Mapping[str, str]
 ) -> Mapping[str, str]:
-    """The one source for ${NAME} fills: the overlay's placeholder_fills when it is found, else the environment."""
+    """The source for ${NAME} fills: the overlay's placeholder_fills when it is found, else the environment.
+
+    Under either sits the contract's unassigned_placeholder_logins, which only fills a name the source leaves unset.
+    """
+    unassigned = settings.get("unassigned_placeholder_logins") or {}
     scope = settings.get("derive_principals_scope")
     if not scope:
-        return environ
+        return {**unassigned, **environ}
     try:
         overlay = load_principals_overlay(scope, environ)
     except NodeOverlayNotFoundError:
-        return environ
-    return overlay.placeholder_fills()
+        return {**unassigned, **environ}
+    return {**unassigned, **overlay.placeholder_fills()}
 
 
 def scope_overlay_rows(
@@ -356,17 +360,24 @@ class HandlerBrokerAclReconcile:
         runner: Runner = _run,
         environ: Mapping[str, str] | None = None,
         remote_runner: driver_broker_acl.RemoteRunner | None = None,
+        on_broker_host: bool = False,
     ) -> None:
         self._runner = runner
         self._remote_runner = remote_runner
         self._environ = os.environ if environ is None else environ
+        # The unit on the broker host (OMN-24005): the runner is local, so no ssh target and no command override apply.
+        self._on_broker_host = on_broker_host
 
     def handle(
         self, request: ModelBrokerAclReconcileRequest
     ) -> ModelBrokerAclReconcileResult:
         loaded = contract()
         settings = loaded["broker_acl_reconcile"]
-        target = self._environ.get(settings["ssh_target_env"], "")
+        target = (
+            "broker"
+            if self._on_broker_host
+            else self._environ.get(settings["ssh_target_env"], "")
+        )
         if not target:
             return ModelBrokerAclReconcileResult(
                 mode=request.mode,
@@ -375,7 +386,11 @@ class HandlerBrokerAclReconcile:
             )
         # The program comes only from operator configuration; a bus request never
         # carries an argv. Without configured command, the packaged driver runs.
-        command = shlex.split(self._environ.get(settings["reconcile_command_env"], ""))
+        command = (
+            []
+            if self._on_broker_host
+            else shlex.split(self._environ.get(settings["reconcile_command_env"], ""))
+        )
         if request.mode == "ready_check":
             if command:
                 return ModelBrokerAclReconcileResult(
@@ -634,15 +649,29 @@ class HandlerBrokerAclReconcile:
         # The last report line is the readback after the apply or the reconcile.
         counts = [int(value) for value in reports[-1]] if reports else [None] * 4
 
-        def rows(prefix: str) -> tuple[str, ...]:
+        lines = completed.stdout.splitlines()
+        readback = max(
+            (index for index, line in enumerate(lines) if _REPORT.search(line)),
+            default=0,
+        )
+
+        def rows(prefix: str, start: int = 0) -> tuple[str, ...]:
             return tuple(
                 line.removeprefix(f"{prefix} ")
-                for line in completed.stdout.splitlines()
+                for line in lines[start:]
                 if line.startswith(f"{prefix} ")
             )
 
-        missing_rows = rows("MISSING")
+        # A row the first listing lacked and the readback holds is not missing.
+        missing_rows = rows("MISSING", readback)
         would_remove_rows = rows("REMOVE")
+        # apply only: what the first listing lacked and the readback no longer names.
+        created_rows: tuple[str, ...] = ()
+        if request.mode == "apply" and readback:
+            still_missing = set(missing_rows)
+            created_rows = tuple(
+                row for row in rows("MISSING") if row not in still_missing
+            )
         removed_rows = rows("REMOVED")
         return ModelBrokerAclReconcileResult(
             mode=request.mode,
@@ -655,6 +684,7 @@ class HandlerBrokerAclReconcile:
             removed=len(removed_rows) if request.mode == "reconcile" else None,
             would_remove_rows=would_remove_rows,
             removed_rows=removed_rows,
+            created_rows=created_rows,
             out_of_scope_rows=rows("OUT_OF_SCOPE"),
             held_rows=rows("HELD"),
             output=completed.stdout,
