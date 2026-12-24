@@ -568,16 +568,6 @@ settable_settings:
     key: comment_author_logins
     path: comment_author_logins
     document_model: "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteOverlay"
-  # OMN-21947: the work-ledger parity receipt writer's database login (host, database, db_user and the secret store reference of
-  # the password). The record holds the reference only, never the password. The writer's required keys have no default, so the value
-  # is the whole document, and the first set creates the record.
-  - overlay_id: node_work_ledger_parity_receipt_dsn
-    loader_asserted: false
-    key: login
-    path: login
-    document_model: "omnimarket.nodes.node_work_ledger_parity_receipt_effect.models.model_parity_receipt:ModelParityReceiptDsnDocument"
-    first_document: {}
-    whole_document: true
   # OMN-27589: node_branch_deploy_command_effect's settings are no longer settable. It deployed a branch to the Docker dev
   # copy, which is removed; a branch reaches the lab dev namespace through node_lab_rollout_scheduled_effect's branch deploy.
   # OMN-27327: the bus lane of the stability refresh serve tick. The reader lays the store's serve.bus_lane over the file's
