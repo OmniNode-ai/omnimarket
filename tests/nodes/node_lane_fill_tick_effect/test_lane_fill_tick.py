@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Barrier, BrokenBarrierError
 from typing import Any
 
 import pytest
@@ -466,14 +467,50 @@ def test_a_refused_line_frees_its_place_until_the_room_is_full_or_the_queue_is_e
     lab.queue.enqueue_documents(lane_queue.read_lines(more))
     lab.refuse = {f"q-{n}" for n in range(1, 6)}
     assert lab.run() == 0
-    assert lab.sent[-1] == "q-6"
+    assert "q-6" in lab.sent
     assert (lab.kept()["room"], lab.kept()["placed"]) == (1, 1)
 
 
-def test_a_pass_that_leases_past_its_room_never_places_past_it(tmp_path: Path) -> None:
-    lab = _Lab(tmp_path, settings=_settings(), running=28)
+def test_a_pass_that_leases_past_its_room_never_places_past_the_ceiling(
+    tmp_path: Path,
+) -> None:
+    lab = _Lab(tmp_path, settings=_settings(ceiling=30), running=28)
     assert lab.run() == 0
     assert (lab.kept()["leased"], lab.kept()["placed"], len(lab.sent)) == (3, 2, 2)
+
+
+@pytest.mark.parametrize(
+    ("ceiling", "side_by_side"),
+    [(40, 3), (31, 2)],
+    ids=["ceiling-above-the-floor", "ceiling-binds"],
+)
+def test_lines_are_tried_side_by_side_up_to_the_ceilings_room(
+    tmp_path: Path, ceiling: int, side_by_side: int
+) -> None:
+    """2026-12-24T04:00Z: a room of 4 put 4 placements in flight, refused lines held them, and 9 of 97 leased lines were tried."""
+    together = Barrier(side_by_side)
+    met: list[str] = []
+
+    class _Together(_Lab):
+        def _make_placer(
+            self, settings: lane_queue.ModelLaneQueueSettings, /
+        ) -> Placer:
+            def place(line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
+                self.sent.append(line.lane)
+                # Returns only when this many placements are in flight at once; a narrower pass breaks the barrier.
+                try:
+                    together.wait(timeout=2)
+                    met.append(line.lane)
+                except BrokenBarrierError:
+                    pass
+                return 2, f"REFUSED SITE-UNDECLARED the line for {line.lane}"
+
+            return place
+
+    # One lane under the floor of 30.
+    lab = _Together(tmp_path, settings=_settings(ceiling=ceiling), running=29)
+    assert lab.run() == 0
+    assert len(met) >= side_by_side
 
 
 def test_an_unreadable_start_stamp_refuses_before_any_line_is_leased(

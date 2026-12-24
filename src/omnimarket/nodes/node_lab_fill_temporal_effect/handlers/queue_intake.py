@@ -36,6 +36,9 @@ from omnimarket.models.model_umbrella_ticket import (
 from omnimarket.nodes.node_brief_prerequisites_compute.container.container_brief_prerequisites_compute import (
     create_handler_brief_prerequisites,
 )
+from omnimarket.nodes.node_dod_verify.services.ac_delivered_by import (
+    contract_delivers,
+)
 from omnimarket.nodes.node_floor_simple_effect.handlers.sources import read_admissions
 from omnimarket.nodes.node_repo_commit_checks_compute.container.container_repo_commit_checks_compute import (
     create_handler_repo_commit_checks,
@@ -660,6 +663,113 @@ def delivers_line(brief: str) -> str:
     return f"proves: {', '.join(wanted)}"
 
 
+#: The labels the pull request's head declares, written into a stored brief by the load and by nothing else: it keeps
+#: them out of the one-lane refusal when the plan step parses the line again (OMN-26961).
+_HEAD_DELIVERS_LINE = re.compile(r"(?m)^head-delivers:[ \t]*(.*)$")
+#: Any line a submitted brief writes under that key; the load drops each, so a line cannot exempt itself.
+_HEAD_DELIVERS_WRITTEN = re.compile(r"(?m)^[ \t]*head-delivers:.*(?:\n|$)")
+#: The two ways a brief says its pr cell is not continued.
+_NOT_CONTINUED = re.compile(r"(?:cites|supersedes)-pr=([\w.-]+#\d+)")
+
+
+class HeadDelivers(NamedTuple):
+    """The ``delivers`` list of the contract a pull request's head changes, or why it was not read."""
+
+    labels: tuple[str, ...]
+    unread: str = ""
+
+
+#: ``(repo#n, ticket)`` to the head's delivers list.
+HeadDeliversReader = Callable[[str, str], HeadDelivers]
+
+
+def head_delivers_reader(
+    environ: Mapping[str, str], clone_root: Path, timeout_seconds: int
+) -> HeadDeliversReader:
+    """Read ``delivers`` of ``contracts/<ticket>.yaml`` from the local clone at the PR watcher's head sha."""
+    path = environ.get(WATCHER_STATE_ENV, "").strip()
+    try:
+        state = json.loads(Path(path).read_text()) if path else {}
+        prs = dict(state.get("prs") or {})
+    except (OSError, ValueError, AttributeError, TypeError):
+        prs = {}
+
+    def git(clone: Path, *args: str) -> str | None:
+        try:
+            done = subprocess.run(
+                ["git", "-C", str(clone), *args],
+                capture_output=True,
+                text=True,
+                timeout=timeout_seconds,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+            return None
+        return done.stdout.strip() if done.returncode == 0 else None
+
+    def read(pr: str, ticket: str) -> HeadDelivers:
+        facts = (prs.get(pr) or {}).get("facts") or {}
+        head, base = str(facts.get("head_sha") or ""), str(facts.get("base") or "")
+        if not head or not base:
+            return HeadDelivers((), f"the PR watcher snapshot holds no head of {pr}")
+        clone = clone_root / pr.partition("#")[0]
+        contract = f"contracts/{ticket}.yaml"
+        fork = git(clone, "merge-base", f"origin/{base}", head)
+        changed = (
+            None
+            if fork is None
+            else git(clone, "diff", "--name-only", fork, head, "--", contract)
+        )
+        if changed is None:
+            return HeadDelivers(
+                (), f"head {head} of {pr} cannot be read in the local clone"
+            )
+        if not changed:
+            return HeadDelivers((), f"head {head} of {pr} changes no {contract}")
+        shown = git(clone, "show", f"{head}:{contract}")
+        try:
+            data = None if shown is None else yaml.safe_load(shown)
+        except yaml.YAMLError:
+            data = None
+        named = contract_delivers(data) if isinstance(data, Mapping) else ()
+        labels = tuple(dict.fromkeys(label.upper() for label in named))
+        if not labels or not all(_LABEL.fullmatch(label) for label in labels):
+            return HeadDelivers(
+                (), f"{contract} at head {head} of {pr} has no delivers list to read"
+            )
+        return HeadDelivers(labels)
+
+    return read
+
+
+def continues_change(pr: str, brief: str) -> bool:
+    """Whether the launch text continues the pr cell: it names one the brief neither cites nor supersedes."""
+    if not _PR_CELL.fullmatch(pr):
+        return False
+    own = _unfenced(brief)
+    return pr in _CONTINUES.findall(own) or pr not in _NOT_CONTINUED.findall(own)
+
+
+def head_delivers_of(brief: str) -> tuple[str, ...]:
+    """The labels the load recorded from the pull request's head; empty when it read none."""
+    return tuple(
+        label
+        for found in _HEAD_DELIVERS_LINE.finditer(brief)
+        for label in _LABEL.findall(found[1])
+    )
+
+
+def without_head_delivers(brief: str) -> str:
+    return _HEAD_DELIVERS_WRITTEN.sub("", brief)
+
+
+def with_head_delivers(brief: str, labels: Sequence[str]) -> str:
+    """The brief with its ``proves:`` lines replaced by the head's list."""
+    kept = _PROVES_LINE.sub("", brief).rstrip("\n")
+    cell = ", ".join(labels)
+    return f"{kept}\nproves: {cell}\nhead-delivers: {cell}"
+
+
 def open_labels(ticket: str, brief: str) -> tuple[str, ...]:
     """The unticked labels of the ticket's criteria as the brief quotes them."""
     return tuple(label for label, _ in _labelled(_quoted(ticket, brief)))
@@ -715,7 +825,12 @@ def _unprovable_refusals(ticket: str, brief: str) -> list[str]:
         if (found := _QUOTE_LABEL.match(item))
     }
     named = delivers_of(brief)
-    stuck = [label for label in named if _outruns_lane(quoted.get(label, ""))]
+    claimed = head_delivers_of(brief)
+    stuck = [
+        label
+        for label in named
+        if label not in claimed and _outruns_lane(quoted.get(label, ""))
+    ]
     if not stuck:
         return []
     fix = (
@@ -800,9 +915,10 @@ def _fit_refusals(ticket: str, brief: str) -> list[str]:
         return []
     quote = [m[1] for q in _quoted(ticket, brief) if (m := _QUOTE_LABEL.match(q))]
     named = _proved(brief)
+    known = {*quote, *head_delivers_of(brief)}
     if not named:
         why = "it carries no `proves:` line and no `appends-criterion:` line with the verb named"
-    elif stray := [label for label in dict.fromkeys(named) if label not in quote]:
+    elif stray := [label for label in dict.fromkeys(named) if label not in known]:
         why = f"`proves:` names {', '.join(stray)}, not a label of the quote ({', '.join(quote) or 'none'})"
     else:
         return _five_whys_refusals(ticket, brief)
@@ -1281,6 +1397,7 @@ def build_producer_row(
     environ: Mapping[str, str] | None = None,
     last_partial_at: PartialAt | None = None,
     latest_roll_at: RollAt | None = None,
+    base: str = SITE_BASE,
 ) -> ProducerRow:
     """The one call a fill producer makes per row: declare the site, quote the live criteria, name what it proves, ask the door.
 
@@ -1288,7 +1405,13 @@ def build_producer_row(
     door still refuses is ``refused`` with every reason; only ``write`` rows go to the queue.
     """
     site = declare_row_site(
-        ticket_title, ticket_text, pr_files, repo, tree_for, baseline=baseline
+        ticket_title,
+        ticket_text,
+        pr_files,
+        repo,
+        tree_for,
+        baseline=baseline,
+        base=base,
     )
     line, key = declare_or_park(ticket, pr, body, site, parked=parked, now=now)
     if line is None:

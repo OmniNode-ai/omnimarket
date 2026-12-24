@@ -40,6 +40,7 @@ from omnibase_core.models.nodes.handler_dependencies.model_overlay_bindings impo
     ModelOverlayBindings,
 )
 
+from omnimarket.handlers.libyaml_loader import load_yaml_text
 from omnimarket.protocols.protocol_overlay_document import ProtocolOverlayDocument
 from omnimarket.protocols.protocol_process_environment import (
     ProtocolProcessEnvironment,
@@ -88,7 +89,7 @@ class _InlineDocuments:
 
     def read(self, name: str) -> dict[str, Any] | None:
         text = self._texts.get(name)
-        return None if text is None else _mapping(yaml.safe_load(text), name)
+        return None if text is None else _mapping(load_yaml_text(text), name)
 
 
 class _FileDocuments:
@@ -100,7 +101,7 @@ class _FileDocuments:
     def read(self, name: str) -> dict[str, Any] | None:
         path = self._paths.get(name)
         return (
-            None if not path else _mapping(yaml.safe_load(Path(path).read_text()), name)
+            None if not path else _mapping(load_yaml_text(Path(path).read_text()), name)
         )
 
 
@@ -115,7 +116,7 @@ class _RootDocuments:
         for root in os.environ.get(OVERLAY_ROOTS_ENV, "").split(os.pathsep):
             path = Path(root) / name / "overlay.yaml" if root else None
             if path is not None and path.is_file():
-                return _mapping(yaml.safe_load(path.read_text()), name)
+                return _mapping(load_yaml_text(path.read_text()), name)
         return None
 
 
@@ -159,7 +160,7 @@ _installed: list[ModelOverlayBindings] = []
 @cache
 def declared_handler_dependencies(package: str) -> tuple[str, ...]:
     """The ``handler_dependencies`` the contract packaged with ``package`` declares."""
-    contract = yaml.safe_load(
+    contract = load_yaml_text(
         resources.files(package).joinpath("contract.yaml").read_text()
     )
     return tuple(contract.get("handler_dependencies", ()))
@@ -167,7 +168,7 @@ def declared_handler_dependencies(package: str) -> tuple[str, ...]:
 
 def packaged_contract_value(package: str, *keys: str) -> Any:
     """A value the contract packaged with ``package`` declares, found by its key path."""
-    value: Any = yaml.safe_load(
+    value: Any = load_yaml_text(
         resources.files(package).joinpath("contract.yaml").read_text()
     )
     for key in keys:
@@ -195,7 +196,7 @@ def installed_overlay() -> ModelOverlayBindings | None:
 
 def load_overlay_bindings(path: Path) -> ModelOverlayBindings:
     """Read a lane overlay file: the YAML form of ``ModelOverlayBindings``."""
-    return ModelOverlayBindings.model_validate(yaml.safe_load(path.read_text()))
+    return ModelOverlayBindings.model_validate(load_yaml_text(path.read_text()))
 
 
 def bind_overlay_file(path: str) -> Path:

@@ -1,0 +1,109 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+# A Concord store in one cluster pod, used from a session machine. The node writes the two sides' files; nothing here
+# applies them to a cluster. The pod's delivery offers a message and marks it delivered only on the machine's
+# confirmation; the machine's MCP side outlives a pod replacement. The Concord package is installed at its pinned version
+# and never patched.
+name: concord_bridge_effect
+lifecycle: experimental
+node_type: effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+description: Writes the files that run a Concord store in a cluster pod and use it from a session machine with confirmed delivery, an MCP connection that returns by itself, an account that can only exec in that pod, and database backups.
+output_model: omnimarket.nodes.node_concord_bridge_effect.models.model_concord_bridge_result.ModelConcordBridgeResult
+lab_proof_surface:
+  runs_by: command
+  reason: "An operator renders the files and applies the manifest; the node subscribes to no topic and serves nothing."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head, then a throwaway namespace: cut deliveries, replace the pod, take a backup"
+    host_classes: [lab]
+handler:
+  module: omnimarket.nodes.node_concord_bridge_effect.handlers.handler_concord_bridge
+  class: HandlerConcordBridge
+  input_model: omnimarket.nodes.node_concord_bridge_effect.models.model_concord_bridge_request.ModelConcordBridgeRequest
+  output_model: omnimarket.nodes.node_concord_bridge_effect.models.model_concord_bridge_result.ModelConcordBridgeResult
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: true
+  side_effects: [filesystem-write]
+  timeout_ms: 60000
+runtime_dispatch:
+  external_trigger: "python -m omnimarket.nodes.node_concord_bridge_effect.runtime_concord_bridge --operation render --output-dir <dir>"
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_concord_bridge_effect.runtime_concord_bridge --operation render --output-dir <dir>
+    owner: OmniNode Platform Team
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+# The values in force when the settings store holds no record of this node. A change is a set in the store (overlay
+# node_concord_bridge_effect), never a file edit. kubeconfig has no default: it names a file of one machine.
+settings_defaults:
+  namespace: concord
+  workload_name: concord
+  account_name: concord-bridge
+  account_certificate_seconds: 2592000
+  concord_package: "@concord-ai/concord-mcp"
+  concord_version: "0.29.1"
+  node_image: node:22-bookworm-slim
+  runtime_image: python:3.12-slim-bookworm
+  node_selector: {}
+  storage_class: ""
+  state_storage: 1Gi
+  backup_storage: 2Gi
+  backup_interval_seconds: 3600
+  backup_keep: 48
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {cpu: "2", memory: 1Gi}
+  backup_resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {cpu: 500m, memory: 256Mi}
+  # A message offered and not confirmed within this time is offered again, this many times, then held back.
+  ack_timeout_seconds: 20
+  max_redeliveries: 1
+  monitor_beat_milliseconds: 5000
+  # Two drains at once take turns on the offers database; one waits this long for the other.
+  lock_wait_seconds: 30
+  call_timeout_seconds: 20
+  poll_seconds: 2
+  # The MCP side tries a new connection this often, keeps a call waiting this long for the pod, and calls a silent
+  # connection dead after a ping at keepalive_seconds goes unanswered for keepalive_timeout_seconds.
+  reconnect_retry_seconds: 2
+  reconnect_deadline_seconds: 180
+  keepalive_seconds: 5
+  keepalive_timeout_seconds: 10
+  # MCP tools asked again when their reply is lost, max_redeliveries times: the reply is what delivers a message there.
+  # Only a read belongs here; a write asked twice could be applied twice.
+  replay_tools:
+    - inspect_work
+  # The Python that runs the session machine's launcher; it needs this package installed. Empty is the one that renders.
+  client_python: ""
+  kubectl: kubectl
+  state_dir: "~/.local/state/onex/concord-bridge"
+  # The variables the harness gives a session that say who it is. The client reads these and those it forwards.
+  session_env: CLAUDE_CODE_SESSION_ID
+  agent_env: CONCORD_AGENT_ID
+  entrypoint_env: CLAUDE_CODE_ENTRYPOINT
+  forward_env:
+    - CONCORD_AGENT_ID
+    - CONCORD_AGENT_KIND
+    - CLAUDE_CODE_SESSION_ID
+    - CLAUDE_CODE_ENTRYPOINT
+    - CONCORD_MONITOR_PID
+    - CONCORD_MONITOR_STARTED_AT
+    - CONCORD_MONITOR_TOKEN
+  # The vendor commands carried as they are. A command that delivers messages is not one of them.
+  passthrough_commands:
+    - "--version"
+    - "--help"
+    - work
+    - messages
+    - tasks
+    - status
+    - who
+    - inbox status
+    - inbox register
+    - inbox observe
+    - inbox release

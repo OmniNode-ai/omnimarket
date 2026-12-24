@@ -45,6 +45,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.error
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -55,6 +56,7 @@ import yaml
 from omnibase_infra.adapters.project_tracker.linear_graphql_project_tracker_adapter import (
     AdapterLinearGraphQLProjectTracker,
 )
+from omnibase_infra.errors import InfraRateLimitedError
 from omnibase_infra.handlers.done_write_receipt_guard import DoneWriteRefusedError
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -74,6 +76,7 @@ from omnimarket.handlers.ticket_guard_locator import (
     TicketGuardUnavailableError,
     locate_ticket_guard,
 )
+from omnimarket.handlers.ticket_read_batch_bound import read_batch_concurrency
 from omnimarket.handlers.ticket_write_admission import admitted_assignees
 from omnimarket.inference.secret_store_resolver import resolve_api_key_loop_safe
 from omnimarket.models.model_ticket_io import (
@@ -643,6 +646,16 @@ class LinearTicketClientProtocol(Protocol):
 # ---------------------------------------------------------------------------
 # Real Linear HTTP gateway (GraphQL)
 # ---------------------------------------------------------------------------
+
+
+_RATE_LIMITED = "rate_limited"
+
+
+def _is_rate_limit(exc: Exception) -> bool:
+    """A rate-limit answer, from the adapter or from the HTTP gateway's urllib transport."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code == 429
+    return isinstance(exc, InfraRateLimitedError)
 
 
 class _LinearGraphQLError(RuntimeError):
@@ -1619,9 +1632,15 @@ class HandlerCreateTicket:
 
         Each ticket's parent and project are read beside its status (OMN-28009); a chain that could not be
         read leaves the ticket read with ``chain_read`` False and the exception's type name.
+
+        The first rate-limit answer ends the batch's Linear calls: a ticket not yet read is marked
+        unread with ``rate_limited``, a chain not yet read likewise. At most
+        ``read_batch_concurrency`` tickets are read at once, so only those are already in flight then.
         """
+        bound = read_batch_concurrency(_CONTRACT_PATH)
         tracker = self._get_tracker()
         ids = list(dict.fromkeys(request.ticket_ids))
+        rate_limited = False
         chain_reader: TicketChainReaderProtocol | None = None
         chain_setup_failure = ""
         try:
@@ -1632,8 +1651,11 @@ class HandlerCreateTicket:
         async def _chain(
             ticket_id: str,
         ) -> tuple[tuple[str, str, str] | None, str]:
+            nonlocal rate_limited
             if chain_reader is None:
                 return None, chain_setup_failure
+            if rate_limited:
+                return None, _RATE_LIMITED
             try:
                 found = await asyncio.wait_for(
                     asyncio.to_thread(chain_reader.read_chain, ticket_id),
@@ -1642,10 +1664,18 @@ class HandlerCreateTicket:
             except TimeoutError:
                 return None, "timeout"
             except Exception as exc:
+                if _is_rate_limit(exc):
+                    rate_limited = True
+                    return None, _RATE_LIMITED
                 return None, type(exc).__name__
             return found, ""
 
         async def _one(ticket_id: str) -> ModelTicketBatchEntry:
+            nonlocal rate_limited
+            if rate_limited:
+                return ModelTicketBatchEntry(
+                    ticket_id=ticket_id, read=False, unread_reason=_RATE_LIMITED
+                )
             try:
                 issue = await asyncio.wait_for(
                     tracker.get_issue(ticket_id), timeout=request.read_timeout_s
@@ -1655,6 +1685,11 @@ class HandlerCreateTicket:
                     ticket_id=ticket_id, read=False, unread_reason="timeout"
                 )
             except Exception as exc:
+                if _is_rate_limit(exc):
+                    rate_limited = True
+                    return ModelTicketBatchEntry(
+                        ticket_id=ticket_id, read=False, unread_reason=_RATE_LIMITED
+                    )
                 # The type name alone: exception text can carry adapter headers.
                 return ModelTicketBatchEntry(
                     ticket_id=ticket_id, read=False, unread_reason=type(exc).__name__
@@ -1675,8 +1710,14 @@ class HandlerCreateTicket:
             )
 
         async def _all() -> list[ModelTicketBatchEntry]:
+            slots = asyncio.Semaphore(bound)
+
+            async def _bounded(ticket_id: str) -> ModelTicketBatchEntry:
+                async with slots:
+                    return await _one(ticket_id)
+
             try:
-                return list(await asyncio.gather(*(_one(t) for t in ids)))
+                return list(await asyncio.gather(*(_bounded(t) for t in ids)))
             finally:
                 await tracker.close()
 

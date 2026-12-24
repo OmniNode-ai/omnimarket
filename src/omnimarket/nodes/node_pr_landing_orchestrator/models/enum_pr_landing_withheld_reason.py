@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Why the arm decision withheld a green head on its ledger facts (OMN-20866)."""
+"""Why the arm decision withheld a green head on its ledger or goal facts (OMN-20866)."""
 
 from __future__ import annotations
 
@@ -18,6 +18,10 @@ class EnumPrLandingWithheldReason(StrEnum):
     LAB_PASS_MISSING = "lab_pass_missing"
     # The lab proof projection could not be read.
     LAB_PASS_UNKNOWN = "lab_pass_unknown"
+    # The goal-scope rule keeps the PR out (OMN-20866).
+    GOAL_HELD = "goal_held"
+    # No goal judgment of this head, or one older than its bound.
+    GOAL_UNKNOWN = "goal_unknown"
 
 
 __all__: list[str] = ["EnumPrLandingWithheldReason"]

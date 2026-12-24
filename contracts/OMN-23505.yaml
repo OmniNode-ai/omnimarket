@@ -1,7 +1,8 @@
 schema_version: 1.0.0
 ticket_id: OMN-23505
 title: Move the merge check's list loading into a factory building block
-summary: node_ci_summary_registry_compute resolves the CI Summary poller's sweep-exclusion registry and its per-check advisory/blocking registry (check-mode contract plus overlay) from their parsed contents into exclusions, the conclusions each declared check adds to success, and named refusals for a missing or malformed registry. Its runtime module reads the request as JSON on stdin and answers on stdout so the workflow step can keep the result in a file the poller, which runs with no installed packages, reads. The node, its tests and the gate switch (the workflow step resolves the registries through the node; scripts/ci/ci_summary_gate.py holds no loader) are merged; this change adds the gate-side tests that pin the switch.
+summary: node_ci_summary_registry_compute resolves the CI Summary poller's sweep-exclusion registry and its per-check advisory/blocking registry (check-mode contract plus overlay) from their parsed contents into exclusions, the conclusions each declared check adds to success, and named refusals for a missing or malformed registry. Its runtime module reads the request as JSON on stdin and answers on stdout so the workflow step can keep the result in a file the poller, which runs with no installed packages, reads. The node, its tests and the gate switch (the workflow step resolves the registries through the node; scripts/ci/ci_summary_gate.py holds no loader) are merged; the gate-side tests that pin the switch are merged too; this change moves the node's golden, parity and refusal tests into the file the AC1 and AC2 falsifiers name.
+delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -10,37 +11,37 @@ requirements:
   statement: The sweep registries are read and validated by a node, with the same results as the loaders the gate carried, and a bad registry admits nothing.
   acceptance:
   - id: AC1
-    statement: 'AC1: a node in omnimarket reads the sweep-exclusion list and the check-mode contract and overlay, and returns the same exclusions, check modes and refusals the poller computed before -- falsifier: uv run --frozen pytest tests/unit/nodes/test_golden_chain_node_ci_summary_registry_compute.py -q -k ''golden or parity'''
+    statement: 'AC1: a node in omnimarket reads the sweep-exclusion list and the check-mode contract and overlay, and returns the same exclusions, check modes and refusals the poller computed before -- falsifier: uv run --frozen pytest tests/unit/nodes/test_node_ci_summary_registry_compute.py -q -k ''golden or parity'''
   - id: AC2
-    statement: 'AC2: a missing, unparsable or malformed list is refused with a named error and admits nothing -- falsifier: uv run --frozen pytest tests/unit/nodes/test_golden_chain_node_ci_summary_registry_compute.py -q -k ''error or refuses'''
+    statement: 'AC2: a missing, unparsable or malformed list is refused with a named error and admits nothing -- falsifier: uv run --frozen pytest tests/unit/nodes/test_node_ci_summary_registry_compute.py -q -k ''error or refuses'''
   - id: AC3
     statement: 'AC3: the poller''s workflow step calls the node and scripts/ci/ci_summary_gate.py no longer holds the two loaders, so its code lines are below the baselined limit -- falsifier: uv run --frozen pytest tests/unit/scripts/ci/test_ci_summary_gate.py -q -k ''registry_from_node'''
 evidence_requirements:
 - kind: tests
   description: The registry node's golden, parity, error, runtime and failing-control tests.
-  command: uv run --frozen pytest tests/unit/nodes/test_golden_chain_node_ci_summary_registry_compute.py -q -n 0 --no-cov -p no:randomly
+  command: uv run --frozen pytest tests/unit/nodes/test_node_ci_summary_registry_compute.py tests/unit/nodes/test_golden_chain_node_ci_summary_registry_compute.py -q -n 0 --no-cov -p no:randomly
 emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
 - id: dod-omn23505-golden-parity
-  description: Resolves the shipped sweep-exclusion file and a check-mode contract with overlay through the node and compares with what the old loader expression produced. At the merge base the node does not exist, so the test module fails to import.
+  description: Resolves the shipped sweep-exclusion file and a check-mode contract with overlay through the node and compares with what the old loader expression produced. At the merge base the named test file does not exist.
   source: manual
   binds_ac:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/unit/nodes/test_golden_chain_node_ci_summary_registry_compute.py -q -n 0 --no-cov -p no:randomly -k 'golden or parity'
+    check_value: uv run --frozen pytest tests/unit/nodes/test_node_ci_summary_registry_compute.py -q -n 0 --no-cov -p no:randomly -k 'golden or parity'
     cwd: .
 - id: dod-omn23505-error-refusals
-  description: A malformed overlay entry, a malformed contract, an unreadable file and a malformed exclusion entry are each refused with a named finding, and the failing control (validation removed) shows the refusal test red. At the merge base the node does not exist.
+  description: A malformed overlay entry, a malformed contract, an unreadable file and a malformed exclusion entry are each refused with a named finding, and the failing control (validation removed) shows the refusal test red. A missing or non-object list is refused too. At the merge base the named test file does not exist.
   source: manual
   binds_ac:
   - AC2
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/unit/nodes/test_golden_chain_node_ci_summary_registry_compute.py -q -n 0 --no-cov -p no:randomly -k 'error or refuses or control or runtime or contract'
+    check_value: uv run --frozen pytest tests/unit/nodes/test_node_ci_summary_registry_compute.py -q -n 0 --no-cov -p no:randomly -k 'error or refuses or control'
     cwd: .
 - id: dod-omn23505-gate-reads-node
   description: The gate source names neither list file and holds at most the baselined 1504 code lines, a gate that opens a list file is caught by the same detector, the gate reads exactly what the node resolved, and a refusal the node reports fails the sweep closed. At the merge base these four tests do not exist.
@@ -57,5 +58,5 @@ dod_evidence:
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23505 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/test_golden_chain_node_ci_summary_registry_compute.py -q --no-cov -p no:randomly'
+    check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23505 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/test_node_ci_summary_registry_compute.py tests/unit/nodes/test_golden_chain_node_ci_summary_registry_compute.py -q --no-cov -p no:randomly'
     cwd: .

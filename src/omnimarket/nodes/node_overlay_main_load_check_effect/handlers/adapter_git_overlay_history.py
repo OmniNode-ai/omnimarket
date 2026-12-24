@@ -64,6 +64,37 @@ def changed_node_names(repo: Path, base_ref: str) -> tuple[str, ...]:
     )
 
 
+def python_changed_node_names(repo: Path, base_ref: str) -> tuple[str, ...]:
+    """The ``node_*`` directories the head holds with a ``.py`` file added or changed against ``base_ref``, sorted."""
+    listing = _git(
+        repo,
+        "diff",
+        "--name-only",
+        "--diff-filter=AMR",
+        base_ref,
+        "HEAD",
+        "--",
+        f"{NODES_DIR}/*.py",
+    )
+    names = {
+        Path(line).relative_to(NODES_DIR).parts[0] for line in listing.splitlines()
+    }
+    return tuple(sorted(name for name in names if name.startswith("node_")))
+
+
+def python_files_at(repo: Path, ref: str, node: str) -> tuple[str, ...]:
+    """The repo paths of the node's ``.py`` files at ``ref``; empty when the ref holds no such node."""
+    listing = _git(repo, "ls-tree", "-r", "--name-only", ref, f"{NODES_DIR}/{node}/")
+    return tuple(line for line in listing.splitlines() if line.endswith(".py"))
+
+
+def source_at(repo: Path, ref: str, path: str) -> str | None:
+    """The text of ``path`` at ``ref``, or ``None`` when the ref holds no such file."""
+    if not _git(repo, "ls-tree", "--name-only", ref, "--", path).strip():
+        return None
+    return _git(repo, "show", f"{ref}:{path}")
+
+
 def merged_pr_adds_overlay(checkout: Path, pr: int, overlay_id: str) -> bool:
     """True when a commit on the checkout's HEAD names ``(#pr)`` and added ``overlays/<overlay_id>/overlay.yaml``.
 

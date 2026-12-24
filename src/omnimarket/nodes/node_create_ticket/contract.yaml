@@ -235,6 +235,12 @@ integrations:
   linear:
     graphql_url_ref: linear.graphql_url
 
+# OMN-27938: the most tickets one read_batch reads at once. The settings store's node_create_ticket record
+# (read_batch_max_concurrent_reads) replaces it. A rate-limit answer ends the batch's calls, so this is
+# also the most calls already in flight when that answer arrives.
+read_batch:
+  max_concurrent_reads: 8
+
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.create-ticket-start.v1
@@ -256,3 +262,9 @@ runtime_dispatch:
 # No node contract subscribes to these; they leave the ONEX node graph here.
 externally_consumed_topics:
   - onex.evt.omnimarket.create-ticket-completed.v1
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run creates a second ticket."
