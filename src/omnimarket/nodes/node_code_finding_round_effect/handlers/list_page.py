@@ -10,6 +10,7 @@ from omnimarket.nodes.node_code_finding_round_effect.handlers.judging import (
     SEVERITIES,
 )
 from omnimarket.nodes.node_code_finding_round_effect.models.model_code_finding_round import (
+    ModelCodeFinding,
     ModelRoundState,
 )
 
@@ -22,7 +23,7 @@ _HEADINGS = {
 
 def render_page(states: Sequence[ModelRoundState]) -> str:
     """One page from one or more agents' lists; a key is listed once."""
-    entries = {}
+    entries: dict[str, ModelCodeFinding] = {}
     for state in states:
         for key, finding in state.findings.items():
             entries.setdefault(key, finding)
