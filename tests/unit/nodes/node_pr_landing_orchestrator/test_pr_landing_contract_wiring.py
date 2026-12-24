@@ -81,6 +81,8 @@ _ORCHESTRATOR_SUBSCRIBES = {
     topics.PR_LANDING_GITHUB_FAILED_TOPIC_V1: "ModelPrLandingGithubFailedIngress",
     # OMN-20866: the PR watcher's observations prompt the canary repositories.
     topics.PR_STATE_OBSERVED_TOPIC_V1: "ModelPrLandingObservedPrompt",
+    # OMN-20866: the watcher facts node's goal judgment of each open PR.
+    "onex.evt.omnimarket.pr-landing-goal-judged.v1": "ModelPrLandingGoalJudgedIngress",
 }
 _ORCHESTRATOR_PUBLISHES = {
     topics.OCC_AUTOBIND_COMMAND_TOPIC_V1,

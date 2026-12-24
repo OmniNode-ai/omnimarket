@@ -1234,6 +1234,8 @@ units:
         - "{home}/.local/state/onex/overlay-store"
     environment:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      # The alarm delivery node keeps its delivered state here; without it the first tick with a cut job exits 1.
+      ONEX_STATE_DIR: "{registry_root}/.onex_state"
     evidence_file: .local/state/omni/ci-job-record-collect/last-run.json
     state_directory: .onex_state/ci-job-record-collect
     log_directory: .local/state/omni/ci-job-record-collect

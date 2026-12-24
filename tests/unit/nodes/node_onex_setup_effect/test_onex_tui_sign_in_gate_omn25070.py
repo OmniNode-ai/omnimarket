@@ -314,6 +314,10 @@ async def test_g5_continue_without_signing_in_opens_onex_and_is_remembered(
         await pilot.pause()
         assert isinstance(app.screen, SignInScreen)
         await _choose(pilot, 1)
+        for _ in range(600):  # a busy computer closes it a little later
+            if not isinstance(app.screen, SignInScreen):
+                break
+            await pilot.pause(0.05)
         assert not isinstance(app.screen, SignInScreen)
         assert app.return_code is None
         assert not [c for c in onex.calls if c[:1] == ("login",)]
@@ -746,11 +750,13 @@ async def test_a1_a_sign_out_never_says_delegating(
         # Amended 2026-12-06 (key audit 2, review): esc cancel, as everywhere.
         assert ("esc cancel" in line) is (command == "login")
         assert (re.search(r"\d+s", line) is not None) is (command == "login")
-        for word in ("Delegating", "Your task", "best model"):
+        for word in ("Starting", "Your task", "best model"):
             assert word not in line
 
 
-async def test_a1_control_a_task_still_says_delegating(disk: _Disk) -> None:
+async def test_a1_control_a_task_still_says_starting(disk: _Disk) -> None:
+    """Amended 2026-12-23 (OMN-26620 AC197): a task shows its real step, and the first
+    one is "Starting"; the made-up words, "Delegating" among them, are gone."""
     disk.email = EMAIL
     app = _app(_Onex(disk))
     async with app.run_test(size=(140, 44)) as pilot:
@@ -761,7 +767,7 @@ async def test_a1_control_a_task_still_says_delegating(disk: _Disk) -> None:
         app._start_task(asyncio.Event().wait())
         await pilot.pause(0.3)
         line = str(app.screen_stack[0].query_one("#activity").render())
-        assert "Delegating" in line
+        assert "Starting" in line
         assert "Your task" in line
 
 
@@ -783,6 +789,23 @@ def test_g28_the_name_is_not_drawn_once_every_screen_is_gone() -> None:
     app = OnexTui()
     assert not app.screen_stack
     app._draw_who()
+
+
+async def test_g29_a_task_that_runs_while_onex_quits_leaves_no_error(
+    disk: _Disk,
+) -> None:
+    """G29: its clocks ticked once more while the screens closed, and onex ended with an
+    error on the terminal."""
+    disk.email = EMAIL
+    onex = _Onex(disk)
+    onex.hang = True
+    app = _app(onex)
+    async with app.run_test(size=(140, 44)) as pilot:
+        await app.workers.wait_for_complete()
+        await app._sign_in_command("logout")
+        await pilot.pause()
+    app._render_status()  # what the clocks call
+    app._render_activity()
 
 
 # -- The beta and the 0.0.2 release open the reference sign-in screen --

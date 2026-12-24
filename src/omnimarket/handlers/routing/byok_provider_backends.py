@@ -98,9 +98,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from omnimarket.handlers.libyaml_loader import load_yaml_text
 from omnimarket.handlers.routing.byok_catalog_providers import (
     load_byok_catalog_providers,
 )
@@ -594,7 +594,7 @@ def _load_document(path: Path) -> dict[str, Any]:
             "BYOK delegation can be routed at all."
         )
     with open(path) as handle:
-        raw: Any = yaml.safe_load(handle)
+        raw: Any = load_yaml_text(handle.read())
     if not isinstance(raw, dict):
         raise ByokCatalogError(f"BYOK provider catalog at {path} is not a mapping.")
 

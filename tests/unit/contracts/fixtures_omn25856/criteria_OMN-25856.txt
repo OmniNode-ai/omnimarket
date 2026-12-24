@@ -6,3 +6,4 @@
 - [ ] AC4: one ticket moves to Done through the ticket node on dev, then the sprint closer clears merged tickets -- falsifier: onex ticket read on that ticket shows a state other than Done, or the sprint closer run leaves a merged ticket open
 - [ ] AC5: omnimarket 6335 has a clean review and the h053 alarm check runs from merged code -- falsifier: the review of omnimarket 6335 holds an open finding, or the h053 alarm check run reads a revision that is not the merged one
 - [ ] AC6: one customer event passes through the cloud gateway door end to end -- falsifier: the bus trace for one customer event id lacks the gateway door hop or the final delivery row
+- [ ] AC15: in node_linear_ticket_write_effect a read, read_batch, list_open or search answers while a write is in flight in the handler, and a second write still waits for the first -- falsifier: tests/nodes/node_linear_ticket_write_effect/test_reads_take_no_write_lock_omn25856.py fails
