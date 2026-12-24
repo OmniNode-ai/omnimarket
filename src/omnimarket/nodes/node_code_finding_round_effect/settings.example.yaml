@@ -16,12 +16,19 @@ repos:
     ref: origin/dev
     review: true
 sweeps:
+  # proves: true means a deterministic reading whose claims a hand check found right: they go
+  # on the list and a model only explains and ranks them. Everything else is a lead. The stored
+  # graph reading is the first source.
+  - id: enola
+    parser: dependency_health
+    argv: ["cat", "{code_root}/../readings/{repo}.json"]
+    include_types: [CODE_UNREACHED, HANDLER_WITHOUT_TEST, HANDLER_WITHOUT_CONTRACT, CONTRACT_HANDLER_GONE, SIGNATURE_BREAKS_CALLER]
+    proves: true
   - id: bus-model-seam
     parser: bus_model_seam
     argv: ["{python}", "-m", "omnimarket.nodes.node_bus_model_seam_check_effect", "--repo-root", "{repo_path}", "--list-findings"]
-    # proves: true means a deterministic reading: its claims go on the list and a model only
-    # explains and ranks them. Everything a model alone judges is kept apart as a lead.
-    proves: true
+    # Not proves: true. The comparison reads a consumer's input_model and not its event_model,
+    # and 3 of 5 claims checked by hand on 2026-12-24 were false.
 leads:
   - id: ENV_READ
     pattern: 'os\.environ(\.get)?[\[\(]"ONEX_'
