@@ -1762,6 +1762,9 @@ entries:
     rule: git_invocation
     text: subprocess.run(...)
   - path: src/omnimarket/nodes/node_lab_proof_judge_compute/runtime_lab_proof_judge.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_lab_proof_judge_compute/runtime_lab_proof_judge.py
     rule: subprocess_execution
     text: import of subprocess
   - path: src/omnimarket/nodes/node_lab_proof_record_compute/runtime_lab_proof_record_cli.py
