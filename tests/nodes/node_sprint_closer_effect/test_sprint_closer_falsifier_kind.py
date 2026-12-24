@@ -154,3 +154,15 @@ def test_a_seen_running_reading_and_ticked_boxes_never_close() -> None:
         }
     )
     assert decide_eligibility(ev).verdict is EnumCloserVerdict.LEAVE
+
+
+def test_a_proposed_binding_nobody_accepted_does_not_meet_a_criterion(
+    tmp_path: Path,
+) -> None:
+    state = passing()
+    state["checks"][0]["draft_binds_ac"] = ["AC1"]
+    tracker = Linear(one_criterion())
+    outcome = run_closer(tracker, state, tmp_path)
+    assert outcome.verdict is EnumCloserVerdict.LEAVE
+    assert "transition" not in tracker.writes
+    assert any("AC1" in m for m in outcome.missing)

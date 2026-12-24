@@ -9,7 +9,7 @@ node_version: "1.0.0"
 description: >-
   The sprint closer. Reads each open ticket of the current sprint once against its checks and sets it Done only when
   every acceptance criterion is met by a passing dod_verify check of the kind its falsifier asks for: a behaviour
-  check that ran the tests the falsifier names. A criterion whose falsifier the checks cannot be told to answer stays
+  check that ran the tests the falsifier names; a draft binding binds nothing. A criterion whose falsifier the checks cannot be told to answer stays
   open. With no check at all, a merged pull request naming the ticket still closes it (RULING 2026-12-08T22:26:58Z). A ticket of a collaborator, or one whose assignee was not read, gets an evidence comment and keeps its state.
   The state changes first and the Done comment follows only when the ticket reads back Done; a ticket left gets one
   comment naming what is missing, written again only when that changes. The rule lives

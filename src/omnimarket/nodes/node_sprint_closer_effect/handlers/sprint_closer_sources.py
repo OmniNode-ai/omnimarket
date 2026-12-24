@@ -156,12 +156,17 @@ def map_dod_checks(
         )
         detail = " ".join(str(item.get("message") or "").split())[:300]
         binds = item.get("binds_ac")
+        # A draft binding is a proposal nobody accepted, so the check is not bound to that criterion.
+        drafts = item.get("draft_binds_ac")
+        proposed = {str(d) for d in drafts} if isinstance(drafts, list) else set()
         commands = item.get("test_commands")
         checks.append(
             ModelCheckResult(
                 evidence_id=str(item.get("evidence_id", "")),
                 status=mapped,
-                binds=tuple(str(b) for b in binds) if isinstance(binds, list) else (),
+                binds=tuple(str(b) for b in binds if str(b) not in proposed)
+                if isinstance(binds, list)
+                else (),
                 detail="" if mapped is EnumCheckStatus.PASS else detail,
                 retry_cause=_retry_cause(item),
                 proof_class=str(item.get("proof_class") or ""),
