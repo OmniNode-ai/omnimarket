@@ -47,6 +47,7 @@ dod_evidence:
     description: >-
       AC1: the test compares the whole receipt detail for three distinct reasons, one of them met twice, so it fails when a
       reason is repeated, dropped or moved out of the order met.
+      The reason join is already merged, so its control is the merge base with fix dde83da489 reverted.
     source: "manual"
     binds_ac: ["AC1"]
     checks:
