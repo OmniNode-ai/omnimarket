@@ -978,6 +978,29 @@ class _ReconcilePass:
 
         return ancestor(start, observed) and ancestor(observed, now)
 
+    def declared_branch_commit(self) -> str | None:
+        """Commit of the live declared branch install, or None.
+
+        The reader ships with omnibase_infra releases after 0.38.107, so it is imported here rather than at module
+        load: with an older release this node still imports, and judges the venv against the clone head.
+        """
+        reader = "omnibase_infra.handlers.venv_atomic_install.dispatch_branch_install"
+        try:
+            from omnibase_infra.handlers.venv_atomic_install.dispatch_branch_install import (
+                read_live,
+            )
+        except ModuleNotFoundError as exc:
+            if exc.name != reader:
+                raise
+            self.say(
+                f"venv:omnimarket: the installed omnibase_infra has no {reader}; judged against the clone head"
+            )
+            return None
+        declared, _ = read_live(
+            self.root, int(time.time()), self.request.step_timeout_s
+        )
+        return None if declared is None else declared.commit
+
     def venvs(self, governed: list[str]) -> Path | None:
         venv = Path(self.request.dispatch_venv or self.root / ".onex-dispatch-venv")
         sp = self.site_packages(venv)
@@ -1041,6 +1064,11 @@ class _ReconcilePass:
                     if self.passed_through(market, observed, head_at_start, head_now)
                     else head_now
                 )
+                # A live declared branch install is the venv tool's own pin target (OMN-27896), so it is this
+                # reconcile's target too. Expired, merged or unreadable declarations leave the clone head.
+                declared = self.declared_branch_commit()
+                if declared is not None:
+                    target = declared
                 self.movement("venv:omnimarket", before_commit, observed, target)
         if sp is not None:
             lock_fact = venv_build_lock_fact(

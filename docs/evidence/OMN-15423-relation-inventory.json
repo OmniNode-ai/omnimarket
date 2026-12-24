@@ -3076,6 +3076,7 @@
       "partitioning": [],
       "producer": "node_projection_agent_message",
       "readers": [
+        "node_concord_bridge_effect",
         "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "public",
@@ -9318,7 +9319,9 @@
         "node_ci_red_shadow_report_effect",
         "node_claude_code_hook_adapter_effect",
         "node_claude_token_pool_effect",
+        "node_code_finding_round_effect",
         "node_commitment_check_scheduled_effect",
+        "node_concord_bridge_effect",
         "node_convergence_orchestrator",
         "node_daily_line_scheduled_effect",
         "node_delegate_skill_orchestrator",

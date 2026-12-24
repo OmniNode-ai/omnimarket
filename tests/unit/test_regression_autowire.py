@@ -10,7 +10,9 @@ from the node's overlay on the first request instead, and a caller that passes e
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -22,6 +24,9 @@ from omnimarket.nodes.node_delegation_check_transition_effect.adapters.inmemory_
     InMemoryRunSource,
     InMemorySeenStore,
     RecordingPublisher,
+)
+from omnimarket.nodes.node_delegation_check_transition_effect.adapters.ports import (
+    RegressionPorts,
 )
 from omnimarket.nodes.node_delegation_check_transition_effect.handlers import (
     handler_delegation_check_regression as handler_module,
@@ -186,6 +191,41 @@ def test_a_refused_settings_read_is_retried_once_a_minute_and_then_runs(
     with pytest.raises(ScanStartedError):
         handler.handle(TICK)
     assert len(reads) == 3
+
+
+def test_one_second_ticks_scan_once_per_declared_scan_interval(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The shared runtime tick arrives every second; only one per scan interval reads the runs (OMN-28211)."""
+    overlay = tmp_path / "overlay.yaml"
+    _write_overlay(overlay, tmp_path)
+    monkeypatch.setenv(OVERLAY_FILE_ENV, str(overlay))
+    interval = load_settings().scan_interval_seconds
+    scans: list[datetime] = []
+
+    @contextmanager
+    def counted_ports(
+        _settings: ModelRegressionSettings, *, now: datetime, **_kwargs: object
+    ) -> Iterator[RegressionPorts]:
+        scans.append(now)
+        yield RegressionPorts(
+            runs=InMemoryRunSource({}),
+            changes=InMemoryChangeSource(),
+            claims=InMemoryClaims({}),
+            seen=InMemorySeenStore(),
+            publisher=RecordingPublisher(),
+        )
+
+    monkeypatch.setattr(handler_module, "open_ports", counted_ports)
+    handler = HandlerDelegationCheckRegression()
+    results = [
+        handler.handle(
+            ModelRegressionScanRequest(now=NOW + timedelta(seconds=s), write=False)
+        )
+        for s in range(interval * 2 + 1)
+    ]
+    assert scans == [NOW + timedelta(seconds=interval * n) for n in range(3)]
+    assert sum(1 for r in results if r is not None) == 3
 
 
 def test_the_dev_build_handler_keeps_a_build_in_the_file_the_overlay_names(

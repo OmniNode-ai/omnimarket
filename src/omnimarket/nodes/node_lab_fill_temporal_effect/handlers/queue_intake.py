@@ -1281,6 +1281,7 @@ def build_producer_row(
     environ: Mapping[str, str] | None = None,
     last_partial_at: PartialAt | None = None,
     latest_roll_at: RollAt | None = None,
+    base: str = SITE_BASE,
 ) -> ProducerRow:
     """The one call a fill producer makes per row: declare the site, quote the live criteria, name what it proves, ask the door.
 
@@ -1288,7 +1289,13 @@ def build_producer_row(
     door still refuses is ``refused`` with every reason; only ``write`` rows go to the queue.
     """
     site = declare_row_site(
-        ticket_title, ticket_text, pr_files, repo, tree_for, baseline=baseline
+        ticket_title,
+        ticket_text,
+        pr_files,
+        repo,
+        tree_for,
+        baseline=baseline,
+        base=base,
     )
     line, key = declare_or_park(ticket, pr, body, site, parked=parked, now=now)
     if line is None:
