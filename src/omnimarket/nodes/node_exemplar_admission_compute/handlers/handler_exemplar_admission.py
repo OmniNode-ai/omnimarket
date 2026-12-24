@@ -10,6 +10,8 @@ uses no network or clock, and runs no subprocess.
 from __future__ import annotations
 
 import ast
+import hashlib
+import json
 import re
 from collections.abc import Iterator
 from typing import get_args
@@ -324,6 +326,13 @@ def _receipt(
     return violations, sorted(chosen_ids)
 
 
+def _content_sha256(candidate: ModelExemplarCandidate) -> str:
+    """Digest of the node's supplied sources, the only content the registry names."""
+    return hashlib.sha256(
+        json.dumps(candidate.sources, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
 def _decide(
     request: ModelExemplarAdmissionRequest, candidate: ModelExemplarCandidate
 ) -> ModelAdmissionDecision:
@@ -365,6 +374,7 @@ def _decide(
         node_archetype=candidate.node_archetype,
         contract_path=candidate.contract_path,
         handler_module=candidate.handler_module,
+        content_sha256=_content_sha256(candidate),
         admitted=not violations,
         violations=violations,
         coverage_state="unknown" if candidate.coverage_percent is None else "known",
@@ -413,6 +423,7 @@ class HandlerExemplarAdmission:
         return ModelExemplarAdmissionResult(
             repository=request.repository,
             commit=request.commit,
+            observed_at=request.observed_at,
             gate=request.gate,
             gate_version=request.gate_version,
             rules_version=request.rules.rules_version,

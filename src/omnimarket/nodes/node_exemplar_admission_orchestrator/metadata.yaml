@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_exemplar_admission_orchestrator
+version: "1.0.0"
+description: Turns a computed exemplar admission answer into the decided event
+omnibase_core_compat: ">=0.47.28,<0.48.0"
+entry_points:
+  onex.nodes:
+    node_exemplar_admission_orchestrator: omnimarket.nodes.node_exemplar_admission_orchestrator
+capabilities:
+  standalone: true
+  full_runtime: true
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  side_effect_class: event_publish
+dependencies:
+  - pydantic>=2.11.0
+authors: [OmniNode Team]
+license: MIT
+tags: [orchestrator, context, exemplar]
+node_role: orchestrator
+pack: "routing"
+display_name: "Exemplar Admission Orchestrator"
