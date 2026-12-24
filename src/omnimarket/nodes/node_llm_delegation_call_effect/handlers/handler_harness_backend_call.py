@@ -199,6 +199,7 @@ class HandlerHarnessBackendCall:
                 gate_kind=verdict.gate_kind if verdict is not None else None,
                 gate_reasons=verdict.reasons if verdict is not None else (),
                 caller_lane=request.caller_lane,
+                login_reasons=receipt.login_reasons,
             )
             attempts.append(record)
             try:

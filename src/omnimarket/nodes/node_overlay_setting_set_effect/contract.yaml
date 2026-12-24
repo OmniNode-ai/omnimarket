@@ -85,6 +85,40 @@ settable_settings:
     document_model: "omnimarket.models.overlay_documents.model_concord_bridge_overlay:ModelConcordBridgeOverlay"
     first_document: {}
     whole_document: true
+  # OMN-28225: the shared lab admission limits. They live only in the store, so the first ``document`` set creates the
+  # record with all of them; after that one limit is set on its own.
+  - overlay_id: node_host_capability_compute
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_admit_bars:ModelAdmitBarsDocument"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_host_capability_compute
+    loader_asserted: false
+    key: admit.max_load_per_core
+    path: admit/max_load_per_core
+    document_model: "omnimarket.models.model_admit_bars:ModelAdmitBarsDocument"
+  - overlay_id: node_host_capability_compute
+    loader_asserted: false
+    key: admit.max_cpu_psi
+    path: admit/max_cpu_psi
+    document_model: "omnimarket.models.model_admit_bars:ModelAdmitBarsDocument"
+  - overlay_id: node_host_capability_compute
+    loader_asserted: false
+    key: admit.max_io_psi
+    path: admit/max_io_psi
+    document_model: "omnimarket.models.model_admit_bars:ModelAdmitBarsDocument"
+  - overlay_id: node_host_capability_compute
+    loader_asserted: false
+    key: admit.max_swap_out_kb_s
+    path: admit/max_swap_out_kb_s
+    document_model: "omnimarket.models.model_admit_bars:ModelAdmitBarsDocument"
+  - overlay_id: node_host_capability_compute
+    loader_asserted: false
+    key: admit.headroom_gb
+    path: admit/headroom_gb
+    document_model: "omnimarket.models.model_admit_bars:ModelAdmitBarsDocument"
   # OMN-28109: a container's CPU and memory override, per environment and node. The first record is set as the whole
   # ``document``; after that one quantity of a container the record already holds is set on its own.
   - overlay_id: runtime_resources
@@ -179,6 +213,13 @@ settable_settings:
     document_model: "omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check:ModelRsdHandoverCheckOverlay"
     first_document: {}
     whole_document: true
+  # OMN-19998: the lane queue fill's operating limits. The store holds the only value; the fill refuses with no record.
+  - overlay_id: lane_queue_limits
+    loader_asserted: false
+    key: max_parallel
+    path: max_parallel
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits:ModelLaneQueueLimits"
+    first_document: {}
   # OMN-23477: how many on-demand job-log fills a lane may spend per window. The gateway reads the record on every
   # request; with no record its contract default holds.
   - overlay_id: github_job_logs

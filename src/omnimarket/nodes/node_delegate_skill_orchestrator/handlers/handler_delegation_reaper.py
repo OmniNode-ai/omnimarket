@@ -83,6 +83,7 @@ class HandlerDelegationReaper:
                 )
                 terminal = ModelDelegateSkillFailed(
                     status="failed",
+                    prompt_text="" if ctx.request is None else ctx.request.prompt,
                     correlation_id=ctx.correlation_id,
                     command_id=claim.delivery_id,
                     task_type=ctx.task_type,
