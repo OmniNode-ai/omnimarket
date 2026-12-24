@@ -190,7 +190,9 @@ class HandlerLaneFillTick:
 
         try:
             plan = self._plan(lease, lanes)
-            launched = self._launch(plan, placer, room)
+            # The floor is the target and the ceiling the bound: lines are tried side by side up to the ceiling's room, so the
+            # refused ones of a wave cost no second wave inside the pass's short start window (OMN-19998).
+            launched = self._launch(plan, placer, room, max(0, ceiling - running))
         except LaneQueueError as exc:
             return self._floor_of_refusal(
                 refused(

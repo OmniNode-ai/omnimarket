@@ -172,6 +172,13 @@ terminal_event: onex.evt.omnimarket.projection-delegation-applied.v1
 aggregate_republish:
   coalesce_window_ms: 3000
 
+# The local SQLite store (SqliteDatabaseAdapter, the standalone CLI's projection
+# target). Every first open and row write is its own fsynced transaction, so on a
+# loaded disk eight writers arriving together wait past sqlite3's 5 s default and
+# lose their rows to "database is locked". A writer waits this long instead.
+local_store:
+  busy_timeout_ms: 30000
+
 # Golden path: delegation chain (terminal event -> delegation_events table)
 golden_path:
   - "Consume delegation terminal event from a contract-declared topic"
