@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "omnimarket"
-version = "0.4.361"
+version = "0.4.362"
 description = "OmniMarket - Portable ONEX workflow package registry"
 authors = [
     {name = "OmniNode.ai", email = "contact@omninode.ai"}
@@ -656,6 +656,7 @@ node_delegation_admission_compute = "omnimarket.nodes.node_delegation_admission_
 node_delegation_answer_gate_compute = "omnimarket.nodes.node_delegation_answer_gate_compute"
 node_delegation_arm_compare_compute = "omnimarket.nodes.node_delegation_arm_compare_compute"
 node_delegation_availability_report_compute = "omnimarket.nodes.node_delegation_availability_report_compute"
+node_delegation_backend_results_effect = "omnimarket.nodes.node_delegation_backend_results_effect"
 node_delegation_bus_probe_judge_effect = "omnimarket.nodes.node_delegation_bus_probe_judge_effect"
 node_delegation_bus_probe_trigger_effect = "omnimarket.nodes.node_delegation_bus_probe_trigger_effect"
 node_delegation_check_probe_effect = "omnimarket.nodes.node_delegation_check_probe_effect"
@@ -681,6 +682,7 @@ node_delegation_gate_eval_compute = "omnimarket.nodes.node_delegation_gate_eval_
 node_delegation_ground_truth_label_compute = "omnimarket.nodes.node_delegation_ground_truth_label_compute"
 node_delegation_health_compute = "omnimarket.nodes.node_delegation_health_compute"
 node_delegation_hook_followup_compute = "omnimarket.nodes.node_delegation_hook_followup_compute"
+node_delegation_model_compare_effect = "omnimarket.nodes.node_delegation_model_compare_effect"
 node_delegation_orchestrator = "omnimarket.nodes.node_delegation_orchestrator"
 node_delegation_output_extract_compute = "omnimarket.nodes.node_delegation_output_extract_compute"
 node_delegation_output_materialize_effect = "omnimarket.nodes.node_delegation_output_materialize_effect"

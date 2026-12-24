@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -20,6 +21,7 @@ __all__ = [
     "ModelLaneFillTickRequest",
     "ModelLaneFillTickResult",
     "ModelPassBudget",
+    "ModelPreviousPass",
 ]
 
 
@@ -73,6 +75,17 @@ class ModelPassBudget(BaseModel):
         return self.deadline_s - self.placement_s - self.margin_s
 
 
+class ModelPreviousPass(BaseModel):
+    """The last pass that could place, kept in the queue's store: what the next one counts ended lanes from."""
+
+    model_config = _FROZEN
+
+    #: When that pass read the lane rows; a lane that ended later ended since it.
+    read_at: datetime
+    #: The lanes whose missing TERMINAL that pass wrote: it counted them, so their rows do not count again.
+    settled: tuple[str, ...] = ()
+
+
 class ModelLaneFillTickRequest(BaseModel):
     """One pass: the floor and ceiling on running lanes and how long the pass may run."""
 
@@ -104,6 +117,8 @@ class ModelLaneFillTickResult(BaseModel):
     ceiling: int = Field(ge=0)
     running: int = Field(ge=0)
     room: int = Field(ge=0)
+    #: The lanes that ended since the previous pass; under the floor the room holds them beside the shortfall.
+    ended: int = Field(default=0, ge=0)
     leased: int = Field(ge=0)
     placed: int = Field(ge=0)
     pending: int = Field(ge=0)
@@ -148,6 +163,8 @@ class ModelLaneFillTickResult(BaseModel):
             f"room={self.room} leased={self.leased} placed={self.placed} pending={self.pending}"
         )
         line += f" live={self.live}"
+        if self.ended:
+            line += f" ended={self.ended}"
         if self.placed_lanes:
             line += " lanes=" + ",".join(self.placed_lanes)
         if self.unread_hosts:
