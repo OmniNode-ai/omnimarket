@@ -20,6 +20,9 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
+from omnibase_core.protocols.runtime.protocol_local_runtime_bus import (
+    ProtocolLocalRuntimeUngroupedBus,
+)
 
 from omnimarket.models.delegation.delegation_caller_lane import (
     DELEGATION_CALLER_LANE_METADATA_KEY,
@@ -247,25 +250,8 @@ class HarnessDelegationDispatch:
             if result is not None:
                 await queue.put(result)
 
-        # OMN-26905: the group is new for this request, so it starts at the broker's
-        # default (latest) and a handler that answers before the group is assigned
-        # is never read; state earliest, the reply is matched by request id.
-        subscribe: Callable[..., Awaitable[Callable[[], Awaitable[None]]]] = (
-            self._bus.subscribe
-        )
-        start_at = (
-            {"auto_offset_reset": "earliest"}
-            if "auto_offset_reset" in inspect.signature(subscribe).parameters
-            else {}
-        )
         with dispatch_stage("subscribe"):
-            unsubscribe = await subscribe(
-                self._completed_topic,
-                None,
-                on_message,
-                group_id=f"{self._config.consumer_group_prefix}-harness-{correlation_id.hex}",
-                **start_at,
-            )
+            unsubscribe = await self._read_replies(correlation_id, on_message)
         stage = "publish"
         try:
             with dispatch_stage("publish"):
@@ -287,6 +273,41 @@ class HarnessDelegationDispatch:
             with dispatch_stage("terminal_cleanup"):
                 await unsubscribe()
         return terminal_from_result(result)
+
+    async def _read_replies(
+        self,
+        correlation_id: UUID,
+        on_message: Callable[[object], Awaitable[None]],
+    ) -> Callable[[], Awaitable[None]]:
+        """Open this request's read of the reply topic; the caller ends it.
+
+        OMN-26905: a one-shot reply read joins no consumer group. A group per
+        request kept its member on the broker after the request had ended (the
+        bus gives every consumer a static member id), and ``subscribe_ungrouped``
+        returns only once its partitions have positions, so a reply published
+        right after it is read.
+        """
+        if isinstance(self._bus, ProtocolLocalRuntimeUngroupedBus):
+            return await self._bus.subscribe_ungrouped(
+                self._completed_topic, on_message
+            )
+        # A bus with no group-less read: the group is new for this request, so it
+        # states earliest, or a reply published before the assignment is skipped.
+        subscribe: Callable[..., Awaitable[Callable[[], Awaitable[None]]]] = (
+            self._bus.subscribe
+        )
+        start_at = (
+            {"auto_offset_reset": "earliest"}
+            if "auto_offset_reset" in inspect.signature(subscribe).parameters
+            else {}
+        )
+        return await subscribe(
+            self._completed_topic,
+            None,
+            on_message,
+            group_id=f"{self._config.consumer_group_prefix}-harness-{correlation_id.hex}",
+            **start_at,
+        )
 
     async def _publish(self, request: ModelHarnessBackendCallRequest) -> None:
         envelope = ModelEventEnvelope[ModelHarnessBackendCallRequest](

@@ -62,7 +62,9 @@ def create_directory() -> SettingsStoreAgentDirectory:
     )
 
     layout = load_contract()["message_contract"]["settings_store"]
-    return SettingsStoreAgentDirectory(SecretStoreSettingsReader(), layout)
+    return SettingsStoreAgentDirectory(
+        SecretStoreSettingsReader(reuse_login=True), layout
+    )
 
 
 def create_emitter() -> HandlerEventEmitEffect:

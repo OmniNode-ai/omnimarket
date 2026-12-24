@@ -39,6 +39,8 @@ class ModelHostMirrorRequest(BaseModel):
     # 60 s bound, past the 96 s the ledger reader was without a ready pod on 2026-12-22, and end inside the fill pod's
     # 590 s deadline.
     timeout_rereads: int = Field(default=2, ge=0)
+    # Unit run limit is 100 s; start allowance 10 s.
+    resume_reread_budget_seconds: float = Field(default=90.0, ge=0)
     now: datetime | None = None
 
 

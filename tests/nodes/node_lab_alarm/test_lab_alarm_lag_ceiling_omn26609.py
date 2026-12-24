@@ -47,6 +47,7 @@ _CEILING = {"max_lag": 500, "owner": "example-owner-lane"}
 
 
 def _overlay(ceiling: dict[str, Any] | None) -> ModelLabAlarmOverlay:
+    """``None`` leaves the block out of the document."""
     raw = yaml.safe_load((_NODE / "overlay.example.yaml").read_text(encoding="utf-8"))
     raw["lag"].pop("ceiling", None)
     if ceiling is not None:
@@ -55,7 +56,7 @@ def _overlay(ceiling: dict[str, Any] | None) -> ModelLabAlarmOverlay:
 
 
 def _handler(
-    ceiling: dict[str, Any] | None, lag: int, previous: int | None
+    ceiling: dict[str, Any], lag: int, previous: int | None
 ) -> tuple[HandlerBrokerLag, InMemoryLag]:
     reader = InMemoryLag({_GROUP: lag})
     manifest = {
@@ -97,10 +98,15 @@ def test_incident_a_draining_backlog_over_the_ceiling_alarms() -> None:
     assert "example-owner-lane" in result.alarms[0]
 
 
-def test_control_without_a_ceiling_the_same_draining_backlog_is_ok() -> None:
-    """The behaviour the incident ran under: nothing alarms."""
-    handler, _ = _handler(None, lag=4100, previous=4253)
+def test_control_the_same_draining_backlog_under_a_higher_ceiling_is_ok() -> None:
+    """Growth-only never alarms on a shrinking lag; the alarm above comes from the bound."""
+    handler, _ = _handler({**_CEILING, "max_lag": 5000}, lag=4100, previous=4253)
     assert _run(handler).outcome is EnumBrokerLagOutcome.OK
+
+
+def test_an_overlay_without_a_ceiling_is_refused() -> None:
+    with pytest.raises(ValidationError, match="ceiling"):
+        _overlay(None)
 
 
 def test_lag_at_or_under_the_ceiling_does_not_alarm() -> None:

@@ -1,8 +1,8 @@
 schema_version: "1.0.0"
 ticket_id: OMN-28197
 title: "A CI job cut by its time limit is recorded, sized from durations and classed as load, not as a wrong change"
-summary: The landing red classifier reads a head red only on aggregate jobs, with a cancelled job and no failed one, as load. The job limit record and sizing criteria of the ticket are delivered separately.
-delivers: [AC3, AC6]
+summary: The landing red classifier reads a head red only on aggregate jobs, with a cancelled job and no failed one, as load, and a scheduled node collects runner job records and alarms jobs cut at their limit. The job limit sizing criteria of the ticket are delivered separately.
+delivers: [AC3, AC6, AC7, AC8]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -14,6 +14,13 @@ requirements:
         statement: "AC3: the landing red classifier classes a head whose only reds are aggregate jobs of a run with a cancelled sibling and no failed one as runner_saturation, and still classes a head with one failed job as product -- falsifier: uv run pytest tests/nodes/node_pr_lifecycle_triage_compute -q -k cancelled_sibling"
       - id: AC6
         statement: "AC6: the recorded head of pull request 2738 of the private plugin repository, red on validate-plugin only because plugin-serial-tests was cancelled at its 40 minute limit (run 51177012861), classes runner_saturation and not product -- falsifier: uv run pytest tests/nodes/node_pr_lifecycle_triage_compute -q -k recorded_2738 fails at the merge base"
+  - id: req-omn28197-collect
+    statement: Finished runner job records are collected on a schedule and a job cut at its limit is alarmed once.
+    acceptance:
+      - id: AC7
+        statement: "AC7: a scheduled effect node reads finished lab runner job records, stores one typed record per job (repository, job, start, end, conclusion, declared limit) and raises one alarm per job ended at its declared limit, once per job -- falsifier: `uv run pytest tests/nodes/node_ci_job_record_collect_effect -q` fails at the merge base"
+      - id: AC8
+        statement: "AC8: a check per repository names every declared job limit below the limit computed from the collected records, and names the repository and job -- falsifier: `uv run pytest tests/nodes/node_ci_job_record_collect_effect -q -k declared_below_computed` fails at the merge base"
 evidence_requirements:
   - kind: tests
     description: The classifier is asked through its typed request about the recorded head and about counterexamples; no lab host is touched.
@@ -38,6 +45,22 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_pr_lifecycle_triage_compute -k recorded_2738 -q -n 0 --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn28197-job-record-collect
+    description: "AC7: worker logs become one record per job, one alarm per job cut at its limit, once, and the host unit is declared. Fails at the merge base."
+    source: manual
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_ci_job_record_collect_effect -q -n 0 --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn28197-declared-below-computed
+    description: "AC8: a declared limit below the one computed from the records is named with its repository and job. Fails at the merge base."
+    source: manual
+    binds_ac: [AC8]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_ci_job_record_collect_effect -k declared_below_computed -q -n 0 --no-cov
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn28197-integration-proof
     description: On a lab host, at the pushed sha, the classifier tests run through the lab work unit. It needs the lab bus, so only the local Done gate runs it and it binds no criterion.

@@ -22,16 +22,16 @@ description: >
 
 input_model:
   name: ModelSupersededRunSweepRequest
-  module: omnimarket.nodes.node_superseded_run_cancel_effect.models.model_superseded_run_sweep
+  module: omnimarket.models.superseded_run.model_superseded_run_sweep
 
 output_model:
   name: ModelSupersededRunSweepResult
-  module: omnimarket.nodes.node_superseded_run_cancel_effect.models.model_superseded_run_sweep
+  module: omnimarket.models.superseded_run.model_superseded_run_sweep
 
 handler:
   module: omnimarket.nodes.node_superseded_run_cancel_effect.handlers.handler_superseded_run_cancel
   class: HandlerSupersededRunCancel
-  input_model: omnimarket.nodes.node_superseded_run_cancel_effect.models.model_superseded_run_sweep.ModelSupersededRunSweepRequest
+  input_model: omnimarket.models.superseded_run.model_superseded_run_sweep.ModelSupersededRunSweepRequest
 
 operations:
   - name: list_live_runs
@@ -50,6 +50,13 @@ runtime_dispatch:
   command_topic: onex.cmd.omnimarket.superseded-run-sweep-requested.v1
   terminal_events:
     success: onex.evt.omnimarket.superseded-run-sweep-completed.v1
+  # The sweep step node starts this node's handler in process, once per repository.
+  callers:
+    - path: src/omnimarket/nodes/node_superseded_run_sweep_effect/container/container_sweep.py
+  # The landing controller runs this once per repository on every tick; its code is in another repository.
+  on_demand:
+    command: onex node node_superseded_run_cancel_effect --input <request.json> --output receipt
+    owner: the landing controller
 
 descriptor:
   node_archetype: effect
@@ -62,12 +69,41 @@ descriptor:
 runtime_profiles:
   - effects
 
+# OMN-28211: the run lists and the queue reads are sent as the reader App (15,000 calls an hour), the cancels as the
+# person (5,000), because the App holds read permissions only. When the App's id or key does not resolve a read uses
+# GITHUB_TOKEN and the result's reader_identity says so; a mint that fails ends the sweep with no call and no cancel.
+github_identity:
+  personal_secret: GITHUB_TOKEN
+  refresh_margin_seconds: 600
+  app:
+    name: onexbot-pr-reader
+    app_id_secret: ONEX_PR_READER_APP_ID
+    private_key_secret: ONEX_PR_READER_APP_PRIVATE_KEY
+    installation_id_secret: ONEX_PR_READER_INSTALLATION_ID
+    narrow_to_repository: false
+    permissions:
+      metadata: read
+      contents: read
+      pull_requests: read
+      checks: read
+      statuses: read
+      actions: read
+  personal_operations:
+    cancel_run: "Actions: Read and write (repository)"
+
 secrets:
-  # The same contract-declared ref node_ci_rerun_effect and
-  # node_pr_landing_github_effect use. No other credential.
   GITHUB_TOKEN:
-    description: "GitHub PAT or Actions token for API calls (REST + GraphQL)."
+    description: "A person's GitHub token: the cancels, and every read when the reader App's refs are absent."
     required: true
+  ONEX_PR_READER_APP_ID:
+    description: "Reader GitHub App (onexbot-pr-reader) id."
+    required: false
+  ONEX_PR_READER_APP_PRIVATE_KEY:
+    description: "Reader App signing key; never logged."
+    required: false
+  ONEX_PR_READER_INSTALLATION_ID:
+    description: "Reader App installation id; absent means discover the installation on the repository's owner."
+    required: false
 
 event_bus:
   version:
@@ -103,7 +139,7 @@ handler_routing:
         module: "omnimarket.nodes.node_superseded_run_cancel_effect.handlers.handler_superseded_run_cancel"
       event_model:
         name: "ModelSupersededRunSweepRequest"
-        module: "omnimarket.nodes.node_superseded_run_cancel_effect.models.model_superseded_run_sweep"
+        module: "omnimarket.models.superseded_run.model_superseded_run_sweep"
       topic: onex.cmd.omnimarket.superseded-run-sweep-requested.v1
       description: "One repository's superseded-run sweep; answered by one completed event and one cancelled event per cancelled run."
 
