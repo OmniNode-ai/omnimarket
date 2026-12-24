@@ -39,6 +39,7 @@ from textual.containers import Horizontal, Vertical
 from textual.screen import Screen
 from textual.theme import Theme
 from textual.widgets import Input, OptionList, Static
+from textual.worker import Worker
 
 from omnimarket.handlers.task_context import FEWER, LEFT_OUT, STAYS
 from omnimarket.models.model_catalog_entry import ModelCatalogEntry
@@ -1145,7 +1146,7 @@ class OnexTui(OnexApp):
         # The live line is the spinner in place; this adds the job chip (AC27).
         slow = _slow_job(self._main(), "job_working", lambda: None)
         self._task_begun = False
-        worker = self.run_worker(
+        worker: Worker[None] = self.run_worker(
             partial(self._guarded, work, slow),
             group="task",
             exclusive=True,
