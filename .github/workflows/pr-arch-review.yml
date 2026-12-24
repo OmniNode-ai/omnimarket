@@ -334,6 +334,7 @@ jobs:
       # `lint` step's exit code alone.
       - name: Post architectural lint summary as PR comment
         if: ${{ !github.event.pull_request.draft && always() }}
+        # advisory-ok: OMN-16235 the comment reports the lint result; a fork token cannot post it
         continue-on-error: true
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b  # v7
         env:
