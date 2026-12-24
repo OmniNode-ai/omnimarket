@@ -56,8 +56,13 @@ WITH raw_savings_sessions AS (
         created_at::timestamptz AS created_at,
         NULL::text AS prompt_text,
         NULL::text AS response_text
-    FROM (SELECT * FROM public.savings_estimates AS estimate WHERE NOT EXISTS (SELECT 1 FROM public.delegation_events AS excluded WHERE excluded.correlation_id = estimate.session_id AND excluded.data_source = 'experiment')) AS savings_estimates
-    WHERE tenant_id IS NOT NULL
+    FROM public.savings_estimates
+    WHERE NOT EXISTS (
+        SELECT 1 FROM public.delegation_events AS excluded
+        WHERE excluded.correlation_id = savings_estimates.session_id
+          AND excluded.data_source = 'experiment'
+    )
+      AND tenant_id IS NOT NULL
       AND session_id IS NOT NULL
 ),
 savings_sessions AS (
@@ -134,14 +139,15 @@ event_sessions AS (
             AND terminal_failure_cause IS DISTINCT FROM 'returned_to_caller'
             AND (COALESCE(tokens_input, 0) <> 0 OR COALESCE(tokens_output, 0) <> 0)
         ) AS unpriced_run
-    FROM (SELECT * FROM public.delegation_events WHERE data_source IS DISTINCT FROM 'experiment') AS delegation_events
+    FROM public.delegation_events
     LEFT JOIN public.savings_priced_models AS pm_exact
       ON pm_exact.model_key
          = COALESCE(NULLIF(model_name, ''), NULLIF(delegated_to, ''), '')
     LEFT JOIN public.savings_priced_models AS pm_lower
       ON pm_lower.model_key
          = lower(COALESCE(NULLIF(model_name, ''), NULLIF(delegated_to, ''), ''))
-    WHERE tenant_id IS NOT NULL
+    WHERE data_source IS DISTINCT FROM 'experiment'
+      AND tenant_id IS NOT NULL
 ),
 combined_sessions AS (
     SELECT
@@ -326,7 +332,12 @@ WITH savings_sessions AS (
         NULL::text AS prompt_text,
         NULL::text AS response_text,
         NULL::text AS cost_tier_name
-    FROM (SELECT * FROM public.savings_estimates AS estimate WHERE NOT EXISTS (SELECT 1 FROM public.delegation_events AS excluded WHERE excluded.correlation_id = estimate.session_id AND excluded.data_source = 'experiment')) AS savings_estimates
+    FROM public.savings_estimates
+    WHERE NOT EXISTS (
+        SELECT 1 FROM public.delegation_events AS excluded
+        WHERE excluded.correlation_id = savings_estimates.session_id
+          AND excluded.data_source = 'experiment'
+    )
 ),
 event_sessions AS (
     SELECT
@@ -360,7 +371,8 @@ event_sessions AS (
         prompt_text,
         response_text,
         NULLIF(cost_tier_name, '') AS cost_tier_name
-    FROM (SELECT * FROM public.delegation_events WHERE data_source IS DISTINCT FROM 'experiment') AS delegation_events
+    FROM public.delegation_events
+    WHERE data_source IS DISTINCT FROM 'experiment'
 ),
 event_tiers AS (
     SELECT

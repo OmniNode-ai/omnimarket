@@ -23,8 +23,9 @@ WITH eligible AS (
         created_at,
         model_name,
         delegated_to
-    FROM (SELECT * FROM delegation_events WHERE data_source IS DISTINCT FROM 'experiment') AS delegation_events
-    WHERE (operational_outcome, content_verdict) IS DISTINCT FROM
+    FROM delegation_events
+    WHERE data_source IS DISTINCT FROM 'experiment'
+      AND (operational_outcome, content_verdict) IS DISTINCT FROM
         ('terminal_construction_failed', 'undetermined')
 ), totals AS (
     SELECT
@@ -153,7 +154,8 @@ WITH grouped AS (
                 ('terminal_construction_failed', 'undetermined'))::int AS quality_checks,
         COALESCE(AVG(COALESCE(latency_ms, delegation_latency_ms)), 0)::float
             AS avg_latency_ms
-    FROM (SELECT * FROM delegation_events WHERE data_source IS DISTINCT FROM 'experiment') AS delegation_events
+    FROM delegation_events
+    WHERE data_source IS DISTINCT FROM 'experiment'
     GROUP BY tenant_id, delegated_to,
              COALESCE(NULLIF(model_name, ''), delegated_to), task_type
 ),
@@ -161,7 +163,8 @@ totals AS (
     SELECT tenant_id,
            COUNT(*)::int AS total_delegations,
            MAX(created_at) AS latest_projection_updated_at
-    FROM (SELECT * FROM delegation_events WHERE data_source IS DISTINCT FROM 'experiment') AS delegation_events
+    FROM delegation_events
+    WHERE data_source IS DISTINCT FROM 'experiment'
     GROUP BY tenant_id
 ),
 model_totals AS (
@@ -247,7 +250,8 @@ decision_traces AS (
             delegation_latency_ms,
             quality_gate_passed,
             created_at
-        FROM (SELECT * FROM delegation_events WHERE data_source IS DISTINCT FROM 'experiment') AS delegation_events
+        FROM delegation_events
+        WHERE data_source IS DISTINCT FROM 'experiment'
     ) ranked
     WHERE id <= 20
     GROUP BY tenant_id
@@ -261,7 +265,8 @@ tier_totals AS (
         COALESCE(SUM(CASE WHEN cost_tier_name = '' THEN 1 ELSE 0 END), 0)::int
             AS not_tier_routed_count,
         COUNT(*) FILTER (WHERE cost_tier_name = 'local')::int AS local_call_count
-    FROM (SELECT * FROM delegation_events WHERE data_source IS DISTINCT FROM 'experiment') AS delegation_events
+    FROM delegation_events
+    WHERE data_source IS DISTINCT FROM 'experiment'
     GROUP BY tenant_id
 ),
 tier_rows AS (
@@ -271,7 +276,8 @@ tier_rows AS (
             AS cost_tier_name,
         (cost_tier_name <> '') AS tier_routed,
         COUNT(*)::int AS count
-    FROM (SELECT * FROM delegation_events WHERE data_source IS DISTINCT FROM 'experiment') AS delegation_events
+    FROM delegation_events
+    WHERE data_source IS DISTINCT FROM 'experiment'
     GROUP BY tenant_id, 2, 3
 ),
 tier_model_rows AS (
@@ -284,7 +290,8 @@ tier_model_rows AS (
         COUNT(*)::int AS count,
         SUM(cost_usd) AS cost_usd,
         COUNT(*) FILTER (WHERE cost_usd IS NULL)::int AS unmeasured_cost_count
-    FROM (SELECT * FROM delegation_events WHERE data_source IS DISTINCT FROM 'experiment') AS delegation_events
+    FROM delegation_events
+    WHERE data_source IS DISTINCT FROM 'experiment'
     GROUP BY tenant_id, 2, 3, 4
 ),
 by_tier AS (
@@ -377,7 +384,8 @@ WITH model_usage AS (
             WHEN COALESCE(SUM(cost_usd), 0) > 0 THEN 'estimated'
             ELSE 'unknown'
         END AS token_provenance
-    FROM (SELECT * FROM delegation_events WHERE data_source IS DISTINCT FROM 'experiment') AS delegation_events
+    FROM delegation_events
+    WHERE data_source IS DISTINCT FROM 'experiment'
     GROUP BY tenant_id,
              COALESCE(NULLIF(delegated_to, ''), NULLIF(model_name, ''), 'delegated-runtime'),
              COALESCE(NULLIF(model_name, ''), NULLIF(delegated_to, ''), 'delegated-runtime')
@@ -391,7 +399,8 @@ totals AS (
         SUM(cost_usd)::float AS total_estimated_cost_usd,
         COUNT(*) FILTER (WHERE cost_usd IS NULL)::int AS unpriced_call_count,
         MAX(created_at) AS latest_projection_updated_at
-    FROM (SELECT * FROM delegation_events WHERE data_source IS DISTINCT FROM 'experiment') AS delegation_events
+    FROM delegation_events
+    WHERE data_source IS DISTINCT FROM 'experiment'
     GROUP BY tenant_id
 ),
 by_model AS (
@@ -458,7 +467,8 @@ WITH per_day AS (
         COUNT(*) FILTER (WHERE tokens_input IS NULL)::int AS tokens_input_unmeasured,
         COUNT(*) FILTER (WHERE tokens_output IS NULL)::int AS tokens_output_unmeasured,
         MAX(COALESCE(written_at, created_at)) AS latest_written_at
-    FROM (SELECT * FROM public.delegation_events WHERE data_source IS DISTINCT FROM 'experiment') AS delegation_events
+    FROM public.delegation_events
+    WHERE data_source IS DISTINCT FROM 'experiment'
     GROUP BY tenant_id, (COALESCE(written_at, created_at) AT TIME ZONE 'UTC')::date
 )
 SELECT

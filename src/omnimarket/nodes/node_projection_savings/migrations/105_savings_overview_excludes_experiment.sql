@@ -33,8 +33,13 @@ WITH raw_savings_runs AS (
         COALESCE(usage_source, 'unknown') AS token_provenance,
         COALESCE(updated_at, created_at, event_timestamp)::timestamptz
             AS projected_at
-    FROM (SELECT * FROM public.savings_estimates AS estimate WHERE NOT EXISTS (SELECT 1 FROM public.delegation_events AS excluded WHERE excluded.correlation_id = estimate.session_id AND excluded.data_source = 'experiment')) AS savings_estimates
-    WHERE tenant_id IS NOT NULL
+    FROM public.savings_estimates
+    WHERE NOT EXISTS (
+        SELECT 1 FROM public.delegation_events AS excluded
+        WHERE excluded.correlation_id = savings_estimates.session_id
+          AND excluded.data_source = 'experiment'
+    )
+      AND tenant_id IS NOT NULL
       AND session_id IS NOT NULL
 ),
 savings_runs AS (
@@ -84,8 +89,9 @@ event_runs AS (
             ELSE 'unknown'
         END AS token_provenance,
         COALESCE(created_at, timestamp)::timestamptz AS projected_at
-    FROM (SELECT * FROM public.delegation_events WHERE data_source IS DISTINCT FROM 'experiment') AS delegation_events
-    WHERE tenant_id IS NOT NULL
+    FROM public.delegation_events
+    WHERE data_source IS DISTINCT FROM 'experiment'
+      AND tenant_id IS NOT NULL
 ),
 combined_runs AS (
     SELECT
