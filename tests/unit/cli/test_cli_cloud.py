@@ -1493,6 +1493,8 @@ def test_ac201_the_earlier_tasks_go_along_as_far_as_the_gateway_takes_them(
     assert tuple(name for name in ("first", "second") if name in prompt) == goes
     assert limit is None or len(prompt) <= limit
     assert (task_context.LEFT_OUT in sent.output) == said
+    # The onex TUI has said before how many go along.
+    assert (task_context.FEWER in sent.output) == (len(goes) == 1)
 
 
 @pytest.mark.parametrize(("limit", "stays"), [(2_000, True), (3_000, False)])

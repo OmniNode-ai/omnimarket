@@ -39,8 +39,9 @@ def gateway_prompt(task: str, limit: Callable[[], int | None], contracts: str) -
     if given and most is not None:
         fits = task_context.fitting(given, task, most, most, len)
         earlier = fits.earlier if fits.files == given.files else ()
-        if given.earlier and not earlier:
-            click.echo(task_context.LEFT_OUT, err=True)
+        if len(earlier) < len(given.earlier):
+            said = task_context.FEWER if earlier else task_context.LEFT_OUT
+            click.echo(said, err=True)
         given = task_context.TaskContext(earlier, given.files)
     prompt = task_context.with_context(task, given)
     if most is not None and len(prompt) > most:

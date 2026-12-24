@@ -14,11 +14,15 @@ Failure modes:
       that nobody could be asked, because the providers after it were passed over.
   N7  the follow-up is longer than the settings allow for the model that gave the answers,
       so nobody was asked, and the run does not say so: the typed text would be lost.
+  N8  the provider that gave the answers has no quota left, the others were passed over for
+      the answers, and the run names the quota only: that the task can go to the others
+      without its + is not said, and the typed text would be lost.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -158,6 +162,33 @@ async def test_ac201_none_of_several_providers_gets_what_another_said(
     """N4."""
     before = TaskContext(earlier=(BEFORE,), answered_at="elsewhere.example.test")
     providers = _Silent()
+    with pytest.raises(ProtocolConfigurationError, match=STAYS):
+        await _run(monkeypatch, providers, before)
+    assert not providers.asked
+
+
+async def test_ac201_the_provider_that_answered_has_no_quota_left(
+    monkeypatch: pytest.MonkeyPatch, keys: None
+) -> None:
+    """N8: it stands last. The control is the same task without the answers."""
+    everyone = _Silent()
+    await _run(monkeypatch, everyone, TaskContext())
+    *others, last = dict.fromkeys(everyone.asked)
+    empty = SimpleNamespace(
+        disposition="quota", provider_id="p", blocked_until="later", reason="used up"
+    )
+    monkeypatch.setattr(
+        port_local_delegation_dispatch,
+        "quota_block_for_backend",
+        lambda _state, *, endpoint_url, **_: (
+            empty if server_in(str(endpoint_url)) == last else None
+        ),
+    )
+    alone = _Silent()
+    await _run(monkeypatch, alone, TaskContext())
+    assert set(alone.asked) == set(others)
+    providers = _Silent()
+    before = TaskContext(earlier=(BEFORE,), answered_at=last)
     with pytest.raises(ProtocolConfigurationError, match=STAYS):
         await _run(monkeypatch, providers, before)
     assert not providers.asked

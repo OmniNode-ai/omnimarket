@@ -1302,6 +1302,7 @@ words:
   undo_failed: "Not undone. Add it again on Providers (/config)."
   task_done: "Task done"
   answer_left_out: "The answer before this one is too long to send along. The model sees this task alone."
+  answers_fewer: "OmniNode Cloud takes less text, so the oldest of these answers did not go along."
   # A follow-up (AC201): what goes along with it, and why one is not sent.
   answers_go_along_one: "With the last answer"
   answers_go_along: "With the last {count} answers"

@@ -3361,6 +3361,10 @@ class LocalDelegationDispatchPort:
                         "skipped_rungs": list(skipped_rungs),
                         "provenance": None,
                     }
+                stays = [s for s in route_skips if s["rule"] == "earlier_answers"]
+                if stays:  # so it can be said that without its + others may be asked
+                    skip_rule = "earlier_answers"
+                    route_skip_reason = str(stays[-1]["reason"])
                 route_refused = (
                     model_scope_refusal(scope_rule, route_skips)
                     if scope_rule is not None and skip_rule == scope_rule

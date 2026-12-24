@@ -25,7 +25,8 @@ T13 a follow-up that has nothing to follow, or no words, is sent, or its text is
 T14 a run is not told who gave the earlier answers, or is told wrong, so that they reach a
     provider that did not give them
 T15 the model reads the +, or the up key brings the task back without it
-T16 a follow-up fails and nothing says that not every model was asked
+T16 a follow-up fails and nothing says that not every model was asked, or that is said of
+    one that went alone, for its answer was too long
 T17 the model that is asked first otherwise, and was passed over, is named as the one
     that failed, or marked as not working: no task goes there any more
 """
@@ -42,7 +43,13 @@ from textual.pilot import Pilot
 from textual.widgets import Input
 
 from omnimarket.handlers.gateway_prompt import TOO_LONG
-from omnimarket.handlers.task_context import LEFT_OUT, STAYS, Exchange, TaskContext
+from omnimarket.handlers.task_context import (
+    FEWER,
+    LEFT_OUT,
+    STAYS,
+    Exchange,
+    TaskContext,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_prompt_size_bound import (
     load_prompt_size_bound,
 )
@@ -453,6 +460,26 @@ async def test_ac201_a_failed_follow_up_says_who_was_asked(models: _Models) -> N
         assert "without +" in _shown(pilot)
 
 
+async def test_ac201_a_follow_up_that_went_alone_could_go_to_every_model(
+    models: _Models,
+) -> None:
+    """T16: the test before this one shows what is not said here."""
+    models.answers[FIRST.task] = "word " * (tui_design().goes_along.most // 5) + "END"
+    the_app = _app(models)
+    async with the_app.run_test(size=(120, 34)) as pilot:
+        await settle(pilot, 6)
+        await _ask(
+            pilot, FIRST.task, lambda: bool(models.sent) and not the_app._active_task
+        )
+        await _ask(pilot, f"+ {FAILS}", lambda: len(models.sent) == 2)
+        assert await until(pilot, lambda: the_app._active_task is None)
+        await settle(pilot, 6)
+        assert models.sent[-1] == ("here", FAILS, None)
+        assert "too long to send along" in _shown(pilot)
+        assert "did not run" in _shown(pilot) or "\u2717" in _shown(pilot)
+        assert "A follow-up goes only to your own models" not in _shown(pilot)
+
+
 async def test_ac201_a_follow_up_that_nobody_may_get_says_so(models: _Models) -> None:
     """T16: the run's own words name no model and no code, and what was typed stands in
     the prompt again, to send it without its +."""
@@ -506,16 +533,22 @@ async def test_ac201_the_model_that_was_asked_is_named_and_marked(
         assert "house-model:8b gave no answer" in _shown(pilot)
 
 
-async def test_ac201_what_the_cloud_command_left_out_is_said(models: _Models) -> None:
+@pytest.mark.parametrize(
+    ("noted", "said"),
+    [(LEFT_OUT, "too long to send along"), (FEWER, "the oldest of these answers")],
+)
+async def test_ac201_what_the_cloud_command_left_out_is_said(
+    models: _Models, noted: str, said: str
+) -> None:
     """T10."""
     the_app = _app(models)
     async with the_app.run_test(size=(120, 34)) as pilot:
         await settle(pilot, 6)
         the_app._cloud = True
         await _answered(pilot, models, FIRST.task)
-        models.noted = f"submitted delegation w1\n{LEFT_OUT}\n"
+        models.noted = f"submitted delegation w1\n{noted}\n"
         await _answered(pilot, models, f"+ {SHORTER.task}")
-        assert "too long to send along" in _shown(pilot)
+        assert said in _shown(pilot)
 
 
 async def test_ac202_a_task_the_cloud_finds_too_long_is_said_plainly(

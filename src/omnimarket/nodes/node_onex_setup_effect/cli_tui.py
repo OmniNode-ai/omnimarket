@@ -40,7 +40,7 @@ from textual.screen import Screen
 from textual.theme import Theme
 from textual.widgets import Input, OptionList, Static
 
-from omnimarket.handlers.task_context import LEFT_OUT, STAYS
+from omnimarket.handlers.task_context import FEWER, LEFT_OUT, STAYS
 from omnimarket.models.model_catalog_entry import ModelCatalogEntry
 from omnimarket.nodes.node_onex_setup_effect import cli_config_page
 from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
@@ -2492,8 +2492,9 @@ class OnexTui(OnexApp):
             self.toast(said, "error")
             self._notify_desktop(title, ok=False, started=started)
             return
-        if LEFT_OUT in err:
-            self._write(Text(_say("answer_left_out"), style=_style("warning")))
+        for noted, said in ((LEFT_OUT, "answer_left_out"), (FEWER, "answers_fewer")):
+            if noted in err:
+                self._write(Text(_say(said), style=_style("warning")))
         answer = _printable(str(response).strip())
         self._main().query_one("#output", OutputPane).write(
             answer_renderable(answer), kind="answer", plain=answer
@@ -2584,7 +2585,7 @@ class OnexTui(OnexApp):
             )
             if STAYS in raw:  # no model got it: it can be sent without its +
                 self._give_back(typed)
-            elif sending.follows:
+            elif along.earlier:
                 self._write(Text(_say("follow_up_failed"), style=_style("muted")))
             self.toast(said, "error")
             self._notify_desktop(title, ok=False, started=started)

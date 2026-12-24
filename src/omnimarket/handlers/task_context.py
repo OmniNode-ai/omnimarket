@@ -23,6 +23,7 @@ from typing import Final
 from urllib.parse import urlsplit
 
 __all__ = [
+    "FEWER",
     "LEFT_OUT",
     "ON_STDIN",
     "STAYS",
@@ -40,6 +41,8 @@ __all__ = [
 ON_STDIN: Final = "ONEX_TASK_CONTEXT_ON_STDIN"
 #: What a run says when the answer before its task is too long for the server.
 LEFT_OUT: Final = "The earlier answer is too long to send along; the task goes alone."
+#: What it says when only the older ones are.
+FEWER: Final = "Not all earlier answers fit; the oldest are left out."
 #: The code a run carries when no model is left that may get the earlier answers.
 STAYS: Final = "EARLIER_ANSWERS_STAY"
 
