@@ -8,8 +8,9 @@ summary: >-
   reads on the reader App and cancels on the login. The gateway read client's in-process reads take the credential the
   gateway's own reader App resolver chooses, and each usage row names the calling node and the operation.
   AC1, AC2 and AC4 were delivered by omnimarket#8706. This change delivers AC8: a new node cannot take the login token
-  without naming which of its calls use the reader App.
-delivers: ["AC8"]
+  without naming which of its calls use the reader App. AC9: the delegation check scan reads once per its declared scan
+  interval, not once per one-second runtime tick.
+delivers: ["AC9"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -34,6 +35,11 @@ requirements:
     acceptance:
       - id: "AC8"
         statement: "AC8: a node contract under src/omnimarket/nodes that declares the GITHUB_TOKEN secret and no github_identity block fails the CI tests unless the node is in the named list of nodes already on the login -- falsifier: uv run pytest tests/ci/test_login_token_contract_names_read_identity_omn28211.py -q, failing at the merge base"
+  - id: "req-omn28211-scan-once-per-interval"
+    statement: "the delegation check scan reads once per its declared scan interval"
+    acceptance:
+      - id: "AC9"
+        statement: "AC9: the contract-built delegation check scan handler, fed one tick a second, scans once per the settings' scan_interval_seconds of tick time and reads nothing on the ticks between -- falsifier: uv run pytest tests/unit/test_regression_autowire.py -q -k one_second, failing at the merge base"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -103,4 +109,16 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28211 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_landing_temporal_workflow/test_tick_read_routing.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28211-scan-once-per-interval"
+    description: >-
+      Over two scan intervals of one-second ticks the handler opens its ports three times. At the merge base it opens them
+      on every tick. Measured on the lab on 2026-12-24 before the change: one member opened about 65 GitHub connections a
+      minute, every sampled request stack in this scan.
+    source: "manual"
+    binds_ac: ["AC9"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/test_regression_autowire.py -q -k one_second --no-cov -p no:randomly"
         cwd: "."
