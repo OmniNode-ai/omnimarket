@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from omnimarket.handlers.admit_bars_overlay import load_admit_bars
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
 from omnimarket.models.model_host_capacity import (
-    ModelHostCapacityDocument,
+    ModelHostCapacityBars,
     ModelHostCapacityLimits,
 )
 
@@ -24,11 +24,11 @@ OVERLAY_ID = "host_capacity"
 
 def load_host_capacity_limits(
     environ: Mapping[str, str] | None = None,
-) -> ModelHostCapacityLimits:
+) -> ModelHostCapacityBars:
     """Load and validate the overlay and the shared pressure limits; refuses naming the missing or invalid key."""
-    document = load_structured_overlay(OVERLAY_ID, ModelHostCapacityDocument, environ)
+    document = load_structured_overlay(OVERLAY_ID, ModelHostCapacityLimits, environ)
     bars = load_admit_bars(environ)
-    return ModelHostCapacityLimits.model_validate(
+    return ModelHostCapacityBars.model_validate(
         {
             **document.model_dump(),
             "max_cpu_psi": bars.max_cpu_psi,

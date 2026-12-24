@@ -45,7 +45,7 @@ from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.models.lane_toolchain import load_lane_toolchain_table
 from omnimarket.models.model_environment_layout import ModelEnvironmentLayout
 from omnimarket.models.model_host_capacity import (
-    ModelHostCapacityLimits,
+    ModelHostCapacityBars,
     ModelHostCapacityReading,
     ModelHostCapacityRequest,
 )
@@ -98,7 +98,7 @@ class HandlerHostCapacityAdvertiseEffect:
         self,
         reader: ProtocolHostReader | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
-        limits: Callable[[], ModelHostCapacityLimits] = load_host_capacity_limits,
+        limits: Callable[[], ModelHostCapacityBars] = load_host_capacity_limits,
         watermark: Callable[[str], tuple[str, ...]] = _watermark_tools,
         run_root: Callable[[], Path] = default_run_root,
         registry_root: Callable[[], Path | None] = default_registry_root,

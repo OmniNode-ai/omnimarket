@@ -27,7 +27,7 @@ class ModelHostSlotBounds(BaseModel):
         return self
 
 
-class ModelHostCapacityDocument(BaseModel):
+class ModelHostCapacityLimits(BaseModel):
     """The ``host_capacity`` overlay: every bar and bound it holds, as data.
 
     ``max_load_per_core`` and ``min_free_memory_ratio`` are the admission bars; ``slot_load_per_core`` is
@@ -51,13 +51,13 @@ class ModelHostCapacityDocument(BaseModel):
     hosts: dict[str, ModelHostSlotBounds] = Field(default_factory=dict)
 
     @model_validator(mode="after")
-    def _slot_load_not_under_the_bar(self) -> ModelHostCapacityDocument:
+    def _slot_load_not_under_the_bar(self) -> ModelHostCapacityLimits:
         if self.slot_load_per_core < self.max_load_per_core:
             raise ValueError("slot_load_per_core is under max_load_per_core")
         return self
 
 
-class ModelHostCapacityLimits(ModelHostCapacityDocument):
+class ModelHostCapacityBars(ModelHostCapacityLimits):
     """What the capacity node judges with: the overlay's bars and the shared pressure limits (OMN-28225).
 
     A host whose reading carries both PSI ``some`` avg60 pressures is refused only by a pressure over its bar
@@ -96,7 +96,7 @@ class ModelHostCapacityRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     reading: ModelHostCapacityReading
-    limits: ModelHostCapacityLimits
+    limits: ModelHostCapacityBars
 
 
 class ModelHostCapacityVerdict(BaseModel):

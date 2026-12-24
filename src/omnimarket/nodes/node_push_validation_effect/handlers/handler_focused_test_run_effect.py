@@ -46,7 +46,7 @@ from typing import Literal
 from omnimarket.handlers.host_capacity_overlay import load_host_capacity_limits
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.models.model_host_capacity import (
-    ModelHostCapacityLimits,
+    ModelHostCapacityBars,
     ModelHostCapacityReading,
     ModelHostCapacityRequest,
 )
@@ -143,7 +143,7 @@ class HandlerFocusedTestRunEffect:
     def __init__(
         self,
         client: ProtocolFocusedTestRunClient | None = None,
-        limits: ModelHostCapacityLimits | None = None,
+        limits: ModelHostCapacityBars | None = None,
     ) -> None:
         self._client = client or EphemeralContainerFocusedRunSubprocess()
         self._limits = limits
