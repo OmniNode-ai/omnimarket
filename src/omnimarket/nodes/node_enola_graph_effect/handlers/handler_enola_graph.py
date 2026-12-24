@@ -21,6 +21,7 @@ from typing import Any, Literal
 
 from omnibase_core.container import ModelONEXContainer
 
+from omnimarket.models.model_enola_graph_result import ModelEnolaCallers
 from omnimarket.nodes.node_enola_graph_effect.adapters.enola_process import (
     EnolaFailedError,
     EnolaRefusedError,
@@ -30,6 +31,9 @@ from omnimarket.nodes.node_enola_graph_effect.adapters.enola_process import (
     read_text,
     resolve_commit,
     text_files,
+)
+from omnimarket.nodes.node_enola_graph_effect.handlers.graph_callers import (
+    changed_name_callers,
 )
 from omnimarket.nodes.node_enola_graph_effect.handlers.graph_facts import (
     CodeGraph,
@@ -186,10 +190,13 @@ class HandlerEnolaGraph:
             *untested_handlers(graph, repo, mentions),
             *dispatch_targets(graph, repo),
         ]
+        callers: tuple[ModelEnolaCallers, ...] = ()
         if base_sha is not None:
             base_tree, base, _ = self._graph(settings, repo, base_sha, work)
-            claims += broken_callers(
-                base, graph, repo, partial(read_text, base_tree), read
+            read_base = partial(read_text, base_tree)
+            claims += broken_callers(base, graph, repo, read_base, read)
+            callers = changed_name_callers(
+                base, graph, read_base, read, limits.max_findings
             )
         findings, totals = _limited(
             (c for c in claims if c.unknown_reason is None), limits.max_findings
@@ -224,4 +231,5 @@ class HandlerEnolaGraph:
             unknown_totals=unknown_totals,
             findings=findings,
             unknowns=unknowns,
+            callers=callers,
         )

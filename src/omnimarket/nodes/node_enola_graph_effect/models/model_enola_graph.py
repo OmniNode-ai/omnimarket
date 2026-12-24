@@ -4,19 +4,18 @@
 
 from __future__ import annotations
 
-from typing import Literal
-
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-EnolaFindingType = Literal[
-    "CONTRACT_HANDLER_GONE",
-    "HANDLER_WITHOUT_CONTRACT",
-    "HANDLER_WITHOUT_TEST",
-    "CODE_UNREACHED",
-    "CODE_TESTS_ONLY",
-    "DISPATCH_TARGET_UNKNOWN",
-    "SIGNATURE_BREAKS_CALLER",
-]
+from omnimarket.models.model_enola_graph_result import (
+    EnolaFindingType,
+    ModelEnolaCallers,
+    ModelEnolaCallSite,
+    ModelEnolaCoverage,
+    ModelEnolaFinding,
+    ModelEnolaGraphResult,
+    ModelEnolaPlace,
+)
+
 _SHA256 = r"^[0-9a-f]{64}$"
 
 
@@ -39,7 +38,9 @@ class ModelEnolaLimits(_Frozen):
     cpu_percent: int = Field(ge=10, description="100 is one CPU.")
     memory_mb: int = Field(ge=256)
     timeout_seconds: int = Field(ge=1)
-    max_findings: int = Field(ge=1, description="Per finding type.")
+    max_findings: int = Field(
+        ge=1, description="Per finding type, and call sites per changed name."
+    )
     max_unknowns: int = Field(ge=0, description="Per finding type.")
 
 
@@ -91,54 +92,17 @@ class ModelEnolaGraphRequest(_Frozen):
     base: str | None = Field(default=None, pattern=r"^[^-].*$")
 
 
-class ModelEnolaPlace(_Frozen):
-    path: str
-    line: int = Field(ge=1)
-    note: str = ""
-
-
-class ModelEnolaFinding(_Frozen):
-    """One claim. ``unknown_reason`` is set when the graph could not settle it."""
-
-    finding_type: EnolaFindingType
-    repo: str
-    file_path: str
-    line: int = Field(ge=1)
-    symbol: str
-    detail: str
-    evidence: tuple[ModelEnolaPlace, ...] = ()
-    unknown_reason: str | None = None
-
-
-class ModelEnolaCoverage(_Frozen):
-    """What the graph held, so an empty list is never read as a clean one."""
-
-    facts: int = 0
-    symbols: int = 0
-    contracts_with_handlers: int = 0
-    handler_references: int = 0
-    handler_references_resolved: int = 0
-    dispatch_tables: int = 0
-    files_seen: int = 0
-    files_parsed: int = 0
-
-
-class ModelEnolaGraphResult(_Frozen):
-    correlation_id: str
-    status: Literal["completed", "refused", "failed"]
-    reason: str = ""
-    repo: str = ""
-    sha: str = ""
-    base_sha: str | None = None
-    tool_version: str = ""
-    extractor_version: str = ""
-    binary_sha256: str = ""
-    snapshot_id: str = ""
-    seconds: float = 0.0
-    coverage: ModelEnolaCoverage = ModelEnolaCoverage()
-    totals: dict[str, int] = Field(
-        default_factory=dict, description="Findings per type before the limit."
-    )
-    unknown_totals: dict[str, int] = Field(default_factory=dict)
-    findings: tuple[ModelEnolaFinding, ...] = ()
-    unknowns: tuple[ModelEnolaFinding, ...] = ()
+__all__: list[str] = [
+    "EnolaFindingType",
+    "ModelEnolaCallSite",
+    "ModelEnolaCallers",
+    "ModelEnolaCoverage",
+    "ModelEnolaFinding",
+    "ModelEnolaGraphRequest",
+    "ModelEnolaGraphResult",
+    "ModelEnolaLimits",
+    "ModelEnolaPlace",
+    "ModelEnolaRelease",
+    "ModelEnolaRepo",
+    "ModelEnolaSettings",
+]

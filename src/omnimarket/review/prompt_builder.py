@@ -160,6 +160,10 @@ class ModelPromptBuilderInput(BaseModel):
         default=None,
         description="Optional persona tone directive prepended to system prompt.",
     )
+    callers_section: str | None = Field(
+        default=None,
+        description="Text placed after the content; its size comes out of the budget.",
+    )
 
 
 class ModelPromptBuilderOutput(BaseModel):
@@ -209,6 +213,14 @@ def build_prompt(input_data: ModelPromptBuilderInput) -> ModelPromptBuilderOutpu
     )
     content_budget_chars = int(content_budget_tokens * _CHARS_PER_TOKEN)
 
+    # The section takes at most half of the room, so the content is never crowded out.
+    section = input_data.callers_section or ""
+    section_room = max(0, content_budget_chars // 2)
+    if len(section) > section_room:
+        kept = section[:section_room].rpartition("\n")[0]
+        section = f"{kept}\n(list cut to fit the model context window)"
+    content_budget_chars -= len(section)
+
     original_chars = len(input_data.context_content)
     truncated = original_chars > content_budget_chars
     content = (
@@ -218,6 +230,8 @@ def build_prompt(input_data: ModelPromptBuilderInput) -> ModelPromptBuilderOutpu
     )
 
     user_prompt = template.format(plan_content=content)
+    if section:
+        user_prompt = f"{user_prompt}\n\n{section}"
 
     return ModelPromptBuilderOutput(
         system_prompt=system,

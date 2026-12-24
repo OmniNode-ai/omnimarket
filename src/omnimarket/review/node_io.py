@@ -20,6 +20,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from omnimarket.models.model_enola_graph_result import ModelEnolaGraphResult
 from omnimarket.models.model_review_finding import EnumFindingCategory
 from omnimarket.models.model_review_target_snapshot import ModelReviewTargetSnapshot
 from omnimarket.review.prompt_builder import ModelPromptBuilderOutput
@@ -47,6 +48,13 @@ class ModelReviewPromptBuilderRequest(BaseModel):
     persona_markdown: str | None = Field(
         default=None,
         description="Optional persona tone directive prepended to system prompt.",
+    )
+    changed_name_reading: ModelEnolaGraphResult | None = Field(
+        default=None,
+        description=(
+            "A node_enola_graph_effect reading of the diff's head with its base; "
+            "the callers outside the diff are listed from it."
+        ),
     )
 
 

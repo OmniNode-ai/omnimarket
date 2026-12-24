@@ -26,6 +26,11 @@ output_model:
   module: omnimarket.review.prompt_builder
   description: "The built (system_prompt, user_prompt) pair with truncation metadata."
 
+config:
+  caller_listing:
+    max_names: 20
+    max_callers_per_name: 10
+
 handler:
   module: omnimarket.nodes.node_review_prompt_builder_compute.handlers.handler_prompt_builder_compute
   class: HandlerPromptBuilderCompute

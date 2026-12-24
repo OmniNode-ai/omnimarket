@@ -121,7 +121,7 @@ def misfit(call: ast.Call, signature: Signature) -> str | None:
     return f"does not pass {', '.join(missing)}" if missing else ""
 
 
-def _calls(text: str, name: str, first: int, last: int) -> Iterator[ast.Call]:
+def calls_to(text: str, name: str, first: int, last: int) -> Iterator[ast.Call]:
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
@@ -174,7 +174,7 @@ def broken_callers(
                 continue
             caller = head.symbols.get(user)
             first, last = (caller.line, caller.end_line) if caller else (1, 1 << 30)
-            calls = list(_calls(text, called, first, last))
+            calls = list(calls_to(text, called, first, last))
             receivers = {ast.unparse(call.func) for call in calls}
             for call in calls:
                 why = misfit(call, new)
