@@ -17,8 +17,12 @@ import os
 import re
 import subprocess
 import sys
+import time
+from email.message import Message
+from io import BytesIO
 from pathlib import Path
 from typing import cast
+from urllib.error import HTTPError
 from urllib.request import urlopen
 
 import pytest
@@ -52,6 +56,7 @@ RED_NIGHTLY_RUN = 35944700620
 RED_NIGHTLY = {"delegation-regression-nightly.yml": RED_NIGHTLY_RUN}
 RUNTIME_FILES = ["src/omnimarket/delegation/__init__.py"]
 DOCS_FILES = ["docs/README.md"]
+RATE_LIMIT_WAITS_S = (5.0, 15.0, 45.0)
 
 DRIVER = r"""
 from __future__ import annotations
@@ -163,16 +168,73 @@ def _infra_pin() -> str:
     return pin
 
 
+def _fetch(url: str) -> bytes:
+    """Read ``url``, waiting out HTTP 429 a bounded number of times."""
+    waits = iter(RATE_LIMIT_WAITS_S)
+    while True:
+        try:
+            with urlopen(url, timeout=60) as response:
+                return cast("bytes", response.read())
+        except Exception as exc:
+            limited = isinstance(exc, HTTPError) and exc.code == 429
+            wait = next(waits, None) if limited else None
+            if wait is None:
+                raise AssertionError(f"Download failed: {url}: {exc}") from exc
+            time.sleep(wait)
+
+
 def _download(tree: Path, repo: str, pin: str, relative_path: str) -> None:
     url = f"https://raw.githubusercontent.com/OmniNode-ai/{repo}/{pin}/{relative_path}"
-    try:
-        with urlopen(url, timeout=60) as response:
-            content = response.read()
-    except Exception as exc:
-        raise AssertionError(f"Download failed: {url}: {exc}") from exc
+    content = _fetch(url)
     destination = tree / relative_path
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_bytes(content)
+
+
+def _scripted_urlopen(
+    monkeypatch: pytest.MonkeyPatch, codes: list[int]
+) -> tuple[list[str], list[float]]:
+    """Answer each request with the next HTTP error code, then with a body."""
+    requests: list[str] = []
+    waits: list[float] = []
+
+    def fake_urlopen(url: str, timeout: float) -> BytesIO:
+        requests.append(url)
+        if len(requests) <= len(codes):
+            raise HTTPError(url, codes[len(requests) - 1], "refused", Message(), None)
+        return BytesIO(b"body")
+
+    monkeypatch.setattr(sys.modules[__name__], "urlopen", fake_urlopen)
+    monkeypatch.setattr("time.sleep", waits.append)
+    return requests, waits
+
+
+def test_download_waits_out_a_rate_limit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # One 429 in the module fixture errored all 15 tests that share it.
+    requests, waits = _scripted_urlopen(monkeypatch, [429, 429])
+    _download(tmp_path, "omnibase_infra", "pin", "a/b.py")
+    assert (tmp_path / "a/b.py").read_bytes() == b"body"
+    assert (len(requests), waits) == (3, [5.0, 15.0])
+
+
+def test_download_fails_when_the_rate_limit_outlasts_the_waits(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    requests, waits = _scripted_urlopen(monkeypatch, [429] * 4)
+    with pytest.raises(AssertionError, match=r"Download failed: .* 429"):
+        _download(tmp_path, "omnibase_infra", "pin", "a/b.py")
+    assert (len(requests), waits) == (4, [5.0, 15.0, 45.0])
+
+
+def test_download_does_not_retry_a_missing_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    requests, waits = _scripted_urlopen(monkeypatch, [404])
+    with pytest.raises(AssertionError, match=r"Download failed: .* 404"):
+        _download(tmp_path, "omnibase_infra", "pin", "a/b.py")
+    assert (len(requests), waits) == (1, [])
 
 
 @pytest.fixture(scope="module")
