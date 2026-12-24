@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: MIT
 """The closer's production wiring over a throwaway registry root (OMN-28273).
 
-``runtime_sprint_closer.live_sources`` builds every reader and hands in the decision node. Only Linear (under the real ticket write node), the verifier process
+``runtime_sprint_closer.live_sources`` builds every reader and hands in the decision node; before it existed the
+closer ran on ``live_sources_from_env`` alone, which this falls back to so that at the merge base the cases fail on
+the Done written and not at import. Only Linear (under the real ticket write node), the verifier process
 and the bus read of integration rows are replaced; the watcher state, the repository clone, the scope overlay, the
 stored verdicts are real files the sources read, and the exclusion list is a record of an in-memory settings store.
 """
@@ -37,19 +39,15 @@ from omnimarket.nodes.node_create_ticket.handlers.handler_create_ticket import (
 from omnimarket.nodes.node_linear_ticket_write_effect.handlers.handler_linear_ticket_write import (
     HandlerLinearTicketWriteEffect,
 )
-from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_closeout import (
-    CloseoutDecision,
-)
+from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
     LiveSprintCloserSources,
+    live_sources_from_env,
     map_dod_checks,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models import (
     ModelSprintCloserPlan,
     ModelTicketOutcome,
-)
-from omnimarket.nodes.node_sprint_closer_effect.runtime_sprint_closer import (
-    live_sources,
 )
 from tests.nodes.node_create_ticket.test_compact_result import _Resolver
 from tests.nodes.node_sprint_closer_effect import closer_seam
@@ -277,7 +275,8 @@ class World:
     def sources(
         self, linear: Linear, *, dod: Dod | None = None
     ) -> LiveSprintCloserSources:
-        built = live_sources(self.home)
+        build = getattr(runtime_sprint_closer, "live_sources", live_sources_from_env)
+        built: LiveSprintCloserSources = build(self.home)
         node = HandlerLinearTicketWriteEffect(
             handler_factory=lambda _lane: HandlerCreateTicket(
                 linear_client=cast(Any, linear),
@@ -288,7 +287,9 @@ class World:
         built.linear = closer_seam.linear_client(linear, self.state_dir, node=node)
         built.dod = cast(Any, dod or Dod(self.sha))
         built.integration_rows = lambda: ()
-        cast(CloseoutDecision, built.closeout).settings_store = cast(Any, self.store)
+        closeout = getattr(built, "closeout", None)
+        if closeout is not None:
+            closeout.settings_store = self.store
         return built
 
     def run(self, linear: Linear, *, dod: Dod | None = None) -> ModelTicketOutcome:
