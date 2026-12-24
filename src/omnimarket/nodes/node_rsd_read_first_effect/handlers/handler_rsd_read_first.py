@@ -5,7 +5,8 @@
 A run that executed a test's own handler in place of a node handler is not met either (``rsd_stand_in_watch``).
 Every doubt answers PROCEED: the job then does its work as it would have. A command is never given to a shell; it is
 split into an argv that must start with an allowed pytest runner and carry only the arguments listed here.
-A command written without backticks is cut from the prose after it, and one that cannot be cut without doubt is not run.
+A command written without backticks ends at the first word a pytest command cannot hold, and one that cannot be cut
+without doubt is not run. Every known spelling of pytest is run with an allowed runner, never with the written one.
 """
 
 from __future__ import annotations
@@ -74,6 +75,31 @@ _TAIL_CHARS = 2000
 # A word of a plain command: quoted parts stay whole; a comma, an opening parenthesis or a lone quote ends it.
 _WORD = re.compile(r"""(?:"[^"]*"|'[^']*'|[^\s"',(])+|\S""")
 _PROSE_WORDS = frozenset(["fails", "failing", "passes", "which", "where", "with"])
+# The ways a criterion writes the pytest runner. None of them is started as written.
+_SPELLING = re.compile(
+    r"(?:env\s+-u\s+PYTHONPATH\s+)?"
+    r"(?:uv\s+run\s+(?:--frozen\s+)?(?:python\s+-m\s+)?pytest|(?:python3?\s+-m\s+)?pytest)"
+    r"(?![^\s,(])"
+)
+# What no pytest command holds: a pipe, a redirection, a list of commands, a variable.
+_SHELL = re.compile(r"\$|;|\||&&|(?:^|\s)(?:\d?>|<\s|&(?:\s|$))")
+_OTHER_COMMANDS = frozenset(
+    [
+        "pytest",
+        "gh",
+        "git",
+        "onex",
+        "uv",
+        "python",
+        "python3",
+        "kubectl",
+        "curl",
+        "psql",
+        "docker",
+        "bash",
+    ]
+)
+_FURTHER_STEP = re.compile(r"\b(?:plus|then)\b|, or the\b")
 
 
 class _ProceedError(Exception):
@@ -115,38 +141,65 @@ def _test_runners(
 
 
 def _left_out(rest: str) -> bool:
-    """Whether the text after a cut looks like it still belongs to the command, or holds another one."""
-    words = [word.strip("\"'.,;:()") for word in rest.split()]
-    if "pytest" in words:
+    """Whether the text outside a command looks like it still belongs to it, or holds another step."""
+    # A backtick span that is not a command may hold any sign, so shell signs are read outside the spans.
+    if _SHELL.search(re.sub(r"`[^`]*`", " ", rest)) or _FURTHER_STEP.search(rest):
         return True
-    after = (word.lstrip(",(") for word in rest.split())
+    words = [word.strip("\"'`.,;:()") for word in rest.split()]
+    if any(
+        word in _OTHER_COMMANDS
+        or re.match(r"--?[A-Za-z]", word)
+        or (_is_path(word) and word != "tests")
+        for word in words
+    ):
+        return True
     skipped = _PROSE_WORDS | {"", "--", "and"}
-    first = next((word for word in after if word not in skipped), "")
-    return (
-        first.startswith("-")
-        or "/" in first
-        or "::" in first
-        or first.rstrip(".,;)").endswith(".py")
-    )
+    return next((word for word in words if word not in skipped), "") == "tests"
+
+
+def _is_path(word: str) -> bool:
+    """Whether a word is a test path or a test id."""
+    return "/" in word or "::" in word or word.endswith(".py") or word == "tests"
+
+
+def _runner_end(text: str, runners: tuple[tuple[str, ...], ...]) -> int | None:
+    """Where the runner that opens ``text`` ends: a known spelling of pytest, or an allowed runner."""
+    spelled = _SPELLING.match(text)
+    if spelled:
+        return spelled.end()
+    for runner in _test_runners(runners):
+        opening = re.match(r"\s+".join(map(re.escape, runner)) + r"(?!\S)", text)
+        if opening:
+            return opening.end()
+    return None
+
+
+def _as_run(command: str, runners: tuple[tuple[str, ...], ...]) -> str:
+    """The command with its spelling of pytest replaced by the first allowed pytest runner."""
+    spelled = _SPELLING.match(command)
+    allowed = _test_runners(runners)
+    if not spelled or not allowed:
+        return command
+    return " ".join(allowed[0]) + command[spelled.end() :]
 
 
 def _plain_command(
     label: str, falsifier: str, runners: tuple[tuple[str, ...], ...]
 ) -> str | None:
-    """The command a falsifier without backticks starts with, or ``None`` when it starts with no allowed runner."""
-    opening = tuple(falsifier.split())
-    lengths = [len(r) for r in _test_runners(runners) if opening[: len(r)] == tuple(r)]
-    if not lengths:
+    """The command a falsifier without backticks starts with, or ``None`` when it starts with no pytest runner."""
+    start = _runner_end(falsifier, runners)
+    if start is None:
         return None
     doubt = _ProceedError(
         f"{label}: the command cannot be cut from the prose without doubt"
     )
-    words = list(_WORD.finditer(falsifier))
-    end = 0
-    previous = ""
-    for index, match in enumerate(words):
+    end = start
+    valued = ""  # the flag whose value is the next word
+    filtered = False  # the last word taken is the value of -k or -m
+    paths = 0
+    for match in _WORD.finditer(falsifier, start):
         word = match.group()
-        spaced = match.start() == 0 or falsifier[match.start() - 1].isspace()
+        spaced = falsifier[match.start() - 1].isspace()
         if word in ('"', "'"):
             raise doubt
         if word == ",":
@@ -157,26 +210,67 @@ def _plain_command(
             if not spaced:
                 raise doubt
             break
-        following = words[index + 1].group() if index + 1 < len(words) else ""
-        if (
-            word in _PROSE_WORDS
-            or word == "--"
-            or (word in ("on", "at") and following == "the")
-        ):
-            if previous in _VALUED:
+        name, separator, _ = word.partition("=")
+        if valued:
+            if word in _PROSE_WORDS or word in ("--", "on", "at", "or", "and", "not"):
                 raise doubt
+            filtered, valued = valued in ("-k", "-m"), ""
+        elif word in _VALUED:
+            filtered, valued = False, word
+        elif (word.startswith(_ATTACHED) and len(word) > 2) or (
+            separator and name in _VALUED
+        ):
+            filtered = word.startswith(("-k", "-m"))
+        elif word in _FLAGS:
+            filtered = False
+        elif _is_path(word):
+            filtered = False
+            paths += 1
+        else:
             break
-        end, previous = match.end(), word
-    if _left_out(falsifier[end:]):
+        end = match.end()
+    rest = falsifier[end:]
+    following = rest.split()[:1]
+    if (
+        valued
+        or (filtered and following and following[0] in ("or", "and", "not"))
+        or _SHELL.search(falsifier[:end])
+        or _left_out(rest)
+    ):
         raise doubt
+    if not paths:
+        raise _ProceedError(f"{label}: the command names no test file")
     return falsifier[:end]
+
+
+def _commands(
+    label: str, falsifier: str, runners: tuple[tuple[str, ...], ...]
+) -> tuple[str, ...]:
+    """The commands of one falsifier as written: the one it starts with, else its backtick spans."""
+    plain = _plain_command(label, falsifier, runners)
+    if plain:
+        return (plain,)
+    spans = tuple(re.findall(r"`([^`]+)`", falsifier))
+    if not spans:
+        raise _ProceedError(f"{label}: no runnable command in the falsifier")
+    for span in spans:
+        start = _runner_end(span, runners)
+        if start is None:
+            raise _ProceedError(f"{label}: `{span}` is not an allowed test runner")
+        if not any(_is_path(word) for word in span[start:].split()):
+            raise _ProceedError(f"{label}: the command names no test file")
+    if _left_out(re.sub(r"`[^`]+`", " ", falsifier)):
+        raise _ProceedError(
+            f"{label}: the command cannot be cut from the prose without doubt"
+        )
+    return spans
 
 
 def _quoted_criteria(
     request: ModelReadFirstRequest,
     runners: tuple[tuple[str, ...], ...],
 ) -> list[tuple[str, tuple[str, ...]]]:
-    """Each requested label with the commands of its falsifier: its backtick spans, else the plain one it starts with."""
+    """Each requested label with the commands of its falsifier, as written."""
     try:
         text = Path(request.criteria_file).read_text(encoding="utf-8")
     except (OSError, UnicodeError) as exc:
@@ -196,13 +290,7 @@ def _quoted_criteria(
         if len(matching) != 1:
             count = "no" if not matching else "more than one"
             raise _ProceedError(f"{label}: {count} quoted criterion line")
-        falsifier = matching[0].falsifier or ""
-        spans = tuple(re.findall(r"`([^`]+)`", falsifier))
-        if not spans and "`" not in falsifier:
-            plain = _plain_command(label, falsifier, runners)
-            spans = (plain,) if plain else ()
-        if not spans:
-            raise _ProceedError(f"{label}: no runnable command in the falsifier")
+        spans = _commands(label, matching[0].falsifier or "", runners)
         found.append((label, spans))
     return found
 
@@ -406,17 +494,14 @@ class HandlerRsdReadFirst:
             limit = settings.time_limit_seconds or 0.0
             deadline = time.monotonic() + limit
             worktree = Path(request.worktree).resolve()
-            criteria = _quoted_criteria(request, settings.allowed_runners or ())
+            allowed = settings.allowed_runners or ()
+            criteria = _quoted_criteria(request, allowed)
             head = _default_branch_head(worktree, deadline)
             # Every command is checked before any runs.
             runs = [
-                (
-                    label,
-                    command,
-                    _argv(label, command, settings.allowed_runners or (), worktree),
-                )
-                for label, commands in criteria
-                for command in commands
+                (label, command, _argv(label, command, allowed, worktree))
+                for label, written in criteria
+                for command in (_as_run(text, allowed) for text in written)
             ]
             with tempfile.TemporaryDirectory(prefix="rsd-read-first-") as scratch:
                 plugin = resources.files(_PACKAGE).joinpath(f"{_WATCH_PLUGIN}.py")

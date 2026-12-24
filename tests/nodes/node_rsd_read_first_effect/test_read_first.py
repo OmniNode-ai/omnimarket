@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import shlex
 import subprocess
@@ -331,10 +332,6 @@ _RECORDED = {
             'uv run pytest tests/k8s -k "render and (a or b)" fails today',
             'uv run pytest tests/k8s -k "render and (a or b)"',
         ),
-        (
-            "uv run python -m pytest tests/k8s -q",
-            "uv run python -m pytest tests/k8s -q",
-        ),
     ],
 )
 def test_already_met_plain_falsifier_command_is_cut_before_the_prose(
@@ -411,9 +408,7 @@ def test_already_met_plain_falsifier_runs_real_pytest(tmp_path: Path) -> None:
         ("python -m pytest tests/test_done.py -k built(x)", "cut"),
         # An unclosed quote.
         ("python -m pytest tests/test_done.py -k 'built fails", "cut"),
-        # Prose that no stop word ends is read as an argument and refused.
-        ("python -m pytest tests/test_done.py -k built exits 0", "missing file exits"),
-        ("python -m pytest tests/test_done.py && touch x", "&&"),
+        ("python -m pytest tests/test_done.py && touch x", "cut"),
         ("python -m pytest tests/test_absent.py fails today", "missing file"),
         ("python -m pytest tests/test_done.py -q -k absent_name, red", "no test"),
         ("python -m pytest fails at the merge base", "names no test file"),
@@ -570,3 +565,139 @@ def test_node_loads_without_test_tools() -> None:
         [sys.executable, "-c", code], check=False, capture_output=True, text=True
     )
     assert done.returncode == 0, done.stderr
+
+
+_ALLOWED = (("uv", "run", "pytest"), ("uv", "run", "python", "-m", "pytest"))
+_LINES: list[dict[str, object]] = json.loads(
+    Path(__file__)
+    .with_name("recorded_falsifier_lines.json")
+    .read_text(encoding="utf-8")
+)
+
+
+def _read(tmp_path: Path, falsifier: str) -> list[str] | None:
+    """The commands the reader takes from one falsifier line, as written, or ``None`` when it goes on to the work."""
+    criteria = tmp_path / "criteria.txt"
+    criteria.write_text(_line("AC1", falsifier), encoding="utf-8")
+    request = ModelReadFirstRequest(
+        ticket="OMN-1",
+        labels=("AC1",),
+        criteria_file=str(criteria),
+        worktree=str(tmp_path),
+    )
+    try:
+        found = handler_rsd_read_first._quoted_criteria(request, _ALLOWED)
+    except handler_rsd_read_first._ProceedError:
+        return None
+    return [command for _, commands in found for command in commands]
+
+
+@pytest.mark.parametrize(
+    "recorded", _LINES, ids=[f"line{i}" for i in range(len(_LINES))]
+)
+def test_spelling_recorded_line_gives_its_stored_answer(
+    tmp_path: Path, recorded: dict[str, object]
+) -> None:
+    assert _read(tmp_path, str(recorded["line"])) == recorded["commands"]
+
+
+_TAIL = "tests/k8s/test_render.py -q -k render_landing"
+_SPELLINGS = [
+    f"{env}{runner} {_TAIL}"
+    for env in ("", "env -u PYTHONPATH ")
+    for runner in (
+        "pytest",
+        "python -m pytest",
+        "python3 -m pytest",
+        "uv run pytest",
+        "uv run python -m pytest",
+        "uv run --frozen pytest",
+        "uv run --frozen python -m pytest",
+    )
+]
+
+
+@pytest.mark.parametrize("ticks", ["", "`"])
+@pytest.mark.parametrize("written", _SPELLINGS)
+def test_spelling_of_the_runner_gives_the_same_argv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, written: str, ticks: str
+) -> None:
+    repo = _worktree(tmp_path)
+    (repo / "tests" / "k8s").mkdir()
+    (repo / "tests" / "k8s" / "test_render.py").write_text("")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "targets")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    ran: list[list[str]] = []
+
+    def passing(
+        label: str, text: str, argv: list[str], *_: object
+    ) -> ModelReadFirstReading:
+        ran.append(argv)
+        report = Path(str(_[1]))
+        report.write_text('<testsuites><testsuite tests="1"/></testsuites>')
+        report.with_suffix(".standins").write_text("armed\n")
+        return ModelReadFirstReading(
+            label=label, command=text, exit_code=0, output_tail=""
+        )
+
+    monkeypatch.setattr(handler_rsd_read_first, "_run", passing)
+    falsifier = f"{ticks}{written}{ticks} fails at the merge base"
+    result = _run(tmp_path, _line("AC1", falsifier), repo=repo, runners=_ALLOWED)
+
+    assert result.verdict is EnumReadFirstVerdict.NOTHING_CHANGED, result.reason
+    assert ran == [["uv", "run", "pytest", *_TAIL.split()]]
+    assert [r.command for r in result.readings] == [f"uv run pytest {_TAIL}"]
+
+
+@pytest.mark.parametrize(
+    "falsifier",
+    [
+        "uv run pytest on the new test",
+        "uv run pytest -k only_a_filter",
+        "`uv run pytest -q -k only_a_filter` in omnimarket",
+        "uv run pytest tests/a.py and pytest tests/b.py",
+        "uv run pytest tests/a.py, then `gh run view 1`",
+        "uv run pytest tests/a.py plus one dry run",
+        "`uv run pytest tests/a.py` with `git log -1`",
+        "uv run pytest tests/a.py | tee out",
+        "uv run pytest tests/a.py > out",
+        "uv run pytest tests/a.py 2>&1",
+        "uv run pytest tests/a.py; echo done",
+        "uv run pytest tests/a.py fails today; passes after",
+        "uv run pytest tests/a.py && touch x",
+        "uv run pytest tests/a.py $EXTRA",
+        "uv run pytest $TARGET -q",
+        "uv run pytest tests/a.py on the change with -k slow",
+        "uv run pytest tests/a.py on the change, -k slow",
+        "`uv run pytest tests/a.py` run with -m slow",
+        "uv run pytest tests/a.py -q for the case -k slow",
+        "uv run pytest tests/a.py --junit-xml=out.xml",
+        "uv run pytest tests/a.py -k built or slow",
+        "uv run pytest tests/a.py -k not slow",
+        "uv run pytest tests/a.py -k passes",
+        "uv run pytest tests/a.py -m not e2e",
+        "uv run pytest tests/a.py over tests/b.py",
+    ],
+)
+def test_spelling_in_doubt_is_not_read(tmp_path: Path, falsifier: str) -> None:
+    assert _read(tmp_path, falsifier) is None
+
+
+@pytest.mark.parametrize(
+    ("falsifier", "command"),
+    [
+        (
+            "uv run pytest tests/a.py -q asserting one row",
+            "uv run pytest tests/a.py -q",
+        ),
+        (
+            "pytest tests/a.py::test_b -k built exits 0",
+            "pytest tests/a.py::test_b -k built",
+        ),
+    ],
+)
+def test_spelling_command_ends_at_the_first_word_pytest_cannot_hold(
+    tmp_path: Path, falsifier: str, command: str
+) -> None:
+    assert _read(tmp_path, falsifier) == [command]
