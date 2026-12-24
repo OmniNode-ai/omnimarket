@@ -5,10 +5,10 @@ ticket_id: OMN-28227
 title: "Tests generated from a node's declared scenarios work for effect, reducer and orchestrator nodes"
 summary: >-
   The chain-scenario runner passes the handler's event model and the contract's published events to the runtime adapter,
-  unwraps a fan-out envelope and judges each event, and lets an expected field name a nested value by path. The
-  correlation id on the envelope and in the payload is still checked. The merge checks run every node's scenario
-  tests except the emit node's, which a list that can only shrink names. AC3, AC4 and AC5 stay open.
-delivers: [AC1, AC2]
+  unwraps a fan-out envelope and judges each event, and lets an expected field name a nested value by path. It runs the
+  handler entry that takes the input topic, by the runtime's own assignment, and refuses a topic that no entry or two
+  entries claim. AC4 and AC5 stay open.
+delivers: [AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -20,6 +20,8 @@ requirements:
         statement: "AC1: a node that answers one input with several events is unwrapped and judged event by event through the runtime adapter"
       - id: AC2
         statement: "AC2: an expected field can name a nested value by path, and a wrong nested value fails the case"
+      - id: AC3
+        statement: "AC3: the runner runs the handler entry that takes the input topic and refuses a topic no entry or two entries claim"
 evidence_requirements:
   - kind: tests
     description: Run the scenario runner tests.
@@ -63,4 +65,17 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28227 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/chains/scenarios -q --no-cov -n 0 -p no:randomly'
+        cwd: .
+  - id: dod-omn28227-handler-route
+    description: The runner's handler choice matches the runtime's; an unclaimed or twice-claimed topic is refused.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    ac_bindings:
+      - label: AC3
+        criterion_hash: "851acda95a8e9f27a4e7143aef1d978ca946e8289ec4d9786df06aa3e72e7b7b"
+        proposed_by: "lane=q-rsd-topicroute-1830"
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/chains/scenarios -q --no-cov -n 0 -p no:randomly -k handler_route
         cwd: .
