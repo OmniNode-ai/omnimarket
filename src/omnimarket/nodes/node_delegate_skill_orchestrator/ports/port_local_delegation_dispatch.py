@@ -2218,7 +2218,7 @@ class LocalDelegationDispatchPort:
         )
         if not declares_harness(overlay, backend_id):
             return None
-        handler = self._harness_handler or HandlerHarnessDelegation()
+        handler = self._harness_handler or HandlerHarnessDelegation(in_process=True)
         result = await handler.handle(
             harness_call_request(
                 prompt=prompt,
