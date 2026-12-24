@@ -10,6 +10,7 @@ import functools
 import re
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from itertools import chain
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from pydantic import SecretStr
@@ -787,6 +788,8 @@ class SignInScreen(Screen[None]):
         self._heard: list[str] = []
         self._raw: deque[str] = deque(maxlen=_LOGGED_LINES)
         self._signing = False
+        #: How the last sign-in here ended, when it did not work.
+        self._ended = ""
 
     def compose(self) -> ComposeResult:
         yield Static(id="gate-mark")
@@ -849,11 +852,13 @@ class SignInScreen(Screen[None]):
         choices.highlighted = marked
 
     def update_says(self, said: str | Text, note: str | Text) -> None:
-        """/update runs behind this screen. A sign-in that waits keeps its link. In a low
-        window a note takes the place of two lines that can be missed."""
+        """/update runs behind this screen. A sign-in that waits keeps its link, and why
+        one failed stays. In a low window what stands below takes the place of two lines
+        that can be missed."""
         if not self._signing:
-            self.say(Text.assemble(said, "\n", note) if note else said)
-            self.set_class(bool(note) and not self.has_class("-roomy"), "-noted")
+            below = [("\n", part) for part in (self._ended, note) if part]
+            self.say(Text.assemble(said, *chain.from_iterable(below)))
+            self.set_class(bool(below) and not self.has_class("-roomy"), "-noted")
 
     def say(self, text: str | Text, *, quiet: bool = False) -> None:
         self.remove_class("-noted")
@@ -952,7 +957,8 @@ class SignInScreen(Screen[None]):
 
     def _stopped(self, words: str) -> None:
         way = _say("gate_sign_in_again" if self.again else "gate_sign_in")
-        self.say(_say(words, choice=way))
+        self._ended = _say(words, choice=way)
+        self.say(self._ended)
         self._choices(True)
 
     def _failed(self) -> None:
@@ -964,6 +970,7 @@ class SignInScreen(Screen[None]):
     async def sign_in(self, runner: ProtocolTuiRunner, argv: tuple[str, ...]) -> None:
         self._heard = []
         self._raw.clear()
+        self._ended = ""
         self._choices(False)
         self.say("\n".join(_sign_in_wait_hints()))
         self._signing = True

@@ -135,6 +135,8 @@ def update_command(
             click.echo(
                 f"onex {plan.installed} is newer than {plan.target}; nothing was changed."
             )
+            if not check:
+                handler.remove_leftovers()
             return
         if check:
             click.echo(f"Latest version:    onex {plan.target}.")

@@ -28,6 +28,7 @@ from omnimarket.handlers.delegation_model_scope import write_model_scope
 from omnimarket.handlers.routing.delegation_backend_resolution import (
     ModelResolvedDelegationBackend,
 )
+from omnimarket.inference import local_byok_credential_adapter
 from omnimarket.models.delegation.model_size_band import EnumSizeBand
 from omnimarket.models.delegation.wire.model_attempt_configuration import (
     ModelAttemptConfiguration,
@@ -369,6 +370,12 @@ def test_ac201_a_part_of_a_task_goes_only_where_the_whole_may(
     assert ("cheap_cloud", True) in asked()
 
     if kept == "own models only":
+        store = (
+            tmp_path / "state" / "delegation.sqlite"
+        )  # all tests share the other one
+        monkeypatch.setattr(
+            local_byok_credential_adapter, "default_evidence_db_path", lambda: store
+        )
         write_model_scope("local")
     else:
         before = task_context.TaskContext(

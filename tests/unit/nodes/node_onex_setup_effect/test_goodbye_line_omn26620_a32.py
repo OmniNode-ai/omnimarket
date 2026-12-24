@@ -192,6 +192,14 @@ def test_ac221_the_tasks_are_counted_after_quitting(
                 f"Open it again with /resume in onex, {SEE_ALL}",
             ],
         ),
+        (
+            0.00004,
+            (UNKNOWN, None),
+            [
+                "onex: 1 task done · cost not measured",
+                f"Open it again with /resume in onex, {SEE_ALL}",
+            ],
+        ),
     ],
     ids=[
         "nothing done",
@@ -199,6 +207,7 @@ def test_ac221_the_tasks_are_counted_after_quitting(
         "one without a cost",
         "too little to show",
         "too little to show beside one",
+        "too little to show beside one without a cost",
     ],
 )
 def test_ac221_what_a_failed_task_cost_is_spent_too(
@@ -207,7 +216,7 @@ def test_ac221_what_a_failed_task_cost_is_spent_too(
     each: tuple[dict[str, object] | None, ...],
     said: list[str],
 ) -> None:
-    """G8: the report of a run whose answer was not taken, as ``onex delegate`` gives it."""
+    """G3, G8: the report of a run whose answer was not taken, as ``onex delegate`` gives it."""
     charged = {"cost_usd": cost, "cost_measured": True, "cost_savings_usd": 0.0}
     ended = {"status": "failed", "response": "", "metrics": charged}
     onex = _Onex()

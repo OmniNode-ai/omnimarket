@@ -515,16 +515,24 @@ def leave_an_old_onex(machine: Machine, place: str) -> None:
 
 
 @PLACES
+@pytest.mark.parametrize(
+    ("asked", "answer"),
+    [
+        ((), f"Version {OLD} already installed"),
+        (("--to", "0.0.1"), f"onex {OLD} is newer than 0.0.1; nothing was changed."),
+    ],
+    ids=["the same", "an older one"],
+)
 def test_ac228_what_a_killed_update_left_goes_although_nothing_is_newer(
-    machine: Machine, place: str
+    machine: Machine, place: str, asked: tuple[str, ...], answer: str
 ) -> None:
     """F21."""
     machine.install(_python(PYTHON))
     leave_an_old_onex(machine, place)
     for only_look in (True, False):
-        update = machine.update(*(["--check"] if only_look else []))
+        update = machine.update(*asked, *(["--check"] if only_look else []))
         said, _ = update.communicate(timeout=60)
-        assert f"Version {OLD} already installed" in said
+        assert answer in said
         assert bool(machine.leftovers()) is only_look, said
     assert machine.onex() == f"onex {OLD}"
 

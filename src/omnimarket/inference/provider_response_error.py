@@ -58,7 +58,7 @@ from omnimarket.handlers.provider_no_retry_marker import (
     provider_said_do_not_retry,
 )
 from omnimarket.handlers.provider_refusal_classification import (
-    _ACCOUNT_REFUSAL_KINDS,
+    CLASS_OF_REFUSAL,
     describe_provider_refusal,
     provider_refusal_kind,
     says_too_long,
@@ -202,19 +202,9 @@ def failure_class_for_status(
     from here.
     """
     kind = provider_refusal_kind(status_code, detail)
-    if kind == "billing":
-        return EnumDelegationFailureClass.PROVIDER_BILLING
-    if kind in ("rate_limit", "daily_quota"):
-        return EnumDelegationFailureClass.RATE_LIMITED
-    if kind == "bad_key":
-        return EnumDelegationFailureClass.PROVIDER_AUTH_FAILED
-    if kind in _ACCOUNT_REFUSAL_KINDS:
-        return EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED
-    if status_code == 404:
+    if status_code == 404 and kind in (None, "too_long"):
         return EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND
-    if kind == "too_long":
-        return EnumDelegationFailureClass.CONTEXT_TOO_LARGE
-    return None
+    return CLASS_OF_REFUSAL[kind] if kind else None
 
 
 #: OMN-20157. Failure classes that are a typed provider REFUSAL about the account,

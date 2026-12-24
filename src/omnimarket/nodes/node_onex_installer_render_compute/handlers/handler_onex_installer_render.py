@@ -1265,6 +1265,7 @@ install() {
                 newer)
                     out "onex $previous is newer than $ONEX_VERSION, so nothing was changed." \
                         "To move to the latest release, run:  onex update"
+                    remove_leftovers "${LIVE%/*}"
                     return 0
                     ;;
                 not-newer) ;;

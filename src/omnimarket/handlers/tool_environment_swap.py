@@ -70,9 +70,9 @@ def take_the_place(new: Path, live: Path) -> None:
 def copy_into_place(new: Path, live: Path) -> None:
     """Give a copy of new the place of live, when new is on another disk.
 
-    The copy has a name by which the next update or install removes it if this one is killed.
     The own layer of a container image cannot exchange folders: there the installed one goes
-    first, all of it or nothing, and the copy stays until it has the place.
+    first, when all of it can be removed. If that fails halfway, or this program is killed, the
+    copy is left, and the next update or install removes it by its name.
     """
     copy = live.with_name(f"onex-update-{os.getpid()}.new")
     whole = True

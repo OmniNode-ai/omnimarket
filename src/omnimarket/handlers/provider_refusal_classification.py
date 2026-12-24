@@ -150,11 +150,19 @@ _FOR_THE_ANSWER_TEXT: re.Pattern[str] = re.compile(
     r"(\d+) output tokens|(\d+) in the (?:completion|output)|is too large: (\d+)",
     re.IGNORECASE,
 )
-#: The refusal kinds that are about the ACCOUNT, not the key: the provider
-#: accepted the key and still said no.
-_ACCOUNT_REFUSAL_KINDS: frozenset[str] = frozenset(
-    {"moderation", "subscription", "suspended", "refused"}
-)
+#: The failure class of each kind of refusal. The last four are about the ACCOUNT, not
+#: the key: the provider accepted the key and still said no.
+CLASS_OF_REFUSAL: dict[str, EnumDelegationFailureClass] = {
+    "billing": EnumDelegationFailureClass.PROVIDER_BILLING,
+    "rate_limit": EnumDelegationFailureClass.RATE_LIMITED,
+    "daily_quota": EnumDelegationFailureClass.RATE_LIMITED,
+    "bad_key": EnumDelegationFailureClass.PROVIDER_AUTH_FAILED,
+    "too_long": EnumDelegationFailureClass.CONTEXT_TOO_LARGE,
+    "moderation": EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED,
+    "subscription": EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED,
+    "suspended": EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED,
+    "refused": EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED,
+}
 
 
 def _body_markers(text: str) -> tuple[set[str], set[str]]:

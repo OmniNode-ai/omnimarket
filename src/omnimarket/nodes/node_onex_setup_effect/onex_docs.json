@@ -269,7 +269,7 @@
         },
         {
           "key": "enter",
-          "does": "open the task"
+          "does": "flip the switch, or open a link"
         },
         {
           "key": "pgdn",

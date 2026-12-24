@@ -729,6 +729,7 @@ class OnexTui(OnexApp):
             return
         if plan.status is EnumOnexUpdateStatus.AHEAD:
             found(_say("update_ahead", installed=plan.installed, target=plan.target))
+            await asyncio.to_thread(updater.remove_leftovers)
             return
         found(_say("update_installed", version=plan.installed))
         wanted = await self.push_screen_wait(UpdateScreen(plan.target))
@@ -1858,7 +1859,10 @@ class OnexTui(OnexApp):
             if self._update_stop is not None:  # a second one would end it
                 running = Text(_say("update_running"), style=_style("warning"))
                 self._write(running)
-                self._tell_gate(self._update_said, running)
+                note = self._update_note
+                if running.plain not in note:
+                    note = Text.assemble(running, "\n", note) if note else running
+                self._tell_gate(self._update_said, note)
                 return
             self.run_worker(self._update_flow(), exclusive=True, group="update")
             return

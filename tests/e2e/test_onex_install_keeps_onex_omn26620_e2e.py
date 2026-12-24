@@ -380,15 +380,27 @@ def test_ac228_a_folder_of_commands_that_cannot_be_written(
 
 
 @PLACES
+@pytest.mark.parametrize(
+    ("asked", "answer"),
+    [
+        ({}, f"Version {OLD} already installed"),
+        ({"ONEX_VERSION": "0.0.1"}, f"onex {OLD} is newer than 0.0.1, so nothing"),
+    ],
+    ids=["the same", "an older one"],
+)
 def test_ac228_what_a_killed_install_left_goes_although_nothing_is_newer(
-    machine: Machine, install_line: Callable[..., _InstallLine], place: str
+    machine: Machine,
+    install_line: Callable[..., _InstallLine],
+    place: str,
+    asked: dict[str, str],
+    answer: str,
 ) -> None:
     """F21."""
     machine.install(_python(PYTHON))
     leave_an_old_onex(machine, place)
-    code, said = install_line().end()
+    code, said = install_line(**asked).end()
     assert code == 0, said
-    assert f"Version {OLD} already installed" in said
+    assert answer in said
     assert _leftovers(machine) == []
 
 

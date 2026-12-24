@@ -10,8 +10,10 @@ Added 2026-12-24 (OMN-26620 AC228), listed before the code: an update that runs 
 screen shows nothing here, neither its steps nor how it ended; Esc does not stop it; its
 lines cover the link of a sign-in, or one Esc ends the sign-in and the update together.
 Added 2026-12-25: that a download takes long is said only on the screen behind this one, or
-here with its end below the window; a second /update looks as if it did nothing; that the
-package list is read is not said here; the keys of this screen stay away after that note.
+here with its end below the window; a second /update looks as if it did nothing, or its
+answer takes the place of that note for good; the next step wipes away why a sign-in failed;
+that the package list is read is not said here; the keys of this screen stay away after that
+note.
 """
 
 from __future__ import annotations
@@ -242,6 +244,52 @@ async def test_ac228_a_second_update_on_the_first_screen_is_answered(
         assert _said(app).endswith(f"2:13 · esc cancel\n{answer}")
         assert len(updater.plans) == 1
         assert not updater.stopped.is_set()
+        note = _why_so_long()  # what is told later is not hidden by that answer
+        await asyncio.to_thread(updater.progress, _step(35, 192, note))
+        await _settle(pilot, lambda: _said(app).endswith(note))
+        for _ in range(2):  # and an answer does not hide it either
+            await pilot.press(*_keys("/update"), "enter")
+            await pilot.pause(0.1)
+        await asyncio.to_thread(updater.progress, _step(37, 193))
+        await _settle(pilot, lambda: "37%" in _said(app))
+        assert _said(app).endswith(f"3:13 · esc cancel\n{answer}\n{note}")
+        await pilot.pause(0.1)
+        window = " ".join(screen_text(app).split())
+        assert f"{answer} {' '.join(note.split())}" in window, window
+
+
+async def test_ac228_why_a_sign_in_failed_stays_while_an_update_runs(
+    disk: _Disk, updater: _Updater
+) -> None:
+    onex = _Onex(disk, code=1)
+    app = _app(onex)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await _update_here(pilot, app, updater)
+        await choose(pilot, app, "sign-in")
+        way = cli_tui._say("gate_sign_in")
+        failed = cli_tui._say("gate_failed", choice=way)
+        await _settle(pilot, lambda: failed in _said(app))
+        for step in (_step(33, 133), _step(35, 192, _why_so_long()), _step(37, 193)):
+            await asyncio.to_thread(updater.progress, step)
+        await _settle(pilot, lambda: "37%" in _said(app))
+        assert _said(app).endswith(f"3:13 · esc cancel\n{failed}\n{_why_so_long()}"), (
+            _said(app)
+        )
+        await pilot.pause(0.1)
+        window = " ".join(screen_text(app).split())
+        assert f"{failed} {' '.join(_why_so_long().split())}" in window, window
+        await pilot.press("escape")
+        await _settle(pilot, lambda: "was stopped" in _said(app))
+        stopped = f"The update was stopped. onex {OLD} is there."
+        assert _said(app) == f"{stopped}\n{failed}"
+        onex.hang = True
+        await choose(pilot, app, "sign-in")
+        await _settle(pilot, lambda: LINK in _said(app))
+        assert failed not in _said(app)
+        await pilot.press("escape")
+        cancelled = cli_tui._say("gate_cancelled", choice=way)
+        await _settle(pilot, lambda: _said(app) == cancelled)
+        assert _said(app) == cancelled
 
 
 @pytest.mark.parametrize("key", ["escape", "ctrl+c"])

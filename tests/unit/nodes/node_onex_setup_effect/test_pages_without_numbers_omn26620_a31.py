@@ -233,6 +233,22 @@ async def test_ac205_the_key_line_names_only_keys_that_act() -> None:
         assert _keys(the_app) == "space turn off · esc back · ? keys"
 
 
+async def test_ac205_the_key_window_says_what_enter_does() -> None:
+    """N4: no task is listed here any more, so Enter opens none."""
+    the_app = app()
+    async with the_app.run_test(size=(130, 38)) as pilot:
+        await start(pilot)
+        await command(pilot, "delegation")
+        await pilot.press("question_mark")
+        assert await until(pilot, lambda: bool(the_app.screen.query(".keys-group"))), (
+            screen_text(the_app)
+        )
+        await settle(pilot)
+        here = _flat(text_in(the_app, the_app.screen.query(".keys-group").first()))
+    assert "enter flip the switch, or open a link" in here, here
+    assert "open the task" not in here, here
+
+
 @pytest.mark.parametrize("size", SIZES)
 @pytest.mark.parametrize("running", [True, False], ids=["running", "stopped"])
 async def test_ac206_the_dashboard_page_shows_its_state_and_the_ways_to_open(

@@ -2075,7 +2075,7 @@ keys:
     page: delegation
     rows:
       - ["space", "turn delegation on or off"]
-      - ["enter", "open the task"]
+      - ["enter", "flip the switch, or open a link"]
       - ["pgdn", "read the rest of a long note"]
       - ["ctrl+s", "apply the switch again"]
   - title: Dashboard

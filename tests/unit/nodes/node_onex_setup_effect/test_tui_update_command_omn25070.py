@@ -404,10 +404,13 @@ async def test_ac228_a_second_update_leaves_the_running_one_alone(
         assert not updater.stopped.is_set()
 
 
+@pytest.mark.parametrize(
+    "status", [EnumOnexUpdateStatus.CURRENT, EnumOnexUpdateStatus.AHEAD]
+)
 async def test_ac228_an_update_with_nothing_newer_clears_what_a_killed_one_left(
-    updater: _Updater,
+    updater: _Updater, status: EnumOnexUpdateStatus
 ) -> None:
-    updater.status = EnumOnexUpdateStatus.CURRENT
+    updater.status = status
     app = _app()
     async with app.run_test(size=(80, 24)) as pilot:
         await _type(pilot, "/update")
