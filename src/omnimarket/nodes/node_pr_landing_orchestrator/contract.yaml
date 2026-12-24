@@ -664,10 +664,11 @@ state_machine:
       trigger: completion_bound_expired
 # OMN-20866: the orchestrator's operator config, read by the handler at start
 # (orchestration/contract_config.py). The canary is omnimarket:
-#   * enforce for reads and the arm. The landing controller and auto-merge.yml
-#     already arm omnimarket PRs with auto-merge; the effect completes an arm
-#     that is already in place without sending the mutation again, so a second
-#     arm path changes nothing on GitHub.
+#   * reads are always sent. The arm is sent only where a lane's overlay binds
+#     both the mode and the arm action to enforce (below). The landing controller
+#     and auto-merge.yml already arm omnimarket PRs with auto-merge; the effect
+#     completes an arm that is already in place without sending the mutation
+#     again, so a second arm path changes nothing on GitHub.
 #   * companion-exempt: omnimarket's change-control cut-over has landed (its dev
 #     ruleset and classic protection require no change-control context), so its
 #     PRs go from evaluation straight to the head-check read.
@@ -698,14 +699,14 @@ state_machine:
 #     dev branch of theirs requires conversation resolution. Their push prompts
 #     still start rows, so the watcher does not prompt them.
 # A lane's private overlay sets whether that lane acts (OMN-20867): the
-# enforce repositories' mode and the arm gate's action_mode are overlay
-# references whose inline default is the shipped value. A lane bound to
-# dry_run and report_only sends reads only, and arms nothing.
+# canary's mode and the arm gate's action_mode are overlay references whose
+# inline default does not act (OMN-20866): a lane that binds neither sends
+# reads only and arms nothing. A lane acts only when it binds enforce.
 landing_config:
   served_base_refs: [dev, main]
   github_mode: dry_run
   github_mode_by_repository:
-    OmniNode-ai/omnimarket: "${env.ONEX_PR_LANDING_GITHUB_MODE:enforce}"
+    OmniNode-ai/omnimarket: "${env.ONEX_PR_LANDING_GITHUB_MODE:dry_run}"
   dry_run_operations:
     - rerun_runs
     - update_branch
@@ -719,7 +720,7 @@ landing_config:
     - OmniNode-ai/omnimarket
     - OmniNode-ai/omnibase_infra
   arm_policy:
-    action_mode: "${env.ONEX_PR_LANDING_ARM_ACTION_MODE:enforce}"
+    action_mode: "${env.ONEX_PR_LANDING_ARM_ACTION_MODE:report_only}"
     kill_switch: false
 event_bus:
   version:
