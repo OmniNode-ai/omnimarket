@@ -15,6 +15,7 @@ import yaml
 
 from omnimarket.nodes.node_topic_archive_effect.handlers.handler_topic_archive import (
     HandlerTopicArchive,
+    contract_source_topics,
 )
 from omnimarket.topic_archive.codec import (
     decode_lines,
@@ -176,6 +177,67 @@ async def test_request_encryption_requirement_refuses_plaintext() -> None:
     ).handle(ModelTopicArchiveRequest(topics=[T], require_encryption=True))
     assert result.verdict is EnumArchiveVerdict.REFUSED
     assert sink.objects == {}
+
+
+FULL_TEXT_TOPICS = [
+    "onex.evt.omniclaude.hook-event.v1",
+    "onex.cmd.omniintelligence.content-captured.v1",
+]
+
+
+@pytest.mark.parametrize(
+    "requested", [[FULL_TEXT_TOPICS[0]], [FULL_TEXT_TOPICS[1]], None]
+)
+async def test_full_text_capture_topics_refuse_a_plaintext_cipher(
+    requested: list[str] | None,
+) -> None:
+    declared = contract_source_topics()
+    assert set(FULL_TEXT_TOPICS) <= set(declared)
+    reader = FakeTopic({t: [rec(t, 1, DAY1, b"full text")] for t in declared})
+    sink = MemorySink()
+    result = await HandlerTopicArchive(
+        reader=reader, sink=sink, cipher=NoArchiveCipher()
+    ).handle(ModelTopicArchiveRequest(topics=requested))
+    assert result.verdict is EnumArchiveVerdict.REFUSED
+    assert sink.objects == {}
+    assert reader.reads == 0
+
+
+async def test_full_text_capture_topics_archive_with_a_cipher() -> None:
+    reader = FakeTopic({t: [rec(t, 1, DAY1, b"full text")] for t in FULL_TEXT_TOPICS})
+    result = await HandlerTopicArchive(
+        reader=reader, sink=MemorySink(), cipher=XorCipher()
+    ).handle(ModelTopicArchiveRequest(topics=FULL_TEXT_TOPICS))
+    assert result.verdict is EnumArchiveVerdict.VERIFIED
+    assert [f.manifest.topic for f in result.files] == FULL_TEXT_TOPICS
+
+
+def test_plaintext_staging_selection_leaves_out_the_full_text_topics() -> None:
+    from omnimarket.nodes.node_topic_archive_effect.handlers.handler_topic_archive import (
+        plaintext_eligible_topics,
+    )
+
+    selected = plaintext_eligible_topics()
+    assert not set(FULL_TEXT_TOPICS) & set(selected)
+    assert set(selected) | set(FULL_TEXT_TOPICS) == set(contract_source_topics())
+    script = Path(__file__).resolve().parents[1] / "scripts" / "topic_archive"
+    assert (
+        "--plaintext-eligible-only"
+        in (script / "lab-archive-to-staging.sh").read_text()
+    )
+
+
+def test_daily_lab_schedule_is_declared_encrypted_with_no_key_value() -> None:
+    text = (NODES / "node_topic_archive_effect" / "contract.yaml").read_text()
+    contract = yaml.safe_load(text)
+    schedule = contract["schedule"]
+    assert schedule["cadence"]["on_calendar"].startswith("*-*-* ")
+    assert schedule["sink"] == "local_dir"
+    assert schedule["cipher"] == "age-x25519"
+    sink = contract["config"]["topic_archive"]["sinks"][schedule["sink"]]
+    assert schedule["recipient_ref"] == sink["age_recipient_ref"]
+    assert "age1" not in text
+    assert "AGE-SECRET-KEY" not in text
 
 
 async def test_day_filter_archives_only_requested_days() -> None:

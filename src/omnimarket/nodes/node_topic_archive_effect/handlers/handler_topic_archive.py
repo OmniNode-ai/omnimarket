@@ -64,11 +64,26 @@ from omnimarket.topic_archive.protocols import (
 _CONTRACT = Path(__file__).resolve().parents[1] / "contract.yaml"
 
 
+def _contract_topic_list(key: str) -> list[str]:
+    data = yaml.safe_load(_CONTRACT.read_text(encoding="utf-8"))
+    topics: list[str] = list(data["config"]["topic_archive"][key])
+    return topics
+
+
 def contract_source_topics() -> list[str]:
     """The topics this node archives by default, as its contract declares them."""
-    data = yaml.safe_load(_CONTRACT.read_text(encoding="utf-8"))
-    topics: list[str] = list(data["config"]["topic_archive"]["source_topics"])
-    return topics
+    return _contract_topic_list("source_topics")
+
+
+def contract_encrypted_only_topics() -> list[str]:
+    """The full-text topics that are never archived with a plaintext cipher."""
+    return _contract_topic_list("encrypted_only_topics")
+
+
+def plaintext_eligible_topics() -> list[str]:
+    """The source topics a run without a cipher may name."""
+    refused = set(contract_encrypted_only_topics())
+    return [t for t in contract_source_topics() if t not in refused]
 
 
 @dataclass
@@ -118,6 +133,17 @@ class HandlerTopicArchive:
                 topics=topics,
                 detail=(
                     "refused: the sink or the request requires encryption and the "
+                    "cipher is 'none'; nothing was read or written"
+                ),
+            )
+        full_text = sorted(set(topics) & set(contract_encrypted_only_topics()))
+        if plaintext and full_text:
+            return ModelTopicArchiveResult(
+                verdict=EnumArchiveVerdict.REFUSED,
+                sink_location=self._sink.location,
+                topics=topics,
+                detail=(
+                    f"refused: {', '.join(full_text)} carry full text and the "
                     "cipher is 'none'; nothing was read or written"
                 ),
             )
