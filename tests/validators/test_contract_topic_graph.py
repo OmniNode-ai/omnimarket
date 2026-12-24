@@ -1751,7 +1751,7 @@ def test_command_topic_without_reader_list_matches_the_graph() -> None:
     listed = _unread_entries()
     assert _entry_problems(listed) == []
     if _checkout_tier_available():
-        unread, replies = _unread(build_graph().nodes)
+        unread, replies = _unread(_real_graph().nodes)
         assert _list_problems(unread, listed, replies) == []
         return
     nodes = _repo_nodes()
@@ -1874,3 +1874,25 @@ def test_command_topic_without_reader_undeclared_reply_mark_is_refused() -> None
     assert len(_list_problems(unread, [entry], declared)) == 1
     entry["reply_declared_by"] = [_PLANTED_SENDER]
     assert _list_problems(unread, [entry], declared) == []
+
+
+def test_command_topic_without_reader_ceiling_holds_only_listed_pairs() -> None:
+    """A pair left here after its entry is gone would let the entry come back."""
+    listed_pairs = {
+        (entry["topic"], sender)
+        for entry in _unread_entries()
+        for sender in entry["senders"]
+    }
+    missing = sorted(set(_MAY_BE_UNREAD) - listed_pairs)
+    assert missing == [], f"Remove the following pairs from _MAY_BE_UNREAD: {missing}"
+
+
+@pytest.mark.parametrize("field", ["senders", "owner", "reason", "reading"])
+def test_command_topic_without_reader_entry_missing_a_field_is_refused(
+    field: str,
+) -> None:
+    entry = _entry(_PLANTED_CMD_TOPIC, _PLANTED_SENDER)
+    del entry[field]
+    problems = _entry_problems([entry])
+    assert problems
+    assert any("only shrink" not in p for p in problems)
