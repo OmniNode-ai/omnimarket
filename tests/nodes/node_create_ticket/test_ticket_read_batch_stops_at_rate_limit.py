@@ -14,6 +14,7 @@ import email.message
 import json
 import urllib.error
 from pathlib import Path
+from typing import cast
 
 import httpx
 import pytest
@@ -28,6 +29,9 @@ from omnimarket.models.model_ticket_io import (
     ModelTicketBatchEntry,
 )
 from omnimarket.nodes.node_create_ticket import HandlerCreateTicket
+from omnimarket.nodes.node_create_ticket.handlers.handler_create_ticket import (
+    LinearTicketClientProtocol,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -108,13 +112,15 @@ def _ids(count: int) -> list[str]:
 
 
 def _read_batch(
-    linear: _Linear, count: int, **handler_fields: object
+    linear: _Linear, count: int, chain: _Chain | None = None
 ) -> list[ModelTicketBatchEntry]:
     tracker = AdapterLinearGraphQLProjectTracker(
         api_key="unit-test-key",
         client=httpx.AsyncClient(transport=httpx.MockTransport(linear)),
     )
-    handler = HandlerCreateTicket(tracker=tracker, **handler_fields)  # type: ignore[arg-type]
+    handler = HandlerCreateTicket(
+        linear_client=cast("LinearTicketClientProtocol | None", chain), tracker=tracker
+    )
     request = ModelCreateTicketRequest.model_validate(
         {"operation": "read_batch", "ticket_ids": _ids(count)}
     )
@@ -140,7 +146,7 @@ def test_recorded_batch_stops_posting_at_the_first_rate_limit_answer() -> None:
 def test_a_rate_limited_chain_read_stops_the_batch() -> None:
     linear = _Linear(RECORDED_TICKETS)
     chain = _Chain(rate_limited=True)
-    batch = _read_batch(linear, RECORDED_TICKETS, linear_client=chain)
+    batch = _read_batch(linear, RECORDED_TICKETS, chain=chain)
     bound = _contract_bound()
     assert linear.posts <= bound
     assert chain.calls <= bound
@@ -160,16 +166,14 @@ def test_the_settings_store_bounds_how_many_reads_run_at_once(
     )
     linear = _Linear(RECORDED_TICKETS)
     chain = _Chain(rate_limited=False)
-    batch = _read_batch(linear, 20, linear_client=chain)
+    batch = _read_batch(linear, 20, chain=chain)
     assert all(e.read for e in batch)
     assert linear.most_in_flight == 3
 
 
 def test_the_contract_bounds_reads_when_the_store_holds_no_record() -> None:
     linear = _Linear(RECORDED_TICKETS)
-    batch = _read_batch(
-        linear, RECORDED_TICKETS, linear_client=_Chain(rate_limited=False)
-    )
+    batch = _read_batch(linear, RECORDED_TICKETS, chain=_Chain(rate_limited=False))
     assert all(e.read for e in batch)
     assert linear.most_in_flight == _contract_bound()
 
@@ -183,7 +187,7 @@ def test_an_error_that_is_no_rate_limit_does_not_stop_the_batch() -> None:
             return await super().__call__(request)
 
     linear = _OneBroken(RECORDED_TICKETS)
-    batch = _read_batch(linear, 40, linear_client=_Chain(rate_limited=False))
+    batch = _read_batch(linear, 40, chain=_Chain(rate_limited=False))
     assert linear.posts == 40
     assert [e.ticket_id for e in batch if not e.read] == ["OMN-28001"]
     assert batch[1].unread_reason == "InfraConnectionError"
