@@ -5,16 +5,10 @@
 WHY THIS EXISTS BESIDE THE UNIT TESTS. The unit suite
 (``test_omn18198_mirror_catchup_race.py``) drives a fake reader, which is the
 right shape for asserting the DECISION -- wait, or refuse, and which refusal.
-It cannot assert the two things only a real connection can settle:
+It cannot assert what only a real connection can settle:
 
-* that ``max(observed_at)`` over the real relation comes back as an aware
-  ``datetime`` that is comparable to an event timestamp at all. A mock returns
-  whatever the test hands it; Postgres returns what the column's type says, and
-  a naive/aware mismatch raises ``TypeError`` at the comparison rather than
-  failing a leg. That class of defect (str-vs-datetime on a projection column)
-  is what OMN-15905 cost.
-* that the two lookups the resolver now makes -- the row read and the watermark
-  read -- both work against the shipped migration's actual column names.
+* that the row read works against the shipped migration's actual column names, and
+  that a row written by the shipped writer partway through the wait is found.
 
 THE RACE IS PRODUCED, NOT SIMULATED. The in-window tenant's ``TENANT_CREATED``
 is replayed through the REAL projection writer partway through the wait, so the
@@ -44,14 +38,13 @@ from uuid import UUID, uuid4
 import asyncpg
 import pytest
 
+from omnimarket.handlers import tenant_mirror_catchup_limit as catchup_limit
 from omnimarket.nodes.node_projection_tenant_registry.handlers.handler_tenant_registry_projection import (
     HandlerTenantRegistryProjectionRunner,
 )
-from omnimarket.projection import tenant_registry_resolution as resolution
 from omnimarket.projection.runner import MessageMeta
 from omnimarket.projection.tenant_registry_resolution import (
     TenantRegistryResolutionError,
-    async_registry_mirror_watermark,
     async_resolve_write_tenant_uuid,
 )
 
@@ -66,6 +59,8 @@ _MIRROR_MIGRATION = (
 )
 
 _TOPIC = "onex.tenant.events"
+#: Stands in for the settings store's catch-up limit (OMN-22629).
+_LIMIT_SECONDS = 10.0
 
 # Synthetic identities over RFC 2606 `.invalid` names, so neither is anyone's
 # real identifier -- the mechanism under test needs no real one (the reasoning
@@ -193,23 +188,11 @@ async def _mirror_schema() -> AsyncIterator[_SerializedSchemaDb]:
         await conn.close()
 
 
-@pytest.mark.integration
-@pytest.mark.asyncio
-async def test_the_watermark_comes_back_aware_and_comparable() -> None:
-    """The premise every other assertion rests on, measured not assumed.
-
-    ``observed_at`` is TIMESTAMPTZ in the shipped migration, so asyncpg must
-    decode it as an AWARE datetime. If it came back naive, every comparison the
-    resolver makes would raise ``TypeError`` at runtime and the fix would turn
-    an attribution defect into a crash -- exactly the str-vs-datetime class
-    OMN-15905 paid for on a different column.
-    """
-    async with _mirror_schema() as conn:
-        watermark = await async_registry_mirror_watermark(conn)
-        assert isinstance(watermark, datetime)
-        assert watermark.tzinfo is not None, "TIMESTAMPTZ must decode as aware"
-        # The comparison the resolver actually performs must not raise.
-        assert watermark < datetime.now(UTC) + timedelta(hours=1)
+@pytest.fixture(autouse=True)
+def _stored_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        catchup_limit, "stored_catchup_limit_seconds", lambda: _LIMIT_SECONDS
+    )
 
 
 @pytest.mark.integration
@@ -228,15 +211,11 @@ async def test_a_settled_tenant_resolves_against_the_real_relation() -> None:
 async def test_a_tenant_mirrored_mid_wait_is_attributed_not_quarantined() -> None:
     """THE RACE, produced against a real relation rather than simulated.
 
-    The event is stamped AFTER the mirror's current watermark, so the resolver
-    can see the mirror is behind it. The tenant is then materialised through
-    the real projection writer while the resolver is waiting. Before this fix
-    the first miss was terminal and the terminal was quarantined.
+    The tenant is materialised through the real projection writer while the
+    resolver is waiting. Before OMN-18198 the first miss was terminal.
     """
     async with _mirror_schema() as conn:
-        watermark = await async_registry_mirror_watermark(conn)
-        assert watermark is not None
-        event_at = watermark + timedelta(seconds=1)
+        event_at = datetime.now(UTC)
 
         async def _mint_after_a_moment() -> None:
             await asyncio.sleep(0.4)
@@ -261,17 +240,10 @@ async def test_a_tenant_mirrored_mid_wait_is_attributed_not_quarantined() -> Non
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-async def test_a_caught_up_mirror_refuses_a_never_minted_tenant_at_once() -> None:
-    """The other half, and the one that protects throughput.
-
-    The event predates the watermark, so the mirror has demonstrably processed
-    everything up to it. A tenant it does not hold was never minted: refuse
-    immediately, with the unknown-tenant message, and do not spend the window.
-    """
+async def test_a_stale_event_for_a_never_minted_tenant_is_refused_at_once() -> None:
+    """The half that protects throughput: an event past the limit is not waited for."""
     async with _mirror_schema() as conn:
-        watermark = await async_registry_mirror_watermark(conn)
-        assert watermark is not None
-        stale_event = watermark - timedelta(minutes=5)
+        stale_event = datetime.now(UTC) - timedelta(minutes=5)
 
         started = asyncio.get_running_loop().time()
         with pytest.raises(TenantRegistryResolutionError) as caught:
@@ -280,10 +252,5 @@ async def test_a_caught_up_mirror_refuses_a_never_minted_tenant_at_once() -> Non
             )
         elapsed = asyncio.get_running_loop().time() - started
 
-        assert "OMN-16831" in str(caught.value), (
-            "a caught-up mirror yields the unknown-tenant refusal"
-        )
-        assert elapsed < resolution.MIRROR_CATCHUP_DEADLINE_SECONDS / 2, (
-            "it must refuse at once rather than spending the window; a stall "
-            "on every unknown tenant is how this guard would wedge a partition"
-        )
+        assert "was not waited for" in str(caught.value)
+        assert elapsed < _LIMIT_SECONDS / 2

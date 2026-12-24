@@ -99,6 +99,20 @@ handler_routing:
         module: omnimarket.nodes.node_projection_delegation.handlers.handler_runtime_writer
       handler_module: omnimarket.nodes.node_projection_delegation.handlers.handler_runtime_writer
 
+# OMN-22629: the one setting the tenant resolver reads for this writer, and only for a record
+# whose tenant row is missing. The contract names it and holds no value; a value that cannot be
+# read leaves the record uncommitted for a retry.
+settings:
+  tenant_mirror_catchup_limit:
+    overlay_id: tenant_mirror_catchup_limit
+    model: omnimarket.models.tenant_mirror_catchup_policy.ModelTenantMirrorCatchupLimit
+    key: limit_seconds
+    type: float
+    unit: seconds after the event time
+    meaning: >-
+      A delegation record whose tenant row is missing is waited for until the row is there or this
+      long after the event's own time.
+
 descriptor:
   node_archetype: reducer
   purity: effectful
