@@ -65,6 +65,9 @@ outputs:
 terminal_event: onex.evt.omnimarket.routing-complexity-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.routing-complexity-requested.v1
+  # Called as a function in the caller's process; a command caller is owed below.
+  callers:
+    - path: src/omnimarket/nodes/node_delegated_code_edit_orchestrator/handlers/code_job.py
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.routing-complexity-requested.v1

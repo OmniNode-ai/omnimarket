@@ -38,6 +38,10 @@ descriptor:
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.delegation-split-requested.v1
+  # Called as a function in the caller's process; a command caller is owed below.
+  callers:
+    - path: src/omnimarket/nodes/node_delegated_code_edit_orchestrator/handlers/code_job.py
+    - path: src/omnimarket/nodes/node_delegate_skill_orchestrator/handlers/handler_shrink_retry.py
 terminal_event: onex.evt.omnimarket.delegation-split-completed.v1
 
 event_bus:
