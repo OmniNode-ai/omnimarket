@@ -884,27 +884,34 @@ def placement_shortfall(
 
 
 class _Room:
-    """The lines a run may still place. A refused line gives its slot to the next one, and a line waits only while a slot
-    may come back from one being placed."""
+    """The lines a run may still place: it starts lines until ``target`` of them are placed, never holding or placing more
+    than ``limit`` at once. A refused line gives its slot to the next one, and a line waits only while a slot may come back
+    from one being placed. With ``limit`` above ``target`` the refusals of a wave do not each cost a second wave."""
 
-    def __init__(self, slots: int) -> None:
-        self._free = slots
+    def __init__(self, target: int, limit: int) -> None:
+        self._target = target
+        self._limit = max(target, limit)
+        self._held = 0
         self._placing = 0
         self._changed = Condition()
 
+    def _free(self) -> bool:
+        return self._held < self._target and self._held + self._placing < self._limit
+
     def take(self) -> bool:
         with self._changed:
-            self._changed.wait_for(lambda: self._free > 0 or self._placing == 0)
-            if self._free == 0:
+            self._changed.wait_for(
+                lambda: self._free() or self._held >= self._target or self._placing == 0
+            )
+            if not self._free():
                 return False
-            self._free -= 1
             self._placing += 1
             return True
 
     def settle(self, *, placed: bool) -> None:
         with self._changed:
             self._placing -= 1
-            self._free += 0 if placed else 1
+            self._held += 1 if placed else 0
             self._changed.notify_all()
 
 
@@ -918,11 +925,14 @@ def launch_tick(
     now: Callable[[], datetime],
     on_refused: RefusedHook | None = None,
     fill: int | None = None,
+    limit: int | None = None,
     already_met: AlreadyMet | None = None,
 ) -> ModelLaneQueueLaunch:
     """Place the leased lines and settle each, until ``start_by``: no placement starts after it, and its line goes back
-    uncounted. At most ``fill`` lines are placed (every leased one when it is None), so a run may lease more lines than its
-    room and still never pass it: a refused line's slot goes to the next, and the lines left over go back uncounted. A worker that finishes a line takes the next leased one, so a refused line costs only its own attempt. Once
+    uncounted. Lines start until ``fill`` are placed (every leased one when it is None), so a run may lease more lines than its
+    room: a refused line's slot goes to the next, and the lines left over go back uncounted. ``limit`` is the most lines
+    placed or being placed at once, ``fill`` when None; a caller whose ceiling is above its floor passes the ceiling's room,
+    so more lines are tried side by side and the run may pass ``fill`` by the lines already in flight, never ``limit``. A worker that finishes a line takes the next leased one, so a refused line costs only its own attempt. Once
     ``bounds.max_stop_answers_in_a_row`` placements in a row find no host, or that this host cannot place, the lines not
     yet started go back; a placed line starts the count again. A host-pinned line that finds no host asked one host
     only, so it is not counted."""
@@ -931,7 +941,8 @@ def launch_tick(
     counting = Lock()
     out_of_time = Event()
     started: list[str] = []
-    room = _Room(plan.leased if fill is None else fill)
+    target = plan.leased if fill is None else fill
+    room = _Room(target, target if limit is None else limit)
 
     def one(lane: str) -> ModelLaneQueuePlacement:
         if not room.take():
