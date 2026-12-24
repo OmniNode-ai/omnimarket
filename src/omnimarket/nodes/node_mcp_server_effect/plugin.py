@@ -30,7 +30,7 @@ PACKAGE = "omnimarket.nodes.node_mcp_server_effect"
 PLUGIN_ID = "mcp_registry_reader"
 
 
-class PluginMcpRegistryReader:
+class PluginMcpToolReader:
     """Registers ``ProtocolMcpRegistryReader``; wires no dispatcher and no consumer."""
 
     @property

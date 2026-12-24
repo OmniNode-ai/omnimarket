@@ -37,9 +37,6 @@ from omnimarket.handlers.container.container_overlay_dependencies import (
     packaged_contract_value,
     packaged_factory,
 )
-from omnimarket.nodes.node_mcp_server_effect.handlers.adapter_mcp_event_bus import (
-    AdapterMcpEventBus,
-)
 from omnimarket.nodes.node_mcp_server_effect.handlers.handler_mcp_tool_call_admission import (
     HandlerMcpToolCallAdmission,
 )
@@ -48,6 +45,9 @@ from omnimarket.nodes.node_mcp_server_effect.handlers.handler_mcp_tool_call_disp
 )
 from omnimarket.nodes.node_mcp_server_effect.handlers.handler_mcp_tools_list import (
     HandlerMcpToolsList,
+)
+from omnimarket.nodes.node_mcp_server_effect.handlers.mcp_runtime_bus import (
+    McpRuntimeBus,
 )
 from omnimarket.nodes.node_mcp_server_effect.models.model_mcp_tool_dispatch import (
     ModelMcpToolDispatchRequest,
@@ -332,9 +332,7 @@ def create_mounted_app(
     """
     if dependencies is not None:
         if bus_client is None:
-            bus_client = AdapterMcpEventBus(
-                dependencies.get("ProtocolEventBusPublisher")
-            )
+            bus_client = McpRuntimeBus(dependencies.get("ProtocolEventBusPublisher"))
         if reader is None:
             reader = dependencies.get("ProtocolMcpRegistryReader")
     built: ASGIApp | None = None

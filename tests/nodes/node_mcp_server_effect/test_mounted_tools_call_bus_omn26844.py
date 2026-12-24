@@ -37,7 +37,7 @@ from omnimarket.nodes.node_mcp_server_effect.models.model_mcp_tools_list import 
     ModelMcpRegistryRow,
     ModelMcpToolEntry,
 )
-from omnimarket.nodes.node_mcp_server_effect.plugin import PluginMcpRegistryReader
+from omnimarket.nodes.node_mcp_server_effect.plugin import PluginMcpToolReader
 
 CONTRACT = Path(http_app.__file__).parents[1] / "contract.yaml"
 COMMAND = "onex.cmd.omnimarket.mount-echo.v1"
@@ -86,7 +86,7 @@ async def _resolve(bus: EventBusInmemory) -> Any:
     container = ModelONEXContainer()
     assert container.service_registry is not None
     await container.service_registry.register_instance(ProtocolEventBusPublisher, bus)
-    wired = await PluginMcpRegistryReader().wire_handlers(
+    wired = await PluginMcpToolReader().wire_handlers(
         ModelDomainPluginConfig(
             container=container,
             event_bus=bus,
