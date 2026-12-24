@@ -324,6 +324,7 @@ def _nothing_left_out(app: OnexTui) -> None:
     """What is not in the window has no room there, and free rows go before any words."""
     _all_seen(app)
     window = screen_text(app)
+    assert app.screen.max_scroll_y == 0, f"a part is below the edge\n{window}"
     words = " ".join(window.split())
     welcome = tui_design().welcome
     under = {line in words for line in (welcome.headline, welcome.subline)}
@@ -378,6 +379,9 @@ async def test_ac228_the_first_screen_leaves_out_only_what_has_no_room(
 
         await pilot.pause(0.3)
         await in_every_height()
+        await pilot.press(*_keys("/update"), *"a" * 80)  # longer than its box is wide
+        await in_every_height()
+        await pilot.press("escape")
         await _update_here(pilot, app, updater)
         await in_every_height()
         await asyncio.to_thread(updater.progress, _step(35, 192, _why_so_long()))

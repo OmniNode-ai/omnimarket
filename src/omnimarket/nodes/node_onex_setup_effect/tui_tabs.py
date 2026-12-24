@@ -894,9 +894,11 @@ class SignInScreen(Screen[None]):
         rows = self.query_one("#gate-row").styles.margin.top
         for part in self.query(_GATE_PARTS):
             if part.display:
-                edge = part.styles.gutter
+                edge, own = part.styles.gutter, part.styles.width
+                wide = int(own.resolve(size, size)) if own else size.width
+                inside = min(wide, size.width) - edge.width
                 rows += part.styles.margin.top + edge.height
-                rows += part.get_content_height(size, size, size.width - edge.width)
+                rows += part.get_content_height(size, size, inside)
         return rows
 
     def update_says(self, said: str | Text, *below: str | Text) -> None:
