@@ -47,6 +47,8 @@ def read_ledger_rows_range_via_node(
     until: datetime | None = None,
     *,
     kinds: tuple[str, ...] = (),
+    lanes: tuple[str, ...] = (),
+    terms: tuple[str, ...] = (),
     runner: ProtocolRunner = _default_runner,
     timeout_s: float | None = None,
 ) -> tuple[str, ...]:
@@ -54,6 +56,9 @@ def read_ledger_rows_range_via_node(
 
     The history read: a range wider than the store holds is a refused loader run, so it is
     :class:`LedgerRowsUnreadableError` like any unanswered read, never a short answer.
+
+    ``lanes`` and ``terms`` narrow the range: the loader reads each one on its own and returns a
+    row once.
     """
     argv = [sys.executable, "-m", ROWS_LOADER_MODULE, "--reader", reader]
     argv += ["--since", _stamp(since)]
@@ -61,6 +66,10 @@ def read_ledger_rows_range_via_node(
         argv += ["--until", _stamp(until)]
     for kind in kinds:
         argv += ["--kind", kind]
+    for lane in lanes:
+        argv += ["--lane", lane]
+    for term in terms:
+        argv += ["--term", term]
     return _run(
         argv, reader, runner, DEFAULT_TIMEOUT_S if timeout_s is None else timeout_s
     )
