@@ -51,8 +51,8 @@ def _noted(stream, Loader):
         while "/yaml/" in caller.f_code.co_filename or caller.f_code.co_filename == __file__:
             caller = caller.f_back
         name = caller.f_code.co_filename
-        if "/omnimarket/" in name:
-            line = f"{time.time()}\\t{len(text)}\\t{name.rsplit('/omnimarket/', 1)[1]}\\n"
+        if "/src/omnimarket/" in name:
+            line = f"{time.time()}\\t{len(text)}\\t{name.rsplit('/src/omnimarket/', 1)[1]}\\n"
             with open(os.environ["ONEX_TEST_NOTES"], "a", encoding="utf-8") as notes:
                 notes.write(line)
     return _real(text, Loader)
