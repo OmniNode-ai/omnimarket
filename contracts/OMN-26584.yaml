@@ -1,0 +1,45 @@
+schema_version: 1.0.0
+ticket_id: OMN-26584
+title: The ledger-file census ratchet drops the rows of the cleared disk-gc, deploy-agent and lab-alarm files
+summary: The census node's --lower drops the omnibase_infra ratchet rows of files that no longer hold an executable reader or writer of the ledger file, taking the repository total from 18 to 12. The infra files themselves were changed earlier. Binds AC1 only. AC2 and AC3 are tests of the infra unit files and are not claimed here.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn26584-census-rows
+    statement: The census lists none of the five group files as a runtime hit and their ratchet rows are lowered.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: the census node run over a omnibase_infra worktree lists none of the 5 group files as a runtime hit, and the shrink-only ratchet rows of the cleared files are lowered -- falsifier: ONEX_LEDGER_CENSUS_ROOT set and uv run python -m omnimarket.nodes.node_work_ledger_file_census_effect --packaged-overlay --register omnibase_infra --directory omnibase_infra=<worktree> --verbose, grep of the group paths, run first on origin/dev as the positive control'
+evidence_requirements:
+  - kind: tests
+    description: The cleared-row cases and the per-file ratchet tests pass.
+    command: uv run pytest tests/unit/nodes/node_work_ledger_file_census_effect/test_omn26584_cleared_rows.py tests/unit/nodes/node_work_ledger_file_census_effect/test_per_file_ratchet.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+  - id: dod-omn26584-ac1
+    description: No ratchet row stands for any of the five group files and the infra total equals its rows; the cases fail on the merge base, where four of the rows still stand. The census run over an infra worktree needs a second clone and is recorded in the pull request body. The second check is the deploy check the hosted runner can run; it reads the ratchet file at the head from the repository and requires the lowered infra total, which is 18 on the merge base.
+    source: manual
+    binds_ac:
+      - AC1
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_work_ledger_file_census_effect/test_omn26584_cleared_rows.py -q --no-cov --tb=line
+        cwd: .
+      - check_type: command
+        check_value: >-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_work_ledger_file_census_effect/ratchet.yaml?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -xF "  omnibase_infra: 12" > /dev/null'
+        cwd: .
+  - id: dod-omn26584-integration-proof-lab
+    description: Hosted CI cannot reach a lab host, so only the local Done gate runs this unbound check. It runs the cleared-row and per-file ratchet tests at the sha on a lab host through the lab work runner.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26584 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_work_ledger_file_census_effect/test_omn26584_cleared_rows.py tests/unit/nodes/node_work_ledger_file_census_effect/test_per_file_ratchet.py -q --no-cov -n 0 -p no:randomly
+        cwd: .

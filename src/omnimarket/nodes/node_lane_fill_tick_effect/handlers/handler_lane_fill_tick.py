@@ -190,7 +190,9 @@ class HandlerLaneFillTick:
 
         try:
             plan = self._plan(lease, lanes)
-            launched = self._launch(plan, placer, room)
+            # The floor is the target and the ceiling the bound: lines are tried side by side up to the ceiling's room, so the
+            # refused ones of a wave cost no second wave inside the pass's short start window (OMN-19998).
+            launched = self._launch(plan, placer, room, max(0, ceiling - running))
         except LaneQueueError as exc:
             return self._floor_of_refusal(
                 refused(
@@ -224,8 +226,13 @@ class HandlerLaneFillTick:
             ModelFloorBackfillRequest(
                 count=running + launched.placed,
                 floor=min(request.min_lanes, ceiling),
-                pending=plan.pending,
+                pending=plan.pending - launched.placed,
+                unfilled=max(0, room - launched.placed),
                 claimed_tickets=tuple(sorted(lanes.claimed_tickets)),
+                remote_claims=lanes.remote_claims,
+                running_claims=tuple(
+                    c for c in lanes.open_claims if c.lane in settled.running
+                ),
             )
         )
         return result.model_copy(

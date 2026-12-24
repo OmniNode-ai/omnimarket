@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27973"
+title: "Lab hosts carry initdb and pg_ctl through a declared host capability, so units that need a scratch PostgreSQL are placed and pass"
+summary: >-
+  The net units host installer gains one unit kind, server-package: an overlay declares one PostgreSQL server package,
+  the binaries it must provide and the hosts that carry it. The installer refuses a host the declaration does not list,
+  a package the contract does not allow and any host that is not Linux, installs the package through the package
+  manager with no default database cluster, links each packaged binary into /usr/local/bin, and reads each binary back
+  as one typed record that names the missing ones. The declaration that names the
+  lab hosts (AC1) and the proof on every listed host (AC3) are not part of this change.
+delivers: ["AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27973-postgres-capability"
+    statement: >-
+      A host capability for the PostgreSQL server binaries is declared as data and read back per host.
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: the host installer's readback reports initdb and pg_ctl present or absent per host as one typed record, so a host that lacks them is named with the missing binary -- falsifier: uv run pytest tests/nodes -q -k postgres_capability_readback in omnimarket"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27973-ac2-typed-readback-names-missing"
+    description: "A declared host without the binaries reads missing with the binary named in one typed record; a host with both reads present."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes -q -p no:cacheprovider --no-cov -k postgres_capability_readback"
+        cwd: "."
+  - id: "dod-omn27973-integration-proof"
+    description: "The change runs on a lab host at the head sha through the lab work bus: the node's focused tests pass there, including the node run as deployed (python -m, request on stdin) refusing an unlisted host with the typed reason."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27973 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_installer_net_units/test_host_net_units_postgres_capability.py -q -p no:cacheprovider --no-cov'
+        cwd: "."

@@ -337,6 +337,60 @@ def test_no_kafka_the_real_lifespan_serves_without_a_broker_or_database(
 
 
 @pytest.mark.unit
+def test_no_kafka_the_real_lifespan_answers_a_projection_read_from_the_table(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The real app, real lifespan, no broker: a read is answered from the table.
+
+    The Kafka consumer constructor records any call and fails the test, and
+    the pool is faked only at ``asyncpg.create_pool`` so the real lifespan
+    builds the real row source. No dependency overrides are used.
+    """
+    import aiokafka
+
+    consumer_calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+
+    def _consumer(*args: Any, **kwargs: Any) -> None:
+        consumer_calls.append((args, kwargs))
+        raise AssertionError("the projection API constructed a Kafka consumer")
+
+    monkeypatch.setattr(aiokafka, "AIOKafkaConsumer", _consumer)
+    monkeypatch.setenv("KAFKA_BOOTSTRAP_SERVERS", "127.0.0.1:1")
+    monkeypatch.setenv(DEFAULT_DSN_ENV, "postgresql://unused/db")
+    monkeypatch.setenv("OMNINODE_INTERNAL_DB_URL", "postgresql://unused/db")
+    pool = _FakePool(
+        [
+            {
+                "projection_cursor": 1,
+                "consumer_group": "consumer-flow",
+                "window_end": datetime.now(UTC),
+            }
+        ]
+    )
+
+    async def _create_pool(*args: Any, **kwargs: Any) -> _FakePool:
+        return pool
+
+    monkeypatch.setattr(asyncpg, "create_pool", _create_pool)
+    monkeypatch.setattr(
+        api_server, "build_projection_topic_map", lambda: {_FLOW: _flow_cfg()}
+    )
+
+    with TestClient(app) as client:
+        health = client.get("/health")
+        read = client.get(f"/projection/{_FLOW}")
+
+    assert health.status_code == 200
+    assert read.status_code == 200, read.text
+    body = read.json()
+    assert body["backing"] == "table"
+    assert body["row_count"] == 1
+    assert body["rows"][0]["consumer_group"] == "consumer-flow"
+    assert any(statement[0].startswith("SELECT") for statement in pool.statements)
+    assert consumer_calls == []
+
+
+@pytest.mark.unit
 def test_one_exposures_missing_table_is_named_without_failing_readiness() -> None:
     pool = _FakePool()
     pool.raise_on_execute = asyncpg.UndefinedTableError("relation does not exist")

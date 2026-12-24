@@ -30,6 +30,10 @@ from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill imp
     ModelFloorPlan,
     ModelFloorPlanRequest,
 )
+from omnimarket.nodes.node_lane_fill_tick_effect.models.model_host_idle import (
+    ModelHostIdlePlan,
+    ModelHostIdleRequest,
+)
 
 #: Places one line and answers the runner's exit code and output; None when it gave no answer in its time.
 Placer = Callable[[ModelLaneQueueLine], tuple[int, str] | None]
@@ -67,10 +71,11 @@ class ProtocolLanePlanner(Protocol):
 
 
 class ProtocolLaneLauncher(Protocol):
-    """Places the leased lines and settles each, until ``fill`` are placed or the pass's last start time."""
+    """Places the leased lines and settles each, until ``fill`` are placed or the pass's last start time, never with more
+    than ``limit`` placed or being placed."""
 
     def __call__(
-        self, plan: ModelLaneQueuePlan, place: Placer, fill: int, /
+        self, plan: ModelLaneQueuePlan, place: Placer, fill: int, limit: int, /
     ) -> ModelLaneQueueLaunch: ...
 
 
@@ -86,6 +91,12 @@ class ProtocolFloorDecision(Protocol):
     """Decides what the floor step does from what was read."""
 
     def handle(self, request: ModelFloorPlanRequest) -> ModelFloorPlan: ...
+
+
+class ProtocolHostIdleDecision(Protocol):
+    """Decides which placement hosts took no lane while lines waited."""
+
+    def handle(self, request: ModelHostIdleRequest) -> ModelHostIdlePlan: ...
 
 
 class ProtocolQueueBackfill(Protocol):

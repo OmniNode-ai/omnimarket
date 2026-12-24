@@ -15,6 +15,13 @@ class EnumCheckStatus(StrEnum):
     NOT_RUN = "not_run"
 
 
+class EnumCheckRetryCause(StrEnum):
+    """An unrun check's cause that passes by itself, so a later read of the ticket can run the check."""
+
+    PRODUCT_CLONE_BEHIND = "product_clone_behind"
+    TICKET_READ_UNANSWERED = "ticket_read_unanswered"
+
+
 class EnumCloserVerdict(StrEnum):
     CLOSE = "close"
     LEAVE = "leave"
@@ -36,6 +43,7 @@ class ModelCheckResult(BaseModel):
     status: EnumCheckStatus
     binds: tuple[str, ...] = ()
     detail: str = ""
+    retry_cause: EnumCheckRetryCause | None = None
 
 
 class ModelTicketEvidence(BaseModel):
@@ -63,6 +71,10 @@ class ModelTicketEvidence(BaseModel):
     checks: tuple[ModelCheckResult, ...] = ()
     seen_running: tuple[str, ...] = Field(
         default=(), description="Integration readings naming the change SEEN RUNNING."
+    )
+    seen_running_error: str | None = Field(
+        default=None,
+        description="Why the integration readings could not be read; None when they were.",
     )
     merged_prs: tuple[str, ...] | None = Field(
         default=None,
@@ -118,6 +130,10 @@ class ModelTicketOutcome(BaseModel):
         default=None,
         description="Why the ticket activity failed after its last attempt; the ticket keeps its state.",
     )
+    integration_rows_error: str | None = Field(
+        default=None,
+        description="Error class of a refused or failed integration-rows read; the verdict rests on the other bases.",
+    )
 
 
 class ModelSprintCloserPlan(BaseModel):
@@ -138,6 +154,18 @@ class ModelSprintCloserPlan(BaseModel):
     retry_initial_seconds: int = 10
 
 
+class ModelSprintCloserTicketList(BaseModel):
+    """The list activity's answer: the tickets in reading order and the worker's limits for reading them."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_ids: tuple[str, ...]
+    batch_width: int = Field(ge=1, description="Tickets read at once.")
+    run_budget_seconds: int = Field(
+        ge=1, description="No batch starts after this long."
+    )
+
+
 class ModelSprintCloserRunResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -145,3 +173,7 @@ class ModelSprintCloserRunResult(BaseModel):
     trigger: str
     seen_running_marks: tuple[str, ...] = ()
     outcomes: tuple[ModelTicketOutcome, ...] = ()
+    not_reached: tuple[str, ...] = Field(
+        default=(),
+        description="Tickets no batch started before the run budget ran out; the next run reads them first.",
+    )

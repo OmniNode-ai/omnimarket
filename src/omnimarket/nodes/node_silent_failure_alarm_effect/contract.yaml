@@ -71,5 +71,12 @@ descriptor:
   idempotent: false
   timeout_ms: 900000
   runtime_profiles: [effects]
+# The installed commit pin of the landing decision, read against the merged changes of the nodes it runs (OMN-28075).
+decision_pin:
+  # Under the home directory of the host that runs the landing controller; no other host holds the file.
+  installed_file: ~/.omninode/landing-controller/skills/merge-drain/landing_decision.pin.json
+  ref: origin/dev
+  # Nodes that ship under the same pin as the one the pin file names.
+  also_pinned: [src/omnimarket/nodes/node_pr_lifecycle_triage_compute]
 metadata:
   transport_type: inmemory

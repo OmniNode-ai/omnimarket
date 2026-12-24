@@ -221,7 +221,7 @@ def test_main_reads_rows_under_the_fixed_reader_name_not_the_host_name(
     monkeypatch.setattr(tick, "process_environment", lambda: HOST_ENV)
     readers: list[str] = []
 
-    def recording_rows(reader: str, hours: int) -> tuple[str, ...]:
+    def recording_rows(reader: str, hours: int, **_: object) -> tuple[str, ...]:
         readers.append(reader)
         return ()
 
@@ -235,7 +235,7 @@ def test_probe_exits_non_zero_when_the_rows_read_is_unreadable(
 ) -> None:
     monkeypatch.setattr(tick, "process_environment", lambda: HOST_ENV)
 
-    def exits_69(reader: str, hours: int) -> tuple[str, ...]:
+    def exits_69(reader: str, hours: int, **_: object) -> tuple[str, ...]:
         raise LedgerRowsUnreadableError("the rows loader exited 69")
 
     monkeypatch.setattr(tick, "read_ledger_rows_via_node", exits_69)
@@ -254,7 +254,7 @@ def test_reader_asked_for_168_hours(
     monkeypatch.setattr(tick, "process_environment", lambda: HOST_ENV)
     asked: list[int] = []
 
-    def recording_rows(reader: str, hours: int) -> tuple[str, ...]:
+    def recording_rows(reader: str, hours: int, **_: object) -> tuple[str, ...]:
         asked.append(hours)
         return ()
 
@@ -275,14 +275,14 @@ def test_terminal_row_60_hours_old_opens_its_pr(
         "2026-12-16T17:00:00Z", stamp, 1
     )
 
-    def window_reader(reader: str, hours: int) -> tuple[str, ...]:
+    def window_reader(reader: str, hours: int, **_: object) -> tuple[str, ...]:
         # Like the ledger reader: only rows inside the asked window come back.
         return (row,) if hours >= 60 else ()
 
     opener = FakeOpener()
     monkeypatch.setattr(tick, "process_environment", lambda: HOST_ENV)
     monkeypatch.setattr(tick, "read_ledger_rows_via_node", window_reader)
-    monkeypatch.setattr(tick, "scm_pr_exists", lambda _repo, _branch: False)
+    monkeypatch.setattr(tick, "scm_pr_exists", lambda _repo, _branch, **_: False)
     monkeypatch.setattr(tick, "append_row_via_bus", lambda *_a, **_k: (True, ""))
     monkeypatch.setattr(tick, "ModelONEXContainer", lambda: StubContainer(opener))
     assert tick.main(["--state-dir", str(tmp_path)]) == 0

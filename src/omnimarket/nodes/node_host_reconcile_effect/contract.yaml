@@ -49,6 +49,14 @@ retirement:
 # overlay's clone_locks.additional_persistent_flock_files.
 clone_locks:
   persistent_flock_files: [onex-canonical-clone-sync.lock]
+# OMN-28118: where this node runs and what proves a change to it, since no runtime consumes its topics.
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "A host timer runs the node with python -m on the host it reconciles; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one reconcile run read back on that host"
+    host_classes: [lab]
+
 input_model: omnimarket.models.model_host_reconcile.ModelHostReconcileCommand
 output_model: omnimarket.models.model_host_reconcile.ModelHostReconcileRunResult
 handler:
@@ -91,6 +99,10 @@ schedule:
   timeout_seconds: 4200
   dispatch_venv: .onex-dispatch-venv
   state_directory: .onex_state/host-reconcile
+  # A scheduler this node does not install may run another reconcile command, with no pinned tree
+  # pass, so a merged branch install never returns there. The registry installer's unit of this name
+  # runs that pass alone (runtime_pinned_tree_tick), as the user whose units are pinned (OMN-22171).
+  pinned_trees_unit: pinned-tree-reconcile-systemd
   cadence:
     on_calendar: "*-*-* *:19:00"
     randomized_delay: 120s

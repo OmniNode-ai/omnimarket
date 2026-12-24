@@ -12,6 +12,7 @@ import pytest
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     ROW_PARK,
     ROW_PARKED,
+    ROW_REFUSED,
     ROW_WRITE,
     ProducerRow,
     build_producer_row,
@@ -61,6 +62,7 @@ def _row(
     text: str,
     files: list[str] | None,
     parked: dict[str, str] | None = None,
+    **changed: Any,
 ) -> ProducerRow:
     kwargs: dict[str, Any] = {
         "ticket_title": "Fix the thing",
@@ -75,7 +77,7 @@ def _row(
         "parked": parked or {},
         "now": NOW,
     }
-    return build_producer_row(ticket, "pkg", pr, "Fix it.", **kwargs)
+    return build_producer_row(ticket, "pkg", pr, "Fix it.", **(kwargs | changed))
 
 
 @pytest.mark.parametrize(("name", "ticket", "pr", "text", "files"), RECORDED)
@@ -113,3 +115,28 @@ def test_fill_line_site_parked_row_writes_nothing_twice() -> None:
     assert again.status == ROW_PARKED
     assert again.brief == ""
     assert again.park_key is None
+
+
+def test_a_continued_row_with_no_declared_scope_is_refused_and_not_written() -> None:
+    got = _row(*RECORDED[0][1:], pr_title="Fix the thing", contract=None)
+    assert (got.status, got.brief, got.park_key) == (ROW_REFUSED, "", None)
+    assert len(got.refusals) == 1
+    assert got.refusals[0].startswith("SCOPE-UNDECLARED pkg#697 ")
+    assert "`proves: AC1, AC2`" in got.refusals[0]
+
+
+@pytest.mark.parametrize(
+    ("pr_title", "contract", "line"),
+    [
+        ("Fix the thing", {"delivers": ["AC2"]}, "proves: AC2"),
+        ("AC1 fix", None, "proves: AC1"),
+    ],
+)
+def test_a_continued_row_scope_is_the_contract_or_the_title(
+    pr_title: str, contract: dict[str, Any] | None, line: str
+) -> None:
+    got = _row(*RECORDED[0][1:], pr_title=pr_title, contract=contract)
+    assert got.status == ROW_WRITE
+    assert [row for row in got.brief.splitlines() if row.startswith("proves:")] == [
+        line
+    ]

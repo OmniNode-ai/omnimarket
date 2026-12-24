@@ -213,13 +213,8 @@ def test_schedule_hourly() -> None:
     assert list(schedule.action.args) == [plan.model_dump_json()]
     assert "limit" not in type(plan).model_fields
     assert "limit" not in plan.model_dump()
-    assert plan.steps.read_not_running == (
-        sys.executable,
-        "-m",
-        NODE,
-        "read-not-running",
-    )
-    assert plan.steps.group_by_host == (sys.executable, "-m", NODE, "group-by-host")
+    assert plan.steps.read_not_running == ("{python}", "-m", NODE, "read-not-running")
+    assert plan.steps.group_by_host == ("{python}", "-m", NODE, "group-by-host")
 
 
 def _read_step(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -349,15 +344,16 @@ def test_groups_by_host_cli(
     assert runtime.main(["group-by-host"]) == 0
     groups = ModelProveRunningHostGroups.model_validate_json(capsys.readouterr().out)
     assert tuple(group.host for group in groups.groups) == HOSTS
-    assert tuple(tuple(p.change.number for p in g.plans) for g in groups.groups) == (
+    assert tuple(tuple(c.number for c in g.changes) for g in groups.groups) == (
         (42, 44),
         (41,),
         (43,),
     )
     assert groups.skipped == batch.skipped
     for group in groups.groups:
-        for plan in group.plans:
-            assert plan.change.target == group.host
+        for change in group.changes:
+            assert change.target == group.host
+            plan = groups.child.plan_for(change, step.batch_id)
             assert plan.batch_id == step.batch_id
             assert (plan.wait_seconds, plan.max_readings, plan.deadline_seconds) == (
                 120,
@@ -389,7 +385,7 @@ async def test_activities_call_nodes(
         for e in history.events
         if e.event_type == EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED
     ]
-    steps = ["read-not-running", "group-by-host"]
+    steps = ["read-not-running", "group-by-host", "write-line-row"]
     assert [a.activity_type.name for a in scheduled] == [BATCH_ACTIVITY_NAME] * len(
         steps
     )
@@ -402,6 +398,7 @@ async def test_activities_call_nodes(
     assert [line for line in log if line.split()[0] in steps] == [
         f"read-not-running {batch_id}/read_not_running",
         f"group-by-host {batch_id}/group_by_host",
+        f"write-line-row {batch_id}/write_line_result",
     ]
     body = inspect.getsource(ProveRunningBatchWorkflow.run)
     for forbidden in ("subprocess", "open(", "json.loads"):
@@ -417,7 +414,9 @@ async def test_one_status_row_per_change(
     assert result.batch_id == batch_id
     assert result.outcomes == dict.fromkeys(WORKFLOW_IDS, "proved")
     rows = batch_files["ledger"].read_text(encoding="utf-8").splitlines()
-    assert len(rows) == 3
+    assert len(rows) == 4  # one per proof, and the pass's summary row
+    (summary,) = [r for r in rows if " | case=pass-summary | " in r]
+    assert " | started=3 | " in summary
     for wf_id, host in zip(WORKFLOW_IDS, HOSTS, strict=True):
         pr, sha = wf_id.split("@")
         (row,) = [row for row in rows if f" | pr={pr} | " in row]
@@ -440,15 +439,16 @@ async def test_refire_no_duplicate(
     assert set(second.already_proven_or_running) == set(WORKFLOW_IDS)
     assert second.started == ()
     assert second.outcomes == {}
-    # The refire starts nothing and still answers each line: one row each, carrying the earlier proof.
+    # The refire starts nothing and writes only its summary, counting each line as proven earlier.
     rows = batch_files["ledger"].read_text(encoding="utf-8").splitlines()
-    assert len(rows) == 6
-    assert second.lines_read == second.results_written == 3
-    assert set(second.results.values()) == {"proven"}
-    for wf_id in WORKFLOW_IDS:
-        (earlier,) = [r for r in rows if f"earlier_workflow={wf_id} " in r]
-        assert " | result=proven | " in earlier
-        assert f"earlier_proof={wf_id} " in earlier
+    assert len(rows) == 5  # three proofs and the first summary, then the second summary
+    assert second.lines_read == 3
+    assert second.results == {}
+    assert second.summary is not None
+    assert second.summary.already_proven == 3
+    (summary,) = [r for r in rows if "batch=batch-second" in r]
+    assert " | case=pass-summary | " in summary
+    assert " | already_proven=3 | " in summary
     steps = Counter(batch_files["log"].read_text(encoding="utf-8").splitlines())
     for wf_id in WORKFLOW_IDS:
         assert steps[f"read {wf_id}/read_status"] == 1
