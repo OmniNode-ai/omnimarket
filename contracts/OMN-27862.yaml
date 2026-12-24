@@ -1,8 +1,8 @@
 schema_version: "1.0.0"
 ticket_id: "OMN-27862"
 title: "A placement refusal naming another ticket's open pull request on the brief's declared site is repaired with cites-pr and sent again"
-summary: "placement_verdict.repaired gains one refusal shape: a declared-site overlap with another ticket's open pull request is repaired with cites-pr=<repo>#<n> (continues-pr when the refusal also says the pull request covers the change by ticket). AC2 holds already at the merge base (the continues-pr clause predates this change) so it is not bound; AC3, the integrated reading on the lab fill after install, is not delivered here."
-delivers: ["AC1"]
+summary: "placement_verdict matches the runner's declared-site and covers-by-ticket refusals for a draft pull request too (open draft pull request), so a draft refusal is repaired and sent again. AC3, the reading on the lab fill after install, is not delivered here."
+delivers: ["AC1", "AC2"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -14,12 +14,25 @@ context:
         proposed_by: "lane=q-aw27862site-1535c"
         accepted_by: "lane=q-aw27862site-1535c"
         accepted_at: "2026-12-18T12:20:00Z"
+    dod-omn27862-draft-pull-request-repair:
+      - label: "AC1"
+        criterion_hash: "c46a5890c459617e5c896e04fa8488e214c6baea1a327d09d4e3b693e85c8887"
+        proposed_by: "lane=q-tracker-omn-27862"
+        accepted_by: "lane=q-tracker-omn-27862"
+        accepted_at: "2026-12-24T01:59:33Z"
+      - label: "AC2"
+        criterion_hash: "fff43f9289135f78382e94565f1c6e38a8683fd0756b6265956292327f146c2e"
+        proposed_by: "lane=q-tracker-omn-27862"
+        accepted_by: "lane=q-tracker-omn-27862"
+        accepted_at: "2026-12-24T01:59:33Z"
 requirements:
   - id: "req-omn27862-site-overlap-repair"
     statement: "A declared-site refusal of another ticket's open pull request is repaired in the brief and the line is sent again."
     acceptance:
       - id: "AC1"
         statement: "AC1: judge() over a REFUSED text \"open pull request <repo>#<n> (<title>) already changes this brief's declared site <path> and the brief names it in no cell: add continues-pr=... or cites-pr=...\" returns action release and a brief that gains the line cites-pr=<repo>#<n>, for a title that holds nested parentheses, and the same refusal on the repaired brief ends refuse and not release -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q -k site_overlap_is_cited fails at the merge base, where the brief comes back unchanged"
+      - id: "AC2"
+        statement: "AC2: a refusal that holds both the declared-site text and \"already covers this change by ticket\" for the same pull request gets continues-pr=<that pull request> and no cites-pr= cell for it -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q -k site_and_ticket_continues fails when a cites-pr= cell is added for the continued pull request"
 emergency_bypass:
   enabled: false
   justification: ""
@@ -33,11 +46,19 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q --no-cov -k site_overlap_is_cited"
         cwd: "."
+  - id: "dod-omn27862-draft-pull-request-repair"
+    description: "judge() over the runner's refusals for a draft pull request (open draft pull request) returns release with cites-pr, or continues-pr and no cites-pr when the pull request covers the ticket. At the merge base both refusals end the line with the brief unchanged."
+    source: "manual"
+    binds_ac: ["AC1", "AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q --no-cov -k draft_site"
+        cwd: "."
   - id: "dod-omn27862-integration-proof"
     description: "On a lab host, at the pushed sha, the two focused tests run through the lab work runner; hosted CI holds no lab bus, so only the local Done gate runs this unbound check. AC3, the reading of the running fill after install, is left to the lane's TERMINAL."
     source: "manual"
     execution_scope: "local_done_gate"
     checks:
       - check_type: "command"
-        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27862 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q --no-cov -k \"site_overlap_is_cited or site_and_ticket_continues\""
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27862 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q --no-cov -k \"site_overlap or site_and_ticket\""
         cwd: "."

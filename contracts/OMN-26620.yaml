@@ -8,7 +8,7 @@ summary: "The onex Textual TUI shows a header of at most four lines, task cards,
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-delivers: [AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC13, AC158, AC160, AC161, AC162, AC163, AC164, AC171, AC172, AC180, AC181, AC182, AC185, AC186, AC187, AC188, AC189, AC190, AC191, AC192, AC193, AC194, AC195]
+delivers: [AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC13, AC158, AC160, AC161, AC162, AC163, AC164, AC171, AC172, AC180, AC181, AC182, AC185, AC186, AC187, AC188, AC189, AC190, AC191, AC192, AC193, AC194, AC195, AC196]
 requirements:
 - id: req-omn26620-tui-refresh
   statement: "The onex TUI header, task cards, footer, themes, icons and status seeding are driven by tui_design.yaml with no new literal in code."
@@ -85,6 +85,11 @@ requirements:
     statement: 'AC194: onex --help lists the everyday commands first, and the rest with --all; Falsifier: tests/unit/cli/test_front_door_omn26620_a30.py -k ac194'
   - id: AC195
     statement: 'AC195: onex doctor shows only what needs fixing and what works, the skipped checks are one line until --verbose, and onex health agrees with it when no model is set up; Falsifier: tests/unit/cli/test_doctor_and_health_omn26620_a30.py -k ac195'
+- id: req-omn26620-details-width
+  statement: "The Models page's Details read at the width the panel is drawn at."
+  acceptance:
+  - id: AC196
+    statement: 'AC196: the Models page folds its Details words again when their width changes, so a local server address stays on one line in a panel that has room for it; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_tui_polish_1205_omn26620.py::test_ac196_the_models_details_fold_again_when_their_width_changes'
 evidence_requirements:
 - kind: tests
   description: The twelve OMN-26620 test files pass.
@@ -519,4 +524,14 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/cli/test_doctor_and_health_omn26620_a30.py -k ac195 -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac196
+  description: 'AC196: the Models page folds its Details words again when their width changes, so a local server address stays on one line in a panel that has room for it. At the merge base a panel that widens after the fold keeps the address wrapped.'
+  source: manual
+  binds_ac:
+  - AC196
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_tui_polish_1205_omn26620.py -k ac196 -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
