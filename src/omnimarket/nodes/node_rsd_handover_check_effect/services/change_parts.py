@@ -15,7 +15,7 @@ import re
 import shlex
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from functools import cached_property
+from functools import cached_property, partial
 from pathlib import Path
 from threading import Lock
 from typing import Any, NamedTuple
@@ -51,6 +51,9 @@ _NOT_STARTED = (126, 127)
 # A command holding one of these is a shell script, not one pytest run to repeat elsewhere.
 _SHELL_SYNTAX = re.compile(r"[$`;&|<>\n]")
 _UV_RUN_FLAGS = ("--frozen", "--offline", "--no-sync", "--locked")
+# The control takes a list of changed test files. The item's own pytest arguments, which may select
+# by ``-k`` or name a directory or an unchanged file, stand behind this one name instead.
+_SELECTION = "tests/evidence_selection.py"
 # git's status letters of a file the head holds; any other letter is read as a removal.
 _STATUS = {"A": "added", "M": "modified", "T": "changed"}
 
@@ -337,13 +340,18 @@ class ChangeParts:
             tree, facts = self._control_tree, self._diff_facts
         control = evaluate_must_fail_control(
             item=self._items[item],
-            command=value,
-            facts=facts,
-            runner=_ControlRun(self.control_run),
+            command=f"pytest {_SELECTION} -q",
+            facts=facts.model_copy(
+                update={
+                    "changed_files": (
+                        *facts.changed_files,
+                        ModelPrChangedFile(path=_SELECTION, status="modified"),
+                    )
+                }
+            ),
+            runner=_ControlRun(partial(self.control_run, arguments)),
             repo_dir=tree,
             timeout_seconds=max(1, int(self.runner.budget.remaining_s())),
-            targets=(shlex.join(arguments),),
-            require_changed_target=False,
         )
         if control.outcome is EnumMustFailControlOutcome.VACUOUS:
             return [
@@ -360,7 +368,9 @@ class ChangeParts:
         self.notes.append(f"{item}: base control {control.outcome}: {control.reason}")
         return []
 
-    def control_run(self, request: ModelMustFailRunRequest) -> ModelMustFailRunResult:
+    def control_run(
+        self, arguments: Sequence[str], request: ModelMustFailRunRequest
+    ) -> ModelMustFailRunResult:
         """The item's own pytest run in the control tree."""
         if self._shadow is not None:
             return ModelMustFailRunResult(detail=self._shadow[:300])
@@ -370,7 +380,7 @@ class ChangeParts:
                 self.python,
                 "-m",
                 "pytest",
-                *shlex.split(request.test_path),
+                *arguments,
                 "-p",
                 "no:cacheprovider",
                 f"--junitxml={report}",
