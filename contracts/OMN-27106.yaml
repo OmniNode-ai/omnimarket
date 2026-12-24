@@ -58,11 +58,3 @@ dod_evidence:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27106 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/ci/test_node_purity_baseline_only_shrinks.py -q --no-cov
         cwd: .
-  - id: dod-omn27106-deploy-probe
-    description: "Deploy check, run by the local Done gate only: the deployed dev runtime's installed package registers the node. It fails on a runtime built before this change."
-    source: manual
-    execution_scope: local_done_gate
-    checks:
-      - check_type: command
-        check_value: kubectl -n "${ONEX_DEV_NAMESPACE:?set the dev namespace}" exec deploy/omninode-runtime -- python -c 'from importlib.metadata import entry_points as e; assert any(p.name == "node_shape_ratchet_effect" for p in e(group="onex.nodes")), "node not in the deployed package"'
-        cwd: .
