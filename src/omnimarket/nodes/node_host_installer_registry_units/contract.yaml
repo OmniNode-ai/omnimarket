@@ -1201,6 +1201,42 @@ units:
     evidence_file: .local/state/omni/tailscale-key-expiry-alarm/last-run.json
     state_directory: .onex_state/tailscale-key-expiry-alarm
     log_directory: .local/state/omni/tailscale-key-expiry-alarm
+  # OMN-28197: every ten minutes, the lab runner hosts read the finished job records in their runner containers' worker logs
+  # before a recreated container loses them, store one record per job and alarm each job cut at its declared limit once.
+  ci-job-record-collect-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-ci-job-record-collect
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 600
+      run_timeout_s: 540
+      run_at_load: true
+      description: every ten minutes and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_ci_job_record_collect_effect.runtime_ci_job_record_collect
+    entry_file: src/omnimarket/nodes/node_ci_job_record_collect_effect/runtime_ci_job_record_collect.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment_append_roots:
+      ONEX_SKILL_OVERLAY_ROOTS:
+        - "{home}/.local/state/onex/overlay-store"
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+    evidence_file: .local/state/omni/ci-job-record-collect/last-run.json
+    state_directory: .onex_state/ci-job-record-collect
+    log_directory: .local/state/omni/ci-job-record-collect
   # OMN-26464: the dev host's tenant commands. `onex tenant key mint --store-dev-secret` reads the `secret_store` block of
   # ~/.onex/config.yaml, and every tenant command reads config/lab/ci_bus_lanes.yaml under $ONEX_WORKSPACE_CONFIG_ROOT. A
   # dev_host_config unit runs no job: an install renders the whole config document (existing blocks kept, the `secret_store` block
