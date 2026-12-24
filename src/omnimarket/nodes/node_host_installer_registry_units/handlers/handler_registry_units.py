@@ -66,6 +66,9 @@ from omnimarket.nodes.node_host_installer_registry_units.handlers.node_schedule_
     default_overlay,
     run_node_schedule,
 )
+from omnimarket.nodes.node_host_installer_registry_units.handlers.required_inputs import (
+    missing_required_inputs,
+)
 from omnimarket.nodes.node_host_installer_registry_units.handlers.serve_front_unit import (
     run_serve_fronts,
 )
@@ -1795,6 +1798,20 @@ class HandlerRegistryUnits:
             config_path=str(config_path or ""),
         )
 
+    @staticmethod
+    def missing_input_line(
+        request: ModelRegistryUnitsRequest, unit: dict[str, Any]
+    ) -> str:
+        """The status line naming each required input the installed unit lacks; empty when it lacks none."""
+        label = str(unit["label"])
+        missing = missing_required_inputs(Path(request.home), unit, label)
+        if not missing:
+            return ""
+        return (
+            f"{label} MISSING INPUT: {', '.join(missing)} unset in the installed unit; its next run will refuse. "
+            f"Install {request.unit} again with the input declared\n"
+        )
+
     def status_systemd(
         self,
         request: ModelRegistryUnitsRequest,
@@ -1825,6 +1842,10 @@ class HandlerRegistryUnits:
             out += f"installed revision {recorded.get('revision')} of {recorded.get('project')}\n"
         except (OSError, ValueError):
             out += f"no install record at {record}\n"
+        line = self.missing_input_line(request, unit)
+        if line:
+            out += line
+            failed = 1
         text, differs = self.unit_text_lines(request, unit, record)
         out += text
         if differs:
@@ -1921,6 +1942,10 @@ class HandlerRegistryUnits:
             out += f"installed revision {recorded.get('revision')} of {recorded.get('project')}\n"
         except (OSError, ValueError):
             out += f"no install record at {record}\n"
+        line = self.missing_input_line(request, unit)
+        if line:
+            out += line
+            failed = 1
         return self.result(request, failed, out=out)
 
     @staticmethod
