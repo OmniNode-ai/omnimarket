@@ -15641,9 +15641,6 @@ entries:
     content_sha1: 197a7a635f63bf190cdd2461a9914766e14af6d5
   - path: src/omnimarket/projection/table_reader.py
     family: O
-    content_sha1: 14ca7bbea8822a2f801c2fc38eb32343d488e280
-  - path: src/omnimarket/projection/table_reader.py
-    family: O
     content_sha1: 4c74090eb5c679146a2c4c7964457a3b6ed1b74b
   - path: src/omnimarket/projection/table_reader.py
     family: O

@@ -5,3 +5,10 @@
 # a value lives here; the code holds no default of its own.
 schedule_gate:
   refused_declaration_retry_seconds: 60.0
+# The projection reader's connection pool: its size, how long one read holds a connection (above the command
+# timeout), how long past that the rollback may take, and how long a read waits for a free connection (OMN-28235).
+projection_connection_pool:
+  pool_max_size: 4
+  held_limit_seconds: 20.0
+  rollback_limit_seconds: 2.0
+  queue_limit_seconds: 30.0
