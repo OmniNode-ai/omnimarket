@@ -56,6 +56,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     named_prs,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
+    NO_HOST,
     ModelPlacementVerdict,
     judge,
 )
@@ -200,6 +201,8 @@ class ModelLaneQueueBounds(BaseModel):
     max_attempts: int = Field(ge=1)
     #: This many no-host or host-fault answers in a row, with no line placed between them, stop the run.
     max_stop_answers_in_a_row: int = Field(ge=1)
+    #: A line's host cell that pins no host: the runner places it on any host with a free slot.
+    pool_host: str = Field(min_length=1)
     #: A run that placed under this share of ``min(room, pending)`` is flagged in its answer.
     shortfall_percent: int = Field(ge=1, le=100)
     #: A started line with no CLAIM is left alone this long: its runner may still be placing the lane.
@@ -881,27 +884,34 @@ def placement_shortfall(
 
 
 class _Room:
-    """The lines a run may still place. A refused line gives its slot to the next one, and a line waits only while a slot
-    may come back from one being placed."""
+    """The lines a run may still place: it starts lines until ``target`` of them are placed, never holding or placing more
+    than ``limit`` at once. A refused line gives its slot to the next one, and a line waits only while a slot may come back
+    from one being placed. With ``limit`` above ``target`` the refusals of a wave do not each cost a second wave."""
 
-    def __init__(self, slots: int) -> None:
-        self._free = slots
+    def __init__(self, target: int, limit: int) -> None:
+        self._target = target
+        self._limit = max(target, limit)
+        self._held = 0
         self._placing = 0
         self._changed = Condition()
 
+    def _free(self) -> bool:
+        return self._held < self._target and self._held + self._placing < self._limit
+
     def take(self) -> bool:
         with self._changed:
-            self._changed.wait_for(lambda: self._free > 0 or self._placing == 0)
-            if self._free == 0:
+            self._changed.wait_for(
+                lambda: self._free() or self._held >= self._target or self._placing == 0
+            )
+            if not self._free():
                 return False
-            self._free -= 1
             self._placing += 1
             return True
 
     def settle(self, *, placed: bool) -> None:
         with self._changed:
             self._placing -= 1
-            self._free += 0 if placed else 1
+            self._held += 1 if placed else 0
             self._changed.notify_all()
 
 
@@ -915,19 +925,24 @@ def launch_tick(
     now: Callable[[], datetime],
     on_refused: RefusedHook | None = None,
     fill: int | None = None,
+    limit: int | None = None,
     already_met: AlreadyMet | None = None,
 ) -> ModelLaneQueueLaunch:
     """Place the leased lines and settle each, until ``start_by``: no placement starts after it, and its line goes back
-    uncounted. At most ``fill`` lines are placed (every leased one when it is None), so a run may lease more lines than its
-    room and still never pass it: a refused line's slot goes to the next, and the lines left over go back uncounted. A worker that finishes a line takes the next leased one, so a refused line costs only its own attempt. Once
+    uncounted. Lines start until ``fill`` are placed (every leased one when it is None), so a run may lease more lines than its
+    room: a refused line's slot goes to the next, and the lines left over go back uncounted. ``limit`` is the most lines
+    placed or being placed at once, ``fill`` when None; a caller whose ceiling is above its floor passes the ceiling's room,
+    so more lines are tried side by side and the run may pass ``fill`` by the lines already in flight, never ``limit``. A worker that finishes a line takes the next leased one, so a refused line costs only its own attempt. Once
     ``bounds.max_stop_answers_in_a_row`` placements in a row find no host, or that this host cannot place, the lines not
-    yet started go back; a placed line starts the count again."""
+    yet started go back; a placed line starts the count again. A host-pinned line that finds no host asked one host
+    only, so it is not counted."""
     stopped = Event()
     stop_answers = 0
     counting = Lock()
     out_of_time = Event()
     started: list[str] = []
-    room = _Room(plan.leased if fill is None else fill)
+    target = plan.leased if fill is None else fill
+    room = _Room(target, target if limit is None else limit)
 
     def one(lane: str) -> ModelLaneQueuePlacement:
         if not room.take():
@@ -944,12 +959,14 @@ def launch_tick(
         finally:
             room.settle(placed=held)
 
-    def count(verdict: ModelPlacementVerdict) -> None:
+    def count(verdict: ModelPlacementVerdict, host: str) -> None:
         nonlocal stop_answers
         with counting:
             if verdict.action == "placed":
                 stop_answers = 0
-            elif verdict.stops_run:
+            elif verdict.stops_run and (
+                verdict.reason != NO_HOST or host == bounds.pool_host
+            ):
                 stop_answers += 1
                 if stop_answers >= bounds.max_stop_answers_in_a_row:
                     stopped.set()
@@ -1004,7 +1021,7 @@ def launch_tick(
             attempts=int(row.get("attempts", 0)),
             max_attempts=bounds.max_attempts,
         )
-        count(verdict)
+        count(verdict, line.host)
         if verdict.action == "placed":
             queue.complete(lane, plan.placer)
         else:

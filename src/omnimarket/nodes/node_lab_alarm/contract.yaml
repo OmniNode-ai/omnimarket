@@ -121,6 +121,12 @@ description: >
   OK when none has; INDETERMINATE when the runner list or a job read failed, or a cut job read found nothing while a
   runner was idle. A scheduled run appends its per-label idle count and oldest wait to the overlay's verdict record.
 
+  The handoff-refusal-unanswered condition (HandlerHandoffRefusalUnanswered, verb handoff-refusal-unanswered, OMN-23242)
+  reads the MSG, ACK and CLAIM rows of the overlay's lookback through the work-ledger query node. It is ALARM for each open
+  pull request with a refusal notice from the overlay's controller lane that no ACK and no later CLAIM answered within the
+  overlay's bound, subject repo#n; a subject clears when answered or when it leaves the gateway's open list. Rows or an open
+  list that cannot be read whole are INDETERMINATE.
+
 handler:
   module: omnimarket.nodes.node_lab_alarm.handlers.handler_broker_lag
   class: HandlerBrokerLag
@@ -195,6 +201,10 @@ cli_handlers:
     handler:
       name: HandlerIdleRunnerWaitingJob
       module: omnimarket.nodes.node_lab_alarm.handlers.handler_idle_runner_waiting_job
+  - operation: handoff_refusal_unanswered
+    handler:
+      name: HandlerHandoffRefusalUnanswered
+      module: omnimarket.nodes.node_lab_alarm.handlers.handler_handoff_refusal_unanswered
   - operation: hygiene_last_run_stale
     handler:
       name: HandlerHygieneLastRunStale
@@ -308,12 +318,19 @@ topics:
   idle_runner_waiting_job_run_started: onex.evt.omnimarket.lab-alarm-idle-runner-waiting-job-started.v1
   idle_runner_waiting_job_run_completed: onex.evt.omnimarket.lab-alarm-idle-runner-waiting-job-completed.v1
   idle_runner_waiting_job_run_failed: onex.evt.omnimarket.lab-alarm-idle-runner-waiting-job-failed.v1
+  handoff_refusal_unanswered_requested: onex.cmd.omnimarket.lab-alarm-handoff-refusal-unanswered-requested.v1
+  handoff_refusal_unanswered_run_started: onex.evt.omnimarket.lab-alarm-handoff-refusal-unanswered-started.v1
+  handoff_refusal_unanswered_run_completed: onex.evt.omnimarket.lab-alarm-handoff-refusal-unanswered-completed.v1
+  handoff_refusal_unanswered_run_failed: onex.evt.omnimarket.lab-alarm-handoff-refusal-unanswered-failed.v1
 
 event_bus:
   subscribe_topics: []
   publish_topics: []
 
 externally_consumed_topics:
+  - onex.evt.omnimarket.lab-alarm-handoff-refusal-unanswered-started.v1
+  - onex.evt.omnimarket.lab-alarm-handoff-refusal-unanswered-completed.v1
+  - onex.evt.omnimarket.lab-alarm-handoff-refusal-unanswered-failed.v1
   - onex.evt.omnimarket.lab-alarm-broker-lag-started.v1
   - onex.evt.omnimarket.lab-alarm-broker-lag-group-read.v1
   - onex.evt.omnimarket.lab-alarm-broker-lag-completed.v1
@@ -446,6 +463,9 @@ alarm_sources:
   - {condition: idle_runner_waiting_job, severity: fix-cause, review_name: none (CI runners of one label idle while jobs of another wait past the bound), basis: default, posts_via: router, operation: idle_runner_waiting_job,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_idle_runner_waiting_job.py:45,
      cause: "idle runners of one label cannot take another label's jobs (15 merge queue runners idle, 196 runs queued, 2026-12-23T00:55Z); move capacity or relabel"}
+  - {condition: handoff_refusal_unanswered, severity: fix-cause, review_name: none (a refusal notice on a handed-off pull request went unanswered past the bound), basis: default, posts_via: router, operation: handoff_refusal_unanswered,
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_handoff_refusal_unanswered.py:46,
+     cause: "the landing controller's refusal notice to a parent lane has no owner: no ACK and no later CLAIM"}
   # --- delivered through node_lab_alarm_deliver_effect by another node: declared, not routed by this table ---
   - {condition: clone_local_work_refused, severity: fix-cause, review_name: host-drift clone drift, basis: nearest, posts_via: deliver-effect,
      raised_at: omnimarket/src/omnimarket/nodes/node_canonical_clone_dirty_converge_effect/contract.yaml:101,
