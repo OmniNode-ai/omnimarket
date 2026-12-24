@@ -161,7 +161,9 @@ def _request(cid: UUID) -> ModelDelegationRequest:
     )
 
 
-def _routing(cid: UUID, model: str, url: str) -> ModelRoutingDecision:
+def _routing(
+    cid: UUID, model: str, url: str, tier: str = "local"
+) -> ModelRoutingDecision:
     return ModelRoutingDecision(
         correlation_id=cid,
         task_type=CLASS,
@@ -173,17 +175,17 @@ def _routing(cid: UUID, model: str, url: str) -> ModelRoutingDecision:
         max_tokens=8192,
         system_prompt="You are an analyst.",
         rationale="fixture",
-        tier_name="local",
+        tier_name=tier,
     )
 
 
 def _dispatched(
-    model: str, url: str = LOCAL_URL
+    model: str, url: str = LOCAL_URL, tier: str = "local"
 ) -> tuple[HandlerDelegationWorkflow, UUID, ModelInferenceIntent]:
     handler = HandlerDelegationWorkflow()
     cid = uuid4()
     handler.handle_delegation_request(_request(cid))
-    events = handler.handle_routing_decision(_routing(cid, model, url))
+    events = handler.handle_routing_decision(_routing(cid, model, url, tier))
     (intent,) = [e for e in events if isinstance(e, ModelInferenceIntent)]
     return handler, cid, intent
 
@@ -257,16 +259,17 @@ def test_the_last_rung_is_asked_once_more_with_thinking_off(
 
 
 @pytest.mark.parametrize(
-    ("url", "message"),
+    ("url", "tier", "message"),
     [
-        (LOCAL_URL, TRUNCATED_RESPONSE_ERROR_MESSAGE),
-        (REMOTE_URL, REASONING_ONLY_TRUNCATION_ERROR_MESSAGE),
+        (LOCAL_URL, "local", TRUNCATED_RESPONSE_ERROR_MESSAGE),
+        (REMOTE_URL, "local", REASONING_ONLY_TRUNCATION_ERROR_MESSAGE),
+        (LOCAL_URL, "claude", REASONING_ONLY_TRUNCATION_ERROR_MESSAGE),
     ],
 )
-def test_no_thinking_off_retry_for_a_cut_answer_or_a_remote_provider(
-    overlay: Any, monkeypatch: pytest.MonkeyPatch, url: str, message: str
+def test_no_thinking_off_retry_for_a_cut_answer_or_another_rung(
+    overlay: Any, monkeypatch: pytest.MonkeyPatch, url: str, tier: str, message: str
 ) -> None:
-    handler, cid, _ = _dispatched(MODEL, url)
+    handler, cid, _ = _dispatched(MODEL, url, tier)
     _last_rung(monkeypatch, handler)
 
     events = handler.handle_inference_response(_failed(cid, message))

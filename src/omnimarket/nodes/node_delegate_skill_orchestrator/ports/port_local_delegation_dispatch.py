@@ -259,6 +259,7 @@ from omnimarket.inference.task_class_authority import (
     withheld_delegation_refusal,
 )
 from omnimarket.inference.thinking_control import (
+    SELF_SERVED_TIER,
     apply_class_sampling,
     thinking_is_off,
     thinking_spent_the_answer,
@@ -5033,6 +5034,7 @@ class LocalDelegationDispatchPort:
                 next_backend is None
                 and not thinking_off
                 and not attempt_outcome.thinking_was_off
+                and current_tier == SELF_SERVED_TIER
                 and thinking_spent_the_answer(
                     result.content, result.finish_reason, result.tokens_out
                 )

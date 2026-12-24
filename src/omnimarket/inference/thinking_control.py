@@ -29,7 +29,7 @@ THINKING_BUDGET_KEYS: tuple[str, ...] = (
 )
 
 #: The tier of a ladder whose rungs are served by the operator's own model servers.
-_SELF_SERVED_TIER = "local"
+SELF_SERVED_TIER = "local"
 
 
 def apply_class_sampling(
@@ -119,7 +119,7 @@ def unbounded_thinking_rungs(
     """
     uncovered: list[tuple[str, str, str]] = []
     for tier in config.tiers:
-        if tier.name != _SELF_SERVED_TIER:
+        if tier.name != SELF_SERVED_TIER:
             continue
         for rung in tier.models:
             model = served_models.get(rung.backend_ref) or rung.id
@@ -140,6 +140,7 @@ def unbounded_thinking_rungs(
 
 
 __all__ = [
+    "SELF_SERVED_TIER",
     "THINKING_BUDGET_KEYS",
     "apply_class_sampling",
     "thinking_is_bounded",

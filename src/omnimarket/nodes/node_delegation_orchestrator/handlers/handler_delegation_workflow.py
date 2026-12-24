@@ -190,6 +190,7 @@ from omnimarket.inference.task_class_authority import (
     resolve_task_class_execution_required,
 )
 from omnimarket.inference.thinking_control import (
+    SELF_SERVED_TIER,
     apply_class_sampling,
     thinking_is_off,
     with_thinking_off,
@@ -5643,6 +5644,7 @@ class HandlerDelegationWorkflow:
             or workflow.sent_thinking_off
             or decision is None
             or not spent_thinking
+            or decision.tier_name != SELF_SERVED_TIER
             or not is_self_hosted_endpoint(decision.endpoint_url)
         ):
             return None
