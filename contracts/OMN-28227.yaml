@@ -75,6 +75,8 @@ dod_evidence:
       - label: AC3
         criterion_hash: "851acda95a8e9f27a4e7143aef1d978ca946e8289ec4d9786df06aa3e72e7b7b"
         proposed_by: "lane=q-rsd-topicroute-1830"
+        accepted_by: "landing-L70177"
+        accepted_at: "2026-12-24T20:37:36Z"
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/chains/scenarios -q --no-cov -n 0 -p no:randomly -k handler_route
