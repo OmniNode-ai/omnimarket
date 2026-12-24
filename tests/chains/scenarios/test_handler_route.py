@@ -69,6 +69,20 @@ async def test_the_third_of_three_entries_runs(tmp_path: Path) -> None:
     assert await verdict(subject) is None
 
 
+async def test_the_chosen_entrys_event_model_is_applied_not_the_first_entrys(
+    tmp_path: Path,
+) -> None:
+    first = {
+        **_elsewhere("HandlerFanout"),
+        "event_model": {"module": MODULE, "name": "ModelFixtureState"},
+    }
+    chosen = {
+        **route("HandlerOpened"),
+        "event_model": {"module": MODULE, "name": "ModelFixtureOpen"},
+    }
+    assert await verdict(_opened_case(tmp_path, [first, chosen])) is None
+
+
 @pytest.mark.parametrize(
     ("routes", "problem", "named"),
     [
