@@ -44,7 +44,7 @@ dod_evidence:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/nodes/node_stall_responder_compute/test_alarm_responder.py -n 0 --no-cov -q -k 'skip_reason or skipped_once or own_reason'
+    check_value: uv run pytest tests/nodes/node_stall_responder_compute/test_alarm_responder.py -n 0 --no-cov -q -k 'skip_reason or raised_twice or own_reason'
 - id: dod-omn24200-ac2
   description: A lane that works the umbrella ticket does not cover a key; a lane that names the cause key or carries the key's lane stem does.
   source: manual
