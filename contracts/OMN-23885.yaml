@@ -89,6 +89,9 @@ dod_evidence:
   binds_ac:
   - AC3
   checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/routing/test_local_input_limits_overlay.py -q --no-cov --tb=line -k "refusal or not_a_default or unnamed or required_ceiling"
+    cwd: .
   - check_type: command
     check_value: |-
       f=tests/unit/routing/test_local_input_limits_overlay.py
