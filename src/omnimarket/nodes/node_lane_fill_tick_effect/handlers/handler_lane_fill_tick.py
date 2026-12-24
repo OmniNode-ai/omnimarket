@@ -224,7 +224,8 @@ class HandlerLaneFillTick:
         lease = room * self._lease_factor
 
         try:
-            plan = self._plan(lease, lanes)
+            # The plan's ticket fence reads the running lanes the hosts report, as the count does.
+            plan = self._plan(lease, lanes._replace(running=frozenset(settled.running)))
             # The floor is the target and the ceiling the bound: lines are tried side by side up to the ceiling's room, so the
             # refused ones of a wave cost no second wave inside the pass's short start window (OMN-19998).
             launched = self._launch(plan, placer, room, max(0, ceiling - running))
