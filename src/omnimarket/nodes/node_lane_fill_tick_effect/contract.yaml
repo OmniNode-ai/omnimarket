@@ -159,6 +159,19 @@ waiting_report_decision:
     module: omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_waiting_report
     class: HandlerWaitingReport
 
+# Open red or conflicting pull requests as queue lines (OMN-28003 AC10). Every pass that runs the floor step stores a line
+# for each such pull request of ours that no live CLAIM and no waiting line holds, in the order of work: the first group of
+# words matched in the change's or its ticket's title goes first, then ticket priority. It keeps at most as many of its
+# lines waiting as the pass's floor (--min-lanes), so it adds no limit of its own.
+open_changes:
+  order_terms:
+    - [delegat, customer, onboard, pilot, beta]
+    - [rsd]
+open_change_decision:
+  handler:
+    module: omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_open_change_backfill
+    class: HandlerOpenChangeBackfill
+
 # The floor step's pure decision, built by the node's CLI: which lines the step derives and whether it alarms.
 floor_decision:
   handler:

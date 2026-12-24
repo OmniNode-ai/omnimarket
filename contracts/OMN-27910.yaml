@@ -28,12 +28,12 @@ requirements:
 - id: req-omn27910-backend-read
   statement: One command reads the delegation projection per backend for a window and prints runs, accepted by the quality gate, rejected, median latency and tokens per second; a read that fails says why and is never an empty table.
   acceptance:
-  - id: backend-read-behaviour
+  - id: DoD1
     statement: 'the read sends one read only transaction grouped by backend id, parses its rows into the table, and names an unset ssh target, a failed command and an unparsable answer as a failed read with exit 1 -- falsifier: uv run --frozen pytest tests/nodes/node_delegation_backend_results_effect -q --no-cov -p no:randomly fails with the read only transaction removed'
 - id: req-omn27910-model-compare
   statement: A comparison sends the delegation quality set once to each named backend, every run pinned to it over the dev lane and only that lane, so every lab model gets real work that lands in the delegation projection.
   acceptance:
-  - id: model-compare-behaviour
+  - id: DoD2
     statement: 'every named backend gets every task of the ten-task set once with --backend-id, a lane other than dev is refused by the request model, an answer from another backend is not counted as the pinned backend''s, and a run that printed no receipt exits 1 while a gate-rejected run does not -- falsifier: uv run --frozen pytest tests/nodes/node_delegation_model_compare_effect -q --no-cov -p no:randomly fails with the dev-lane check removed'
 - id: req-omn27910-red-checks
   statement: The checks that were red on the per-backend read change are green at the head it is handed off at.
@@ -119,4 +119,22 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_tui_polish_1205_omn26620.py tests/nodes/node_delegation_backend_results_effect tests/nodes/node_delegation_model_compare_effect -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn27910-backend-read
+  description: The per-backend read tests pass at the pushed head; they cover the read only transaction and every named failure of the read.
+  source: manual
+  binds_ac:
+  - DoD1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_backend_results_effect -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn27910-model-compare
+  description: The comparison tests pass at the pushed head; they cover the dev-lane refusal, the pinned call and the receipt outcomes.
+  source: manual
+  binds_ac:
+  - DoD2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_model_compare_effect -q --no-cov -p no:randomly
     cwd: .
