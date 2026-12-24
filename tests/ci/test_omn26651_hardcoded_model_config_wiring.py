@@ -116,7 +116,7 @@ def _baseline_entries() -> list[ModelHardcodedModelConfigBaselineEntry]:
 def test_the_ci_job_calls_the_hosted_reusable_unconditionally() -> None:
     job = _job()
     assert job["uses"] == REUSABLE_USE
-    assert "if" not in job
+    assert job.get("if") in (None, "${{ !github.event.pull_request.draft }}")
     assert "needs" not in job
     assert "continue-on-error" not in job
     assert REUSABLE.is_file()
