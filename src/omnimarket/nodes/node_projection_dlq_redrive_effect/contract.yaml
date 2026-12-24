@@ -20,6 +20,13 @@ description: >
   coordinates were recorded is skipped with its own reason. Dry run reads and
   resolves tenants and projects nothing.
 
+lab_proof_surface:
+  runs_by: command
+  reason: "An operator runs one redrive on demand; the node subscribes to no topic, so no runtime attaches it."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, and its broker readers run against a real broker"
+    host_classes: [lab]
+
 handler:
   module: omnimarket.nodes.node_projection_dlq_redrive_effect.handlers.handler_projection_dlq_redrive
   class: HandlerProjectionDlqRedrive
