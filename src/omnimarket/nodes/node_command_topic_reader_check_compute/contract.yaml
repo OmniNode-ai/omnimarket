@@ -46,6 +46,9 @@ descriptor:
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.command-topic-reader-check-requested.v1
+  on_demand:
+    command: uv run pytest tests/validators/test_contract_topic_graph.py -k command_topic_without_reader, whose whole-graph test calls this handler in process
+    owner: OmniNode Platform Team
 
 metadata:
   transport_type: kafka
