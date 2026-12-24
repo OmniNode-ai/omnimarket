@@ -40,7 +40,7 @@ pytestmark = pytest.mark.unit
 
 __all__ = ["disk", "pytestmark"]
 
-_WINDOWS = [(60, 22), (80, 24), (100, 30), (130, 38)]
+_WINDOWS = [(60, 22), (60, 24), (80, 24), (100, 30), (130, 38)]
 _WAYS = ["On this computer", "With OmniNode", "Quit"]
 _KEYS = "↑↓ move · enter choose · ctrl+c quit"
 

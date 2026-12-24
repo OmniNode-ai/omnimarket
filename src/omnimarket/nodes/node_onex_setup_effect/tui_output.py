@@ -848,15 +848,16 @@ def goodbye(ended: Sequence[DoneTask]) -> list[str]:
     saved, and where each can be opened again (AC221). A provider also charges for an
     answer that onex did not take."""
     done = [task for task in ended if not task.failed]
-    lost = round(sum(task.cost or 0 for task in ended if task.failed), 4)
-    if not done and not lost:
+    lost = sum(task.cost or 0 for task in ended if task.failed)
+    seen = round(lost, 4)  # less than that is in the sum, but no amount of its own
+    if not done and not seen:
         return []
     many = len(done) > 1
     parts = [_say("bye", count=len(done))]
     costs = [task.cost for task in done if task.cost is not None]
-    if costs or lost:
+    if costs or seen:
         parts.append(_say("bye_spent", cost=shown_money(sum(costs) + lost)))
-        if lost:
+        if seen:
             parts.append(_say("bye_failed", cost=shown_money(lost)))
         saved = sum(task.saved or 0 for task in done if task.cost is not None)
         if round(saved, 4):

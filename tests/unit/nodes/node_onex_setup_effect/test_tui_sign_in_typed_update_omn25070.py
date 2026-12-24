@@ -11,9 +11,9 @@ screen shows nothing here, neither its steps nor how it ended; Esc does not stop
 lines cover the link of a sign-in, or one Esc ends the sign-in and the update together.
 Added 2026-12-25: that a download takes long is said only on the screen behind this one, or
 here with its end below the window; a second /update looks as if it did nothing, or its
-answer takes the place of that note for good; the next step wipes away why a sign-in failed;
+answer and that note take each other's place; the next step wipes away why a sign-in failed;
 that the package list is read is not said here; the keys of this screen stay away after that
-note.
+note; in a low window the logo keeps its lines and pushes the last words out, or is cut.
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ from textual.pilot import Pilot
 from omnimarket.models.onex_update import EnumOnexUpdateStatus, ModelOnexUpdateStep
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import OnexTui, SignInScreen
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import choose, screen_text
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui_sign_in_gate_omn25070 import (
     LINK,
@@ -229,33 +230,91 @@ async def test_ac228_the_first_screen_says_why_an_update_takes_long(
         assert cli_tui._say("gate_keys") in screen_text(app)
 
 
+_ANSWER = "an update is still running: esc or ctrl+c stops it"
+
+
+def _all_seen(app: OnexTui) -> None:
+    """All that is said stands in the window, and the logo stands there whole or not at all."""
+    window = screen_text(app)
+    words = " ".join(window.split())
+    for line in _said(app).splitlines():
+        if "%" not in line:  # the bar itself
+            assert " ".join(line.split()) in words, window
+    logo = [row for row in window.splitlines() if tui_design().welcome.pixel in row]
+    assert len(logo) in (0, 5), window
+
+
+@pytest.mark.parametrize("asked", ["before the note", "after the note"])
 async def test_ac228_a_second_update_on_the_first_screen_is_answered(
-    disk: _Disk, updater: _Updater
+    disk: _Disk, updater: _Updater, asked: str
 ) -> None:
     app = _app(_Onex(disk))
+    note = _why_so_long()
+
+    async def tell(step: ModelOnexUpdateStep) -> None:
+        await asyncio.to_thread(updater.progress, step)
+        await _settle(pilot, lambda: f"{step.percent}%" in _said(app))
+
     async with app.run_test(size=(80, 24)) as pilot:
         await _update_here(pilot, app, updater)
+        if asked == "after the note":
+            await tell(_step(35, 192, note))
         await pilot.press(*_keys("/update"), "enter")
-        answer = "an update is still running: esc or ctrl+c stops it"
-        await _settle(pilot, lambda: answer in _said(app))
-        assert _said(app).endswith(f"2:11 · esc cancel\n{answer}")
-        await asyncio.to_thread(updater.progress, _step(33, 133))
-        await _settle(pilot, lambda: "33%" in _said(app))
-        assert _said(app).endswith(f"2:13 · esc cancel\n{answer}")
-        assert len(updater.plans) == 1
-        assert not updater.stopped.is_set()
-        note = _why_so_long()  # what is told later is not hidden by that answer
-        await asyncio.to_thread(updater.progress, _step(35, 192, note))
-        await _settle(pilot, lambda: _said(app).endswith(note))
-        for _ in range(2):  # and an answer does not hide it either
+        await _settle(pilot, lambda: _ANSWER in _said(app))
+        if asked == "before the note":
+            assert _said(app).endswith(f"2:11 · esc cancel\n{_ANSWER}")
+            await tell(_step(33, 133))
+            assert _said(app).endswith(f"2:13 · esc cancel\n{_ANSWER}")
+            await tell(_step(35, 192, note))
+        assert _said(app).endswith(f"3:12 · esc cancel\n{_ANSWER}\n{note}")
+        for _ in range(2):  # asked again, nothing stands there twice
             await pilot.press(*_keys("/update"), "enter")
             await pilot.pause(0.1)
-        await asyncio.to_thread(updater.progress, _step(37, 193))
-        await _settle(pilot, lambda: "37%" in _said(app))
-        assert _said(app).endswith(f"3:13 · esc cancel\n{answer}\n{note}")
+        await tell(_step(37, 193))
+        assert _said(app).endswith(f"3:13 · esc cancel\n{_ANSWER}\n{note}")
         await pilot.pause(0.1)
-        window = " ".join(screen_text(app).split())
-        assert f"{answer} {' '.join(note.split())}" in window, window
+        _all_seen(app)
+        assert len(updater.plans) == 1
+        assert not updater.stopped.is_set()
+        await pilot.press("escape")
+        await _settle(pilot, lambda: "was stopped" in _said(app))
+        assert _said(app) == f"The update was stopped. onex {OLD} is there."
+
+
+@pytest.mark.parametrize("window", [(60, 22), (60, 24), (80, 22), (80, 24), (100, 30)])
+async def test_ac228_all_that_the_first_screen_says_fits_the_window(
+    disk: _Disk, updater: _Updater, window: tuple[int, int]
+) -> None:
+    app = _app(_Onex(disk, code=1))
+    way = cli_tui._say("gate_sign_in")
+    failed = [cli_tui._say(w, choice=way) for w in ("gate_failed", "gate_failed_again")]
+    async with app.run_test(size=window) as pilot:
+        await _update_here(pilot, app, updater)
+        _all_seen(app)
+        await asyncio.to_thread(updater.progress, _step(35, 192, _why_so_long()))
+        await _settle(pilot, lambda: "35%" in _said(app))
+        await pilot.pause(0.1)
+        _all_seen(app)
+        await pilot.press(*_keys("/update"), "enter")
+        await _settle(pilot, lambda: _ANSWER in _said(app))
+        await pilot.pause(0.1)
+        _all_seen(app)
+        for at, why in enumerate(failed):
+            await choose(pilot, app, "sign-in")
+            await _settle(pilot, lambda why=why: why in _said(app))
+            await asyncio.to_thread(updater.progress, _step(40 + at, 200))
+            await _settle(pilot, lambda at=at: f"{40 + at}%" in _said(app))
+            below = f"\n{why}\n{_ANSWER}\n{_why_so_long()}"
+            assert _said(app).endswith(below), _said(app)
+            await pilot.pause(0.1)
+            _all_seen(app)
+        await pilot.press("escape")
+        await _settle(pilot, lambda: "was stopped" in _said(app))
+        await pilot.pause(0.1)
+        _all_seen(app)
+        shown = screen_text(app)
+        assert tui_design().welcome.pixel in shown, "the logo stays away"
+        assert cli_tui._say("gate_keys") in shown, "the keys stay away"
 
 
 async def test_ac228_why_a_sign_in_failed_stays_while_an_update_runs(

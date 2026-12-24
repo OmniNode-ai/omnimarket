@@ -551,7 +551,7 @@ class OnexTui(OnexApp):
         self._update_stop: Callable[[], object] | None = None
         #: What the sign-in screen shows of an update, and the note below it.
         self._update_said: str | Text = ""
-        self._update_note: str | Text = ""
+        self._update_below: tuple[Text, ...] = ()
 
     def compose(self) -> ComposeResult:
         # OMN-23413: the log grows with what it holds and the live line sits
@@ -748,11 +748,11 @@ class OnexTui(OnexApp):
             shown[0] = max(shown[0], step.percent)
             drawn = update_bar_renderable(shown[0], step.line)
             bar.redraw(drawn)
-            note = self._update_note
+            below = self._update_below
             if step.note:
-                note = Text(step.note, style=_style("info"))
-                self._write(note)
-            self._tell_gate(drawn, note)
+                below = (*below, Text(step.note, style=_style("info")))
+                self._write(below[-1])
+            self._tell_gate(drawn, *below)
 
         def progress(step: ModelOnexUpdateStep) -> None:
             self.call_from_thread(draw, step)  # it comes from the update's thread
@@ -1261,13 +1261,13 @@ class OnexTui(OnexApp):
         gates = [s for s in self._screen_stack if isinstance(s, SignInScreen)]
         return gates[-1] if gates else None
 
-    def _tell_gate(self, said: str | Text, note: str | Text = "") -> None:
+    def _tell_gate(self, said: str | Text, *below: Text) -> None:
         """/update runs behind the sign-in screen too, which hides the output (AC228).
-        A note stands below what is said."""
-        self._update_said, self._update_note = said, note
+        The answer to a second one and a note stand below what is said."""
+        self._update_said, self._update_below = said, below
         gate = self._gate()
         if gate:
-            gate.update_says(said, note)
+            gate.update_says(said, *below)
 
     def gated(self) -> bool:
         """Whether the sign-in screen is up (OMN-25070)."""
@@ -1859,10 +1859,10 @@ class OnexTui(OnexApp):
             if self._update_stop is not None:  # a second one would end it
                 running = Text(_say("update_running"), style=_style("warning"))
                 self._write(running)
-                note = self._update_note
-                if running.plain not in note:
-                    note = Text.assemble(running, "\n", note) if note else running
-                self._tell_gate(self._update_said, note)
+                below = self._update_below
+                if running not in below:
+                    below = (running, *below)
+                self._tell_gate(self._update_said, *below)
                 return
             self.run_worker(self._update_flow(), exclusive=True, group="update")
             return

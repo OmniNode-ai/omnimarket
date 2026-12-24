@@ -15,7 +15,8 @@ G5  /resume is named for a task that is not kept on this computer
 G6  the words come between an update and its restart, or under the report of a crash
 G7  a page is still being read when onex is quit: what the read says stands in the terminal,
     or takes these words with it
-G8  a provider charged for a task that failed, and the money is not in the sum
+G8  a provider charged for a task that failed, and the money is not in the sum, or not all
+    of it because each part was rounded before
 """
 
 from __future__ import annotations
@@ -62,6 +63,7 @@ __all__ = ["models", "names", "offline", "pytestmark"]
 FREE = {"cost_usd": 0.0, "cost_measured": True, "cost_savings_usd": 0.0003}
 LOSS = {"cost_usd": 0.2012, "cost_measured": True, "cost_savings_usd": -0.197}
 UNKNOWN = {"cost_usd": 0.0, "cost_measured": False, "cost_savings_usd": 0.5}
+SMALL = {"cost_usd": 0.00013, "cost_measured": True, "cost_savings_usd": 0.0}
 SEE_ALL = "or see all costs with: onex metering"
 
 Use = Callable[[Pilot[int]], Awaitable[None]]
@@ -200,6 +202,14 @@ def test_ac221_the_tasks_are_counted_after_quitting(
                 f"Open it again with /resume in onex, {SEE_ALL}",
             ],
         ),
+        (
+            0.00004,
+            (SMALL, None),
+            [
+                "onex: 1 task done · $0.0002 spent",
+                f"Open it again with /resume in onex, {SEE_ALL}",
+            ],
+        ),
     ],
     ids=[
         "nothing done",
@@ -208,6 +218,7 @@ def test_ac221_the_tasks_are_counted_after_quitting(
         "too little to show",
         "too little to show beside one",
         "too little to show beside one without a cost",
+        "too little to show and still in the sum",
     ],
 )
 def test_ac221_what_a_failed_task_cost_is_spent_too(

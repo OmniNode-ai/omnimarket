@@ -740,6 +740,23 @@ _SIGNED_OUT_LINE = re.compile(
 _UNCONFIRMED_LINE = "The server-side sign-out could not be confirmed:"
 
 
+class _GateMark(Static):
+    """The logo of the first screen. In a low window it gives way to what is said there,
+    and it is never cut through (OMN-26620 AC228)."""
+
+    _mark: str | Text = ""
+
+    def show(self, mark: Text) -> None:
+        self._mark = mark
+        self.styles.max_height = len(mark.plain.splitlines())
+        self.on_resize()
+
+    def on_resize(self) -> None:
+        letters = len(next(iter(tui_design().welcome.letters.values())))
+        cut = 0 < self.size.height < letters  # no height at all: not laid out yet
+        self.update("" if cut else self._mark, layout=False)
+
+
 class SignInScreen(Screen[None]):
     """The first screen while nobody is signed in (OMN-25070): how to start (OMN-26620
     AC216). From /login it is the sign-in itself.
@@ -750,6 +767,7 @@ class SignInScreen(Screen[None]):
     CSS = """
     SignInScreen { background: $background; align: center middle; }
     #gate-mark, #gate-about, #gate-title, #gate-said, #gate-keys { width: 100%; height: auto; padding: 0 2; text-align: center; }
+    #gate-mark { height: 1fr; }
     #gate-about, #gate-title, #gate-row, #gate-said, #gate-keys { margin-top: 1; }
     #gate-about, #gate-said.-quiet, #gate-keys { color: $text-muted; }
     #gate-title { text-style: bold; }
@@ -792,7 +810,7 @@ class SignInScreen(Screen[None]):
         self._ended = ""
 
     def compose(self) -> ComposeResult:
-        yield Static(id="gate-mark")
+        yield _GateMark(id="gate-mark")
         yield Static(_say("gate_about"), id="gate-about")
         yield Static(id="gate-title")
         with Vertical(id="gate-row"):
@@ -840,24 +858,27 @@ class SignInScreen(Screen[None]):
         width, height = self.app.size
         roomy = height >= _TabbedScreen.SHORT_HEIGHT
         self.set_class(roomy, "-roomy")
-        self.set_class(height < _TabbedScreen.MIN_SIZE[1], "-short")
-        mark = self.query_one("#gate-mark", Static)
+        least_width, least_height = _TabbedScreen.MIN_SIZE
+        if width < least_width:  # the line about onex takes two there
+            least_height += 2
+        self.set_class(height < least_height, "-short")
+        mark = self.query_one("#gate-mark", _GateMark)
         mark.display = (
             width >= welcome.logo_min_width and height >= welcome.logo_min_height
         )
-        mark.update(welcome_renderable(diagram=False, brand_line=roomy))
+        mark.show(welcome_renderable(diagram=False, brand_line=roomy))
         choices = self.query_one("#gate-choices", SelectList)
         marked = choices.highlighted
         choices.set_labels(self._ways())
         choices.highlighted = marked
 
-    def update_says(self, said: str | Text, note: str | Text) -> None:
+    def update_says(self, said: str | Text, *below: str | Text) -> None:
         """/update runs behind this screen. A sign-in that waits keeps its link, and why
-        one failed stays. In a low window what stands below takes the place of two lines
+        one failed stays. In a low window what is told below takes the place of two lines
         that can be missed."""
         if not self._signing:
-            below = [("\n", part) for part in (self._ended, note) if part]
-            self.say(Text.assemble(said, *chain.from_iterable(below)))
+            rest = [("\n", part) for part in (self._ended, *below) if part]
+            self.say(Text.assemble(said, *chain.from_iterable(rest)))
             self.set_class(bool(below) and not self.has_class("-roomy"), "-noted")
 
     def say(self, text: str | Text, *, quiet: bool = False) -> None:
