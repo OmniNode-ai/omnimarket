@@ -239,6 +239,26 @@ class ProtocolProjectionNewestReader(Protocol):
         ...
 
 
+class HandoffRowsUnreadableError(Exception):
+    """The ledger rows the handoff-refusal condition reads could not be read whole."""
+
+
+class OpenPrsUnreadableError(Exception):
+    """A repository's open pull requests could not be listed whole."""
+
+
+class ProtocolHandoffRowReader(Protocol):
+    def read(self, since: datetime) -> tuple[str, ...]:
+        """The first line of every MSG, ACK and CLAIM row since ``since``; raises HandoffRowsUnreadableError."""
+        ...
+
+
+class ProtocolOpenPrReader(Protocol):
+    def open_numbers(self, repository: str) -> frozenset[int]:
+        """The open pull request numbers of ``owner/name``; raises OpenPrsUnreadableError."""
+        ...
+
+
 class ContainerUnreadableError(Exception):
     """Docker could not answer, the container is absent, or the answer is not ``<int> <status>``."""
 
@@ -369,6 +389,7 @@ __all__ = [
     "EffectsGroupReadError",
     "GroupNeverCommittedError",
     "GroupUnreadableError",
+    "HandoffRowsUnreadableError",
     "HeartbeatUnreadableError",
     "HygieneSourceUnreadableError",
     "JobsUnreadableError",
@@ -379,6 +400,7 @@ __all__ = [
     "ListenerUnresolvableError",
     "ManifestUnreachableError",
     "ManifestUnreadableError",
+    "OpenPrsUnreadableError",
     "ProjectionUnreadableError",
     "ProtocolAlarmDelivery",
     "ProtocolCanaryRunSource",
@@ -391,6 +413,7 @@ __all__ = [
     "ProtocolEffectsGroupReader",
     "ProtocolGroupLagReader",
     "ProtocolGrowthStreakStore",
+    "ProtocolHandoffRowReader",
     "ProtocolHeartbeatSource",
     "ProtocolHeldStateStore",
     "ProtocolHygieneLastRunSource",
@@ -402,6 +425,7 @@ __all__ = [
     "ProtocolListenerProbe",
     "ProtocolManifestCache",
     "ProtocolManifestSource",
+    "ProtocolOpenPrReader",
     "ProtocolProjectionNewestReader",
     "ProtocolQueuedJobReader",
     "ProtocolRestartBoundSource",

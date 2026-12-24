@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_ci_job_record_collect_effect
+contract_name: node_ci_job_record_collect_effect
+node_name: node_ci_job_record_collect_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  On a host timer, read the finished job records in the worker logs of this host's CI runner containers, store one
+  typed record per job (repository, job, start, end, conclusion, declared limit) and hand one alarm per job ended
+  at its declared limit, once per job, to node_lab_alarm_deliver_effect. The declared limit is read from the job's
+  workflow file in the registry clone. Each tick also names, per repository and job, every declared limit below the
+  limit computed from the collected records.
+
+settings:
+  defaults:
+    # Computed limit of a job: this percentile of its durations, times the headroom, rounded up to this step.
+    limit_percentile: 99
+    limit_headroom_factor: 1.25
+    limit_round_up_minutes: 5
+
+handler:
+  module: omnimarket.nodes.node_ci_job_record_collect_effect.handlers.handler_ci_job_record_collect
+  class: HandlerCiJobRecordCollect
+  input_model: omnimarket.nodes.node_ci_job_record_collect_effect.models.ModelCiJobCollectRequest
+  output_model: omnimarket.nodes.node_ci_job_record_collect_effect.models.ModelCiJobCollectResult
+
+input_model:
+  name: ModelCiJobCollectRequest
+  module: omnimarket.nodes.node_ci_job_record_collect_effect.models
+output_model:
+  name: ModelCiJobCollectResult
+  module: omnimarket.nodes.node_ci_job_record_collect_effect.models
+
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "The onex-ci-job-record-collect timer on a runner host runs the node every 600 s; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one probe pass over that host's runner containers"
+    host_classes: [lab]
+
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: true
+  side_effects: [docker-read, git-read, state-file-write, alarm-delivery-request]
+  timeout_ms: 540000
+  runtime_profiles: [effects]
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+runtime_dispatch:
+  # Every ten minutes a host timer tick runs the node's tick module (the unit is declared in the host installer's contract).
+  external_trigger: One host timer tick reads the runner worker logs and hands any alarm to the alarm delivery node.
+  host_unit:
+    unit: ci-job-record-collect-systemd
+
+metadata:
+  ticket: OMN-28197

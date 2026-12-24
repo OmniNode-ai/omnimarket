@@ -25,7 +25,7 @@ from omnimarket.nodes.node_delegation_check_transition_effect.adapters.ports imp
     open_ports,
 )
 from omnimarket.nodes.node_delegation_check_transition_effect.handlers.handler_delegation_check_regression import (
-    HandlerDelegationCheckRegression,
+    RegressionScan,
 )
 from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression import (
     ModelRegressionScanRequest,
@@ -52,7 +52,7 @@ def run_scan(
     with open_ports(
         settings, now=now, registry_root=registry_root, bus=bus, replay=replay
     ) as ports:
-        handler = HandlerDelegationCheckRegression(
+        handler = RegressionScan(
             settings=settings,
             runs=ports.runs,
             changes=ports.changes,

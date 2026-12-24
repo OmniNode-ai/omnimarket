@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: MIT
 """``python -m omnimarket.nodes.node_overlay_main_load_check_effect added-nodes|list-missing`` (OMN-26490).
 
-``added-nodes`` refuses the nodes a branch adds against a base ref when the overlay they require is not on overlays main.
+``added-nodes`` refuses the nodes a branch adds against a base ref when the document they require is not on the overlay repository's main. It
+also refuses (OMN-28242) a topic-consuming node, added or changed, that starts reading or running another node whose required overlay
+the settings setter does not declare: a pod reads the store, so a file in the overlay repository
+does not reach it. The store is not read.
 ``list-missing`` lists every node in the tree that requires an overlay overlays main does not hold, with its owner.
 
 ``--store-snapshot-root`` names a host's snapshot of the settings store (the root ``node_overlay_store_read_effect`` writes); an
@@ -35,6 +38,7 @@ import sys
 import tarfile
 import tempfile
 from collections.abc import Sequence
+from functools import partial
 from pathlib import Path
 
 from omnibase_core.validators.no_unguarded_git_subprocess import (
@@ -48,6 +52,12 @@ from omnimarket.nodes.node_overlay_main_load_check_effect.handlers.adapter_git_o
     changed_node_names,
     first_commit_subject,
     merged_pr_adds_overlay,
+    python_changed_node_names,
+    python_files_at,
+    source_at,
+)
+from omnimarket.nodes.node_overlay_main_load_check_effect.handlers.adapter_node_source_reads import (
+    overlay_reads_of_node,
 )
 from omnimarket.nodes.node_overlay_main_load_check_effect.handlers.adapter_overlay_pair import (
     open_pair_refusal,
@@ -57,12 +67,14 @@ from omnimarket.nodes.node_overlay_main_load_check_effect.handlers.handler_http_
 )
 from omnimarket.nodes.node_overlay_main_load_check_effect.handlers.handler_overlay_required_check import (
     HandlerOverlayRequiredCheck,
+    consumes_topics,
     missing_overlays,
     named_overlay_prs,
     nodes_requiring_overlay,
     owner_of,
 )
 from omnimarket.nodes.node_overlay_main_load_check_effect.models.model_overlay_required_check import (
+    ModelGainedOverlayRead,
     ModelOverlayRequiredCommand,
 )
 
@@ -86,12 +98,32 @@ def _store_root_or_none(args: argparse.Namespace) -> str | None:
     return str(root) if root is not None else None
 
 
+def _gained_reads(repo: Path, base_ref: str) -> tuple[ModelGainedOverlayRead, ...]:
+    """The other nodes' documents each changed topic-consuming node reads at HEAD and did not at ``base_ref``."""
+    gained: list[ModelGainedOverlayRead] = []
+    for node in python_changed_node_names(repo, base_ref):
+        if not consumes_topics(repo / NODES_DIR / node):
+            continue
+        head, base = (
+            overlay_reads_of_node(
+                node, partial(source_at, repo, ref), partial(python_files_at, repo, ref)
+            )
+            for ref in ("HEAD", base_ref)
+        )
+        gained.extend(
+            ModelGainedOverlayRead(node=node, reads=other)
+            for other in sorted(head - base)
+        )
+    return tuple(gained)
+
+
 def _added_nodes(args: argparse.Namespace) -> int:
     repo = Path(args.repo_root)
     store_root = _store_root_or_none(args)
     try:
         nodes = added_node_names(repo, args.base_ref)
-    except (OSError, ValueError) as exc:
+        gained = _gained_reads(repo, args.base_ref)
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         sys.stderr.write(f"INDETERMINATE: {type(exc).__name__}: {exc}\n")
         return 3
     result = HandlerOverlayRequiredCheck(
@@ -103,6 +135,7 @@ def _added_nodes(args: argparse.Namespace) -> int:
             overlays_checkout=args.overlays_checkout,
             store_snapshot_root=store_root,
             nodes=nodes,
+            gained_reads=gained,
             pr_body=os.environ.get(PR_BODY_ENV, ""),
             pair_head_sha=args.pair_head_sha,
         )
@@ -113,7 +146,7 @@ def _added_nodes(args: argparse.Namespace) -> int:
         sys.stdout.write(f"refused {finding.node}: {finding.detail}\n")
     sys.stdout.write(
         f"overlay-required: added={len(nodes)} refused={len(result.findings)} "
-        f"store={'read' if store_root else 'unread'}\n"
+        f"store={'read' if store_root else 'unread'} gained-reads={len(gained)}\n"
     )
     return 0 if result.ok else 1
 
