@@ -2,9 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Swapping the model behind a local endpoint never turns a delegation probe red (OMN-26628).
 
-Every probe of this repository that sends a task (C13, C14) or reads the customer surface (C17) takes the responder's
-context window, capabilities and price from the chain's live catalog, at the time of the check, and runs through the
-responder chain. The fixture catalog below holds one entry per local endpoint; each test swaps the model behind each
+Each of the ten delegation probes (C11 to C17 and C28 to C30) takes the responder's context window, capabilities and
+price from the chain's live catalog, at the time of the check, and runs through the responder chain. The fixture catalog below holds one entry per local endpoint; each test swaps the model behind each
 endpoint (a vLLM-shaped listing, a llama.cpp-shaped listing, a larger and a smaller window, another capability set) and
 shows each probe grades PASS with the swapped model's own window, capabilities and price on its record. A swap to a model
 that declares no window reads NOT_MEASURED, never green.
@@ -35,6 +34,7 @@ from omnimarket.nodes.node_delegation_check_probe_effect.handlers.adapter_delega
     InMemoryCustomerMachine,
 )
 from omnimarket.nodes.node_delegation_check_probe_effect.handlers.gateway_checks import (
+    GATEWAY_CHECKS,
     GatewayRunSettings,
 )
 from omnimarket.nodes.node_delegation_check_probe_effect.handlers.handler_delegation_check_probe import (
@@ -77,6 +77,7 @@ CHAIN = (
     ModelDelegationCheckResponder(tier="claude"),
 )
 TASK_AND_SURFACE_CHECKS: tuple[CheckId, ...] = ("C13", "C14", "C17")
+TEN_CHECKS: tuple[CheckId, ...] = GATEWAY_CHECKS
 
 
 class LiveCatalogReader:
@@ -224,7 +225,7 @@ def run(
     )
 
 
-@pytest.mark.parametrize("check", list(TASK_AND_SURFACE_CHECKS))
+@pytest.mark.parametrize("check", list(TEN_CHECKS))
 @pytest.mark.parametrize("swap", sorted(SWAPS))
 @pytest.mark.parametrize("endpoint", LOCAL_ENDPOINTS)
 def test_delegation_probe_model_swap_leaves_every_probe_green(
@@ -256,7 +257,7 @@ def test_delegation_probe_model_swap_leaves_every_probe_green(
     assert any(a.outcome == "chosen" for a in result.chain)
 
 
-@pytest.mark.parametrize("check", list(TASK_AND_SURFACE_CHECKS))
+@pytest.mark.parametrize("check", list(TEN_CHECKS))
 def test_delegation_probe_model_swap_between_two_checks_is_read_each_time(
     check: CheckId,
 ) -> None:
@@ -292,16 +293,93 @@ def test_delegation_probe_model_swap_to_a_windowless_model_is_never_green(
     assert any(a.outcome == "no-window" for a in result.chain)
 
 
-def test_delegation_probe_model_swap_a_probe_without_a_chain_call_is_refused() -> None:
-    """A probe grades only after the chain was called: a record with clauses and an empty chain cannot exist."""
+@pytest.mark.parametrize("check", ["C15", "C16", "C28", "C30"])
+@pytest.mark.parametrize("endpoint", LOCAL_ENDPOINTS)
+def test_delegation_probe_model_swap_windowless_chain_routed_probe_is_never_green(
+    endpoint: str, check: CheckId
+) -> None:
+    """A gateway run answered locally while the chain holds no usable local responder is not green."""
+    reader = LiveCatalogReader(
+        {
+            endpoint: ModelResponderReading(
+                base_url=endpoint, answered=True, served_model="model-no-window"
+            )
+        }
+    )
+    result = run(
+        probe(reader, InMemoryCustomerMachine(), chain_declaring(endpoint)), check
+    )
+    assert result.verdict is not EnumCheckVerdict.PASS
+    assert any(a.outcome == "no-window" for a in result.chain)
+
+
+@pytest.mark.parametrize("check", list(TEN_CHECKS))
+def test_delegation_probe_model_swap_a_probe_without_a_chain_call_is_refused(
+    check: CheckId,
+) -> None:
+    """A probe grades only after the chain was called; with no chain to call it grades nothing."""
     reader = LiveCatalogReader(fixture_catalog())
-    for check in TASK_AND_SURFACE_CHECKS:
-        before = len(reader.reads)
-        result = run(
-            probe(reader, machine_for(ENDPOINT_A, "model-before-swap-a")), check
+    machine = machine_for(ENDPOINT_A, "model-before-swap-a")
+    graded = run(probe(reader, machine, chain_declaring(ENDPOINT_A)), check)
+    assert reader.reads, f"{check} graded without reading the catalog"
+    assert graded.chain, f"{check} graded with no chain call recorded"
+
+    unchained = run(
+        HandlerDelegationCheckProbe(
+            responders=None,
+            reader=reader,
+            machine=machine,
+            publisher=InMemoryCheckPublisher(),
+            topic=contract_topics()[0],
+            gateway=FakeGateway(),
+            gateway_settings=GatewayRunSettings(run_budget_s=5.0, poll_interval_s=0.0),
+        ),
+        check,
+    )
+    assert unchained.verdict is EnumCheckVerdict.PRECONDITION_ABSENT
+    assert not unchained.chain
+
+
+RECORDED_SWAP = Path(__file__).parent / "fixtures" / "responder_catalog_2026_11_23.json"
+
+
+@pytest.mark.parametrize("check", list(TEN_CHECKS))
+def test_delegation_probe_model_swap_recorded_qwen_to_inkling(check: CheckId) -> None:
+    """The recorded 2026-11-23 catalog before and after the swap: each probe reads the model, window and price served."""
+    recorded = json.loads(RECORDED_SWAP.read_text(encoding="utf-8"))
+    seen: list[tuple[str | None, int | None]] = []
+    for state in ("before_swap", "after_swap"):
+        listings = recorded[state]["listings"]
+        bases = recorded[state]["local_responders"]
+        reader = LiveCatalogReader(
+            {
+                base: reading_from_models_body(base, listings[base]).model_copy(
+                    update={
+                        "input_usd_per_million": Decimal(0),
+                        "output_usd_per_million": Decimal(0),
+                    }
+                )
+                for base in bases
+            }
         )
-        assert len(reader.reads) > before, f"{check} graded without reading the catalog"
-        assert result.chain, f"{check} graded with no chain call recorded"
+        responders = tuple(
+            ModelDelegationCheckResponder(tier="local", base_url=base) for base in bases
+        ) + tuple(r for r in CHAIN if r.tier != "local")
+        listed = listings[bases[0]]["data"][0]
+        result = run(
+            probe(reader, machine_for(bases[0], listed["id"]), responders), check
+        )
+        assert result.verdict is EnumCheckVerdict.PASS, [
+            (c.name, c.detail) for c in result.clauses if not c.ok
+        ]
+        assert result.chosen_responder == bases[0]
+        assert result.input_usd_per_million == Decimal(0)
+        assert result.output_usd_per_million == Decimal(0)
+        seen.append((result.served_model, result.window))
+    assert seen == [
+        ("recorded-model-before-swap", 131072),
+        ("recorded-model-after-swap", 65536),
+    ]
 
 
 RECORDED_LISTING = (
@@ -309,7 +387,7 @@ RECORDED_LISTING = (
 )
 
 
-@pytest.mark.parametrize("check", list(TASK_AND_SURFACE_CHECKS))
+@pytest.mark.parametrize("check", list(TEN_CHECKS))
 def test_delegation_probe_model_swap_recorded_listing_of_the_second_gpu_host(
     check: CheckId,
 ) -> None:

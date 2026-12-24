@@ -155,6 +155,19 @@ class HandlerDelegationCheckProbe:
     def _gateway_check(
         self, request: ModelDelegationCheckRequest
     ) -> ModelDelegationCheckReading:
+        """A gateway check with the responder chain read first: every check's record carries the live catalog (OMN-26628)."""
+        if self._responders is None:
+            return self._gateway_grade(request, None)
+        resolution = resolve_chain(self._responders, self._reader.read)
+        return self._gateway_grade(request, resolution).model_copy(
+            update=self._chain_head(resolution)
+        )
+
+    def _gateway_grade(
+        self,
+        request: ModelDelegationCheckRequest,
+        resolution: ModelChainResolution | None,
+    ) -> ModelDelegationCheckReading:
         """A check a cloud workflow used to grade: graded by requests to the settings store's gateway, and only to it."""
         if self._gateway_refusal is not None:
             return ModelDelegationCheckReading(preconditions=(self._gateway_refusal,))
@@ -169,16 +182,15 @@ class HandlerDelegationCheckProbe:
                 )
             )
         client = self._gateway
+        if resolution is None:
+            return self._absent_reading(
+                "responders_row",
+                "the settings store serves no delegation_check_responders row, so no responder chain is known",
+            )
         chain_tier: str | None = None
         ladder: tuple[ModelCheckClause, ...] = ()
         own_key_provider: str | None = None
         if request.check_id in CHAIN_ROUTED_CHECKS:
-            if self._responders is None:
-                return self._absent_reading(
-                    "responders_row",
-                    "the settings store serves no delegation_check_responders row, so the tier the chain picks is unknown",
-                )
-            resolution = resolve_chain(self._responders, self._reader.read)
             chain_tier = resolution.tier
             ladder = grade_ladder_backends(resolution.attempts)
             if self._chain_gateway is not None:

@@ -107,7 +107,8 @@ def test_a_tick_with_no_responders_row_still_runs_c17_and_publishes_c13_and_c14_
 ) -> None:
     """The settings store serves no delegation_check_responders row (measured on h053, 2026-11-25): the tick ended at once
     with overlay_unreadable, so no check published a result. A missing row is an absent instrument for the two checks that
-    send a task through the chain; C17 reads no responder and still grades."""
+    send a task through the chain. C17 still runs and publishes, but since OMN-26628 AC2 no probe grades without a chain call,
+    so with no row it reads the same absent instrument."""
     from omnimarket.nodes.node_delegation_check_probe_effect.handlers.adapter_delegation_check import (
         InMemoryCustomerMachine,
     )
@@ -148,7 +149,7 @@ def test_a_tick_with_no_responders_row_still_runs_c17_and_publishes_c13_and_c14_
     verdicts = {e["payload"]["criterion"]: e["payload"]["verdict"] for e in pub.events}
     assert verdicts["C13"] == "PRECONDITION-ABSENT"
     assert verdicts["C14"] == "PRECONDITION-ABSENT"
-    assert verdicts["C17"] == "PASS"
+    assert verdicts["C17"] == "PRECONDITION-ABSENT"
     assert code != tick.EXIT_OVERLAY
 
 

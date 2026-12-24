@@ -1,0 +1,17 @@
+{
+  "provenance": "Rebuilt from the readings recorded on 2026-11-23 around the swap of the model on the first lab GPU (windows and listing shapes as recorded; hosts and model ids replaced by stand-ins: recorded-model-before-swap for the model before the swap, recorded-model-after-swap for the model that replaced it). No raw listing body of that day was kept. The first GPU's window before the swap is the value read back for that server on 2026-09-17.",
+  "before_swap": {
+    "local_responders": ["http://127.0.0.21:8000", "http://127.0.0.22:8000"],
+    "listings": {
+      "http://127.0.0.21:8000": {"data": [{"id": "recorded-model-before-swap", "max_model_len": 131072}]},
+      "http://127.0.0.22:8000": {"data": [{"id": "recorded-model-before-swap", "meta": {"n_ctx": 131072}}]}
+    }
+  },
+  "after_swap": {
+    "local_responders": ["http://127.0.0.21:8111", "http://127.0.0.22:8000"],
+    "listings": {
+      "http://127.0.0.21:8111": {"data": [{"id": "recorded-model-after-swap", "max_model_len": 65536}]},
+      "http://127.0.0.22:8000": {"data": [{"id": "recorded-model-before-swap", "meta": {"n_ctx": 131072}}]}
+    }
+  }
+}
