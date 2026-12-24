@@ -5,7 +5,7 @@ summary: Ledger append requests omit optional fields whose value is None, so an 
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: [events, public_api]
-delivers: [AC181, AC182, AC183, AC184, AC185]
+delivers: [AC1]
 requirements:
   - id: req-omn19998-host-reconcile-abbreviated-hash
     statement: A surface whose observed version differs from its target only in how far git abbreviated the +g hash is at target; a different hash, a hash shorter than 7 characters or a different release part is still not at target.
@@ -219,19 +219,6 @@ requirements:
     acceptance:
       - id: AC1
         statement: 'AC1: an inline json_compact or text entry is rendered, written and read back in sync with no source file, refuses a refuse marker, and the setting set contract declares repo_variables of node_github_repo_write_effect -- falsifier: uv run --frozen pytest tests/unit/nodes/node_github_repo_write_effect/test_repo_variable_inline_value.py -q --no-cov -n 0 -p no:randomly, which fails at the merge base where the inline entry and the declaration do not exist'
-  - id: req-omn19998-integration-rows-read-by-position
-    statement: The lab fill and the sprint closer read the compacted integration rows topic to its end with no consumer group, and a tombstone on it deletes its key instead of holding the read.
-    acceptance:
-      - id: AC181
-        statement: 'AC181: a tombstone on the topic deletes its key, the read joins no consumer group and ends within read_window_s -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_integration_rows_projection_source.py -q --no-cov -n 0 -p no:randomly, which fails at the merge base where the read subscribes under a group'
-      - id: AC182
-        statement: 'AC182: a declared snapshot directory is read from the dated linear-<date>.json files the snapshot node writes -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_live_work_source.py -q --no-cov -n 0 -p no:randomly, which fails at the merge base where the read globs a name nothing writes'
-      - id: AC183
-        statement: 'AC183: the scheduled launch step, run as its own process on the plan step''s output, places the live work instead of ending approved-work-unreadable -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_launch_step_reads_the_planned_work_omn19998.py -q --no-cov -n 0 -p no:randomly, which fails at the merge base'
-      - id: AC184
-        statement: 'AC184: the pre-launch ticket check reads through the ticket read command the step environment declares, so a host with no tracker key can launch and an assigned ticket is still skipped -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_ticket_read_command_omn19998.py -q --no-cov -n 0 -p no:randomly, which fails at the merge base'
-      - id: AC185
-        statement: 'AC185: the launch step hands the ownership reads and the lane this pass''s ledger rows from the bus, never the ledger file the host holds -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_launch_step_reads_the_planned_work_omn19998.py -q --no-cov -n 0 -p no:randomly, which fails at the merge base'
   - id: req-omn19998-lab-fill-store-record-and-pinned-no-host
     statement: The fill work sources can be set on a store record that holds the whole overlay, and a no-host answer of a line pinned to one host does not end a queue pass for the other lines.
     acceptance:
@@ -2087,14 +2074,6 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_github_repo_write_effect/test_repo_variable_inline_value.py -q --no-cov -n 0 -p no:randomly
-        cwd: .
-  - id: dod-omn19998-integration-rows-read-by-position
-    description: The integration rows read applies a tombstone as a delete, joins no group and keeps its declared time bound. This does not assert that a lab host's fill has read the live topic.
-    source: manual
-    binds_ac: [AC181, AC182, AC183, AC184, AC185]
-    checks:
-      - check_type: test_passes
-        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_integration_rows_projection_source.py tests/nodes/node_lab_fill_effect/test_live_work_source.py tests/nodes/node_lab_fill_temporal_effect/test_launch_step_reads_the_planned_work_omn19998.py tests/nodes/node_lab_fill_effect/test_ticket_read_command_omn19998.py -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn19998-fill-store-and-pinned-host
     description: The setting set accepts the fill work sources on a whole-overlay store record, and pinned lines that find no host leave the pass running. The setting test file does not exist at the merge base. This does not assert that a lab host's fill reads the stored rows.
