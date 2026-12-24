@@ -254,7 +254,12 @@ class ChainScenarioNode:
                 for binding in self.scenario.bindings:
                     if binding.role is EnumChainScenarioBindingRole.REDUCER_STATE:
                         built[binding.name].skip_writes = True
-            model = entry.event_model
+            model = _parse_contract(
+                contract_path=self.contract_path,
+                entry_point_name=self.contract_path.parent.name,
+                package_name="local",
+                package_version="0.0.0",
+            ).handler_routing.handlers[0].event_model
             input_model = (
                 None
                 if model is None
