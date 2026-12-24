@@ -1,0 +1,107 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""The scheduled fill's launch step reads the work its plan step planned (OMN-19998).
+
+The live work sources' rows exist only in the process that read them. The plan step printed a request naming them
+``live-work:goal-order`` and the launch step, a second process, opened that name as a file: every scheduled pass that
+got past its plan ended ``approved-work-unreadable`` and placed nothing. The two commands the schedule carries are run
+here as the workflow runs them, each step's module on the other's output, with only the lane launch faked.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from omnimarket.nodes.node_lab_fill_effect import runtime_lab_fill_tick, tick_entry
+from omnimarket.nodes.node_lab_fill_effect.handlers.handler_lab_fill_launch import (
+    HandlerLabFillLaunch,
+)
+from omnimarket.nodes.node_lab_fill_effect.handlers.handler_lab_fill_select import (
+    HandlerLabFillSelect,
+)
+from omnimarket.nodes.node_lab_fill_effect.handlers.handler_lab_fill_tick import (
+    HandlerLabFillTick,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_lab_fill_run import (
+    HandlerLabFillRun,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lab_fill_temporal import (
+    build_plan,
+    load_config,
+)
+from tests.nodes.node_lab_fill_effect.test_golden_chain_lab_fill_tick import (
+    FakeBlocks,
+    FakeChecks,
+    FakeClock,
+    FakeMerged,
+    FakeRunner,
+    _owners,
+)
+from tests.nodes.node_lab_fill_effect.test_lab_fill_select import FakeLedgerRows
+from tests.nodes.node_lab_fill_effect.test_runtime_lab_fill_tick import (
+    clock_at,
+    write_snapshot,
+    write_unit,
+)
+
+pytestmark = pytest.mark.unit
+
+
+def test_the_scheduled_launch_step_places_the_planned_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = write_unit(tmp_path)
+    write_snapshot(tmp_path)
+    lanes = FakeRunner()
+
+    def launch(**ports: Any) -> HandlerLabFillLaunch:
+        return HandlerLabFillLaunch(
+            approved=ports["approved"],
+            merged=FakeMerged(),
+            checks=FakeChecks(),
+            blocks=FakeBlocks(),
+            runner=lanes,
+            clock=FakeClock(),
+        )
+
+    def ticker(**ports: Any) -> HandlerLabFillTick:
+        return HandlerLabFillTick(owners=_owners(), clock=FakeClock(), **ports)
+
+    monkeypatch.setattr(runtime_lab_fill_tick, "HandlerLabFillLaunch", launch)
+    monkeypatch.setattr(runtime_lab_fill_tick, "HandlerLabFillTick", ticker)
+
+    def step(argv: tuple[str, ...], stdin: str, step_env: dict[str, str]) -> str:
+        module, args = argv[2], list(argv[3:])
+        out, err = io.StringIO(), io.StringIO()
+        if module == tick_entry.__name__:
+            code = tick_entry.main(stdin=io.StringIO(stdin), stdout=out, stderr=err)
+        else:
+            assert module == runtime_lab_fill_tick.__name__
+            code = runtime_lab_fill_tick.main(
+                args,
+                environ=env,
+                clock=clock_at(0),
+                selector=HandlerLabFillSelect(FakeLedgerRows()),
+                stdout=out,
+                stderr=err,
+            )
+        assert code == 0, err.getvalue()
+        return out.getvalue().strip().splitlines()[-1]
+
+    plan = build_plan(
+        load_config(),
+        task_queue="queue",
+        python="python",
+        registry_root=str(tmp_path),
+        overlay_roots=env["ONEX_SKILL_OVERLAY_ROOTS"],
+    )
+    result = HandlerLabFillRun(runner=step).handle(plan)
+
+    launched = json.loads(result.launch_output)
+    assert launched["outcome"] != "approved-work-unreadable", launched["detail"]
+    assert launched["placed"] == len(lanes.calls) > 0

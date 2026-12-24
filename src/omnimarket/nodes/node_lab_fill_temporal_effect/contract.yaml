@@ -9,8 +9,8 @@ node_version: "1.0.0"
 description: >-
   The lab fill run as a Temporal workflow on a schedule, replacing the lab-fill-tick systemd service. One plan activity
   runs the lab-fill tick in plan mode (node_lab_fill_effect runtime_lab_fill_tick --plan: read the pool, select, print the
-  tick request); one launch activity runs the tick entry (node_lab_fill_effect tick_entry) with that request on stdin, which
-  launches the lanes. Every activity declares schedule-to-start and start-to-close timeouts, and the schedule starts each
+  tick request); one launch activity runs the whole tick (runtime_lab_fill_tick), which reads the work again, because the
+  live work rows exist only in the process that read them, and launches the lanes. Every activity declares schedule-to-start and start-to-close timeouts, and the schedule starts each
   run with an execution timeout shorter than its interval. The workflow body orders the two steps and holds no other logic.
 input_model:
   name: ModelLabFillTemporalPlan
@@ -28,7 +28,7 @@ handler:
 dependencies:
   - name: omnimarket.nodes.node_lab_fill_effect
     dependency_type: internal
-    description: "the plan and launch steps, run as processes (runtime_lab_fill_tick --plan, tick_entry)."
+    description: "the plan and launch steps, run as processes (runtime_lab_fill_tick --plan, then runtime_lab_fill_tick)."
     required: true
   - name: omnimarket.nodes.node_repo_commit_checks_compute
     dependency_type: internal

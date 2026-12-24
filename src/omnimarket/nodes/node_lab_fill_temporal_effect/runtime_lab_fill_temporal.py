@@ -46,7 +46,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
 
 CONTRACT = Path(__file__).with_name("contract.yaml")
 TICK_MODULE = "omnimarket.nodes.node_lab_fill_effect.runtime_lab_fill_tick"
-LAUNCH_MODULE = "omnimarket.nodes.node_lab_fill_effect.tick_entry"
 THIS_MODULE = "omnimarket.nodes.node_lab_fill_temporal_effect"
 
 
@@ -71,7 +70,9 @@ def build_plan(
     return ModelLabFillTemporalPlan(
         task_queue=task_queue,
         plan_argv=(python, "-m", TICK_MODULE, "--plan"),
-        launch_argv=(python, "-m", LAUNCH_MODULE),
+        # The whole pass, not the tick entry on the planned request: the request names the live work rows, which only the
+        # process that read them holds, so a second process opened that name as a file and placed nothing (OMN-19998).
+        launch_argv=(python, "-m", TICK_MODULE),
         max_attempts=int(cast(int, cfg["max_attempts"])),
         retry_initial_seconds=int(cast(int, cfg["retry_initial_seconds"])),
         activity_timeout_seconds=int(cast(int, cfg["activity_timeout_seconds"])),
