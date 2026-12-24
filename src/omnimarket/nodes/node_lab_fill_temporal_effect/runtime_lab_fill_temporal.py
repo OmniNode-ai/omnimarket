@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import shutil
 import sys
 from datetime import timedelta
 from pathlib import Path
@@ -67,6 +68,11 @@ def build_plan(
             "the lab fill steps need the overlay roots the host's lab-fill tick unit carries "
             "(ONEX_SKILL_OVERLAY_ROOTS): without them the tick loads work sources the host does not hold"
         )
+    uv = shutil.which("uv")
+    if uv is None:
+        raise ValueError(
+            "the lab fill steps run `uv`, and the scheduling host has none on PATH"
+        )
     return ModelLabFillTemporalPlan(
         task_queue=task_queue,
         plan_argv=(python, "-m", TICK_MODULE, "--plan"),
@@ -78,7 +84,9 @@ def build_plan(
         activity_timeout_seconds=int(cast(int, cfg["activity_timeout_seconds"])),
         step_env={
             key: str(value).format(
-                registry_root=registry_root, overlay_roots=overlay_roots
+                registry_root=registry_root,
+                overlay_roots=overlay_roots,
+                uv_dir=str(Path(uv).parent),
             )
             for key, value in cast(dict[str, object], cfg["step_environment"]).items()
         },

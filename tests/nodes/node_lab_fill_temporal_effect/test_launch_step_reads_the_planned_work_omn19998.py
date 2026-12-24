@@ -27,6 +27,9 @@ from omnimarket.nodes.node_lab_fill_effect.handlers.handler_lab_fill_select impo
 from omnimarket.nodes.node_lab_fill_effect.handlers.handler_lab_fill_tick import (
     HandlerLabFillTick,
 )
+from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_ledger_snapshot import (
+    SNAPSHOT_NAME,
+)
 from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_ticket_read_command import (
     CommandTicketFactsReader,
 )
@@ -92,6 +95,7 @@ def test_the_scheduled_launch_step_places_the_planned_work(
                 environ={**env, **step_env},
                 clock=clock_at(0),
                 selector=HandlerLabFillSelect(FakeLedgerRows()),
+                ledger_rows=FakeLedgerRows(),
                 stdout=out,
                 stderr=err,
             )
@@ -112,3 +116,6 @@ def test_the_scheduled_launch_step_places_the_planned_work(
     assert launched["placed"] == len(lanes.calls) > 0
     # The launch step's ticket check reads through the command its step environment declares.
     assert isinstance(wired[0]._facts, CommandTicketFactsReader)
+    # The lane and the ownership reads take the bus rows of this pass, never the host's ledger file.
+    handed = [list(call[1].values()) for call in lanes.calls]
+    assert all(any(v.endswith(SNAPSHOT_NAME) for v in values) for values in handed)

@@ -98,6 +98,9 @@ from omnimarket.nodes.node_lab_fill_effect.models.model_lab_fill_work_sources im
 from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_adapters import (
     LocalLiveChecks,
 )
+from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_ledger_snapshot import (
+    write_ledger_snapshot,
+)
 from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_live_work import (
     SOURCE_INTEGRATION,
     LiveWorkRead,
@@ -108,6 +111,13 @@ from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_live_work im
 from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_ticket_read_command import (
     ticket_facts_reader,
 )
+from omnimarket.nodes.node_lab_fill_effect.protocols.protocol_lab_fill_effect import (
+    LabFillPortError,
+)
+from omnimarket.nodes.node_lab_fill_effect.protocols.protocol_lab_fill_ledger_rows import (
+    ProtocolLabFillLedgerRows,
+)
+from omnimarket.nodes.node_lab_fill_effect.select_entry import bus_ledger_rows
 from omnimarket.nodes.node_lab_fill_effect.select_entry import main as run_select_entry
 from omnimarket.nodes.node_lab_fill_effect.tick_entry import main as run_tick_entry
 from omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_lane_priority import (
@@ -451,6 +461,7 @@ def run_once(
     stderr: TextIO,
     refusals: list[_RefusedError] | None = None,
     red_check_readers: Mapping[str, RedCheckSource] | None = None,
+    ledger_rows: ProtocolLabFillLedgerRows | None = None,
 ) -> int:
     """One pass: the exit code. The tick runs only when every input was read.
 
@@ -499,6 +510,23 @@ def run_once(
         stdout.write(request.model_dump_json() + "\n")
         return 0
     if ticker is None:
+        try:
+            snapshot = write_ledger_snapshot(
+                ledger_rows if ledger_rows is not None else bus_ledger_rows(environ),
+                overlay.selection_ledger_reader,
+                overlay.selection_ledger_window_hours,
+                Path(request.brief_dir).parent,
+            )
+        except (LabFillPortError, NodeOverlayError) as exc:
+            stderr.write(
+                f"lab-fill unit: step={_STEP} REFUSED reason=ledger-snapshot detail={exc}\n"
+            )
+            if refusals is not None:
+                refusals.append(
+                    _RefusedError("ledger-snapshot", str(exc), _EXIT_INPUT_UNAVAILABLE)
+                )
+            return _EXIT_INPUT_UNAVAILABLE
+        request = request.model_copy(update={"ledger_path": snapshot})
         live = LiveWorkRows(rows)
         ticker = HandlerLabFillTick(
             approved=live,
@@ -624,6 +652,7 @@ def main(
     overlay_store: ProtocolOverlayStore | None = None,
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
+    ledger_rows: ProtocolLabFillLedgerRows | None = None,
 ) -> int:
     """--probe exits 0 after one status line, before loading the overlay or running the pass."""
     args = _parser().parse_args(argv)
@@ -654,6 +683,7 @@ def main(
             stdout=out,
             stderr=err,
             refusals=refused,
+            ledger_rows=ledger_rows,
         )
     _write_heartbeat(
         args.state_dir, code, clock(), refused[0] if refused else None, err
