@@ -17,6 +17,9 @@ a replay or a restarted node raises nothing twice.
 A tick whose settings are refused, or name no registry_root, does not scan: it returns nothing, logs one ERROR per distinct
 cause and reads the settings again at most once in 60 seconds (OMN-28229). It never raises into the runtime's shared tick topic.
 
+The runtime's shared tick arrives every second, so the contract-built handler scans once per the settings'
+``scan_interval_seconds`` of tick time; the ticks between return nothing and read neither GitHub nor the ledger (OMN-28211).
+
 A tick with no ledger route cannot scan. It returns every watched check as unread with the missing setting named, and hands
 one alarm that says the scan cannot run to the same delivery path; the next tick that reads the ledger ends that episode.
 """
@@ -474,6 +477,7 @@ class HandlerDelegationCheckRegression:
         self._topics = topics
         self._refused_at: float | None = None
         self._refusals: ScheduledOverlayRefusalLatch | None = None
+        self._scanned_at: datetime | None = None
         given = (settings, runs, changes, claims, seen, publisher)
         if any(p is not None for p in given):
             if (
@@ -505,6 +509,13 @@ class HandlerDelegationCheckRegression:
         settings = self._loaded_settings()
         if settings is None or settings.registry_root is None:
             return None
+        if (
+            self._scanned_at is not None
+            and (request.now - self._scanned_at).total_seconds()
+            < settings.scan_interval_seconds
+        ):
+            return None
+        self._scanned_at = request.now
         try:
             with open_ports(
                 settings,

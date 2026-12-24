@@ -47,6 +47,9 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_scope_rule
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.handler_dod_closeout_sweep import (
     HandlerDodCloseoutSweep,
 )
+from tests.nodes.node_dod_closeout_sweep_compute.clear_guard_facts import (
+    with_clear_facts,
+)
 from tests.runtime_local_compat import RuntimeLocal
 
 pytestmark = pytest.mark.unit
@@ -334,22 +337,24 @@ def test_the_in_memory_index_is_the_default() -> None:
 def _decide(detail: str) -> ModelDodCloseoutDecisionResult:
     return HANDLER.handle(
         ModelDodCloseoutDecisionRequest.model_validate(
-            {
-                "kind": "decide_ticket",
-                "date": "2026-11-08",
-                "ticket_id": "OMN-7",
-                "run_key": "2026-11-08T0745Z",
-                "verify_detail": detail,
-                "acs": [
-                    {
-                        "label": "AC1",
-                        "proposed": True,
-                        "accepted": True,
-                        "proposed_by": "binder",
-                        "accepted_by": "acceptor",
-                    }
-                ],
-            }
+            with_clear_facts(
+                {
+                    "kind": "decide_ticket",
+                    "date": "2026-11-08",
+                    "ticket_id": "OMN-7",
+                    "run_key": "2026-11-08T0745Z",
+                    "verify_detail": detail,
+                    "acs": [
+                        {
+                            "label": "AC1",
+                            "proposed": True,
+                            "accepted": True,
+                            "proposed_by": "binder",
+                            "accepted_by": "acceptor",
+                        }
+                    ],
+                }
+            )
         )
     )
 
@@ -444,15 +449,17 @@ async def test_error_chain_scope_bundle_without_its_pr_state_fails_over_the_bus(
 def test_error_chain_scope_bundle_refuses_a_field_it_does_not_take() -> None:
     with pytest.raises(ValueError, match="scope_bundle does not take"):
         ModelDodCloseoutDecisionRequest.model_validate(
-            {
-                "kind": "scope_bundle",
-                "date": "2026-11-08",
-                "scope_candidates": [],
-                "scope_pr_state": [],
-                "scope_text_state": [],
-                "max_candidates": 1,
-                "records": [],
-            }
+            with_clear_facts(
+                {
+                    "kind": "scope_bundle",
+                    "date": "2026-11-08",
+                    "scope_candidates": [],
+                    "scope_pr_state": [],
+                    "scope_text_state": [],
+                    "max_candidates": 1,
+                    "records": [],
+                }
+            )
         )
 
 

@@ -17,6 +17,7 @@ from omnimarket.models.model_validator_verdict import (
     ModelVerdictFoldRequest,
     ModelVerdictFoldResult,
     ModelVerdictState,
+    ratchet_baseline_key,
 )
 from omnimarket.nodes.node_validator_verdict_reducer.adapters import two_backend
 from omnimarket.nodes.node_validator_verdict_reducer.adapters.verdict_store import (
@@ -45,6 +46,7 @@ from omnimarket.nodes.node_validator_workflow_orchestrator.adapters.verdict_stor
 pytestmark = pytest.mark.unit
 
 KEY = "canonical_file_shape.baseline_entries"
+HELD = ratchet_baseline_key("example/repo", KEY)
 
 
 def request(
@@ -85,7 +87,7 @@ def run(
 def test_ratchet_first_reading_seeds_then_shrink_moves_it() -> None:
     results, state = run(request(1, (KEY, 5)), request(2, (KEY, 3)))
     assert [r.verdict.verdict for r in results] == [EnumPrVerdict.PASS] * 2
-    assert state.baselines[KEY].value == 3
+    assert state.baselines[HELD].value == 3
     assert [(m.before, m.after) for r in results for m in r.moves] == [
         (None, 5),
         (5, 3),
@@ -100,14 +102,14 @@ def test_ratchet_planted_growth_is_refused_and_the_baseline_holds() -> None:
         (r.key, r.reason, r.baseline, r.proposed) for r in refused.refused_ratchets
     ] == [(KEY, REASON_AGAINST_DIRECTION, 5, 6)]
     assert results[1].moves == ()
-    assert state.baselines[KEY].value == 5
+    assert state.baselines[HELD].value == 5
 
 
 def test_ratchet_an_equal_reading_passes_without_a_move() -> None:
     results, state = run(request(1, (KEY, 5)), request(2, (KEY, 5)))
     assert results[1].verdict.verdict is EnumPrVerdict.PASS
     assert results[1].moves == ()
-    assert state.baselines[KEY].value == 5
+    assert state.baselines[HELD].value == 5
 
 
 def test_ratchet_grow_only_refuses_a_shrink() -> None:
@@ -124,13 +126,13 @@ def test_ratchet_grow_only_refuses_a_shrink() -> None:
         request(1, ("covered", 10)), request(2, ("covered", 9)), overlay=overlay
     )
     assert results[1].verdict.verdict is EnumPrVerdict.FAIL
-    assert state.baselines["covered"].value == 10
+    assert state.baselines[ratchet_baseline_key("example/repo", "covered")].value == 10
 
 
 def test_ratchet_an_undeclared_key_is_refused_not_seeded() -> None:
     results, state = run(request(1, ("unknown.key", 1)))
     assert results[0].verdict.refused_ratchets[0].reason == REASON_UNDECLARED
-    assert "unknown.key" not in state.baselines
+    assert state.baselines == {}
 
 
 def test_ratchet_refusal_survives_a_file_store_reload(tmp_path: Path) -> None:
@@ -143,7 +145,7 @@ def test_ratchet_refusal_survives_a_file_store_reload(tmp_path: Path) -> None:
         overlay=overlay, store=FileVerdictStore(path)
     )
     assert second.handle(request(2, (KEY, 7))).verdict.verdict is EnumPrVerdict.FAIL
-    assert FileVerdictStore(path).load().baselines[KEY].value == 4
+    assert FileVerdictStore(path).load().baselines[HELD].value == 4
 
 
 @pytest.mark.parametrize(
@@ -177,3 +179,41 @@ def test_store_from_overlay_file_backend_needs_its_path(tmp_path: Path) -> None:
         file_overlay, {overlay.store.path_env: str(tmp_path / "s.json")}
     )
     assert isinstance(store, FileVerdictStore)
+
+
+def test_ratchet_each_repository_holds_its_own_baseline() -> None:
+    results, _ = run(
+        request(1, (KEY, 5)),
+        request(2, (KEY, 9)).model_copy(update={"repo": "example/other"}),
+        request(3, (KEY, 2)).model_copy(update={"repo": "example/third"}),
+        request(4, (KEY, 5)),
+        request(5, (KEY, 6)),
+    )
+    assert [r.verdict.verdict for r in results] == [EnumPrVerdict.PASS] * 4 + [
+        EnumPrVerdict.FAIL
+    ]
+    assert [(r.baseline, r.proposed) for r in results[4].verdict.refused_ratchets] == [
+        (5, 6)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("held", "flipped", "proposed"),
+    [
+        (EnumRatchetDirection.SHRINK_ONLY, EnumRatchetDirection.GROW_ONLY, 6),
+        (EnumRatchetDirection.GROW_ONLY, EnumRatchetDirection.SHRINK_ONLY, 4),
+    ],
+)
+def test_ratchet_a_changed_overlay_direction_does_not_move_a_held_baseline(
+    held: EnumRatchetDirection, flipped: EnumRatchetDirection, proposed: int
+) -> None:
+    def overlay(direction: EnumRatchetDirection) -> ModelVerdictReducerOverlay:
+        declaration = ModelRatchetDeclaration(key=KEY, direction=direction)
+        return example_overlay().model_copy(update={"ratchets": (declaration,)})
+
+    seeded = fold(ModelVerdictState(), request(1, (KEY, 5)), overlay(held))
+    result = fold(seeded.state, request(2, (KEY, proposed)), overlay(flipped))
+
+    assert result.verdict.verdict is EnumPrVerdict.FAIL
+    assert result.moves == ()
+    assert result.state.baselines == seeded.state.baselines

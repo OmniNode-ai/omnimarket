@@ -8,7 +8,7 @@ summary: "The onex Textual TUI shows a header of at most four lines, task cards,
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-delivers: [AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC13, AC158, AC160, AC161, AC162, AC163, AC164, AC171, AC172, AC180, AC181, AC182, AC185, AC186, AC187, AC188, AC189, AC190, AC191, AC192, AC193, AC194, AC195, AC196]
+delivers: [AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC13, AC158, AC160, AC161, AC162, AC163, AC164, AC171, AC172, AC180, AC181, AC182, AC185, AC186, AC187, AC188, AC189, AC190, AC191, AC192, AC193, AC194, AC195, AC196, AC197, AC198, AC199, AC200, AC201, AC202, AC203]
 requirements:
 - id: req-omn26620-tui-refresh
   statement: "The onex TUI header, task cards, footer, themes, icons and status seeding are driven by tui_design.yaml with no new literal in code."
@@ -90,6 +90,28 @@ requirements:
   acceptance:
   - id: AC196
     statement: 'AC196: the Models page folds its Details words again when their width changes, so a local server address stays on one line in a panel that has room for it; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_tui_polish_1205_omn26620.py::test_ac196_the_models_details_fold_again_when_their_width_changes'
+- id: req-omn26620-live-answer-and-faster-start
+  statement: 'A running task shows its real step and its answer as it is written, and starts sooner; a small window shows its end in one line, and the welcome stops moving.'
+  acceptance:
+  - id: AC196
+    statement: 'AC196: the answer appears as it is written, is marked "checking", and becomes the result only when the quality check passes; a refused answer is replaced by its plain sentence; Falsifier: tests/e2e/test_answer_in_parts_omn26620_a30.py tests/unit/nodes/node_onex_setup_effect/test_running_line_omn26620_a30.py -k ac196'
+  - id: AC197
+    statement: 'AC197: the running line names the real step, the model, the time and the tokens; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_running_line_omn26620_a30.py -k ac197'
+  - id: AC198
+    statement: 'AC198: the time from Enter to the request reaching the model falls by at least one third; Falsifier: tests/unit/handlers/test_model_process_omn26620_a30.py tests/e2e/test_delegate_start_omn26620_a30.py -k ac198'
+  - id: AC199
+    statement: 'AC199: at 80x24 a finished task shows one result line, and the full card shows in a large window; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_result_line_omn26620_a30.py -k ac199'
+  - id: AC200
+    statement: 'AC200: the welcome animation stops within 10 s with no key pressed; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_welcome_motion_ends_omn26620_a30.py -k ac200'
+- id: req-omn26620-follow-ups-and-files
+  statement: 'A task can follow the one before it, a file of the project can be chosen with @, and the TUI is in files of a size one can read.'
+  acceptance:
+  - id: AC201
+    statement: 'AC201: a follow-up is sent with the earlier task and its answer, inside the size limit, and a command starts afresh; Falsifier: tests/e2e/test_follow_up_omn26620_a30.py tests/unit/handlers/test_task_context_omn26620_a30.py tests/unit/nodes/node_delegate_skill_orchestrator/test_follow_up_next_provider_omn26620_a30.py tests/unit/nodes/node_onex_setup_effect/test_conversation_omn26620_a30.py -k ac201'
+  - id: AC202
+    statement: 'AC202: typing "@" lists the project''s files and adds the chosen one to the task; files that OMN-28180 treats as secret, and anything outside the project, are never listed; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_choose_file_omn26620_a30.py tests/unit/nodes/node_onex_setup_effect/test_project_files_omn26620_a30.py -k ac202'
+  - id: AC203
+    statement: 'AC203: no source file of the onex TUI is longer than 3,000 lines and every screen reads as before; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_split_omn26620_a30.py -k ac203'
 evidence_requirements:
 - kind: tests
   description: The twelve OMN-26620 test files pass.
@@ -112,6 +134,16 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: curl -fsS -m 20 https://pypi.org/pypi/omninode-onex/0.0.3/json | python3 -c "import json,sys; assert json.load(sys.stdin)['info']['version'] == '0.0.3'"
+    cwd: .
+- id: dod-omn26620-onex-009-pin
+  description: 'AC187: the customer package omninode-onex is 0.0.9 and pins omnimarket 0.4.361 or later, the first release whose help page passes the release check. The test fails at the merge base, which pins 0.4.357, and passes at the head.'
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC187
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omninode_onex_package_omn25070.py -k onex_009_code -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26620-ac2
   description: 'AC2: the start screen header is at most four lines and the full tips show only on the first launch.'
@@ -534,4 +566,94 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_tui_polish_1205_omn26620.py -k ac196 -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac196-live-answer
+  description: 'AC196: the answer appears as it is written, is marked "checking", and becomes the result only when the quality check passes; a refused answer is replaced by its plain sentence.'
+  source: manual
+  binds_ac:
+  - AC196
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_answer_in_parts_omn26620_a30.py tests/unit/nodes/node_onex_setup_effect/test_running_line_omn26620_a30.py -k ac196 -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac197
+  description: 'AC197: the running line names the real step, the model, the time and the tokens.'
+  source: manual
+  binds_ac:
+  - AC197
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_running_line_omn26620_a30.py -k ac197 -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac198
+  description: 'AC198: the time from Enter to the request reaching the model falls by at least one third.'
+  source: manual
+  binds_ac:
+  - AC198
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/handlers/test_model_process_omn26620_a30.py tests/e2e/test_delegate_start_omn26620_a30.py -k ac198 -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac199
+  description: 'AC199: at 80x24 a finished task shows one result line, and the full card shows in a large window.'
+  source: manual
+  binds_ac:
+  - AC199
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_result_line_omn26620_a30.py -k ac199 -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac200
+  description: 'AC200: the welcome animation stops within 10 s with no key pressed.'
+  source: manual
+  binds_ac:
+  - AC200
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_welcome_motion_ends_omn26620_a30.py -k ac200 -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac201
+  description: 'AC201: a follow-up is sent with the earlier task and its answer, inside the size limit, and a command starts afresh.'
+  source: manual
+  binds_ac:
+  - AC201
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_follow_up_omn26620_a30.py tests/unit/handlers/test_task_context_omn26620_a30.py tests/unit/nodes/node_delegate_skill_orchestrator/test_follow_up_next_provider_omn26620_a30.py tests/unit/nodes/node_onex_setup_effect/test_conversation_omn26620_a30.py -k ac201 -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac202
+  description: 'AC202: typing "@" lists the project''s files and adds the chosen one to the task; files that OMN-28180 treats as secret, and anything outside the project, are never listed.'
+  source: manual
+  binds_ac:
+  - AC202
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_choose_file_omn26620_a30.py tests/unit/nodes/node_onex_setup_effect/test_project_files_omn26620_a30.py -k ac202 -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac203
+  description: 'AC203: no source file of the onex TUI is longer than 3,000 lines and every screen reads as before.'
+  source: manual
+  binds_ac:
+  - AC203
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_split_omn26620_a30.py -k ac203 -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac198-after-alembic-test
+  description: 'AC198: its project-file cases also hold in a process that first ran the Alembic revision test, as in a full-suite split.'
+  source: manual
+  binds_ac:
+  - AC198
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_dependency_security_pins_omn17427.py tests/unit/handlers/test_model_process_omn26620_a30.py -k 'alembic or a_project_file_is_not_run' -q -n 0 --no-cov -p no:randomly -p no:cacheprovider
     cwd: .

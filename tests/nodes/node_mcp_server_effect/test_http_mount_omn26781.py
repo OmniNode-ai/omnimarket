@@ -40,7 +40,11 @@ def _contract() -> dict[str, object]:
 
 
 def test_contract_declares_the_mcp_mount() -> None:
-    assert _contract()["http_mount"] == {"factory": FACTORY, "path_prefix": "/mcp"}
+    assert _contract()["http_mount"] == {
+        "factory": FACTORY,
+        "path_prefix": "/mcp",
+        "inject_dependencies": True,
+    }
 
 
 def test_runtime_reads_the_mcp_mount_from_the_contract() -> None:
@@ -50,7 +54,7 @@ def test_runtime_reads_the_mcp_mount_from_the_contract() -> None:
     assert [(m.factory, m.path_prefix) for m in mounts] == [(FACTORY, "/mcp")]
 
 
-def test_mount_factory_resolves_to_a_no_argument_callable() -> None:
+def test_mount_factory_resolves_to_the_contract_factory() -> None:
     module, _, attribute = FACTORY.partition(":")
     factory = getattr(importlib.import_module(module), attribute)
     assert factory is http_app.create_mounted_app

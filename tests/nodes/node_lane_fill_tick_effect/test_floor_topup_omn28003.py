@@ -1,0 +1,200 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""A pass under the floor places the shortfall plus the lanes that ended since the previous pass (OMN-28003 AC11).
+
+Every test runs ``main`` twice over one queue store: the first pass is at the floor and places nothing, the second reads
+lane rows in which some lanes ended between the two.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from omnimarket.models.lane_settlement import (
+    ModelLaneEnding,
+    ModelLaneSettlement,
+    ModelOpenClaim,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
+    ModelLaneRows,
+)
+from omnimarket.nodes.node_lane_fill_tick_effect.runtime_fill_tick import main
+from tests.nodes.node_lane_fill_tick_effect.test_lane_fill_tick import (
+    T0,
+    _Lab,
+    _one_at_a_time,
+    _settings,
+)
+
+pytestmark = pytest.mark.unit
+
+LATER = T0 + timedelta(minutes=10)
+
+
+class _Rows(_Lab):
+    """A lab whose lane rows, endings and clock the test sets for each pass."""
+
+    def __init__(self, tmp_path: Path, *, ceiling: int = 40) -> None:
+        super().__init__(tmp_path, settings=_settings(ceiling=ceiling))
+        self.live: tuple[str, ...] = ()
+        self.ended: dict[str, datetime] = {}
+        self.local_ended: dict[str, datetime] = {}
+        self.endings: tuple[str, ...] = ()
+
+    def _read_lanes(self, since: datetime, until: datetime, /) -> ModelLaneRows:
+        claimed_at = T0 - timedelta(hours=1)
+        names = (*self.live, *self.ended, *self.endings)
+        return ModelLaneRows(
+            claimed=frozenset(names),
+            running=frozenset((*self.live, *self.endings)),
+            terminal_at={**self.ended, **self.local_ended},
+            remote_claims=tuple(
+                ModelOpenClaim(
+                    lane=n, at=claimed_at, host="lab", run=f"run-{n}", ticket=""
+                )
+                for n in names
+            ),
+        )
+
+    def _settle_lanes(self, lanes: ModelLaneRows, /) -> ModelLaneSettlement:
+        return ModelLaneSettlement(
+            live=len(self.live),
+            running=frozenset(self.live),
+            endings=tuple(
+                ModelLaneEnding(lane=n, run=f"run-{n}", outcome="died", row="row")
+                for n in self.endings
+            ),
+        )
+
+    def tick(
+        self, at: datetime, *, floor: int, ceiling: int = 40, dry: bool = False
+    ) -> dict[str, object]:
+        code = main(
+            [
+                "--state-dir",
+                str(self.state),
+                "--plans-today-dir",
+                str(self.plans),
+                "--min-lanes",
+                str(floor),
+                "--max-lanes",
+                str(ceiling),
+                *(["--dry-run"] if dry else []),
+            ],
+            store=self.store,
+            environ={},
+            read_lanes=self._read_lanes,
+            settle_lanes=self._settle_lanes,
+            make_placer=self._make_placer,
+            now=lambda: at,
+            deliver_alarm=lambda *_a, **_k: None,
+        )
+        assert code == 0
+        return self.kept()
+
+
+@pytest.fixture(autouse=True)
+def _ordered(monkeypatch: pytest.MonkeyPatch) -> None:
+    _one_at_a_time(monkeypatch)
+
+
+def _lanes(*names: str) -> tuple[str, ...]:
+    return names
+
+
+def test_lanes_ended_since_previous_pass_are_added_to_the_shortfall(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lab = _Rows(tmp_path)
+    lab.live = _lanes("a", "b", "c")
+    assert lab.tick(T0, floor=3)["room"] == 0
+    lab.live = _lanes("a", "b")
+    lab.ended = {"c": T0 + timedelta(minutes=4)}
+    capsys.readouterr()
+    kept = lab.tick(LATER, floor=3)
+    assert (kept["running"], kept["ended"], kept["room"], kept["placed"]) == (
+        2,
+        1,
+        2,
+        2,
+    )
+    assert " ended=1" in capsys.readouterr().out
+
+
+def test_room_for_lanes_ended_since_previous_pass_never_passes_the_ceiling(
+    tmp_path: Path,
+) -> None:
+    lab = _Rows(tmp_path)
+    lab.live = _lanes("a", "b", "c")
+    lab.tick(T0, floor=3, ceiling=4)
+    lab.live = _lanes("a", "b")
+    lab.ended = {n: T0 + timedelta(minutes=4) for n in ("c", "d", "e", "f")}
+    kept = lab.tick(LATER, floor=3, ceiling=4)
+    assert (kept["ended"], kept["room"], kept["placed"]) == (4, 2, 2)
+
+
+def test_no_top_up_at_the_floor_whatever_ended_since_previous_pass(
+    tmp_path: Path,
+) -> None:
+    lab = _Rows(tmp_path)
+    lab.live = _lanes("a", "b")
+    lab.ended = {}
+    lab.tick(T0, floor=2)
+    lab.ended = {"c": T0 + timedelta(minutes=4)}
+    kept = lab.tick(LATER, floor=2)
+    assert (kept["room"], kept["placed"]) == (0, 0)
+
+
+def test_only_lanes_ended_since_previous_pass_and_counted_as_running_add_room(
+    tmp_path: Path,
+) -> None:
+    lab = _Rows(tmp_path)
+    lab.live = _lanes("a", "b", "c")
+    lab.tick(T0, floor=3)
+    lab.live = _lanes("a", "b")
+    lab.ended = {"old": T0 - timedelta(minutes=4)}
+    lab.local_ended = {"a-subagent": T0 + timedelta(minutes=4)}
+    kept = lab.tick(LATER, floor=3)
+    assert (kept["ended"], kept["room"]) == (0, 1)
+
+
+def test_the_first_pass_has_nothing_ended_since_previous_pass(tmp_path: Path) -> None:
+    lab = _Rows(tmp_path)
+    lab.live = _lanes("a", "b")
+    lab.ended = {"c": T0 - timedelta(minutes=4)}
+    kept = lab.tick(T0, floor=3)
+    assert (kept["ended"], kept["room"]) == (0, 1)
+
+
+def test_an_ending_this_pass_wrote_counts_once_as_ended_since_previous_pass(
+    tmp_path: Path,
+) -> None:
+    lab = _Rows(tmp_path)
+    lab.live = _lanes("a", "b", "c", "d")
+    lab.tick(T0, floor=4)
+    lab.live = _lanes("a", "b", "c")
+    lab.endings = _lanes("d")
+    first = lab.tick(LATER, floor=4)
+    assert (first["ended"], first["room"]) == (1, 2)
+    # The TERMINAL that pass wrote is stamped after it read, and the next pass reads it.
+    lab.endings = ()
+    lab.ended = {"d": LATER + timedelta(seconds=30)}
+    second = lab.tick(LATER + timedelta(minutes=10), floor=4)
+    assert (second["ended"], second["room"]) == (0, 1)
+
+
+def test_a_dry_run_leaves_the_mark_of_lanes_ended_since_previous_pass(
+    tmp_path: Path,
+) -> None:
+    lab = _Rows(tmp_path)
+    lab.live = _lanes("a", "b", "c")
+    lab.tick(T0, floor=3)
+    lab.live = _lanes("a", "b")
+    lab.ended = {"c": T0 + timedelta(minutes=4)}
+    dry = lab.tick(LATER, floor=3, dry=True)
+    assert (dry["ended"], dry["room"]) == (1, 2)
+    real = lab.tick(LATER + timedelta(minutes=1), floor=3)
+    assert (real["ended"], real["room"]) == (1, 2)

@@ -15,11 +15,17 @@ from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_locat
 from pydantic import JsonValue
 
 from omnimarket.handlers.rsd_version import contract_default_settings
+from omnimarket.nodes.node_dod_verify.models.model_ticket_criteria_read import (
+    ModelTicketCriteriaRead,
+)
 from omnimarket.nodes.node_overlay_setting_set_effect.models.model_overlay_setting_set_request import (
     ModelOverlaySettingSetRequest,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect import (
     runtime_rsd_handover_check as runtime,
+)
+from omnimarket.nodes.node_rsd_handover_check_effect.handlers import (
+    handler_rsd_handover_check as handler_module,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handover_check import (
     HandlerRsdHandoverCheck,
@@ -147,6 +153,26 @@ class _Store:
         return None if self._document is None else {"document": self._document}
 
 
+class _Ticket:
+    """The live ticket's read side: the given criteria, or the reason it is unreadable."""
+
+    def __init__(self, *criteria: str, reason: str = "") -> None:
+        self._criteria = criteria or ("AC1: the file holds the value",)
+        self._reason = reason
+        self.reads: list[str] = []
+
+    def read(self, ticket_id: str) -> ModelTicketCriteriaRead:
+        self.reads.append(ticket_id)
+        if self._reason:
+            return ModelTicketCriteriaRead(
+                ticket_id=ticket_id, unavailable_reason=self._reason
+            )
+        lines = "".join(f"- [ ] {text}\n" for text in self._criteria)
+        return ModelTicketCriteriaRead(
+            ticket_id=ticket_id, description=f"## Acceptance criteria\n\n{lines}"
+        )
+
+
 def _checks(**update: object) -> ModelRsdRepositoryChecks:
     """No hook and no command: the fixture repository has neither, unless a test adds one."""
     return ModelRsdRepositoryChecks.model_validate(update)
@@ -160,11 +186,18 @@ def _policy(
 
 
 def _check(
-    root: Path, *, policy: ModelRsdHandoverCheckPolicy | None = None
+    root: Path,
+    *,
+    policy: ModelRsdHandoverCheckPolicy | None = None,
+    ticket: _Ticket | None = None,
 ) -> ModelRsdHandoverCheckResult:
-    return HandlerRsdHandoverCheck().handle(
-        build_request("OMN-1", str(root), "origin/dev", policy or _policy(), _Store())
+    request = build_request(
+        "OMN-1", str(root), "origin/dev", policy or _policy(), _Store()
     )
+    reader = ticket or _Ticket()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(handler_module, "BusTicketReader", lambda **_: reader)
+        return HandlerRsdHandoverCheck().handle(request)
 
 
 def _ran(result: ModelRsdHandoverCheckResult) -> str:
@@ -422,7 +455,7 @@ def test_bounded_minutes_a_slow_test_file_is_left_to_ci(tmp_path: Path) -> None:
         tmp_path,
         contract=_contract(),
         selected_test=FAILS,
-        change_files={"config/test_file_durations.json": seconds},
+        base_files={"config/test_file_durations.json": seconds},
     )
     result = _check(root, policy=_policy(heavy_test_seconds=60))
 
@@ -548,3 +581,102 @@ def test_bounded_minutes_a_red_command_shows_only_what_the_base_does_not_print(
 
     assert result.line == "RSD-HANDOVER NOT-READY item=scan", result
     assert result.tail == "new finding"
+
+
+# The must-fail control (AC6): evidence the change adds has to fail on the merge base.
+_SOURCE_AT_BASE = {"behaviour.py": "VALUE = 1\n"}
+_SOURCE_AT_HEAD = {"behaviour.py": "VALUE = 2\n"}
+_NEEDS_CHANGE = (
+    "from behaviour import VALUE\n\n\ndef test_needs_change():\n    assert VALUE == 2\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("command", "cwd"),
+    [
+        ("tests/test_value.py -q", "."),
+        ("tests/test_value.py -k test_it -q --no-cov", "${OMNI_HOME}/omnimarket"),
+    ],
+)
+def test_evidence_that_passes_at_base_is_not_ready(
+    tmp_path: Path, command: str, cwd: str
+) -> None:
+    contract = (
+        _contract()
+        .replace("tests/test_value.py -q", command)
+        .replace('cwd: "."', f'cwd: "{cwd}"')
+    )
+    root = _repo(
+        tmp_path,
+        contract=contract,
+        base_files=_SOURCE_AT_BASE,
+        change_files=_SOURCE_AT_HEAD,
+    )
+    result = _check(root)
+
+    assert result.line == "RSD-HANDOVER NOT-READY item=dod-fixture-value", result
+    assert "passes on the merge base" in result.tail
+    assert "red: dod-fixture-value" in result.notes
+
+
+def test_evidence_that_passes_at_base_is_named_for_each_item(tmp_path: Path) -> None:
+    contract = _contract()
+    start = contract.index('  - id: "dod-fixture-value"')
+    second = contract[start:].replace("dod-fixture-value", "dod-second")
+    root = _repo(
+        tmp_path,
+        contract=contract + second,
+        base_files=_SOURCE_AT_BASE,
+        change_files=_SOURCE_AT_HEAD,
+    )
+    result = _check(root)
+
+    assert result.verdict is EnumHandoverVerdict.NOT_READY, result
+    assert "red: dod-fixture-value" in result.notes
+    assert "red: dod-second" in result.notes
+
+
+def test_evidence_that_passes_at_base_is_not_one_that_fails_there(
+    tmp_path: Path,
+) -> None:
+    contract = _contract().replace("tests/test_value.py", "tests/test_needs_change.py")
+    root = _repo(
+        tmp_path,
+        contract=contract,
+        base_files=_SOURCE_AT_BASE,
+        change_files={
+            **_SOURCE_AT_HEAD,
+            "tests/test_needs_change.py": _NEEDS_CHANGE,
+        },
+    )
+    result = _check(root)
+
+    assert result.line == "RSD-HANDOVER READY", result
+    listed = subprocess.run(
+        ["git", "-C", str(root), "worktree", "list"],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=scrub_git_location_env(os.environ),
+    )
+    assert len(listed.stdout.splitlines()) == 1, "the scratch trees are removed"
+
+
+def test_evidence_that_passes_at_base_is_allowed_where_the_item_declares_it(
+    tmp_path: Path,
+) -> None:
+    contract = _contract().replace(
+        '    description: "the value test passes"\n',
+        "    description: |\n      the value test passes\n"
+        "      must-fail-control: impossible (pure-refactor): the behaviour is unchanged\n",
+    )
+    root = _repo(
+        tmp_path,
+        contract=contract,
+        base_files=_SOURCE_AT_BASE,
+        change_files=_SOURCE_AT_HEAD,
+    )
+    result = _check(root)
+
+    assert result.line == "RSD-HANDOVER READY", result
+    assert any("pure-refactor" in note for note in result.notes)

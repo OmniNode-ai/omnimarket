@@ -39,7 +39,6 @@ from pathlib import Path
 from queue import Queue
 from typing import Any, Final, Literal
 
-import yaml
 from omnibase_infra.errors import ProtocolConfigurationError
 from omnibase_spi.protocols.services import ProtocolSecretStore
 from pydantic import BaseModel, ConfigDict, Field
@@ -50,6 +49,7 @@ from omnimarket.adapters.llm.bifrost.config_loader_bifrost_delegation import (
     validate_overlay_added_backends,
     warn_overlay_shadowed_authoritative_fields,
 )
+from omnimarket.handlers.libyaml_loader import load_yaml_text
 from omnimarket.handlers.routing.coding_plan_parking import park_coding_plan_backends
 from omnimarket.handlers.routing.customer_key_terminus import (
     CUSTOMER_PROVIDER_KEY_ABSENT_ONEX_CODE,
@@ -310,7 +310,7 @@ async def _load_store_overlay_async(
     raw = await store.get_secret(BIFROST_OVERLAY_STORE_KEY)
     if not raw or not raw.strip():
         return None
-    parsed = yaml.safe_load(raw) or {}
+    parsed = load_yaml_text(raw) or {}
     return backends_of(parsed)
 
 
@@ -518,7 +518,7 @@ def load_bifrost_backends(
     provider_rules: list[Mapping[str, Any]] = []
     committed_backends: list[dict[str, Any]] = []
     if config_path.is_file():
-        base = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+        base = load_yaml_text(config_path.read_text(encoding="utf-8")) or {}
         backends = backends_of(base)
         # OMN-18670: keep the PRE-merge committed rows. After the field-by-field
         # merge below the two authorities are one dict and nothing can tell them
@@ -578,7 +578,7 @@ def load_bifrost_backends(
 
     # --- Dev-only file fallback (deprecated) ------------------------------------
     if overlay_path is not None and overlay_path.is_file():
-        overlay = yaml.safe_load(overlay_path.read_text(encoding="utf-8")) or {}
+        overlay = load_yaml_text(overlay_path.read_text(encoding="utf-8")) or {}
         file_overlay_backends = backends_of(overlay)
         backends = _merge_overlay(
             backends,
