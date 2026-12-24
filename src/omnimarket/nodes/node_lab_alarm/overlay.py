@@ -230,6 +230,17 @@ class ModelContainerRestartsSettings(BaseModel):
     timeout_seconds: float = Field(gt=0)
 
 
+class ModelRequiredSuccess(BaseModel):
+    """A CronJob that must keep succeeding, such as a backup (OMN-28167), and how old its last success may be."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    namespace: str = Field(min_length=1)
+    cronjob: str = Field(min_length=1)
+    #: A newest successful run older than this, or none at all, is an ALARM.
+    max_age_seconds: float = Field(gt=0)
+
+
 class ModelFailedJobsSettings(BaseModel):
     """The failed-jobs condition (OMN-28033): which lab Kubernetes namespaces, reached how, and how far back a failure counts."""
 
@@ -241,8 +252,10 @@ class ModelFailedJobsSettings(BaseModel):
     kubectl_command: tuple[str, ...] = Field(min_length=1)
     #: A Job that failed longer ago than this is history a CronJob keeps, not a current failure.
     window_seconds: float = Field(gt=0)
-    #: The bound on one ``kubectl get jobs``, held here as data.
+    #: The bound on one ``kubectl get``, held here as data.
     timeout_seconds: float = Field(gt=0)
+    #: The CronJobs whose missing success is an ALARM; none is assumed.
+    required_successes: tuple[ModelRequiredSuccess, ...] = ()
 
 
 class ModelK3sDatastoreSettings(BaseModel):
@@ -735,6 +748,7 @@ __all__ = [
     "ModelManifestResilience",
     "ModelManifestSettings",
     "ModelOnexDevImageStaleSettings",
+    "ModelRequiredSuccess",
     "ModelStaleIndeterminateSettings",
     "ModelVerdictRecordSettings",
     "ModelWatchedCondition",

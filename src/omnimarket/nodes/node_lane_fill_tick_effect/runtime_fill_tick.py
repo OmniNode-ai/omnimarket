@@ -85,6 +85,9 @@ from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_lane_fill_tick
     RUNNER_ABSENT_PREFIX,
     HandlerLaneFillTick,
 )
+from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_open_change_backfill import (
+    HandlerOpenChangeBackfill,
+)
 from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_waiting_report import (
     HandlerWaitingReport,
 )
@@ -110,6 +113,9 @@ from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_backfill import (
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_host_idle import host_watch
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_lane_runs import (
     lane_settler,
+)
+from omnimarket.nodes.node_lane_fill_tick_effect.runtime_open_change_backfill import (
+    open_change_step,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_place_runner import (
     RunnerPlacementError,
@@ -528,6 +534,13 @@ def main(
                     decision=HandlerFloorBackfill(),
                     backfill=HandlerQueueBackfill(),
                     ends=ends,
+                    open_changes_step=open_change_step(
+                        queue,
+                        env,
+                        clock,
+                        tuple(args.snapshot_dir) or (Path(args.plans_today_dir),),
+                        HandlerOpenChangeBackfill(),
+                    ),
                 ),
                 hosts,
                 clock,

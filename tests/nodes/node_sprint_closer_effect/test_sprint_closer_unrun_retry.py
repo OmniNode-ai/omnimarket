@@ -57,6 +57,8 @@ def _check(
         "unverifiable_cause": cause,
         "message": message,
         "binds_ac": ["AC1"],
+        "proof_class": "behavior",
+        "test_commands": ["uv run pytest tests/test_one.py -q"],
     }
 
 
@@ -102,8 +104,8 @@ class _Linear:
         return LinearIssue(
             identifier=ticket_id,
             title=ticket_id,
-            description="- [ ] AC1: one\n",
-            state="In Review",
+            description="- [ ] AC1: one -- falsifier: uv run pytest tests/test_one.py\n",
+            state="Done" if ticket_id in self.done else "In Review",
             assignee="Owner",
         )
 

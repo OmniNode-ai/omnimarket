@@ -108,6 +108,8 @@ description: >
   alarm, the lab database reconcile) reaches the alarm router and not only a Job list. It is ALARM for each CronJob (or bare Job)
   with a Job whose Failed condition turned true inside the overlay's window, subject <namespace>/<owner>; OK when none did; and
   INDETERMINATE when a namespace cannot be read or an answer is not a Job list, which dominates an alarm found in the others.
+  It also reads each CronJob of the overlay's required_successes (OMN-28167), such as a backup: ALARM when the CronJob does
+  not exist or has had no successful run within its max_age_seconds, counted from its creation when it never succeeded.
 
   The k3s-datastore condition (HandlerK3sDatastore, verb k3s-datastore, OMN-28167) reads the lab cluster server's
   compaction lines (journalctl) and database file size (stat) through the overlay's argv prefix. It is ALARM when the newest
