@@ -129,17 +129,24 @@ def test_a_red_pull_request_starts_from_its_head_branch(tmp_path: Path) -> None:
     assert [r["ref"] for r in read.rows] == [RED_PR_FACTS["head_ref"]]
 
 
-@pytest.mark.parametrize("operator", ["another-login", "", None])
-def test_a_red_pull_request_of_another_author_is_never_work(
-    tmp_path: Path, operator: str | None
-) -> None:
+def _watched_for(tmp_path: Path, operator: str) -> ModelLabFillWatcherSource:
     source = watcher_source(tmp_path)
     state = json.loads(Path(source.path).read_text())
     state["operator"] = operator
     Path(source.path).write_text(json.dumps(state))
+    return source
+
+
+def test_a_red_pull_request_of_another_author_is_never_work(tmp_path: Path) -> None:
+    source = _watched_for(tmp_path, "another-login")
     read = read_red_prs(source, ("omnimarket",), now=NOW)
     assert read.rows == ()
     assert read.skipped == {"other-author": 1}
+
+
+def test_a_watcher_state_that_names_no_operator_refuses(tmp_path: Path) -> None:
+    with pytest.raises(LiveWorkSourceError):
+        read_red_prs(_watched_for(tmp_path, ""), ("omnimarket",), now=NOW)
 
 
 def test_a_pull_request_outside_the_goal_repositories_is_not_work(
