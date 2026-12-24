@@ -3359,6 +3359,9 @@ entries:
   - path: src/omnimarket/nodes/node_review_quota_reducer/handlers/handler_review_quota_reducer.py
     rule: file_read
     text: read_text(...)
+  - path: src/omnimarket/nodes/node_routing_complexity_compute/handlers/code_size.py
+    rule: file_read
+    text: _RUBRIC.read_text(...)
   - path: src/omnimarket/nodes/node_routing_policy_engine/models/model_responder_chain.py
     rule: file_read
     text: path.read_text(...)
