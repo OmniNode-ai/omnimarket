@@ -185,11 +185,9 @@ FULL_TEXT_TOPICS = [
 ]
 
 
-@pytest.mark.parametrize(
-    "requested", [[FULL_TEXT_TOPICS[0]], [FULL_TEXT_TOPICS[1]], None]
-)
+@pytest.mark.parametrize("requested", FULL_TEXT_TOPICS)
 async def test_full_text_capture_topics_refuse_a_plaintext_cipher(
-    requested: list[str] | None,
+    requested: str,
 ) -> None:
     declared = contract_source_topics()
     assert set(FULL_TEXT_TOPICS) <= set(declared)
@@ -197,7 +195,7 @@ async def test_full_text_capture_topics_refuse_a_plaintext_cipher(
     sink = MemorySink()
     result = await HandlerTopicArchive(
         reader=reader, sink=sink, cipher=NoArchiveCipher()
-    ).handle(ModelTopicArchiveRequest(topics=requested))
+    ).handle(ModelTopicArchiveRequest(topics=[requested]))
     assert result.verdict is EnumArchiveVerdict.REFUSED
     assert sink.objects == {}
     assert reader.reads == 0
@@ -212,19 +210,16 @@ async def test_full_text_capture_topics_archive_with_a_cipher() -> None:
     assert [f.manifest.topic for f in result.files] == FULL_TEXT_TOPICS
 
 
-def test_plaintext_staging_selection_leaves_out_the_full_text_topics() -> None:
-    from omnimarket.nodes.node_topic_archive_effect.handlers.handler_topic_archive import (
-        plaintext_eligible_topics,
-    )
-
-    selected = plaintext_eligible_topics()
-    assert not set(FULL_TEXT_TOPICS) & set(selected)
-    assert set(selected) | set(FULL_TEXT_TOPICS) == set(contract_source_topics())
-    script = Path(__file__).resolve().parents[1] / "scripts" / "topic_archive"
-    assert (
-        "--plaintext-eligible-only"
-        in (script / "lab-archive-to-staging.sh").read_text()
-    )
+async def test_default_plaintext_request_leaves_out_the_full_text_topics() -> None:
+    declared = contract_source_topics()
+    reader = FakeTopic({t: [rec(t, 1, DAY1, b"full text")] for t in declared})
+    result = await HandlerTopicArchive(
+        reader=reader, sink=MemorySink(), cipher=NoArchiveCipher()
+    ).handle(ModelTopicArchiveRequest())
+    assert result.verdict is EnumArchiveVerdict.VERIFIED
+    assert result.topics == [t for t in declared if t not in FULL_TEXT_TOPICS]
+    assert {f.manifest.topic for f in result.files} == set(result.topics)
+    assert all(t in result.detail for t in FULL_TEXT_TOPICS)
 
 
 def test_daily_lab_schedule_is_declared_encrypted_with_no_key_value() -> None:

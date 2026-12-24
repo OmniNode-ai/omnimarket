@@ -80,12 +80,6 @@ def contract_encrypted_only_topics() -> list[str]:
     return _contract_topic_list("encrypted_only_topics")
 
 
-def plaintext_eligible_topics() -> list[str]:
-    """The source topics a run without a cipher may name."""
-    refused = set(contract_encrypted_only_topics())
-    return [t for t in contract_source_topics() if t not in refused]
-
-
 @dataclass
 class _DayBucket:
     lines: list[bytes] = field(default_factory=list)
@@ -137,7 +131,7 @@ class HandlerTopicArchive:
                 ),
             )
         full_text = sorted(set(topics) & set(contract_encrypted_only_topics()))
-        if plaintext and full_text:
+        if plaintext and full_text and request.topics:
             return ModelTopicArchiveResult(
                 verdict=EnumArchiveVerdict.REFUSED,
                 sink_location=self._sink.location,
@@ -147,6 +141,9 @@ class HandlerTopicArchive:
                     "cipher is 'none'; nothing was read or written"
                 ),
             )
+        # The default request leaves full text out of a plaintext run and says so.
+        left_out = full_text if plaintext else []
+        topics = [t for t in topics if t not in left_out]
         now = self._now or dt.datetime.now(dt.UTC)
         wanted = set(request.days) if request.days else None
         files: list[ModelArchiveFileResult] = []
@@ -164,6 +161,11 @@ class HandlerTopicArchive:
             topics=topics,
             files=files,
             already_archived=covered,
+            detail=(
+                f"left out: {', '.join(left_out)} carry full text and the cipher is 'none'"
+                if left_out
+                else ""
+            ),
         )
 
     async def _archive_partition(

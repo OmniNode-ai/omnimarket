@@ -7,8 +7,7 @@
 #
 # Archives the node_topic_archive_effect contract's source topics from the
 # lab broker into an owner-only local staging directory, read-only against the
-# broker (no consumer group, no commits). This staging is unencrypted, so the
-# contract's encrypted_only_topics (full text) are left out. The broker's SASL credential is
+# broker (no consumer group, no commits). The broker's SASL credential is
 # copied from the broker container's environment into this process's
 # environment only: it is never printed and never placed on a command line.
 # On a verified run it writes OUT_DIR/STAGED_OK, which is the only signal the
@@ -60,8 +59,7 @@ mkdir -p "${OUT}/runs"
 cd "${CLONE}"
 rc=0
 nice -n 10 "${UV}" run --frozen --no-sync python -m omnimarket.nodes.node_topic_archive_effect \
-  --bootstrap "${KAFKA_BOOTSTRAP_SERVERS}" --staging-dir "${OUT}" \
-  --plaintext-eligible-only "$@" \
+  --bootstrap "${KAFKA_BOOTSTRAP_SERVERS}" --staging-dir "${OUT}" "$@" \
   >"${OUT}/runs/node.out" 2>"${OUT}/runs/node.err" || rc=$?
 tail -1 "${OUT}/runs/node.out"
 if [[ ${rc} -eq 0 ]]; then

@@ -4,7 +4,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28250"
 title: "Both full-text capture topics are archived daily, encrypted, and one day reads back equal to the bus"
 summary: >-
-  node_topic_archive_effect declares both full-text capture topics as source topics and refuses them with no cipher.
+  node_topic_archive_effect declares both full-text capture topics as source topics and refuses a request naming them with no cipher.
   It also declares a daily lab schedule, which installs no unit. Only AC4 is bound here; the lab archive readback is
   read after the merge.
 delivers: ["AC4"]
@@ -25,7 +25,7 @@ emergency_bypass:
   follow_up_ticket_id: ""
 dod_evidence:
   - id: "dod-omn28250-full-text-refusal"
-    description: "Both full-text topics are source topics, and a request for either, or the default request, with no cipher is refused before anything is read."
+    description: "Both full-text topics are source topics, and a request naming either with no cipher is refused before anything is read, and the default request with no cipher leaves both out."
     source: "manual"
     binds_ac:
       - "AC4"

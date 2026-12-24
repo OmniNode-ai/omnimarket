@@ -99,9 +99,9 @@ config:
       # prompts included.
       - onex.evt.omniclaude.hook-event.v1
       - onex.cmd.omniintelligence.content-captured.v1
-    # Source topics that carry full text. A request naming any of them (or the
-    # default request) with a plaintext cipher is refused before anything is
-    # read, whatever the sink.
+    # Source topics that carry full text, never read by a plaintext cipher,
+    # whatever the sink: a request naming any of them is refused before anything
+    # is read, and the default request leaves them out and says so.
     encrypted_only_topics:
       - onex.evt.omniclaude.hook-event.v1
       - onex.cmd.omniintelligence.content-captured.v1

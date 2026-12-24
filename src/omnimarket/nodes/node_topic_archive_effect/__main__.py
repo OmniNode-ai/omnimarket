@@ -6,7 +6,7 @@
         (--bootstrap HOST:PORT | --from-staging DIR) \\
         (--staging-dir DIR [--age-recipient AGE1...] \\
          | --s3-uri s3://BUCKET/PREFIX/ --kms-key KEY [--aws-profile P] --report-dir DIR) \\
-        [--topic T ...] [--day YYYY-MM-DD ...] [--plaintext-eligible-only]
+        [--topic T ...] [--day YYYY-MM-DD ...]
 
 Source: the broker (--bootstrap; auth from the shared runtime Kafka auth
 builder over the lane's standard KAFKA_* environment), or a plaintext archive
@@ -18,9 +18,6 @@ Sink: a local owner-only directory (the default binding; unencrypted unless
 encryption, wrapped key in the object header) and SSE-KMS on the object; the
 S3 sink leaves the host, so a plaintext cipher is refused before anything is
 read. AWS credentials come from the process's credential chain (--aws-profile).
-
-The contract's encrypted_only_topics (full text) are refused with a plaintext
-cipher; a plaintext run of the default topics passes --plaintext-eligible-only.
 
 Writes the full typed result to <report-dir> (default <staging-dir>/runs/) and
 a per-file summary to stdout. Exit 0 when every written file verified by
@@ -42,9 +39,6 @@ from omnimarket.nodes.node_topic_archive_effect.container.container_topic_archiv
 )
 from omnimarket.nodes.node_topic_archive_effect.handlers._kafka_topic_reader import (
     AiokafkaTopicReader,
-)
-from omnimarket.nodes.node_topic_archive_effect.handlers.handler_topic_archive import (
-    plaintext_eligible_topics,
 )
 from omnimarket.topic_archive.live import (
     AgeArchiveCipher,
@@ -100,12 +94,7 @@ async def _run(args: argparse.Namespace) -> ModelTopicArchiveResult:
             cipher=cipher,
         ).handle(
             ModelTopicArchiveRequest(
-                topics=args.topic
-                or (
-                    plaintext_eligible_topics()
-                    if args.plaintext_eligible_only
-                    else None
-                ),
+                topics=args.topic or None,
                 days=[dt.date.fromisoformat(d) for d in args.day] if args.day else None,
                 verify_against_source=not args.no_source_verify,
             )
@@ -130,11 +119,6 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--report-dir", default=None)
     p.add_argument("--topic", action="append", default=[])
     p.add_argument("--day", action="append", default=[])
-    p.add_argument(
-        "--plaintext-eligible-only",
-        action="store_true",
-        help="without --topic, leave out the contract's encrypted_only_topics",
-    )
     p.add_argument(
         "--age-recipient", default=None, help="age public recipient (not a secret)"
     )
