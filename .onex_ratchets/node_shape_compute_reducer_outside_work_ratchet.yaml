@@ -3099,6 +3099,9 @@ entries:
     rule: clock
     text: datetime.now(...)
   - path: src/omnimarket/nodes/node_projection_tenant_credentials/stores.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_projection_tenant_credentials/stores.py
     rule: import_database
     text: import of sqlite3
   - path: 
