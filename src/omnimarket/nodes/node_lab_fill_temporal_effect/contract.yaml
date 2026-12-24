@@ -108,18 +108,19 @@ lane_queue:
   activity_timeout_seconds: 510
   # A plan step whose ledger read was refused waits this long before it reads again.
   retry_initial_seconds: 60
+  # The settings store record holding the pass's operating limits, and its only holder (RULING 2026-12-24T01:16:24Z): key
+  # max_parallel, a count of lines placed side by side, integer of 1 or more. No value is written here, and a pass that
+  # cannot read the record refuses by name before it leases a line. Set it with: onex settings set lane_queue_limits max_parallel <n>.
+  # What one placement in flight holds, measured in the fill pod on 2026-12-24 from six out-of-memory kills at 4 GiB with 20 in
+  # flight: about 220 MiB of resident memory (the runner process about 110, its child about 40, its node call about 80),
+  # over a pass process of about 200.
+  limits_overlay: lane_queue_limits
   # Longer than one launch step, which starts the last of its lines well inside it.
   lease_ttl_seconds: 600
   bounds:
     # No count of lines a run takes: the plan leases up to the ceiling's room and the launch step places until the run's own
     # deadline (the schedule's execution timeout from its scheduled start, less place_timeout_seconds), a refused line freeing its
-    # worker for the next. 2026-12-15 the fixed 6 left 31 of 40 lanes unused and placed 3.2 per run (55 of 102 leased lines).
-    # Placements at 3 parallel took 90 to 128 s with no growth across a wave and no host refused one (0 of 102 exit 75).
-    # 2026-12-16 02:00Z to 03:00Z (OMN-24927): at 6 parallel a wave took 72 to 128 s, the plan step ended 150 to 192 s into the run and the
-    # cutoff is 320 s, so one wave started and a run placed 5 to 12 of the 14 to 25 lines it leased. 12 workers start ten lines or more.
-    # 2026-12-22 12:30Z: still one wave a pass, and 3 of its 12 lines were refused by the brief rules, so 9 lanes started where 19 were owed. The
-    # runner no longer queues its host choice behind one lock (12 s each), so 20 start in one wave (OMN-28116).
-    max_parallel: 20
+    # worker for the next. The lines placed side by side are not set here: limits_overlay below holds them.
     max_attempts: 4
     # A run stops only after this many no-host or host-fault answers in a row; a placed line starts the count again. One such answer
     # stopped whole runs of P0 lines on 2026-12-23: 07:20Z placed 2 of 6 (OMN-28116).
