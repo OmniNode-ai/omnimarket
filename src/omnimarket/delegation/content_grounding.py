@@ -357,9 +357,14 @@ _MARKUP_RE = re.compile(r"[*_`]+")
 
 
 def _term_re(term: str) -> re.Pattern[str]:
-    """A declared term as a word-start pattern; spaces match any whitespace run."""
-    body = r"\s+".join(re.escape(part) for part in term.split())
-    return _compiled(rf"(?<![a-z0-9]){body}", re.IGNORECASE)
+    """A declared term as a word-start pattern; spaces match any whitespace run.
+
+    A term ending in ``$`` must also end its word (OMN-21367).
+    """
+    words = term.removesuffix("$")
+    body = r"\s+".join(re.escape(part) for part in words.split())
+    end = r"(?![a-z0-9])" if words != term else ""
+    return _compiled(rf"(?<![a-z0-9]){body}{end}", re.IGNORECASE)
 
 
 def _blank_verb(match: re.Match[str]) -> str:

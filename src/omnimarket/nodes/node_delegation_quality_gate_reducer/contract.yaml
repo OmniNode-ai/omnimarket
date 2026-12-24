@@ -433,7 +433,11 @@ claim_grounding:
     deprioritized: [deprioriti, demot, shelv, backlog, postpon, defer, paus, sidelin, low priority, lower priority]
     cancelled: [cancel, abandon, withdr, retire, dropped, scrapp, supersed]
     delayed: [delay, displac, slip, pushed back]
-    failed: [fail, kill, crash, broke, error, abort, reject, refus]
+    # OMN-21367. A row that reads ci=RED, a Red check line or state red says the
+    # thing failed. The trailing "$" holds a term to the end of its word, so
+    # "state reduced" or "ci=redacted" grounds nothing, and a bare "red" is not
+    # a term: an answer's "red" asserts no state.
+    failed: [fail, kill, crash, broke, error, abort, reject, refus, "ci=red$", "red check", "state red$", "state=red$"]
   unverified_markers:
     - '\(\s*unverified\s*\)'
     - '\[\s*unverified\s*\]'
