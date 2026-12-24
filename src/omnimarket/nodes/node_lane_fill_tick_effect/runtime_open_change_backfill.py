@@ -18,7 +18,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import yaml
 
@@ -160,16 +160,14 @@ def open_change_step(
     settings = ModelOpenChangeSettings.model_validate(
         load_packaged_contract_section("node_lane_fill_tick_effect", "open_changes")
     )
-    git_s = float(
-        load_packaged_contract_section("node_lane_fill_tick_effect", "timeouts")[
-            "git_s"
-        ]
-    )
-    max_age_s = int(
-        load_packaged_contract_section("node_lane_fill_tick_effect", "floor_backfill")[
-            "snapshot_max_age_s"
-        ]
-    )
+    git_s = cast(
+        "Mapping[str, float]",
+        load_packaged_contract_section("node_lane_fill_tick_effect", "timeouts"),
+    )["git_s"]
+    max_age_s = cast(
+        "Mapping[str, int]",
+        load_packaged_contract_section("node_lane_fill_tick_effect", "floor_backfill"),
+    )["snapshot_max_age_s"]
 
     def step(
         claimed_tickets: tuple[str, ...], until: datetime, floor: int
