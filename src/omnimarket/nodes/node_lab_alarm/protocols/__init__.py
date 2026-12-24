@@ -239,6 +239,26 @@ class ProtocolProjectionNewestReader(Protocol):
         ...
 
 
+class HandoffRowsUnreadableError(Exception):
+    """The ledger rows the handoff-refusal condition reads could not be read whole."""
+
+
+class OpenPrsUnreadableError(Exception):
+    """A repository's open pull requests could not be listed whole."""
+
+
+class ProtocolHandoffRowReader(Protocol):
+    def read(self, since: datetime) -> tuple[str, ...]:
+        """The first line of every MSG, ACK and CLAIM row since ``since``; raises HandoffRowsUnreadableError."""
+        ...
+
+
+class ProtocolOpenPrReader(Protocol):
+    def open_numbers(self, repository: str) -> frozenset[int]:
+        """The open pull request numbers of ``owner/name``; raises OpenPrsUnreadableError."""
+        ...
+
+
 class ContainerUnreadableError(Exception):
     """Docker could not answer, the container is absent, or the answer is not ``<int> <status>``."""
 
@@ -270,6 +290,28 @@ class JobsUnreadableError(Exception):
 class ProtocolJobReader(Protocol):
     def read(self, namespace: str, timeout: float) -> str:
         """The namespace's Jobs as one ``kubectl get jobs -o json`` document, or raise JobsUnreadableError."""
+        ...
+
+    def read_cronjob(self, namespace: str, cronjob: str, timeout: float) -> str:
+        """One CronJob as ``kubectl get cronjob -o json``; empty when it does not exist, or raise JobsUnreadableError."""
+        ...
+
+
+class K3sDatastoreUnreadableError(Exception):
+    """The server's journal or database size could not be read; the message names the cause."""
+
+
+class ProtocolK3sDatastoreReader(Protocol):
+    def read_compaction_journal(self, window_seconds: float, timeout: float) -> str:
+        """The compaction lines of the server's journal inside the window, or raise K3sDatastoreUnreadableError."""
+        ...
+
+    def unit_logged(self, window_seconds: float, timeout: float) -> bool:
+        """Whether the server's unit wrote anything inside the window, or raise K3sDatastoreUnreadableError."""
+        ...
+
+    def read_database_bytes(self, timeout: float) -> int:
+        """The size of the database file, or raise K3sDatastoreUnreadableError."""
         ...
 
 
@@ -351,15 +393,18 @@ __all__ = [
     "EffectsGroupReadError",
     "GroupNeverCommittedError",
     "GroupUnreadableError",
+    "HandoffRowsUnreadableError",
     "HeartbeatUnreadableError",
     "HygieneSourceUnreadableError",
     "JobsUnreadableError",
+    "K3sDatastoreUnreadableError",
     "LaneDispatchError",
     "LedgerUnreadableError",
     "ListenerRefusedError",
     "ListenerUnresolvableError",
     "ManifestUnreachableError",
     "ManifestUnreadableError",
+    "OpenPrsUnreadableError",
     "ProjectionUnreadableError",
     "ProtocolAlarmDelivery",
     "ProtocolCanaryRunSource",
@@ -372,16 +417,19 @@ __all__ = [
     "ProtocolEffectsGroupReader",
     "ProtocolGroupLagReader",
     "ProtocolGrowthStreakStore",
+    "ProtocolHandoffRowReader",
     "ProtocolHeartbeatSource",
     "ProtocolHeldStateStore",
     "ProtocolHygieneLastRunSource",
     "ProtocolJobReader",
+    "ProtocolK3sDatastoreReader",
     "ProtocolLabPassReceiptSource",
     "ProtocolLaneDispatcher",
     "ProtocolLedgerNewestReader",
     "ProtocolListenerProbe",
     "ProtocolManifestCache",
     "ProtocolManifestSource",
+    "ProtocolOpenPrReader",
     "ProtocolProjectionNewestReader",
     "ProtocolQueuedJobReader",
     "ProtocolRestartBoundSource",

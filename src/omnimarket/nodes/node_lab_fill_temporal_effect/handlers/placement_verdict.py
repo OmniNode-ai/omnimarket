@@ -53,10 +53,10 @@ _CITES = re.compile(
 # A title may hold parentheses two deep; a plain ``[^)]*`` would stop inside it.
 _TITLE = r"\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"
 _COVERED = re.compile(
-    rf"open pull request ([\w.-]+#\d+) {_TITLE} already covers this change by ticket"
+    rf"open (?:draft )?pull request ([\w.-]+#\d+) {_TITLE} already covers this change by ticket"
 )
 _SITE_OVERLAP = re.compile(
-    rf"open pull request ([\w.-]+#\d+) {_TITLE} already changes this brief's declared site"
+    rf"open (?:draft )?pull request ([\w.-]+#\d+) {_TITLE} already changes this brief's declared site"
 )
 # A resend refusal whose newest TERMINAL is blocked for a reason that is not a repository bar (a bar reads ``blocked on host``).
 _RESEND = re.compile(
@@ -78,7 +78,7 @@ class ModelPlacementVerdict(BaseModel):
     pr: str
     delay_seconds: int = 0
     counted: bool = True
-    #: The cause is the lab's, not the line's: no other line of this run can place either.
+    #: The cause is the lab's, not the line's: enough of these in a row stop the run.
     stops_run: bool = False
 
 

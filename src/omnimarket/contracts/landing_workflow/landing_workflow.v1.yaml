@@ -123,6 +123,10 @@ steps:
     command_topic: onex.cmd.omnimarket.pr-landing-github-requested.v1
     role: the only GitHub write (merge pinned to the head, rerun, update-branch, arm, disarm)
     writer: GithubEffectTickWriter of node_pr_landing_tick_orchestrator (merge is arm or enqueue at the head; other action kinds are refused as not a GitHub write; an action outside the cutover repository is refused; the PR node id and the head's failed run ids are read from the tick facts, pr_node_id and failed_run_ids of each PR, which the snapshot step fills)
+  - id: contract_heal
+    node: node_pr_landing_heal_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-heal-requested.v1
+    role: replaces the controller's contract_heals step (port unit cheal, OMN-27684) - a product PR whose only conflicts are its ticket contracts is union-healed over node_ticket_contract_merge_compute before the decision, with a backoff per head, a heal budget and a suspension per repository; the window, merge-conflict and change-control re-drives are added by the portheal unit
   - id: class_writes
     node: node_pr_landing_github_effect
     command_topic: onex.cmd.omnimarket.pr-landing-github-requested.v1
@@ -135,10 +139,19 @@ steps:
     node: node_pr_landing_ledger_relay_effect
     command_topic: onex.cmd.omnimarket.pr-landing-ledger-relay-requested.v1
     role: replaces the controller's post-decision ledger writes (OMN-27687) - the escalation lane request and the gate report of escalation_actions, the park evidence of escalate_operator and the parent note of tell_parents; observed beside the script, no cutover
-  - id: superseded_sweep
-    node: node_superseded_run_cancel_effect
-    command_topic: onex.cmd.omnimarket.superseded-run-sweep-requested.v1
-    role: cancels the CI runs a later push or a queue exit left behind
+  - id: superseded_run_sweep
+    node: node_superseded_run_sweep_effect
+    command_topic: onex.cmd.omnimarket.superseded-run-sweep-step-requested.v1
+    role: replaces the controller's superseded_sweep_tick step (OMN-27690); a budget, one sweep per repository holding an open PR and a liveness read of the started sweep, starting node_superseded_run_cancel_effect
+    # The sweep calls the cancel node's handler in process with that node's command model; it publishes nothing.
+    starts:
+      node: node_superseded_run_cancel_effect
+      command_topic: onex.cmd.omnimarket.superseded-run-sweep-requested.v1
+      transport: in_process
+  - id: worker_release
+    node: node_pr_landing_worker_release_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-worker-release-requested.v1
+    role: releases each lease the decision dropped (engine limit note, lease and worktree release, cost row, cause TERMINAL relay) under one idempotent key, and discards a worker result; replaces the controller's release step and discard_result branch, which keep running until the tick cutover (OMN-27682)
   - id: exceptions
     node: node_exception_queue_effect
     command_topic: onex.cmd.omnimarket.exception-emit-requested.v1
@@ -181,12 +194,8 @@ to_build:
   - id: worker_lease
     host_node: node_pr_landing_worker_lease_effect
     what: probe and revoke detached fix workers under leases keyed repo#pr (the spawn half is the worker_spawn step, the kill is the worker_kill step)
-  - id: heal
-    node: node_pr_landing_heal_effect
-    what: window, merge-conflict and change-control re-drives over node_rebase_effect and node_ticket_contract_merge_compute
 private_nodes_to_move:
   - node_landing_shared_base_effect
-  - node_landing_contract_heal_effect
   - node_clean_green_merge_effect
   - node_landing_watcher_read_compute
   - node_ledger_verb_error_compute

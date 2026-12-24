@@ -13,6 +13,7 @@ import hashlib
 import io
 import json
 import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -49,6 +50,8 @@ from omnimarket.nodes.node_session_recovery_orchestrator.protocols import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from pydantic import JsonValue
 
 from omnimarket.models.claude_code_binding import (
@@ -174,11 +177,13 @@ def _mark(world: dict[str, Path]) -> None:
 class SettingsStore:
     """The injected settings store: the adapter's record, holding one deadline or none."""
 
-    def __init__(self, deadline_ms: int | None = None) -> None:
+    def __init__(self, deadline_ms: int | None = None, read_s: float = 0.0) -> None:
         self._deadline_ms = deadline_ms
+        self._read_s = read_s
 
     async def read_current(self, overlay_id: str) -> dict[str, object] | None:
         assert overlay_id == "claude_code_hook_adapter"
+        threading.Event().wait(self._read_s)
         if self._deadline_ms is None:
             return None
         return {"document": {"session_recovery": {"deadline_ms": self._deadline_ms}}}
@@ -190,6 +195,8 @@ def _run(
     *,
     source: str = "compact",
     deadline_ms: int | None = None,
+    read_s: float = 0.0,
+    clock: Callable[[], float] = time.monotonic,
 ) -> str:
     out, err = io.StringIO(), io.StringIO()
     code = main(
@@ -207,7 +214,8 @@ def _run(
         ),
         stdout=out,
         stderr=err,
-        settings_store=cast("Any", SettingsStore(deadline_ms)),
+        settings_store=cast("Any", SettingsStore(deadline_ms, read_s)),
+        clock=clock,
     )
     assert code == 0, err.getvalue()
     return out.getvalue()
@@ -265,13 +273,19 @@ def test_recovery_route_failure_names_manual_process(
     assert "HOLD" not in context
 
 
-@pytest.mark.parametrize(("deadline_ms", "injected"), [(50, False), (1000, True)])
+@pytest.mark.parametrize(("deadline_ms", "injected"), [(50, False), (5000, True)])
 def test_overlay_changes_deadline(
     world: dict[str, Path], deadline_ms: int, injected: bool
 ) -> None:
     _mark(world)
     client = RecoveryClient(delay_s=0.2)
-    context = _context(_run(world, client, deadline_ms=deadline_ms))
+    # The process deadline counts the startup work before the wait. A frozen process
+    # clock keeps that runner-dependent time out, so the client gets the overlay's
+    # value exactly; the slow settings read holds the test to that.
+    context = _context(
+        _run(world, client, deadline_ms=deadline_ms, read_s=0.9, clock=lambda: 0.0)
+    )
+    assert [call["deadline_ms"] for call in client.calls] == [deadline_ms]
     assert context.startswith(
         "[recovery] source=compact" if injected else "[recovery] unavailable (timeout)"
     )

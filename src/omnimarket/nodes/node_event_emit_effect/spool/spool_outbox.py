@@ -31,6 +31,13 @@ Bounded policy (two tiers, per-topic ``tier`` from
     telemetry: bounded (message-count and byte caps), drop-oldest on
         overflow, with an explicit dropped count returned from ``append()``.
 
+Rights (OMN-28240): a record may hold the text of a task and of its answer. In
+the folder onex chooses itself (``owner_only``) the folder is 0700 and every
+record 0600 from its first moment. Any other file there, one of an older onex or
+a marker of the publish path, is closed to others when the next event is stored.
+A folder of another account or a link in its place is refused. A folder that
+somebody named is used as it is.
+
 R1 scope note: this spool is tier-aware and functional but not the
 formalized, contract-declared durability-tier surface -- that, plus the two
 hard backpressure/degrade proof tests, are R2's job (OMN-15966).
@@ -47,7 +54,13 @@ import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import IO
 
+from omnimarket.handlers.private_files import (
+    close_to_others,
+    own_private_folder,
+    private_new,
+)
 from omnimarket.nodes.node_event_emit_effect.spool.model_quarantine_reason import (
     ModelQuarantineReason,
 )
@@ -195,6 +208,7 @@ class SpoolOutbox:
         self,
         spool_dir: Path,
         *,
+        owner_only: bool = False,
         max_duty_critical_messages: int = DEFAULT_MAX_DUTY_CRITICAL_MESSAGES,
         max_duty_critical_bytes: int = DEFAULT_MAX_DUTY_CRITICAL_BYTES,
         max_telemetry_messages: int = DEFAULT_MAX_TELEMETRY_MESSAGES,
@@ -209,13 +223,27 @@ class SpoolOutbox:
         if max_telemetry_bytes < 1:
             raise ValueError("max_telemetry_bytes must be >= 1")
         self._spool_dir = spool_dir
+        self._owner_only = owner_only
         self._max_duty_critical_messages = max_duty_critical_messages
         self._max_duty_critical_bytes = max_duty_critical_bytes
         self._max_telemetry_messages = max_telemetry_messages
         self._max_telemetry_bytes = max_telemetry_bytes
         # Fail fast: a spool that cannot create its directory is not safe to
         # operate -- never silently degrade to in-memory-only loss.
-        self._spool_dir.mkdir(parents=True, exist_ok=True)
+        self._make_folder(self._spool_dir)
+        if owner_only:
+            close_to_others(self._spool_dir)
+
+    def _make_folder(self, folder: Path) -> None:
+        if self._owner_only:
+            own_private_folder(folder)
+        else:
+            folder.mkdir(parents=True, exist_ok=True)
+
+    def _new_file(self, path: Path) -> IO[str]:
+        if self._owner_only:
+            return private_new(path)
+        return path.open("w", encoding="utf-8")
 
     @property
     def spool_dir(self) -> Path:
@@ -289,7 +317,7 @@ class SpoolOutbox:
         path = self._spool_dir / filename
         tmp_path = path.with_suffix(f".tmp-{os.getpid()}-{_next_monotonic_seq()}")
         try:
-            with tmp_path.open("w", encoding="utf-8") as stream:
+            with self._new_file(tmp_path) as stream:
                 stream.write(body)
                 stream.flush()
                 os.fsync(stream.fileno())
@@ -395,7 +423,7 @@ class SpoolOutbox:
         visible in quarantine without the reason that names it. If the reason
         cannot be written the record goes back to pending.
         """
-        self.quarantine_dir.mkdir(parents=True, exist_ok=True)
+        self._make_folder(self.quarantine_dir)
         destination = self.quarantine_dir / path.name
         staging = self.quarantine_dir / f"{path.name}{_STAGING_SUFFIX}"
         try:
@@ -415,7 +443,8 @@ class SpoolOutbox:
             f".tmp-{os.getpid()}-{_next_monotonic_seq()}"
         )
         try:
-            tmp_reason.write_text(reason.model_dump_json(indent=2), encoding="utf-8")
+            with self._new_file(tmp_reason) as stream:
+                stream.write(reason.model_dump_json(indent=2))
             os.replace(tmp_reason, reason_path)
             os.replace(staging, destination)
         except BaseException:

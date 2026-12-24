@@ -28,7 +28,9 @@ description: >
   it also writes one red-facts record (failing step, capped failure lines, cache path) keyed by
   repository, pull request, head and job, which `onex scm red-facts` reads with no gateway call (OMN-23832).
   A job whose log the gateway answers HTTP 404 is held for the overlay's not_found_hold_seconds, recorded
-  with its cause, so live reads go to jobs that can fill.
+  with its cause, so live reads go to jobs that can fill. For the workflows the overlay's scheduled_workflows
+  names, the failed jobs of the newest failed scheduled and default-branch runs (no pull request), listed
+  through the gateway's workflow_runs and run_jobs reads, are filled the same way.
 input_model:
   name: ModelJobLogFillRequest
   module: omnimarket.nodes.node_job_log_filler_effect.models.model_job_log_filler
@@ -65,6 +67,12 @@ event_bus:
 # One terminal carries the pass's typed result; its `status` field says completed,
 # partial or failed (a pass that cannot start, or whose every read failed).
 terminal_event: onex.evt.omnimarket.job-log-filler-completed.v1
+# OMN-28118: `onex job-log-fill run` (handlers/adapter_job_log_filler_cli.py) sends this request under its redpanda
+# profile and reads the topic name from this file, so no other file names it. The host timer units run the tick module
+# and do not publish the command. The ticket and criterion below are the ones this node and that sender serve.
+caller_owed:
+  ticket: OMN-23032
+  criterion: AC2
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.job-log-filler-requested.v1
 externally_produced_topics:

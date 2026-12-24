@@ -9,8 +9,9 @@ INDETERMINATE (exit 3), never a pass and never a fall back to an overlay file re
 
 Failure modes, each with its test below: F1 file missing; F2 not JSON; F3 document empty or not a mapping; F4 wrong overlay id;
 F5 sha256 mismatch; F6 exported_at missing, unparseable or without a timezone; F7 older than the limit; F8 dated in the future;
-F9 --register-file together with --register-from-store; F10 the tree mode reads a stale export. Positive controls: a fresh
-export admits a read it declares and refuses one it does not, while an overlay file register that declares it is ignored.
+F9 --register-file together with --register-from-store; F10 the tree mode reads a stale export; F11 an empty --register-file,
+which fell back to the overlay file register. Positive controls: a fresh export admits a read it declares and refuses one it
+does not, while an overlay file register that declares it is ignored.
 """
 
 from __future__ import annotations
@@ -262,3 +263,41 @@ def test_f10_the_tree_check_reads_the_export_and_refuses_a_stale_one(
     _indeterminate(
         tree(_export(tmp_path, age=timedelta(hours=30))), capsys, "older than"
     )
+
+
+def test_f11_an_empty_register_file_is_indeterminate_and_never_falls_back(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    roots = str(_roots(tmp_path))
+    diff = [
+        "--diff-file",
+        str(_diff(tmp_path, "ONEX_FILE_ONLY")),
+        "--overlays-root",
+        roots,
+    ]
+    assert main(diff) == EXIT_OK, (
+        "control: with no --register-file the overlay file declares it"
+    )
+    capsys.readouterr()
+    _indeterminate(main([*diff, "--register-file", ""]), capsys, "--register-file")
+
+    repo = tmp_path / "repo"
+    (repo / "src" / "pkg").mkdir(parents=True)
+    (repo / "src" / "pkg" / "x.py").write_text('a = os.environ["ONEX_FILE_ONLY"]\n')
+    ceiling = tmp_path / "ceiling.yaml"
+    ceiling.write_text(
+        yaml.safe_dump({"schema_version": 1, "ceiling": {"undeclared_reads": 0}})
+    )
+    tree = [
+        "--tree-ceiling",
+        str(ceiling),
+        "--repo-root",
+        str(repo),
+        "--overlays-root",
+        roots,
+    ]
+    assert main(tree) == EXIT_OK, (
+        "control: with no --register-file the tree reads the overlay file"
+    )
+    capsys.readouterr()
+    _indeterminate(main([*tree, "--register-file", ""]), capsys, "--register-file")

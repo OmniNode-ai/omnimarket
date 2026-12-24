@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Host disk reading handlers for the host hygiene orchestrator (OMN-23707)."""
+"""Host reading handlers of the host hygiene orchestrator: disk reads (OMN-23707) and
+capacity advertisements (OMN-24610). Each holds what it is given and emits nothing."""
 
 from __future__ import annotations
 
@@ -8,6 +9,9 @@ import uuid
 
 from omnibase_core.models.dispatch.model_handler_output import ModelHandlerOutput
 
+from omnimarket.models.model_host_capacity_advertisement import (
+    ModelHostCapacityAdvertisement,
+)
 from omnimarket.models.model_host_disk_reading import (
     ModelHostDiskRead,
     ModelHostDiskReadFailed,
@@ -15,11 +19,15 @@ from omnimarket.models.model_host_disk_reading import (
 from omnimarket.nodes.node_host_hygiene_orchestrator.handlers.contract_config import (
     max_hosts,
 )
+from omnimarket.nodes.node_host_hygiene_orchestrator.handlers.host_advertisements import (
+    HostAdvertisementStore,
+)
 from omnimarket.nodes.node_host_hygiene_orchestrator.handlers.host_disk_readings import (
     HostDiskReadingStore,
 )
 
 HOST_DISK_READINGS = HostDiskReadingStore(max_hosts=max_hosts())
+HOST_ADVERTISEMENTS = HostAdvertisementStore(max_hosts=max_hosts())
 
 
 class HandlerHostHygieneRecordRead:
@@ -62,8 +70,30 @@ class HandlerHostHygieneRecordReadFailed:
         )
 
 
+class HandlerHostHygieneRecordCapacity:
+    """ORCHESTRATOR handler: a host capacity advertisement in, held; nothing emitted."""
+
+    def handle(
+        self, request: ModelHostCapacityAdvertisement
+    ) -> ModelHandlerOutput[None]:
+        HOST_ADVERTISEMENTS.record(request)
+        correlation_id = uuid.uuid5(
+            uuid.NAMESPACE_URL,
+            f"omnimarket:host-hygiene-capacity:{request.host_name}:"
+            f"{request.advertised_at.isoformat()}",
+        )
+        return ModelHandlerOutput.for_orchestrator(
+            input_envelope_id=correlation_id,
+            correlation_id=correlation_id,
+            handler_id="node_host_hygiene_orchestrator.record_host_capacity",
+            events=(),
+        )
+
+
 __all__: list[str] = [
+    "HOST_ADVERTISEMENTS",
     "HOST_DISK_READINGS",
+    "HandlerHostHygieneRecordCapacity",
     "HandlerHostHygieneRecordRead",
     "HandlerHostHygieneRecordReadFailed",
 ]

@@ -108,6 +108,13 @@ description: >
   alarm, the lab database reconcile) reaches the alarm router and not only a Job list. It is ALARM for each CronJob (or bare Job)
   with a Job whose Failed condition turned true inside the overlay's window, subject <namespace>/<owner>; OK when none did; and
   INDETERMINATE when a namespace cannot be read or an answer is not a Job list, which dominates an alarm found in the others.
+  It also reads each CronJob of the overlay's required_successes (OMN-28167), such as a backup: ALARM when the CronJob does
+  not exist or has had no successful run within its max_age_seconds, counted from its creation when it never succeeded.
+
+  The k3s-datastore condition (HandlerK3sDatastore, verb k3s-datastore, OMN-28167) reads the lab cluster server's
+  compaction lines (journalctl) and database file size (stat) through the overlay's argv prefix. It is ALARM when the newest
+  compaction that moved the compact revision is older than the overlay's max_compaction_age_seconds, or the file is larger
+  than max_database_bytes; OK when both are read and hold; INDETERMINATE when neither is breached and one was not read.
 
   The idle-runner-waiting-job condition (HandlerIdleRunnerWaitingJob, verb idle-runner-waiting-job, OMN-28201) reads the
   organization's runners once (the write node's runner_list) and each overlay repository's queued jobs once (the gateway
@@ -115,6 +122,12 @@ description: >
   the overlay's labels has waited past the overlay's bound while a runner of another label, not carrying it, is idle;
   OK when none has; INDETERMINATE when the runner list or a job read failed, or a cut job read found nothing while a
   runner was idle. A scheduled run appends its per-label idle count and oldest wait to the overlay's verdict record.
+
+  The handoff-refusal-unanswered condition (HandlerHandoffRefusalUnanswered, verb handoff-refusal-unanswered, OMN-23242)
+  reads the MSG, ACK and CLAIM rows of the overlay's lookback through the work-ledger query node. It is ALARM for each open
+  pull request with a refusal notice from the overlay's controller lane that no ACK and no later CLAIM answered within the
+  overlay's bound, subject repo#n; a subject clears when answered or when it leaves the gateway's open list. Rows or an open
+  list that cannot be read whole are INDETERMINATE.
 
 handler:
   module: omnimarket.nodes.node_lab_alarm.handlers.handler_broker_lag
@@ -182,10 +195,18 @@ cli_handlers:
     handler:
       name: HandlerFailedJobs
       module: omnimarket.nodes.node_lab_alarm.handlers.handler_failed_jobs
+  - operation: k3s_datastore
+    handler:
+      name: HandlerK3sDatastore
+      module: omnimarket.nodes.node_lab_alarm.handlers.handler_k3s_datastore
   - operation: idle_runner_waiting_job
     handler:
       name: HandlerIdleRunnerWaitingJob
       module: omnimarket.nodes.node_lab_alarm.handlers.handler_idle_runner_waiting_job
+  - operation: handoff_refusal_unanswered
+    handler:
+      name: HandlerHandoffRefusalUnanswered
+      module: omnimarket.nodes.node_lab_alarm.handlers.handler_handoff_refusal_unanswered
   - operation: hygiene_last_run_stale
     handler:
       name: HandlerHygieneLastRunStale
@@ -291,16 +312,27 @@ topics:
   failed_jobs_run_started: onex.evt.omnimarket.lab-alarm-failed-jobs-started.v1
   failed_jobs_run_completed: onex.evt.omnimarket.lab-alarm-failed-jobs-completed.v1
   failed_jobs_run_failed: onex.evt.omnimarket.lab-alarm-failed-jobs-failed.v1
+  k3s_datastore_requested: onex.cmd.omnimarket.lab-alarm-k3s-datastore-requested.v1
+  k3s_datastore_run_started: onex.evt.omnimarket.lab-alarm-k3s-datastore-started.v1
+  k3s_datastore_run_completed: onex.evt.omnimarket.lab-alarm-k3s-datastore-completed.v1
+  k3s_datastore_run_failed: onex.evt.omnimarket.lab-alarm-k3s-datastore-failed.v1
   idle_runner_waiting_job_requested: onex.cmd.omnimarket.lab-alarm-idle-runner-waiting-job-requested.v1
   idle_runner_waiting_job_run_started: onex.evt.omnimarket.lab-alarm-idle-runner-waiting-job-started.v1
   idle_runner_waiting_job_run_completed: onex.evt.omnimarket.lab-alarm-idle-runner-waiting-job-completed.v1
   idle_runner_waiting_job_run_failed: onex.evt.omnimarket.lab-alarm-idle-runner-waiting-job-failed.v1
+  handoff_refusal_unanswered_requested: onex.cmd.omnimarket.lab-alarm-handoff-refusal-unanswered-requested.v1
+  handoff_refusal_unanswered_run_started: onex.evt.omnimarket.lab-alarm-handoff-refusal-unanswered-started.v1
+  handoff_refusal_unanswered_run_completed: onex.evt.omnimarket.lab-alarm-handoff-refusal-unanswered-completed.v1
+  handoff_refusal_unanswered_run_failed: onex.evt.omnimarket.lab-alarm-handoff-refusal-unanswered-failed.v1
 
 event_bus:
   subscribe_topics: []
   publish_topics: []
 
 externally_consumed_topics:
+  - onex.evt.omnimarket.lab-alarm-handoff-refusal-unanswered-started.v1
+  - onex.evt.omnimarket.lab-alarm-handoff-refusal-unanswered-completed.v1
+  - onex.evt.omnimarket.lab-alarm-handoff-refusal-unanswered-failed.v1
   - onex.evt.omnimarket.lab-alarm-broker-lag-started.v1
   - onex.evt.omnimarket.lab-alarm-broker-lag-group-read.v1
   - onex.evt.omnimarket.lab-alarm-broker-lag-completed.v1
@@ -316,6 +348,9 @@ externally_consumed_topics:
   - onex.evt.omnimarket.lab-alarm-failed-jobs-started.v1
   - onex.evt.omnimarket.lab-alarm-failed-jobs-completed.v1
   - onex.evt.omnimarket.lab-alarm-failed-jobs-failed.v1
+  - onex.evt.omnimarket.lab-alarm-k3s-datastore-started.v1
+  - onex.evt.omnimarket.lab-alarm-k3s-datastore-completed.v1
+  - onex.evt.omnimarket.lab-alarm-k3s-datastore-failed.v1
   - onex.evt.omnimarket.lab-alarm-idle-runner-waiting-job-started.v1
   - onex.evt.omnimarket.lab-alarm-idle-runner-waiting-job-completed.v1
   - onex.evt.omnimarket.lab-alarm-idle-runner-waiting-job-failed.v1
@@ -425,9 +460,14 @@ alarm_sources:
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_loaded_code_sha.py:1}
   - {condition: lab_alarm_daily_digest, severity: digest, review_name: none (this node's own daily digest), basis: default, posts_via: direct, operation: alarm_digest,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_alarm_digest.py:1}
+  - {condition: k3s_datastore, severity: page, review_name: "none (the lab cluster database stopped compacting or passed its size)", basis: default, posts_via: router, operation: k3s_datastore,
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_k3s_datastore.py:47}
   - {condition: idle_runner_waiting_job, severity: fix-cause, review_name: none (CI runners of one label idle while jobs of another wait past the bound), basis: default, posts_via: router, operation: idle_runner_waiting_job,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_idle_runner_waiting_job.py:45,
      cause: "idle runners of one label cannot take another label's jobs (15 merge queue runners idle, 196 runs queued, 2026-12-23T00:55Z); move capacity or relabel"}
+  - {condition: handoff_refusal_unanswered, severity: fix-cause, review_name: none (a refusal notice on a handed-off pull request went unanswered past the bound), basis: default, posts_via: router, operation: handoff_refusal_unanswered,
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_handoff_refusal_unanswered.py:46,
+     cause: "the landing controller's refusal notice to a parent lane has no owner: no ACK and no later CLAIM"}
   # --- delivered through node_lab_alarm_deliver_effect by another node: declared, not routed by this table ---
   - {condition: clone_local_work_refused, severity: fix-cause, review_name: host-drift clone drift, basis: nearest, posts_via: deliver-effect,
      raised_at: omnimarket/src/omnimarket/nodes/node_canonical_clone_dirty_converge_effect/contract.yaml:101,

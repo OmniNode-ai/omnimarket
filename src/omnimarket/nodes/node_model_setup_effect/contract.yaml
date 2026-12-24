@@ -95,6 +95,9 @@ config:
   openrouter_default_model:
     description: "The model registry entry whose model_name onboarding registers when neither ONEX_OPENROUTER_DEFAULT_MODEL nor an overlay names a model."
     registry_model: "openrouter-onboarding-default"
+  # OMN-26620 AC190.
+  local_servers:
+    description: "The model servers onex looks for on this computer are the rows of local_servers.on_this_computer in configs/model_catalog.yaml."
 
 # The node publishes nothing: the test delegation writes its own record, and the
 # result is returned to the shim that asked.
@@ -123,3 +126,7 @@ endpoints:
     url_ref: connection.base_url
     method: POST
     description: "One-token check of a chosen model on the user's server."
+  local_server_models:
+    url_ref: config.local_servers
+    method: GET
+    description: "Read-only: the models a server on this computer lists; no key is sent and no other computer is asked."

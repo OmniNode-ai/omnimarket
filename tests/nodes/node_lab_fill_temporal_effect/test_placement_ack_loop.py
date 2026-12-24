@@ -95,6 +95,8 @@ def test_ack_loop_the_queue_remembers_the_stale_ack_between_ticks() -> None:
     bounds = lane_queue.ModelLaneQueueBounds(
         max_parallel=1,
         max_attempts=4,
+        max_stop_answers_in_a_row=3,
+        pool_host="lab",
         shortfall_percent=25,
         settle_seconds=900,
         claim_grace_seconds=900,

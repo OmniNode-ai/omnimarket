@@ -186,6 +186,11 @@ outputs:
   health: {type: str, enum: [GREEN, RED, UNKNOWN]}
   ground_state_row: {type: str}
 terminal_event: onex.evt.omnimarket.dod-closeout-sweep-decided.v1
+# No code publishes the command yet: the closer runs this node's command line. OMN-21048 AC1 is the open criterion that
+# sends one decide-requested command over the dev lane bus (OMN-28118).
+caller_owed:
+  ticket: OMN-21048
+  criterion: AC1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.dod-closeout-sweep-decide-requested.v1
   # The bus consumer decides; a closeout run also reads its scope bundle and PR rows from the node's command line.

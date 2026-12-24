@@ -107,6 +107,13 @@ externally_consumed_topics:
   # onex-topic-allow: a projection snapshot topic has the projection's own name form.
   - onex.snapshot.projection.floor-integration.v1
 
+# OMN-28118: nothing in this repository publishes the command topic. AC2 of OMN-25036 (one demand reaches this node on
+# the dev runtime and is handled) is the open criterion that needs that caller; it does not promise a standing sender.
+# The hourly integration pass runs the module and does not publish the command.
+caller_owed:
+  ticket: OMN-25036
+  criterion: AC2
+
 # OMN-25103 (OMN-24005 broker permission coverage): the runtime principal writes the pass event topic.
 runtime:
   home_env: OMNI_HOME

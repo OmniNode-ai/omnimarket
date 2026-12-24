@@ -156,7 +156,7 @@ def test_no_overlay_root_offers_no_packaged_local_rung(
     assert _HEAVY not in offered
 
 
-def test_backend_the_overlay_does_not_name_is_refused_naming_its_key(
+def test_backend_the_overlay_does_not_name_is_a_refusal_naming_its_key(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(_overlay_root(tmp_path, None)))
@@ -191,7 +191,7 @@ def test_backend_the_overlay_does_not_name_keeps_its_own_declaration() -> None:
     assert required_input_ceiling("customer-local", "document") is None
 
 
-def test_dispatch_budget_of_a_local_backend_is_the_overlay_ceiling(
+def test_dispatch_budget_is_the_overlay_ceiling_and_unnamed_class_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """resolve_backend_grounding_budget reads the overlay for a local backend, and refuses an unnamed class."""

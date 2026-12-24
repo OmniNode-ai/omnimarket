@@ -79,9 +79,13 @@ def _home(
     async def load_usage() -> Any:
         return sup.no_usage()
 
-    return OnexTui(
+    the_app = OnexTui(
         root=_root, runner=sup.Backend(), load_status=status, load_usage=load_usage
     )
+    # Amended 2026-12-23 (OMN-26620 AC200: the motion ends after some seconds):
+    # these tests are about its frames, so its clock stands still.
+    the_app.welcome_motion.clock = lambda: 0.0
+    return the_app
 
 
 def _cells(the_app: OnexTui) -> list[list[tuple[str, str]]]:

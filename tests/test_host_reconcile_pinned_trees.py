@@ -2,12 +2,16 @@
 # SPDX-License-Identifier: MIT
 """Pinned-tree reconciliation facts for HandlerHostReconcileEffect."""
 
+import importlib
 import json
+import os
+import socket
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+import yaml
 
 from tests.test_host_reconcile_effect import (
     RecordingEvaluator,
@@ -616,6 +620,117 @@ def test_pinned_tree_recorded_state_worker_tree_follows_merges(
 
 
 # --------------------------------------------------------------------------- #
+# The pinned-tree unit, for a host whose scheduled reconcile runs another command
+# --------------------------------------------------------------------------- #
+
+_TICK = "omnimarket.nodes.node_host_reconcile_effect.runtime_pinned_tree_tick"
+
+
+def _tick(root: Path, *extra: str) -> tuple[int, dict]:
+    module = importlib.import_module(_TICK)
+    state = root / "tick-state"
+    code = module.main(
+        ["--omni-home", str(root), "--state-dir", str(state), *extra],
+    )
+    receipt = state / "last-run.json"
+    return code, json.loads(receipt.read_text()) if receipt.is_file() else {}
+
+
+def test_branch_install_returns_after_merge_by_the_pinned_tree_unit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tick re-renders a merged branch install and runs no clone or venv pass."""
+    root = setup_workspace(tmp_path, monkeypatch)
+    _branch_install(tmp_path, root, merge=True)
+    calls = _rerender_recorder(monkeypatch)
+
+    code, receipt = _tick(root)
+
+    assert code == 0
+    assert calls == ["lane-pr-open"]
+    assert [row["action"] for row in receipt["pinned_trees"]] == ["rerendered"]
+    assert not (root / ".onex-workspace-reconcile.json").exists()
+    assert not (root / ".onex-reconcile-host.lock").exists()
+
+
+def test_branch_install_returns_after_merge_tick_keeps_an_unmerged_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = setup_workspace(tmp_path, monkeypatch)
+    _branch_install(tmp_path, root, merge=False)
+    calls = _rerender_recorder(monkeypatch)
+
+    code, receipt = _tick(root)
+
+    assert (code, calls) == (0, [])
+    assert any(line.startswith("drift: ") for line in receipt["diagnostics"])
+
+
+def test_branch_install_returns_after_merge_tick_waits_for_a_live_reconcile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reconcile holding the host lock is left alone: the tick changes nothing and exits 0."""
+    root = setup_workspace(tmp_path, monkeypatch)
+    _branch_install(tmp_path, root, merge=True)
+    calls = _rerender_recorder(monkeypatch)
+    lock = root / ".onex-reconcile-host.lock"
+    lock.mkdir()
+    (lock / "holder").write_text(
+        f"pid={os.getpid()}\nhost={socket.gethostname()}\n"
+        "started_at=2026-01-01T00:00:00Z\n"
+    )
+
+    code, receipt = _tick(root)
+
+    assert (code, calls, receipt["pinned_trees"]) == (0, [], [])
+    assert (lock / "holder").is_file()
+
+
+def test_branch_install_returns_after_merge_pinned_tree_unit_is_declared() -> None:
+    """The reconcile contract names the unit, and the installer contract renders its module."""
+    repo = Path(__file__).resolve().parents[1] / "src/omnimarket/nodes"
+    schedule = yaml.safe_load(
+        (repo / "node_host_reconcile_effect/contract.yaml").read_text()
+    )["schedule"]
+    units = yaml.safe_load(
+        (repo / "node_host_installer_registry_units/contract.yaml").read_text()
+    )["units"]
+
+    unit = units[schedule["pinned_trees_unit"]]
+
+    assert (unit["platform"], unit["module"]) == ("systemd", _TICK)
+
+
+@pytest.mark.parametrize(
+    ("unit_file", "action"),
+    [(False, "not-installed"), (True, "rerendered")],
+    ids=["removed", "installed"],
+)
+def test_branch_install_returns_after_merge_never_brings_back_a_removed_unit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unit_file: bool, action: str
+) -> None:
+    """An install record outlives a removed unit: with no scheduler file, nothing is re-rendered."""
+    root = setup_workspace(tmp_path, monkeypatch)
+    _branch_install(tmp_path, root, merge=True)
+    record = root / ".onex_state/lane-pr-open/lane-pr-open.installed.json"
+    record.write_text(
+        json.dumps({**json.loads(record.read_text()), "label": "onex-lane-pr-open"})
+    )
+    home = tmp_path / "unit-home"
+    monkeypatch.setenv("HOME", str(home))
+    if unit_file:
+        (home / ".config/systemd/user").mkdir(parents=True)
+        (home / ".config/systemd/user/onex-lane-pr-open.service").write_text("")
+    calls = _rerender_recorder(monkeypatch)
+
+    code, receipt = _tick(root)
+
+    assert code == 0
+    assert [row["action"] for row in receipt["pinned_trees"]] == [action]
+    assert calls == (["lane-pr-open"] if unit_file else [])
+
+
+# --------------------------------------------------------------------------- #
 # The re-render request is one the real installer accepts
 # --------------------------------------------------------------------------- #
 
@@ -629,7 +744,7 @@ _LANE_PR_OPEN_UNIT_ENV = (
 def _write_lane_pr_open_fixture(
     tmp_path: Path, root: Path, *, rendered: bool
 ) -> tuple[Path, Path]:
-    """A pinned ``lane-pr-open`` install: its record and, when ``rendered``, its rendered service file.
+    """A pinned ``lane-pr-open`` install: its record and its service file, filled when ``rendered``.
 
     The unit's contract requires ONEX_LEDGER_HOST_NAME and names ONEX_WORKSPACE_CONFIG_ROOT, and the
     record holds ``config_inputs`` ``{}``: both values live only in the rendered file.
@@ -658,17 +773,20 @@ def _write_lane_pr_open_fixture(
         ),
         encoding="utf-8",
     )
-    if rendered:
-        unit_dir = home / ".config/systemd/user"
-        unit_dir.mkdir(parents=True)
-        (unit_dir / "onex-lane-pr-open.service").write_text(
-            "[Service]\nEnvironment="
-            + _LANE_PR_OPEN_UNIT_ENV.format(
-                home=home, root=root, config_root=config_root
-            )
-            + "\n",
-            encoding="utf-8",
-        )
+    # The service file is there either way: a unit with none is a removed unit, which the pass
+    # leaves alone. Unrendered means the file carries none of the values the request reads back.
+    values = (
+        "Environment="
+        + _LANE_PR_OPEN_UNIT_ENV.format(home=home, root=root, config_root=config_root)
+        + "\n"
+        if rendered
+        else ""
+    )
+    unit_dir = home / ".config/systemd/user"
+    unit_dir.mkdir(parents=True)
+    (unit_dir / "onex-lane-pr-open.service").write_text(
+        "[Service]\n" + values, encoding="utf-8"
+    )
     return clone, config_root
 
 

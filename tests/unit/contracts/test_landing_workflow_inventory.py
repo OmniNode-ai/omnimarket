@@ -218,6 +218,18 @@ def test_the_worker_spawn_step_replaces_the_controller_dispatch_and_rebuild_step
     assert "companion_rebuild" in step["role"]
 
 
+def test_the_contract_heal_step_replaces_the_controller_step_with_its_own_topic() -> (
+    None
+):
+    steps = [s for s in _workflow()["steps"] if s["id"] == "contract_heal"]
+    assert [s["node"] for s in steps] == ["node_pr_landing_heal_effect"]
+    contract = (NODES / "node_pr_landing_heal_effect" / "contract.yaml").read_text(
+        encoding="utf-8"
+    )
+    assert steps[0]["command_topic"] in contract
+    assert "contract_heals" in steps[0]["role"]
+
+
 QUEUE_STEPS = {
     "queue_plan": (
         "node_pr_landing_queue_plan_compute",
@@ -316,6 +328,26 @@ def test_tick_state_step_replaces_the_controller_step_with_its_own_command_topic
     assert "replaces" in step["role"]
 
 
+def test_workflow_names_the_superseded_run_sweep_step_omn27690() -> None:
+    all_steps = _workflow()["steps"]
+    assert isinstance(all_steps, list)
+    steps = [s for s in all_steps if s["node"] == "node_superseded_run_sweep_effect"]
+    assert len(steps) == 1, "the landing workflow names no superseded-run sweep step"
+    contract = _load(NODES / "node_superseded_run_sweep_effect" / "contract.yaml")
+    dispatch = contract["runtime_dispatch"]
+    assert isinstance(dispatch, dict)
+    assert steps[0]["command_topic"] == dispatch["command_topic"]
+    assert not [
+        s for s in all_steps if s["node"] == "node_superseded_run_cancel_effect"
+    ], "the sweep step starts the cancel node; a second step would cancel twice"
+    started = steps[0]["starts"]
+    cancel = _load(NODES / str(started["node"]) / "contract.yaml")
+    cancel_dispatch = cancel["runtime_dispatch"]
+    assert isinstance(cancel_dispatch, dict)
+    assert started["command_topic"] == cancel_dispatch["command_topic"]
+    assert started["transport"] == "in_process"
+
+
 def test_the_lab_prover_step_replaces_the_controller_lab_step_with_its_own_topic() -> (
     None
 ):
@@ -377,3 +409,14 @@ def test_the_criteria_hold_node_is_the_step_that_replaces_the_controller_criteri
     )
     assert "criteria_check" in steps, "the criteria hold has no read step before it"
     assert list(steps).index("criteria_check") < list(steps).index("criteria_hold")
+
+
+def test_the_worker_release_node_is_the_step_that_replaces_the_controller_release_step() -> (
+    None
+):
+    """OMN-27682: the step exists and names the command topic the node's own contract declares."""
+    steps = {s["id"]: s for s in _workflow()["steps"]}
+    step = steps["worker_release"]
+    assert step["node"] == "node_pr_landing_worker_release_effect"
+    contract = _load(NODES / step["node"] / "contract.yaml")
+    assert step["command_topic"] == contract["runtime_dispatch"]["command_topic"]

@@ -11,7 +11,7 @@
 
 ``run --tenant-id <uuid>`` (OMN-26476) binds the named ``--username`` to that EXISTING tenant instead of creating a probe tenant:
 the run reads the tenant over the ``--lane`` bus, sets the user's tenant attributes and signs in; it then reads the audience and
-the two tenant claims back out of the token (names are printed, the token never is). It needs ``--username`` with its own
+the three tenant claims back out of the token (names are printed, the token never is). It needs ``--username`` with its own
 ``--email`` and ``--password-key-id``.
 
 ``run --user-only --read-role <role>`` (OMN-25103) creates the named ``--username`` (with its own ``--email`` and

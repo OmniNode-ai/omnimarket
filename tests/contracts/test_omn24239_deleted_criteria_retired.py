@@ -47,5 +47,18 @@ def test_the_contract_claims_no_deleted_criterion_text() -> None:
         for acceptance in requirement["acceptance"]
     }
     # AC9 is the review gateway store-key criterion this ticket gained, AC22 the
-    # drift-to-lane-queue criterion, AC24 the owner lane follow-up criterion.
-    assert labels == {"AC1", "AC2", "AC3", "AC4", "AC9", "AC22", "AC24"}
+    # drift-to-lane-queue criterion, AC23 the flagged env file delivery criterion,
+    # AC24 the owner lane follow-up criterion, AC27 the lane credential map
+    # criterion, AC32 the parted ledger rows read.
+    assert labels == {
+        "AC1",
+        "AC2",
+        "AC3",
+        "AC4",
+        "AC9",
+        "AC22",
+        "AC23",
+        "AC24",
+        "AC27",
+        "AC32",
+    }

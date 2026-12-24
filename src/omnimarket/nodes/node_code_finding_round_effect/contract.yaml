@@ -1,0 +1,93 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Code Finding Round Effect (OMN-28236)
+#
+# WHO HOSTS THIS NODE. A timer on each lab agent machine. It reads that
+# machine's own copy of the code and writes its own state, so a shared runtime
+# must never attach it: the contract declares runtime_dispatch and neither an
+# event_bus block nor handler_routing.
+#
+# BOUNDS. The handler runs the sweep commands the settings declare and git on
+# its own copy. A model is sent text and has no tool. Nothing is pushed, no
+# ticket or pull request is opened and nobody is messaged. A private repository
+# is refused to a model that is not declared lab and at a lab address.
+name: "node_code_finding_round_effect"
+lifecycle: experimental
+node_type: "EFFECT_GENERIC"
+runtime_profiles: [effects]
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: "0.1.0"
+description: >
+  One read-only round of code findings by a lab agent: run the existing sweeps
+  on one repository, read each claim with the agent's model and a second reader,
+  keep one list and publish what was added and what closed.
+input_model:
+  name: "ModelCodeFindingRoundRequested"
+  module: "omnimarket.nodes.node_code_finding_round_effect.models.model_code_finding_round"
+  description: "Run one round within the declared limits."
+output_model:
+  name: "ModelCodeFindingRoundResult"
+  module: "omnimarket.nodes.node_code_finding_round_effect.models.model_code_finding_round"
+  description: "What the round read, added, refused and closed."
+handler:
+  module: "omnimarket.nodes.node_code_finding_round_effect.handlers.handler_code_finding_round"
+  class: "HandlerCodeFindingRound"
+  input_model: "omnimarket.nodes.node_code_finding_round_effect.models.model_code_finding_round.ModelCodeFindingRoundRequested"
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 10800000
+lab_proof_surface:
+  runs_by: command
+  reason: "A timer on a lab agent machine runs one round; no runtime attaches the node."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, and a round on the agent machines"
+    host_classes: [lab]
+runtime_dispatch:
+  subscribe_topic: "onex.cmd.omnimarket.code-finding-round-requested.v1"
+  terminal_events:
+    success: "onex.evt.omnimarket.code-finding-round-completed.v1"
+    failure: "onex.evt.omnimarket.code-finding-round-failed.v1"
+  # A per-user timer the `install` verb writes on an agent machine runs one round; nothing on the bus starts it.
+  on_demand:
+    command: python -m omnimarket.nodes.node_code_finding_round_effect.runtime_code_finding_round run --settings <settings.yaml>
+    owner: OmniNode Platform Team
+published_events:
+  - event_type: ModelCodeFinding
+    topic: onex.evt.omnimarket.code-finding-recorded.v1
+    description: "One entry added to the list."
+  - event_type: ModelCodeFinding
+    topic: onex.evt.omnimarket.code-finding-closed.v1
+    description: "An entry whose check no longer finds it."
+  - event_type: ModelCodeFindingRoundResult
+    topic: onex.evt.omnimarket.code-finding-round-completed.v1
+    description: "What one round did."
+  - event_type: ModelCodeFindingRoundResult
+    topic: onex.evt.omnimarket.code-finding-round-failed.v1
+    description: "A round that could not run its sweeps, its copy or its model."
+  - event_type: ModelCodeFindingRoundResult
+    topic: onex.evt.omnimarket.code-finding-round-halted.v1
+    description: "The agent stopped itself after repeated failures."
+  - event_type: ModelLabAlarmDeliveryRequest
+    topic: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1
+    description: "The alarm of a stopped agent, sent over the lab alarm delivery, and the OK that ends it."
+# Read by people and by no node: the list page and the agent's outbox carry the same entries.
+externally_consumed_topics:
+  - onex.evt.omnimarket.code-finding-recorded.v1
+  - onex.evt.omnimarket.code-finding-closed.v1
+  - onex.evt.omnimarket.code-finding-round-halted.v1
+publish_topic_names:
+  recorded: "onex.evt.omnimarket.code-finding-recorded.v1"
+  closed: "onex.evt.omnimarket.code-finding-closed.v1"
+  round-completed: "onex.evt.omnimarket.code-finding-round-completed.v1"
+  round-failed: "onex.evt.omnimarket.code-finding-round-failed.v1"
+  round-halted: "onex.evt.omnimarket.code-finding-round-halted.v1"
+  alarm: "onex.cmd.omnimarket.lab-alarm-delivery-requested.v1"
+metadata:
+  transport_type: kafka
+  description: "Hosted by a timer on each lab agent machine, never a shared runtime"
+  author: "OmniNode Team"
+  created: "2026-12-23"
+  tags: ["effect", "code-findings", "OMN-28236"]
+  related_tickets: ["OMN-28236"]

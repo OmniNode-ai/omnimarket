@@ -26,12 +26,11 @@ lag:
   state_path: .onex_state/lab-alarm/broker-lag-sample.json
   record_path: .onex_state/lab-alarm/broker-lag-runs.jsonl
   record_condition: consumer_group_lag
-  # Optional (OMN-26609); absent, a high lag that does not grow never alarms. Declared, a watched group whose lag is above
-  # max_lag alarms at once, even on the first sample, and the alarm names the owner (tests/nodes/node_lab_alarm/
-  # test_lab_alarm_lag_ceiling_omn26609.py declares this block):
-  # ceiling:
-  #   max_lag: 5000
-  #   owner: example-owner-lane
+  # The lag bar (OMN-26609), required: an overlay without it refuses the load. A watched group whose lag is above
+  # max_lag alarms at once, even on the first sample, and the alarm names the owner.
+  ceiling:
+    max_lag: 5000
+    owner: example-owner-lane
   # Optional; absent, any growth between two samples alarms at once. Declared, a group alarms only after persist_runs
   # samples in a row that each grew it by min_growth or more (tests/nodes/node_lab_alarm/test_lab_alarm_growth_persistence.py
   # declares this block):
@@ -187,6 +186,22 @@ failed_jobs:
   kubectl_command: [ssh, -o, BatchMode=yes, -o, ConnectTimeout=10, example-user@example-host, sudo, -n, example-kubectl]
   window_seconds: 3600
   timeout_seconds: 30
+  # CronJobs that must keep succeeding, such as a backup (OMN-28167): no success newer than max_age_seconds is an ALARM.
+  required_successes:
+    - {namespace: example-lab-namespace, cronjob: example-datastore-backup, max_age_seconds: 93600}
+# The k3s-datastore condition (OMN-28167). Needed by the k3s-datastore verbs only. The cluster server's compaction runs every
+# five minutes; a newest successful compaction older than max_compaction_age_seconds, or a database file over
+# max_database_bytes, is an ALARM. host_command reaches a shell on the server host with the right that reads the database
+# folder; journal_window_seconds is at least the age bound.
+# Compaction does not shrink the file, only a vacuum does: declare max_database_bytes above the size the file has now.
+k3s_datastore:
+  host_command: [ssh, -o, BatchMode=yes, -o, ConnectTimeout=10, example-user@example-host, sudo, -n]
+  unit: k3s.service
+  database_path: /var/lib/rancher/k3s/server/db/state.db
+  max_compaction_age_seconds: 900
+  max_database_bytes: 8589934592
+  journal_window_seconds: 86400
+  timeout_seconds: 60
 # The idle-runner-waiting-job condition (OMN-28201). Needed by the idle-runner-waiting-job verbs only. A job asking for one of
 # labels that has queued longer than wait_bound_seconds, while a runner of another label is idle, is an ALARM. The first
 # repository's owner is the organization whose runners are listed; the write node's overlay must allow runner_list for it.
@@ -228,7 +243,33 @@ verdict_record:
   path: .onex_state/lab-alarm/verdicts.jsonl
 # One schedule per condition (OMN-24400), keyed by the verb its unit runs; the schedule block above stays the broker lag's.
 # Each has its own unit name and launchd label (two schedules never share one) and logs under its verb.
+# handoff_refusal_unanswered (OMN-23242): read by the handoff-refusal-unanswered verbs only.
+handoff_refusal_unanswered:
+  controller_lane: landing-controller
+  organization: example-org
+  unanswered_after_seconds: 7200
+  lookback_seconds: 604800
+  page_size: 200
+  max_pages: 40
+  open_prs_limit: 300
+  timeout_seconds: 60
 condition_schedules:
+  handoff-refusal-unanswered:
+    unit_name: example-lab-alarm-handoff-refusal-unanswered
+    launchd_label: example.lab-alarm-handoff-refusal-unanswered
+    state_directory: .onex_state/lab-alarm
+    interval_seconds: 900
+    timeout_seconds: 600
+    hosts:
+      - name: example-mac
+        scheduler: launchd
+        venv: examplepkg/.venv
+        environment:
+          EXAMPLE_SETTING: $OMNI_HOME/example
+      - name: example-linux
+        scheduler: systemd-user
+        venv: examplepkg/.venv
+        environment: {}
   dev-tag-heartbeat:
     unit_name: example-lab-alarm-dev-tag-heartbeat
     launchd_label: example.lab-alarm-dev-tag-heartbeat
@@ -346,6 +387,23 @@ condition_schedules:
   failed-jobs:
     unit_name: example-lab-alarm-failed-jobs
     launchd_label: example.lab-alarm-failed-jobs
+    state_directory: .onex_state/lab-alarm
+    interval_seconds: 900
+    timeout_seconds: 120
+    hosts:
+      - name: example-mac
+        scheduler: launchd
+        venv: examplepkg/.venv
+        environment:
+          EXAMPLE_SETTING: $OMNI_HOME/example
+      - name: example-linux
+        scheduler: systemd-user
+        venv: examplepkg/.venv
+        environment: {}
+  # The k3s-datastore condition's own schedule (OMN-28167).
+  k3s-datastore:
+    unit_name: example-lab-alarm-k3s-datastore
+    launchd_label: example.lab-alarm-k3s-datastore
     state_directory: .onex_state/lab-alarm
     interval_seconds: 900
     timeout_seconds: 120

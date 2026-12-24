@@ -914,7 +914,10 @@ repos:
         name: Bus models and the consumers that read them stay compatible (OMN-23995)
         language: system
         entry: env -u PYTHONPATH uv run --frozen python -m omnimarket.nodes.node_bus_model_seam_check_effect
-        files: ^src/omnimarket/(nodes/.*/contract\.yaml|nodes/node_bus_model_seam_check_effect/.*|models/.*\.py|events/.*\.py)$
+        # A paired model may be declared in any node's own models package, a shared models or
+        # events package, lab_work, or an installed dependency (uv.lock). The reach is held by
+        # tests/ci/test_omn23995_bus_model_seam_hook_reach.py, which reads the pairs.
+        files: ^(uv\.lock|src/omnimarket/(nodes/.*/contract\.yaml|nodes/node_bus_model_seam_check_effect/.*|(.*/)?models(/.*)?\.py|(.*/)?events/.*\.py|lab_work/.*\.py))$
         pass_filenames: false
         stages: [pre-commit]
 
@@ -1749,8 +1752,10 @@ repos:
       - id: contract-lab-surface
         name: Contract lab surface (OMN-28118)
         language: system
-        entry: uv run python -m omnimarket.nodes.node_lab_proof_judge_compute contract-surface
+        entry: uv run python -m omnimarket.nodes.node_lab_proof_judge_compute contract-surface --staged
         files: ^src/omnimarket/nodes/[^/]+/
+        # Pre-commit omits deleted files. Read those from the index even on deletion-only commits.
+        always_run: true
         pass_filenames: true
         require_serial: true
         stages: [pre-commit]

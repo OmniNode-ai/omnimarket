@@ -227,9 +227,11 @@ async def test_a_batch_runs_one_row_step_however_many_lines_it_answers(
         for r in batch_files["ledger"].read_text(encoding="utf-8").splitlines()
         if "batch=batch-second" in r
     ]
-    assert [r.split(" | pr=")[1].split(" | ")[0] for r in rows] == [
-        wf.split("@")[0] for wf in batch_tests.WORKFLOW_IDS
-    ]
+    (summary,) = (
+        rows  # every line was started by the first batch: counted, no row of its own
+    )
+    assert " | case=pass-summary | " in summary
+    assert f" | already_proven={len(batch_tests.WORKFLOW_IDS)} | " in summary
 
 
 # --- the worker's bound on concurrent activities ---------------------------------------------------------------

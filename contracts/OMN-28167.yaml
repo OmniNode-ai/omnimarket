@@ -4,12 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  The lab update rolls a build back when one real delegation gets no answer in 180 seconds. Its runtime declares the
-  settings store and still read its local model servers from a mounted file, which names one; the store names six. The
-  runtime now takes its local endpoints, and nothing else, from the store's delegation_routing record. The least busy
-  pick existed and only the local dispatch path fed it the servers' queues; the deployed routing decision now does too.
-  Delivers AC1 and AC2; AC3, the read on the running lab, stays unbound.
-delivers: ["AC1", "AC2", "AC4", "AC7"]
+  This change delivers AC17: the lab alarm's failed-jobs condition also raises on a required CronJob, such as the
+  cluster database backup, that does not exist or has not succeeded within its declared age. The list is a setting.
+delivers: ["AC17"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -31,12 +28,42 @@ requirements:
     acceptance:
       - id: "AC7"
         statement: "AC7: isolated: with customer_reserved_slots set to 1 in the settings store, a request of the house tenant to a server of two slots names a slot outside the reserve and a request of any other tenant names none; with the contract default 0, with no store, or with a server that states no slot count, the body is unchanged -- falsifier: uv run pytest tests/unit/routing/test_customer_reserved_slots.py -q in omnimarket fails at the merge base and passes on the change"
+  - id: "req-omn28167-late-answer-kept"
+    statement: "The delegate-skill time budget is a measured setting and a late answer is kept."
+    acceptance:
+      - id: "AC10"
+        statement: "AC10: the delegate-skill time budget is read from a setting whose default is derived from measured run times, and an answer that arrives after the budget is kept with its run id and readable, never dropped -- falsifier: uv run pytest tests/nodes/node_delegate_skill_orchestrator/test_late_answer_kept_omn28167.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28167-datastore-alarm"
+    statement: "A cluster database that stops compacting or grows past its size raises an alarm."
+    acceptance:
+      - id: "AC13"
+        statement: "AC13: isolated: a lab alarm condition alarms when the newest compaction the server's journal shows as moving the compact revision is older than a declared age, or the database file is larger than a declared size, reads OK on the recorded healthy lines and never reads OK when a side is unread -- falsifier: uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_k3s_datastore.py -q in omnimarket fails at the merge base and passes on the change"
+  - id: "req-omn28167-service-moves-into-its-slice"
+    statement: "A declared service runs in the slice its declaration names after the install, or the install fails."
+    acceptance:
+      - id: "AC12"
+        statement: "AC12: isolated: the net unit installer moves a running service into the slice its declaration names, although processes left by the service keep its old cgroup, creates a missing drop-in directory, and reads failed while the service runs outside that slice -- falsifier: uv run pytest tests/nodes/node_host_installer_net_units/test_host_net_units_service_slice.py -q in omnimarket fails at the merge base and passes on the change"
+  - id: "req-omn28167-backup-must-succeed"
+    statement: "A backup that stops succeeding raises an alarm."
+    acceptance:
+      - id: "AC17"
+        statement: "AC17: isolated: the lab alarm raises on a CronJob named as required when it does not exist or has had no successful run within its declared age, so a missing lab cluster database backup is not silent; a failed backup Job is raised by the failed-jobs condition reading the backup namespace -- falsifier: uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_failed_jobs.py -q -k 'required_success or one_cronjob' in omnimarket fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: "dod-omn28167-backup-must-succeed"
+    description: >-
+      A required CronJob that is stale, never succeeded or absent alarms once; a recent success and a new CronJob not
+      yet due read OK; an unreadable answer is never OK; the real adapter reads one CronJob. All fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC17"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_failed_jobs.py -q --no-cov -p no:randomly -k 'required_success or one_cronjob'"
+        cwd: "."
   - id: "dod-omn28167-local-servers-from-the-store"
     description: >-
       A declared store that names servers, one that names none, one with no record, one that is down and no declared store
@@ -77,9 +104,41 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/routing/test_customer_reserved_slots.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn28167-late-answer-kept"
+    description: >-
+      A run cut at its budget keeps the inner answer that arrives afterwards, read back by correlation id with the run
+      still timeout; an answer inside the budget is not kept as late; the default follows from the declared measurement;
+      a stored record moves the execution window. All four fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC10"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_delegate_skill_orchestrator/test_late_answer_kept_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-datastore-alarm"
+    description: >-
+      The recorded healthy compaction lines read OK; the recorded lines of 2026-12-18 and 2026-12-19 with the size read on
+      2026-12-23 alarm on both subjects; each limit is a setting with no default; an unread side is never OK.
+    source: "manual"
+    binds_ac: ["AC13"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_k3s_datastore.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-service-moves-into-its-slice"
+    description: >-
+      A fake systemd that keeps a non-empty cgroup, as systemd 255 does: the install stops the service, moves what it left
+      and starts it; a move that fails leaves the service started and the install failed; status reads failed outside the
+      slice; the privileged write creates the drop-in directory.
+    source: "manual"
+    binds_ac: ["AC12"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_installer_net_units/test_host_net_units_service_slice.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn28167-integration-proof"
     description: >-
-      Hosted CI is not the lab, so only the local Done gate runs this unbound check: both test files run on a lab host at
+      Hosted CI is not the lab, so only the local Done gate runs this unbound check: the five test files run on a lab host at
       the pushed sha. AC3, the read of the running runtime's log, is on the ticket.
     source: "manual"
     execution_scope: "local_done_gate"
@@ -88,5 +147,8 @@ dod_evidence:
         check_value: >-
           env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)"
           --lane omn-28167-proof -- uv run --frozen pytest tests/unit/routing/test_load_aware_local_pick_omn26534.py
-          tests/unit/delegation/test_routing_overlay_store_first.py -q --no-cov
+          tests/unit/delegation/test_routing_overlay_store_first.py
+          tests/nodes/node_delegate_skill_orchestrator/test_late_answer_kept_omn28167.py
+          tests/nodes/node_lab_alarm/test_lab_alarm_k3s_datastore.py
+          tests/nodes/node_host_installer_net_units/test_host_net_units_service_slice.py -q --no-cov
         cwd: "."

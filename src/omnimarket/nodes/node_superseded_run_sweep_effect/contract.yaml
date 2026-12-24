@@ -1,0 +1,140 @@
+---
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Superseded run sweep effect (OMN-27690)
+name: node_superseded_run_sweep_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: EFFECT_GENERIC
+node_version: {major: 1, minor: 0, patch: 0}
+
+description: >
+  The landing pass's superseded-run sweep step, ported from the landing
+  controller script. Each tick it records the outcomes of the last finished
+  sweep once, reads whether the sweep a prior tick started is still alive, and
+  when none is starts one. A sweep starts node_superseded_run_cancel_effect
+  once per repository holding an open PR, under a wall-time budget with a
+  declared number of runs in flight: a repository whose open PR heads changed
+  since its last sweep goes first, then the one swept longest ago. A node run
+  that fails stops further starts for that sweep (one failing repository costs
+  one timeout), and a sweep whose previous tick failed for every repository it
+  tried is skipped with that reason. The rows it records are kind
+  superseded_run_sweep (outcome error or skipped) and superseded_run_cancel
+  (outcome cancelled or refused). The rule that selects runs stays in the
+  cancel node. Sweep state is held through the state store port, never a file on
+  one host; the default store is in process memory, so a restart starts a fresh
+  memo, and the default sweep is a task on the runtime's event loop.
+
+input_model:
+  name: ModelSupersededRunSweepStepRequest
+  module: omnimarket.nodes.node_superseded_run_sweep_effect.models.model_superseded_run_sweep_step
+
+output_model:
+  name: ModelSupersededRunSweepStepResult
+  module: omnimarket.nodes.node_superseded_run_sweep_effect.models.model_superseded_run_sweep_step
+
+handler:
+  module: omnimarket.nodes.node_superseded_run_sweep_effect.handlers.handler_superseded_run_sweep
+  class: HandlerSupersededRunSweep
+  input_model: omnimarket.nodes.node_superseded_run_sweep_effect.models.model_superseded_run_sweep_step.ModelSupersededRunSweepStepRequest
+
+operations:
+  - name: start_cancel_node
+    description: "Run node_superseded_run_cancel_effect for one repository within the budget's remaining time."
+    transport: in_process
+  - name: read_sweep_state
+    description: "Read and write the sweep memo, the last result and the started sweep's id through the state store port."
+    transport: store
+
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.superseded-run-sweep-step-requested.v1
+  terminal_events:
+    success: onex.evt.omnimarket.superseded-run-sweep-step-completed.v1
+  # The landing workflow names this node as its sweep step. Nothing on a lab
+  # runtime publishes the step command yet (the shadow tick is not wired).
+  callers:
+    - path: src/omnimarket/contracts/landing_workflow/landing_workflow.v1.yaml
+
+# Published by the runtime on the handler's behalf.
+terminal_event: onex.evt.omnimarket.superseded-run-sweep-step-completed.v1
+
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: true
+  timeout_ms: 960000
+  runtime_profiles:
+    - effects
+
+runtime_profiles:
+  - effects
+
+# OMN-28211: this step makes no GitHub call of its own. The cancel node it starts reads as the reader App and sends
+# only its cancels on the person's login; the block repeats that node's so this contract says the same.
+github_identity:
+  personal_secret: GITHUB_TOKEN
+  refresh_margin_seconds: 600
+  app:
+    name: onexbot-pr-reader
+    app_id_secret: ONEX_PR_READER_APP_ID
+    private_key_secret: ONEX_PR_READER_APP_PRIVATE_KEY
+    installation_id_secret: ONEX_PR_READER_INSTALLATION_ID
+    narrow_to_repository: false
+    permissions:
+      metadata: read
+      contents: read
+      pull_requests: read
+      checks: read
+      statuses: read
+      actions: read
+  personal_operations:
+    cancel_run: "Actions: Read and write (repository)"
+
+secrets:
+  GITHUB_TOKEN:
+    description: "GitHub token the cancel node sends its cancels on, and its reads when the reader App's refs are absent; the step records an error row when it is unresolved."
+    required: true
+  ONEX_PR_READER_APP_ID:
+    description: "Reader GitHub App (onexbot-pr-reader) id."
+    required: false
+  ONEX_PR_READER_APP_PRIVATE_KEY:
+    description: "Reader App signing key; never logged."
+    required: false
+  ONEX_PR_READER_INSTALLATION_ID:
+    description: "Reader App installation id; absent means discover the installation on the repository's owner."
+    required: false
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_DEV_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.superseded-run-sweep-step-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.superseded-run-sweep-step-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.superseded-run-sweep-step-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.superseded-run-sweep-step-completed.v1, operation: DESCRIBE}
+event_bus:
+  version:
+    major: 1
+    minor: 0
+    patch: 0
+  subscribe_topics:
+    - onex.cmd.omnimarket.superseded-run-sweep-step-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.superseded-run-sweep-step-completed.v1
+  dlq_topics:
+    - onex.dlq.omnimarket.superseded-run-sweep-step.v1
+
+handler_routing:
+  routing_strategy: "payload_type_match"
+  handlers:
+    - operation: "superseded_run_sweep_step.handle"
+      message_category: "command"
+      handler:
+        name: "HandlerSupersededRunSweep"
+        module: "omnimarket.nodes.node_superseded_run_sweep_effect.handlers.handler_superseded_run_sweep"
+      event_model:
+        name: "ModelSupersededRunSweepStepRequest"
+        module: "omnimarket.nodes.node_superseded_run_sweep_effect.models.model_superseded_run_sweep_step"
+      topic: onex.cmd.omnimarket.superseded-run-sweep-step-requested.v1
+      description: "One tick's sweep step; answered by the rows it records."
+
+metadata:
+  transport_type: kafka

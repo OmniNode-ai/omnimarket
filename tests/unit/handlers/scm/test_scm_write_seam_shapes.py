@@ -124,6 +124,8 @@ _COMPLETED_FIELDS = frozenset(
         "required_context_applied",
         "review_id",
         "runner_group",
+        "runner_group_members",
+        "runner_moved",
         "runner_name",
         "runner_removed",
         "notes",

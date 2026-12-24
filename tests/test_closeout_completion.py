@@ -537,6 +537,101 @@ def test_every_reason_decide_ticket_writes_has_a_class() -> None:
             assert reason_class(criterion.reason) != cell(criterion.reason)
 
 
+def test_the_largest_class_counts_reasons_that_carry_one_tickets_own_text() -> None:
+    """Criteria notes and box reasons quote the ticket, so no two are the same sentence.
+    They vote by class, and outvote the one line the tickets share."""
+    box = "its acceptance box has no verified bound check: AC1: ticket"
+    run = summary(
+        open=[
+            {
+                "id": f"OMN-{n}",
+                "unmet": [
+                    {"label": "criteria", "reason": f"ticket {n} has no checklist"},
+                    {"label": "AC1", "reason": f"{box} {n}"},
+                    {"label": "AC2", "reason": f"{box} {n} again"},
+                    {"label": "dod_verify", "reason": "verify_status=not_run"},
+                ],
+            }
+            for n in (1, 2, 3)
+        ]
+    )
+    result = complete([], run)
+    assert result.top_deferral_reason == "box-not-verified"
+    assert result.zero_flip_reading is not None
+    assert result.zero_flip_reading.reason_counts == {
+        "box-not-verified": 6,
+        "candidate-budget": 57,
+        "dod-verify:not_run": 3,
+        "no-readable-criteria": 3,
+    }
+
+
+@pytest.mark.parametrize(
+    ("acs", "note", "description", "expected"),
+    [
+        ([], "", None, {"no-readable-criteria"}),
+        ([], "The description is one paragraph.", None, {"no-readable-criteria"}),
+        (
+            [ModelAcceptanceState(label="AC1", proposed=False)],
+            "",
+            "- [ ] ship the thing\n- [ ] AC2: it works",
+            {"no-check-authored", "box-unlabelled", "box-not-verified"},
+        ),
+    ],
+)
+def test_every_reason_decide_ticket_writes_has_a_class_without_a_criterion(
+    acs: list[ModelAcceptanceState],
+    note: str,
+    description: str | None,
+    expected: set[str],
+) -> None:
+    """The ticket decision also writes a reason when no criterion can be read and one per
+    unchecked box; both reach the counter."""
+    result = HandlerDodCloseoutSweep().handle(
+        ModelDodCloseoutDecisionRequest(
+            kind="decide_ticket",
+            date="2026-12-23",
+            ticket_id="OMN-1",
+            run_key="run-1",
+            acs=acs,
+            criteria_note=note,
+            description=description,
+        )
+    )
+    assert result.ticket_unmet
+    for u in result.ticket_unmet:
+        assert reason_class(u.reason, u.label) != cell(u.reason)
+    assert expected <= {reason_class(u.reason, u.label) for u in result.ticket_unmet}
+
+
+@pytest.mark.parametrize(
+    ("reason", "expected"),
+    [
+        (
+            "not adjudicated: the run clock ran out before the binder reached it",
+            "not-adjudicated",
+        ),
+        (
+            "not adjudicated: the run clock ran out before the acceptor reached it",
+            "not-adjudicated",
+        ),
+        (
+            "this chunk returned nothing; the ticket was not adjudicated",
+            "not-adjudicated",
+        ),
+        (
+            "dod_verify bound no check to any criterion (contract: EVIDENCE_X)",
+            "verify-bound-nothing",
+        ),
+    ],
+)
+def test_the_sweep_scripts_own_reasons_count_by_class(
+    reason: str, expected: str
+) -> None:
+    """The closer's sweep script writes these into the run summary the counter reads."""
+    assert reason_class(reason) == expected
+
+
 def test_the_open_comment_names_the_branch_of_the_refused_checks_repository() -> None:
     """A refusal on a repository that merges to main must not tell the binder origin/dev."""
     _, unmet = decide_ticket(

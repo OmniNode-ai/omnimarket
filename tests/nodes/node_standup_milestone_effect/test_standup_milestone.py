@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+import yaml
 
 from omnimarket.nodes.node_standup_milestone_effect.container.container_standup_milestone_effect import (
     create_handler_standup_milestone,
@@ -1103,3 +1104,100 @@ def test_read_p0_carries_the_checks_of_the_store_document() -> None:
     p0 = node.read_p0(None, {}, store=cast(Any, FakeStore()))
     assert [c["id"] for c in p0["checks"]] == ["prod-deploy"]
     assert p0["checks"][0]["probe"] == "deploy-onex-prod"
+
+
+# --- the newest RSD version row ends the lines (OMN-28205) ------------------------------------
+
+
+def _rsd_row(at: str, share: str) -> str:
+    return (
+        f"{at} | STATUS | lane=rsd-arm-outcomes | state=rsd-versions "
+        f"| version rsd=2 tickets=1; share={share} | rsd versions verdict; verdict=none; needed | req=x"
+    )
+
+
+def _rsd_lines(
+    tmp_path: Path, answer: tuple[int, str, str] | None, *, configured: bool = True
+) -> list[str]:
+    asked: list[str] = []
+
+    def rows(reader: list[str], grep: str, since: str) -> tuple[int, str, str]:
+        asked.append(f"{grep} {since}")
+        assert answer is not None
+        return answer
+
+    handler = create_handler_standup_milestone(
+        no_gh, fetcher({}), no_linear, lambda _r, _g: (0, "", ""), rsd_rows=rows
+    )
+    up = step("a", "A", http("a", "https://a.test"))
+    result = handler.handle(
+        ModelStandupMilestoneRequest(
+            overlay=str(overlay(tmp_path, "Rsd", [up])) if configured else None,
+            now=NOW_TEXT,
+            ledger_reader=[] if answer is None else ["reader"],
+        )
+    )
+    if answer is not None:
+        assert asked == ["state=rsd-versions 2026-12-05T19:00:00Z"]
+    return result.lines
+
+
+@pytest.mark.parametrize("configured", [True, False])
+def test_rsd_versions_newest_row_ends_the_lines(
+    tmp_path: Path, configured: bool
+) -> None:
+    out = "\n".join(
+        (
+            "ROWS n=3",
+            _rsd_row("2026-12-05T20:00:00Z", "0.1000"),
+            _rsd_row("2026-12-06T20:00:00Z", "0.2000"),
+            # a row that only quotes the state is not a version row
+            "2026-12-06T20:30:00Z | MSG | from=x | text about state=rsd-versions",
+        )
+    )
+    lines = _rsd_lines(tmp_path, (0, out, ""), configured=configured)
+    assert lines[-3:] == [
+        "rsd versions, row of 2026-12-06T20:00:00Z:",
+        "  rsd=2 tickets=1; share=0.2000",
+        "  rsd versions verdict; verdict=none; needed",
+    ]
+
+
+def test_rsd_versions_says_when_none_was_written_in_26_hours(tmp_path: Path) -> None:
+    old = _rsd_row("2026-12-05T18:59:59Z", "0.1000")  # 26 hours and a second before NOW
+    for out in (old, "ROWS n=0"):
+        lines = _rsd_lines(tmp_path, (0, out, ""))
+        assert lines[-1] == "rsd versions: no row was written in the last 26 hours"
+    just = _rsd_row("2026-12-05T19:00:00Z", "0.3000")
+    assert "  rsd=2 tickets=1; share=0.3000" in _rsd_lines(tmp_path, (0, just, ""))
+
+
+def test_rsd_versions_unread_ledger_is_not_reported_as_no_row(tmp_path: Path) -> None:
+    for answer in ((1, "", "boom"), (0, "fault: no source", ""), None):
+        assert _rsd_lines(tmp_path, answer)[-1].startswith("rsd versions: unread, ")
+
+
+def test_rsd_versions_default_read_asks_for_the_writers_lane_and_window(
+    tmp_path: Path,
+) -> None:
+    kept = tmp_path / "argv.txt"
+    script = f"import sys, pathlib; pathlib.Path({str(kept)!r}).write_text(' '.join(sys.argv[1:]))"
+    handler = create_handler_standup_milestone(no_gh, fetcher({}), no_linear)
+    handler.handle(
+        ModelStandupMilestoneRequest(
+            env={"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path)},
+            now=NOW_TEXT,
+            ledger_reader=[sys.executable, "-c", script],
+        )
+    )
+    writer = yaml.safe_load(
+        (
+            Path(node.__file__).parents[2]
+            / "node_rsd_arm_outcomes_compute"
+            / "contract.yaml"
+        ).read_text(encoding="utf-8")
+    )
+    assert kept.read_text(encoding="utf-8") == (
+        f"query --kind STATUS --lane {writer['ledger_append']['lane']} --grep state=rsd-versions "
+        "--since 2026-12-05T19:00:00Z --limit 20 --cut 4000"
+    )

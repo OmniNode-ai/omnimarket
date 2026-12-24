@@ -4,6 +4,10 @@ title: Seam tests between every bus model and the pieces that read it, generated
 summary: A new check node reads every node contract, pairs each bus model a node publishes with each model another node's route reads from the same topic, and refuses a pull request when a field
   added to the producer's model is refused by a strict consumer, or a consumer gains a required field the producer lacks. The host capacity advertisement the factory board reads and the silent-failure
   alarm's request are strict models with no pin; every other refusing pair is pinned debt that can only shrink. The check is a required CI Summary job and a pre-commit hook.
+delivers:
+- AC1
+- AC2
+- AC3
 is_seam_ticket: true
 interface_change: true
 interfaces_touched:
@@ -62,13 +66,13 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/unit/nodes/node_bus_model_seam_check_effect -q --no-cov -n 0 -p no:randomly -k "strict or real_corpus"
     cwd: .
 - id: dod-omn23995-ac3
-  description: The CI Summary strict table lists the job by its display name, the workflow defines it and the pre-commit hook runs the same module; the CI Summary gate tests pass at the head.
+  description: The CI Summary strict table lists the job by its display name, the workflow defines it and the pre-commit hook runs the same module and fires for every file declaring a paired model; the CI Summary gate tests pass at the head.
   source: manual
   binds_ac:
   - AC3
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/ci/test_omn23995_bus_model_seam_wiring.py tests/unit/scripts/ci/test_ci_summary_gate.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run --frozen pytest tests/ci/test_omn23995_bus_model_seam_wiring.py tests/ci/test_omn23995_bus_model_seam_hook_reach.py tests/unit/scripts/ci/test_ci_summary_gate.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn23995-ac4
   description: The tests that stand behind the integrated reading pass at the head. The reading itself (the dev runtime's image revision and one run of the check on it) is taken after the merge by the

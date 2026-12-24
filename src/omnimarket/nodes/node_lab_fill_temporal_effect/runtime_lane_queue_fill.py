@@ -8,6 +8,8 @@ queue-load      load queue lines from a file, or ``-`` for stdin, each brief car
                 the load time; ``--held`` stores them without making them placeable. A line the runner's brief check is sure
                 to refuse, or one with no Read at line, is refused here, named with its fix in the answer; the other lines are
                 stored, then exit 65. A brief with ``priority: P0`` on a line of its own goes before every line without it.
+                A line continuing a pull request takes its ``proves:`` labels from the ``delivers`` list of the contract
+                that request's head changes; the answer names each, and each head it could not read (OMN-26961).
                 Each line's ``proves:`` labels are stored as its job's delivers list; a changed list for a lane that claimed
                 is refused and ends the line as ``needs-split``. A code line with a declared site gains, in its brief,
                 the commit-stage ratchets of the target repository's base branch that cover the site
@@ -108,12 +110,19 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_criteria_lines
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     ConfigReader,
+    HeadDeliversReader,
     base_config_reader,
+    base_file_reader,
+    continues_change,
     controller_kept_out_reader,
     delivers_of,
+    head_delivers_of,
+    head_delivers_reader,
     open_labels,
     repo_checks_block,
     watcher_open_changes_reader,
+    with_head_delivers,
+    without_head_delivers,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.step_runner import (
     ENV_STEP_KEY,
@@ -291,7 +300,9 @@ def already_met_reader(
     )
     write = ledger_appender(config, environ)
 
-    def read(line: ModelLaneQueueLine, start_by: datetime) -> str | None:
+    def read(
+        line: ModelLaneQueueLine, start_by: datetime, hold: Callable[[], bool]
+    ) -> str | None:
         # The reading may take its whole limit, and the job must still be placeable after it.
         if now() + timedelta(seconds=handler.time_limit_seconds) > start_by:
             sys.stderr.write(f"lane-queue READ-FIRST {line.lane}: no time left\n")
@@ -308,12 +319,20 @@ def already_met_reader(
         if result.verdict is EnumAlreadyMet.PROCEED:
             sys.stderr.write(f"lane-queue READ-FIRST {line.lane}: {result.reason}\n")
             return None
+        # The reading may outlast the lease: a line another placer holds now gets no row from this step.
+        if not hold():
+            sys.stderr.write(
+                f"lane-queue READ-FIRST {line.lane}: the lease was lost during the reading, no row\n"
+            )
+            return None
         row = already_met_row(line, result, now())
         refused = write(row, str(uuid5(NAMESPACE_URL, f"onex:already-met:{row}")))
         if refused:
+            # A line is closed only with its receipt: with no row the job is placed as before.
             sys.stderr.write(
-                f"lane-queue LEDGER-ROW-LOST {line.lane} already-met: {refused}\n"
+                f"lane-queue READ-FIRST {line.lane}: the already-met row was refused, placing: {refused}\n"
             )
+            return None
         return f"{ALREADY_MET_REASON_PREFIX}: head={result.head}"
 
     return read
@@ -415,17 +434,29 @@ def _stamp(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _rows_between(
-    config: Mapping[str, Any], argv: Sequence[str], since: datetime, until: datetime
-) -> list[dict[str, Any]]:
-    """The CLAIM and TERMINAL rows of one window; an answer that is not whole refuses."""
-    query = {
-        "query": "rows",
-        "kinds": ["CLAIM", "TERMINAL", "STATUS"],
-        "since": _stamp(since),
-        "until": _stamp(until),
-        "limit": int(config["row_limit"]),
-    }
+#: Every STATUS row the plan reads carries this cell, so a STATUS read narrowed to it leaves out writers whose rows
+#: hold nothing the plan reads (OMN-28003).
+_STATUS_CELL = " | status="
+#: The ledger node's two refusals of an answer too large to send (its byte bound, its row bound), and the limit it offers.
+_OVER_BYTES = re.compile(r"against the bound of \d+ bytes")
+_OVER_ROWS = re.compile(r"the read would take over \d+ rows")
+_OFFERED_LIMIT = re.compile(r"set limit=(\d+)")
+
+
+class _AnswerTooLargeError(LaneQueueInputError):
+    """The reader refused a query for its size; a narrower one can be asked."""
+
+    def __init__(self, message: str, said: str) -> None:
+        super().__init__(message)
+        found = _OFFERED_LIMIT.search(said)
+        self.over_rows = _OVER_ROWS.search(said) is not None
+        self.offered = int(found[1]) if found else None
+
+
+def _ask(
+    config: Mapping[str, Any], argv: Sequence[str], query: Mapping[str, Any]
+) -> dict[str, Any]:
+    """One query's answer; an answer that is not whole refuses."""
     try:
         done = subprocess.run(
             argv,
@@ -437,15 +468,109 @@ def _rows_between(
         )
         if done.returncode != 0:
             said = (done.stderr.strip().splitlines() or ["no output"])[-1]
-            raise LaneQueueInputError(f"lane-rows: exit={done.returncode} {said[:200]}")
+            message = f"lane-rows: exit={done.returncode} {said[:200]}"
+            if _OVER_BYTES.search(said) or _OVER_ROWS.search(said):
+                raise _AnswerTooLargeError(message, said)
+            raise LaneQueueInputError(message)
         answer = json.loads(done.stdout)
         if answer["status"] != "ok" or answer["truncated"]:
             raise LaneQueueInputError(
                 f"lane-rows: status={answer['status']} truncated={answer['truncated']}"
             )
-        return cast(list[dict[str, Any]], answer["rows"])
+        return cast(dict[str, Any], answer)
     except (OSError, subprocess.TimeoutExpired, ValueError, KeyError) as exc:
         raise LaneQueueInputError(f"lane-rows: {type(exc).__name__}") from exc
+
+
+def _window_query(
+    since: datetime, until: datetime, kinds: Sequence[str]
+) -> dict[str, Any]:
+    return {
+        "query": "rows",
+        "kinds": list(kinds),
+        "since": _stamp(since),
+        "until": _stamp(until),
+    }
+
+
+def _rows_between(
+    config: Mapping[str, Any], argv: Sequence[str], since: datetime, until: datetime
+) -> list[dict[str, Any]]:
+    """The CLAIM, TERMINAL and STATUS rows of one window.
+
+    A window refused for its size is read again with CLAIM and TERMINAL apart from STATUS (OMN-28003). Those two still
+    refuse the pass when they are not whole; the STATUS rows are read by ``_status_rows``.
+    """
+    limit = int(config["row_limit"])
+    try:
+        joint = _window_query(since, until, ("CLAIM", "TERMINAL", "STATUS"))
+        return cast(
+            list[dict[str, Any]],
+            _ask(config, argv, {**joint, "limit": limit})["rows"],
+        )
+    except _AnswerTooLargeError:
+        apart = _window_query(since, until, ("CLAIM", "TERMINAL"))
+        closing = _ask(config, argv, {**apart, "limit": limit})["rows"]
+        return [*closing, *_status_rows(config, argv, since, until)]
+
+
+def _status_rows(
+    config: Mapping[str, Any], argv: Sequence[str], since: datetime, until: datetime
+) -> list[dict[str, Any]]:
+    """The STATUS rows of a window that carry a ``status=`` cell, read page by page.
+
+    A page over the byte bound is asked again smaller. A range that no page size can read is read as two halves, down to
+    one second; a second still too large is left out and named on stderr, so it never refuses the pass.
+    """
+    query = {
+        **_window_query(since, until, ("STATUS",)),
+        "term": _STATUS_CELL,
+    }
+    page_size = int(config["row_limit"])
+    rows: list[dict[str, Any]] = []
+    cursor: str | None = None
+    while True:
+        paged = {**query, "page_size": page_size}
+        if cursor:
+            paged["cursor"] = cursor
+        try:
+            answer = _ask(config, argv, paged)
+        except _AnswerTooLargeError as exc:
+            if exc.over_rows or page_size <= 1:
+                return _status_halves(config, argv, since, until, exc)
+            page_size = max(1, min(exc.offered or page_size // 2, page_size - 1))
+            continue
+        rows.extend(answer["rows"])
+        cursor = answer.get("next_cursor")
+        if not cursor:
+            return rows
+
+
+def _status_halves(
+    config: Mapping[str, Any],
+    argv: Sequence[str],
+    since: datetime,
+    until: datetime,
+    refused: LaneQueueInputError,
+) -> list[dict[str, Any]]:
+    # Both bounds of a ledger read are inclusive and rows are stamped to the second, so the halves share no second.
+    first, last = int(since.timestamp()), int(until.timestamp())
+    if first >= last:
+        sys.stderr.write(
+            f"lane-rows: STATUS rows of {_stamp(since)} not read: {refused}\n"
+        )
+        return []
+    middle = (first + last) // 2
+    return [
+        row
+        for low, high in ((first, middle), (middle + 1, last))
+        for row in _status_rows(
+            config,
+            argv,
+            datetime.fromtimestamp(low, UTC),
+            datetime.fromtimestamp(high, UTC),
+        )
+    ]
 
 
 class ProtocolWindowCache(Protocol):
@@ -1108,6 +1233,48 @@ def _load_settings(queue: HandlerFloorFillWorkQueue) -> dict[str, Any]:
     }
 
 
+def _with_head_delivers(
+    config: Mapping[str, Any],
+    queue: HandlerFloorFillWorkQueue,
+    env: Mapping[str, str],
+    now: Callable[[], datetime],
+    text: str,
+    read: HeadDeliversReader,
+) -> tuple[str, dict[str, list[str]], list[dict[str, str]]]:
+    """The load's text with each continuing line's ``proves:`` replaced by its head contract's delivers list, the lists
+    used, and each line whose head was not read. A claimed job keeps the list it claimed: its head moves under it."""
+    out: list[str] = []
+    used: dict[str, list[str]] = {}
+    unread: list[dict[str, str]] = []
+    for raw in text.splitlines():
+        cells = raw.split("\t")
+        if raw.startswith("#") or len(cells) < 6:
+            out.append(raw)
+            continue
+        lane, ticket, pr = cells[0], cells[1], cells[4]
+        written = cells[5].replace("\\n", "\n")
+        brief = without_head_delivers(written)
+        if continues_change(pr, brief) and re.fullmatch(r"OMN-\d+", ticket):
+            found = read(pr, ticket)
+            labels = found.labels
+            held = _stored_delivers(queue, lane)
+            if (
+                held is not None
+                and held != (labels or delivers_of(brief))
+                and _has_claimed(config, queue, lane, env, now())
+            ):
+                labels = held if head_delivers_of(_brief_of(queue, lane)) else ()
+            elif found.unread:
+                unread.append({"lane": lane, "reason": found.unread})
+            if labels:
+                brief = with_head_delivers(brief, labels)
+                used[lane] = list(labels)
+        if brief != written:
+            cells[5] = brief.replace("\n", "\\n")
+        out.append("\t".join(cells))
+    return "".join(f"{line}\n" for line in out), used, unread
+
+
 def load_text(
     config: Mapping[str, Any],
     queue: HandlerFloorFillWorkQueue,
@@ -1118,21 +1285,26 @@ def load_text(
     held: bool = False,
 ) -> tuple[dict[str, Any], tuple[ModelLineRefusal, ...]]:
     """The one load of queue lines, ``queue-load``'s: the intake checks, the store, the refusal rows."""
+    clones = config["pr_state"]
+    at_base = (Path(str(clones["clone_root"])), int(clones["git_timeout_seconds"]))
+    text, from_head, head_unread = _with_head_delivers(
+        config,
+        queue,
+        env,
+        now,
+        text,
+        head_delivers_reader(env, *at_base),
+    )
     lines, refused = split_lines(
         text,
         controller_kept_out_reader(env),
         require_read_at=True,
         open_changes=watcher_open_changes_reader(env),
         **_load_settings(queue),
+        base_file=base_file_reader(*at_base),
     )
     lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
-    clones = config["pr_state"]
-    lines = _with_repo_checks(
-        lines,
-        base_config_reader(
-            Path(str(clones["clone_root"])), int(clones["git_timeout_seconds"])
-        ),
-    )
+    lines = _with_repo_checks(lines, base_config_reader(*at_base))
     added = queue.enqueue_documents(lines, held=held)
     loaded = _stamp(now())
     for lane in lines:
@@ -1154,6 +1326,10 @@ def load_text(
         "refused_names": [each.lane for each in refused],
         "refused": [each.model_dump() for each in refused],
     }
+    if stored_from_head := {k: v for k, v in from_head.items() if k in lines}:
+        answer["head_delivers"] = stored_from_head
+    if head_unread:
+        answer["head_delivers_unread"] = head_unread
     return answer, tuple(refused)
 
 

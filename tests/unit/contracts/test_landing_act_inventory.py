@@ -127,6 +127,13 @@ def test_landing_act_inventory_recorded_counts_match_the_ticks() -> None:
         assert row["recorded"] == expected, row["kind"]
 
 
+def test_the_contract_heal_row_is_ported_by_its_node() -> None:
+    (row,) = [r for r in _rows() if r["kind"] == "contract_heal"]
+    assert row["status"] == "ported"
+    assert row["nodes"] == ["node_pr_landing_heal_effect"]
+    assert (NODES / "node_pr_landing_heal_effect" / "contract.yaml").is_file()
+
+
 QUEUE_ROWS = {
     "queue_jump": "node_pr_landing_queue_plan_compute",
     "red_base_dequeue": "node_pr_landing_queue_plan_compute",
@@ -180,6 +187,14 @@ def test_the_tick_state_row_is_ported_with_the_bus_tick_node() -> None:
     assert rows["tick_state"]["status"] == "ported"
     assert "node_pr_landing_bus_tick_effect" in _row_nodes(rows["tick_state"])
     assert (NODES / "node_pr_landing_bus_tick_effect").is_dir()
+
+
+def test_landing_act_inventory_superseded_run_sweep_is_ported_with_its_node() -> None:
+    """OMN-27690: the sweep row reads ported and names the node that performs it."""
+    row = next(r for r in _rows() if r["kind"] == "superseded_run_sweep")
+    assert row["status"] == "ported"
+    assert "node_superseded_run_sweep_effect" in _row_nodes(row)
+    assert (NODES / "node_superseded_run_sweep_effect" / "contract.yaml").is_file()
 
 
 def test_lab_spawn_row_is_ported_by_the_lab_prover_node() -> None:
@@ -249,3 +264,12 @@ def test_the_criteria_drift_row_is_ported_with_the_criteria_hold_node() -> None:
     assert row["status"] == "ported"
     assert _row_nodes(row) == ["node_pr_landing_criteria_hold_compute"]
     assert (NODES / "node_pr_landing_criteria_hold_compute").is_dir()
+
+
+def test_release_and_discard_result_are_ported_to_the_worker_release_node() -> None:
+    """OMN-27682: both rows read ported with the node's name; the node must exist."""
+    rows = {str(r["kind"]): r for r in _rows()}
+    for kind in ("release", "discard_result"):
+        assert rows[kind]["status"] == "ported", kind
+        assert rows[kind]["nodes"] == ["node_pr_landing_worker_release_effect"], kind
+    assert (NODES / "node_pr_landing_worker_release_effect" / "contract.yaml").is_file()

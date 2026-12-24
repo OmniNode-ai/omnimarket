@@ -17,3 +17,5 @@ emission_topics:
   - onex.evt.omnimarket.floor-node-failed.v1
 window_hours: 48
 max_events: 2000
+# A publication over this share of the bus producer limit logs a warning naming its size, the limit and the share.
+size_warning_share: 0.8

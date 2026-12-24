@@ -32,6 +32,8 @@ T0 = datetime(2026, 12, 22, 3, 0, tzinfo=UTC)
 BOUNDS = lane_queue.ModelLaneQueueBounds(
     max_parallel=1,
     max_attempts=3,
+    max_stop_answers_in_a_row=3,
+    pool_host="lab",
     shortfall_percent=25,
     settle_seconds=900,
     claim_grace_seconds=900,

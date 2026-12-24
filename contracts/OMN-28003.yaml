@@ -12,7 +12,9 @@ summary: >-
   The ticket's fifth criterion adds the pass's floor step: derived lines from the Linear snapshot when nothing is queued, and
   one delivered alarm after two passes under the floor. The pod's snapshot directory argument, its alarm overlay and the
   image are applied by an operator and are not delivered here.
-delivers: ["AC8"]
+  The tenth criterion adds the open pull request source: a red or conflicting pull request of ours with no worker becomes a
+  queue line. A red beta board criterion is not read: no running job writes the board.
+delivers: ["AC10"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -47,6 +49,16 @@ requirements:
     acceptance:
       - id: "AC8"
         statement: "AC8: the fill pass gives the floor step only the time the job has left: the derivation stops inside it, stores what it derived, and the pass prints its FILL line and ends before the job's deadline -- falsifier: uv run pytest tests/nodes/node_lane_fill_tick_effect/test_floor_step_deadline_omn28116.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28003-ac9"
+    statement: "a ledger window larger than the reader answers does not refuse the fill pass"
+    acceptance:
+      - id: "AC9"
+        statement: "AC9: the fill pass reads its lane rows when one ledger window holds more bytes than the reader answers, by asking for CLAIM and TERMINAL rows apart from STATUS rows and leaving out writers whose rows carry no cell the plan reads, and a burst of one writer's STATUS rows does not refuse the pass -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_rows_oversized_window_omn28003.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28003-ac10"
+    statement: "an open red or conflicting pull request with no worker becomes a queue line by itself"
+    acceptance:
+      - id: "AC10"
+        statement: "AC10: a fill pass stores a queue line for each open red or conflicting pull request of ours that no live CLAIM and no waiting line holds, delegation and customer work first, at or over the floor too, keeping at most as many of these lines waiting as the floor -- falsifier: `uv run pytest tests/nodes/node_lane_fill_tick_effect/test_open_change_lines_omn28003.py -q` fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -130,4 +142,26 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_floor_step_deadline_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28003-ac9-oversized-window"
+    description: >-
+      lane_rows reads through a fake reader that answers as the ledger node does, with its byte bound, row bound and paging.
+      A burst of one writer's STATUS rows, a paged read, a halved range and a second too large to read all end with the lanes
+      read; a refused CLAIM and TERMINAL read still refuses. Red at the merge base, where the window is refused.
+    source: "manual"
+    binds_ac: ["AC9"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_rows_oversized_window_omn28003.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28003-ac10-open-change-lines"
+    description: >-
+      The pass runs through main with a real watcher file, ticket snapshot and clone. At the merge base no line is stored.
+    source: "manual"
+    binds_ac: ["AC10"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_open_change_lines_omn28003.py -q --no-cov -p no:randomly"
         cwd: "."
