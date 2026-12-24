@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from typing import Protocol, runtime_checkable
 
@@ -19,6 +19,7 @@ from omnimarket.handlers.routing.byok_provider_backends import (
 )
 from omnimarket.handlers.tenant_identity_forms import sync_tenant_identity_forms
 from omnimarket.handlers.tenant_model_candidates import selected_key_models
+from omnimarket.models.model_house_tenant import is_house_tenant
 from omnimarket.projection.tenant_isolation import (
     HOUSE_TENANT_SLUG,
     HOUSE_TENANT_UUID,
@@ -51,6 +52,22 @@ BETA_KEY_SLOT = "provider"
 
 class TenantKeyPoolDeadError(Exception):
     """The pool holds catalogued keys and none is usable (house rung is dead)."""
+
+
+def overlay_lookup_keys(
+    db: ProtocolTenantOverlayReader, tenant_id: str, task_type: str, wildcard: str
+) -> Iterator[tuple[str, str]]:
+    """Try exact tasks before customer wildcards, requested identity first."""
+    # Keep the mirror read lazy. An exact hit needs no registry lookup.
+    yield tenant_id, task_type
+    if is_house_tenant(tenant_id):
+        return
+
+    forms = sync_tenant_identity_forms(db, tenant_id)
+    for counterpart in forms[1:]:
+        yield counterpart, task_type
+    for form in forms:
+        yield form, wildcard
 
 
 def _selected_key_model(

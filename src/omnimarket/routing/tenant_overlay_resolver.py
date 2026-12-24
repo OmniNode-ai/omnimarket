@@ -55,7 +55,7 @@ import os
 from collections.abc import Callable
 from datetime import datetime
 
-from omnimarket.models.model_house_tenant import HOUSE_TENANT_SLUG, is_house_tenant
+from omnimarket.models.model_house_tenant import HOUSE_TENANT_SLUG
 from omnimarket.models.model_tenant_routing_overlay_backend import (
     ModelTenantRoutingOverlayBackend as ModelTenantRoutingOverlayBackend,
 )
@@ -63,6 +63,7 @@ from omnimarket.nodes.node_delegation_routing_reducer.tenant_key_selection impor
     TENANT_CREDENTIALS_TABLE,
     ProtocolTenantOverlayReader,
     _select_pool_key_and_models,
+    overlay_lookup_keys,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.tenant_key_selection import (
     _not_expired as _not_expired,
@@ -222,23 +223,14 @@ def resolve_tenant_overlay(
     if not tenant_id or db is None:
         return None
     try:
-        rows = db.query(
-            TENANT_OVERLAY_TABLE,
-            filters={"tenant_id": tenant_id, "task_type": task_type},
-        )
-        if not rows and not is_house_tenant(tenant_id):
-            # OMN-26220: the house never takes the sentinel. It is the
-            # customer contract (a registered key means every delegation runs
-            # on it); our own work takes its exact rows or the declared chain.
-            # OMN-17372: fall back to the tenant's all-task-types row, which is
-            # what the BYOK bridge writes from a credential-registered event.
-            # Narrower-wins: this second read only happens when no exact
-            # (tenant_id, task_type) row exists, so an exact row's semantics
-            # are untouched.
-            rows = db.query(
-                TENANT_OVERLAY_TABLE,
-                filters={"tenant_id": tenant_id, "task_type": BYOK_ALL_TASK_TYPES},
-            )
+        keys = overlay_lookup_keys(db, tenant_id, task_type, BYOK_ALL_TASK_TYPES)
+        for form, task in keys:
+            filters: dict[str, object] = {"tenant_id": form, "task_type": task}
+            rows = db.query(TENANT_OVERLAY_TABLE, filters=filters)
+            if rows:
+                break
+        else:
+            return None
     except Exception:
         logger.warning(
             "tenant overlay read failed for tenant_id=%s task_type=%s; "
@@ -247,8 +239,6 @@ def resolve_tenant_overlay(
             task_type,
             exc_info=True,
         )
-        return None
-    if not rows:
         return None
     row = rows[0]
     provider = _optional_str(row.get("provider"))
@@ -266,7 +256,11 @@ def resolve_tenant_overlay(
         return None
     secret_ref, models = picked
     return ModelTenantRoutingOverlayBackend(
-        tenant_id=str(row["tenant_id"]),
+        # OMN-21819: stamp the REQUESTED tenant_id (after validating the
+        # mirror pair) just as task_type stamps the requested task type below;
+        # handler_delegation_routing.delta() refuses a tenant_overlay whose
+        # tenant_id differs from request.tenant_id.
+        tenant_id=tenant_id,
         # OMN-17372: the REQUESTED task type, not the stored one. A sentinel
         # row stores ``*``; ``delta()`` asserts the resolved overlay's
         # task_type equals the request's and would raise on the raw sentinel.
