@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from collections import Counter
 from pathlib import Path
-from typing import cast
 
 from omnibase_core.errors.model_onex_error import ModelOnexError
 from omnibase_core.models.container.model_onex_container import ModelONEXContainer
@@ -72,9 +71,7 @@ class HandlerShapeRatchet:
     def __init__(self, container: ModelONEXContainer) -> None:
         # The composition root registers the policy read from the contract and the list comparison.
         self._policy = container.get_service(ModelShapeRatchetPolicy)
-        self._baseline = container.get_service(
-            cast("type[ProtocolFindingBaselineCompare]", ProtocolFindingBaselineCompare)
-        )
+        self._baseline = container.get_service(ProtocolFindingBaselineCompare)
 
     def handle(self, request: ModelShapeRatchetRequest) -> ModelShapeRatchetVerdict:
         policy = self._policy

@@ -12,7 +12,6 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
-from typing import cast
 
 from omnibase_core.models.container.model_onex_container import ModelONEXContainer
 from omnibase_core.models.container.model_registry_config import (
@@ -35,8 +34,6 @@ from omnimarket.protocols.protocol_finding_baseline_compare import (
     ProtocolFindingBaselineCompare,
 )
 
-_COMPARE = cast("type[ProtocolFindingBaselineCompare]", ProtocolFindingBaselineCompare)
-
 
 def build_container() -> ModelONEXContainer:
     """Register the list comparison and the node's handler; nothing is built at a call site."""
@@ -47,7 +44,11 @@ def build_container() -> ModelONEXContainer:
         )
     )
     run_coro_sync(registry.register_instance(ModelShapeRatchetPolicy, load_policy()))
-    run_coro_sync(registry.register_instance(_COMPARE, HandlerFindingBaseline()))
+    run_coro_sync(
+        registry.register_instance(
+            ProtocolFindingBaselineCompare, HandlerFindingBaseline()
+        )
+    )
     run_coro_sync(
         registry.register_instance(HandlerShapeRatchet, HandlerShapeRatchet(container))
     )
