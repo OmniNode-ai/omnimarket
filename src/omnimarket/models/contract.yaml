@@ -6,3 +6,6 @@
 work_ledger_reader_overlay:
   rows_part_hours: 24
   rows_part_attempts: 2
+ci_job_record:
+  # A job cancelled this close before its limit still counts as cut at it.
+  limit_tolerance_seconds: 30

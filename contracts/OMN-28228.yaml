@@ -55,13 +55,13 @@ dod_evidence:
         cwd: "."
   - id: "dod-omn28228-ac2-only-new-rules"
     description: >-
-      The rules before the adoption, run over every listed file, find no more listed lines than the recorded ceiling, and an added older entry raises that count.
+      The rules before the adoption, run over every listed file, find no more listed lines than the recorded ceiling, an added older entry raises that count, and the list holds the wider rules' families.
     source: "manual"
     binds_ac: ["AC2"]
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/ci/test_omn26651_hardcoded_model_config_wiring.py -q --no-cov -p no:randomly -k 'adoption_only_new_rules or counts_of_adoption'"
+        check_value: "uv run --frozen pytest tests/ci/test_omn26651_hardcoded_model_config_wiring.py -q --no-cov -p no:randomly -k 'adoption_only_new_rules or counts_of_adoption or wider_rule_findings'"
         cwd: "."
   - id: "dod-omn28228-ac3-planted"
     description: >-
