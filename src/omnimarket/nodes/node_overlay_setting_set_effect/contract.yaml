@@ -15,6 +15,12 @@ node_version: {major: 1, minor: 0, patch: 0}
 description: Sets one declared key of one overlay in the settings store, refusing an undeclared key, and waits for the store's reply to its write; the store leaves one audit row naming who set it with the previous and the new value.
 # What the node puts on the bus is the write; the handler's own output_model below is the result the command returns.
 output_model: omnimarket.models.overlay_store.ModelOverlayStoreWrite
+lab_proof_surface:
+  runs_by: command
+  reason: "An operator runs it as onex settings set or remove; the node publishes its write and subscribes to no topic of its own."
+  substitute_proof:
+    how: "The node's own tests and the settings command tests at the change's exact head on a lab host"
+    host_classes: [lab]
 handler:
   module: omnimarket.nodes.node_overlay_setting_set_effect.handlers.handler_overlay_setting_set
   class: HandlerOverlaySettingSet
@@ -33,12 +39,6 @@ runtime_dispatch:
   on_demand:
     command: uv run python -m omnimarket.nodes.node_overlay_setting_set_effect --overlay <id> --key <declared key> --value-json <json> --actor <who>
     owner: OmniNode Platform Team
-lab_proof_surface:
-  runs_by: command
-  reason: "A person or a lane runs one set as a command, which reads the store's reply itself; the node subscribes to no topic."
-  substitute_proof:
-    how: "The node's own tests at the change's exact head on a lab host: a set of the changed key is written and a wrong value is refused"
-    host_classes: [lab]
 event_bus:
   # The store's answer to the write, committed or conflict, under the write id, is read by the command itself on its own
   # consumer (the READ grants below), as it reads the snapshot topic; no dispatcher handles it, so it is not subscribed here.
