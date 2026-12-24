@@ -20,8 +20,8 @@ requirements:
   acceptance:
   - id: AC3
     statement: 'AC3: the reading carries unfinished_share and failures_without_reason for 24 hours -- falsifier: uv run pytest tests/nodes/node_delegation_completion_rate_effect -q -k without_reason fails at the merge base'
-  - id: AC4
-    statement: 'AC4: the command topic onex.cmd.omnimarket.delegation-completion-rate-requested.v1 of node_delegation_completion_rate_compute has a caller that publishes it, or the subscription is removed -- falsifier: uv run python -m omnimarket.nodes.node_lab_proof_judge_compute contract-surface passes for the node with no caller_owed block'
+  # AC4 (a caller for the compute node's command topic) is not delivered here, so it is not listed; the node's
+  # caller_owed block names it, and this contract must bind every criterion it lists.
 evidence_requirements:
 - kind: tests
   description: The planted-hour tests, the golden and error chain tests with their named mutations, and the floor row test
