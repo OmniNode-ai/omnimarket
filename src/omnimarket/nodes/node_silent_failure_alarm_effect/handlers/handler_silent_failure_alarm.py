@@ -118,6 +118,7 @@ from .closer_record_reader import (
     receipt_record_at,
 )
 from .command_drainer_watch import CommandDrainerWatchProbe
+from .decision_pin import DECISION_PIN, pin_row, pin_summary, read_decision_pin
 from .drainer_watch import DrainerWatchProbe
 from .failed_delivery import FAILED_DELIVERY, DeliveryReader, raise_failed_deliveries
 from .host_conditions import (
@@ -449,6 +450,7 @@ class HandlerSilentFailureAlarm:
             if options.watch_daily_backup
             else None
         )
+        pin_alarm = read_decision_pin(options, warnings)
 
         alarms: list[str] = []
         rows: list[str] = []
@@ -466,6 +468,7 @@ class HandlerSilentFailureAlarm:
             DAILY_BACKUP: "UNCONFIGURED"
             if backup_alarm is None
             else backup_alarm.state,
+            DECISION_PIN: pin_alarm.state,
         }
         raising = (
             (
@@ -532,6 +535,7 @@ class HandlerSilentFailureAlarm:
                 "" if backup_alarm is None else backup_alarm.alert_text,
                 "daily_backup",
             ),
+            pin_row(pin_alarm),
         )
         alarm_hosts = {QUIET: set(quiet.quiet_hosts), DRAINER: {self._drainer_host()}}
         # A condition that ended is resolved only when its own decision reads it healthy; an
@@ -547,6 +551,7 @@ class HandlerSilentFailureAlarm:
             SETTINGS_WAIT: settings.state == "ANSWERING",
             failed_units: units_alarm.state == "LIVE",
             DAILY_BACKUP: backup_alarm is not None and backup_alarm.state == "BACKED",
+            DECISION_PIN: pin_alarm.state == "CURRENT",
         }
         open_notes: list[str] = []
         resolved: list[str] = []
@@ -646,6 +651,7 @@ class HandlerSilentFailureAlarm:
                 SETTINGS_WAIT: settings.state,
                 failed_units: units_alarm.state,
                 DAILY_BACKUP: verdicts[DAILY_BACKUP],
+                DECISION_PIN: pin_alarm.state,
             }[name]
             row = f"{_stamp(now)} | {cells}"
             alarms.append(name)
@@ -970,6 +976,7 @@ class HandlerSilentFailureAlarm:
                 else ""
             )
             + ("" if backup_alarm is None else f" daily_backup={backup_alarm.state}")
+            + pin_summary(options, pin_alarm)
         )
         return ModelSilentFailureAlarmResult(
             request_id=request.request_id,
@@ -1448,6 +1455,7 @@ class HandlerSilentFailureAlarm:
                         CLOSER,
                         SETTINGS_WAIT,
                         DAILY_BACKUP,
+                        DECISION_PIN,
                     )
                     or kind.startswith(f"{FAILED_UNITS}-")
                     else PLACEMENT
