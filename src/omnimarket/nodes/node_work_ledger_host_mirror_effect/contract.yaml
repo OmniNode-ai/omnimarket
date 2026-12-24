@@ -80,3 +80,7 @@ delivery:
   tick_run_seconds: 100
   tick_start_allowance_seconds: 10
   projection_lag_seconds: 60
+  # Budget for a resumed tick's single re-read after a timeout.
+  resume_reread_budget_seconds: 90
+  # Bounds (RULING 2026-12-21T12:03:22Z, OMN-28228): with less than this left, the re-read waits for the next tick.
+  min_reread_seconds: 10
