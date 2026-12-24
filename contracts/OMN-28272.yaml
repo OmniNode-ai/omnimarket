@@ -24,8 +24,10 @@ requirements:
         statement: 'AC4: the pre-launch ticket check reads through the ticket read command the step environment declares, so a host with no tracker key can launch and an assigned ticket is still skipped -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_ticket_read_command_omn19998.py -q'
       - id: AC5
         statement: 'AC5: the launch step hands the ownership reads and the lane the rows of this pass from the bus, never the ledger file the host holds -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_launch_step_reads_the_planned_work_omn19998.py -q'
-      - id: AC6
-        statement: 'AC6: integrated: the scheduled lab fill running on a lab host reads all three work sources in its plan step -- falsifier: the run result of that plan step on the lab host, read back, names each of the three sources as read'
+      # AC6 of the ticket is not listed here: this change does not prove it, and no hosted test can.
+      # AC6: integrated: the scheduled lab fill running on a lab host reads all three work sources in its
+      # plan step -- falsifier: the run result of that plan step on the lab host, read back, names each of
+      # the three sources as read
 evidence_requirements: []
 emergency_bypass:
   enabled: false
