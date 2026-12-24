@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-23242
 title: On every merge deferral or kept_out of a handed-off PR the landing controller writes one ledger MSG to the hand-off row's parent, and the floor shows the count
 summary: The floor reads the ledger's hand-off and parent MSG rows and the landing controller's decisions.jsonl and admissions.jsonl, and shows how many handed-off pull requests are deferred or kept out and how many of the deferred ones lasted more than 3 ticks with no parent MSG. The controller's own MSG (AC1, AC2) is the plugin repository's #1796; this change is the floor half (AC3).
+delivers: ["AC9"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -11,6 +12,11 @@ requirements:
   acceptance:
   - id: AC3
     statement: 'AC3: the floor shows how many handed-off PRs are deferred or kept out, and how many of them were deferred more than 3 ticks with no parent MSG -- falsifier: uv run pytest of the floor simple handler tests with a recorded ledger slice, and the served floor-simple.json read after the publisher install carries both counts'
+- id: req-omn23242-handoff-refusal-unanswered
+  statement: The lab alarm raises a refusal notice on a handed-off pull request that nobody answered within a declared bound, and clears it when answered or closed.
+  acceptance:
+  - id: AC9
+    statement: 'AC9: a refusal notice on a handed-off pull request that no ACK and no later CLAIM answers within a declared bound raises an alarm naming the pull request, and clears when answered or the pull request closes -- falsifier: uv run pytest tests -q -k handoff_refusal_unanswered'
 evidence_requirements:
 - kind: tests
   description: The recorded ledger slice and journal rows for the 2026-11-08 case, the 3-tick boundary, the unread sources, and one floor cycle that writes both counts
@@ -20,6 +26,15 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+- id: dod-omn23242-handoff-refusal-unanswered
+  description: Recorded refusal notices alarm past the bound naming the pull request; an ACK, a later CLAIM or a closed pull request clears that one alone; unread rows or an unread open list are INDETERMINATE and clear nothing.
+  source: manual
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_handoff_refusal_unanswered.py -q --no-cov -k handoff_refusal_unanswered
+    cwd: .
 - id: dod-omn23242-floor-counts
   description: With the 2026-11-08 case (one pull request deferred 73 times with no parent MSG, one told at its head and gate, one at 2 ticks, one kept out, one never handed off, one at the strict base queue order, one merged) the floor reads 4 refused and 1 silent; a parent MSG at the deferred head and gate clears the silent count; a source that cannot be read draws the section unread with its reason.
   source: manual
