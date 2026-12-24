@@ -5,6 +5,9 @@ summary: Defines the launch candidate manifest model and a verifier node, node_r
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers:
+- AC1
+- AC2
 requirements:
 - id: req-omn23343-manifest-verifier
   statement: A launch candidate manifest and a verifier that refuses an installed environment, a plugin install, a PyPI read or a cut that does not match it.
