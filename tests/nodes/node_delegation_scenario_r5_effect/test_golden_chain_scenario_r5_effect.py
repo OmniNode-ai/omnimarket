@@ -28,6 +28,7 @@ from omnimarket.models.delegation.wire.model_probe_faults import ModelProbeFault
 from omnimarket.models.model_delegation_scenario import (
     EnumScenarioConclusion,
     EnumScenarioTrigger,
+    ModelScenarioResult,
     from_status_row,
 )
 from omnimarket.nodes.node_delegation_scenario_r5_effect.handlers.handler_scenario_r5 import (
@@ -44,6 +45,7 @@ from omnimarket.nodes.node_delegation_scenario_r5_effect.handlers.handler_scenar
     ModelR5Runtime,
     ModelRegistryRefusedError,
     ModelScenarioR5RunCommand,
+    RealDelegator,
     ScriptedDelegator,
     ScriptedModelList,
     load_inputs,
@@ -121,6 +123,20 @@ def failed(assertions: tuple[str, ...]) -> list[str]:
     return [item for item in assertions if item.startswith("-")]
 
 
+def read_result(rows: Rows, events: InMemoryScenarioEventSink) -> ModelScenarioResult:
+    """The run's result as its readers get it: the one STATUS row read back, agreeing with the one event."""
+    assert len(rows.rows) == 1, f"scenario result unreadable: {len(rows.rows)} rows"
+    parsed = from_status_row(rows.rows[0])
+    assert parsed is not None, f"scenario result unreadable: {rows.rows[0]!r}"
+    assert len(events.events) == 1, "scenario result unreadable: no single event"
+    emitted = ModelScenarioResult.model_validate(events.events[0][1])
+    assert (parsed.conclusion, parsed.assertions) == (
+        emitted.conclusion,
+        emitted.assertions,
+    ), "scenario result unreadable: the row and the event disagree"
+    return parsed
+
+
 def changed_inputs(tmp_path: Path, **changes: object) -> Path:
     raw = yaml.safe_load(INPUTS.read_text(encoding="utf-8"))
     raw.update(changes)
@@ -161,9 +177,8 @@ def test_golden_chain_every_assertion_held_and_one_row_and_one_event(
     assert failed(result.assertions) == [], result.detail
     assert result.conclusion is EnumScenarioConclusion.SUCCESS
     assert result.assertions == tuple(f"+{name}" for name in GREEN)
-    assert len(rows.rows) == 1
-    parsed = from_status_row(rows.rows[0])
-    assert parsed is not None
+    parsed = read_result(rows, events)
+    assert parsed.assertions == result.assertions
     assert parsed.scenario_id == "R5"
     assert parsed.slot_start == datetime(2026, 11, 9, 3, 0, tzinfo=UTC)
     assert " | lane=node_delegation_scenario_r5 | " in rows.rows[0]
@@ -474,6 +489,59 @@ def test_error_chain_a_bus_emit_that_fails_raises_after_the_row_is_written(
     with pytest.raises(RuntimeError, match="bus emit"):
         handler.run()
     assert len(rows.rows) == 1
+
+
+# -- a probe that does not answer, and a result that cannot be read ------------------------------------------------------
+
+
+class NoTerminal:
+    """Break: the delegation skill handler returns no terminal."""
+
+    async def handle(self, request: object) -> None:
+        return None
+
+
+def test_error_chain_a_probe_that_does_not_answer_is_a_red_run_with_a_readable_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The production delegator over a handler that never answers."""
+    monkeypatch.setattr(RealDelegator, "_handler", lambda *_: NoTerminal())
+
+    def backend(inputs: ModelR5Inputs) -> ModelR5Backend:
+        return ModelR5Backend(
+            registry=ScriptedModelList(inputs.key_listed_models),
+            delegator=RealDelegator(
+                inputs,
+                home=tmp_path / "probe-home",
+                work_dir=tmp_path / "probe-work",
+                tenant_slug=RUNTIME.probe_tenant_slug,
+            ),
+        )
+
+    handler, rows, events = build(tmp_path, backend)
+    handler.run()
+
+    result = read_result(rows, events)
+    assert result.conclusion is EnumScenarioConclusion.FAILURE
+    assert failed(result.assertions) == ["-unexpected_error"]
+    assert "the delegation produced no terminal" in rows.rows[0]
+    assert "+forced_answer_bytes" not in result.assertions
+
+
+def test_error_chain_a_result_row_that_cannot_be_read_back_fails_the_chain(
+    tmp_path: Path,
+) -> None:
+    """The failing control of ``read_result``: a green run whose row is cut short is not a readable result."""
+    written = Rows()
+
+    def cut_short(row: str) -> None:
+        written(row.split(" | conclusion=")[0])
+
+    handler, _, events = build(tmp_path, appender=cut_short)
+    assert handler.run().conclusion is EnumScenarioConclusion.SUCCESS
+
+    with pytest.raises(AssertionError, match="scenario result unreadable"):
+        read_result(written, events)
 
 
 # -- the real-backend profile: the paid probe key --------------------------------------------------------------------------
