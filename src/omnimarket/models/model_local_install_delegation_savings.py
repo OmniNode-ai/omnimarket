@@ -68,6 +68,11 @@ DELEGATION_SAVINGS_VIEW_STEPS = (
         "sqlite/delegation_savings_view_free_runs_zero.sql",
         "priced a run on a free model or a free route with no cost at 0",
     ),
+    (
+        "omn23169_delegation_savings_excludes_experiment",
+        "sqlite/delegation_savings_view_excludes_experiment.sql",
+        "left synthetic runs out of the savings totals",
+    ),
 )
 
 

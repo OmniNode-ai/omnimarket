@@ -22,7 +22,7 @@ from omnimarket.pricing import _load_routing_config
 _VIEWS = (
     (
         "omnimarket.nodes.node_projection_savings",
-        "sqlite/delegation_savings_view_free_runs_zero.sql",
+        "sqlite/delegation_savings_view_excludes_experiment.sql",
     ),
     (
         "omnimarket.nodes.node_projection_delegation",
@@ -30,7 +30,7 @@ _VIEWS = (
     ),
     (
         "omnimarket.nodes.node_projection_savings",
-        "migrations/103_delegation_savings_free_runs_zero.sql",
+        "migrations/104_savings_views_exclude_experiment.sql",
     ),
 )
 _LIST = re.compile(r"cost_tier_name, ''\)\)\) IN \(([^)]*)\)")
