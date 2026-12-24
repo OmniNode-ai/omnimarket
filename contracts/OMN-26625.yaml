@@ -53,6 +53,8 @@ dod_evidence:
   - label: AC2
     criterion_hash: 5f43a16a6d0c80661483d2ad380cd1f1759df7c44fe318c647e30e051f87eb3f
     proposed_by: lane=q-pr-omnimarket-8788-b2cf913b
+    accepted_by: landing-L70201
+    accepted_at: '2026-12-24T21:20:06Z'
   checks:
   - check_type: command
     check_value: >-
