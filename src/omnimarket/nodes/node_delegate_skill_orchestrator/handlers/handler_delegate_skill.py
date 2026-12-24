@@ -2216,24 +2216,13 @@ class HandlerDelegateSkill:
                 input_identity=request_input_identity(request),
             )
             if other is not None:
-                return ModelDelegateSkillFailed(
-                    status="failed",
-                    prompt_text=request.prompt,
-                    correlation_id=request.correlation_id,
-                    task_type=request.task_type,
-                    tenant_id=_request_tenant_id(request),
-                    provenance=request.provenance,
-                    error_message=(
-                        "correlation_reused_by_different_command: "
-                        f"command_id={other} holds this correlation with "
-                        "different content, so no rung was run; issue the "
-                        "command on a new correlation_id"
-                    ),
-                    terminal_failure_cause=(
-                        EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
-                    ),
-                    attempts_count=0,
-                    command_id=delivery_id,
+                return _refused_reuse(
+                    request,
+                    delivery_id,
+                    "correlation_reused_by_different_command: "
+                    f"command_id={other} holds this correlation with "
+                    "different content, so no rung was run; issue the "
+                    "command on a new correlation_id",
                 )
 
         context = _request_reap_context(request)
@@ -2242,6 +2231,16 @@ class HandlerDelegateSkill:
             correlation_id=request.correlation_id,
             reap_context=context,
         )
+        # OMN-27774: the delivery id is the replay key, so it must not answer
+        # different content. The first command keeps its terminal slot.
+        if outcome.content_conflict:
+            return _refused_reuse(
+                request,
+                delivery_id,
+                "delivery_id_reused_by_different_command: "
+                f"delivery_id={delivery_id} already holds different content, "
+                "so no rung was run; publish the command as a new message",
+            )
         if not outcome.won and outcome.served_terminal is not None:
             replayed = terminal_from_record(outcome.served_terminal)
             if replayed is not None:
@@ -2273,6 +2272,26 @@ class HandlerDelegateSkill:
             # second terminal for the command.
             return None
         return terminal
+
+
+def _refused_reuse(
+    request: ModelDelegateSkillRequest, delivery_id: UUID, error_message: str
+) -> ModelDelegateSkillFailed:
+    """The typed terminal for an identifier reused by a different command."""
+    return ModelDelegateSkillFailed(
+        status="failed",
+        prompt_text=request.prompt,
+        correlation_id=request.correlation_id,
+        task_type=request.task_type,
+        tenant_id=_request_tenant_id(request),
+        provenance=request.provenance,
+        error_message=error_message,
+        terminal_failure_cause=(
+            EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
+        ),
+        attempts_count=0,
+        command_id=delivery_id,
+    )
 
 
 def _request_tenant_id(request: ModelDelegateSkillRequest) -> str | None:
