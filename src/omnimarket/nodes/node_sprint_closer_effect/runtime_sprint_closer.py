@@ -55,13 +55,13 @@ from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.handler_ticke
 CONTRACT = Path(__file__).with_name("contract.yaml")
 
 
-def _verifier_receipt(
-    candidate: ModelCloserCandidate, reading: ModelCloserVerifyReading
-) -> ModelProofCloseRequest | None:
-    """The scheduled closer's own receipt for a clean verifier pass; it reads no instance state."""
-    return HandlerTicketCloserScheduled._runtime_proof(  # noqa: SLF001
-        cast(HandlerTicketCloserScheduled, None), candidate, reading
-    )
+class _ScheduledCloserProof(HandlerTicketCloserScheduled):
+    """The scheduled closer, asked only for the receipt a clean verifier pass adds to a proof request."""
+
+    def verifier_receipt(
+        self, candidate: ModelCloserCandidate, reading: ModelCloserVerifyReading
+    ) -> ModelProofCloseRequest | None:
+        return self._runtime_proof(candidate, reading)
 
 
 def live_sources(home_root: Path) -> LiveSprintCloserSources:
@@ -70,7 +70,7 @@ def live_sources(home_root: Path) -> LiveSprintCloserSources:
     return live_sources_from_env(
         home_root,
         closeout_node=decision_node,
-        verifier_receipt=_verifier_receipt,
+        verifier_receipt=_ScheduledCloserProof().verifier_receipt,
     )
 
 
