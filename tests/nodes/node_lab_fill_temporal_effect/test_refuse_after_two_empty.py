@@ -383,13 +383,22 @@ def test_empty_endings_replay_a_job_written_twice_counts_once(
 
 @pytest.mark.parametrize(
     ("outcome", "check"),
-    [("handed-off", "READY"), ("partial", "NO-CHANGE"), ("done", "")],
+    [
+        ("handed-off", "READY"),
+        # A job that handed a pull request over, though its check saw no change.
+        ("handed-off", "NO-CHANGE"),
+        ("partial", "NO-CHANGE"),
+        ("done", ""),
+    ],
 )
 def test_empty_endings_replay_another_ending_in_between_leaves_the_line_sent(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, outcome: str, check: str
 ) -> None:
-    between = _job("q-pr", 1.5, outcome=outcome, check=check)
-    assert _Run(monkeypatch, tmp_path, [*TWO_EMPTY, *between]).sent
+    between = _job("q-pr", 2.5, outcome=outcome, check=check)
+    # Its brief reads and quotes the same lines, so only how it ended can send the line.
+    earlier = {lane: _brief("AC1") for lane in ("q-old1", "q-pr", "q-old2")}
+    run = _Run(monkeypatch, tmp_path, [*TWO_EMPTY, *between], earlier=earlier)
+    assert run.sent
 
 
 @pytest.mark.parametrize(

@@ -1019,6 +1019,9 @@ def _inference_error_failure_class(error_message: str) -> EnumDelegationFailureC
     # "unavailable"/"connection" style substrings.
     if "model_attribution_mismatch" in normalized:
         return EnumDelegationFailureClass.MODEL_ATTRIBUTION_MISMATCH
+    # Match the call effect's class for an unusable provider response shape.
+    if any(marker in normalized for marker in _EMPTY_INFERENCE_RESPONSE_MARKERS):
+        return EnumDelegationFailureClass.INVALID_JSON
     if TRUNCATED_RESPONSE_FAILURE_MARKER in normalized or "truncat" in normalized:
         return EnumDelegationFailureClass.CONTEXT_TOO_LARGE
     if "timed out" in normalized or "timeout" in normalized:

@@ -1,0 +1,88 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-21370"
+delivers: [AC1, AC2, AC3]
+title: "Empty provider replies carry a typed failure and retain ladder recovery"
+summary: >-
+  The bus workflow classifies the existing empty-response markers as invalid_json,
+  the class the dispatch port already reads as a no-answer failure. The attempt keeps
+  its error text and usage. Moving to the next eligible rung is behaviour dev already
+  has; its test is added here.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-empty-content-attempt"
+    statement: "An empty provider response is a typed attempt failure with its original error."
+    acceptance:
+      - id: "AC1"
+        statement: |-
+          AC1: an attempt whose provider reply has empty message content is recorded with a typed failure class, not unknown, and the error text is kept -- falsifier: uv run pytest tests/unit/delegation/test_empty_content_attempt_climbs.py -q -k failure_class, a stub provider returning choices\[0\].message.content empty, which fails today
+  - id: "req-empty-content-recovery"
+    statement: "A subsequent eligible rung is tried after an empty response."
+    acceptance:
+      - id: "AC2"
+        statement: |-
+          AC2: after an empty-content attempt on a rung that is not the last eligible rung, the chain tries the next eligible rung instead of terminating -- falsifier: uv run pytest tests/unit/delegation/test_empty_content_attempt_climbs.py -q -k climbs, two stub rungs where the first returns empty content, which fails today with attempts_count 1
+  - id: "req-recorded-empty-content-regression"
+    statement: "The recorded empty-message error is replayed through the workflow handler."
+    acceptance:
+      - id: "AC3"
+        statement: |-
+          AC3: a regression test built from the recorded terminal of run 1da2d870-5ae8-4b65-9d09-7f881125d4c9 (attempt error "API returned empty message content", scrubbed) fails on omnimarket 88fae96eb1cd and passes on the fix -- falsifier: uv run pytest tests/unit/delegation/test_empty_content_attempt_climbs.py -q -k receipt_1da2d870
+evidence_requirements:
+  - kind: "tests"
+    description: "The HTTP stub, two-rung recovery and recorded error replay pass."
+    command: "uv run pytest tests/unit/delegation/test_empty_content_attempt_climbs.py -q --no-cov"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn21370-ac1-failure-class"
+    description: "A live stub returns empty choices[0].message.content. The inference effect and workflow retain the provider error and served usage, and the attempt is invalid_json. Before the change its class is unknown."
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_empty_content_attempt_climbs.py -q -k failure_class --no-cov"
+        cwd: "."
+  - id: "dod-omn21370-ac2-next-rung"
+    description: "Two HTTP stub rungs exercise empty response then an answer submitted to the quality gate. The dedicated recovery test already passes on dev; the ticket's climbs selector matches the filename and runs the full file, including the failing classification regressions."
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_empty_content_attempt_climbs.py -q -k climbs --no-cov"
+        cwd: "."
+  - id: "dod-omn21370-ac3-recorded-error"
+    description: "Replay the scrubbed model, correlation and error from run 1da2d870-5ae8-4b65-9d09-7f881125d4c9. The typed-attempt assertion fails on historical 88fae96eb1cd and current dev, and passes on the change."
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_empty_content_attempt_climbs.py -q -k receipt_1da2d870 --no-cov"
+        cwd: "."
+  - id: "dod-omn21370-deploy-source-classifier"
+    description: "Hosted-runner probe of the checked-out source: the workflow handler holds the empty-response classifier branch, alongside the HTTP-stub test. The pre-change source fails. This checks source, not a runtime rollout."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "command"
+        check_value: 'grep -cF "if any(marker in normalized for marker in _EMPTY_INFERENCE_RESPONSE_MARKERS):" src/omnimarket/nodes/node_delegation_orchestrator/handlers/handler_delegation_workflow.py'
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_empty_content_attempt_climbs.py -q -k failure_class --no-cov"
+        cwd: "."
+  - id: "dod-omn21370-integration-proof"
+    description: >-
+      Runs the new tests at the pushed head on a lab host through the lab work runner; hosted CI cannot
+      reach the lab runner, so only the local Done gate runs this check. It binds no acceptance criterion.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-21370 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation/test_empty_content_attempt_climbs.py -q --no-cov'
+        cwd: "."
