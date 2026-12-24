@@ -1302,6 +1302,7 @@ def load_text(
         open_changes=watcher_open_changes_reader(env),
         **_load_settings(queue),
         base_file=base_file_reader(*at_base),
+        public_repos=config["public_repos"],
     )
     lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
     lines = _with_repo_checks(lines, base_config_reader(*at_base))
