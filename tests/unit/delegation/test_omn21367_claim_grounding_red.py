@@ -65,9 +65,11 @@ def test_claim_grounding_red_is_failed(source_row: str, answer: str) -> None:
     ],
 )
 def test_claim_grounding_green_not_failed(source_row: str) -> None:
-    assert _ungrounded(source_row, "sample-repo#1216 failed validator-tests.") == [
-        ("failed", "sample-repo#1216")
-    ]
+    answer = "sample-repo#1216 failed validator-tests."
+
+    # Positive control: the red row grounds this answer, so the refusal is of GREEN.
+    assert _ungrounded(f"{_HEAD} ci=RED", answer) == []
+    assert _ungrounded(source_row, answer) == [("failed", "sample-repo#1216")]
 
 
 def test_claim_grounding_red_of_another_row_does_not_ground() -> None:
