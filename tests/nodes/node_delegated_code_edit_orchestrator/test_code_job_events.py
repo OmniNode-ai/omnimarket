@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -14,9 +15,6 @@ import yaml
 from omnimarket.delegated_code_edit.loop_ports import (
     DelegatedCodeEditPorts,
     deployed_lane_delegate_flags,
-)
-from omnimarket.handlers.code_job_event_publisher import (
-    code_job_event_publisher_from_environment,
 )
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.nodes.node_delegated_code_edit_orchestrator import (
@@ -277,6 +275,12 @@ class Store:
 
 
 def test_code_job_events_publisher_is_named_by_the_settings_store() -> None:
+    # Imported here: at the merge base the module is absent, and every other case
+    # in this file must still fail there for its own reason.
+    from omnimarket.handlers.code_job_event_publisher import (
+        code_job_event_publisher_from_environment,
+    )
+
     store = Store({"kafka_bootstrap": "broker.invalid:1", "publish_timeout_s": 2.0})
     assert code_job_event_publisher_from_environment({}, store=store) is not None
     assert store.read == ["node_delegated_code_edit_orchestrator_events"]
@@ -284,6 +288,35 @@ def test_code_job_events_publisher_is_named_by_the_settings_store() -> None:
 
 
 def test_code_job_events_an_invalid_setting_raises_and_takes_no_default() -> None:
+    from omnimarket.handlers.code_job_event_publisher import (
+        code_job_event_publisher_from_environment,
+    )
+
     store = Store({"kafka_bootstrap": "broker.invalid:1"})
     with pytest.raises(NodeOverlayError, match="publish_timeout_s"):
         code_job_event_publisher_from_environment({}, store=store)
+
+
+def test_code_job_cut_off_is_typed_on_the_reply_the_serving_side_cut_off(
+    tmp_path: Path,
+) -> None:
+    run_id = "0b6f0c3e-6b7b-4a52-9d55-3c1f9a1e7a10"
+
+    def serving_side_timeout(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        run_dir = tmp_path / "runs" / run_id
+        run_dir.mkdir(parents=True)
+        (run_dir / "receipt.json").write_text(
+            json.dumps({"run_id": run_id, "status": "timeout"}), encoding="utf-8"
+        )
+        envelope = {"skill_name": "delegate", "run_id": run_id, "status": "timeout"}
+        return subprocess.CompletedProcess(argv, 1, json.dumps(envelope), "")
+
+    ports = DelegatedCodeEditPorts(
+        onex=tmp_path / "onex",
+        state_root=tmp_path,
+        run_delegate=serving_side_timeout,
+    )
+    reply = ports.delegate(_request(), "prompt", {}, 1)
+    assert reply.run_id == run_id
+    assert reply.ok is False
+    assert reply.cut_off is True
