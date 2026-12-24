@@ -8,7 +8,7 @@ omnibase_core's ``HandlerFindingBaseline`` is the implementation; a composition 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Protocol
+from typing import Any, Protocol
 
 from omnibase_core.models.finding_baseline.model_finding_baseline import (
     ModelFindingBaseline,
@@ -52,3 +52,7 @@ class ProtocolFindingBaselineCompare(Protocol):
     ) -> ModelFindingBaseline: ...
 
     def render(self, baseline: ModelFindingBaseline) -> str: ...
+
+
+# The key the implementation is registered and resolved under.
+FINDING_BASELINE_COMPARE: type[Any] = ProtocolFindingBaselineCompare

@@ -36,6 +36,7 @@ from omnimarket.nodes.node_shape_ratchet_effect.models import (
     ModelShapeRatchetVerdict,
 )
 from omnimarket.protocols.protocol_finding_baseline_compare import (
+    FINDING_BASELINE_COMPARE,
     ProtocolFindingBaselineCompare,
 )
 
@@ -71,7 +72,9 @@ class HandlerShapeRatchet:
     def __init__(self, container: ModelONEXContainer) -> None:
         # The composition root registers the policy read from the contract and the list comparison.
         self._policy = container.get_service(ModelShapeRatchetPolicy)
-        self._baseline = container.get_service(ProtocolFindingBaselineCompare)
+        self._baseline: ProtocolFindingBaselineCompare = container.get_service(
+            FINDING_BASELINE_COMPARE
+        )
 
     def handle(self, request: ModelShapeRatchetRequest) -> ModelShapeRatchetVerdict:
         policy = self._policy

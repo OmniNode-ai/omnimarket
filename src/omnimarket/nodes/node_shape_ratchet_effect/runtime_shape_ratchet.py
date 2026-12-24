@@ -31,7 +31,7 @@ from omnimarket.nodes.node_shape_ratchet_effect.models import (
 )
 from omnimarket.nodes.node_shape_ratchet_effect.overlay import load_policy
 from omnimarket.protocols.protocol_finding_baseline_compare import (
-    ProtocolFindingBaselineCompare,
+    FINDING_BASELINE_COMPARE,
 )
 
 
@@ -45,9 +45,7 @@ def build_container() -> ModelONEXContainer:
     )
     run_coro_sync(registry.register_instance(ModelShapeRatchetPolicy, load_policy()))
     run_coro_sync(
-        registry.register_instance(
-            ProtocolFindingBaselineCompare, HandlerFindingBaseline()
-        )
+        registry.register_instance(FINDING_BASELINE_COMPARE, HandlerFindingBaseline())
     )
     run_coro_sync(
         registry.register_instance(HandlerShapeRatchet, HandlerShapeRatchet(container))
