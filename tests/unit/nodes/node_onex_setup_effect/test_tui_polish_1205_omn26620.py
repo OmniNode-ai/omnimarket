@@ -9,6 +9,10 @@ Failure modes, each with a case below:
       real task, so a long save looks stuck.
   P3  Models' details panel is 39 columns, so a local server's address
       wraps onto a second line at 180x46.
+  P4  the Details fold their words before the layout gave the panel its
+      width, and nothing folds them again, so the address stays wrapped in a
+      panel that has room for it (OMN-26905, CI run 51440369568: a 54 column
+      panel holding words folded for the 39 column one).
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_model_table import (
     entry_key,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
+    ModelPickScreen,
     ModelTuiSelection,
     tui_design,
 )
@@ -117,6 +122,36 @@ async def test_the_models_details_keep_a_local_address_on_one_line() -> None:
         await settle(pilot, 12)
         shown = screen_text(made)
         assert any(_HOST in line for line in shown.splitlines()), shown
+
+
+async def test_ac196_the_models_details_fold_again_when_their_width_changes() -> None:
+    """P4: the layout can apply the panel's width after the words were folded."""
+    local = model_entry(_MODEL, provider="local", url=_ADDRESS)
+    made = app(
+        Backend(),
+        chosen=lambda: ModelTuiSelection(
+            entries=(local,), first=("local", _MODEL), first_url=_ADDRESS
+        ),
+    )
+    async with made.run_test(size=(180, 46)) as pilot:
+        await start(pilot)
+        await command(pilot, "model")
+        await settle(pilot, 12)
+        screen = made.screen
+        assert isinstance(screen, ModelPickScreen)
+        pair = screen.query_one("#pick")
+        # The words folded while the panel was still its first, narrow width.
+        pair.styles.grid_columns = "1fr 39"
+        await settle(pilot, 12)
+        screen._show_details()
+        await settle(pilot, 12)
+        narrow = screen_text(made)
+        assert not any(_HOST in line for line in narrow.splitlines()), narrow
+        # The panel gets its room; nothing else on the screen changes.
+        pair.styles.grid_columns = "1fr 54"
+        await settle(pilot, 12)
+        wide = screen_text(made)
+        assert any(_HOST in line for line in wide.splitlines()), wide
 
 
 async def test_the_models_details_fold_again_when_their_width_changes() -> None:
