@@ -11,9 +11,9 @@ description: >
   unchanged. Drafts use a stable issue UUID and a checked contract readback.
   No guard or an undecidable guard refuses before Linear is called.
   Commands carry lane, run and idempotency identity as the SCM effect does.
-  Successful free-text writes replay in-process (1024 records); concurrent requests are
-  serialized; caller cancellation cannot release the replay lock while the
-  synchronous gateway still runs. After a worker restart or timeout read before retrying: replay
+  Successful free-text writes replay in-process (1024 records); concurrent writes are
+  serialized; reads and searches take no write lock in the handler; caller cancellation
+  cannot release the replay lock while the synchronous gateway still runs. After a worker restart or timeout read before retrying: replay
   records do not survive restart. Read results are always fresh.
 input_model:
   name: ModelTicketWriteRequest

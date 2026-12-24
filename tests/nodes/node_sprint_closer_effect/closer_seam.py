@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -15,6 +16,7 @@ import pytest
 from omnibase_infra.handlers.done_write_receipt_guard import DoneWriteRefusedError
 
 from omnimarket.handlers.ticket.ticket_cli import load_ticket_topics
+from omnimarket.models.model_ticket_io import ModelTicketStateTransition
 from omnimarket.models.scm import ModelScmBusReceipt, ModelScmTerminal
 from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
 from omnimarket.nodes.node_linear_ticket_write_effect.handlers.handler_linear_ticket_write import (
@@ -48,7 +50,10 @@ def recorded(ticket_id: str) -> dict[str, Any]:
 
 
 class Linear(_Tracker):
-    """One ticket in Linear. ``refuse`` rejects the state change; ``ignore`` accepts it and changes nothing."""
+    """One ticket in Linear. ``refuse`` rejects the state change; ``ignore`` accepts it and changes nothing.
+
+    As in Linear, a state change that is applied leaves one entry in the ticket's history.
+    """
 
     def __init__(
         self,
@@ -63,6 +68,7 @@ class Linear(_Tracker):
         self.refuse = refuse
         self.ignore = ignore
         self.writes: list[str] = []
+        self.history: list[ModelTicketStateTransition] = []
 
     def _issue(self, issue_id: str) -> SimpleNamespace:
         return SimpleNamespace(
@@ -81,6 +87,15 @@ class Linear(_Tracker):
         self.writes.append("transition")
         answered = self._issue(issue_id).__dict__
         if not self.ignore:
+            self.history.append(
+                ModelTicketStateTransition(
+                    from_state=self.state,
+                    from_type="started",
+                    to_state="Done",
+                    to_type="completed",
+                    at=datetime.now(UTC),
+                )
+            )
             self.state = "Done"
         return SimpleNamespace(**{**answered, "state": "Done"})
 
