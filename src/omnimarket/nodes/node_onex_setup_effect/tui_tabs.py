@@ -36,6 +36,9 @@ from textual.worker import Worker
 
 from omnimarket.enums.enum_dashboard_start_fault import is_dashboard_sentence
 from omnimarket.handlers.adapter_terminal_environment import over_ssh
+from omnimarket.handlers.container.container_overlay_dependencies import (
+    packaged_contract_value,
+)
 from omnimarket.nodes.node_onex_setup_effect.cli_history import history_path
 from omnimarket.nodes.node_onex_setup_effect.cli_selection import SelectList
 from omnimarket.nodes.node_onex_setup_effect.cli_shell import (
@@ -1456,7 +1459,13 @@ class _HistoryWatch:
 
 
 #: How often an open Delegation or Dashboard page looks at the history file.
-_HISTORY_POLL_S = 2.0
+_HISTORY_POLL_S = float(
+    packaged_contract_value(
+        "omnimarket.nodes.node_onex_setup_effect",
+        "tui_bounds",
+        "history_poll_seconds",
+    )
+)
 
 
 def _history_stamp() -> tuple[tuple[int, int] | None, ...]:

@@ -39,6 +39,7 @@ from omnimarket.nodes.node_work_ledger_host_mirror_effect.models.model_pinned_ru
     ModelPinnedRulingsResult,
 )
 from omnimarket.nodes.node_work_ledger_host_mirror_effect.models.model_work_ledger_host_mirror import (
+    MIN_REREAD_SECONDS,
     EnumHostMirrorStatus,
     ModelHostMirrorRequest,
     ModelHostMirrorResult,
@@ -51,7 +52,7 @@ from omnimarket.nodes.node_work_ledger_host_mirror_effect.protocols import (
 )
 
 # A re-ask with less than this left would only be cut off: an answered read takes a few seconds.
-_MIN_REREAD_SECONDS = 10.0
+_MIN_REREAD_SECONDS = MIN_REREAD_SECONDS
 
 
 def _atomic_write(path: Path, text: str) -> None:

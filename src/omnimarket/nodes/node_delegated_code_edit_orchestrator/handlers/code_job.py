@@ -11,6 +11,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from omnimarket.handlers.container.container_overlay_dependencies import (
+    packaged_contract_value,
+)
 from omnimarket.models.model_code_job import (
     EnumCodeFit,
     EnumCodeLimitState,
@@ -49,7 +52,13 @@ from omnimarket.nodes.node_routing_complexity_compute.handlers.code_size import 
 )
 
 #: Characters of the module shown to one part.
-MAX_PART_BASE_CHARS = 60_000
+MAX_PART_BASE_CHARS = int(
+    packaged_contract_value(
+        "omnimarket.nodes.node_delegated_code_edit_orchestrator",
+        "code_job_bounds",
+        "max_part_base_chars",
+    )
+)
 
 #: One part's model call: the prompt in; the turn number, its time and the reply out.
 AskPart = Callable[[str], tuple[int, int, ModelTurnReply]]

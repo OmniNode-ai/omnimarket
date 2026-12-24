@@ -854,7 +854,7 @@ class ModelTuiDiagram(BaseModel):
     pulse: bool = True
     pulse_seconds: float = Field(default=0.3, gt=0.05, le=2.0)
     #: How long it moves before it is still (OMN-26620 AC200: within 10 s).
-    pulse_for_seconds: float = Field(default=8.4, gt=0.0, lt=10.0)
+    pulse_for_seconds: float = Field(gt=0.0, lt=10.0)
 
 
 class ModelTuiGuideStep(BaseModel):

@@ -97,3 +97,7 @@ metadata:
   description: "Fills the job-log cache from merge-relevant runs of open pull requests"
   author: "OmniNode Team"
   tags: ["effect", "job-log", "cache", "red-facts", "OMN-23032", "OMN-23832"]
+
+# Bounds (RULING 2026-12-21T12:03:22Z, OMN-28228): a value lives here; the code holds no default of its own.
+workflow_defaults:
+  max_runs: 2

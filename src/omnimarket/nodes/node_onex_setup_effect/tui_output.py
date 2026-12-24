@@ -28,6 +28,9 @@ from textual.visual import VisualType
 from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
+from omnimarket.handlers.container.container_overlay_dependencies import (
+    packaged_contract_value,
+)
 from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
     recent_cloud_runs,
     run_environment,
@@ -66,6 +69,14 @@ from omnimarket.nodes.node_onex_setup_effect.tui_base import (
     _say,
     _version,
     icon,
+)
+
+_RECENT_CLOUD_RUNS = int(
+    packaged_contract_value(
+        "omnimarket.nodes.node_onex_setup_effect",
+        "tui_bounds",
+        "recent_cloud_runs",
+    )
 )
 
 
@@ -178,7 +189,7 @@ def _cloud_panel() -> Text:
     """OMN-27629 C4: the newest cloud runs saved here, then the dashboard link.
     The panel is narrow: a long line is cut with an ellipsis, never wrapped."""
     text = Text(no_wrap=True, overflow="ellipsis")
-    runs = recent_cloud_runs(limit=3)
+    runs = recent_cloud_runs(limit=_RECENT_CLOUD_RUNS)
     if not runs:
         text.append(_say("dash_cloud_none"), style=_style("muted"))
     for index, run in enumerate(runs):
