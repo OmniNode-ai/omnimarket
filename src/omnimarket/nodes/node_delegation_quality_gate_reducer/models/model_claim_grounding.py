@@ -143,6 +143,38 @@ class ModelClaimGroundingPolicy(BaseModel):
                     raise ValueError(f"state term must be lowercase: {term!r}")
         return groups
 
+    def _opens_section(self, line: str) -> bool:
+        return any(
+            re.fullmatch(pattern, line)
+            for pattern in self.source_section_start_patterns
+        )
+
+    def source_units(self, source: str) -> list[str]:
+        """Keep rows independent, except within explicitly delimited reports."""
+        units: list[str] = []
+        report: list[str] | None = None
+        for line in source.splitlines():
+            if self._opens_section(line):
+                if report is not None:
+                    units.append("\n".join(report))
+                report = [line]
+            elif report is not None:
+                report.append(line)
+            else:
+                units.append(line)
+        if report is not None:
+            units.append("\n".join(report))
+        return units
+
+    def sole_ticket_id(self, source: str) -> str | None:
+        """The one ticket id a source with no section header names, else ``None``."""
+        if self.ticket_id_pattern is None or any(
+            self._opens_section(line) for line in source.splitlines()
+        ):
+            return None
+        found = re.findall(self.ticket_id_pattern, source)
+        return found[0] if len({ticket.upper() for ticket in found}) == 1 else None
+
 
 class ModelUngroundedClaim(BaseModel):
     """One state a clause asserts that the source does not support."""

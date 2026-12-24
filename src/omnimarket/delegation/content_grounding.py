@@ -413,39 +413,6 @@ def _asserts(text: str, terms: Iterable[str]) -> str | None:
     return None
 
 
-def _source_units(source: str, policy: ModelClaimGroundingPolicy) -> list[str]:
-    """Keep rows independent, except within explicitly delimited reports."""
-    units: list[str] = []
-    report: list[str] | None = None
-    for line in source.splitlines():
-        if any(
-            _compiled(pattern).fullmatch(line)
-            for pattern in policy.source_section_start_patterns
-        ):
-            if report is not None:
-                units.append("\n".join(report))
-            report = [line]
-        elif report is not None:
-            report.append(line)
-        else:
-            units.append(line)
-    if report is not None:
-        units.append("\n".join(report))
-    return units
-
-
-def _sole_ticket_id(source: str, policy: ModelClaimGroundingPolicy) -> str | None:
-    """The one ticket id a source with no section header names, else ``None``."""
-    if policy.ticket_id_pattern is None or any(
-        _compiled(pattern).fullmatch(line)
-        for line in source.splitlines()
-        for pattern in policy.source_section_start_patterns
-    ):
-        return None
-    found = _compiled(policy.ticket_id_pattern).findall(source)
-    return found[0] if len({ticket.upper() for ticket in found}) == 1 else None
-
-
 def evaluate_claim_grounding(
     *,
     content: str,
@@ -474,8 +441,8 @@ def evaluate_claim_grounding(
         resolve_identifier_grounding_policy().answer_segment.stray_trace_terminator
     )
     answer = answer_segment(content, terminator=terminator)
-    source_units = _source_units(grounding_source, policy)
-    sole_ticket = _sole_ticket_id(grounding_source, policy)
+    source_units = policy.source_units(grounding_source)
+    sole_ticket = policy.sole_ticket_id(grounding_source)
     checked = 0
     seen: set[tuple[str, str | None]] = set()
     ungrounded: list[ModelUngroundedClaim] = []
@@ -509,14 +476,13 @@ def evaluate_claim_grounding(
                 for marker in policy.unverified_markers
             ):
                 continue
-            anchor = anchors[0]
-            key = (group, anchor)
+            key = (group, anchors[0])
             if key in seen:
                 continue
             seen.add(key)
             ungrounded.append(
                 ModelUngroundedClaim(
-                    group=group, term=used, anchor=anchor, clause=clause[:200]
+                    group=group, term=used, anchor=anchors[0], clause=clause[:200]
                 )
             )
 
