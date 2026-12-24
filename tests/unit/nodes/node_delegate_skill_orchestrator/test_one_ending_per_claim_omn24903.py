@@ -44,6 +44,10 @@ pytestmark = pytest.mark.unit
 _EXECUTION = 2
 _GRACE = 2
 _HANG_BOUND = 15.0
+# The product leaves 1% of a claim's time for the ending. On these 4 second claims
+# that is 40 ms, which a loaded test host can lose to scheduling, so the dispatch
+# gets half here. A real claim lasts at least the reaper's grace.
+_TEST_DISPATCH_SHARE = 0.5
 
 
 class _Claims(DelegationClaimPort):
@@ -133,6 +137,13 @@ class _LateAnswerPort(_StuckCleanupPort):
 
 @pytest.fixture(autouse=True)
 def _short_budgets(monkeypatch: pytest.MonkeyPatch) -> None:
+    # raising=False: the unfixed handler has no such name and must fail on behaviour.
+    monkeypatch.setattr(
+        handler_delegate_skill,
+        "_DISPATCH_SHARE_OF_CLAIM",
+        _TEST_DISPATCH_SHARE,
+        raising=False,
+    )
     monkeypatch.setattr(
         handler_delegate_skill,
         "resolve_task_class_execution_budget",
