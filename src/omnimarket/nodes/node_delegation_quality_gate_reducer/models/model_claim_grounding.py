@@ -60,6 +60,14 @@ class ModelClaimGroundingPolicy(BaseModel):
             "Lines before the first report remain independent source rows."
         ),
     )
+    ticket_id_pattern: str | None = Field(
+        default=None,
+        description=(
+            "Python re pattern matching a ticket id in the source. A source with "
+            "no section header that holds exactly one distinct match is checked "
+            "whole for a claim about that id. None keeps every row separate."
+        ),
+    )
     excluded_answer_spans: tuple[str, ...] = Field(default=())
     imperative_subject_patterns: tuple[str, ...] = Field(
         default=(),
@@ -96,6 +104,13 @@ class ModelClaimGroundingPolicy(BaseModel):
         for pattern in patterns:
             re.compile(pattern)
         return patterns
+
+    @field_validator("ticket_id_pattern")
+    @classmethod
+    def _ticket_pattern_compiles(cls, pattern: str | None) -> str | None:
+        if pattern is not None:
+            re.compile(pattern)
+        return pattern
 
     @field_validator("imperative_subject_patterns")
     @classmethod

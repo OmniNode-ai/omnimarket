@@ -434,6 +434,18 @@ def _source_units(source: str, policy: ModelClaimGroundingPolicy) -> list[str]:
     return units
 
 
+def _sole_ticket_id(source: str, policy: ModelClaimGroundingPolicy) -> str | None:
+    """The one ticket id a source with no section header names, else ``None``."""
+    if policy.ticket_id_pattern is None or any(
+        _compiled(pattern).fullmatch(line)
+        for line in source.splitlines()
+        for pattern in policy.source_section_start_patterns
+    ):
+        return None
+    found = _compiled(policy.ticket_id_pattern).findall(source)
+    return found[0] if len({ticket.upper() for ticket in found}) == 1 else None
+
+
 def evaluate_claim_grounding(
     *,
     content: str,
@@ -443,16 +455,14 @@ def evaluate_claim_grounding(
     """Check every state the answer asserts about a thing against the source.
 
     OMN-19199. Identifier grounding proves a cited identifier exists in the
-    input; it cannot see what the answer says ABOUT it. Each clause of the
-    answer that uses a word from a declared state group ("deprioritized",
-    "completed", "blocked", ...) asserts that state. When the clause cites an
-    identifier that occurs in the source, the state must occur, in any wording
-    of its group, in the source units that hold that identifier. A unit is a
-    row unless the contract declares an explicit report boundary; then every
-    line until the next boundary belongs to that report. A clause with
-    no such identifier is not checked: a state word in free prose ("the app is
-    closed") is ordinary English, and refusing it costs more than it catches.
-    A state the response marks unverified is disclosed and not held against it.
+    input; it cannot see what the answer says ABOUT it. A clause that uses a
+    word of a declared state group asserts that state, and when it cites an
+    identifier of the source, the state must occur, in any wording of its group,
+    in the source units that hold that identifier. A unit is a row, or a whole
+    report where the contract declares its boundary. A source with no report
+    header that names one ticket id is that ticket's source as a whole
+    (OMN-20492). A clause with no such identifier is not checked, and a state the
+    response marks unverified is disclosed and not held against it.
 
     ``None`` -- a gate input with no source -- yields an unevaluated verdict,
     recorded by the caller as skipped, never as a pass.
@@ -465,6 +475,7 @@ def evaluate_claim_grounding(
     )
     answer = answer_segment(content, terminator=terminator)
     source_units = _source_units(grounding_source, policy)
+    sole_ticket = _sole_ticket_id(grounding_source, policy)
     checked = 0
     seen: set[tuple[str, str | None]] = set()
     ungrounded: list[ModelUngroundedClaim] = []
@@ -481,9 +492,8 @@ def evaluate_claim_grounding(
     for clause, anchors in _clause_stream():
         if not anchors:
             continue
-        scope = "\n".join(
-            unit for unit in source_units if any(a in unit for a in anchors)
-        )
+        held = [u for u in source_units if any(a in u for a in anchors)]
+        scope = grounding_source if sole_ticket in anchors else "\n".join(held)
         for group, terms in policy.state_groups.items():
             used = _asserts(clause, terms)
             if used is None:
