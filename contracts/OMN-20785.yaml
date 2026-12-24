@@ -39,7 +39,7 @@ dod_evidence:
         cwd: "."
       - check_type: "command"
         check_value: >-
-          f="$(mktemp)"; printf 'schema_version: 1\nversion: "p"\nrules:\n  - id: Planted Invalid\n    text: planted\n' > "$f";
+          f="$(mktemp)"; cp .onex/review/standing_rules.yaml "$f" && printf '  - id: Planted Invalid\n    text: planted\n' >> "$f" || exit 1;
           out="$(uv run --no-project --python 3.12 --with omninode-intelligence==0.25.7 --with 'tiktoken>=0.7.0' python -m omniintelligence.review_pairing.cli_review validate-rules --rules-file "$f")";
-          rc=$?; rm -f "$f"; test "$rc" -eq 1 && printf '%s' "$out" | grep -q 'rules.0.id'
+          rc=$?; rm -f "$f"; test "$rc" -eq 1 && printf '%s' "$out" | grep -q 'String should match pattern'
         cwd: "."
