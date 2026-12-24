@@ -2454,9 +2454,9 @@ force-include = { "config/ci_bus_lanes.yaml" = "omnimarket/config/ci_bus_lanes.y
 # the pin means replacing those parts too: delete the old ones, then run
 # `split -b 720000 -d <asset> <asset>.part-` in that directory. A test names the
 # pin and the parts that disagree.
-version = "v1.1.20"
-sha256 = "60ba6b3850c8e4f53aa35c778d1f94ca60298a3942e17d49a87d66410f7a7635"
-asset = "omnidash-bundle-v1.1.20.tar.gz"
+version = "v1.1.21"
+sha256 = "4cc7ddef7878543f09572541ee132ead34b8f551c446066b31dbf761ed77a15e"
+asset = "omnidash-bundle-v1.1.21.tar.gz"
 repository = "OmniNode-ai/omnidash"
 
 [tool.hatch.build]
