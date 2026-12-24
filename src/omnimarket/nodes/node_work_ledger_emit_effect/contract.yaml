@@ -44,7 +44,7 @@ judge_gate:
   require_acceptance: true
   refusal_prefix: "unjudged-row-refused"
 
-# The node declares no trigger yet, so nothing names its command topic; OMN-26867 AC6 owes that (OMN-28227).
+# No producer publishes the command topic yet; OMN-26867 AC6 is the criterion that covers what runs this node (OMN-28227).
 caller_owed:
   ticket: OMN-26867
   criterion: AC6
@@ -63,6 +63,9 @@ runtime_dispatch:
     failure: onex.evt.omnimarket.work-ledger-emit-failed.v1
   default_timeout_ms: 10000
   max_timeout_ms: 10000
+  # The file-mode replay builds this node's handler and emits through it (OMN-28227).
+  callers:
+    - path: src/omnimarket/nodes/node_work_ledger_file_mode_replay_effect/handlers/replay_wiring.py
 
 terminal_event: onex.evt.omnimarket.work-ledger-emit-completed.v1
 
