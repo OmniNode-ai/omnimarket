@@ -51,11 +51,8 @@ runtime_dispatch:
     failure: "onex.evt.omnimarket.code-finding-round-failed.v1"
   # A per-user timer the `install` verb writes on an agent machine runs one round; nothing on the bus starts it.
   on_demand:
-    command: python -m omnimarket.nodes.node_code_finding_round_effect run --settings <settings.yaml>
+    command: python -m omnimarket.nodes.node_code_finding_round_effect.runtime_code_finding_round run --settings <settings.yaml>
     owner: OmniNode Platform Team
-externally_produced_topics:
-  - topic: onex.cmd.omnimarket.code-finding-round-requested.v1
-    producer: "the host timer or an operator, not a node contract"
 published_events:
   - event_type: ModelCodeFinding
     topic: onex.evt.omnimarket.code-finding-recorded.v1
@@ -71,13 +68,22 @@ published_events:
     description: "A round that could not run its sweeps, its copy or its model."
   - event_type: ModelCodeFindingRoundResult
     topic: onex.evt.omnimarket.code-finding-round-halted.v1
-    description: "The one alarm: the agent stopped itself after repeated failures."
+    description: "The agent stopped itself after repeated failures."
+  - event_type: ModelLabAlarmDeliveryRequest
+    topic: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1
+    description: "The alarm of a stopped agent, sent over the lab alarm delivery, and the OK that ends it."
+# Read by people and by no node: the list page and the agent's outbox carry the same entries.
+externally_consumed_topics:
+  - onex.evt.omnimarket.code-finding-recorded.v1
+  - onex.evt.omnimarket.code-finding-closed.v1
+  - onex.evt.omnimarket.code-finding-round-halted.v1
 publish_topic_names:
   recorded: "onex.evt.omnimarket.code-finding-recorded.v1"
   closed: "onex.evt.omnimarket.code-finding-closed.v1"
   round-completed: "onex.evt.omnimarket.code-finding-round-completed.v1"
   round-failed: "onex.evt.omnimarket.code-finding-round-failed.v1"
   round-halted: "onex.evt.omnimarket.code-finding-round-halted.v1"
+  alarm: "onex.cmd.omnimarket.lab-alarm-delivery-requested.v1"
 metadata:
   transport_type: kafka
   description: "Hosted by a timer on each lab agent machine, never a shared runtime"

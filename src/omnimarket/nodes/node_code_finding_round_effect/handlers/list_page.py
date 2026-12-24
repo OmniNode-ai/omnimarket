@@ -29,33 +29,51 @@ def render_page(states: Sequence[ModelRoundState]) -> str:
             entries.setdefault(key, finding)
     opened = [f for f in entries.values() if f.status == "open"]
     closed = sum(f.status == "closed" for f in entries.values())
+    listed = [f for f in opened if f.basis != "models"]
+    leads = [f for f in opened if f.basis == "models"]
     lines = [
         "# Code findings",
         "",
-        f"{len(opened)} open, {closed} closed, "
+        f"{len(listed)} on the list, {len(leads)} leads, {closed} closed, "
         f"{sum(s.refused_total for s in states)} refused by a check or a hand reading.",
-        "Each entry is two model readings of the cited lines, not a proven defect.",
     ]
-    for severity in SEVERITIES:
-        group = sorted(
-            (f for f in opened if f.severity == severity),
-            key=lambda f: (f.path, f.line),
-        )
-        if not group:
-            continue
-        lines += ["", f"## {_HEADINGS[severity]} ({len(group)})"]
-        for f in group:
-            tickets = ", ".join(f.covered_by_tickets) or "none found in the code copy"
-            branches = ", ".join(f.covered_by_branches) or "none found"
-            lines += [
-                "",
-                f"### `{f.path}:{f.line}` at {f.commit[:10]}",
-                f"{f.sentence}",
-                f"- Breaks: {f.breaks}",
-                *[f"- `{e.path}:{e.line}` `{e.quote}`" for e in f.evidence],
-                f"- Second reader: {f.second_reader}",
-                f"- Tickets naming it: {tickets}. Recent branches touching it: {branches}. "
-                f"Tracker searched: {'yes' if f.tracker_searched else 'no'}.",
-                f"- Found by {f.agent}, check {f.check_id}, key {f.key}.",
-            ]
+    for title, note, entries_of in (
+        ("List", "Proven by a deterministic reading or a hand check.", listed),
+        ("Leads", "Two model readings only: not proven, not part of the list.", leads),
+    ):
+        lines += ["", f"# {title} ({len(entries_of)})", note]
+        for severity in SEVERITIES:
+            group = sorted(
+                (f for f in entries_of if f.severity == severity),
+                key=lambda f: (f.path, f.line),
+            )
+            if not group:
+                continue
+            lines += ["", f"## {_HEADINGS[severity]} ({len(group)})"]
+            for f in group:
+                lines += _entry(f)
     return "\n".join(lines) + "\n"
+
+
+_BASIS = {
+    "hand": "checked by hand",
+    "reading": "a deterministic reading",
+    "models": "two model readings",
+}
+
+
+def _entry(f: ModelCodeFinding) -> list[str]:
+    tickets = ", ".join(f.covered_by_tickets) or "none found in the code copy"
+    branches = ", ".join(f.covered_by_branches) or "none found"
+    return [
+        "",
+        f"### `{f.path}:{f.line}` at {f.commit[:10]}",
+        f"{f.sentence}",
+        f"- Proof: {_BASIS[f.basis]}.",
+        *([f"- Breaks: {f.breaks}"] if f.breaks else []),
+        *[f"- `{e.path}:{e.line}` `{e.quote}`" for e in f.evidence],
+        f"- Second reader: {f.second_reader}",
+        f"- Tickets naming it: {tickets}. Recent branches touching it: {branches}. "
+        f"Tracker searched: {'yes' if f.tracker_searched else 'no'}.",
+        f"- Found by {f.agent}, check {f.check_id}, key {f.key}.",
+    ]

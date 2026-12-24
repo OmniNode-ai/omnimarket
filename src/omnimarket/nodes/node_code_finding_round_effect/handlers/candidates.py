@@ -64,6 +64,22 @@ def _class_place(code_root: Path, dotted: str) -> ModelPlace | None:
     return ModelPlace(path=path, line=line_of(code_root, path, f"class {name}"))
 
 
+def defined_line(code_root: Path, path: str, symbol: str) -> int | None:
+    """The line of ``path`` that defines ``symbol``, or None once nothing does."""
+    name = re.escape(symbol)
+    definition = re.compile(
+        rf"^\s*(?:(?:async\s+)?def|class)\s+{name}\b|^{name}\s*[:=]"
+    )
+    try:
+        text = (code_root / path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for number, line in enumerate(text.splitlines(), start=1):
+        if definition.search(line):
+            return number
+    return None
+
+
 def _json_document(output: str) -> dict[str, Any]:
     loaded = json.loads(output[output.index("{") :])
     if not isinstance(loaded, dict):
@@ -126,7 +142,9 @@ def _bus_model_seam(output: str, repo: str, code_root: Path) -> list[ModelCandid
 
 def _dependency_health(output: str, repo: str, code_root: Path) -> list[ModelCandidate]:
     found = []
-    for item in _json_document(output)["findings"]:
+    document = _json_document(output)
+    read_at = str(document.get("sha") or "")
+    for item in document["findings"]:
         path = f"{repo}/{item['file_path']}"
         if not (code_root / path).is_file():
             continue
@@ -138,6 +156,7 @@ def _dependency_health(output: str, repo: str, code_root: Path) -> list[ModelCan
                 symbol=symbol,
                 detail=str(item["detail"]),
                 places=(ModelPlace(path=path, line=line_of(code_root, path, symbol)),),
+                read_at=read_at,
             )
         )
     return found

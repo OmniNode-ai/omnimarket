@@ -4,7 +4,7 @@ Description=One read-only round of code findings
 
 [Service]
 Type=oneshot
-ExecStart={python} -m omnimarket.nodes.node_code_finding_round_effect run --settings {settings}
+ExecStart={python} -m omnimarket.nodes.node_code_finding_round_effect.runtime_code_finding_round run --settings {settings}
 NoNewPrivileges=yes
 Nice=15
 TimeoutStartSec=3h

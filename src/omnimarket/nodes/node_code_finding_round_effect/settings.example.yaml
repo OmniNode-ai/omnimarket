@@ -19,6 +19,9 @@ sweeps:
   - id: bus-model-seam
     parser: bus_model_seam
     argv: ["{python}", "-m", "omnimarket.nodes.node_bus_model_seam_check_effect", "--repo-root", "{repo_path}", "--list-findings"]
+    # proves: true means a deterministic reading: its claims go on the list and a model only
+    # explains and ranks them. Everything a model alone judges is kept apart as a lead.
+    proves: true
 leads:
   - id: ENV_READ
     pattern: 'os\.environ(\.get)?[\[\(]"ONEX_'
@@ -36,3 +39,5 @@ limits:
   max_model_errors: 3
   sweep_timeout_seconds: 600
 bus_lane: null
+# Lane whose lab alarm delivery hears that the agent stopped itself; null keeps it local.
+alarm_lane: null

@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""``run``, ``resume`` a halted agent, ``page``, ``refute`` an entry, ``install``."""
+"""``run``, ``resume`` a halted agent, ``page``, ``admit`` or ``refute`` entries, ``install``."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ def render_units(settings_path: Path) -> dict[str, str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="node_code_finding_round_effect")
+    parser = argparse.ArgumentParser(prog="runtime_code_finding_round")
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="one round within the declared limits")
     run.add_argument("--settings", required=True, type=Path)
@@ -54,6 +54,11 @@ def main(argv: list[str] | None = None) -> int:
     refute = commands.add_parser("refute", help="drop entries a hand check disproved")
     refute.add_argument("state", type=Path, help="the agent's state.json")
     refute.add_argument("keys", nargs="+")
+    admit = commands.add_parser("admit", help="list claims a hand check proved")
+    admit.add_argument("--settings", required=True, type=Path)
+    admit.add_argument("--repo", required=True)
+    admit.add_argument("--sweep", required=True, help="id of the sweep raising them")
+    admit.add_argument("symbols", nargs="+")
     install = commands.add_parser("install", help="write this user's systemd timer")
     install.add_argument("--settings", required=True, type=Path)
     install.add_argument("--unit-dir", required=True, type=Path)
@@ -89,6 +94,11 @@ def main(argv: list[str] | None = None) -> int:
         save_state(state_dir, state)
         return 0
     handler = build_handler(args.settings)
+    if args.command == "admit":
+        added = asyncio.run(handler.admit(args.repo, args.sweep, args.symbols))
+        for finding in added:
+            sys.stdout.write(f"{finding.path}:{finding.line} {finding.symbol}\n")
+        return 0
     result = asyncio.run(
         handler.handle(
             ModelCodeFindingRoundRequested(

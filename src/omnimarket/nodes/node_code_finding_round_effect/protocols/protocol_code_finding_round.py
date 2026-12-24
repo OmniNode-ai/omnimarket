@@ -9,13 +9,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
-from omnimarket.nodes.node_ab_inference_effect.models.model_inference_request import (
-    ModelInferenceRequest,
-)
-from omnimarket.nodes.node_ab_inference_effect.models.model_inference_result import (
-    ModelInferenceResult,
-)
 from omnimarket.nodes.node_code_finding_round_effect.models.model_code_finding_round import (
+    ModelFindingAnswer,
+    ModelFindingModel,
     ModelRoundSettings,
 )
 
@@ -35,7 +31,11 @@ class ProtocolCodeFindingRoundPorts(Protocol):
         """Exit code, stdout, stderr."""
         ...
 
-    async def ask(self, request: ModelInferenceRequest) -> ModelInferenceResult: ...
+    async def ask(
+        self, model: ModelFindingModel, system: str, prompt: str
+    ) -> ModelFindingAnswer:
+        """Text in, text out. A model that does not answer is an error, not a raise."""
+        ...
 
     async def publish(
         self, events: Sequence[tuple[str, dict[str, object]]], lane: str

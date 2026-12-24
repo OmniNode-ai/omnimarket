@@ -9,6 +9,9 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 Severity = Literal["loses_data_or_answers", "will_break", "untidy"]
+# What puts an entry on the list: a deterministic reading or a hand check. Two model
+# readings alone are a lead, kept apart from the list.
+Basis = Literal["hand", "reading", "models"]
 SweepParser = Literal[
     "compliance", "bus_model_seam", "dependency_health", "duplication"
 ]
@@ -37,6 +40,11 @@ class ModelSweepSpec(_Frozen):
     parser: SweepParser
     argv: tuple[str, ...] = Field(min_length=1)
     include_types: tuple[str, ...] = ()
+    proves: bool = Field(
+        default=False,
+        description="A deterministic reading: its claims go on the list; a model only "
+        "explains and ranks them.",
+    )
 
 
 class ModelLeadSpec(_Frozen):
@@ -86,6 +94,11 @@ class ModelRoundSettings(_Frozen):
     bus_workspace_root: str | None = Field(
         default=None, description="Workspace holding the lane declaration."
     )
+    alarm_lane: str | None = Field(
+        default=None,
+        description="Lane whose lab alarm delivery hears that the agent stopped itself; "
+        "null keeps the alarm in the outbox.",
+    )
 
 
 class ModelCodeFindingRoundRequested(_Frozen):
@@ -109,6 +122,10 @@ class ModelCandidate(_Frozen):
     symbol: str
     detail: str
     places: tuple[ModelPlace, ...]
+    read_at: str = Field(
+        default="", description="Commit a stored reading was taken at; empty if live."
+    )
+    proven: bool = False
 
 
 class ModelEvidence(_Frozen):
@@ -138,6 +155,16 @@ class ModelCodeFinding(_Frozen):
     status: Literal["open", "closed", "refuted"]
     first_seen: str
     closed_at_commit: str | None = None
+    basis: Basis = "models"
+    symbol: str = ""
+
+
+class ModelFindingAnswer(_Frozen):
+    """What one model sent back."""
+
+    raw_output: str = ""
+    latency_ms: int = 0
+    error: str = ""
 
 
 class ModelRoundState(BaseModel):
@@ -154,6 +181,8 @@ class ModelRoundState(BaseModel):
     refused: dict[str, str] = Field(default_factory=dict)
     refused_total: int = 0
     dismissed: dict[str, str] = Field(default_factory=dict)
+    halt_reason: str = ""
+    alarm_raised: bool = False
 
 
 class ModelCodeFindingRoundResult(_Frozen):
@@ -177,3 +206,4 @@ class ModelCodeFindingRoundResult(_Frozen):
     sweeps_failed: tuple[str, ...] = ()
     published: str = ""
     refused_total: int = 0
+    leads_total: int = 0

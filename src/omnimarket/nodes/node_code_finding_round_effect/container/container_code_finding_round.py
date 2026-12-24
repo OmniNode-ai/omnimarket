@@ -6,30 +6,29 @@ from __future__ import annotations
 
 import json
 import subprocess
+import time
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from importlib import resources
 from pathlib import Path
 
+import httpx
 import yaml
 from omnibase_core.container import ModelONEXContainer
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_core.utils.util_run_coro_sync import run_coro_sync
 
-from omnimarket.nodes.node_ab_inference_effect.handlers.handler_ab_inference_effect import (
-    HandlerAbInferenceEffect,
-)
-from omnimarket.nodes.node_ab_inference_effect.models.model_inference_request import (
-    ModelInferenceRequest,
-)
-from omnimarket.nodes.node_ab_inference_effect.models.model_inference_result import (
-    ModelInferenceResult,
+from omnimarket.inference.adapter_inference_bridge import (
+    AdapterInferenceBridge,
+    ModelInferenceBridgeConfig,
 )
 from omnimarket.nodes.node_code_finding_round_effect.handlers.handler_code_finding_round import (
     PORTS_PROTOCOL,
     HandlerCodeFindingRound,
 )
 from omnimarket.nodes.node_code_finding_round_effect.models.model_code_finding_round import (
+    ModelFindingAnswer,
+    ModelFindingModel,
     ModelRoundSettings,
 )
 
@@ -53,11 +52,16 @@ def declared_topics() -> dict[str, str]:
 class LocalCodeFindingRoundPorts:
     """This machine's commands, its lab models and its bus lane."""
 
-    def __init__(
-        self, settings: ModelRoundSettings, inference: HandlerAbInferenceEffect
-    ) -> None:
+    def __init__(self, settings: ModelRoundSettings) -> None:
         self._settings = settings
-        self._inference = inference
+        self._inference = AdapterInferenceBridge(
+            ModelInferenceBridgeConfig(
+                model_configs={
+                    m.model_id: {"base_url": m.base_url, "model_id": m.model_id}
+                    for m in (settings.judge, settings.second_reader)
+                }
+            )
+        )
 
     def settings(self) -> ModelRoundSettings:
         return self._settings
@@ -84,8 +88,25 @@ class LocalCodeFindingRoundPorts:
         )
         return done.returncode, done.stdout, done.stderr
 
-    async def ask(self, request: ModelInferenceRequest) -> ModelInferenceResult:
-        return await self._inference.handle(request)
+    async def ask(
+        self, model: ModelFindingModel, system: str, prompt: str
+    ) -> ModelFindingAnswer:
+        started = time.monotonic()
+        text, error = "", ""
+        try:
+            text = await self._inference.infer(
+                model_key=model.model_id,
+                system_prompt=system,
+                user_prompt=prompt,
+                timeout_seconds=model.timeout_seconds,
+            )
+        except (httpx.HTTPError, ValueError, KeyError, RuntimeError, OSError) as exc:
+            error = f"{type(exc).__name__}: {exc}"[:500]
+        return ModelFindingAnswer(
+            raw_output=text,
+            latency_ms=int((time.monotonic() - started) * 1000),
+            error=error,
+        )
 
     async def publish(
         self, events: Sequence[tuple[str, dict[str, object]]], lane: str
@@ -104,7 +125,11 @@ class LocalCodeFindingRoundPorts:
                 )
                 await bus.publish(
                     topic,
-                    str(payload.get("key") or payload.get("agent")).encode(),
+                    str(
+                        payload.get("key")
+                        or payload.get("agent")
+                        or payload.get("condition")
+                    ).encode(),
                     json.dumps(envelope.model_dump(mode="json")).encode(),
                 )
 
@@ -121,10 +146,4 @@ def handler_for(ports: object) -> HandlerCodeFindingRound:
 
 
 def build_handler(settings_path: Path) -> HandlerCodeFindingRound:
-    settings = read_settings(settings_path)
-    inference = HandlerAbInferenceEffect(
-        allowed_endpoint_urls={
-            m.base_url.rstrip("/") for m in (settings.judge, settings.second_reader)
-        }
-    )
-    return handler_for(LocalCodeFindingRoundPorts(settings, inference))
+    return handler_for(LocalCodeFindingRoundPorts(read_settings(settings_path)))

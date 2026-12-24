@@ -17,13 +17,7 @@ from typing import Any
 import pytest
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
-from omnimarket.nodes.node_ab_inference_effect.handlers.handler_ab_inference_effect import (
-    HandlerAbInferenceEffect,
-)
-from omnimarket.nodes.node_code_finding_round_effect.__main__ import (
-    main,
-    render_units,
-)
+from omnimarket.inference.adapter_inference_bridge import AdapterInferenceBridge
 from omnimarket.nodes.node_code_finding_round_effect.container.container_code_finding_round import (
     LocalCodeFindingRoundPorts,
     declared_topics,
@@ -38,7 +32,13 @@ from omnimarket.nodes.node_code_finding_round_effect.handlers.judging import (
 )
 from omnimarket.nodes.node_code_finding_round_effect.models.model_code_finding_round import (
     ModelCodeFindingRoundRequested,
+    ModelFindingAnswer,
+    ModelFindingModel,
     ModelRoundSettings,
+)
+from omnimarket.nodes.node_code_finding_round_effect.runtime_code_finding_round import (
+    main,
+    render_units,
 )
 
 pytestmark = pytest.mark.unit
@@ -51,14 +51,14 @@ _CONTRACT = "name: node_x\npublish_topics: [onex.evt.demo.thing-finished.v1]\n"
 class Ports(LocalCodeFindingRoundPorts):
     """The real commands, with the lab's clock and a recorded bus."""
 
-    def __init__(
-        self,
-        lab: Lab,
-        settings: ModelRoundSettings,
-        inference: HandlerAbInferenceEffect,
-    ) -> None:
-        super().__init__(settings, inference)
+    def __init__(self, lab: Lab, settings: ModelRoundSettings) -> None:
+        super().__init__(settings)
         self._lab = lab
+
+    async def ask(
+        self, model: ModelFindingModel, system: str, prompt: str
+    ) -> ModelFindingAnswer:
+        return self._lab.reply(model.model_id, prompt)
 
     def now(self) -> datetime:
         return self._lab.now
@@ -66,6 +66,8 @@ class Ports(LocalCodeFindingRoundPorts):
     async def publish(
         self, events: Sequence[tuple[str, dict[str, object]]], lane: str
     ) -> None:
+        if self._lab.bus_down:
+            raise ConnectionError("bus down")
         self._lab.events.extend(events)
 
 
@@ -112,6 +114,7 @@ class Lab:
         self.events: list[tuple[str, dict[str, object]]] = []
         self.now = datetime(2026, 12, 23, 2, 0, tzinfo=UTC)
         self.model_down = False
+        self.bus_down = False
         self.cut_after = 0
 
     def raise_claim(self, raised: bool) -> None:
@@ -177,25 +180,21 @@ class Lab:
         data.update(changes)
         return ModelRoundSettings.model_validate(data)
 
-    async def _post(
-        self, url: str, payload: dict[str, Any], headers: dict[str, str], timeout: float
-    ) -> tuple[int, dict[str, Any]]:
+    def reply(self, model: str, prompt: str) -> ModelFindingAnswer:
         if self.model_down:
-            raise RuntimeError("down")
+            return ModelFindingAnswer(error="ConnectError: down")
         if self.cut_after and len(self.prompts) >= self.cut_after:
             raise KeyboardInterrupt
-        self.prompts.append(payload["messages"][-1]["content"])
-        reply = self.verdict if payload["model"] == "judge" else self.answer
-        content = "thinking {not json} " + json.dumps(reply)
-        return 200, {"choices": [{"message": {"content": content}}], "usage": {}}
+        self.prompts.append(prompt)
+        reply = self.verdict if model == "judge" else self.answer
+        return ModelFindingAnswer(raw_output="thinking {not json} " + json.dumps(reply))
+
+    def handler(self, **changes: Any) -> Any:
+        settings = self.settings(**changes)
+        return handler_for(Ports(self, settings))
 
     def round(self, **changes: Any) -> Any:
-        settings = self.settings(**changes)
-        inference = HandlerAbInferenceEffect(
-            http_post_fn=self._post,
-            allowed_endpoint_urls={settings.judge.base_url},
-        )
-        handler = handler_for(Ports(self, settings, inference))
+        handler = self.handler(**changes)
         return asyncio.run(
             handler.handle(ModelCodeFindingRoundRequested(correlation_id="c-1"))
         )
@@ -209,18 +208,21 @@ def lab(tmp_path: Path) -> Lab:
     return Lab(tmp_path)
 
 
-def test_a_supported_claim_is_listed_once_published_and_on_the_page(lab: Lab) -> None:
+def test_two_model_readings_make_a_lead_never_a_list_entry(lab: Lab) -> None:
     first = lab.round()
-    assert (first.status, first.added, first.open_total) == ("completed", 1, 1)
+    assert (first.status, first.added) == ("completed", 1)
+    assert (first.open_total, first.leads_total) == (0, 1)
+    page = (lab.tmp / "state/list.md").read_text()
+    assert "0 on the list, 1 leads" in page
+    assert page.index("# Leads (1)") < page.index("thing-finished.v1")
     assert first.published == "bus:lane"
     (entry,) = lab.sent("recorded")
     assert entry["path"] == f"demo/{_HANDLER}"
     assert entry["line"] == 3  # corrected to the line that holds the quote
     assert entry["commit"] == first.commit
-    assert "thing-finished.v1" in (lab.tmp / "state/list.md").read_text()
 
     again = lab.round()
-    assert (again.added, again.judged, again.open_total) == (0, 0, 1)
+    assert (again.added, again.judged, again.leads_total) == (0, 0, 1)
     assert len(lab.sent("recorded")) == 1
 
 
@@ -228,7 +230,7 @@ def test_an_entry_closes_when_the_sweep_no_longer_finds_it(lab: Lab) -> None:
     lab.round()
     lab.raise_claim(False)
     result = lab.round()
-    assert (result.closed, result.open_total) == (1, 0)
+    assert (result.closed, result.leads_total) == (1, 0)
     assert lab.sent("closed")[0]["status"] == "closed"
 
 
@@ -236,7 +238,7 @@ def test_a_failed_sweep_closes_nothing(lab: Lab) -> None:
     lab.round()
     lab.sweep_output.write_text("Traceback")
     result = lab.round()
-    assert (result.status, result.closed, result.open_total) == ("failed", 0, 1)
+    assert (result.status, result.closed, result.leads_total) == ("failed", 0, 1)
     assert result.sweeps_failed == ("compliance",)
 
 
@@ -307,7 +309,7 @@ def test_the_installed_units_run_this_node_without_new_privileges(
 ) -> None:
     units = render_units(tmp_path)
     service = units["onex-code-findings.service"]
-    assert "-m omnimarket.nodes.node_code_finding_round_effect run" in service
+    assert "node_code_finding_round_effect.runtime_code_finding_round run" in service
     assert "NoNewPrivileges=yes" in service
     assert str(tmp_path) in service
     assert "OnCalendar=hourly" in units["onex-code-findings.timer"]
@@ -328,9 +330,9 @@ def test_an_entry_a_hand_check_refutes_is_counted_and_never_read_again(
     (key,) = load_state(path.parent).findings
     assert main(["refute", str(path), key]) == 0
     result = lab.round()
-    assert (result.judged, result.open_total, result.refused_total) == (0, 0, 1)
+    assert (result.judged, result.leads_total, result.refused_total) == (0, 0, 1)
     main(["page", str(path)])
-    assert "0 open, 0 closed, 1 refused" in capsys.readouterr().out
+    assert "0 on the list, 0 leads, 0 closed, 1 refused" in capsys.readouterr().out
 
 
 def test_a_round_cut_off_keeps_the_count_of_what_it_refused(lab: Lab) -> None:
@@ -350,3 +352,146 @@ def test_a_round_cut_off_keeps_the_count_of_what_it_refused(lab: Lab) -> None:
     with pytest.raises(KeyboardInterrupt):
         lab.round()
     assert load_state(lab.tmp / "state").refused_total == 1
+
+
+_DEAD = "src/demo/models.py"
+
+
+def _reading(lab: Lab, *symbols: str) -> dict[str, Any]:
+    """A stored graph reading of the source as it is now, served by a sweep that prints it."""
+    (lab.source / _DEAD).write_text(
+        "class ModelNeverRead:\n    pass\n\n\nclass ModelAlsoUnread:\n    pass\n"
+    )
+    _git(lab.source, "add", ".")
+    _git(lab.source, "commit", "--quiet", "-m", "dead code")
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=lab.source,
+        check=True,
+        capture_output=True,
+        text=True,
+        env=scrub_git_location_env(os.environ),
+    ).stdout.strip()
+    reading = lab.tmp / "reading.json"
+    reading.write_text(
+        json.dumps(
+            {
+                "sha": head,
+                "findings": [
+                    {
+                        "file_path": _DEAD,
+                        "finding_type": "CODE_UNREACHED",
+                        "symbol": symbol,
+                        "detail": "nothing uses this class",
+                    }
+                    for symbol in symbols
+                ],
+            }
+        )
+    )
+    return {
+        "id": "graph",
+        "parser": "dependency_health",
+        "proves": True,
+        "argv": ["cat", str(reading)],
+        "include_types": ["CODE_UNREACHED"],
+    }
+
+
+def test_a_reading_lists_its_claim_whatever_the_model_says(lab: Lab) -> None:
+    lab.verdict = {"finding": False}
+    sweep = _reading(lab, "ModelNeverRead")
+    result = lab.round(sweeps=[sweep])
+    assert (result.added, result.open_total, result.leads_total) == (1, 1, 0)
+    (entry,) = lab.sent("recorded")
+    assert (entry["basis"], entry["line"]) == ("reading", 1)
+    assert len(lab.prompts) == 1  # explained and ranked; no second reader
+    assert "# List (1)" in (lab.tmp / "state/list.md").read_text()
+
+
+def test_a_reading_is_listed_even_when_no_model_answers(lab: Lab) -> None:
+    lab.model_down = True
+    result = lab.round(sweeps=[_reading(lab, "ModelNeverRead")])
+    assert result.open_total == 1
+    assert lab.sent("recorded")[0]["severity"] == "untidy"
+
+
+def test_an_entry_closes_once_its_name_gets_a_reader(lab: Lab) -> None:
+    sweep = _reading(lab, "ModelNeverRead")
+    lab.round(sweeps=[sweep])
+    (lab.source / "src/demo/reader.py").write_text(
+        "from demo.models import ModelNeverRead\n\nVALUE = ModelNeverRead()\n"
+    )
+    _git(lab.source, "add", ".")
+    _git(lab.source, "commit", "--quiet", "-m", "read it")
+    result = lab.round(sweeps=[sweep])
+    assert (result.closed, result.open_total) == (1, 0)
+
+
+def test_a_hand_checked_claim_is_listed_as_such_and_stays(lab: Lab) -> None:
+    sweep = _reading(lab, "ModelNeverRead", "ModelAlsoUnread")
+    sweep["include_types"] = ["HANDLER_WITHOUT_CONTRACT"]  # a round would skip both
+    handler = lab.handler(sweeps=[sweep])
+    added = asyncio.run(handler.admit("demo", "graph", ["ModelAlsoUnread"]))
+    assert [(f.basis, f.line) for f in added] == [("hand", 5)]
+    result = lab.round(sweeps=[sweep])
+    assert (result.open_total, result.closed) == (1, 0)
+    assert "checked by hand" in (lab.tmp / "state/list.md").read_text()
+    with pytest.raises(ValueError, match="raises no claim"):
+        asyncio.run(handler.admit("demo", "graph", ["ModelNowhere"]))
+
+
+def test_a_stopped_agent_raises_the_lab_alarm_and_ends_it_on_recovery(lab: Lab) -> None:
+    lab.model_down = True
+    changes = {"alarm_lane": "lane"}
+    lab.round(**changes)
+    assert lab.sent("alarm") == []
+    lab.round(**changes)
+    (raised,) = lab.sent("alarm")
+    assert (raised["outcome"], raised["alarms"][0]["subject"]) == ("ALARM", "seams")
+    assert "the model did not answer" in raised["alarms"][0]["detail"]
+
+    lab.model_down = False
+    assert main_resume(lab) == 0
+    assert lab.round(**changes).status == "completed"
+    assert lab.sent("alarm")[-1]["outcome"] == "OK"
+    lab.round(**changes)
+    assert len(lab.sent("alarm")) == 2
+
+
+def test_an_alarm_the_bus_refused_is_sent_again_next_hour(lab: Lab) -> None:
+    lab.model_down = lab.bus_down = True
+    changes = {"alarm_lane": "lane"}
+    lab.round(**changes)
+    assert "publish failed" in lab.round(**changes).published
+    lab.bus_down = False
+    again = lab.round(**changes)
+    assert (again.status, again.published) == ("halted", "bus:lane")
+    assert lab.sent("alarm")[0]["outcome"] == "ALARM"
+
+
+def main_resume(lab: Lab) -> int:
+    path = lab.tmp / "settings.yaml"
+    path.write_text(json.dumps(lab.settings().model_dump(mode="json")))
+    return main(["resume", "--settings", str(path)])
+
+
+def test_the_model_call_goes_through_the_shared_bridge(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent: list[tuple[str, str]] = []
+
+    async def infer(self: object, **kwargs: Any) -> str:
+        sent.append((kwargs["model_key"], kwargs["user_prompt"]))
+        if kwargs["model_key"] == "reader":
+            raise ValueError("no content")
+        return "ok"
+
+    monkeypatch.setattr(AdapterInferenceBridge, "infer", infer)
+    settings = lab.settings()
+    ports = LocalCodeFindingRoundPorts(settings)
+    answer = asyncio.run(ports.ask(settings.judge, "system", "prompt"))
+    assert (answer.raw_output, answer.error) == ("ok", "")
+    failed = asyncio.run(ports.ask(settings.second_reader, "system", "prompt"))
+    assert failed.error == "ValueError: no content"
+    assert sent == [("judge", "prompt"), ("reader", "prompt")]

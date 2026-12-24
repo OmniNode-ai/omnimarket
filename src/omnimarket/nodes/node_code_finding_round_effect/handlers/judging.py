@@ -80,6 +80,18 @@ def judge_prompt(brief: str, candidate: ModelCandidate, code: str) -> str:
     )
 
 
+def explain_prompt(brief: str, candidate: ModelCandidate, code: str) -> str:
+    """For a claim a deterministic reading already proved: explain and rank it only."""
+    return (
+        f"{brief}\n\nA deterministic reading proved this ({candidate.check_id}), so do not "
+        f"dispute it:\n{candidate.symbol}: {candidate.detail}\n\n{code}\n\n"
+        "Say in one plain sentence what it costs to leave it, and rank it. severity is "
+        "will_break only when the lines show something failing.\n"
+        'Reply: {"breaks": "...", "severity": "loses_data_or_answers" or "will_break" '
+        'or "untidy"}'
+    )
+
+
 def reader_prompt(
     sentence: str, breaks: str, evidence: Sequence[ModelEvidence], code: str
 ) -> str:
