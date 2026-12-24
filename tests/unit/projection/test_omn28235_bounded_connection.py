@@ -12,15 +12,15 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
-from omnimarket.projection import table_reader
+from omnimarket.handlers import projection_table_pool
+from omnimarket.handlers.projection_table_pool import BoundedPool
 from omnimarket.projection.models import ProjectionTableConfig
 from omnimarket.projection.table_reader import (
     DEFAULT_DSN_ENV,
-    BoundedPool,
     TableRowSource,
 )
 
@@ -90,15 +90,15 @@ def _topics() -> dict[str, ProjectionTableConfig]:
 
 
 def _source(pool: _Pool, monkeypatch: pytest.MonkeyPatch) -> TableRowSource:
-    monkeypatch.setattr(table_reader, "_HELD_LIMIT_SECONDS", 0.2, raising=False)
-    monkeypatch.setattr(table_reader, "_ROLLBACK_LIMIT_SECONDS", 0.2, raising=False)
-    monkeypatch.setattr(table_reader, "_QUEUE_LIMIT_SECONDS", 0.2, raising=False)
+    monkeypatch.setattr(projection_table_pool, "_HELD_LIMIT_SECONDS", 0.2)
+    monkeypatch.setattr(projection_table_pool, "_ROLLBACK_LIMIT_SECONDS", 0.2)
+    monkeypatch.setattr(projection_table_pool, "_QUEUE_LIMIT_SECONDS", 0.2)
     source = TableRowSource(environ={DEFAULT_DSN_ENV: "postgresql://unused/db"})
 
     async def _pool(cfg: ProjectionTableConfig) -> Any:
-        return BoundedPool(pool)  # type: ignore[arg-type]
+        return BoundedPool(cast(Any, pool))
 
-    source._pool = _pool  # type: ignore[method-assign]
+    monkeypatch.setattr(source, "_pool", _pool)
     return source
 
 

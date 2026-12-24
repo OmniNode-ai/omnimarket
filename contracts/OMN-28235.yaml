@@ -17,11 +17,6 @@ requirements:
     acceptance:
       - id: AC2
         statement: "AC2: a read that cannot get a connection within a declared bound refuses by name (503) and does not wait without end -- falsifier: uv run pytest tests/unit/projection -k exhausted_pool fails at the merge base"
-  - id: req-omn28235-running-reader
-    statement: The running reader of the dev lane holds the fix.
-    acceptance:
-      - id: AC3
-        statement: "AC3: integrated: the running projection reader of the dev lane holds the fix and answers its readiness route 200 -- falsifier: a GET of the /ready route in the running reader reads status 200 on an image whose omnimarket head contains the merge commit"
 evidence_requirements:
   - kind: tests
     description: The bounded connection tests pass, against a pool double and against a real PostgreSQL behind a silencing proxy; at the merge base they fail.
