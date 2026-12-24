@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import signal
 import socket
 import sys
 import threading
@@ -31,7 +32,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from multiprocessing import forkserver, get_context, reduction
+from multiprocessing import forkserver, get_context, reduction, util
 from typing import Any, Final
 
 __all__ = [
@@ -92,12 +93,31 @@ def load_ahead() -> None:
         return
     second = SecondProcess(time.monotonic())
     second_process.set(second)
-    threading.Thread(
+    first_copy = threading.Thread(
         target=_try_a_copy,
         args=(second, context),
         name="onex-model-process",
         daemon=True,
-    ).start()
+    )
+    first_copy.start()
+    # Below 0: once Python has ended the model calls that are still under way.
+    util.Finalize(None, _over, args=(first_copy,), exitpriority=-1)
+
+
+def _over(first_copy: threading.Thread) -> None:
+    """The run ends, and its second process with it, however far that has got.
+
+    Python waits at its very end until no process holds a certain pipe any more, and a
+    copy that is asked for is handed it. So a second process that still loads would keep
+    the run until it has loaded, and a copy that never hears what to do, for ever.
+    """
+    server = vars(forkserver)["_forkserver"]  # multiprocessing keeps it to itself
+    with vars(server)["_lock"]:
+        # Python would start it again for a copy that is asked for after this.
+        server.ensure_running = lambda: None
+        with contextlib.suppress(ProcessLookupError, TypeError):  # it has ended already
+            os.kill(vars(server)["_forkserver_pid"], signal.SIGKILL)
+    first_copy.join(_COPY_SECONDS)
 
 
 def _open_outputs() -> tuple[int, ...]:

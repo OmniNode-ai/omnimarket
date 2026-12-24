@@ -29,6 +29,12 @@ What can go wrong, listed before any code:
    answers (seen on a Mac on 2026-12-23 with the onex of that day).
 12. What keeps it from there stays in its environment, so a Python tool that a model
    call starts no longer finds the project's own modules.
+13. A run that has nothing more to do waits until the second process has loaded its
+   code. One that ends in the moment the first copy is asked for waits for ever (seen in
+   CI on 2026-12-24), or Python starts another second process for that copy, with a file
+   of the project in place of a module.
+14. A model call that is still under way when its run ends goes on without it: Python
+   ends it, but only while the second process is there to tell that it has ended.
 """
 
 from __future__ import annotations
@@ -324,6 +330,18 @@ def test_ac198_a_project_file_is_not_run_in_place_of_a_module(
     assert "PYTHONSAFEPATH" not in os.environ
 
 
+def _gone(number: int) -> bool:
+    """Wait for the end of process ``number``, which takes long on a busy machine."""
+    ends = time.monotonic() + PATIENCE
+    while time.monotonic() < ends:
+        try:
+            os.kill(number, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
 def test_ac198_the_second_process_ends_with_its_run(tmp_path: Path) -> None:
     """A run that ends at once, for example because no model is set up, leaves
     nothing behind."""
@@ -345,17 +363,7 @@ def test_ac198_the_second_process_ends_with_its_run(tmp_path: Path) -> None:
         timeout=PATIENCE,
         check=True,
     )
-    second = int(done.stdout)
-
-    # It ends once it has loaded its code, which takes long on a busy machine.
-    ends = time.monotonic() + PATIENCE
-    while time.monotonic() < ends:
-        try:
-            os.kill(second, 0)
-        except ProcessLookupError:
-            return
-        time.sleep(0.05)
-    pytest.fail("the second process still runs long after its run ended")
+    assert _gone(int(done.stdout)), "the second process still runs long after its run"
 
 
 def test_ac198_a_run_that_has_ended_is_over_for_whoever_reads_it(
@@ -386,6 +394,106 @@ def test_ac198_a_run_that_has_ended_is_over_for_whoever_reads_it(
         check=True,
     )
     assert time.time() - float(done.stdout) < 30
+
+
+@pytest.mark.parametrize(
+    ("loads", "ends"),
+    [
+        (90, "before the copy is asked for"),
+        (90, "before it is told what to do"),
+        (90, "later"),
+        (0, "when it is there but not told yet"),
+    ],
+)
+def test_ac198_a_run_ends_however_far_its_second_process_is(
+    tmp_path: Path, loads: int, ends: str
+) -> None:
+    """13. Python waits at its very end until no process holds a certain pipe any more,
+    and a copy that is asked for is handed it. From 3.13.12 or so on Python gives up
+    after a second; here it waits as it did before."""
+    (tmp_path / "loaded.py").write_text(
+        f"import time\ntime.sleep({loads})\n", encoding="utf-8"
+    )
+    project, ran = tmp_path / "project", tmp_path / "ran.txt"
+    project.mkdir()
+    (project / "signal.py").write_text(
+        f"open({str(ran)!r}, 'w').close()\nraise ImportError\n", encoding="utf-8"
+    )
+    script = tmp_path / "run.py"
+    script.write_text(
+        "import sys, threading, time\n"
+        "from multiprocessing import connection, forkserver, resource_tracker\n"
+        "from omnimarket.handlers import model_process\n"
+        "resource_tracker.ResourceTracker.__del__ = lambda own: own._stop(False)\n"
+        "asked, ask = threading.Event(), forkserver.connect_to_new_process\n"
+        "def held(fds):\n"
+        f"    if {ends!r} == 'before the copy is asked for':\n"
+        "        asked.set()\n"
+        "        time.sleep(0.5)\n"
+        "    got = ask(fds)\n"
+        f"    if {ends!r} == 'when it is there but not told yet':\n"
+        "        connection.wait([got[0]])\n"
+        "    asked.set()\n"
+        f"    if {ends!r} != 'later':\n"
+        "        time.sleep(0.5)\n"
+        "    return got\n"
+        "if __name__ == '__main__':\n"
+        "    sys.platform = 'darwin'\n"
+        "    model_process.LOADED_AHEAD = ('loaded',)\n"
+        "    forkserver.connect_to_new_process = held\n"
+        "    model_process.load_ahead()\n"
+        "    asked.wait()\n"
+        f"    time.sleep(0.5 if {ends!r} == 'later' else 0)\n"
+        "    print(time.time(), flush=True)\n",
+        encoding="utf-8",
+    )
+    done = subprocess.run(
+        [sys.executable, str(script)],
+        cwd=project,
+        env={**os.environ, "PYTHONPATH": os.pathsep.join([str(tmp_path), *sys.path])},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        timeout=PATIENCE,
+        check=True,
+    )
+    over = time.time()
+    assert not ran.exists(), done.stdout
+    assert over - float(done.stdout) < 45
+
+
+def test_ac198_a_model_call_ends_with_its_run(tmp_path: Path) -> None:
+    """14."""
+    script = tmp_path / "run.py"
+    script.write_text(
+        "import asyncio, sys, time\n"
+        "from multiprocessing import util\n"
+        "from omnimarket.handlers import model_process\n"
+        "def asks_a_model(answers):\n"
+        "    answers.put('asked')\n"
+        "    time.sleep(300)\n"
+        "if __name__ == '__main__':\n"
+        "    sys.platform = 'darwin'\n"
+        # Just before Python ends the calls that are under way.
+        "    util.Finalize(None, time.sleep, args=(0.5,), exitpriority=0)\n"
+        "    model_process.load_ahead()\n"
+        "    asyncio.run(model_process.settled())\n"
+        "    there = model_process.loaded_context()\n"
+        "    call, answers = model_process.start(there, asks_a_model, ())\n"
+        "    print(there is not None, answers.get(), call.pid, flush=True)\n",
+        encoding="utf-8",
+    )
+    done = subprocess.run(
+        [sys.executable, str(script)],
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+        stdout=subprocess.PIPE,
+        text=True,
+        timeout=PATIENCE,
+        check=True,
+    )
+    copied, asked, call = done.stdout.split()
+    assert (copied, asked) == ("True", "asked")
+    assert _gone(int(call)), "the model call still runs long after its run ended"
 
 
 @pytest.mark.parametrize("closed", [1, 2])
