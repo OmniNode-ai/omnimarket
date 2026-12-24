@@ -6,9 +6,8 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
-
-import asyncpg
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from typing import Any, Protocol
 
 POOL_MAX_SIZE = 4
 #: The longest one read holds a pooled connection, above the command timeout so
@@ -19,6 +18,16 @@ _HELD_LIMIT_SECONDS = 20.0
 _ROLLBACK_LIMIT_SECONDS = 2.0
 #: The longest a read waits for a free pooled connection (OMN-28235).
 _QUEUE_LIMIT_SECONDS = 30.0
+
+
+class ProtocolConnectionPool(Protocol):
+    """What the bound needs of a pool; the database client stays with the reader."""
+
+    def acquire(
+        self, *, timeout: float | None = None
+    ) -> AbstractAsyncContextManager[Any]: ...
+
+    async def close(self) -> None: ...
 
 
 class BoundedPool:
@@ -33,11 +42,11 @@ class BoundedPool:
     opens a new one.
     """
 
-    def __init__(self, pool: asyncpg.Pool) -> None:
+    def __init__(self, pool: ProtocolConnectionPool) -> None:
         self._pool = pool
 
     @asynccontextmanager
-    async def acquire(self) -> AsyncIterator[asyncpg.Connection]:
+    async def acquire(self) -> AsyncIterator[Any]:
         # The timeout bounds the wait here and the reset at release.
         async with self._pool.acquire(timeout=_QUEUE_LIMIT_SECONDS) as connection:
             try:
