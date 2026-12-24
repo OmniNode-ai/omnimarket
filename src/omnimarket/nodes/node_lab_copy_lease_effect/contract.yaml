@@ -44,6 +44,13 @@ runtime_dispatch:
     command: python -m omnimarket.nodes.node_lab_copy_lease_effect run|renew, run by the scheduled CronJob or by a copy's holder
     owner: OmniNode Platform Team
 
+# The runtime cannot build the handler at boot; the command line builds it with these.
+dependency_ownership:
+  kube: The command line builds the cluster client from the API server it is given and the pod's service account.
+  rows: The command line reads the ledger through the ledger rows loader node.
+  settings: The command line loads the contract defaults with the settings store record on top.
+  clock: The command line passes the UTC clock.
+
 descriptor:
   node_archetype: effect
   purity: effectful
