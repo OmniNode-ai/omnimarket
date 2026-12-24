@@ -40,6 +40,11 @@ class EnumRefusalReason(StrEnum):
     #: A shared admission limit could not be read from the settings store; the detail names each key (OMN-28225).
     ADMISSION_LIMITS_UNREAD = "admission_limits_unread"
 
+    @property
+    def hosts_unjudged(self) -> bool:
+        """True when a reading or a limit could not be had, so no host was judged against it."""
+        return self.value in ("could_not_check", "admission_limits_unread")
+
 
 class ModelHostVerdict(BaseModel):
     """Why one host was or was not eligible."""

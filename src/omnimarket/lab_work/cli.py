@@ -41,7 +41,6 @@ from omnimarket.lab_work.bus import (
     LabWorkHost,
 )
 from omnimarket.nodes.node_lab_placement_compute.handlers import newest_per_host
-from omnimarket.nodes.node_lab_placement_compute.models import EnumRefusalReason
 from omnimarket.nodes.node_lab_placement_compute.runtime_lab_judge import judge_command
 from omnimarket.nodes.node_lab_work_unit_effect import (
     DEFAULT_ALLOWED_EXECUTABLES,
@@ -343,10 +342,7 @@ def run_command(
                         "lab-work: no pool host can take this unit; not running it anywhere",
                         err=True,
                     )
-                    if placement.refusal in (
-                        EnumRefusalReason.COULD_NOT_CHECK,
-                        EnumRefusalReason.ADMISSION_LIMITS_UNREAD,
-                    ):
+                    if placement.refusal and placement.refusal.hosts_unjudged:
                         return EXIT_NO_ADVERTISEMENT
                     return EXIT_NO_HOST
                 if dry_run:
