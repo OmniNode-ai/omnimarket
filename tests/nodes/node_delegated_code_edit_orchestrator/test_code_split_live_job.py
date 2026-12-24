@@ -6,6 +6,8 @@ Opt-in: CI never runs it. A lab host runs it with ``OMN_ALLOW_LIVE_LADDER=1``. T
 in a settings store that lives only in this test process, so no shared store is read for it or written; the figure is
 test data, the provisional one a trial measured for the model behind this route. The job, its parent tests included, is fixed here
 before any model sees it. The test passes on what the record shows, whatever the parent tests' verdict is.
+Each turn goes over the bus to the dev lane's deployed delegate orchestrator, which chooses the model; the code
+under test, the edit loop with its measure, split and join, runs from this checkout.
 """
 
 from __future__ import annotations
@@ -25,8 +27,13 @@ from omnimarket.cli.cli_code_edit import code_edit_group
 from omnimarket.handlers.overlay_store import customer_path_settings
 from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
 
-#: The routing role every turn is pinned to; it also keys the run-local limit.
-BACKEND = "local-heavy-reasoning"
+#: The model name the job declares; it keys the run-local limit and pins no route.
+LIMIT_MODEL = "local-heavy-reasoning"
+
+#: The host's own environment, read at import: the suite's autouse fixtures move HOME and strip the bus and overlay
+#: bindings for unit tests, and this is a live readback of the deployed route (the pattern of
+#: tests/test_live_document_delegation_omn16868.py).
+_HOST_ENVIRON = dict(os.environ)
 
 MODULE = '''"""Word statistics of a text file."""
 
@@ -148,7 +155,7 @@ def _request(tree: Path, correlation: str) -> dict[str, object]:
         "max_turns": 6,
         "ticket": "OMN-28244",
         "code_interface": {
-            "model": BACKEND,
+            "model": LIMIT_MODEL,
             "summary": "Change to the module src/textstats.py, which already has "
             "normalise(text: str) -> str.",
             "names": [
@@ -175,10 +182,14 @@ def _request(tree: Path, correlation: str) -> dict[str, object]:
 def test_live_over_limit_job_is_split_before_its_first_model_call(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    for name in set(os.environ) - set(_HOST_ENVIRON):
+        monkeypatch.delenv(name)
+    for name, value in _HOST_ENVIRON.items():
+        monkeypatch.setenv(name, value)
     store = InMemoryOverlayStore()
 
     async def read_current(overlay_id: str) -> Mapping[str, object] | None:
-        limit = {"model": BACKEND, "expected_answer_tokens": 1000}
+        limit = {"model": LIMIT_MODEL, "expected_answer_tokens": 1000}
         return {"document": {"limits": [limit]}}
 
     store.read_current = read_current  # type: ignore[method-assign]
@@ -198,10 +209,7 @@ def test_live_over_limit_job_is_split_before_its_first_model_call(
     state = tmp_path / "state"
     argv = ["run", "--request", str(request), "--state-root", str(state)]
     try:
-        code_edit_group.main(
-            [*argv, "--delegate-in-process", "--backend-id", BACKEND],
-            standalone_mode=False,
-        )
+        code_edit_group.main(argv, standalone_mode=False)
     except SystemExit as ended:
         print(f"code-edit exit {ended.code}")
 
@@ -227,7 +235,8 @@ def test_live_over_limit_job_is_split_before_its_first_model_call(
     assert job["split"]["status"] == "split"
     assert job["split"]["planned_before_turn"] == 1
     assert all(
-        part["called_at_ms"] >= job["split"]["planned_at_ms"]
+        part["called_at_ms"] is not None
+        and part["called_at_ms"] >= job["split"]["planned_at_ms"]
         for part in job["split"]["parts"]
     )
     assert job["join"]["status"] == "joined", job["join"]
