@@ -7,8 +7,8 @@ summary: >-
   The chain-scenario runner passes the handler's event model and the contract's published events to the runtime adapter,
   unwraps a fan-out envelope and judges each event, and lets an expected field name a nested value by path. It runs the
   handler entry that takes the input topic, by the runtime's own assignment, and refuses a topic that no entry or two
-  entries claim. AC4 and AC5 stay open.
-delivers: [AC3]
+  entries claim. The scenario tests of node_work_ledger_emit_effect run again. AC5 stays open.
+delivers: [AC3, AC4]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -22,6 +22,8 @@ requirements:
         statement: "AC2: an expected field can name a nested value by path, and a wrong nested value fails the case"
       - id: AC3
         statement: "AC3: the runner runs the handler entry that takes the input topic and refuses a topic no entry or two entries claim"
+      - id: AC4
+        statement: "AC4: each existing deliberate break still turns a passing case red for the three contracts that declare scenarios"
 evidence_requirements:
   - kind: tests
     description: Run the scenario runner tests.
@@ -74,4 +76,13 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/chains/scenarios -q --no-cov -n 0 -p no:randomly -k handler_route
+        cwd: .
+  - id: dod-omn28227-declared-breaks
+    description: Each declared break turns a passing case red for the three contracts that declare scenarios.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest src/omnimarket/nodes/node_golden_chain_sweep/tests/test_chain_scenarios.py src/omnimarket/nodes/node_projection_work_ledger/tests/test_chain_scenarios.py src/omnimarket/nodes/node_work_ledger_emit_effect/tests/test_chain_scenarios.py -q --no-cov -n 0 -p no:randomly
         cwd: .
