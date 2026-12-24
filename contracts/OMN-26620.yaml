@@ -541,7 +541,7 @@ dod_evidence:
   - AC196
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/e2e/test_answer_in_parts_omn26620_a30.py tests/unit/nodes/node_onex_setup_effect/test_running_line_omn26620_a30.py -k ac196 -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/e2e/test_answer_in_parts_omn26620_a30.py tests/unit/nodes/node_onex_setup_effect/test_running_line_omn26620_a30.py -k ac196 -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac197
