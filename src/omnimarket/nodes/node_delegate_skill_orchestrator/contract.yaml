@@ -495,6 +495,15 @@ handler_execution_budget:
 consume_concurrency:
   max_in_flight_records: 8
 
+# OMN-28148, on the OMN-19260 key: a command a runtime stop cuts is delivered
+# again, and the handler hands its run back instead of ending it. A second take
+# repeats no finished step: the delegation workflow absorbs a repeated request
+# for a correlation it holds, and one terminal slot arbitrates the answer. The
+# bus's in-flight delivery limit bounds how often one command is handed back;
+# past it the record is dead-lettered and the reaper closes the run.
+failed_delivery:
+  redeliver: true
+
 # OMN-18925: probe-provenance (synthetic) requests start one run per check per
 # interval and never while an organic request is in flight. Measured 2026-12-12
 # from 20:10Z: 26 identical probe requests a minute held the lab slots up to

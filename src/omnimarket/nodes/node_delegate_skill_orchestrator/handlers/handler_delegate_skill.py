@@ -17,6 +17,7 @@ import logging
 import math
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, Protocol, TypedDict
 from uuid import UUID
@@ -133,6 +134,9 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.probe_admission 
 from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_delegation_dispatch_progress import (
     ModelDelegationDispatchProgress,
 )
+from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_delegation_hand_back import (
+    ModelDelegationHandBack,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_delegation_reap_context import (
     DELEGATION_RUNTIME_INSTANCE_ID,
     ModelDelegationReapContext,
@@ -148,7 +152,9 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_prompt_size_
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_delegation_claim import (
     ProtocolDelegationCorrelationGuardPort,
+    ProtocolDelegationHandBackPort,
     ProtocolDelegationIdempotencyPort,
+    failed_delivery_redelivers,
     request_input_identity,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_harness_delegation_dispatch import (
@@ -176,6 +182,16 @@ from omnimarket.pricing import (
 from omnimarket.tenant_credential_ref import is_tenant_credential_ref
 
 _TERMINAL_STATUSES = frozenset({"completed", "failed", "timeout"})
+
+# OMN-28148: set by handle() around one claimed delivery. The first takes a run
+# a stop interrupts and returns True when the next runtime now holds it; the
+# second is what an earlier runtime had done on the run this delivery took up.
+_current_hand_back: ContextVar[Callable[[int, int | None], bool] | None] = ContextVar(
+    "delegation_hand_back", default=None
+)
+_current_resumed_run: ContextVar[ModelDelegationHandBack | None] = ContextVar(
+    "delegation_resumed_run", default=None
+)
 
 #: OMN-21264: causes that are not the ladder running out. A run whose clock ran
 #: out (its dispatch deadline or a call's own timeout), that the runtime cut
@@ -1819,8 +1835,16 @@ class HandlerDelegateSkill:
         # to know which one the budget governs. The monotonic clock times the
         # work; the wall clock is only for the interval against the producer's
         # own stamp, which lives in another process.
-        picked_up_monotonic = time.monotonic()
-        queue_wait_ms = _queue_wait_ms(request, datetime.now(UTC))
+        # OMN-28148: a run taken up again keeps the queue wait of its first
+        # pickup and the execution time it had used, so the downtime between
+        # two runtimes is charged to neither.
+        resumed = _current_resumed_run.get()
+        if resumed is None:
+            picked_up_monotonic = time.monotonic()
+            queue_wait_ms = _queue_wait_ms(request, datetime.now(UTC))
+        else:
+            picked_up_monotonic = time.monotonic() - resumed.executed_ms / 1000.0
+            queue_wait_ms = resumed.queue_wait_ms
         execution_budget = resolve_task_class_execution_budget(request.task_type)
         # OMN-21344 AC2: the terminal names the contract entry or overlay
         # file this budget came from, and the receipt copies it.
@@ -1912,8 +1936,12 @@ class HandlerDelegateSkill:
             wait_allowance_seconds, execution_budget.terminal_delivery_margin_seconds
         )
         # OMN-22223 AC1: the budget is measured from publish, like the caller's.
-        remaining_execution_ms = _remaining_execution_ms(
-            execution_timeout_seconds, queue_wait_ms
+        # OMN-28148: a run taken up again was already admitted; it gets what is
+        # left of its own window and is never refused as a queued command.
+        remaining_execution_ms = (
+            _remaining_execution_ms(execution_timeout_seconds, queue_wait_ms)
+            if resumed is None
+            else max(1, execution_timeout_seconds * 1000 - resumed.executed_ms)
         )
         if remaining_execution_ms <= 0:
             return ModelDelegateSkillFailed(
@@ -2039,6 +2067,14 @@ class HandlerDelegateSkill:
                 timeout=remaining_execution_ms / 1000.0 + wait_allowance_seconds,
             )
         except asyncio.CancelledError:
+            # OMN-28148: a run the next runtime can take up again is not ended.
+            # The cancellation escapes, so the bus keeps the record's offset and
+            # delivers it again (OMN-19260); no terminal is written here.
+            hand_back = _current_hand_back.get()
+            if hand_back is not None and hand_back(
+                _elapsed_ms(picked_up_monotonic), queue_wait_ms
+            ):
+                raise
             progress.finalize_run_steps(
                 "runtime_shutdown", "runtime shut down during the run"
             )
@@ -2174,6 +2210,24 @@ class HandlerDelegateSkill:
             )
         )
 
+    def _may_hand_back(
+        self,
+        port: ProtocolDelegationHandBackPort,
+        request: ModelDelegateSkillRequest,
+    ) -> bool:
+        """Whether a second take of this run would repeat nothing (OMN-28148).
+
+        The claim must outlive the process, the contract must allow a second
+        delivery, and the run must go through the delegation workflow, which
+        absorbs a repeated request for a correlation it already holds. A harness
+        run has no such record: a second take would start the harness again.
+        """
+        return (
+            port.survives_process
+            and failed_delivery_redelivers()
+            and self._harness_route(request.backend_id) is None
+        )
+
     async def handle(
         self, request: ModelDelegateSkillRequest
     ) -> ModelDelegateSkillCompleted | ModelDelegateSkillFailed | None:
@@ -2234,7 +2288,25 @@ class HandlerDelegateSkill:
             correlation_id=request.correlation_id,
             reap_context=context,
         )
-        if not outcome.won and outcome.served_terminal is not None:
+        hand_backs = port if isinstance(port, ProtocolDelegationHandBackPort) else None
+        resumed: ModelDelegationHandBack | None = None
+        if (
+            not outcome.won
+            and hand_backs is not None
+            and hand_backs.hand_backs(
+                delivery_id=delivery_id, correlation_id=request.correlation_id
+            )
+        ):
+            # OMN-28148: a stopping runtime handed this run back. Exactly one
+            # delivery takes it up.
+            resumed = hand_backs.take_back(
+                delivery_id=delivery_id, correlation_id=request.correlation_id
+            )
+            if resumed is not None and outcome.served_terminal is not None:
+                # The answer arrived while the run waited for this runtime and
+                # was published then; a replay here would be a second answer.
+                return None
+        if resumed is None and not outcome.won and outcome.served_terminal is not None:
             replayed = terminal_from_record(outcome.served_terminal)
             if replayed is not None:
                 # OMN-20383: a replay answers the same delivery it was recorded
@@ -2243,14 +2315,26 @@ class HandlerDelegateSkill:
                 if replayed.command_id is None:
                     return replayed.model_copy(update={"command_id": delivery_id})
                 return replayed
-        if not outcome.won:
+        if not outcome.won and resumed is None:
             # OMN-27775: the winner owns this delivery and has not finished (or
             # its terminal is unreadable). Dispatching here would run and bill
             # the inference twice; publish nothing and let the winner's
             # terminal, or the reaper's, answer the command.
             return None
 
-        terminal = await self._dispatch_and_build_terminal(request)
+        hand_back_token = _current_hand_back.set(
+            None
+            if hand_backs is None
+            or context is None
+            or not self._may_hand_back(hand_backs, request)
+            else _hand_back_of(hand_backs, delivery_id, request.correlation_id)
+        )
+        resumed_token = _current_resumed_run.set(resumed)
+        try:
+            terminal = await self._dispatch_and_build_terminal(request)
+        finally:
+            _current_resumed_run.reset(resumed_token)
+            _current_hand_back.reset(hand_back_token)
         terminal_outcome = port.record_terminal(
             delivery_id=delivery_id,
             terminal={
@@ -2265,6 +2349,41 @@ class HandlerDelegateSkill:
             # second terminal for the command.
             return None
         return terminal
+
+
+def _hand_back_of(
+    port: ProtocolDelegationHandBackPort, delivery_id: UUID, correlation_id: UUID
+) -> Callable[[int, int | None], bool]:
+    """The hand-back of one claimed delivery, called as the runtime stops."""
+
+    def _hand_back(executed_ms: int, queue_wait_ms: int | None) -> bool:
+        try:
+            port.hand_back(
+                delivery_id=delivery_id,
+                correlation_id=correlation_id,
+                record=ModelDelegationHandBack(
+                    executed_ms=executed_ms,
+                    queue_wait_ms=queue_wait_ms,
+                    handed_back_at=datetime.now(UTC),
+                ),
+            )
+        except Exception:
+            # Unrecorded, the next runtime could not take it up: end it here.
+            logger.exception(
+                "delegation not handed back, ending it: correlation_id=%s",
+                correlation_id,
+            )
+            return False
+        logger.warning(
+            "delegation handed back to the next runtime: correlation_id=%s "
+            "command_id=%s executed_ms=%s",
+            correlation_id,
+            delivery_id,
+            executed_ms,
+        )
+        return True
+
+    return _hand_back
 
 
 def _request_tenant_id(request: ModelDelegateSkillRequest) -> str | None:
