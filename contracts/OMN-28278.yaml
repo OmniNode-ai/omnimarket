@@ -39,6 +39,17 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/validators/test_contract_topic_graph.py -q -k command_topic_without_reader --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn28278-ceiling-shrinks-with-the-list"
+    description: >-
+      The ceiling of the list holds only pairs that are still listed, so an entry that was removed cannot come back; an entry
+      that lacks its senders, owner, reason or reading is refused.
+    source: "manual"
+    binds_ac: ["AC3"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/validators/test_contract_topic_graph.py -q -k 'command_topic_without_reader_ceiling or command_topic_without_reader_entry' --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn28278-deploy-head-content"
     description: >-
       Deploy-gate evidence, read from the checked-out head: the new compute node declares its command topic and is registered

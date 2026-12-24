@@ -29,7 +29,7 @@ command_topics_without_reader:
       - omnibase_infra:node_consumer_health_triage_effect
     owner: OMN-28278
     reason: lost
-    reading: "Sent at omnibase_infra node_consumer_health_triage_effect/handlers/handler_consumer_health_triage.py line 355. No contract subscribes, and no subscriber was found in the organisation repositories searched."
+    reading: "Sent at omnibase_infra node_consumer_health_triage_effect/handlers/handler_consumer_health_triage.py line 351. No contract subscribes, and no subscriber was found in the organisation repositories searched."
   - topic: onex.cmd.omnibase-infra.lane-mirror-refresh.v1  # onex-topic-allow: list of unread topics
     senders:
       - omnimarket:node_lane_mirror_refresh_scheduled_effect
@@ -168,7 +168,7 @@ command_topics_without_reader:
       - omnimarket:pr_polish
     owner: OMN-28278
     reason: lost
-    reading: "Sent at src/omnimarket/nodes/node_build_loop_orchestrator/handlers/handler_build_loop_orchestrator.py line 578 and src/omnimarket/nodes/node_pr_polish/workflow_runner.py line 572, which also sends the payload node_dispatch_worker_execution_effect builds. No contract subscribes, and no subscriber was found in the organisation repositories searched."
+    reading: "Sent at src/omnimarket/nodes/node_build_loop_orchestrator/handlers/handler_build_loop_orchestrator.py line 574 and src/omnimarket/nodes/node_pr_polish/workflow_runner.py line 572, which also sends the payload node_dispatch_worker_execution_effect builds. No contract subscribes, and no subscriber was found in the organisation repositories searched."
   - topic: onex.cmd.omnimarket.demo-inference-request.v1  # onex-topic-allow: list of unread topics
     senders:
       - omnimarket:node_demo_fanout_orchestrator
