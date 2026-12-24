@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-24505
 title: The factory reads its own wiring and lists every mismatched connection
 summary: A new compute node pins the checkouts of the code repositories and the settings repository, reads every node contract through the one topic reader, and reports nine kinds of mismatch at the seams between nodes with a count and the first ones of each kind. Every pattern, marker and directory is an overlay value.
+delivers: [AC1]
 is_seam_ticket: true
 interface_change: true
 interfaces_touched:
@@ -12,7 +13,7 @@ requirements:
   statement: node_seam_graph_defects_compute derives the defect table from the declared contracts, overlay rows, imports and handler sources of the pinned checkouts, with every class present at count zero when clean, and refuses an empty scan, a missing checkout and a bad marker pattern.
   acceptance:
   - id: AC1
-    statement: 'AC1: the defect derivation returns all nine kinds in order with exact counts for one synthetic graph, and clearing each cause drops its kind to zero -- falsifier: uv run pytest tests/nodes/node_seam_graph_defects_compute/test_golden_chain_seam_graph_defects.py -q --no-cov -k "golden or failing_control"'
+    statement: 'AC1: the defect derivation returns all nine kinds in order with exact counts for one synthetic graph, and clearing each cause drops its kind to zero -- falsifier: uv run pytest tests/nodes/node_seam_graph_defects_compute/test_seam_graph_defects.py -q --no-cov -k "golden or failing_control"'
   - id: AC2
     statement: 'AC2: the facts loader reads topics through the one topic reader, counts a cross-repository import as covered only when the owning repository''s own tests name the module exactly, and refuses an unreadable contract list, a missing checkout, a non-directory and a bad marker pattern by name -- falsifier: uv run pytest tests/nodes/node_seam_graph_defects_compute/test_seam_graph_facts_loader.py -q --no-cov'
   - id: AC3
@@ -42,6 +43,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_seam_graph_defects_compute -q --no-cov
+    cwd: .
+- id: dod-omn24505-ac1-falsifier
+  description: 'AC1: the ticket falsifier runs as written. It fails at the merge base, where the file it names does not exist.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_seam_graph_defects_compute/test_seam_graph_defects.py -q --no-cov -k "golden or failing_control"
     cwd: .
 - id: dod-omn24505-deploy-conditions
   description: 'Deploy probe the hosted runner can run: the node contract at the checked-out commit declares its terminal topic; the line does not exist at the merge base, so the probe fails there.'

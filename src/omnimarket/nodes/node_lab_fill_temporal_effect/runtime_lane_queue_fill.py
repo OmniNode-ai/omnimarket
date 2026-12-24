@@ -8,6 +8,8 @@ queue-load      load queue lines from a file, or ``-`` for stdin, each brief car
                 the load time; ``--held`` stores them without making them placeable. A line the runner's brief check is sure
                 to refuse, or one with no Read at line, is refused here, named with its fix in the answer; the other lines are
                 stored, then exit 65. A brief with ``priority: P0`` on a line of its own goes before every line without it.
+                A line continuing a pull request takes its ``proves:`` labels from the ``delivers`` list of the contract
+                that request's head changes; the answer names each, and each head it could not read (OMN-26961).
                 Each line's ``proves:`` labels are stored as its job's delivers list; a changed list for a lane that claimed
                 is refused and ends the line as ``needs-split``. A code line with a declared site gains, in its brief,
                 the commit-stage ratchets of the target repository's base branch that cover the site
@@ -108,12 +110,19 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_criteria_lines
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     ConfigReader,
+    HeadDeliversReader,
     base_config_reader,
+    base_file_reader,
+    continues_change,
     controller_kept_out_reader,
     delivers_of,
+    head_delivers_of,
+    head_delivers_reader,
     open_labels,
     repo_checks_block,
     watcher_open_changes_reader,
+    with_head_delivers,
+    without_head_delivers,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.step_runner import (
     ENV_STEP_KEY,
@@ -291,7 +300,9 @@ def already_met_reader(
     )
     write = ledger_appender(config, environ)
 
-    def read(line: ModelLaneQueueLine, start_by: datetime) -> str | None:
+    def read(
+        line: ModelLaneQueueLine, start_by: datetime, hold: Callable[[], bool]
+    ) -> str | None:
         # The reading may take its whole limit, and the job must still be placeable after it.
         if now() + timedelta(seconds=handler.time_limit_seconds) > start_by:
             sys.stderr.write(f"lane-queue READ-FIRST {line.lane}: no time left\n")
@@ -308,12 +319,20 @@ def already_met_reader(
         if result.verdict is EnumAlreadyMet.PROCEED:
             sys.stderr.write(f"lane-queue READ-FIRST {line.lane}: {result.reason}\n")
             return None
+        # The reading may outlast the lease: a line another placer holds now gets no row from this step.
+        if not hold():
+            sys.stderr.write(
+                f"lane-queue READ-FIRST {line.lane}: the lease was lost during the reading, no row\n"
+            )
+            return None
         row = already_met_row(line, result, now())
         refused = write(row, str(uuid5(NAMESPACE_URL, f"onex:already-met:{row}")))
         if refused:
+            # A line is closed only with its receipt: with no row the job is placed as before.
             sys.stderr.write(
-                f"lane-queue LEDGER-ROW-LOST {line.lane} already-met: {refused}\n"
+                f"lane-queue READ-FIRST {line.lane}: the already-met row was refused, placing: {refused}\n"
             )
+            return None
         return f"{ALREADY_MET_REASON_PREFIX}: head={result.head}"
 
     return read
@@ -1214,6 +1233,48 @@ def _load_settings(queue: HandlerFloorFillWorkQueue) -> dict[str, Any]:
     }
 
 
+def _with_head_delivers(
+    config: Mapping[str, Any],
+    queue: HandlerFloorFillWorkQueue,
+    env: Mapping[str, str],
+    now: Callable[[], datetime],
+    text: str,
+    read: HeadDeliversReader,
+) -> tuple[str, dict[str, list[str]], list[dict[str, str]]]:
+    """The load's text with each continuing line's ``proves:`` replaced by its head contract's delivers list, the lists
+    used, and each line whose head was not read. A claimed job keeps the list it claimed: its head moves under it."""
+    out: list[str] = []
+    used: dict[str, list[str]] = {}
+    unread: list[dict[str, str]] = []
+    for raw in text.splitlines():
+        cells = raw.split("\t")
+        if raw.startswith("#") or len(cells) < 6:
+            out.append(raw)
+            continue
+        lane, ticket, pr = cells[0], cells[1], cells[4]
+        written = cells[5].replace("\\n", "\n")
+        brief = without_head_delivers(written)
+        if continues_change(pr, brief) and re.fullmatch(r"OMN-\d+", ticket):
+            found = read(pr, ticket)
+            labels = found.labels
+            held = _stored_delivers(queue, lane)
+            if (
+                held is not None
+                and held != (labels or delivers_of(brief))
+                and _has_claimed(config, queue, lane, env, now())
+            ):
+                labels = held if head_delivers_of(_brief_of(queue, lane)) else ()
+            elif found.unread:
+                unread.append({"lane": lane, "reason": found.unread})
+            if labels:
+                brief = with_head_delivers(brief, labels)
+                used[lane] = list(labels)
+        if brief != written:
+            cells[5] = brief.replace("\n", "\\n")
+        out.append("\t".join(cells))
+    return "".join(f"{line}\n" for line in out), used, unread
+
+
 def load_text(
     config: Mapping[str, Any],
     queue: HandlerFloorFillWorkQueue,
@@ -1224,21 +1285,26 @@ def load_text(
     held: bool = False,
 ) -> tuple[dict[str, Any], tuple[ModelLineRefusal, ...]]:
     """The one load of queue lines, ``queue-load``'s: the intake checks, the store, the refusal rows."""
+    clones = config["pr_state"]
+    at_base = (Path(str(clones["clone_root"])), int(clones["git_timeout_seconds"]))
+    text, from_head, head_unread = _with_head_delivers(
+        config,
+        queue,
+        env,
+        now,
+        text,
+        head_delivers_reader(env, *at_base),
+    )
     lines, refused = split_lines(
         text,
         controller_kept_out_reader(env),
         require_read_at=True,
         open_changes=watcher_open_changes_reader(env),
         **_load_settings(queue),
+        base_file=base_file_reader(*at_base),
     )
     lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
-    clones = config["pr_state"]
-    lines = _with_repo_checks(
-        lines,
-        base_config_reader(
-            Path(str(clones["clone_root"])), int(clones["git_timeout_seconds"])
-        ),
-    )
+    lines = _with_repo_checks(lines, base_config_reader(*at_base))
     added = queue.enqueue_documents(lines, held=held)
     loaded = _stamp(now())
     for lane in lines:
@@ -1260,6 +1326,10 @@ def load_text(
         "refused_names": [each.lane for each in refused],
         "refused": [each.model_dump() for each in refused],
     }
+    if stored_from_head := {k: v for k, v in from_head.items() if k in lines}:
+        answer["head_delivers"] = stored_from_head
+    if head_unread:
+        answer["head_delivers_unread"] = head_unread
     return answer, tuple(refused)
 
 

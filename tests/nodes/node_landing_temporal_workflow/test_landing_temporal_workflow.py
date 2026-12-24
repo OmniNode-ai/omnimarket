@@ -372,5 +372,6 @@ def test_landing_temporal_workflow_contract_decides_only_and_names_node_commands
     for argv in cfg["steps"].values():
         assert argv[:3] == ["{python}", "-m", NODE]
     plan = build_plan(cfg)
-    assert plan.steps.decide[0] == sys.executable
+    # the stored plan names no checkout: the worker that serves the step puts in its own interpreter (OMN-28211)
+    assert plan.steps.decide[0] == "{python}"
     assert plan.act_kinds == ("merge",)

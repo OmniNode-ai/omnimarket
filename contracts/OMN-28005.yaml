@@ -3,7 +3,7 @@ ticket_id: OMN-28005
 title: RSD arm assignment with a one-in-five control and a per-arm outcomes report
 summary: node_rsd_arm_outcomes_compute reports, per RSD arm and for the 14-day baseline of the current process, the hand-offs, reds, time to merge, lane-hours, spend, reopens, blocked outcomes and the pre-registered primary outcome with n. The lane brief that assigns the arm is in the internal plugin under the same ticket. node_rsd_arm_facts_compute produces the merge facts and the reopen facts that report reads, from the PR watcher state, the ledger hand-off rows and a ticket's recorded state changes.
 delivers:
-- AC13
+- AC14
 is_seam_ticket: false
 interface_change: true
 interfaces_touched:
@@ -38,6 +38,8 @@ requirements:
   acceptance:
   - id: AC13
     statement: 'AC13: a ledger rows read of a window returns every row of the window whatever window was read before it, and the RSD outcomes report exits 2 and prints no report when a whole day of its read holds fewer rows than the declared floor -- falsifier: uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_window_later_until_omn28005.py tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes_history_floor.py -q, failing at the merge base'
+  - id: AC14
+    statement: 'AC14: the daily RSD outcomes read keeps each closed day of its range on the host and asks the store only for the days after the kept ones, asks for them a part at a time so a read that ends on a part keeps the parts before it, a day below the floor is never kept, the report over the kept and fresh rows equals the report over a whole read, a row that reaches the store after its day was kept is named in the report as not covered, and a --now ahead of the clock keeps no day the clock has not closed -- falsifier: uv run pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes_history_cache.py -q, failing at the merge base'
 evidence_requirements:
 - kind: tests
   description: The node's focused test file.
@@ -179,10 +181,26 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_window_later_until_omn28005.py tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes_history_floor.py tests/unit/nodes/node_work_ledger_reader_effect/test_reader_window_slices_and_out_omn27273.py -q --no-cov -p no:randomly
     cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28005-ac14-history-cache
+  description: The pytest cases read a range twice a day apart and require the second store read to start after the kept days, a day below the floor read again, a timed-out part keeping the parts before it, the same rows and report as a whole read, a late row of a kept day named as not covered, a late row of an open day picked up, a --now ahead of the clock keeping no open day, a failed tail read printing no report, and the tick's cache under its state directory. The test module does not import at the merge base.
+  source: manual
+  binds_ac:
+  - AC14
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes_history_cache.py -q --no-cov -p no:randomly
+    cwd: .
 - id: dod-omn28005-history-read-deploy-probe
   description: 'Deploy probe, runnable on the hosted runner with no lab route: the pushed head carries the history floor, which the merge base does not.'
   source: manual
   checks:
   - check_type: command
     check_value: grep -qF 'def short_history_days(' src/omnimarket/nodes/node_rsd_arm_outcomes_compute/handlers/handler_rsd_arm_outcomes.py
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28005-history-cache-deploy-probe
+  description: 'Deploy probe, runnable on the hosted runner with no lab route: the pushed head names the rows its history cache does not cover, which the merge base does not.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: "grep -qF 'NOT COVERED: a row stamped on a kept day' src/omnimarket/nodes/node_rsd_arm_outcomes_compute/runtime_rsd_arm_outcomes.py"
     cwd: ${OMNI_HOME}/omnimarket

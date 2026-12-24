@@ -23,6 +23,8 @@ from typing import Any
 
 import yaml
 
+from omnimarket.inference.provider_response_error import provider_error_from_body
+
 _NODE = "omnimarket.nodes.node_llm_delegation_call_effect"
 
 DEFAULT_MAX_FILE_BYTES = 256 * 1024
@@ -189,7 +191,8 @@ def run_tool_loop(
     ``post`` sends one chat-completion payload and returns the transport
     response. A model or endpoint that refuses the ``tools`` field is asked
     again without it, so it still answers in text. At the call limit the model
-    is asked once more with no tools. Returns the final response and every call.
+    is asked once more with no tools. A reply in which the server reports an error
+    is the final one. Returns the final response and every call.
     """
     messages: list[dict[str, Any]] = list(payload["messages"])
     sent = {**payload, "messages": messages, "tools": tools.schemas()}
@@ -202,6 +205,9 @@ def run_tool_loop(
             raise
         return post(payload), ()
     while True:
+        # An error that comes half way can cut off what the model asks for.
+        if provider_error_from_body(response.json_body) is not None:
+            return response, tuple(recorded)
         choices = response.json_body.get("choices") or []
         message = choices[0].get("message", {}) if choices else {}
         calls = message.get("tool_calls") or []

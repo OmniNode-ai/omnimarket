@@ -151,14 +151,14 @@ class DelegationBudgetReadingsProjectionWriter(BaseProjectionRunner):
         topic = request.topic_or(topics[0] if topics else "")
         meta = request.message_meta(topic)
         data = {**request.payload, "_topic": topic}
-        if acknowledge_boundary_failure_terminal(
-            data,
-            node="node_projection_delegation_budget_readings",
-            fallback_id=meta.fallback_id,
-        ):
-            # OMN-27557: answered before the pool opens; it has no budget to record.
-            return {"rows_upserted": 0, "row": None}
         with log_delivery_duration("node_projection_delegation_budget_readings", topic):
+            if acknowledge_boundary_failure_terminal(
+                data,
+                node="node_projection_delegation_budget_readings",
+                fallback_id=meta.fallback_id,
+            ):
+                # OMN-27557: answered before the pool opens; it has no budget to record.
+                return {"rows_upserted": 0, "row": None}
             return asyncio.run(self._project_one_message(data, meta))
 
     async def _project_one_message(

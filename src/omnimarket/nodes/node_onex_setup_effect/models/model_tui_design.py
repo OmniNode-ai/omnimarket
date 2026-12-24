@@ -506,6 +506,22 @@ class ModelTuiDocker(BaseModel):
     failed: str
 
 
+class ModelTuiSteps(BaseModel):
+    """What the live line says at each step of a task (OMN-26620 AC197)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: Until the task tells its first step, and while a cloud task runs.
+    starting: str = Field(min_length=1)
+    cloud: str = Field(min_length=1)
+    #: The steps a task tells; ``{model}`` is the model that the step is about.
+    choosing: str = Field(min_length=1)
+    asking: str = Field(min_length=1)
+    thinking: str = Field(min_length=1)
+    writing: str = Field(min_length=1)
+    checking: str = Field(min_length=1)
+
+
 class ModelTuiActivity(BaseModel):
     """The live line while a task runs, as coding agents' CLIs show (OMN-23413)."""
 
@@ -514,11 +530,17 @@ class ModelTuiActivity(BaseModel):
     #: Spinner frames, shown in turn every ``frame_seconds``.
     frames: tuple[str, ...] = Field(min_length=2)
     frame_seconds: float = Field(gt=0)
-    #: Words for what is happening, shown in turn every ``verb_seconds``.
-    verbs: tuple[str, ...] = Field(min_length=1)
-    verb_seconds: float = Field(gt=0)
+    steps: ModelTuiSteps
     #: ``{frame}``, ``{verb}`` and ``{seconds}`` are filled in.
     line: str = Field(min_length=1)
+    #: The same line once the model writes, with its ``{tokens}``.
+    line_tokens: str = Field(min_length=1)
+    tokens: str
+    tokens_one: str
+    #: Around the tokens while they are an estimate.
+    tokens_about: str
+    #: Stands over an answer that has not passed its quality check yet.
+    unchecked: str = Field(min_length=1)
     #: The task's path drawn after the line, a dot travelling it; ``{model}``
     #: is the model tried first, or ``flow_auto`` when Auto picks.
     flow: tuple[str, ...] = ()
@@ -754,6 +776,8 @@ class ModelTuiDoctorPage(BaseModel):
     heading_optional: str = Field(min_length=1)
     optional: list[str] = Field(default_factory=list)
     wait_for_model: list[str] = Field(default_factory=list)
+    #: The check that says whether a model is set up (AC195).
+    model_check: str = Field(min_length=1)
 
 
 class ModelTuiMeteringPage(BaseModel):
@@ -790,6 +814,8 @@ class ModelTuiDiagram(BaseModel):
     compact_outcomes: tuple[str, str, str]
     pulse: bool = True
     pulse_seconds: float = Field(default=0.3, gt=0.05, le=2.0)
+    #: How long it moves before it is still (OMN-26620 AC200: within 10 s).
+    pulse_for_seconds: float = Field(default=8.4, gt=0.0, lt=10.0)
 
 
 class ModelTuiGuideStep(BaseModel):

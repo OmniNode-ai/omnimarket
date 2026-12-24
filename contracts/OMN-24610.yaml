@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-24610
 title: Host hygiene job can be asked to run once on demand and leaves held computers alone
 summary: The merged change of OMN-24557 only let the overlay model of node_host_hygiene_orchestrator carry the shared event_bus key. A review found that an on-demand call through onex run-node still cannot work, because the command is published to the first subscribed topic of the node's contract (the host disk reading topic) and answered only by a terminal event with the caller's correlation id, and the node had neither. This change gives the node its own request topic as the first subscribed topic, a request model and a handler that run the same decision, dispatch and run event code as the scheduled tick without asking the schedule gate or moving its last-run time, and a terminal run event under the caller's correlation id (a typed refusal when the overlay cannot be read). A host that its own capacity guard holds is left alone by the decision compute instead of being read as unread, the held fact is fed by a small injected port over the existing capacity advertisement reader, and an event_bus lane that differs from the lab_work bus lane is refused by the overlay model. Not in this change - the cleanup rules, the schedule, the dispatch, the overlays repository settings and the bus-backed advertisement source for the running node.
+delivers:
+- AC3
 is_seam_ticket: true
 interface_change: true
 interfaces_touched:
@@ -57,6 +59,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_host_hygiene_decision_compute/test_held_host.py tests/unit/nodes/node_host_hygiene_orchestrator/test_hold_reader.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
+- id: dod-omn24610-ac3-deployed
+  description: 'AC3 as deployed: with no hold reader injected, a capacity advertisement the node receives on its own subscription holds the host and it is sent no cleanup, on the on-demand route and on a runtime tick over the in-memory bus.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_host_hygiene_orchestrator/test_on_demand_run.py tests/chains/host_hygiene -q -n 0 --no-cov -p no:cacheprovider -k advertise
+    cwd: .
 - id: dod-omn24610-ac4
   description: 'AC4: the overlay model refuses an event_bus lane that differs from the lab_work bus lane; the nested unknown-key test now fails on the model before the event_bus field.'
   source: manual
@@ -82,4 +93,13 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24610 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_host_hygiene_orchestrator/test_on_demand_seam.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn24610-contract-loads
+  description: 'The caller_owed block this ticket wrote into node_host_hygiene_orchestrator landed 34 minutes before omnimarket#8645 wrote a second one for OMN-28213 AC3, so the contract carried two caller_owed keys in one mapping and the strict loader refused every catalog build. One block is left, the one OMN-28213 AC3 owns, and the contract loads.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_node_contracts_unique_keys_omn28116.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
