@@ -90,7 +90,6 @@ from pathlib import Path
 from typing import Any, Final
 
 import click
-from omnibase_core.enums.enum_core_error_code import EnumCoreErrorCode
 from omnibase_core.errors.model_onex_error import ModelOnexError
 from omnibase_infra.gateway.client.store_gateway_credential import (
     StoreGatewayCredential,
@@ -120,12 +119,11 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.cloud_receipt import (
     _assert_receipt_is_for,
     _fail,
     _failure_attribution_lines,
-    _login_command,
     _named_by_gateway,
     _needs_a_key,
+    _refusal_line,
     _same_gateway,
     _sign_in_first,
-    _where,
     _write_receipt_files,
     _write_run_files,
 )
@@ -247,21 +245,6 @@ def _signed_in(onex_home: Path | None, environment_name: str) -> bool:
         return store.load(environment_name) is not None
     except Exception:  # a damaged sign-in is no sign-in
         return False
-
-
-def _refusal_line(exc: ModelOnexError, onex_home: Path | None) -> str:
-    """The line for a failed cloud call. A key the gateway refuses is one plain
-    sentence naming the environment and the fix, never the gateway's error code or
-    its own text; anything else keeps its message."""
-    if exc.error_code != EnumCoreErrorCode.AUTHENTICATION_ERROR:
-        return str(exc)
-    environment, _ = _run_environment(onex_home)
-    if environment is None:
-        return str(exc)
-    return (
-        f"{_where(environment)} did not accept your cloud key: run "
-        f"{_login_command(environment)} and paste a new one from your OmniNode dashboard."
-    )
 
 
 def _resolve_credential(
@@ -458,7 +441,7 @@ def cloud_login(
             tenant_slug=tenant_slug, api_key=api_key, base_url=base_url
         )
     except ModelOnexError as exc:
-        raise _fail(_refusal_line(exc, onex_home)) from exc
+        raise _fail(_refusal_line(exc, _run_environment(onex_home)[0])) from exc
 
     click.echo(f"Stored the OmniNode API key for {base_url} (tenant '{tenant_slug}').")
     click.echo("Key written by reference to ~/.onex/credentials.json (mode 0600).")
@@ -702,7 +685,7 @@ def cloud_delegate(
             )
             receipt = client.receipt(workflow_id, runner_identity=identity)
     except ModelOnexError as exc:
-        raise _fail(_refusal_line(exc, onex_home)) from exc
+        raise _fail(_refusal_line(exc, _run_environment(onex_home)[0])) from exc
 
     # Both envelopes bind to the submission before the first byte is written.
     _assert_binds_to_submission(status, kind="terminal status", ack=ack)
@@ -892,7 +875,7 @@ def cloud_receipt(
             receipt = client.receipt(canonical_workflow_id, runner_identity=identity)
     except ModelOnexError as exc:
         # OMN-27629 (re-review of 77c566ef): the same plain sentence as delegate.
-        raise _fail(_refusal_line(exc, onex_home)) from exc
+        raise _fail(_refusal_line(exc, _run_environment(onex_home)[0])) from exc
 
     _assert_receipt_is_for(receipt, requested=workflow_id)
 
