@@ -3,7 +3,9 @@
 """Run each criterion's falsifier on the default branch head, and read it as met only when a test ran and passed.
 
 A run that executed a test's own handler in place of a node handler is not met either (``rsd_stand_in_watch``).
-Every doubt answers PROCEED: the job then does its work as it would have. A command is never given to a shell; it is
+Every doubt answers PROCEED: the job then does its work as it would have. So does a pass that could not prove the
+criterion: a line that places its test in another repository than the worktree's, and a command that selects a whole
+file or folder that neither a merged contract of the ticket nor a merged commit naming it ties to the work. A command is never given to a shell; it is
 split into an argv that must start with an allowed pytest runner and carry only the arguments listed here.
 A command written without backticks ends at the first word a pytest command cannot hold, and one that cannot be cut
 without doubt is not run. Every known spelling of pytest is run with an allowed runner, never with the written one.
@@ -20,6 +22,7 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
+from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
@@ -31,6 +34,12 @@ from omnimarket.handlers.overlay_store.customer_path_settings import load_store_
 from omnimarket.handlers.overlay_store.declared_source import (
     resolve_declared_overlay_store,
 )
+from omnimarket.nodes.node_dod_verify.services.ac_binding_retirements import (
+    resolve_retirements,
+)
+from omnimarket.nodes.node_dod_verify.services.contract_subject import (
+    github_repository_from_remote,
+)
 from omnimarket.nodes.node_rsd_read_first_effect.models import (
     EnumReadFirstVerdict,
     ModelReadFirstReading,
@@ -38,6 +47,7 @@ from omnimarket.nodes.node_rsd_read_first_effect.models import (
     ModelReadFirstResult,
     ModelReadFirstSettings,
 )
+from omnimarket.occ_contract_pin import canonical_ac_label
 from omnimarket.occ_criterion_units import DEFAULT_CRITERION_POLICY, criterion_units
 
 if TYPE_CHECKING:
@@ -100,6 +110,17 @@ _OTHER_COMMANDS = frozenset(
     ]
 )
 _FURTHER_STEP = re.compile(r"\b(?:plus|then)\b|, or the\b")
+# A branch of the remote, as prose writes it: "fails at origin/dev".
+_REMOTE_BRANCH = re.compile(r"origin/[^\s:]+(?<!\.py)")
+# A repository is recognised by its shape, never by a list of names; a dotted name or a path is not one.
+_REPOSITORY = r"(?:omni|onex|knowledge)[\w-]*"
+_NAMED = re.compile(
+    rf"\b(?:in|of|from|against|at)\s+(?:omni[\w-]*-ai/)?({_REPOSITORY})(?![\w/-]|\.\w)"
+    r"|(?<![\w-])([\w-]+)\s+(?:repository|repositories|repos?|clones?|worktrees?|checkouts?)(?![\w/-]|\.\w)",
+    re.IGNORECASE,
+)
+_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_WOULD_NOT_PROVE = "its pass would not prove the criterion"
 
 
 class _ProceedError(Exception):
@@ -159,6 +180,8 @@ def _left_out(rest: str) -> bool:
 
 def _is_path(word: str) -> bool:
     """Whether a word is a test path or a test id."""
+    if _REMOTE_BRANCH.fullmatch(word):
+        return False
     return "/" in word or "::" in word or word.endswith(".py") or word == "tests"
 
 
@@ -188,6 +211,12 @@ def _names_an_entry(rest: str, worktree: Path) -> bool:
     words = (word.strip("\"'`.,;:()") for word in rest.split())
     word = next((word for word in words if word not in ("", "--", "and")), "")
     return bool(word) and (worktree / word).exists()
+
+
+def _broken_filter(rest: str) -> bool:
+    """Whether the word straight after a filter's value reads as the rest of it: ``-k some_case other_case``."""
+    word = next(iter(rest.split()), "").lstrip("\"'`*").rstrip("\"'`*.,;:)")
+    return "_" in word and not re.fullmatch(_REPOSITORY, word, re.IGNORECASE)
 
 
 def _plain_command(
@@ -244,6 +273,7 @@ def _plain_command(
     if (
         valued
         or (filtered and following and following[0] in ("or", "and", "not"))
+        or (filtered and _broken_filter(rest))
         or _SHELL.search(falsifier[:end])
         or _left_out(rest)
         or _names_an_entry(rest, worktree)
@@ -280,11 +310,21 @@ def _commands(
     return spans
 
 
+@dataclass(frozen=True, slots=True)
+class _Criterion:
+    """One requested criterion as quoted, with the commands of its falsifier as written."""
+
+    label: str
+    text: str
+    falsifier: str
+    commands: tuple[str, ...]
+
+
 def _quoted_criteria(
     request: ModelReadFirstRequest,
     runners: tuple[tuple[str, ...], ...],
-) -> list[tuple[str, tuple[str, ...]]]:
-    """Each requested label with the commands of its falsifier, as written."""
+) -> list[_Criterion]:
+    """Each requested label with its quoted criterion and the commands of its falsifier."""
     try:
         text = Path(request.criteria_file).read_text(encoding="utf-8")
     except (OSError, UnicodeError) as exc:
@@ -298,19 +338,15 @@ def _quoted_criteria(
         )
     body = "\n".join(re.sub(r"^\s*>\s?", "", line) for line in text.splitlines())
     units = criterion_units(f"## Acceptance criteria\n{body}", DEFAULT_CRITERION_POLICY)
-    found: list[tuple[str, tuple[str, ...]]] = []
+    found: list[_Criterion] = []
     for label in request.labels:
         matching = [u for u in units if (u.label or "").lower() == label.lower()]
         if len(matching) != 1:
             count = "no" if not matching else "more than one"
             raise _ProceedError(f"{label}: {count} quoted criterion line")
-        spans = _commands(
-            label,
-            matching[0].falsifier or "",
-            runners,
-            Path(request.worktree),
-        )
-        found.append((label, spans))
+        falsifier = matching[0].falsifier or ""
+        spans = _commands(label, falsifier, runners, Path(request.worktree))
+        found.append(_Criterion(label, matching[0].text, falsifier, spans))
     return found
 
 
@@ -345,6 +381,155 @@ def _default_branch_head(worktree: Path, deadline: float) -> str:
             "the worktree is not at the default branch head (origin/HEAD)"
         )
     return head
+
+
+def _named_repositories(falsifier: str, commands: tuple[str, ...]) -> list[str]:
+    """The repositories the prose around the commands names, in order; "this repository" names none."""
+    prose = falsifier
+    for command in commands:
+        prose = prose.replace(command, " ", 1)
+    prose = re.sub(r"[`*]|'s\b", "", _LINK.sub(r"\1", prose))
+    names = (match.group(1) or match.group(2) for match in _NAMED.finditer(prose))
+    return list(dict.fromkeys(name for name in names if name.lower() != "this"))
+
+
+def _refuse_another_repository(
+    criterion: _Criterion, worktree: Path, deadline: float
+) -> None:
+    """Raise when the line places its test anywhere but in the repository the worktree's ``origin`` names."""
+    named = _named_repositories(criterion.falsifier, criterion.commands)
+    if not named:
+        return
+    url = _git(worktree, deadline, "remote", "get-url", "origin")
+    repository = github_repository_from_remote(url) if url else None
+    own = repository.split("/")[-1] if repository else ""
+    for name in named:
+        if name.lower().replace("-", "_") != own.lower().replace("-", "_"):
+            raise _ProceedError(
+                f"{criterion.label}: the falsifier places its test in '{name}', not shown to be this "
+                f"worktree's repository, so {_WOULD_NOT_PROVE}"
+            )
+
+
+def _whole_paths(command: str, runners: tuple[tuple[str, ...], ...]) -> tuple[str, ...]:
+    """The paths of a command that selects a whole file or folder: no ``-k``, and a path without ``::``."""
+    end = _runner_end(command, runners)
+    words = iter(shlex.split(command[end:])) if end is not None else iter(())
+    paths: list[str] = []
+    for word in words:
+        if word.startswith("-k"):
+            return ()
+        if word in _VALUED:
+            next(words, None)
+        elif not word.startswith("-"):
+            paths.append(word)
+    if all("::" in path for path in paths):
+        return ()
+    return tuple(path.split("::", 1)[0] for path in paths)
+
+
+def _criterion_words(text: str, label: str) -> str:
+    """A criterion's words before its falsifier, without label, white space, link marks, backticks and bold marks."""
+    cut = max(
+        text.lower().rfind(marker)
+        for marker in DEFAULT_CRITERION_POLICY.falsifier_markers
+    )
+    words = text[:cut] if cut >= 0 else text
+    words = "".join(re.sub(r"`|\*\*|__", "", _LINK.sub(r"\1", words)).split())
+    words = re.sub(rf"^{re.escape(label)}(?!\d)", "", words, flags=re.IGNORECASE)
+    return words.strip(":-\u2013\u2014.;,(")
+
+
+def _contract_binds(document: str, criterion: _Criterion) -> bool:
+    """Whether a contract binds the label, live, and holds the quoted criterion's words for it."""
+    wanted = canonical_ac_label(criterion.label)
+    try:
+        contract = yaml.safe_load(document)
+        items = [i for i in contract["dod_evidence"] if isinstance(i, dict)]
+        retired = resolve_retirements(items).pairs
+        bound = any(
+            canonical_ac_label(str(raw)) == wanted
+            and (item["id"], wanted) not in retired
+            for item in items
+            for raw in item.get("binds_ac") or ()
+        )
+        held = [
+            entry if isinstance(entry, str) else str(entry["statement"])
+            for requirement in contract["requirements"]
+            for entry in requirement["acceptance"]
+            if canonical_ac_label(entry if isinstance(entry, str) else str(entry["id"]))
+            == wanted
+        ]
+    except (yaml.YAMLError, AttributeError, KeyError, TypeError, ValueError):
+        return False
+    words = _criterion_words(criterion.text, criterion.label)
+    return bool(wanted and words and bound and held) and all(
+        _criterion_words(one, criterion.label) == words for one in held
+    )
+
+
+def _ticket_changed(
+    ticket: str, paths: tuple[str, ...], worktree: Path, deadline: float
+) -> bool:
+    """Whether a commit of this head that names the ticket as a whole word changed a file the paths select."""
+    if not re.fullmatch(r"[A-Za-z]+-\d+", ticket):
+        return False
+    log = _git(
+        worktree,
+        deadline,
+        "-c",
+        "core.quotePath=false",
+        "log",
+        "--extended-regexp",
+        f"--grep=(^|[^A-Za-z0-9_]){ticket}($|[^A-Za-z0-9_])",
+        "--diff-merges=off",
+        "--diff-filter=d",
+        "--name-only",
+        "--relative",
+        "--format=",
+        "HEAD",
+    )
+    changed = (log or "").splitlines()
+    for path in paths:
+        selected = PurePosixPath(path).as_posix()
+        if not (worktree / path).is_dir():
+            if selected in changed:
+                return True
+            continue
+        folder = "" if selected == "." else f"{selected}/"
+        # A folder selects its test modules, not every file it holds.
+        for name in changed:
+            file = PurePosixPath(name).name
+            tested = file.startswith("test_") or file.endswith("_test.py")
+            if name.startswith(folder) and file.endswith(".py") and tested:
+                return True
+    return False
+
+
+def _refuse_unproven(
+    ticket: str,
+    criterion: _Criterion,
+    runners: tuple[tuple[str, ...], ...],
+    worktree: Path,
+    deadline: float,
+) -> None:
+    """Raise when a command selects a whole file or folder and nothing merged ties its pass to the criterion."""
+    whole = [
+        (command, paths)
+        for command in criterion.commands
+        if (paths := _whole_paths(command, runners))
+    ]
+    if not whole:
+        return
+    document = _git(worktree, deadline, "show", f"HEAD:contracts/{ticket}.yaml")
+    if document is not None and _contract_binds(document, criterion):
+        return
+    for command, paths in whole:
+        if not _ticket_changed(ticket, paths, worktree, deadline):
+            raise _ProceedError(
+                f"{criterion.label}: `{command}` selects a whole file or folder that no merged contract "
+                f"or commit of {ticket} ties to it, so {_WOULD_NOT_PROVE}"
+            )
 
 
 def _argv(
@@ -517,11 +702,18 @@ class HandlerRsdReadFirst:
             criteria = _quoted_criteria(request, allowed)
             head = _default_branch_head(worktree, deadline)
             # Every command is checked before any runs.
-            runs = [
-                (label, command, _argv(label, command, allowed, worktree))
-                for label, written in criteria
-                for command in (_as_run(text, allowed) for text in written)
-            ]
+            runs = []
+            for criterion in criteria:
+                _refuse_another_repository(criterion, worktree, deadline)
+                runs += [
+                    (
+                        criterion.label,
+                        command,
+                        _argv(criterion.label, command, allowed, worktree),
+                    )
+                    for command in (_as_run(c, allowed) for c in criterion.commands)
+                ]
+                _refuse_unproven(request.ticket, criterion, allowed, worktree, deadline)
             with tempfile.TemporaryDirectory(prefix="rsd-read-first-") as scratch:
                 plugin = resources.files(_PACKAGE).joinpath(f"{_WATCH_PLUGIN}.py")
                 Path(scratch, f"{_WATCH_PLUGIN}.py").write_bytes(plugin.read_bytes())
