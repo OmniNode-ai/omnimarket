@@ -311,6 +311,8 @@ def test_the_contract_declares_the_host_unit_and_the_installer_schedules_it() ->
     declared = find(installer)
     assert declared is not None
     assert declared["schedule"]["start_interval"] > 0
+    # The alarm delivery the tick calls refuses to run with no declared state root.
+    assert declared["environment"]["ONEX_STATE_DIR"] == "{registry_root}/.onex_state"
     assert str(declared["module"]).startswith(
         "omnimarket.nodes.node_ci_job_record_collect_effect."
     )
@@ -376,3 +378,133 @@ def test_declared_below_computed_reads_stored_records_and_the_newest_limit(
         now=_NOW + timedelta(minutes=10),
     )
     assert raised.declared_below_computed == ()
+
+
+class _SlowLogs(_Logs):
+    """Worker logs whose every read costs ``seconds`` on the injected clock."""
+
+    def __init__(self, logs: dict[str, str], seconds: float) -> None:
+        super().__init__(logs)
+        self.seconds = seconds
+        self.elapsed = 0.0
+        self.reads: list[str] = []
+
+    def read(self, name: str, **_: float) -> str:
+        self.elapsed += self.seconds
+        self.reads.append(name)
+        return self.logs[name]
+
+
+def _backlog(count: int) -> dict[str, str]:
+    """``count`` finished successful jobs over 16 runner containers, newest last."""
+    return {
+        f"r{i % 16}/Worker_{_START + timedelta(seconds=i):%Y%m%d-%H%M%S}-utc.log": _log(
+            i, 10, "Succeeded"
+        )
+        for i in range(count)
+    }
+
+
+def _slow_handler(
+    tmp_path: Path, logs: _SlowLogs, deliver: _Deliver
+) -> HandlerCiJobRecordCollect:
+    return HandlerCiJobRecordCollect(
+        logs=logs,
+        limits=_Limits(),
+        state_dir=tmp_path,
+        deliver=deliver,
+        clock=lambda: logs.elapsed,
+    )
+
+
+def test_probe_reads_bounded_to_one_log_on_a_host_holding_over_1000(
+    tmp_path: Path,
+) -> None:
+    logs = _SlowLogs(_backlog(1200), seconds=1.0)
+    handler = _slow_handler(tmp_path, logs, _Deliver())
+
+    result = handler.handle(ModelCiJobCollectRequest(now=_NOW, probe=True))
+
+    assert len(logs.reads) == 1
+    assert (result.read, result.stored) == (1, 0)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_probe_reads_bounded_even_when_that_log_is_already_seen(
+    tmp_path: Path,
+) -> None:
+    logs = _SlowLogs(_backlog(1), seconds=1.0)
+    handler = _slow_handler(tmp_path, logs, _Deliver())
+    handler.handle(ModelCiJobCollectRequest(now=_NOW))
+
+    handler.handle(ModelCiJobCollectRequest(now=_NOW, probe=True))
+
+    assert len(logs.reads) == 2
+
+
+def test_a_backlog_drains_over_ticks_that_stay_inside_the_unit_limit(
+    tmp_path: Path,
+) -> None:
+    installer = yaml.safe_load(
+        (
+            _ROOT
+            / "src/omnimarket/nodes/node_host_installer_registry_units/contract.yaml"
+        ).read_text()
+    )
+    unit_limit = installer["units"]["ci-job-record-collect-systemd"]["schedule"][
+        "run_timeout_s"
+    ]
+    logs = _SlowLogs(_backlog(1200), seconds=1.0)
+    handler = _slow_handler(tmp_path, logs, _Deliver())
+
+    stored = 0
+    for tick in range(20):
+        began = logs.elapsed
+        result = handler.handle(
+            ModelCiJobCollectRequest(now=_NOW + timedelta(minutes=10 * tick))
+        )
+        # The slowest read that may start at the budget's edge still ends inside the unit limit.
+        assert (
+            logs.elapsed
+            - began
+            + ModelCiJobCollectRequest(now=_NOW).read_timeout_seconds
+            < unit_limit
+        )
+        if tick == 0:
+            # Newest first: a fresh cut is read before old history.
+            assert logs.reads[0] == max(logs.logs, key=lambda n: n.split("/")[1])
+            assert result.deferred == 1200 - result.read > 0
+        stored += result.stored
+        if not result.deferred:
+            break
+
+    assert (stored, len(_records(tmp_path)), result.deferred) == (1200, 1200, 0)
+    assert len(logs.reads) == 1200
+    assert (tmp_path / "last-run.json").exists()
+
+
+def test_alarms_past_the_tick_budget_wait_for_the_next_tick(tmp_path: Path) -> None:
+    logs = _SlowLogs(
+        {f"r1/Worker_{i:04d}.log": _log(i, 41) for i in range(3)}, seconds=1.0
+    )
+    deliver = _Deliver()
+
+    def slow_deliver(
+        request: ModelLabAlarmDeliveryRequest,
+    ) -> ModelLabAlarmDeliveryResult:
+        logs.elapsed += 1000
+        return deliver(request)
+
+    handler = HandlerCiJobRecordCollect(
+        logs=logs,
+        limits=_Limits(),
+        state_dir=tmp_path,
+        deliver=slow_deliver,
+        clock=lambda: logs.elapsed,
+    )
+
+    first = handler.handle(ModelCiJobCollectRequest(now=_NOW))
+    second = handler.handle(ModelCiJobCollectRequest(now=_NOW))
+
+    assert (first.alarms_raised, first.alarms_deferred) == (1, 2)
+    assert (second.alarms_raised, second.alarms_deferred) == (1, 1)

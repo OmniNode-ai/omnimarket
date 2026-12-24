@@ -95,3 +95,12 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28224 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_sprint_closer_effect tests/nodes/node_dod_verify/test_check_result_test_commands.py -q --no-cov"
         cwd: "."
+  - id: "dod-omn28224-done-in-history"
+    description: "An applied Done is one history entry from the prior state, and one comment follows it."
+    source: "manual"
+    binds_ac: ["AC3"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_done_before_comment.py -k applied_done -q --no-cov"
+        cwd: "."

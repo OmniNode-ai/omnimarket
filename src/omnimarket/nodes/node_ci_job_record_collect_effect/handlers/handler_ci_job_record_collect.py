@@ -4,12 +4,15 @@
 
 The store is one file per job under the unit's state directory. A record is written before its alarm, and the
 alarm has its own delivered marker, so a failed delivery is retried after the runner's container is gone.
+Each tick reads the logs newest first until its read budget is spent and stops starting alarm deliveries once
+its alarm budget is spent, deferring what it did not reach to a later tick.
 """
 
 from __future__ import annotations
 
 import fcntl
 import hashlib
+import time
 from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
@@ -24,6 +27,7 @@ from omnimarket.models.lab_alarm_delivery import (
     ModelLabAlarmDeliveryResult,
 )
 from omnimarket.nodes.node_ci_job_record_collect_effect.handlers.declared_limit_check import (
+    contract_defaults,
     declared_below_computed,
 )
 from omnimarket.nodes.node_ci_job_record_collect_effect.handlers.worker_log_parse import (
@@ -61,11 +65,13 @@ class HandlerCiJobRecordCollect:
         limits: ProtocolDeclaredLimits,
         state_dir: Path,
         deliver: Callable[[ModelLabAlarmDeliveryRequest], ModelLabAlarmDeliveryResult],
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._logs = logs
         self._limits = limits
         self._state_dir = state_dir
         self._deliver = deliver
+        self._clock = clock
 
     def handle(self, request: ModelCiJobCollectRequest) -> ModelCiJobCollectResult:
         if request.probe:
@@ -78,13 +84,28 @@ class HandlerCiJobRecordCollect:
             return result
 
     def _tick(self, request: ModelCiJobCollectRequest) -> ModelCiJobCollectResult:
-        read = stored = unfinished = unknown = hits = 0
+        defaults = contract_defaults()
+        started = self._clock()
+        read = stored = unfinished = unknown = hits = deferred = 0
         unreadable: list[str] = []
         judged: dict[Path, ModelCiJobRecord] = {}
         timeout_s = request.read_timeout_seconds
-        for name in self._logs.names(timeout_s=timeout_s):
+        # Newest first: a fresh cut is read before old history.
+        names = sorted(
+            self._logs.names(timeout_s=timeout_s),
+            key=lambda name: name.rsplit("/", 1)[-1],
+            reverse=True,
+        )
+        if request.probe:
+            names = names[: int(defaults["probe_log_sample"])]
+        for name in names:
             seen = self._state_dir / "seen" / _digest(name)
-            if seen.exists():
+            if not request.probe and seen.exists():
+                continue
+            if not request.probe and self._clock() - started >= float(
+                defaults["tick_read_budget_seconds"]
+            ):
+                deferred += 1
                 continue
             try:
                 parsed = parse_worker_log(self._logs.read(name, timeout_s=timeout_s))
@@ -107,9 +128,13 @@ class HandlerCiJobRecordCollect:
                 stored += 1
             _write(seen, name)
 
-        raised = failed = 0
+        raised = failed = alarms_deferred = 0
         if not request.probe:
-            raised, failed = self._alarm(request)
+            raised, failed, alarms_deferred = self._alarm(
+                request,
+                started=started,
+                budget_s=float(defaults["tick_alarm_budget_seconds"]),
+            )
         return ModelCiJobCollectResult(
             ran_at=request.now,
             read=read,
@@ -120,6 +145,8 @@ class HandlerCiJobRecordCollect:
             limit_hits=hits,
             alarms_raised=raised,
             alarms_failed=failed,
+            deferred=deferred,
+            alarms_deferred=alarms_deferred,
             declared_below_computed=declared_below_computed(
                 (self._stored() | judged).values()
             ),
@@ -158,9 +185,11 @@ class HandlerCiJobRecordCollect:
         name = _digest(record.repository, record.run_id, record.job_id)
         return self._state_dir / "records" / f"{name}.json"
 
-    def _alarm(self, request: ModelCiJobCollectRequest) -> tuple[int, int]:
-        """Deliver every recent limit hit that has no delivered marker."""
-        raised = failed = 0
+    def _alarm(
+        self, request: ModelCiJobCollectRequest, *, started: float, budget_s: float
+    ) -> tuple[int, int, int]:
+        """Deliver every recent limit hit that has no delivered marker, within the alarm budget."""
+        raised = failed = deferred = 0
         oldest = request.now - timedelta(hours=request.alarm_max_age_hours)
         for path in sorted((self._state_dir / "records").glob("*.json")):
             marker = self._state_dir / "alarmed" / path.stem
@@ -169,12 +198,15 @@ class HandlerCiJobRecordCollect:
             record = ModelCiJobRecord.model_validate_json(path.read_bytes())
             if not record.ended_at_declared_limit or record.end < oldest:
                 continue
+            if self._clock() - started >= budget_s:
+                deferred += 1
+                continue
             if self._send(record):
                 _write(marker, request.now.isoformat())
                 raised += 1
             else:
                 failed += 1
-        return raised, failed
+        return raised, failed, deferred
 
     def _send(self, record: ModelCiJobRecord) -> bool:
         subject = f"{record.repository}:{record.job}:{record.job_id}"

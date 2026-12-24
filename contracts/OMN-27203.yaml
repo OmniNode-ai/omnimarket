@@ -1,0 +1,43 @@
+schema_version: 1.0.0
+ticket_id: OMN-27203
+title: 'Scenario R4 as the omnimarket node: a stopped, killed or slowed rung is followed by a healthy one inside the class ceiling, and an all-refused ladder ends typed'
+summary: 'The node and its scenario tick are already on dev. The golden chain read only scenario_id from the published event, so it passed when the published result could not be read back. This change reads the STATUS row and the bus payload back against the returned result and adds error chains for an unreadable row, an unreadable payload and a probe that does not answer on the loopback backend. Test and contract only.'
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers: ["AC1", "AC2"]
+requirements:
+- id: req-omn27203-r4-scenario
+  statement: Scenario R4 passes its own tests, and its golden chain fails on an unreadable result or an unanswered probe.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: the committed R4 inputs and the scenario tick pass their own tests, so that a stopped, killed or slowed rung is followed by a healthy rung inside the class ceiling and an all-refused ladder ends typed -- falsifier: `uv run pytest tests/nodes/node_delegation_scenario_r4_effect -q` in omnimarket'
+  - id: AC2
+    statement: 'AC2: the golden chain test for node_delegation_scenario_r4_effect fails when the scenario result is unreadable or the probe does not answer, and passes on the real input -- falsifier: `uv run pytest tests/nodes/node_delegation_scenario_r4_effect/test_golden_chain_scenario_r4_effect.py -q` in omnimarket'
+evidence_requirements:
+- kind: tests
+  description: The R4 node tests pass at the pushed head.
+  command: uv run --frozen pytest tests/nodes/node_delegation_scenario_r4_effect -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27203-ac1-node-tests
+  description: 'AC1: the committed R4 ladder file, the scenario tick and the chains of the node pass.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_scenario_r4_effect -q --no-cov
+    cwd: .
+- id: dod-omn27203-ac2-golden-chain-read-back
+  description: 'AC2: the golden chain reads the STATUS row and the bus payload back against the returned result; error chains show it failing on an unreadable row, an unreadable payload and a healthy rung that does not answer on the loopback backend.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_scenario_r4_effect/test_golden_chain_scenario_r4_effect.py -q --no-cov
+    cwd: .

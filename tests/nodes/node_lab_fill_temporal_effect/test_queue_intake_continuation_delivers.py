@@ -1,0 +1,227 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""A continuing line's job delivers what its pull request head's contract declares (OMN-26961 AC5)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
+
+from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
+    HandlerFloorFillWorkQueue,
+)
+from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
+    InMemoryFloorStateStore,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect import (
+    runtime_lane_queue_fill as fill,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+
+pytestmark = pytest.mark.unit
+
+PR = "omnimarket#7"
+QUOTE = (
+    "ticket-criteria: OMN-1",
+    "> - [ ] AC2: the door refuses -- falsifier: pytest tests/a.py",
+    "> - [ ] AC4: integrated: the lab shows it -- falsifier: read the receipt",
+)
+
+
+def _git(clone: Path, *argv: str) -> str:
+    done = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(clone),
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            *argv,
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=scrub_git_location_env(os.environ),
+    )
+    return done.stdout.strip()
+
+
+class _Door:
+    """``queue-load`` over one store, one clone and one PR watcher snapshot."""
+
+    def __init__(self, root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        self.root = root
+        self.capsys = capsys
+        self.store = InMemoryFloorStateStore()
+        self.queue = HandlerFloorFillWorkQueue(
+            store=self.store, now=lambda: datetime.now(UTC), lease_ttl_seconds=600
+        )
+        self.state = root / "watcher.json"
+        self.clone = root / "omnimarket"
+        self.clone.mkdir()
+        _git(self.clone, "init", "-q")
+        self._commit("README.md", "base\n")
+        _git(self.clone, "update-ref", "refs/remotes/origin/dev", "HEAD")
+
+    def _commit(self, path: str, text: str) -> str:
+        target = self.clone / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        _git(self.clone, "add", path)
+        _git(self.clone, "commit", "-qm", path)
+        return _git(self.clone, "rev-parse", "HEAD")
+
+    def head(self, text: str, path: str = "contracts/OMN-1.yaml") -> None:
+        """The pull request's head: one commit over the base that writes ``path``."""
+        self.watch(self._commit(path, text))
+
+    def watch(self, sha: str) -> None:
+        facts = {"state": "OPEN", "repo": "omnimarket", "base": "dev", "head_sha": sha}
+        self.state.write_text(json.dumps({"prs": {PR: {"facts": facts}}}))
+
+    def load(self, *lines: str) -> tuple[int, dict[str, Any]]:
+        source = self.root / "queue.tsv"
+        source.write_text("".join(lines), encoding="utf-8")
+        parser = argparse.ArgumentParser()
+        sub = parser.add_subparsers(dest="verb", required=True)
+        for name in fill.VERBS:
+            fill.add_arguments(sub.add_parser(name), name)
+        argv = ["queue-load", "--file", str(source), "--registry-root", str(self.root)]
+        code = fill.run_verb(
+            parser.parse_args(argv),
+            store=self.store,
+            environ={"ONEX_PR_WATCHER_STATE": str(self.state)},
+        )
+        out = self.capsys.readouterr().out
+        return code, json.loads(out) if out else {}
+
+    def delivers(self, lane: str = "q-a") -> list[str]:
+        return json.loads(self.queue.document(f"@delivers/{lane}") or "null")
+
+    def brief(self, lane: str = "q-a") -> str:
+        return (self.queue.document(lane) or "").split("\t")[5].replace("\\n", "\n")
+
+
+@pytest.fixture
+def door(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> _Door:
+    return _Door(tmp_path, capsys)
+
+
+def _line(*said: str, proves: str = "AC2", pr: str = PR) -> str:
+    brief = "\\n".join(
+        [
+            "kind: code",
+            "Read at: 2026-12-14T19:00:00Z",
+            *QUOTE,
+            f"proves: {proves}",
+            *said,
+        ]
+    )
+    return f"q-a\tOMN-1\tomnimarket\tlab\t{pr}\t{brief}\tsonnet\n"
+
+
+def _proves(brief: str) -> list[str]:
+    return re.findall(r"(?m)^proves: (.*)$", brief)
+
+
+@pytest.mark.parametrize("said", [(), (f"continues-pr={PR}",)])
+def test_the_head_list_replaces_the_line_s_proves(
+    door: _Door, said: tuple[str, ...]
+) -> None:
+    door.head("delivers: [AC4, AC9]\n")
+    code, answer = door.load(_line(*said))
+    # AC4 is integrated: and AC9 is in no quote: the change already claims both, so neither refuses the line.
+    assert code == 0, answer
+    assert door.delivers() == ["AC4", "AC9"]
+    assert _proves(door.brief()) == ["AC4, AC9"]
+    assert answer["head_delivers"] == {"q-a": ["AC4", "AC9"]}
+    assert "head_delivers_unread" not in answer
+    # The plan step parses the stored line again, and the launch text carries the same list.
+    stored = lane_queue.parse_line(door.queue.document("q-a") or "")
+    assert _proves(lane_queue.task_text(stored)) == ["AC4, AC9"]
+
+
+@pytest.mark.parametrize(
+    ("make_head", "why"),
+    [
+        (lambda door: door.watch("0" * 40), "cannot be read"),
+        (lambda _: None, "no head"),
+        (
+            lambda door: door.head("delivers: [AC4]\n", "docs/a.yaml"),
+            "changes no contracts/OMN-1.yaml",
+        ),
+        (lambda door: door.head("title: t\n"), "no delivers list"),
+        (lambda door: door.head("delivers: [\n"), "no delivers list"),
+    ],
+)
+def test_an_unread_head_loads_the_line_as_today_and_says_so(
+    door: _Door, make_head: Any, why: str
+) -> None:
+    make_head(door)
+    code, answer = door.load(_line())
+    assert code == 0, answer
+    assert door.delivers() == ["AC2"]
+    assert _proves(door.brief()) == ["AC2"]
+    assert "head_delivers" not in answer
+    (unread,) = answer["head_delivers_unread"]
+    assert unread["lane"] == "q-a"
+    assert why in unread["reason"]
+    # The one-lane refusal still holds for a label no head claims.
+    assert door.load(_line(proves="AC4"))[0] == fill.EXIT_LINE_REFUSED
+
+
+def test_a_line_cannot_claim_the_head_exemption_itself(door: _Door) -> None:
+    code, answer = door.load(_line("head-delivers: AC4", proves="AC4"))
+    assert code == fill.EXIT_LINE_REFUSED, answer
+    assert "which one lane cannot show" in answer["refused"][0]["reason"]
+
+
+@pytest.mark.parametrize(
+    ("said", "pr"),
+    [((), "-"), ((f"cites-pr={PR}",), PR), ((f"supersedes-pr={PR}",), PR)],
+)
+def test_a_line_that_continues_nothing_keeps_its_proves(
+    door: _Door, said: tuple[str, ...], pr: str
+) -> None:
+    door.head("delivers: [AC4]\n")
+    code, answer = door.load(_line(*said, pr=pr))
+    assert code == 0, answer
+    assert door.delivers() == ["AC2"]
+    assert "head_delivers" not in answer
+    assert "head_delivers_unread" not in answer
+
+
+def test_a_claimed_job_keeps_its_list_when_the_head_moves(door: _Door) -> None:
+    door.head("delivers: [AC4]\n")
+    assert door.load(_line())[0] == 0
+    assert door.queue.lease("q-a", "run-1")
+    assert door.queue.complete("q-a", "run-1")
+    # The claimed lane pushes a head with another list, and the same file is loaded again.
+    door.head("delivers: [AC2, AC4]\n")
+    code, answer = door.load(_line())
+    assert code == 0, answer
+    assert door.delivers() == ["AC4"]
+
+
+def test_a_job_claimed_before_its_head_was_readable_keeps_its_list(
+    door: _Door,
+) -> None:
+    assert door.load(_line())[0] == 0
+    assert door.queue.lease("q-a", "run-1")
+    assert door.queue.complete("q-a", "run-1")
+    door.head("delivers: [AC4]\n")
+    code, answer = door.load(_line())
+    assert code == 0, answer
+    assert door.delivers() == ["AC2"]
+    assert "head_delivers" not in answer
