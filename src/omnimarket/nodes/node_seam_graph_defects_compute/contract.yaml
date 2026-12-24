@@ -71,6 +71,9 @@ caller_owed:
   criterion: AC5
 runtime_dispatch:
   command_topic: "onex.cmd.omnimarket.seam-graph-defects-requested.v1"
+  on_demand:
+    command: uv run onex node node_seam_graph_defects_compute --input <request.json>
+    owner: OmniNode Platform Team
   terminal_events:
     success: "onex.evt.omnimarket.seam-graph-defects-completed.v1"
     failure: "onex.evt.omnimarket.seam-graph-defects-failed.v1"
