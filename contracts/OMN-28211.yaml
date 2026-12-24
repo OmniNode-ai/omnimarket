@@ -7,8 +7,9 @@ summary: >-
   stored controller plan keeps the interpreter placeholder, so the serving worker's code runs the tick. The superseded-run sweep
   reads on the reader App and cancels on the login. The gateway read client's in-process reads take the credential the
   gateway's own reader App resolver chooses, and each usage row names the calling node and the operation.
-  This change delivers AC1, AC2 and AC4.
-delivers: ["AC1", "AC2", "AC4"]
+  AC1, AC2 and AC4 were delivered by omnimarket#8706. This change delivers AC8: a new node cannot take the login token
+  without naming which of its calls use the reader App.
+delivers: ["AC8"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -28,6 +29,11 @@ requirements:
     acceptance:
       - id: "AC4"
         statement: "AC4: every in-process read of HandlerGatewayReadClient is sent with the credential the gateway's own reader App resolver chooses, never directly with the personal token -- falsifier: uv run pytest tests/unit/handlers/scm/test_handler_gateway_read_client.py -q -k reader_app, failing at the merge base"
+  - id: "req-omn28211-login-token-names-read-identity"
+    statement: "a node contract that takes the login token names its read identity"
+    acceptance:
+      - id: "AC8"
+        statement: "AC8: a node contract under src/omnimarket/nodes that declares the GITHUB_TOKEN secret and no github_identity block fails the CI tests unless the node is in the named list of nodes already on the login -- falsifier: uv run pytest tests/ci/test_login_token_contract_names_read_identity_omn28211.py -q, failing at the merge base"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -68,6 +74,18 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/handlers/scm/test_handler_gateway_read_client.py -q -k reader_app --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28211-login-token-names-read-identity"
+    description: >-
+      The test walks every node contract and refuses one that declares the login token and no read identity outside the named
+      list; its second case shows the rule refusing a bare contract and accepting a declared one. The file is absent at the
+      merge base.
+    source: "manual"
+    binds_ac: ["AC8"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/ci/test_login_token_contract_names_read_identity_omn28211.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28211-deploy-head-content"
     description: >-
