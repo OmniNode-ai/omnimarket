@@ -1,5 +1,5 @@
 # One turn of one agent (OMN-28238), installed as onex-<agent>-turn@.service beside its socket. It runs as the
-# agent's own account. @TURN@ is either `-- <command> {prompt}` or `--chat-url <local url> --chat-model <name>`.
+# agent's own account. The turn is either `-- <command> {prompt}` or `--chat-url <local url> --chat-model <name>`.
 [Unit]
 Description=One turn of @AGENT@
 
