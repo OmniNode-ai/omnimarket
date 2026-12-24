@@ -10,8 +10,10 @@ module restores the frozen tests and runs them itself, and that result alone dec
 The limit rule, fixed before the first run:
 
 * A row is *answered* unless the loop wrote no receipt, ended ``delegate_failed`` or ``infra_error``, stopped on its
-  wall budget, or got no usable reply. An unanswered row says nothing about right or wrong; it stays a row and the run
-  is repeated, at most twice for each change and way. A loop that used its turn cap answered, and is wrong.
+  wall budget, got no usable reply, or got a reply from a backend or model other than the pinned one. An unanswered row
+  says nothing about right or wrong; it goes into ``size_trial_unanswered.jsonl`` with its reason, is read, and only then
+  is the run repeated by starting the trial again, at most twice for each change and way. A loop that used its turn cap
+  answered, and is wrong.
 * A row belongs to a model only when every usable reply in it came from that model.
 * For each model, only answered whole runs count. A change has a verdict after three of them and passes when at least
   two of its first three passed the frozen tests.
@@ -19,16 +21,18 @@ The limit rule, fixed before the first run:
   with no verdict keeps the limit below its size. If no size qualifies the limit is none.
 * Beside the limit, the unanswered runs at each size are counted: a bound set by the server, not by the model.
 
-Opt-in: ``OMN_ALLOW_LIVE_LADDER=1`` on a lab host. ``OMN_SIZE_TRIAL_CHANGES`` (default ``c1,c2``) selects changes,
+Opt-in: ``OMN_ALLOW_LIVE_LADDER=1`` on a lab host. ``OMN_SIZE_TRIAL_BACKEND`` names the routing backend every turn is
+pinned to and has no default. ``OMN_SIZE_TRIAL_CHANGES`` (default ``c1,c2``) selects changes,
 ``OMN_SIZE_TRIAL_ROOT`` keeps the trees and their environments between sessions, and ``OMN_SIZE_TRIAL_ROWS`` names the
 row file (default ``size_trial_rows.jsonl`` beside this module). Rows already in that file count, so a rerun continues.
-At most two changes run side by side, one run each.
+At most three runs go side by side, each in a tree of its own; the model server takes four requests.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import queue
 import subprocess
 import sys
 import threading
@@ -41,7 +45,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from omnibase_core.types import JsonType
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
+
+from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
@@ -57,6 +64,9 @@ MAX_REPEATS = 2
 MAX_TURNS = 8
 LOOP_WALL_SECONDS = 900
 RUN_TIMEOUT_SECONDS = 1500
+SIDE_BY_SIDE = 3
+BACKEND_ENV = "OMN_SIZE_TRIAL_BACKEND"
+UNANSWERED_FILE = "size_trial_unanswered.jsonl"
 
 #: The host's own environment, read at import (the pattern of test_code_split_live_job.py).
 _HOST_ENVIRON = dict(os.environ)
@@ -98,8 +108,22 @@ def limit_for_model(
     return limit
 
 
+def pinned_backend(environ: Mapping[str, str]) -> str:
+    """The backend every turn is pinned to; nothing picks a model by itself."""
+    backend = environ.get(BACKEND_ENV, "").strip()
+    if not backend:
+        pytest.fail(
+            f"set {BACKEND_ENV} to the routing backend id the trial is run against"
+        )
+    return backend
+
+
 def outcome_of(
-    receipt: dict[str, Any] | None, turn_meta: Mapping[str, Mapping[str, Any]]
+    receipt: dict[str, Any] | None,
+    turn_meta: Mapping[str, Mapping[str, Any]],
+    *,
+    backend: str = "",
+    model: str = "",
 ) -> dict[str, Any]:
     """What a loop receipt says about one run; it never says whether the code is right."""
     if receipt is None:
@@ -137,6 +161,20 @@ def outcome_of(
         and any(t["ok"] for t in turns)
     )
     reason = "" if answered else (detail if detail else "no receipt")
+    strangers = sorted(
+        {
+            f"{t['model']} on {t['backend'] or 'an unnamed backend'}"
+            for t in turns
+            if t["ok"]
+            and (
+                (model and t["model"] != model)
+                or (backend and t["backend"] and t["backend"] != backend)
+            )
+        }
+    )
+    if strangers:
+        answered = False
+        reason = f"answered by {', '.join(strangers)}, pinned to {backend}"
 
     return {
         "loop_status": status,
@@ -146,6 +184,18 @@ def outcome_of(
         "answered": answered,
         "reason": reason,
     }
+
+
+def pinned_model(backend: str) -> str:
+    """The model the routing overlay of this host serves on ``backend``.
+
+    Asked in a process with the host's own environment; the test process has its settings cleared.
+    """
+    code = (
+        "import sys; from omnimarket.delegated_code_edit.loop_ports import resolve_delegate_pin; "
+        "print(resolve_delegate_pin(sys.argv[1]).model_name)"
+    )
+    return _checked([sys.executable, "-c", code, backend], REPO).strip()
 
 
 # --- trees ---------------------------------------------------------------
@@ -180,14 +230,15 @@ def lay_tests(change: Mapping[str, Any], tree: Path) -> None:
         (tree / path).write_text(_show(change["merge"], path), encoding="utf-8")
 
 
-def build_tree(change: Mapping[str, Any], root: Path) -> Path:
-    """A repository of the parent tree with the frozen tests, and its environment; built once."""
-    tree = root / change["id"]
-    ready = root / f"{change['id']}.ready"
+def build_tree(change: Mapping[str, Any], root: Path, slot: int) -> Path:
+    """A repository of the parent tree with the frozen tests, and its environment; built once per slot."""
+    name = f"{change['id']}-{slot}"
+    tree = root / name
+    ready = root / f"{name}.ready"
     if ready.exists():
         return tree
     tree.mkdir(parents=True)
-    archive = root / f"{change['id']}.tar"
+    archive = root / f"{name}.tar"
     _checked(
         ["git", "-C", str(REPO), "archive", "-o", str(archive), change["parent"]], REPO
     )
@@ -281,8 +332,27 @@ def _turn_meta(state: Path, run_ids: list[str]) -> dict[str, dict[str, Any]]:
     return meta
 
 
+def loop_argv(request: str, state: str, backend: str) -> list[str]:
+    """The ``onex code-edit`` arguments of one run, every turn pinned to ``backend``."""
+    return [
+        "run",
+        "--request",
+        request,
+        "--state-root",
+        state,
+        "--backend-id",
+        backend,
+    ]
+
+
 def one_run(
-    change: Mapping[str, Any], way: str, run: int, tree: Path, work: Path
+    change: Mapping[str, Any],
+    way: str,
+    run: int,
+    tree: Path,
+    work: Path,
+    backend: str,
+    pin_model: str,
 ) -> dict[str, Any]:
     """One loop over a clean tree, then the frozen tests; returns its row."""
     reset_tree(tree)
@@ -297,14 +367,19 @@ def one_run(
     crash = ""
     argv = [sys.executable, str(Path(__file__).resolve()), str(request), str(state)]
     try:
-        done = _run([*argv, str(limit)], REPO, timeout=RUN_TIMEOUT_SECONDS)
+        done = _run([*argv, str(limit), backend], REPO, timeout=RUN_TIMEOUT_SECONDS)
         (state / "loop.log").write_text(done.stdout + done.stderr)
     except subprocess.TimeoutExpired:
         crash = f"run ran past {RUN_TIMEOUT_SECONDS} s"
     path = state / "runs" / correlation / "loop_receipt.json"
     receipt = json.loads(path.read_text()) if path.is_file() else None
     turns = (receipt or {}).get("turns", [])
-    outcome = outcome_of(receipt, _turn_meta(state, [t["run_id"] for t in turns]))
+    outcome = outcome_of(
+        receipt,
+        _turn_meta(state, [t["run_id"] for t in turns]),
+        backend=backend,
+        model=pin_model,
+    )
     if crash:
         outcome.update(answered=False, reason=crash)
     passed, tail = run_frozen_tests(change, tree)
@@ -323,6 +398,8 @@ def one_run(
         "split": (job.get("split") or {}).get("status"),
         "join": (job.get("join") or {}).get("status"),
         "model": "+".join(outcome["models"]) or "none-answered",
+        "backend": backend,
+        "pinned_model": pin_model,
         "frozen_tests": "pass" if passed else "fail",
         "passed": passed,
         "loop_disagrees": loop_passed != passed,
@@ -334,59 +411,103 @@ def one_run(
 # --- the trial -----------------------------------------------------------
 
 
-def run_trial(changes: list[dict[str, Any]], root: Path, rows_file: Path) -> None:
+def held_rows(rows_file: Path) -> list[dict[str, Any]]:
+    """Every row so far, answered or not."""
+    return [
+        json.loads(line)
+        for path in (rows_file, rows_file.with_name(UNANSWERED_FILE))
+        if path.exists()
+        for line in path.read_text().splitlines()
+        if line
+    ]
+
+
+def record_row(rows_file: Path, row: Mapping[str, Any]) -> None:
+    """A row without an answer goes into the second file beside the first."""
+    target = rows_file if row["answered"] else rows_file.with_name(UNANSWERED_FILE)
+    with target.open("a") as sink:
+        sink.write(json.dumps(row, sort_keys=True) + "\n")
+
+
+def plan_runs(
+    rows: list[dict[str, Any]], changes: list[str], backend: str
+) -> list[tuple[str, str, int]]:
+    """The (change, way, run number) still owed to ``backend``, in the order they start.
+
+    Planned once per session, so a run that gets no answer is read before the next session repeats it.
+    """
+    jobs: list[tuple[str, str, int]] = []
+    for change in changes:
+        owed: dict[str, list[tuple[str, str, int]]] = {}
+        for way in ("whole", "parts"):
+            same = [r for r in rows if r["change"] == change and r["way"] == way]
+            mine = [r for r in same if r.get("backend") == backend]
+            need = min(
+                ANSWERED_RUNS - sum(r["answered"] for r in mine),
+                ANSWERED_RUNS + MAX_REPEATS - len(mine),
+            )
+            first = max((int(r["run"]) for r in same), default=0) + 1
+            owed[way] = [(change, way, first + i) for i in range(max(need, 0))]
+        for index in range(ANSWERED_RUNS):
+            jobs.extend(owed[way][index] for way in owed if index < len(owed[way]))
+    return jobs
+
+
+def run_trial(
+    changes: list[dict[str, Any]],
+    root: Path,
+    rows_file: Path,
+    backend: str,
+    pin_model: str,
+) -> None:
     lock = threading.Lock()
+    by_id = {change["id"]: change for change in changes}
+    slots: queue.Queue[int] = queue.Queue()
+    for slot in range(SIDE_BY_SIDE):
+        slots.put(slot)
 
-    def held() -> list[dict[str, Any]]:
-        if not rows_file.exists():
-            return []
-        return [json.loads(line) for line in rows_file.read_text().splitlines() if line]
+    def run_job(job: tuple[str, str, int]) -> None:
+        change, way, run = by_id[job[0]], job[1], job[2]
+        slot = slots.get()
+        try:
+            tree = build_tree(change, root, slot)
+            row = one_run(change, way, run, tree, root, backend, pin_model)
+        finally:
+            slots.put(slot)
+        with lock:
+            record_row(rows_file, row)
 
-    def run_change(change: dict[str, Any]) -> None:
-        tree = build_tree(change, root)
-        while True:
-            with lock:
-                mine = [r for r in held() if r["change"] == change["id"]]
-            wanted = []
-            for way in ("whole", "parts"):
-                done = [r for r in mine if r["way"] == way]
-                answered = sum(r["answered"] for r in done)
-                if answered < ANSWERED_RUNS and len(done) < ANSWERED_RUNS + MAX_REPEATS:
-                    wanted.append((len(done), way))
-            if not wanted:
-                return
-            count, way = min(wanted, key=lambda item: item[0])
-            row = one_run(change, way, count + 1, tree, root)
-            with lock, rows_file.open("a") as sink:
-                sink.write(json.dumps(row, sort_keys=True) + "\n")
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        for future in [pool.submit(run_change, change) for change in changes]:
+    jobs = plan_runs(held_rows(rows_file), list(by_id), backend)
+    with ThreadPoolExecutor(max_workers=SIDE_BY_SIDE) as pool:
+        for future in [pool.submit(run_job, job) for job in jobs]:
             future.result()
 
 
-def _loop_child(request: str, state: str, limit: int) -> None:
+class SizeLimitStore(InMemoryOverlayStore):
+    """A settings store of one process that holds only this run's size limit."""
+
+    def __init__(self, limit: int) -> None:
+        super().__init__()
+        self._limit = limit
+
+    async def read_current(self, overlay_id: str) -> Mapping[str, JsonType] | None:
+        entry: JsonType = {"model": LIMIT_MODEL, "expected_answer_tokens": self._limit}
+        return {"document": {"limits": [entry]}}
+
+
+def _loop_child(request: str, state: str, limit: int, backend: str) -> None:
     """``onex code-edit run`` with the limit held in a store of this process only."""
     from omnimarket.cli.cli_code_edit import code_edit_group
     from omnimarket.handlers.overlay_store import customer_path_settings
-    from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
 
-    store = InMemoryOverlayStore()
-
-    async def read_current(overlay_id: str) -> Mapping[str, object] | None:
-        entry = {"model": LIMIT_MODEL, "expected_answer_tokens": limit}
-        return {"document": {"limits": [entry]}}
-
-    store.read_current = read_current  # type: ignore[method-assign]
+    store = SizeLimitStore(limit)
     declared = customer_path_settings.declared_store_from_inputs
     customer_path_settings.declared_store_from_inputs = lambda overlay_id, environ: (
         store
         if overlay_id == "code_answer_size_limits"
         else declared(overlay_id, environ)
     )
-    code_edit_group.main(
-        ["run", "--request", request, "--state-root", state], standalone_mode=False
-    )
+    code_edit_group.main(loop_argv(request, state, backend), standalone_mode=False)
 
 
 # --- tests ---------------------------------------------------------------
@@ -451,6 +572,68 @@ def test_the_frozen_changes_are_six_of_40_to_120_added_lines() -> None:
     assert all(len(c["names"]) >= 2 for c in changes)
 
 
+@pytest.mark.unit
+def test_the_pinned_backend_is_named_or_the_trial_stops() -> None:
+    assert pinned_backend({"OMN_SIZE_TRIAL_BACKEND": "local-coder"}) == "local-coder"
+    with pytest.raises(pytest.fail.Exception, match="OMN_SIZE_TRIAL_BACKEND"):
+        pinned_backend({})
+
+
+@pytest.mark.unit
+def test_the_loop_is_run_pinned_to_the_backend() -> None:
+    argv = loop_argv("/r.json", "/s", "local-coder")
+    assert argv[argv.index("--backend-id") + 1] == "local-coder"
+
+
+@pytest.mark.unit
+def test_an_answer_from_another_model_is_not_answered() -> None:
+    turn = {"turn": 1, "run_id": "r1", "ok": True, "model": "other", "tokens_out": 9}
+    receipt = {"result": {"status": "accepted", "detail": ""}, "turns": [turn]}
+    held = outcome_of(receipt, {}, backend="local-coder", model="m")
+    assert not held["answered"]
+    assert "other" in held["reason"]
+    turn["model"] = "m"
+    meta = {"r1": {"backend": "elsewhere"}}
+    assert not outcome_of(receipt, meta, backend="local-coder", model="m")["answered"]
+    meta = {"r1": {"backend": "local-coder"}}
+    assert outcome_of(receipt, meta, backend="local-coder", model="m")["answered"]
+
+
+@pytest.mark.unit
+def test_runs_are_planned_to_three_answers_for_the_pinned_backend() -> None:
+    mixed = {"change": "a", "way": "whole", "answered": True, "run": 3}
+    mine = {**mixed, "backend": "b", "run": 4}
+    lost = {**mine, "answered": False, "run": 5}
+    jobs = plan_runs([mixed, mine, lost], ["a"], "b")
+    assert [j for j in jobs if j[1] == "whole"] == [
+        ("a", "whole", 6),
+        ("a", "whole", 7),
+    ]
+    assert [j[2] for j in jobs if j[1] == "parts"] == [1, 2, 3]
+    assert plan_runs([lost] * 5, ["a"], "b")[0][1] == "parts"
+
+
+@pytest.mark.unit
+def test_a_row_without_an_answer_goes_into_the_second_file(tmp_path: Path) -> None:
+    rows = tmp_path / "size_trial_rows.jsonl"
+    record_row(rows, {"answered": False, "reason": "lost"})
+    record_row(rows, {"answered": True})
+    assert len(held_rows(rows)) == 2
+    assert "lost" in (tmp_path / "size_trial_unanswered.jsonl").read_text()
+    assert "lost" not in rows.read_text()
+
+
+@pytest.mark.unit
+def test_every_pinned_row_was_answered_by_its_own_model() -> None:
+    lines = (HERE / "size_trial_rows.jsonl").read_text().splitlines()
+    for row in (json.loads(line) for line in lines if line):
+        if "backend" not in row:
+            continue  # the first session pinned nothing; its mixed rows count for no model
+        assert row["answered"]
+        assert row["models"] == [row["pinned_model"]], row["delegate_run_ids"]
+        assert {t["backend"] for t in row["turns"] if t["ok"]} <= {row["backend"], ""}
+
+
 @pytest.mark.live_model
 @pytest.mark.kafka
 @pytest.mark.timeout(14400)
@@ -459,16 +642,18 @@ def test_the_frozen_changes_are_six_of_40_to_120_added_lines() -> None:
     reason="live model trial; set OMN_ALLOW_LIVE_LADDER=1 on a lab host",
 )
 def test_live_size_trial(tmp_path: Path) -> None:
+    backend = pinned_backend(_HOST_ENVIRON)
+    pin_model = pinned_model(backend)
     wanted = _HOST_ENVIRON.get("OMN_SIZE_TRIAL_CHANGES", "c1,c2").split(",")
     changes = [c for c in load_changes() if c["id"] in wanted]
     root = Path(_HOST_ENVIRON.get("OMN_SIZE_TRIAL_ROOT") or tmp_path)
     rows = Path(
         _HOST_ENVIRON.get("OMN_SIZE_TRIAL_ROWS") or HERE / "size_trial_rows.jsonl"
     )
-    run_trial(changes, root, rows)
-    held = [json.loads(line) for line in rows.read_text().splitlines()]
+    run_trial(changes, root, rows, backend, pin_model)
+    held = held_rows(rows)
     assert {r["change"] for r in held} >= set(wanted)
 
 
 if __name__ == "__main__":
-    _loop_child(sys.argv[1], sys.argv[2], int(sys.argv[3]))
+    _loop_child(sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4])

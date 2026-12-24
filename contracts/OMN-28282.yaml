@@ -40,3 +40,14 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_size_trial_live.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn28282-size-trial-pinned-model"
+    description: >-
+      Every run is pinned to one routing backend, an answer from another model counts as not answered, a run without an
+      answer is kept apart with its reason, and no pinned row in the result file was answered by another model.
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_size_trial_live.py -q --no-cov -p no:randomly -k 'pinned or another_model or planned or second_file'"
+        cwd: "."
