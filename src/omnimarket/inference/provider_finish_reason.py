@@ -77,14 +77,6 @@ TRUNCATED_RESPONSE_ERROR_MESSAGE = (
     f"API response truncated: {TRUNCATED_RESPONSE_FAILURE_MARKER}"
 )
 
-#: The effect boundary's refusal message when the cut reply held no answer text:
-#: a model that reasons spent the whole budget before it wrote any (OMN-28277).
-#: It begins with the message above, so it classifies and climbs the same way.
-REASONING_ONLY_TRUNCATION_ERROR_MESSAGE = (
-    f"{TRUNCATED_RESPONSE_ERROR_MESSAGE} with no answer text "
-    "(the output-token budget was spent on reasoning)"
-)
-
 #: The gate check name recorded on a truncated response's rule evaluation.
 TRUNCATION_CHECK_NAME = "not_truncated_by_output_budget"
 
@@ -140,7 +132,6 @@ def is_truncated_by_output_budget(reason: EnumProviderFinishReason) -> bool:
 
 
 __all__ = [
-    "REASONING_ONLY_TRUNCATION_ERROR_MESSAGE",
     "TRUNCATED_RESPONSE_ERROR_MESSAGE",
     "TRUNCATED_RESPONSE_FAILURE_MARKER",
     "TRUNCATED_RESPONSE_GATE_FAILURE_REASON",

@@ -19,6 +19,9 @@ from typing import Any
 
 from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
 from omnimarket.inference.protocol_config import apply_inference_protocol
+from omnimarket.inference.provider_finish_reason import (
+    TRUNCATED_RESPONSE_ERROR_MESSAGE,
+)
 from omnimarket.models.delegation.wire import ModelDelegationConfig
 from omnimarket.models.model_delegation_code_budget import ModelClassSampling
 
@@ -26,6 +29,14 @@ from omnimarket.models.model_delegation_code_budget import ModelClassSampling
 THINKING_BUDGET_KEYS: tuple[str, ...] = (
     "thinking_token_budget",
     "thinking_budget_tokens",
+)
+
+#: The effect boundary's refusal message when the cut reply held no answer text:
+#: a model that reasons spent the whole budget before it wrote any (OMN-28277).
+#: It begins with the truncation message, so it classifies and climbs the same way.
+REASONING_ONLY_TRUNCATION_ERROR_MESSAGE = (
+    f"{TRUNCATED_RESPONSE_ERROR_MESSAGE} with no answer text "
+    "(the output-token budget was spent on reasoning)"
 )
 
 #: The tier of a ladder whose rungs are served by the operator's own model servers.
@@ -140,6 +151,7 @@ def unbounded_thinking_rungs(
 
 
 __all__ = [
+    "REASONING_ONLY_TRUNCATION_ERROR_MESSAGE",
     "SELF_SERVED_TIER",
     "THINKING_BUDGET_KEYS",
     "apply_class_sampling",

@@ -137,6 +137,7 @@ from omnimarket.handlers.delegation_sampling_reader import (
     read_model_sampling_settings,
 )
 from omnimarket.handlers.delegation_thinking_control import (
+    REASONING_ONLY_TRUNCATION_ERROR_MESSAGE,
     SELF_SERVED_TIER,
     apply_class_sampling,
     thinking_is_off,
@@ -172,7 +173,6 @@ from omnimarket.inference.protocol_config import (
     resolve_inference_protocol_default_temperature,
 )
 from omnimarket.inference.provider_finish_reason import (
-    REASONING_ONLY_TRUNCATION_ERROR_MESSAGE,
     TRUNCATED_RESPONSE_FAILURE_MARKER,
     TRUNCATION_CHECK_NAME,
     parse_finish_reason,

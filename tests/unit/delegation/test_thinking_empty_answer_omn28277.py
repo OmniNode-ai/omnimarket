@@ -14,11 +14,15 @@ is reported.
 from __future__ import annotations
 
 import asyncio
+import json
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock, patch
 from uuid import NAMESPACE_DNS, UUID, uuid4, uuid5
 
 import pytest
@@ -29,6 +33,9 @@ from omnimarket.cli import cli_explain_routing
 from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
 from omnimarket.handlers import delegation_sampling_reader as reader
 from omnimarket.handlers import delegation_thinking_control as thinking_control
+from omnimarket.handlers.delegation_thinking_control import (
+    REASONING_ONLY_TRUNCATION_ERROR_MESSAGE,
+)
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.handlers.routing.delegation_backend_resolution import (
     ModelResolvedDelegationBackend,
@@ -38,7 +45,6 @@ from omnimarket.handlers.routing.routing_tiers_path import (
     ROUTING_TIERS_PACKAGED_DEFAULT_PATH,
 )
 from omnimarket.inference.provider_finish_reason import (
-    REASONING_ONLY_TRUNCATION_ERROR_MESSAGE,
     TRUNCATED_RESPONSE_ERROR_MESSAGE,
 )
 from omnimarket.models.delegation.wire import parse_delegation_config_yaml
@@ -277,6 +283,39 @@ def test_no_thinking_off_retry_for_a_cut_answer_or_another_rung(
     assert handler.workflows[cid].state is EnumDelegationState.FAILED
 
 
+@contextmanager
+def _served(completion: dict[str, Any]) -> Iterator[str]:
+    """A real loopback model server that answers every completion with ``completion``."""
+
+    class _ModelServer(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self._reply({"data": [{"id": MODEL}]})
+
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self._reply(completion)
+
+        def _reply(self, body: dict[str, Any]) -> None:
+            data = json.dumps(body).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _ModelServer)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}/v1/chat/completions"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 @pytest.mark.parametrize(
     ("content", "expected"),
     [
@@ -288,13 +327,11 @@ def test_no_thinking_off_retry_for_a_cut_answer_or_another_rung(
 def test_the_effect_names_a_cut_with_no_answer(
     overlay: Any, content: str | None, expected: str
 ) -> None:
-    response = MagicMock()
-    response.json.return_value = {
+    response_body = {
         "id": "chatcmpl-cut",
         "choices": [{"finish_reason": "length", "message": {"content": content}}],
         "usage": {"prompt_tokens": 10, "completion_tokens": 64, "total_tokens": 74},
     }
-    response.raise_for_status.return_value = None
     intent = ModelInferenceIntent(
         base_url=LOCAL_URL,
         model=MODEL,
@@ -305,15 +342,10 @@ def test_the_effect_names_a_cut_with_no_answer(
         timeout_seconds=30.0,
         correlation_id=uuid4(),
     )
-    # The recorded-replay transport refuses an empty completion, so the provider
-    # response is faked at the client, as the sibling length tests do.
-    with patch("httpx.Client") as client_cls:  # onex-allow-faked-boundary
-        client = MagicMock()
-        client.__enter__ = MagicMock(return_value=client)
-        client.__exit__ = MagicMock(return_value=False)
-        client.post.return_value = response
-        client_cls.return_value = client
-        result = HandlerInferenceIntent().handle(intent)
+    with _served(response_body) as url:
+        result = HandlerInferenceIntent().handle(
+            intent.model_copy(update={"base_url": url})
+        )
 
     assert result.error_message.endswith(expected)
 
