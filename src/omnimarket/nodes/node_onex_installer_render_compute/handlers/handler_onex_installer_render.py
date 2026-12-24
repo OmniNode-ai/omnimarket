@@ -9,16 +9,77 @@ or the one ``--version`` names (OMN-25070 amendment 6, 2026-12-08), so an onex
 release needs no new installer. Pure: no clock, no I/O. Each placeholder appears
 exactly once in the template, and the result carries the script's sha256 so the
 release can publish it next to the file.
+
+Amended 2026-12-24 (OMN-26620 AC228): uv prepares the new onex in a folder of its own, and it
+takes the place of the installed one in a single step, with the functions that ``onex update``
+uses. The bar follows what uv reports, never the clock.
 """
 
 from __future__ import annotations
 
 import hashlib
+import inspect
 
+from omnimarket.handlers import tool_environment_swap
+from omnimarket.handlers.atomic_exchange import exchange_paths
+from omnimarket.handlers.venv_build_aside import point_scripts_at
 from omnimarket.nodes.node_onex_installer_render_compute.models.model_onex_installer import (
     UV_TARGETS,
     ModelOnexInstallerRequest,
     ModelOnexInstallerResult,
+)
+
+#: The swap as one program for the Python of the prepared onex. It says 3 when another
+#: installation runs and 4, with the path, when another program has the place of a command.
+_PUT_IN_PLACE = "\n\n".join(
+    [
+        """import contextlib
+import ctypes
+import ctypes.util
+import fcntl
+import errno
+import os
+import shutil
+import signal
+import sys
+import threading
+import time
+import tomllib
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+RENAME_EXCHANGE = RENAME_SWAP = 2
+AT_FDCWD = -100
+""",
+        *(
+            inspect.getsource(part)
+            for part in (
+                exchange_paths,
+                point_scripts_at,
+                tool_environment_swap.recorded_commands,
+                tool_environment_swap.undisturbed,
+                tool_environment_swap.take_the_place,
+                tool_environment_swap.copy_into_place,
+                tool_environment_swap.put_in_place,
+                tool_environment_swap.only_installation,
+            )
+        ),
+        """new, live, launchers, seconds = sys.argv[1:]
+try:
+    with only_installation(Path(live).parent, float(seconds)):
+        if new:
+            put_in_place(Path(new), Path(live), Path(launchers))
+except BlockingIOError:
+    sys.exit(3)
+except FileExistsError as error:
+    print(error)
+    sys.exit(4)
+except PermissionError as error:
+    if error.filename != launchers:
+        raise
+    sys.exit(5)""",
+    ]
 )
 
 _TEMPLATE = r"""
@@ -49,17 +110,20 @@ _TEMPLATE = r"""
 #   4. Refuses, before installing anything, when an onex it did not install is
 #      in uv's bin directory or anywhere else on PATH. Leaves a newer onex
 #      alone, and an onex of the same version that works.
-#   5. Runs `uv tool install --python 3.12 --no-build omninode-onex==<version>`.
-#      uv downloads Python 3.12 itself if you do not have it.
-#   6. Checks that onex starts and that every onex command loads, and restarts
-#      a dashboard still running from an older onex.
+#   5. Runs `uv tool install --python 3.12 --no-build omninode-onex==<version>`
+#      in a folder of its own beside uv's tools, so an onex you already have
+#      keeps working. uv downloads Python 3.12 itself if you do not have it.
+#   6. Checks that the new onex starts and that every onex command loads. Only
+#      then it takes the place of the old one, in a single step. Restarts a
+#      dashboard still running from an older onex.
 #   7. Adds uv's bin directory to PATH in your shell's own startup file, once,
 #      between two marker lines (skipped with --no-modify-path or when the
 #      file cannot be written), and to GITHUB_PATH in GitHub Actions.
 #   8. Writes ~/.onex/install-receipt.json: what it added (its own uv, the PATH
 #      line), so `onex uninstall` removes only those.
 #
-# The screen shows one bar. Every detail (platform, uv, checksum, each package
+# The screen shows one bar with the step and the time. It moves with what uv
+# reports, not with the clock. Every detail (platform, uv, checksum, each package
 # uv installs) goes to ~/.onex/install.log, and to the screen with --verbose.
 # Without a terminal, with NO_COLOR or in CI it prints plain lines with no
 # colour and no redraw. It never asks a question.
@@ -132,6 +196,18 @@ for item in items:
     extras = ",".join(item.get("extras", []))
     print(name + ("[" + extras + "]" if extras else "") + item.get("specifier", ""))'
 
+# Puts the prepared onex in the place of the installed one, holding uv's own lock.
+# Without a prepared one it only tries the lock.
+PUT_IN_PLACE='@PUT_IN_PLACE@'
+
+ANOTHER_RUNS="another installation is running on this computer."
+ANOTHER_WAIT="Wait until it has ended, then run the same command again."
+
+# After this many seconds the installer says once why it takes so long.
+LONG_SECONDS=60
+# How long the last step waits for another installation to end.
+LOCK_SECONDS=10
+
 ONEX_VERSION="@PINNED_VERSION@"
 MODE="install"
 VERBOSE=0
@@ -140,12 +216,20 @@ TARGET=""
 UV=""
 BIN_DIR=""
 TMP_DIR=""
+ASIDE=""
+LIVE=""
+PREVIOUS=""
 LOG=""
+LOG_MARK=1
 TTY=0
 UTF8=0
 LIVE_BAR=0
 BAR_SHOWN=-1
 BAR_OPEN=0
+STEP=""
+BESIDE_WIDTH=0
+COLUMNS_THERE=80
+EXPLAINED=0
 BG_PID=""
 CHANGED=0
 PATH_RESULT=""
@@ -242,6 +326,34 @@ cleanup() {
     if [ -n "$TMP_DIR" ] && [ -d "$TMP_DIR" ]; then
         rm -rf "$TMP_DIR"
     fi
+    if [ -n "$ASIDE" ] && [ -d "$ASIDE" ]; then
+        rm -rf "$ASIDE"
+    fi
+}
+
+# The version of the onex that is installed at this moment, by its files, or nothing.
+onex_now() {
+    local found
+    for found in "$LIVE"/lib/python*/site-packages/"${ONEX_PACKAGE//-/_}"-*.dist-info; do
+        if [ -d "$found" ]; then
+            found="${found%.dist-info}"
+            printf '%s\n' "${found##*-}"
+            return 0
+        fi
+    done
+}
+
+# What is installed now, for a message that ends the install.
+kept() {
+    local now
+    now="$(onex_now)"
+    if [ -z "$now" ]; then
+        printf 'Nothing was installed.\n'
+    elif [ "$now" = "$PREVIOUS" ]; then
+        printf 'onex %s is still installed.\n' "$now"
+    else
+        printf 'onex %s is installed.\n' "$now"
+    fi
 }
 
 stop_background() {
@@ -253,13 +365,17 @@ stop_background() {
 }
 
 on_interrupt() {
-    trap - INT TERM
+    local now
+    trap - INT TERM HUP
     stop_background
     end_bar
+    now="$(onex_now)"
     if [ "$MODE" = "uninstall" ]; then
         printf 'Uninstall cancelled.\n' >&2
-    elif [ "$CHANGED" = "1" ]; then
-        printf 'Install cancelled. onex %s is installed; run the same command again to finish.\n' "$ONEX_VERSION" >&2
+    elif [ "$CHANGED" = "1" ] || { [ -n "$now" ] && [ "$now" != "$PREVIOUS" ]; }; then
+        printf 'Install cancelled. onex %s is installed; run the same command again to finish.\n' "$now" >&2
+    elif [ -n "$now" ]; then
+        printf 'Install cancelled. %s\n' "$(kept)" >&2
     else
         printf 'Install cancelled. Nothing was changed.\n' >&2
     fi
@@ -276,26 +392,79 @@ repeat() {
     printf '%s' "$text"
 }
 
-# draw_bar PERCENT: the one bar. It never goes backwards; in a terminal it
-# redraws in place, anywhere else it is printed once, at 100%.
-draw_bar() {
-    local percent="$1" filled
-    if [ "$percent" -le "$BAR_SHOWN" ]; then
-        return 0
+# How many columns the terminal has, or 80.
+columns() {
+    local size=""
+    size="$(stty size 2>/dev/null </dev/tty)" || size=""
+    size="${size#* }"
+    case "$size" in
+        "" | 0 | *[!0-9]*) size=80 ;;
+    esac
+    printf '%s\n' "$size"
+}
+
+start_bar() {
+    if [ "$TTY" = "1" ] && [ "$VERBOSE" != "1" ]; then
+        LIVE_BAR=1
+        COLUMNS_THERE="$(columns)"
     fi
-    BAR_SHOWN="$percent"
+}
+
+# draw_bar PERCENT [STEP]: the one bar, with the step and the time since the start. It never
+# goes backwards; in a terminal it redraws in place, anywhere else it is printed once, at 100%.
+draw_bar() {
+    local filled beside=""
+    if [ "$1" -gt "$BAR_SHOWN" ]; then
+        BAR_SHOWN="$1"
+    fi
+    if [ "$#" -gt 1 ]; then
+        STEP="$2"
+    fi
+    explain_wait
     if [ "$LIVE_BAR" != "1" ]; then
         return 0
     fi
-    filled=$((percent * BAR_WIDTH / 100))
-    printf '\r%s%s%s%s%s%s %s%3d%%%s' "$PRIMARY" "$(repeat "$BAR_FULL" "$filled")" "$RESET" \
-        "$GREY" "$(repeat "$BAR_EMPTY" $((BAR_WIDTH - filled)))" "$RESET" "$PRIMARY" "$percent" "$RESET"
+    if [ -n "$STEP" ]; then
+        beside="$((SECONDS / 60)):$(printf '%02d' $((SECONDS % 60)))"
+        # One line, or the next one would not be drawn over it.
+        if [ $((BAR_WIDTH + 9 + ${#STEP} + ${#beside})) -le "$COLUMNS_THERE" ]; then
+            beside="$STEP, $beside"
+        fi
+    fi
+    if [ "${#beside}" -gt "$BESIDE_WIDTH" ]; then
+        BESIDE_WIDTH="${#beside}"
+    fi
+    filled=$((BAR_SHOWN * BAR_WIDTH / 100))
+    printf '\r%s%s%s%s%s%s %s%3d%%%s %-*s' "$PRIMARY" "$(repeat "$BAR_FULL" "$filled")" "$RESET" \
+        "$GREY" "$(repeat "$BAR_EMPTY" $((BAR_WIDTH - filled)))" "$RESET" "$PRIMARY" "$BAR_SHOWN" "$RESET" \
+        "$BESIDE_WIDTH" "$beside"
     BAR_OPEN=1
+}
+
+# Once, when it takes long: why, and that it can be stopped.
+explain_wait() {
+    local why
+    if [ "$EXPLAINED" = "1" ] || [ "$SECONDS" -lt "$LONG_SECONDS" ]; then
+        return 0
+    fi
+    case "$STEP" in
+        Reading*) why="The package index answers slowly from here." ;;
+        Downloading*) why="The download takes a while from here." ;;
+        *) return 0 ;;
+    esac
+    EXPLAINED=1
+    if [ "$BAR_OPEN" = "1" ]; then
+        printf '\r%*s\r' $((BAR_WIDTH + 6 + BESIDE_WIDTH)) ""
+    fi
+    out "$why"
+    if [ -n "$PREVIOUS" ]; then
+        out "You can stop at any time: onex $PREVIOUS keeps working until the new one is ready."
+    fi
 }
 
 finish_bar() {
     if [ "$LIVE_BAR" = "1" ]; then
-        draw_bar 100
+        draw_bar 100 ""
         end_bar
     else
         BAR_SHOWN=100
@@ -303,12 +472,51 @@ finish_bar() {
     fi
 }
 
-# run_with_bar FROM CAP COMMAND...: runs the command with its output in the
-# log, the bar creeping from FROM towards CAP while it runs, never reaching it.
-# The steps slow as it goes, and stay under 5 s apart.
+# How far uv is, by the lines it wrote to the log: "<share of 100> <step>". When uv says
+# something that is not known here, the step is only "Installing".
+uv_step() {
+    if [ "$LOG" = "/dev/null" ]; then
+        printf '0 Installing\n'
+        return 0
+    fi
+    awk -v from="$LOG_MARK" '
+        NR < from || $0 == "" { next }
+        { said = 1 }
+        /^Resolved [0-9]+ package/ { resolved = 1 }
+        /^Prepared [0-9]+ package/ { prepared = 1 }
+        /^ *(Downloading|Downloaded) / {
+            name = $0
+            sub(/^ *(Downloading|Downloaded) /, "", name)
+            if (match(name, / \([0-9.]+[KMG]iB\)$/)) {
+                size = substr(name, RSTART + 2, RLENGTH - 6) + 0
+                unit = substr(name, RSTART + RLENGTH - 4, 1)
+                name = substr(name, 1, RSTART - 1)
+                if (unit == "K") size /= 1024
+                if (unit == "G") size *= 1024
+                if (!(name in sizes)) { sizes[name] = size; all += size; count++ }
+            } else if (name in sizes && !(name in ready)) {
+                ready[name] = 1; there += sizes[name]; done++
+            }
+        }
+        END {
+            if (prepared || (said && !resolved && !count)) step = "Installing"
+            else if (!resolved && done + 0 == count + 0) step = "Reading the package list"
+            else if (!count) step = "Downloading"
+            else step = "Downloading, " (done + 0) " of " count " large files"
+            print (prepared ? 100 : (resolved && all ? int(100 * there / all) : 0)), step
+        }' "$LOG"
+}
+
+# run_with_bar FROM CAP COMMAND...: runs the command with its output in the log. uv works in
+# the folder beside the installed onex, and the bar follows what it reports; for any other
+# command the bar stands still, and only the time goes on.
 run_with_bar() {
-    local from="$1" cap="$2" status=0 ticks=0 last=0 percent wait_ticks share line
+    local from="$1" cap="$2" status=0 ticks=0 by_uv=0 said line
     shift 2
+    if [ -n "$ASIDE" ] && [ "$1" = "$UV" ]; then
+        by_uv=1
+        set -- env UV_TOOL_DIR="$ASIDE/tools" UV_TOOL_BIN_DIR="$ASIDE/bin" "$@"
+    fi
     draw_bar "$from"
     if [ "$VERBOSE" = "1" ]; then
         "$@" </dev/null 2>&1 | while IFS= read -r line; do
@@ -319,7 +527,6 @@ run_with_bar() {
     fi
     "$@" </dev/null >>"$LOG" 2>&1 &
     BG_PID=$!
-    percent="$from"
     # Without sleep (a very bare system) the bar waits instead of spinning.
     if ! command -v sleep >/dev/null 2>&1; then
         wait "$BG_PID" || status=$?
@@ -327,23 +534,16 @@ run_with_bar() {
         return "$status"
     fi
     while kill -0 "$BG_PID" 2>/dev/null; do
-        sleep 0.2
-        ticks=$((ticks + 1))
-        share=$(((percent - from) * 100 / (cap - from)))
-        if [ "$share" -lt 25 ]; then
-            wait_ticks=5
-        elif [ "$share" -lt 60 ]; then
-            wait_ticks=10
-        elif [ "$share" -lt 85 ]; then
-            wait_ticks=15
+        if [ $((ticks % 5)) -ne 0 ]; then
+            :
+        elif [ "$by_uv" = "1" ]; then
+            said="$(uv_step)"
+            draw_bar $((from + ${said%% *} * (cap - from) / 100)) "${said#* }"
         else
-            wait_ticks=20
+            draw_bar "$from"
         fi
-        if [ $((ticks - last)) -ge "$wait_ticks" ] && [ "$percent" -lt $((cap - 1)) ]; then
-            percent=$((percent + 1))
-            last="$ticks"
-            draw_bar "$percent"
-        fi
+        ticks=$((ticks + 1))
+        sleep 0.2
     done
     wait "$BG_PID" || status=$?
     BG_PID=""
@@ -474,6 +674,83 @@ check_conflicts() {
     done
 }
 
+# True when another program holds uv's lock: an onex update, or a uv tool command. Every uv
+# command here would wait for it and say nothing.
+another_installation() {
+    local status=0
+    [ -x "$LIVE/bin/python" ] || return 1
+    "$LIVE/bin/python" -P -c "$PUT_IN_PLACE" "" "$LIVE" "" 0 >/dev/null 2>&1 </dev/null || status=$?
+    [ "$status" = "3" ]
+}
+
+# Removes what installs and updates left beside uv's tools that were killed.
+remove_leftovers() {
+    local tools="$1" left owner
+    for left in "${tools%/*}"/onex-update-* "$tools"/onex-update-*; do
+        owner="${left##*-}"
+        owner="${owner%.new}"
+        case "$owner" in
+            "" | *[!0-9]*) continue ;;
+        esac
+        if [ "$owner" = "$$" ] || ! kill -0 "$owner" 2>/dev/null; then
+            rm -rf "$left" 2>>"$LOG" || true
+        fi
+    done
+}
+
+cannot_write() {
+    fail "could not write to $(tildify "$1")." \
+        "Check that the folder is yours and that the disk has room, then run the same command again." \
+        "$(kept)"
+}
+
+# Makes ASIDE, the folder in which uv prepares the new onex: beside uv's tools, so on the same
+# disk.
+make_aside() {
+    local tools="$1" parent
+    parent="$(dirname "$tools")"
+    mkdir -p "$parent" 2>/dev/null || true
+    [ -w "$parent" ] || parent="$tools"
+    remove_leftovers "$tools"
+    mkdir "$parent/onex-update-$$" 2>>"$LOG" || cannot_write "$parent"
+    ASIDE="$parent/onex-update-$$"
+}
+
+# Checks the prepared onex, and puts it in the place of the installed one in a single step.
+put_in_place() {
+    local new="$ASIDE/tools/$ONEX_PACKAGE" launcher said status=0
+    draw_bar 85 "Checking"
+    for launcher in $ONEX_LAUNCHERS; do
+        [ -x "$ASIDE/bin/$launcher" ] ||
+            fail "uv finished, but the new onex has no command '$launcher'." "$(kept)" "Report it at $SUPPORT_URL."
+    done
+    if ! run_with_bar 85 88 "$new/bin/onex" --version ||
+        ! run_with_bar 88 90 "$new/bin/python" -P -c "$COMMAND_LOAD_PROBE"; then
+        said="$(tail -n 1 "$LOG" 2>/dev/null | cut -c1-300)"
+        fail "onex $ONEX_VERSION cannot start on this computer${said:+: $said}" "$(kept)" \
+            "Report it at $SUPPORT_URL; installing again will not fix it."
+    fi
+    draw_bar 90 "Installing"
+    said="$("$new/bin/python" -P -c "$PUT_IN_PLACE" "$new" "$LIVE" "$BIN_DIR" "$LOCK_SECONDS" 2>&1 </dev/null)" || status=$?
+    if [ "$status" = "0" ]; then
+        CHANGED=1
+        log "Installed: onex $ONEX_VERSION ($BIN_DIR/onex)"
+        return 0
+    fi
+    log "$said"
+    case "$status" in
+        3) fail "$ANOTHER_RUNS" "$ANOTHER_WAIT" "$(kept)" ;;
+        4) fail "$said belongs to another program." "Move that file away, then run the same command again." "$(kept)" ;;
+        5) cannot_write "$BIN_DIR" ;;
+    esac
+    if works; then
+        fail "the new onex could not be put in $(tildify "$LIVE")." \
+            "Check that the folder is yours and that the disk has room, then run the same command again." "$(kept)"
+    fi
+    fail "the new onex could not be put in $(tildify "$LIVE"), and onex is not complete now." \
+        "Check that the folder is yours and that the disk has room, then run the same command again."
+}
+
 unsupported() {
     fail "$1" "Supported: macOS on Apple Silicon, and Linux on x86_64 or arm64 (glibc)."
 }
@@ -578,6 +855,7 @@ get_uv() {
     url="${ONEX_INSTALL_UV_BASE_URL:-$UV_DEFAULT_BASE_URL}/$UV_VERSION/uv-$TARGET.tar.gz"
     archive="$TMP_DIR/uv-$TARGET.tar.gz"
     log "Downloading uv $UV_VERSION from $url"
+    draw_bar 5 "Downloading uv"
     if ! run_with_bar 5 15 download "$archive" "$url"; then
         fail "could not download uv, which installs onex." \
             "Check your internet connection and run the same command again."
@@ -749,19 +1027,19 @@ show_logo() {
 
 # Why uv stopped, in plain words; uv's own lines stay in the log.
 uv_failed() {
-    local from="$1" said
-    said="$(awk -v from="$from" 'NR >= from' "$LOG" 2>/dev/null || true)"
+    local said
+    said="$(awk -v from="$LOG_MARK" 'NR >= from' "$LOG" 2>/dev/null || true)"
     case "$said" in
         *[Dd][Nn][Ss]* | *"Failed to fetch"* | *"failed to fetch"* | *[Cc]onnection* | *"timed out"* | *[Nn]etwork* | *[Cc]ertificate*)
-            fail "could not download onex's packages." \
+            fail "could not download onex's packages." "$(kept)" \
                 "Check your internet connection and run the same command again."
             ;;
         *"No solution found"* | *"no wheels"* | *"has no wheel"* | *"not found in the package registry"*)
             fail "onex $ONEX_VERSION cannot be installed on this computer: a package it needs has no build for it." \
-                "Try again later, or report it at $SUPPORT_URL."
+                "$(kept)" "Try again later, or report it at $SUPPORT_URL."
             ;;
     esac
-    fail "uv could not install onex $ONEX_VERSION." \
+    fail "uv could not install onex $ONEX_VERSION." "$(kept)" \
         "Run the same command again. If it fails again, report it at $SUPPORT_URL."
 }
 
@@ -794,7 +1072,7 @@ After install, in a terminal (onex CLI):
 
 Inside the onex TUI, type / for:
   /config  /model  /delegation  /dashboard  /docker  /doctor  /resume  /settings
-  /theme  /update  /login  /logout  /clear  /help  /quit
+  /privacy  /theme  /update  /login  /logout  /clear  /help  /feedback  /quit
 
 Example:
   curl -fsSL $INSTALL_URL | bash -s -- --version 0.0.3
@@ -856,12 +1134,20 @@ make_tmp() {
         fail "could not create a temporary directory." "Check that TMPDIR (or /tmp) is writable."
 }
 
-# An installed onex of this version that starts, and whose python runs.
+# An installed onex that starts, and whose python runs.
 works() {
-    local tool_python="$1"
     [ -x "$BIN_DIR/onex" ] &&
         "$BIN_DIR/onex" --version >/dev/null 2>&1 </dev/null &&
-        "$tool_python" -P -c "" >/dev/null 2>&1 </dev/null
+        "$LIVE/bin/python" -P -c "" >/dev/null 2>&1 </dev/null
+}
+
+# True when uv recorded that it finished installing this version. uv writes its record last, so
+# a stopped update of onex 0.0.9 or older has the new files, or some of them, and the old record.
+finished() {
+    local recorded
+    recorded="$(sed -n "s/.*name = \"$ONEX_PACKAGE\", specifier = \"==\([^\"]*\)\".*/\1/p" \
+        "$LIVE/uv-receipt.toml" 2>/dev/null)" || recorded=""
+    [ -z "$recorded" ] || [ "$recorded" = "$ONEX_VERSION" ]
 }
 
 # Whether Claude Code has the onex plugin switched on.
@@ -914,7 +1200,7 @@ uninstall() {
         log "Switched Claude Code delegation off"
     fi
     out "" "Uninstalling onex"
-    draw_bar 10
+    draw_bar 10 "Removing onex"
     if [ -f "$HOME/.onex/dashboard.json" ]; then
         if ! "$onex" dashboard stop >>"$LOG" 2>&1 </dev/null; then
             log "onex dashboard stop failed"
@@ -940,8 +1226,8 @@ uninstall() {
 }
 
 install() {
-    local previous="" tool_python order added requirement launcher reported load_output
-    local replace_dashboard=0 log_mark
+    local previous="" tool_python order added requirement
+    local replace_dashboard=0
     detect_target
     if [ "${ONEX_INSTALL_DRY_RUN:-0}" = "1" ]; then
         out "Dry run: stopping before any download."
@@ -957,15 +1243,20 @@ install() {
     fi
     find_uv
     if [ -n "$UV" ]; then
+        LIVE="$("$UV" tool dir </dev/null)/$ONEX_PACKAGE"
+        if another_installation; then
+            fail "$ANOTHER_RUNS" "$ANOTHER_WAIT" "Nothing was changed."
+        fi
         BIN_DIR="$("$UV" tool dir --bin </dev/null)"
         previous="$(installed_version "$UV")"
+        PREVIOUS="$previous"
     fi
-    tool_python=""
+    tool_python="$LIVE/bin/python"
     if [ -n "$previous" ]; then
-        tool_python="$("$UV" tool dir </dev/null)/$ONEX_PACKAGE/bin/python"
         out "Installed version: ${BOLD}onex $previous${RESET}."
-        if [ "$previous" = "$ONEX_VERSION" ] && works "$tool_python"; then
+        if [ "$previous" = "$ONEX_VERSION" ] && works && finished; then
             out "Version ${BOLD}$ONEX_VERSION${RESET} already installed"
+            remove_leftovers "${LIVE%/*}"
             return 0
         fi
         if [ "$previous" != "$ONEX_VERSION" ]; then
@@ -988,19 +1279,18 @@ install() {
     fi
 
     out "Installing ${BOLD}onex${RESET} version: ${BOLD}$ONEX_VERSION${RESET}"
-    if [ "$TTY" = "1" ] && [ "$VERBOSE" != "1" ]; then
-        LIVE_BAR=1
-    fi
+    start_bar
     draw_bar 0
     if [ -z "$UV" ]; then
         get_uv
         BIN_DIR="$("$UV" tool dir --bin </dev/null)"
+        LIVE="$("$UV" tool dir </dev/null)/$ONEX_PACKAGE"
+        tool_python="$LIVE/bin/python"
     fi
     draw_bar 15
     log "uv bin directory: $BIN_DIR"
     check_conflicts
     check_path_conflicts
-    tool_python="$("$UV" tool dir </dev/null)/$ONEX_PACKAGE/bin/python"
     if [ -n "$previous" ] && [ "$previous" != "$ONEX_VERSION" ] && dashboard_running; then
         replace_dashboard=1
     fi
@@ -1011,7 +1301,7 @@ install() {
         set -- "$@" --find-links "$ONEX_INSTALL_FIND_LINKS"
     fi
     local receipt
-    receipt="${tool_python%/bin/python}/uv-receipt.toml"
+    receipt="$LIVE/uv-receipt.toml"
     if [ -n "$previous" ] && [ -f "$receipt" ] && ! "$tool_python" -P -c "" >/dev/null 2>&1 </dev/null; then
         log "This onex cannot run, so packages added to it cannot be read."
         ADDED_WARNING="1"
@@ -1026,36 +1316,19 @@ $added
 EOF
     fi
     set -- "$@" "$ONEX_PACKAGE==$ONEX_VERSION"
-    draw_bar 25
+    make_aside "${LIVE%/*}"
     log "Running: $UV $*"
-    log_mark=1
     if [ -f "$LOG" ]; then
-        log_mark=$(($(awk 'END { print NR }' "$LOG") + 1))
+        LOG_MARK=$(($(awk 'END { print NR }' "$LOG") + 1))
     fi
     if ! run_with_bar 25 85 "$UV" "$@"; then
-        uv_failed "$log_mark"
+        uv_failed
     fi
-    CHANGED=1
-
-    draw_bar 85
-    for launcher in $ONEX_LAUNCHERS; do
-        [ -x "$BIN_DIR/$launcher" ] || fail "the install finished but $BIN_DIR/$launcher is missing." \
-            "Report it at $SUPPORT_URL."
-    done
-    reported="$("$BIN_DIR/onex" --version 2>&1 </dev/null)" || {
-        log "$reported"
-        fail "onex was installed but does not start." "Report it at $SUPPORT_URL."
-    }
-    log "Installed: $reported ($BIN_DIR/onex)"
-    draw_bar 90
-    load_output="$("$tool_python" -P -c "$COMMAND_LOAD_PROBE" 2>&1 </dev/null)" || {
-        log "$load_output"
-        fail "onex was installed but a command cannot load: $(printf '%s\n' "$load_output" | tail -n 1 | cut -c1-300)" \
-            "Report it at $SUPPORT_URL; installing again will not fix it."
-    }
+    put_in_place
     if [ "$replace_dashboard" = "1" ]; then
         restart_dashboard "$BIN_DIR/onex"
     fi
+    run_with_bar 92 95 rm -rf "$ASIDE" || true
     draw_bar 95
     add_to_path
     write_receipt
@@ -1106,11 +1379,9 @@ main() {
     check_tools
     make_tmp
     trap cleanup EXIT
-    trap on_interrupt INT TERM
+    trap on_interrupt INT TERM HUP
     if [ "$MODE" = "uninstall" ]; then
-        if [ "$TTY" = "1" ] && [ "$VERBOSE" != "1" ]; then
-            LIVE_BAR=1
-        fi
+        start_bar
         uninstall
     else
         install
@@ -1142,6 +1413,7 @@ class HandlerOnexInstallerRender:
             "@INSTALL_LINE@": f"curl -fsSL {request.install_url} | bash",
             "@SUPPORT_URL@": request.support_url,
             "@PINNED_VERSION@": request.version or "",
+            "@PUT_IN_PLACE@": _PUT_IN_PLACE.replace("'", "'\\''"),
             "@UV_SHA256_CASES@": cases,
         }
         script = _TEMPLATE

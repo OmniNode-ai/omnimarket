@@ -1,0 +1,157 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""Put a new onex in the place of the installed one, in one step (OMN-26620 AC228).
+
+``uv tool install`` removes the installed tool before it has downloaded the new one. An update
+that is stopped there, or loses its connection, leaves no onex at all. So ``onex update`` and the
+installer let uv prepare the new environment in a folder of its own beside the installed one, and
+``put_in_place`` then makes it the installed one.
+
+Standard library only: the installer carries these functions and runs them with the Python of the
+onex it has prepared. They stand in a shell script between single quotes, so their text has no
+backticks.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import errno
+import fcntl
+import os
+import shutil
+import signal
+import threading
+import time
+import tomllib
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+from omnimarket.handlers.atomic_exchange import exchange_paths
+from omnimarket.handlers.venv_build_aside import point_scripts_at
+
+
+def recorded_commands(environment: Path) -> dict[str, Path]:
+    """The commands that uv recorded for the environment of a tool, each with its launcher."""
+    try:
+        text = (environment / "uv-receipt.toml").read_text(encoding="utf-8")
+    except OSError:
+        return {}
+    entries = tomllib.loads(text)["tool"].get("entrypoints", [])
+    return {entry["name"]: Path(entry["install-path"]) for entry in entries}
+
+
+@contextlib.contextmanager
+def undisturbed() -> Iterator[None]:
+    """Let ctrl+c and the end of the terminal wait until this has ended."""
+    came: list[int] = []
+    before: dict[signal.Signals, Any] = {}
+    if threading.current_thread() is threading.main_thread():
+        for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+            before[number] = signal.signal(number, lambda got, _: came.append(got))
+    try:
+        yield
+    finally:
+        for number, handler in before.items():
+            signal.signal(number, handler)
+        for one in came:
+            signal.raise_signal(one)
+
+
+def take_the_place(new: Path, live: Path) -> None:
+    """Exchange the two folders in one step, or move new when nothing is at live."""
+    if live.exists():
+        exchange_paths(new, live)
+    else:
+        live.parent.mkdir(parents=True, exist_ok=True)
+        new.rename(live)
+
+
+def copy_into_place(new: Path, live: Path) -> None:
+    """Give a copy of new the place of live, when new is on another disk.
+
+    The copy has a name by which the next update or install removes it if this one is killed.
+    The own layer of a container image cannot exchange folders: there the installed one goes
+    first, all of it or nothing, and the copy stays until it has the place.
+    """
+    copy = live.with_name(f"onex-update-{os.getpid()}.new")
+    whole = True
+    try:
+        shutil.copytree(new, copy, symlinks=True)
+        try:
+            take_the_place(copy, live)
+        except OSError:
+            if not all(os.access(folder, os.W_OK) for folder, _, _ in os.walk(live)):
+                raise
+            whole = False
+            shutil.rmtree(live)
+            copy.rename(live)
+            whole = True
+    finally:
+        if whole:
+            shutil.rmtree(copy, ignore_errors=True)
+
+
+@undisturbed()
+def put_in_place(new: Path, live: Path, launchers: Path) -> None:
+    """Make the environment at new the one at live, with its commands in launchers.
+
+    What was at live can lie at new afterwards, for the caller to remove. Raises, with nothing
+    changed, FileExistsError when the file of another program has the place of a command, and
+    PermissionError with the folder of the commands when a new one cannot be put there.
+    """
+    own = (live / "bin").resolve()
+    commands = recorded_commands(new)
+    missing = []
+    for name in commands:
+        place = launchers / name
+        if not os.path.lexists(place):
+            missing.append(place)
+        elif place.resolve().parent != own:
+            raise FileExistsError(str(place))
+    launchers.mkdir(parents=True, exist_ok=True)
+    if missing and not os.access(launchers, os.W_OK):
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(launchers))
+    gone = [
+        place
+        for name, place in recorded_commands(live).items()
+        if name not in commands and place.resolve().parent == own
+    ]
+    point_scripts_at(new, live)
+    receipt = new / "uv-receipt.toml"
+    text = receipt.read_text(encoding="utf-8")
+    for name, place in commands.items():
+        text = text.replace(str(place), str(launchers / name))
+    receipt.write_text(text, encoding="utf-8")
+    try:
+        take_the_place(new, live)
+    except OSError:
+        copy_into_place(new, live)
+    for place in missing:
+        place.symlink_to(live / "bin" / place.name)
+    for place in gone:
+        with contextlib.suppress(OSError):  # where nothing can be written, it stays
+            place.unlink()
+
+
+@contextlib.contextmanager
+def only_installation(tools: Path, seconds: float = 0) -> Iterator[None]:
+    """Hold the lock that uv itself takes on the folder of its tools.
+
+    Raises BlockingIOError when another program still has it after so many seconds.
+    """
+    tools.mkdir(parents=True, exist_ok=True)
+    until = time.monotonic() + seconds
+    with (tools / ".lock").open("a") as lock:
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                if time.monotonic() >= until:
+                    raise
+                time.sleep(0.2)
+                continue
+            except OSError:  # a file system that knows no locks
+                pass
+            yield
+            return

@@ -1715,7 +1715,8 @@ def resolve_end_of_ladder_reason(
     3. the quality gate refused an answer and none was accepted,
        ``quality_veto``;
     4. every rung answered with a rate limit, ``every_rung_rate_limited``;
-    5. every rung was unreachable, ``no_rung_reachable``;
+    5. every rung was unreachable, ``no_rung_reachable``; a server that refused
+       the task (a 4xx) was reached (OMN-26620 AC208);
     6. anything else, ``every_rung_failed``.
     """
     if not attempts:
@@ -1730,7 +1731,10 @@ def resolve_end_of_ladder_reason(
         for cls, attempt in zip(classes, attempts, strict=True)
     ):
         return EnumDelegationEndOfLadderReason.EVERY_RUNG_RATE_LIMITED
-    if all(cls == _UNREACHABLE_CLASS for cls in classes):
+    if all(
+        cls == _UNREACHABLE_CLASS and (attempt.http_status or 0) // 100 != 4
+        for cls, attempt in zip(classes, attempts, strict=True)
+    ):
         return EnumDelegationEndOfLadderReason.NO_RUNG_REACHABLE
     return EnumDelegationEndOfLadderReason.EVERY_RUNG_FAILED
 

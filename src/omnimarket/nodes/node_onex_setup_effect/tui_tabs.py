@@ -13,6 +13,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from pydantic import SecretStr
+from rich.cells import cell_len
 from rich.text import Text
 from textual import events
 from textual.app import ComposeResult
@@ -36,7 +37,6 @@ from textual.worker import Worker
 
 from omnimarket.enums.enum_dashboard_start_fault import is_dashboard_sentence
 from omnimarket.handlers.adapter_terminal_environment import over_ssh
-from omnimarket.nodes.node_onex_setup_effect.cli_history import history_path
 from omnimarket.nodes.node_onex_setup_effect.cli_selection import SelectList
 from omnimarket.nodes.node_onex_setup_effect.cli_shell import (
     FULL_WIDTH,
@@ -78,6 +78,7 @@ from omnimarket.nodes.node_onex_setup_effect.tui_base import (
     stay_signed_in_offered,
 )
 from omnimarket.nodes.node_onex_setup_effect.tui_output import welcome_renderable
+from omnimarket.nodes.node_onex_setup_effect.tui_paste import PastedTexts
 from omnimarket.nodes.node_onex_sign_in_effect.cli import choose_local_only
 
 if TYPE_CHECKING:
@@ -105,9 +106,7 @@ def mount_shell(screen: Screen[Any], current: str) -> None:
         before=0,  # the last is drawn on top
     )
     app.read_sections()
-    # A page that shows measured numbers reads them; any page does once, for
-    # the title row's tasks today.
-    if hasattr(screen, "usage_read") or not app.usage_was_read:
+    if hasattr(screen, "usage_read"):  # it shows the order, a test or since when
         app.read_usage_again()
 
 
@@ -741,23 +740,27 @@ _UNCONFIRMED_LINE = "The server-side sign-out could not be confirmed:"
 
 
 class SignInScreen(Screen[None]):
-    """The first screen while nobody is signed in (OMN-25070): sign in, or leave.
+    """The first screen while nobody is signed in (OMN-25070): how to start (OMN-26620
+    AC216). From /login it is the sign-in itself.
 
     It closes only when the stored sign-in is there, never on what a command said.
     """
 
     CSS = """
-    SignInScreen { background: $background; }
-    #gate-mark { width: 100%; height: auto; text-align: center; margin-top: 1; }
-    #gate-box { width: 100%; height: auto; border: round $border; padding: 1 1; margin-top: 1; }
-    #gate-title { width: 100%; text-style: bold; color: $primary; }
-    #gate-about { width: 100%; }
-    /* Under the box, indented to its text (A23 item 22). */
-    #gate-said { width: 100%; height: auto; padding: 0 2; margin-top: 1; }
-    #gate-typed { width: 100%; height: auto; padding: 0 2; }
-    #gate-choices { height: auto; max-height: 4; border: none; padding: 0 2; margin-top: 1; background: $background; }
-    #gate-keys { width: 100%; height: auto; padding: 0 2; margin-top: 1; color: $text-muted; }
+    SignInScreen { background: $background; align: center middle; }
+    #gate-mark, #gate-about, #gate-title, #gate-said, #gate-keys { width: 100%; height: auto; padding: 0 2; text-align: center; }
+    #gate-about, #gate-title, #gate-row, #gate-said, #gate-keys { margin-top: 1; }
+    #gate-about, #gate-said.-quiet, #gate-keys { color: $text-muted; }
+    #gate-title { text-style: bold; }
+    #gate-row { width: 100%; height: auto; align-horizontal: center; }
+    #gate-choices, #gate-typed { width: 84; max-width: 100%; height: auto; }
+    #gate-choices { border: round $primary; padding: 0 1; background: $background; }
     #gate-choices > .option-list--option { padding: 0; }
+    #gate-typed { padding: 0 4; }
+    SignInScreen.-short #gate-about, SignInScreen.-noted #gate-about { display: none; }
+    SignInScreen.-noted #gate-keys { height: 0; margin: 0; }
+    SignInScreen.-roomy #gate-about, SignInScreen.-roomy #gate-title, SignInScreen.-roomy #gate-said { margin-top: 2; }
+    SignInScreen.-roomy #gate-choices { padding: 1 2; }
     """
     # No ? here: the sign-in gate wins, no window opens behind it (A23 f12,
     # test_g1_no_key_gets_past). The other dialogs keep ? (A23 f4, item 1).
@@ -787,17 +790,32 @@ class SignInScreen(Screen[None]):
 
     def compose(self) -> ComposeResult:
         yield Static(id="gate-mark")
-        with Vertical(id="gate-box"):
-            yield Static(_say("gate_title"), id="gate-title")
-            yield Static(_say("gate_about"), id="gate-about")
+        yield Static(_say("gate_about"), id="gate-about")
+        yield Static(id="gate-title")
+        with Vertical(id="gate-row"):
+            yield SelectList(self._ways(), id="gate-choices")
+            yield Static(id="gate-typed")
         yield Static(id="gate-said")
-        yield Static(id="gate-typed")
-        choices = {"sign-in": "gate_sign_in"}
-        if not self.again:  # OMN-27629: sign-in is optional for local work
-            choices["local"] = "gate_local"
-        choices["exit"] = "gate_close" if self.again else "gate_exit"
-        yield _Choices(choices, id="gate-choices")
         yield Static(_say("gate_keys"), id="gate-keys")
+
+    def _ways(self) -> dict[str, str | Text]:
+        """What can be chosen, each with what it means beside it."""
+        if self.again:
+            return {"sign-in": _say("gate_sign_in_again"), "exit": _say("gate_close")}
+        # OMN-27629: sign-in is optional for local work.
+        ways = {"local": "gate_local", "sign-in": "gate_sign_in", "exit": "gate_exit"}
+        room = max(cell_len(_say(word)) for word in ways.values()) + 3
+        width = self.app.size.width
+        size = "_narrow" if width < _TabbedScreen.MIN_SIZE[0] else ""
+        return {
+            way: Text(_say(word), "bold")
+            if way == "exit" or width < tui_design().welcome.logo_min_width
+            else Text.assemble(
+                (_say(word).ljust(room), "bold"),
+                (_say(f"{word}_text{size}"), _style("muted")),
+            )
+            for way, word in ways.items()
+        }
 
     def on_mount(self) -> None:
         self._fit()
@@ -807,7 +825,7 @@ class SignInScreen(Screen[None]):
             self.call_after_refresh(self._begin)
         else:
             app = cast(OnexApp, self.app)
-            self.say(_say(app.gate_notice or "gate_please"))
+            self.say(_say(app.gate_notice or "gate_please"), quiet=not app.gate_notice)
             app.gate_notice = ""
             self._choices(True)
 
@@ -816,15 +834,31 @@ class SignInScreen(Screen[None]):
 
     def _fit(self) -> None:
         welcome = tui_design().welcome
+        width, height = self.app.size
+        roomy = height >= _TabbedScreen.SHORT_HEIGHT
+        self.set_class(roomy, "-roomy")
+        self.set_class(height < _TabbedScreen.MIN_SIZE[1], "-short")
         mark = self.query_one("#gate-mark", Static)
         mark.display = (
-            self.app.size.width >= welcome.min_width
-            and self.app.size.height >= welcome.min_height
+            width >= welcome.logo_min_width and height >= welcome.logo_min_height
         )
-        mark.update(welcome_renderable(diagram=False))
+        mark.update(welcome_renderable(diagram=False, brand_line=roomy))
+        choices = self.query_one("#gate-choices", SelectList)
+        marked = choices.highlighted
+        choices.set_labels(self._ways())
+        choices.highlighted = marked
 
-    def say(self, text: str) -> None:
-        shown = Text(text)
+    def update_says(self, said: str | Text, note: str | Text) -> None:
+        """/update runs behind this screen. A sign-in that waits keeps its link. In a low
+        window a note takes the place of two lines that can be missed."""
+        if not self._signing:
+            self.say(Text.assemble(said, "\n", note) if note else said)
+            self.set_class(bool(note) and not self.has_class("-roomy"), "-noted")
+
+    def say(self, text: str | Text, *, quiet: bool = False) -> None:
+        self.remove_class("-noted")
+        self.query_one("#gate-said", Static).set_class(quiet, "-quiet")
+        shown = Text(text) if isinstance(text, str) else text.copy()
         shown.highlight_regex(r"https?://\S+", _style("accent") + " underline")
         shown.highlight_regex(
             r"\b[A-Z0-9]{4}-[A-Z0-9]{4}\b(?! *\S*/)", _style("accent")
@@ -836,6 +870,9 @@ class SignInScreen(Screen[None]):
         box = self.query_one("#gate-choices", OptionList)
         box.display = shown
         self.query_one("#gate-keys", Static).display = shown
+        self.query_one("#gate-title", Static).update(
+            _say("gate_title" if shown and not self.again else "gate_signing")
+        )
         if shown:
             box.focus()
 
@@ -886,7 +923,7 @@ class SignInScreen(Screen[None]):
             self._show_typed()
         elif self.again and not self._signing:
             self.dismiss()
-        else:
+        elif self._signing or not app.stop_update():
             app.cancel_task()
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
@@ -914,7 +951,8 @@ class SignInScreen(Screen[None]):
             self.say("\n".join([*self._heard[-6:], *_sign_in_wait_hints()]))
 
     def _stopped(self, words: str) -> None:
-        self.say(_say(words))
+        way = _say("gate_sign_in_again" if self.again else "gate_sign_in")
+        self.say(_say(words, choice=way))
         self._choices(True)
 
     def _failed(self) -> None:
@@ -1338,6 +1376,8 @@ class KeyScreen(ModalScreen[str | None]):
                     "add_choose_models" if self._passed else "add_test_button"
                 )
             problem = word in ("add_refused", "add_not_tested")
+            for examples in self.query("#ks-examples"):
+                examples.display = not problem  # at 80x24 there is no room for both
             result = self.query_one("#ks-check", Static)
             result.set_class(not said, "-empty")
             result.update(Text(said, style=_style("warning" if problem else "muted")))
@@ -1437,45 +1477,39 @@ class Choice(RadioSet):
             self._value = event.pressed.name
 
 
-class _HistoryWatch:
-    """Calls the page back when the history file changes (OMN-26620).
-
-    The timer is the page's own, so it stops when the page closes.
-    """
-
-    def __init__(self, screen: Widget, changed: Callable[[], None]) -> None:
-        self._seen = _history_stamp()
-        self._changed = changed
-        screen.set_interval(_HISTORY_POLL_S, self._look)
-
-    def _look(self) -> None:
-        stamp = _history_stamp()
-        if stamp != self._seen:
-            self._seen = stamp
-            self._changed()
-
-
-#: How often an open Delegation or Dashboard page looks at the history file.
-_HISTORY_POLL_S = 2.0
-
-
-def _history_stamp() -> tuple[tuple[int, int] | None, ...]:
-    """When and how large the history and its write-ahead log were last written."""
-    store = history_path()
-    stamps: list[tuple[int, int] | None] = []
-    for path in (store, store.with_name(f"{store.name}-wal")):
-        try:
-            found = path.stat()
-        except OSError:
-            stamps.append(None)
-        else:
-            stamps.append((found.st_mtime_ns, found.st_size))
-    return tuple(stamps)
-
-
 class PromptInput(Input):
     """The task prompt: ? on an empty prompt is the help key, in a task it is
-    text. A digit is always text, so a task may start with a number (amendment 13)."""
+    text. A digit is always text, so a task may start with a number (amendment 13).
+    A pasted text of several lines stands in it as one mark (OMN-26620 AC207)."""
+
+    @property
+    def _pasted(self) -> PastedTexts:
+        return cast("OnexApp", self.app).pasted
+
+    def _on_paste(self, event: events.Paste) -> None:
+        event.prevent_default()  # the field itself would keep the first line alone
+        event.stop()
+        self.replace(self._pasted.stands_for(event.text), *self.selection)
+
+    def _took_mark_out(self, *, left: bool) -> bool:
+        """Take the mark beside the cursor out in one piece."""
+        place = self._pasted.beside(self.value, self.cursor_position, left=left)
+        if place is None or not self.selection.is_empty:
+            return False
+        self.delete(*place)
+        return True
+
+    def action_delete_left(self) -> None:
+        if not self._took_mark_out(left=True):
+            super().action_delete_left()
+
+    def action_delete_left_word(self) -> None:
+        if not self._took_mark_out(left=True):
+            super().action_delete_left_word()
+
+    def action_delete_right(self) -> None:
+        if not self._took_mark_out(left=False):
+            super().action_delete_right()
 
     async def _on_key(self, event: events.Key) -> None:
         if event.key == "question_mark" and not self.value:

@@ -1,26 +1,33 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Update the uv-installed customer package omninode-onex in place (OMN-25070).
+"""Update the uv-installed customer package omninode-onex (OMN-25070).
 
-The running command lives in the tool environment it replaces, so everything it
-needs is imported before the install, and the new install is checked by reading
-that environment and starting its own ``onex``. Settings and login live in
-``~/.onex``; the only file written there is ``install.log``, which holds uv's
-own lines and the package changes, as the installer's does (OMN-25070
-amendment 6, AC32).
+uv prepares the new version in a folder beside the installed one. It is checked
+there, by reading that environment and loading its own commands, and takes the
+place of the installed one in one step: until then the installed onex works, and
+an update that is stopped or fails changes nothing (OMN-26620 AC228).
+
+The running command lives in the environment that is replaced, so everything it
+needs is imported before. Settings and login live in ``~/.onex``; the only file
+written there is ``install.log``, which holds uv's own lines and the package
+changes, as the installer's does (OMN-25070 amendment 6, AC32).
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from importlib.metadata import distributions
 from pathlib import Path
@@ -33,9 +40,19 @@ from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
 from omnimarket.config.service_endpoints import service_endpoint_url
+from omnimarket.handlers.adapter_terminal_environment import terminal_environment
 from omnimarket.handlers.cli_failure import say
+from omnimarket.handlers.tool_environment_swap import (
+    only_installation,
+    put_in_place,
+    recorded_commands,
+)
 from omnimarket.models.install_address import INSTALL_LINE
-from omnimarket.models.onex_update import EnumOnexUpdateStatus, ModelOnexUpdateRequest
+from omnimarket.models.onex_update import (
+    EnumOnexUpdateStatus,
+    ModelOnexUpdateRequest,
+    ModelOnexUpdateStep,
+)
 from omnimarket.nodes.node_onex_update_effect.models.model_onex_update import (
     EnumOnexDashboardAfterUpdate,
     ModelOnexPinChange,
@@ -54,6 +71,19 @@ DOCS_URL = service_endpoint_url("omninode.docs_url")
 #: Where uv's lines and the package changes go, as the installer writes them.
 LOG_NAME = "install.log"
 _CARRIED_KEYS = frozenset({"name", "specifier", "extras"})
+#: The folder a new version is prepared in, with the number of the process that made it.
+_ASIDE = "onex-update-"
+#: What a stopped program gets to end by itself before it is ended by force.
+_END_SECONDS = 5
+#: After this many seconds an update says why it takes so long, once.
+_LONG_SECONDS = 60
+#: A file of more than a megabyte, as uv names it when its download starts and ends. A
+#: Python has "(download)" in its name.
+_LARGE_FILE = re.compile(
+    r"^\s*Download(?:ing|ed) (.+?)(?: \(([\d.]+)([KMG])iB\))?$", re.MULTILINE
+)
+_MEGABYTES = {"K": 1 / 1024, "M": 1.0, "G": 1024.0}
+_COLOUR = re.compile(r"\x1b\[[0-9;]*m")
 
 # Loads every command onex lists, in the installed environment's own python.
 # `onex --help` cannot do this: it prints declared help without importing. The
@@ -86,6 +116,35 @@ class OnexUpdateRefusedError(ModelOnexError):
     def __init__(self, message: str, *, detail: str = "") -> None:
         super().__init__(message)
         self.detail = detail
+
+
+def step_of(said: str) -> tuple[int, str]:
+    """How far uv is, by the lines it has written: a percentage and the step in words.
+
+    Nothing here follows the clock. When uv says something that is not known here, the step
+    is only "Installing".
+    """
+    sizes: dict[str, float] = {}
+    ready: set[str] = set()
+    for name, number, unit in _LARGE_FILE.findall(said):
+        if number:
+            sizes[name] = float(number) * _MEGABYTES[unit]
+        else:
+            ready.add(name)
+    done = [size for name, size in sizes.items() if name in ready]
+    if re.search(r"^Prepared \d+ package", said, re.MULTILINE):
+        return 88, say("update_step_installing")
+    resolved = re.search(r"^Resolved \d+ package", said, re.MULTILINE)
+    if not resolved and said.strip() and not sizes:
+        return 10, say("update_step_installing")
+    if not resolved and len(done) == len(sizes):  # it may have loaded a Python first
+        return 5, say("update_step_reading")
+    if not sizes:
+        return 10, say("update_step_downloading")
+    share = sum(done) / sum(sizes.values()) if resolved else 0
+    return 10 + int(75 * share), say(
+        "update_step_downloading_large", done=len(done), count=len(sizes)
+    )
 
 
 def _open_log(path: Path) -> IO[str]:
@@ -165,6 +224,51 @@ def dashboard_running(home: Path) -> bool:
     return True
 
 
+def process_is_running(number: int) -> bool:
+    """Whether a process with this number is running, whoever started it."""
+    try:
+        os.kill(number, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+class _Report:
+    """Tells the caller each step with the time since the start, and once, after a
+    minute, why it takes so long and that the installed onex keeps working."""
+
+    def __init__(
+        self, installed: str, tell: Callable[[ModelOnexUpdateStep], None] | None
+    ) -> None:
+        self._installed = installed
+        self._tell = tell or (lambda _step: None)
+        self._started = time.monotonic()
+        self._last: tuple[int, str, int] | None = None
+        self._explained = False
+
+    def step(self, percent: int, doing: str) -> None:
+        seconds = int(time.monotonic() - self._started)
+        if self._last == (percent, doing, seconds):
+            return
+        self._last = percent, doing, seconds
+        note = ""
+        if seconds >= _LONG_SECONDS and not self._explained:
+            if doing == say("update_step_reading"):
+                note = say("update_slow_list")
+            elif doing.startswith(say("update_step_downloading")):
+                note = say("update_slow_download")
+        if note:
+            self._explained = True
+            note += "\n" + say("update_keeps_working", now=self._installed)
+        self._tell(
+            ModelOnexUpdateStep(
+                percent=percent, doing=doing, seconds=seconds, note=note
+            )
+        )
+
+
 class HandlerOnexUpdate:
     """Handler for ``node_onex_update_effect``."""
 
@@ -232,15 +336,19 @@ class HandlerOnexUpdate:
         self,
         request: ModelOnexUpdateRequest,
         plan: ModelOnexUpdatePlan,
-        progress: Callable[[int], None] | None = None,
+        progress: Callable[[ModelOnexUpdateStep], None] | None = None,
+        stop: threading.Event | None = None,
     ) -> ModelOnexUpdateResult:
-        """Install the planned target over the current one and check it.
+        """Prepare the planned target aside, check it, and put it in place.
 
-        ``progress`` is told a percentage that only grows: it creeps while uv
-        is quiet and reaches 100 only when everything is done.
+        ``progress`` is told each step with the time it has taken; 100 comes only when
+        everything is done. ``stop`` ends the update from another thread, as Ctrl-C
+        does from the terminal: the installed onex stays, and nothing else is left.
         """
-        report = progress or (lambda _percent: None)
-        report(0)
+        now = self._now()  # another update may have ended while the question waited
+        plan = plan.model_copy(update={"installed": now or plan.installed})
+        report = _Report(plan.installed, progress)
+        report.step(0, say("update_step_reading"))
         command = [self._uv(), "tool", "install", "--python", PYTHON, "--no-build"]
         if request.find_links:
             command += ["--find-links", request.find_links]
@@ -248,41 +356,36 @@ class HandlerOnexUpdate:
             command += ["--with", requirement]
         command.append(f"{PACKAGE}=={plan.target}")
         dashboard_was_running = self._dashboard_running()
-        report(5)
-        returncode = self._run_logged(
-            command, plan, {**os.environ, **self._uv_dirs()}, report
-        )
-        report(85)
-        now = self._installed_versions().get(PACKAGE)
-        if returncode != 0:
-            if now:
-                raise OnexUpdateRefusedError(
-                    say(
-                        "update_install_failed_kept",
-                        target=plan.target,
-                        now=now,
-                        line=INSTALL_LINE,
-                    )
-                )
-            raise OnexUpdateRefusedError(
-                say("update_install_failed_gone", target=plan.target, line=INSTALL_LINE)
-            )
-        if now != plan.target:
-            raise OnexUpdateRefusedError(
-                say("update_installed_elsewhere", now=now, line=INSTALL_LINE),
-                detail=f"this onex is {now}; the install went somewhere else than {self._env}",
-            )
         onex = str(self._env / "bin" / "onex")
-        broken = self._broken_command()
-        if broken:
+        try:
+            with only_installation(self._env.parent), self._aside() as aside:
+                new = aside / "tools" / PACKAGE
+                self._prepare(command, plan, aside, report, stop)
+                report.step(92, say("update_step_checking"))
+                self._check(new, plan, stop)
+                put_in_place(new, self._env, self._launchers())
+        except BlockingIOError as error:
             raise OnexUpdateRefusedError(
-                say("update_new_install_broken", target=plan.target, line=INSTALL_LINE),
-                detail=(
-                    f"onex {plan.target} was installed but {broken}. Go back with:"
-                    f" {self._way_back(command, plan)}"
-                ),
-            )
-        report(95)
+                say("update_another_runs", now=plan.installed)
+            ) from error
+        except FileExistsError as error:
+            raise OnexUpdateRefusedError(
+                say("update_launcher_taken", path=error, now=plan.installed)
+            ) from error
+        except OSError as error:
+            folder = self._env.parent.parent
+            if error.filename == str(self._launchers()):
+                folder = self._launchers()
+            if not self._succeeds([onex, "--version"]):
+                raise OnexUpdateRefusedError(
+                    say("update_not_complete", folder=self._env, line=INSTALL_LINE),
+                    detail=repr(error),
+                ) from error
+            raise OnexUpdateRefusedError(
+                say("update_cannot_write", folder=folder, now=self._now()),
+                detail=repr(error),
+            ) from error
+        report.step(97, say("update_step_checking"))
         dashboard = EnumOnexDashboardAfterUpdate.NOT_RUNNING
         if dashboard_was_running:
             restarted = self._succeeds([onex, "dashboard", "stop"]) and self._succeeds(
@@ -293,21 +396,53 @@ class HandlerOnexUpdate:
                 if restarted
                 else EnumOnexDashboardAfterUpdate.RESTART_FAILED
             )
-        report(100)
+        report.step(100, "")
         return ModelOnexUpdateResult(plan=plan, applied=True, dashboard=dashboard)
 
-    def _run_logged(
+    def stopped(self, plan: ModelOnexUpdatePlan) -> str:
+        """What to say after an update was stopped: which onex is installed now."""
+        now = self._now()
+        if now == plan.target:
+            return say("update_stopped_late", now=now)
+        return say("update_stopped", now=now)
+
+    def remove_leftovers(self) -> None:
+        """Remove what updates and installs left beside the tools that were killed."""
+        tools = self._env.parent
+        for left in (*tools.parent.glob(f"{_ASIDE}*"), *tools.glob(f"{_ASIDE}*")):
+            owner = left.name.removeprefix(_ASIDE).removesuffix(".new")
+            if owner.isdigit() and (
+                int(owner) == os.getpid() or not process_is_running(int(owner))
+            ):
+                shutil.rmtree(left, ignore_errors=True)
+
+    @contextlib.contextmanager
+    def _aside(self) -> Iterator[Path]:
+        """An empty folder on the disk of the installed onex, removed at the end."""
+        self.remove_leftovers()
+        tools = self._env.parent
+        parent = tools.parent if os.access(tools.parent, os.W_OK) else tools
+        aside = parent / f"{_ASIDE}{os.getpid()}"
+        aside.mkdir(mode=0o700)
+        try:
+            yield aside
+        finally:
+            shutil.rmtree(aside, ignore_errors=True)
+
+    def _launchers(self) -> Path:
+        """The folder that holds this onex's launcher."""
+        place = recorded_commands(self._env).get("onex")
+        return place.parent if place else self._home / ".local" / "bin"
+
+    def _prepare(
         self,
         command: list[str],
         plan: ModelOnexUpdatePlan,
-        env: dict[str, str],
-        report: Callable[[int], None],
-    ) -> int:
-        """Run uv with its lines in the log, the percentage creeping 5 to 84.
-
-        The steps slow as it goes (1 s, then 2, 3 and 4 s apart), so a long
-        install still moves at least every 5 s, as the installer's bar does.
-        """
+        aside: Path,
+        report: _Report,
+        stop: threading.Event | None,
+    ) -> None:
+        """Run uv in ``aside`` with its lines in the log, telling each step it reports."""
         self._uv_ran = True
         with _open_log(self.log_path) as stream:
             stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -322,28 +457,103 @@ class HandlerOnexUpdate:
                     )
             stream.write(f"Running: {shlex.join(command)}\n")
             stream.flush()
+            folders = {
+                "UV_TOOL_DIR": str(aside / "tools"),
+                "UV_TOOL_BIN_DIR": str(aside / "bin"),
+            }
             try:
-                running = subprocess.Popen(
+                ended = self._run(
                     command,
-                    stdin=subprocess.DEVNULL,
-                    stdout=stream,
-                    stderr=subprocess.STDOUT,
-                    env=env,
+                    stream,
+                    plan,
+                    stop,
+                    env={**terminal_environment(), **folders},
+                    meanwhile=lambda: report.step(*step_of(self._uv_lines())),
                 )
             except OSError as error:
                 stream.write(f"uv could not start: {type(error).__name__}: {error}\n")
-                return 127
-            percent, last = 5, time.monotonic()
+                ended = 127
+            stream.write(f"uv exited {ended}\n")
+        made = installed_versions(aside / "tools" / PACKAGE).get(PACKAGE)
+        if ended or made != plan.target:
+            raise OnexUpdateRefusedError(
+                say(
+                    "update_install_failed_kept",
+                    target=plan.target,
+                    now=plan.installed,
+                ),
+                detail=f"uv ended with {ended} and left onex {made} in {aside}",
+            )
+
+    def _check(
+        self, new: Path, plan: ModelOnexUpdatePlan, stop: threading.Event | None
+    ) -> None:
+        """Load every command of the onex in ``new`` with its own Python."""
+        probe = [str(new / "bin" / "python"), "-P", "-c", COMMAND_LOAD_PROBE]
+        with tempfile.TemporaryFile("w+", encoding="utf-8") as said:
+            try:
+                broken = self._run(probe, said, plan, stop)
+            except OSError as error:
+                broken = 127
+                said.write(f"{type(error).__name__}: {error}\n")
+            said.seek(0)
+            lines = said.read().strip().splitlines()
+        if broken:
+            raise OnexUpdateRefusedError(
+                say(
+                    "update_new_cannot_start",
+                    target=plan.target,
+                    now=plan.installed,
+                ),
+                detail=f"{(lines or ['its commands cannot load'])[-1][:300]}",
+            )
+
+    @staticmethod
+    def _run(
+        command: list[str],
+        output: IO[str],
+        plan: ModelOnexUpdatePlan,
+        stop: threading.Event | None,
+        *,
+        env: dict[str, str] | None = None,
+        meanwhile: Callable[[], None] = lambda: None,
+    ) -> int:
+        """Run a program to its end, or end it when the update is stopped."""
+        running = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            env=env,
+        )
+        try:
             while running.poll() is None:
-                time.sleep(0.2)
-                share = (percent - 5) * 100 // 80
-                gap = 1 if share < 25 else 2 if share < 60 else 3 if share < 85 else 4
-                if time.monotonic() - last >= gap and percent < 84:
-                    percent += 1
-                    last = time.monotonic()
-                    report(percent)
-            stream.write(f"uv exited {running.returncode}\n")
-            return running.returncode
+                if stop is not None and stop.is_set():
+                    raise OnexUpdateRefusedError(
+                        say("update_stopped", now=plan.installed)
+                    )
+                meanwhile()
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    running.wait(timeout=0.2)
+        finally:
+            if running.poll() is None:
+                running.terminate()
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    running.wait(timeout=_END_SECONDS)
+                running.kill()  # does nothing to a program that has ended
+                running.wait()
+        return running.returncode
+
+    def _uv_lines(self) -> str:
+        """What uv has written to the log so far."""
+        if not os.access(self.log_path, os.W_OK):  # then it is not written there
+            return "?"
+        try:
+            text = self.log_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+        lines = _COLOUR.sub("", text.partition("\nRunning: ")[2])
+        return lines.partition("\n")[2]
 
     def repair_delegation(self) -> dict[str, object] | None:
         """Repair an older delegation setup with the installed onex's own "on".
@@ -376,19 +586,6 @@ class HandlerOnexUpdate:
             return None
         return document if isinstance(document, dict) else None
 
-    def _way_back(self, command: list[str], plan: ModelOnexUpdatePlan) -> str:
-        """The install command for the old version, ready to paste.
-
-        It carries the same uv, tool directories and added packages as the
-        update, so going back does not make a second onex or lose a package.
-        """
-        back = [*command[:-1], f"{PACKAGE}=={plan.installed}"]
-        dirs = " ".join(
-            f"{name}={shlex.quote(value)}"
-            for name, value in sorted(self._uv_dirs().items())
-        )
-        return f"{dirs} {shlex.join(back)}"
-
     def _not_ours(self) -> str:
         return say("update_not_ours", line=INSTALL_LINE)
 
@@ -415,11 +612,12 @@ class HandlerOnexUpdate:
             added.append(f"{name}{suffix}{item.get('specifier', '')}")
         return added
 
-    def _uv_dirs(self) -> dict[str, str]:
-        return uv_tool_dirs(self._env)
-
     def _installed_versions(self) -> dict[str, str]:
         return installed_versions(self._env)
+
+    def _now(self) -> str | None:
+        """The version that is installed at this moment."""
+        return self._installed_versions().get(PACKAGE)
 
     def _get(self, url: str) -> dict[str, object]:
         try:
@@ -499,25 +697,6 @@ class HandlerOnexUpdate:
 
     def _dashboard_running(self) -> bool:
         return dashboard_running(self._home)
-
-    def _broken_command(self) -> str | None:
-        """Why a command of the new install cannot load, or None when all load."""
-        python = str(self._env / "bin" / "python")
-        try:
-            completed = subprocess.run(
-                [python, "-P", "-c", COMMAND_LOAD_PROBE],
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                timeout=240,
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired) as error:
-            return f"its commands could not be checked ({type(error).__name__})"
-        if completed.returncode == 0:
-            return None
-        lines = completed.stderr.strip().splitlines()
-        return lines[-1][:300] if lines else "its commands cannot load"
 
     @staticmethod
     def _succeeds(command: list[str]) -> bool:

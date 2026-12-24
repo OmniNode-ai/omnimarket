@@ -61,6 +61,7 @@ from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
 
 #: A name replaced in cli_tui is replaced in every file of the onex TUI (OMN-26620 AC203).
 monkeypatch = tui_parts.monkeypatch
+tasks_begin_at_once = tui_parts.tasks_begin_at_once
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 

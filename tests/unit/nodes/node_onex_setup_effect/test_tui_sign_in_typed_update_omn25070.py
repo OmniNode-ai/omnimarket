@@ -5,10 +5,18 @@
 Failure modes caught: the keys typed on the sign-in screen went nowhere and Enter
 chose "sign in", so /update never ran; another slash command typed there ran
 signed out (spec stop 14); quit typed there did not leave.
+
+Added 2026-12-24 (OMN-26620 AC228), listed before the code: an update that runs behind this
+screen shows nothing here, neither its steps nor how it ended; Esc does not stop it; its
+lines cover the link of a sign-in, or one Esc ends the sign-in and the update together.
+Added 2026-12-25: that a download takes long is said only on the screen behind this one, or
+here with its end below the window; a second /update looks as if it did nothing; that the
+package list is read is not said here; the keys of this screen stay away after that note.
 """
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -16,14 +24,20 @@ from pathlib import Path
 import pytest
 from textual.pilot import Pilot
 
+from omnimarket.models.onex_update import EnumOnexUpdateStatus, ModelOnexUpdateStep
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
-from omnimarket.nodes.node_onex_setup_effect.cli_tui import SignInScreen
+from omnimarket.nodes.node_onex_setup_effect.cli_tui import OnexTui, SignInScreen
+from tests.unit.nodes.node_onex_setup_effect.dplus_support import choose, screen_text
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui_sign_in_gate_omn25070 import (
+    LINK,
     _app,
     _Disk,
     _Onex,
+    _said,
 )
 from tests.unit.nodes.node_onex_setup_effect.test_tui_update_command_omn25070 import (
+    NEW,
+    OLD,
     _Updater,
 )
 
@@ -104,6 +118,145 @@ async def test_b1_enter_with_nothing_typed_still_signs_in(
     app = _app(onex)
     async with app.run_test(size=(140, 40)) as pilot:
         await pilot.pause(0.3)
-        await pilot.press("enter")
+        await choose(pilot, app, "sign-in")
         await pilot.pause(0.4)
         assert [c[0] for c in onex.calls][:1] == ["login"]
+
+
+def _step(percent: int, seconds: int, note: str = "") -> ModelOnexUpdateStep:
+    doing = "Downloading, 4 of 31 large files"
+    return ModelOnexUpdateStep(percent=percent, doing=doing, seconds=seconds, note=note)
+
+
+def _why_so_long() -> str:
+    why = cli_tui._say("update_slow_download")
+    return f"{why}\n{cli_tui._say('update_keeps_working', now=OLD)}"
+
+
+async def _update_here(pilot: Pilot[int], app: OnexTui, updater: _Updater) -> None:
+    """/update typed on this screen, in the middle of its download."""
+    updater.held = [_step(31, 131)]
+    await pilot.pause(0.3)
+    await pilot.press(*_keys("/update"), "enter")
+    await _settle(pilot, lambda: isinstance(app.screen, cli_tui.UpdateScreen))
+    await pilot.press("y")
+    await _settle(pilot, lambda: updater.applied == 1)
+    await _settle(pilot, lambda: isinstance(app.screen, SignInScreen))
+    await pilot.pause(0.1)
+
+
+@pytest.mark.parametrize("key", ["escape", "ctrl+c"])
+async def test_ac228_an_update_on_the_first_screen_is_seen_and_can_be_stopped(
+    disk: _Disk, updater: _Updater, key: str
+) -> None:
+    app = _app(_Onex(disk))
+    async with app.run_test(size=(80, 24)) as pilot:
+        await _update_here(pilot, app, updater)
+        assert "31%" in _said(app)
+        assert "Downloading, 4 of 31 large files, 2:11 · esc cancel" in _said(app)
+        await pilot.press(key)
+        await _settle(pilot, lambda: "was stopped" in _said(app))
+        assert updater.stopped.is_set(), "the update runs on"
+        assert _said(app) == f"The update was stopped. onex {OLD} is there."
+        assert isinstance(app.screen, SignInScreen)
+
+
+@pytest.mark.parametrize("found", ["nothing newer", "no connection"])
+async def test_ac228_the_first_screen_says_what_update_found(
+    disk: _Disk, updater: _Updater, found: str
+) -> None:
+    said = f"Version {NEW} already installed"
+    updater.status = EnumOnexUpdateStatus.CURRENT
+    if found == "no connection":
+        said = updater.plan_error = "Could not read the latest onex version."
+    app = _app(_Onex(disk))
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause(0.3)
+        await pilot.press(*_keys("/update"), "enter")
+        await _settle(pilot, lambda: said in _said(app))
+        assert _said(app) == said
+
+
+async def test_ac228_a_sign_in_keeps_its_link_while_an_update_runs(
+    disk: _Disk, updater: _Updater
+) -> None:
+    onex = _Onex(disk)
+    onex.hang = True
+    app = _app(onex)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await _update_here(pilot, app, updater)
+        await asyncio.to_thread(updater.progress, _step(39, 135, _why_so_long()))
+        await _settle(pilot, lambda: _said(app).endswith(_why_so_long()))
+        await choose(pilot, app, "sign-in")
+        await _settle(pilot, lambda: LINK in _said(app))
+        await asyncio.to_thread(updater.progress, _step(40, 140))
+        await pilot.pause(0.1)
+        assert LINK in _said(app)
+        await pilot.press("escape")
+        await _settle(pilot, lambda: LINK not in _said(app))
+        assert not updater.stopped.is_set(), "one Esc ended both"
+        await pilot.pause(0.1)
+        assert cli_tui._say("gate_keys") in screen_text(app), "the keys stay away"
+        await asyncio.to_thread(updater.progress, _step(41, 150))
+        await _settle(pilot, lambda: "41%" in _said(app))
+        assert "41%" in _said(app)
+        await pilot.press("escape")
+        await _settle(pilot, updater.stopped.is_set)
+        assert updater.stopped.is_set()
+
+
+async def test_ac228_the_first_screen_says_why_an_update_takes_long(
+    disk: _Disk, updater: _Updater
+) -> None:
+    app = _app(_Onex(disk))
+    async with app.run_test(size=(80, 24)) as pilot:
+        await _update_here(pilot, app, updater)
+        note = _why_so_long()
+        for step in (_step(31, 132, note), _step(33, 133)):  # it is told only once
+            await asyncio.to_thread(updater.progress, step)
+        await _settle(pilot, lambda: "33%" in _said(app))
+        assert "33%" in _said(app)
+        assert _said(app).endswith(f"2:13 · esc cancel\n{note}")
+        await pilot.pause(0.1)
+        window = " ".join(screen_text(app).split())
+        assert f"2:13 · esc cancel {' '.join(note.split())}" in window, window
+        await pilot.press("escape")
+        await _settle(pilot, lambda: "was stopped" in _said(app))
+        assert _said(app) == f"The update was stopped. onex {OLD} is there."
+        await pilot.pause(0.1)
+        assert cli_tui._say("gate_keys") in screen_text(app)
+
+
+async def test_ac228_a_second_update_on_the_first_screen_is_answered(
+    disk: _Disk, updater: _Updater
+) -> None:
+    app = _app(_Onex(disk))
+    async with app.run_test(size=(80, 24)) as pilot:
+        await _update_here(pilot, app, updater)
+        await pilot.press(*_keys("/update"), "enter")
+        answer = "an update is still running: esc or ctrl+c stops it"
+        await _settle(pilot, lambda: answer in _said(app))
+        assert _said(app).endswith(f"2:11 · esc cancel\n{answer}")
+        await asyncio.to_thread(updater.progress, _step(33, 133))
+        await _settle(pilot, lambda: "33%" in _said(app))
+        assert _said(app).endswith(f"2:13 · esc cancel\n{answer}")
+        assert len(updater.plans) == 1
+        assert not updater.stopped.is_set()
+
+
+@pytest.mark.parametrize("key", ["escape", "ctrl+c"])
+async def test_ac228_the_first_screen_says_that_the_package_list_is_read(
+    disk: _Disk, updater: _Updater, key: str
+) -> None:
+    updater.answers.clear()
+    app = _app(_Onex(disk))
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause(0.3)
+        await pilot.press(*_keys("/update"), "enter")
+        await _settle(pilot, lambda: bool(_said(app)))
+        assert _said(app) == "Reading the package list · esc cancel"
+        await pilot.press(key)
+        await _settle(pilot, lambda: "changed" in _said(app))
+        assert _said(app) == "Nothing was changed."
+        assert isinstance(app.screen, SignInScreen)
+        updater.answers.set()

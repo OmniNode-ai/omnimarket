@@ -49,9 +49,13 @@ from omnimarket.enums.enum_delegation_attempt_kind import EnumDelegationAttemptK
 from omnimarket.enums.enum_delegation_end_of_ladder_reason import (
     EnumDelegationEndOfLadderReason,
 )
+from omnimarket.enums.enum_delegation_failure_class import (
+    EnumDelegationFailureClass,
+)
 from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
 from omnimarket.enums.enum_secret_source import EnumSecretSource
 from omnimarket.enums.enum_usage_source import EnumUsageSource
+from omnimarket.handlers import task_context
 from omnimarket.handlers.execution_budget_overlay import execution_budget_source
 from omnimarket.inference.task_class_authority import (
     resolve_task_class_execution_budget,
@@ -1313,6 +1317,10 @@ def _response_from_result(
             port_stop_reason=str(result.get("terminal_failure_reason") or "") or None,
         ).value
         terminal_failure_cause = EnumDelegationTerminalFailureCause.RETURNED_TO_CALLER
+        if {attempt.failure_class for attempt in attempts} == {
+            EnumDelegationFailureClass.CONTEXT_TOO_LARGE.value
+        }:
+            task_context.say_too_long()
         last_error = error_message or next(
             (a.error_message for a in reversed(attempts) if a.error_message), ""
         )

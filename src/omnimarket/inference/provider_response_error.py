@@ -61,6 +61,7 @@ from omnimarket.handlers.provider_refusal_classification import (
     _ACCOUNT_REFUSAL_KINDS,
     describe_provider_refusal,
     provider_refusal_kind,
+    says_too_long,
 )
 from omnimarket.handlers.provider_secret_scrubbing import (
     provider_message_from_text,
@@ -123,6 +124,8 @@ class ModelProviderResponseError(BaseModel):
         by_status = failure_class_for_status(self.code)
         if by_status is not None:
             return by_status
+        if says_too_long(self.message):
+            return EnumDelegationFailureClass.CONTEXT_TOO_LARGE
         # An upstream server failure remains retryable even when the vendor's
         # sentence mentions its key, authorization or quota service (OMN-18265).
         if self.code is not None and 500 <= self.code < 600:
@@ -189,6 +192,8 @@ def failure_class_for_status(
       use ("no longer available to new users") with 404 NOT_FOUND.
     * 400 whose text says the API key is not valid: ``PROVIDER_AUTH_FAILED``.
       Google answers a bad key with 400 INVALID_ARGUMENT, not 401.
+    * 413, or a refusal that says the task is longer than the model takes:
+      ``CONTEXT_TOO_LARGE`` (OMN-26620 AC208).
 
     ``detail`` is the provider's response text, when there is one.
 
@@ -207,6 +212,8 @@ def failure_class_for_status(
         return EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED
     if status_code == 404:
         return EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND
+    if kind == "too_long":
+        return EnumDelegationFailureClass.CONTEXT_TOO_LARGE
     return None
 
 

@@ -4,19 +4,29 @@
 
 Amended 2026-12-08 (amendment 6, AC32): the installer's look. The installed
 version, one bar, one closing line and the docs address; the package changes
-and uv's own lines go to ~/.onex/install.log. What it does is unchanged.
+and uv's own lines go to ~/.onex/install.log.
+
+Amended 2026-12-24 (OMN-26620 AC228): the bar follows the real steps and names
+them with the time. Ctrl-C stops the update, and the installed onex stays; so does the
+end of the terminal, or of this program, unless nohup started it.
 """
 
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 
 import click
 from omnibase_core.errors.model_onex_error import ModelOnexError
 
 from omnimarket.handlers.cli_failure import fail, log_detail, say
-from omnimarket.models.onex_update import EnumOnexUpdateStatus, ModelOnexUpdateRequest
+from omnimarket.handlers.model_add_stop_signals import stops_put_back
+from omnimarket.models.onex_update import (
+    EnumOnexUpdateStatus,
+    ModelOnexUpdateRequest,
+    ModelOnexUpdateStep,
+)
 from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update import (
     DOCS_URL,
     LOG_NAME,
@@ -58,8 +68,20 @@ class ProgressBar:
         self._shown = -1
 
     def __call__(self, percent: int) -> None:
-        if percent <= self._shown:
-            return
+        """A percentage by itself, which only grows."""
+        if percent > self._shown:
+            self._draw(percent)
+
+    def show(self, step: ModelOnexUpdateStep) -> None:
+        """What an update does right now and for how long (OMN-26620 AC228)."""
+        if step.note:  # above the bar, which is drawn again below it
+            click.echo(f"\r\x1b[K{step.note}" if self._live else step.note)
+        # One line, or the next one would not be drawn over it.
+        room = shutil.get_terminal_size().columns - _BAR_WIDTH - 7
+        beside = step.line if len(step.line) <= room else step.time
+        self._draw(max(self._shown, step.percent), f" {beside}\x1b[K")
+
+    def _draw(self, percent: int, beside: str = "") -> None:
         self._shown = percent
         if not self._live:
             return
@@ -72,7 +94,7 @@ class ProgressBar:
             label = click.style(f"{percent:3d}%", fg=(96, 165, 250))
         else:
             label = f"{percent:3d}%"
-        click.echo(f"\r{done}{rest} {label}", nl=False)
+        click.echo(f"\r{done}{rest} {label}{beside}", nl=False)
 
     def end(self, *, finished: bool) -> None:
         if self._live:
@@ -105,6 +127,7 @@ def update_command(
         if plan.status is EnumOnexUpdateStatus.CURRENT:
             click.echo(f"Version {plan.installed} already installed")
             if not check:
+                handler.remove_leftovers()
                 _repair_delegation(handler)
             return
         click.echo(f"Installed version: onex {plan.installed}.")
@@ -136,7 +159,12 @@ def update_command(
     click.echo(f"Updating onex to version: {plan.target}")
     bar = ProgressBar()
     try:
-        result = handler.apply(request, plan, progress=bar)
+        with stops_put_back():
+            result = handler.apply(request, plan, progress=bar.show)
+    except KeyboardInterrupt:
+        bar.end(finished=False)
+        click.echo(handler.stopped(plan), err=True)
+        raise SystemExit(130) from None
     except OnexUpdateRefusedError as error:
         bar.end(finished=False)
         log_detail("onex update", error.detail)

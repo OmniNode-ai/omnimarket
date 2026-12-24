@@ -145,9 +145,11 @@ from omnimarket.handlers import (
 from omnimarket.handlers.delegation_first_choice import (
     first_choice_route,
     first_choice_routes,
+    only_failed_local_models,
     selected_model_routes,
 )
 from omnimarket.handlers.delegation_model_scope import (
+    ModelScopeRule,
     earlier_answers_skip_reason,
     is_free_model,
     model_scope_refusal,
@@ -1067,6 +1069,19 @@ def _is_local_ladder_rung(backend_id: str) -> bool:
     return tier_for_backend(backend_id) == "local"
 
 
+def _may_not_get(
+    route: ModelResolvedDelegationBackend, rule: ModelScopeRule | None
+) -> str | None:
+    """Why ``route`` gets nothing of this task: the person's rule, or the answers before
+    it (OMN-26620). ``None`` when it may get it.
+    """
+    return model_scope_skip_reason(
+        route, rule, is_local_rung=_is_local_ladder_rung
+    ) or earlier_answers_skip_reason(
+        route, task_context.given(), is_local_rung=_is_local_ladder_rung
+    )
+
+
 def _routing_tier_name(backend: ModelResolvedDelegationBackend) -> str:
     """Return the routing-authority tier name for ``backend`` (OMN-15803).
 
@@ -1110,6 +1125,7 @@ def local_transport_cause(
     typed account or model refusal ends it, since a customer has no house
     fallback (INV-068). A house route names a timeout and a rate limit, and
     moves on any other retryable class once its retry budget of zero is spent.
+    A task that is too long for a model is not sent to it again (OMN-26620 AC208).
     """
     no_answer = (
         failure_class is EnumDelegationFailureClass.INVALID_JSON
@@ -1124,6 +1140,8 @@ def local_transport_cause(
         customer_route and typed_refusal
     ):
         return EnumEscalationCause.NON_RETRYABLE_FAILURE
+    if failure_class is EnumDelegationFailureClass.CONTEXT_TOO_LARGE:
+        return EnumEscalationCause.RETRY_BUDGET_SPENT
     if customer_route:
         return EnumEscalationCause.TRANSIENT_PROVIDER_ERROR
     if failure_class is EnumDelegationFailureClass.TIMEOUT:
@@ -2596,7 +2614,16 @@ class LocalDelegationDispatchPort:
             and probe_walk is None
             and local_model_tests_recorded()
         ):
-            rechecked = await asyncio.to_thread(recheck_failed_local_models)
+            # OMN-26620 AC211: when nothing else may answer for this person, the
+            # five minutes would only refuse tasks after the server is back.
+            rule = read_model_scope()
+            rechecked = await asyncio.to_thread(
+                recheck_failed_local_models,
+                at_once=is_customer_attributed(resolved_tenant_id)
+                and only_failed_local_models(
+                    task_type, lambda route: _may_not_get(route, rule) is None
+                ),
+            )
         if backend_id is None and probe_walk is None:
             # OMN-19442: a customer's one declared local model answers a class
             # whose own local rung they did not declare, where the terminus
@@ -3016,10 +3043,6 @@ class LocalDelegationDispatchPort:
         if skipped_rungs is None:
             skipped_rungs = []
 
-        def redraft_leaves_reserve(wait_seconds: float = 0.0) -> bool:
-            remaining = run_deadline - self._clock()
-            return remaining - wait_seconds - next_rung_reserve >= last_attempt_seconds
-
         # OMN-21267: the developer's local-only or free-only rule. A pin, and a
         # probe ladder, decide the rung themselves and are not narrowed by it.
         scope_rule = (
@@ -3028,6 +3051,30 @@ class LocalDelegationDispatchPort:
             else None
         )
         route_skips: list[dict[str, object]] = []
+
+        # OMN-26620 AC209: once models are selected in onex, only another one of them
+        # can take over. Time is kept back for those alone, not for the ladder's tiers:
+        # the only model gets the whole time, and the last of several what is left.
+        def identity(route: ModelResolvedDelegationBackend) -> tuple[str, str]:
+            # A key may answer on another rung's id (OMN-17373); it is still that key.
+            return (route.secret_ref or route.backend_id, route.model_id)
+
+        may_answer = {
+            identity(route)
+            for route in selection
+            if _may_not_get(route, scope_rule) is None
+        }
+        reached: set[tuple[str, str]] = set()
+
+        def kept_for_the_next() -> float:
+            if selection and may_answer <= reached:
+                return 0.0
+            return next_rung_reserve
+
+        def redraft_leaves_reserve(wait_seconds: float = 0.0) -> bool:
+            remaining = run_deadline - self._clock() - kept_for_the_next()
+            return remaining - wait_seconds >= last_attempt_seconds
+
         # OMN-26620 AC97: the result names each local model left out, and why.
         local_skip_rows: list[dict[str, object]] = [
             {
@@ -3199,6 +3246,7 @@ class LocalDelegationDispatchPort:
         # the next rung answers the prompt instead of the rules.
         state_acceptance_directives = True
         while True:
+            reached.add(identity(backend))
             attempt_temperature, attempt_max_tokens = temperature, max_tokens
             if swapped_configuration is not None and swapped_key == (
                 backend.backend_id,
@@ -3587,6 +3635,10 @@ class LocalDelegationDispatchPort:
                 progress.cost_usd = float(cumulative_cost_usd)
             rung_deadline_at: float | None = None
             rungs_after = max(0, reachable_rungs - 1 - escalation_count)
+            if selection:
+                # Moving on to the next selected model is not an escalation.
+                rungs = min(reachable_rungs, len(may_answer))
+                rungs_after = max(0, rungs - len(may_answer & reached))
             if rung_floor_seconds is not None and rungs_after > 0:
                 rung_deadline_at = chain_deadline - rung_floor_seconds * rungs_after
             # OMN-21310: a rung reached with less than its floor left, or an
@@ -3702,7 +3754,7 @@ class LocalDelegationDispatchPort:
             attempt_started = self._clock()
             attempt_budget = run_deadline - attempt_started
             if pinned_backend_id is None and escalation_count < max_escalations:
-                with_reserve = attempt_budget - next_rung_reserve
+                with_reserve = attempt_budget - kept_for_the_next()
                 # A rung left less than the reserve is the last one the run
                 # can afford, so it gets what is left rather than nothing.
                 if with_reserve >= _MIN_RUNG_SECONDS:
@@ -4587,16 +4639,7 @@ class LocalDelegationDispatchPort:
                     run_attempt=self._run_single_attempt,
                     is_accepted=self._is_quality_accepted,
                     next_backend=resolve_next_backend,
-                    may_not_get=lambda other: (
-                        model_scope_skip_reason(
-                            other, scope_rule, is_local_rung=_is_local_ladder_rung
-                        )
-                        or earlier_answers_skip_reason(
-                            other,
-                            task_context.given(),
-                            is_local_rung=_is_local_ladder_rung,
-                        )
-                    ),
+                    may_not_get=lambda other: _may_not_get(other, scope_rule),
                     evaluate_gate=self._evaluate_quality_gate,
                     caps=shrink_caps,
                     backend=backend,
@@ -7682,6 +7725,7 @@ class _LocalShrinkPorts:
             "tier": _routing_tier_name(backend),
             "backend_id": backend.backend_id,
             "model_id": backend.model_id,
+            "host": endpoint_host(backend.endpoint_ref),
             "configuration": _attempt_configuration(
                 backend, max_tokens=self._max_tokens, temperature=self._temperature
             ),

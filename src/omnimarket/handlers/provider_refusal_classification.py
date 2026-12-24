@@ -125,6 +125,31 @@ _SUBSCRIPTION_TEXT: re.Pattern[str] = re.compile(
 _MODERATION_TEXT: re.Pattern[str] = re.compile(
     r"moderation|guardrail|request blocked|content (?:policy|filter)", re.IGNORECASE
 )
+#: How a server says that a task is longer than its model takes (OMN-26620 AC208).
+#: Read 2026-12-24 in the providers' docs (Anthropic, OpenAI, Z.AI), and in reports of
+#: the answers of vLLM, llama.cpp, LM Studio, Ollama, OpenRouter and Google.
+_TOO_LONG_CODES: frozenset[str] = frozenset(
+    {
+        "context_length_exceeded",
+        "exceed_context_size_error",
+        "request_too_large",
+        "1261",
+    }
+)
+_TOO_LONG_TEXT: re.Pattern[str] = re.compile(
+    r"maximum context length|prompt (?:is )?too long|the available context size"
+    r"|greater than the context length"
+    r"|input token count[^.\n]{0,60}(?:exceeds|only supports)",
+    re.IGNORECASE,
+)
+#: The window such a refusal names, and what it says was asked for the answer.
+_WINDOW_TEXT: re.Pattern[str] = re.compile(
+    r"maximum context length (?:is|of) (\d+)", re.IGNORECASE
+)
+_FOR_THE_ANSWER_TEXT: re.Pattern[str] = re.compile(
+    r"(\d+) output tokens|(\d+) in the (?:completion|output)|is too large: (\d+)",
+    re.IGNORECASE,
+)
 #: The refusal kinds that are about the ACCOUNT, not the key: the provider
 #: accepted the key and still said no.
 _ACCOUNT_REFUSAL_KINDS: frozenset[str] = frozenset(
@@ -165,6 +190,17 @@ def _body_markers(text: str) -> tuple[set[str], set[str]]:
     return markers, metadata_keys
 
 
+def says_too_long(text: str) -> bool:
+    """Whether a server says that the task is longer than its model takes. Not when the
+    answer alone would fill the window: such a model refuses the shortest task too."""
+    if not (_body_markers(text)[0] & _TOO_LONG_CODES or _TOO_LONG_TEXT.search(text)):
+        return False
+    window, answer = _WINDOW_TEXT.search(text), _FOR_THE_ANSWER_TEXT.search(text)
+    if window is None or answer is None:
+        return True
+    return int(answer[answer.lastindex or 0]) < int(window[1])
+
+
 def provider_refusal_kind(
     status_code: int | None, detail: str | None = None
 ) -> str | None:
@@ -174,8 +210,9 @@ def provider_refusal_kind(
     ``suspended``, ``refused`` (a 403 that names none of those: about the
     account, not a bad key), ``bad_key`` (a 401, or a documented invalid-key
     text), ``rate_limit`` (a throttle worth a short wait), ``daily_quota`` (a
-    429 that lasts until the provider's reset), or ``None`` when the status is
-    not one of these. See the docs list above.
+    429 that lasts until the provider's reset), ``too_long`` (the task does not
+    fit the model), or ``None`` when the status is not one of these. See the docs
+    list above.
     """
     text = detail or ""
     markers, metadata_keys = _body_markers(text)
@@ -203,6 +240,8 @@ def provider_refusal_kind(
         return "bad_key"
     if status_code == 429:
         return "daily_quota" if markers & _DAILY_QUOTA_CODES else "rate_limit"
+    if status_code == 413 or (status_code is not None and says_too_long(text)):
+        return "too_long"
     return None
 
 

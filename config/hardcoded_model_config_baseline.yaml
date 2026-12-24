@@ -7287,9 +7287,6 @@ entries:
   - path: src/omnimarket/nodes/node_onex_update_effect/handlers/handler_onex_update.py
     family: O
     content_sha1: c190e555bb7a09ec2d51e28303de2caeb258256d
-  - path: src/omnimarket/nodes/node_onex_update_effect/handlers/handler_onex_update.py
-    family: O
-    content_sha1: c190e555bb7a09ec2d51e28303de2caeb258256d
   - path: src/omnimarket/nodes/node_operator_access_mode_effect/handlers/handler_access_mode_state.py
     family: F
     content_sha1: c647338585f80ed4ed108e4477d0a321ea668d3b
@@ -22695,21 +22692,6 @@ entries:
   - path: tests/unit/nodes/node_onex_setup_effect/test_config_providers_table.py
     family: M
     content_sha1: c3617c3639ae7c00128c0bf59b1a4a2d60606e69
-  - path: tests/unit/nodes/node_onex_setup_effect/test_dashboard_ac77_omn26620.py
-    family: M
-    content_sha1: 5e2ca7e069444c535bddfe0f11c49ce9f9df140a
-  - path: tests/unit/nodes/node_onex_setup_effect/test_dashboard_ac77_omn26620.py
-    family: M
-    content_sha1: 85104c91214dca77c97a683f58c0b0449a3ef0bc
-  - path: tests/unit/nodes/node_onex_setup_effect/test_dashboard_live_omn26620.py
-    family: M
-    content_sha1: 355e1a417a71d4d9816cedaab65f08801cbdd01d
-  - path: tests/unit/nodes/node_onex_setup_effect/test_dashboard_live_omn26620.py
-    family: M
-    content_sha1: 5f6224852b4b52e63ada6e2d5b74432c1c06ff3d
-  - path: tests/unit/nodes/node_onex_setup_effect/test_dashboard_live_omn26620.py
-    family: M
-    content_sha1: c346387e001b892ec2caa244df5b52a878779134
   - path: tests/unit/nodes/node_onex_setup_effect/test_dashboard_opens_fast.py
     family: M
     content_sha1: 4ffef30266b728a5443741dccc3af2a07cd3bfb2
@@ -22719,9 +22701,6 @@ entries:
   - path: tests/unit/nodes/node_onex_setup_effect/test_delegation_guard_omn26620.py
     family: M
     content_sha1: 31ba9da52a9ecddf5b354704b0e763a68cf9cd7a
-  - path: tests/unit/nodes/node_onex_setup_effect/test_delegation_review_omn26620.py
-    family: M
-    content_sha1: 17e1efaa8fd81bc767df2f3186d9c15ef35ca59a
   - path: tests/unit/nodes/node_onex_setup_effect/test_delegation_short_omn26620.py
     family: M
     content_sha1: 3e6017c7a37ad6f5527349d1859712e842d85d83
@@ -22782,15 +22761,9 @@ entries:
   - path: tests/unit/nodes/node_onex_setup_effect/test_message_styles.py
     family: M
     content_sha1: 838b677c94110de28fd6388315e92d0574ba21fa
-  - path: tests/unit/nodes/node_onex_setup_effect/test_metering_in_dashboard_omn26620.py
-    family: M
-    content_sha1: a12a0f49f694b60b759fd42c5d19005944a0893c
   - path: tests/unit/nodes/node_onex_setup_effect/test_metering_table_fits.py
     family: M
     content_sha1: 4ffef30266b728a5443741dccc3af2a07cd3bfb2
-  - path: tests/unit/nodes/node_onex_setup_effect/test_metering_table_fits.py
-    family: M
-    content_sha1: 5199c7155db27d2f47ba1530f4c371203bbb98b6
   - path: tests/unit/nodes/node_onex_setup_effect/test_metering_table_fits.py
     family: M
     content_sha1: a12a0f49f694b60b759fd42c5d19005944a0893c

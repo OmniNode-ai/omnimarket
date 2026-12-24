@@ -12,6 +12,14 @@ that cannot be read shown as an update; the restart choice missing, or Restart
 now not reopening onex; /update while a task runs; the daily notice shown more
 than once a day, shown when nothing is newer, slowing or breaking the start when
 offline, or checked when the caller did not ask for it.
+
+Added 2026-12-24 (OMN-26620 AC228), listed before the code: the bar stands still and
+nothing says what the update does or for how long; Esc or Ctrl+C does not stop it, or
+closes onex instead; closing onex waits for an update that goes on behind it; with an
+error note on the screen, Esc takes only the note away and the update goes on; a second
+/update ends the first one without a word; what a killed update left is never removed.
+Added 2026-12-25: while the package list is read nothing says so, and Esc does nothing or
+Ctrl+C closes onex; quitting onex waits for a package index that does not answer.
 """
 
 from __future__ import annotations
@@ -20,6 +28,7 @@ import asyncio
 import json
 import os
 import sys
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -29,11 +38,16 @@ import pytest
 from omnibase_core.cli.cli_commands import cli
 from omnibase_core.errors.model_onex_error import ModelOnexError
 from textual.pilot import Pilot
+from textual.widgets._toast import Toast
 
 if TYPE_CHECKING:
     from textual.worker import Worker
 
-from omnimarket.models.onex_update import EnumOnexUpdateStatus, ModelOnexUpdateRequest
+from omnimarket.models.onex_update import (
+    EnumOnexUpdateStatus,
+    ModelOnexUpdateRequest,
+    ModelOnexUpdateStep,
+)
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import OnexTui
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
@@ -64,9 +78,21 @@ class _Updater:
         self.plan_error: str | None = None
         self.plans: list[ModelOnexUpdateRequest] = []
         self.applied = 0
+        #: Steps to show, and then to wait at until the update is stopped.
+        self.held: list[ModelOnexUpdateStep] = []
+        self.stopped = threading.Event()
+        self.progress: Callable[[ModelOnexUpdateStep], None] = lambda _step: None
+        self.cleared = 0
+        #: Cleared, the package index does not answer until it is set.
+        self.answers = threading.Event()
+        self.answers.set()
+        self.waited = False
 
     def plan(self, request: ModelOnexUpdateRequest) -> ModelOnexUpdatePlan:
         self.plans.append(request)
+        if not self.answers.is_set():
+            self.answers.wait(20)
+            self.waited = True
         if self.plan_error is not None:
             raise ModelOnexError(self.plan_error)
         installed = NEW if self.status is EnumOnexUpdateStatus.CURRENT else OLD
@@ -76,17 +102,27 @@ class _Updater:
         self,
         request: ModelOnexUpdateRequest,
         plan: ModelOnexUpdatePlan,
-        progress: Callable[[int], None] | None = None,
+        progress: Callable[[ModelOnexUpdateStep], None],
+        stop: threading.Event,
     ) -> ModelOnexUpdateResult:
         # The real handler's signature: the bar is told how far it has got.
         self.applied += 1
-        if progress is not None:
-            for percent in (0, 40, 100):
-                progress(percent)
+        self.progress = progress
+        for step in self.held:
+            progress(step)
+        if self.held:
+            stop.wait(20)
+            self.stopped.set()
+            raise ModelOnexError(f"The update was stopped. onex {OLD} is there.")
+        for percent in (0, 40, 100):
+            progress(ModelOnexUpdateStep(percent=percent, doing="", seconds=0))
         return ModelOnexUpdateResult(plan=plan, applied=True)
 
     def repair_delegation(self) -> dict[str, object] | None:
         return None
+
+    def remove_leftovers(self) -> None:
+        self.cleared += 1
 
 
 @pytest.fixture
@@ -113,7 +149,8 @@ async def _settle(
 
 def test_tui_update_command_is_the_fifteenth_command() -> None:
     names = [path[0] for path in tui_design().customer_commands]
-    assert len(names) == 15, names
+    # Amended 2026-12-24 (OMN-26620 AC220, AC226): /privacy after /settings, /feedback after /help.
+    assert len(names) == 17, names
     assert names[names.index("theme") + 1] == "update", names
     shortcut = tui_design().shortcut_for(["update"])
     assert shortcut is not None
@@ -290,3 +327,151 @@ async def test_tui_update_command_notice_only_when_asked(updater: _Updater) -> N
     async with app.run_test() as pilot:
         await pilot.pause(0.5)
     assert updater.plans == []
+
+
+async def _held_update(pilot: Pilot[object], updater: _Updater) -> None:
+    """An update that stands in the middle of a slow download."""
+    doing = "Downloading, 4 of 31 large files"
+    updater.held = [
+        ModelOnexUpdateStep(percent=5, doing="Reading the package list", seconds=2),
+        ModelOnexUpdateStep(percent=31, doing=doing, seconds=130, note="It is slow."),
+        ModelOnexUpdateStep(percent=31, doing=doing, seconds=131),
+    ]
+    app = cast("OnexTui", pilot.app)
+    await _type(pilot, "/update")
+    await pilot.press("enter")
+    await _settle(pilot, lambda: isinstance(app.screen, cli_tui.UpdateScreen))
+    await pilot.click("#update-yes")
+    await _settle(pilot, lambda: "2:11" in _log_text(app))
+
+
+async def test_ac228_the_tui_names_the_step_and_the_time(updater: _Updater) -> None:
+    app = _app()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await _held_update(pilot, updater)
+        text = _log_text(app)
+        assert "31%" in text
+        assert "Downloading, 4 of 31 large files, 2:11 · esc cancel" in text
+        assert "Reading the package list" not in text  # the bar is drawn in place
+        assert text.count("It is slow.") == 1
+
+
+@pytest.mark.parametrize("key", ["escape", "ctrl+c"])
+async def test_ac228_esc_and_ctrl_c_stop_the_update_and_onex_stays(
+    updater: _Updater, key: str
+) -> None:
+    app = _app()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await _held_update(pilot, updater)
+        await pilot.press(key)
+        await _settle(pilot, lambda: "was stopped" in _log_text(app))
+        text = _log_text(app)
+        assert updater.stopped.is_set()
+        assert f"The update was stopped. onex {OLD} is there." in text
+        assert "esc cancel" not in text
+        assert app.is_running
+        assert not isinstance(app.screen, cli_tui.RestartScreen)
+
+
+async def test_ac228_one_esc_stops_the_update_with_an_older_note_on_screen(
+    updater: _Updater,
+) -> None:
+    app = _app()
+    async with app.run_test(size=(80, 24), notifications=True) as pilot:
+        await _held_update(pilot, updater)
+        app.toast("That did not work.", "error")
+        await _settle(pilot, lambda: bool(app.screen.query(Toast)))
+        assert app.screen.query(Toast)
+        await pilot.press("escape")
+        await _settle(pilot, updater.stopped.is_set)
+        assert updater.stopped.is_set(), "the note went, and the update runs on"
+        assert not app.screen.query(Toast)
+
+
+async def test_ac228_a_second_update_leaves_the_running_one_alone(
+    updater: _Updater,
+) -> None:
+    app = _app()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await _held_update(pilot, updater)
+        await _type(pilot, "/update")
+        await pilot.press("enter")
+        said = "an update is still running: esc or ctrl+c stops it"
+        await _settle(pilot, lambda: said in _log_text(app))
+        assert said in _log_text(app)
+        assert "2:11 · esc cancel" in _log_text(app)
+        assert len(updater.plans) == 1
+        assert not updater.stopped.is_set()
+
+
+async def test_ac228_an_update_with_nothing_newer_clears_what_a_killed_one_left(
+    updater: _Updater,
+) -> None:
+    updater.status = EnumOnexUpdateStatus.CURRENT
+    app = _app()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await _type(pilot, "/update")
+        await pilot.press("enter")
+        await _settle(pilot, lambda: updater.cleared > 0)
+        assert updater.cleared == 1
+
+
+@pytest.mark.parametrize("key", ["escape", "ctrl+c"])
+async def test_ac228_reading_the_package_list_is_said_and_can_be_stopped(
+    updater: _Updater, key: str
+) -> None:
+    updater.answers.clear()
+    app = _app()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await _type(pilot, "/update")
+        await pilot.press("enter")
+        said = "Reading the package list · esc cancel"
+        await _settle(pilot, lambda: said in _log_text(app))
+        assert said in _log_text(app)
+        await pilot.press(key)
+        await _settle(pilot, lambda: "Nothing was changed." in _log_text(app))
+        assert "Nothing was changed." in _log_text(app)
+        assert "Reading" not in _log_text(app)
+        assert app.is_running
+        updater.answers.set()  # the answer comes too late, and asks nothing
+        await pilot.pause(0.3)
+        assert not isinstance(app.screen, cli_tui.UpdateScreen)
+        assert updater.applied == 0
+
+        await _type(pilot, "/update")
+        await pilot.press("enter")
+        await _settle(pilot, lambda: isinstance(app.screen, cli_tui.UpdateScreen))
+        assert isinstance(app.screen, cli_tui.UpdateScreen)
+        assert f"Installed version: onex {OLD}." in _log_text(app)
+        assert "Reading" not in _log_text(app)
+
+
+@pytest.mark.parametrize("asked_by", ["the daily look", "/update"])
+def test_ac228_quitting_does_not_wait_for_a_silent_package_index(
+    updater: _Updater, asked_by: str
+) -> None:
+    updater.answers.clear()
+
+    async def use() -> None:
+        app = _app(check_updates=asked_by == "the daily look")
+        async with app.run_test(size=(80, 24)) as pilot:
+            if asked_by == "/update":
+                await _type(pilot, "/update")
+                await pilot.press("enter")
+            await _settle(pilot, lambda: bool(updater.plans))
+
+    asyncio.run(use())  # as onex runs: it ends when nothing holds it up any more
+    waited = updater.waited
+    updater.answers.set()
+    assert updater.plans
+    assert not waited, "onex waited for the package index"
+
+
+async def test_ac228_closing_onex_ends_a_running_update(updater: _Updater) -> None:
+    app = _app()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await _held_update(pilot, updater)
+        await _type(pilot, "/quit")
+        await pilot.press("enter")
+        await _settle(pilot, updater.stopped.is_set)
+    assert updater.stopped.is_set()
