@@ -423,7 +423,13 @@ class LocalLiveChecks:
     def _fences(ledger_path: str) -> set[str]:
         try:
             out = subprocess.run(
-                ["onex-triage-fences", os.path.expandvars(ledger_path), "--open-prs"],
+                [
+                    sys.executable,
+                    "-m",
+                    "omnimarket.nodes.node_triage_fences_effect.runtime_triage_fences_cli",
+                    os.path.expandvars(ledger_path),
+                    "--open-prs",
+                ],
                 capture_output=True,
                 text=True,
                 timeout=60,

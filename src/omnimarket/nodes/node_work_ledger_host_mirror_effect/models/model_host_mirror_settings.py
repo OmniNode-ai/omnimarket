@@ -19,3 +19,6 @@ class ModelHostMirrorSettings(BaseSettings):
     )
 
     read_timeout_seconds: float = Field(default=90.0, gt=0)
+    # Rows per page of the lines-only snapshot read (``ONEX_LEDGER_MIRROR_SNAPSHOT_PAGE_SIZE``). Measured 2026-12-24:
+    # 1227 rows of a 6 hour window answered as 834 KB of lines, under the read node's 917516 byte bound.
+    snapshot_page_size: int = Field(default=1000, ge=1, le=5000)

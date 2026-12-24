@@ -16,10 +16,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 
+from omnimarket.handlers.container.container_bus_record_reader import (
+    bind_bus_record_reader,
+)
 from omnimarket.handlers.floor_projection.snapshot_source import (
-    BusSnapshotSource,
+    BusPositionSnapshotSource,
     ProtocolSnapshotSource,
+    ProtocolTopicEndReader,
 )
 from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus
 
@@ -75,19 +80,20 @@ def read_integration_publications(
     kafka_bootstrap: str | None,
     root: Path | None,
     window_s: float,
-    group_prefix: str,
     source: ProtocolSnapshotSource | None = None,
 ) -> Sequence[bytes]:
-    """Every publication the topic holds, read once (a broker that cannot be reached raises)."""
-    reader = source or BusSnapshotSource(
+    """Every publication the topic holds, read once within ``window_s`` (a broker that cannot be reached raises)."""
+    reader = source or BusPositionSnapshotSource(
         open_bus=lambda: open_lane_bus(
             bus="kafka",
             lane=None if kafka_bootstrap else bus_lane,
             kafka_bootstrap=kafka_bootstrap,
             root=root,
         ),
-        group_prefix=group_prefix,
-        window_s=window_s,
+        reader_of=lambda bus: cast(
+            "ProtocolTopicEndReader", bind_bus_record_reader(bus)
+        ),
+        timeout_s=window_s,
     )
     return asyncio.run(_read(reader, topic))
 
