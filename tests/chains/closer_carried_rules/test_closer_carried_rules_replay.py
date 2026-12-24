@@ -178,10 +178,11 @@ def retired_holds(ticket: dict[str, Any], excluded: tuple[str, ...]) -> list[str
     ]
     closer_done = False
     closer_reverted = bool(retired._closer_flip_was_reverted(history))
-    for entry in sorted(history, key=lambda e: str(e["createdAt"])):
-        was, now = entry["fromState"]["type"], entry["toState"]["type"]  # type: ignore[index]
+    for _, _, was, _, now, actor in sorted(
+        ticket["history"] or [], key=lambda h: str(h[0])
+    ):
         if now == "completed" and was != "completed":
-            closer_done = entry["actorId"] in (None, "closer")
+            closer_done = actor in ("", "closer")
         elif was == "completed" and now != "completed" and closer_done:
             closer_reverted = True
     if ticket["history"] is None:
