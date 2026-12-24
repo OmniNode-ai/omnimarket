@@ -543,8 +543,18 @@ class KafkaEventPublisher:
                 await bus.close()
 
 
-def _default_spool_dir() -> Path:
+#: Where the default folder stands when the computer names no run folder.
+_SHARED_PLACE = Path("/tmp")  # local-path-ok: documented fallback
+
+#: Windows has no rights of this kind.
+_HAS_RIGHTS = os.name == "posix"
+
+
+def _default_spool_dir() -> tuple[Path, bool]:
     """Default spool directory: env override, else XDG_RUNTIME_DIR, else /tmp.
+
+    With it, whether onex chose it itself: then only its owner may read it
+    (OMN-28240). A folder that somebody set is used as it is.
 
     Deliberately a *new* directory name (``event-emit-effect-spool``),
     distinct from ``node_emit_daemon``'s existing ``event-spool`` /
@@ -553,13 +563,11 @@ def _default_spool_dir() -> Path:
     """
     override = os.environ.get("ONEX_EMIT_EFFECT_SPOOL_DIR")
     if override:
-        return Path(override)
+        return Path(override), False
     xdg = os.environ.get("XDG_RUNTIME_DIR")
     if xdg:
-        return Path(xdg) / "onex" / "event-emit-effect-spool"
-    return (
-        Path("/tmp") / "onex-event-emit-effect-spool"
-    )  # local-path-ok: documented fallback
+        return Path(xdg) / "onex" / "event-emit-effect-spool", _HAS_RIGHTS
+    return _SHARED_PLACE / "onex-event-emit-effect-spool", _HAS_RIGHTS
 
 
 class HandlerEventEmitEffect:
@@ -1299,10 +1307,10 @@ class HandlerEventEmitEffect:
         return drained, quarantined, False
 
     def _build_default_spool(self) -> SpoolOutbox:
-        spool_dir = (
-            self._spool_dir if self._spool_dir is not None else _default_spool_dir()
-        )
-        return SpoolOutbox(spool_dir)
+        if self._spool_dir is not None:
+            return SpoolOutbox(self._spool_dir)
+        spool_dir, owner_only = _default_spool_dir()
+        return SpoolOutbox(spool_dir, owner_only=owner_only)
 
     def _build_default_adapter(self) -> ProtocolPublishAdapter | None:
         """Resolve the Kafka publish target via the shared config model (OMN-16167).
