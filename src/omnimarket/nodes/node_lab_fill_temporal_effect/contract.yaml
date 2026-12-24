@@ -50,6 +50,10 @@ handler_routing:
       handler:
         name: HandlerQueueAlreadyMet
         module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_already_met
+    - operation: queue_empty_endings
+      handler:
+        name: HandlerQueueEmptyEndings
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_empty_endings
 event_bus:
   subscribe_topics: []
   publish_topics: []
@@ -115,6 +119,11 @@ lane_queue:
   # flight: about 220 MiB of resident memory (the runner process about 110, its child about 40, its node call about 80),
   # over a pass process of about 200.
   limits_overlay: lane_queue_limits
+  # The settings store record of the rule that sends no third job after empty endings (OMN-28209), and its only holder:
+  # key endings_in_a_row, a count of jobs, integer of 2 or more, and key lookback_seconds, how far back an ending is
+  # looked for, in seconds. No value is written here. While the record does not hold both, the rule is off and every line
+  # is sent as before. Set them with: onex settings set lane_queue_empty_endings <key> <n>.
+  empty_endings_overlay: lane_queue_empty_endings
   # Longer than one launch step, which starts the last of its lines well inside it.
   lease_ttl_seconds: 600
   bounds:

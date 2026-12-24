@@ -35,7 +35,7 @@ DECIDES_WORDS = frozenset({"no-row-yet", "before-the-store", "protected"})
 
 # The entry counts may fall and may not rise. A new reader gets a settable_settings row, never an entry.
 MAX_RECORDS = 287
-MAX_UNRESOLVED = 46
+MAX_UNRESOLVED = 45
 
 
 def _assignments(tree):
@@ -198,12 +198,15 @@ def read_records(package):
             continue
         tree = ast.parse(text)
         for arg, call in _calls_of_readers(tree):
-            if isinstance(arg, ast.Constant):
-                name = arg.value
-            elif isinstance(arg, ast.Name):
-                name = _constant(arg.id, tree, package)
+            value = arg
+            if isinstance(value, ast.Call) and ast.unparse(value.func) == "str":
+                value = value.args[0]
+            if isinstance(value, ast.Constant):
+                name = value.value
+            elif isinstance(value, ast.Name):
+                name = _constant(value.id, tree, package)
             else:
-                name = _contract_value(arg, file, package)
+                name = _contract_value(value, file, package)
             if name:
                 found[name].append(file)
             else:
@@ -504,7 +507,11 @@ def test_unsettable_record_planted_imported_constant_structured_reader(
 
 @pytest.mark.parametrize(
     "argument",
-    ['contract["overlay"]["overlay_id"]', "rt.overlay.overlay_id"],
+    [
+        'contract["overlay"]["overlay_id"]',
+        "rt.overlay.overlay_id",
+        'str(contract["overlay"]["overlay_id"])',
+    ],
 )
 def test_unsettable_record_planted_name_from_node_contract(
     tmp_path: Path, argument: str
