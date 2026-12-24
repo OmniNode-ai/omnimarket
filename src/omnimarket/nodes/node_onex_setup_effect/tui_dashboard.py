@@ -28,6 +28,9 @@ from omnimarket.enums.enum_dashboard_start_fault import (
     UPDATING_LOCAL_DATA,
     is_dashboard_sentence,
 )
+from omnimarket.handlers.container.container_overlay_dependencies import (
+    packaged_contract_value,
+)
 from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import run_environment
 from omnimarket.nodes.node_onex_setup_effect.cli_dashboard_page import keys_line
 from omnimarket.nodes.node_onex_setup_effect.cli_feedback import SlowJob
@@ -832,7 +835,13 @@ class DockerScreen(_TabbedScreen[None]):
 
 
 #: How often the Dashboard page looks for a store update in progress.
-_UPDATE_POLL_S = 0.4
+_UPDATE_POLL_S = float(
+    packaged_contract_value(
+        "omnimarket.nodes.node_onex_setup_effect",
+        "tui_bounds",
+        "update_poll_seconds",
+    )
+)
 
 
 #: From this width on, the running dashboard's address and the cloud one's stand side by

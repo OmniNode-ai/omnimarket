@@ -33,6 +33,9 @@ from textual.theme import Theme
 from textual.widgets import Static
 
 from omnimarket.handlers.adapter_terminal_environment import switched_on
+from omnimarket.handlers.container.container_overlay_dependencies import (
+    packaged_contract_value,
+)
 from omnimarket.handlers.model_failure_words import plain_failure
 from omnimarket.handlers.routing.provider_feature_flags import provider_turned_off
 from omnimarket.handlers.task_context import TaskContext
@@ -82,6 +85,14 @@ if TYPE_CHECKING:
     )
     from omnimarket.handlers.routing.local_byok_route import LocalModelRecheck
 
+
+_HELP_CHARS = int(
+    packaged_contract_value(
+        "omnimarket.nodes.node_onex_setup_effect",
+        "tui_bounds",
+        "command_help_chars",
+    )
+)
 
 #: Loaded on first use, not at start: importing them pulls in the inference stack,
 #: about 1.6 s of the TUI's 2.1 s start (measured 2026-11-25), and the first screen
@@ -641,7 +652,7 @@ def command_tree(
             found.append(
                 ModelTuiCommand(
                     path=path,
-                    help=command.get_short_help_str(limit=72),
+                    help=command.get_short_help_str(limit=_HELP_CHARS),
                     needs_terminal=_needs_terminal(command),
                 )
             )
@@ -823,7 +834,13 @@ def _hook_presence(doc: object) -> dict[str, str]:
 
 #: The longest a held key waits: a command that has not answered by then
 #: lets the keys typed after it through.
-_HOLD_SECONDS = 1.0
+_HOLD_SECONDS = float(
+    packaged_contract_value(
+        "omnimarket.nodes.node_onex_setup_effect",
+        "tui_bounds",
+        "key_hold_seconds",
+    )
+)
 
 #: Keys that are held down: the next one follows without waiting for the page.
 _HELD_DOWN = frozenset(
@@ -914,7 +931,13 @@ _SIGN_IN_STATES = ("signed_out", "sign_in_needed", "keychain_locked")
 
 #: While one of them shows, the line re-reads Claude Code this often, so a
 #: sign-in finished elsewhere shows here without leaving the tab (OMN-27475).
-_CLAUDE_RECHECK_S = 3.0
+_CLAUDE_RECHECK_S = float(
+    packaged_contract_value(
+        "omnimarket.nodes.node_onex_setup_effect",
+        "tui_bounds",
+        "claude_recheck_seconds",
+    )
+)
 
 
 def claude_code_state(document: dict[str, object] | None) -> tuple[str, str]:
@@ -1226,7 +1249,13 @@ _ResultT = TypeVar("_ResultT")
 
 
 #: How often the Docker tab reads the daemon and the stack again by itself.
-_DOCKER_POLL_S = 5.0
+_DOCKER_POLL_S = float(
+    packaged_contract_value(
+        "omnimarket.nodes.node_onex_setup_effect",
+        "tui_bounds",
+        "docker_poll_seconds",
+    )
+)
 
 
 def _now() -> float:
@@ -1327,7 +1356,13 @@ async def _load_usage() -> ModelTuiUsage:
     return await asyncio.to_thread(read)
 
 
-_GATE_SECONDS = 3.0
+_GATE_SECONDS = float(
+    packaged_contract_value(
+        "omnimarket.nodes.node_onex_setup_effect",
+        "tui_bounds",
+        "gate_seconds",
+    )
+)
 #: The longest name shown at the top right.
 _NAME_CELLS = 32
 # The sign-in command's --code output shares a stream with diagnostics.

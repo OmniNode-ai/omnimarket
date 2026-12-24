@@ -12,9 +12,13 @@ import tempfile
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import cast
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
+from omnimarket.models.model_contract_section_layering import (
+    lay_contract_section_under,
+)
 from omnimarket.models.silent_failure_alarm import (
     ModelDrainerRequest,
     ModelQuietHostRequest,
@@ -45,15 +49,31 @@ class QuietHostRepairPlanner:
         watches: Mapping[str, ProtocolDrainerWatch],
         read_events: ReadEvents,
         state_file: Path | None = None,
-        cooldown_minutes: int = 120,
-        max_repairs: int = 8,
+        cooldown_minutes: int | None = None,
+        max_repairs: int | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._watches = watches
         self._read_events = read_events
         self._path = state_file
-        self._cooldown = timedelta(minutes=cooldown_minutes)
-        self._max_repairs = max_repairs
+        # A bound the caller does not pass is the node contract's ``option_defaults``.
+        bounds = cast(
+            "dict[str, int]",
+            lay_contract_section_under(
+                "node_silent_failure_alarm_effect",
+                "option_defaults",
+                {
+                    key: value
+                    for key, value in (
+                        ("capture_repair_cooldown_minutes", cooldown_minutes),
+                        ("capture_max_repairs", max_repairs),
+                    )
+                    if value is not None
+                },
+            ),
+        )
+        self._cooldown = timedelta(minutes=bounds["capture_repair_cooldown_minutes"])
+        self._max_repairs = bounds["capture_max_repairs"]
         self._clock = clock
         self._attempts: dict[str, _Attempt] = {}
 

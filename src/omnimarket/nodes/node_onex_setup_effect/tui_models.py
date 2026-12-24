@@ -27,6 +27,9 @@ from textual.screen import ModalScreen
 from textual.timer import Timer
 from textual.widgets import Button, DataTable, Input, RadioSet, Static
 
+from omnimarket.handlers.container.container_overlay_dependencies import (
+    packaged_contract_value,
+)
 from omnimarket.models.model_catalog_entry import ModelCatalogEntry
 from omnimarket.nodes.node_onex_setup_effect import cli_config_page
 from omnimarket.nodes.node_onex_setup_effect.cli_config_page import where_words
@@ -1218,7 +1221,13 @@ class RemoveModelScreen(ModalScreen[bool]):
 
 
 #: How often an open Models page looks at the saved test records, in seconds.
-_TESTS_POLL_S = 2.0
+_TESTS_POLL_S = float(
+    packaged_contract_value(
+        "omnimarket.nodes.node_onex_setup_effect",
+        "tui_bounds",
+        "tests_poll_seconds",
+    )
+)
 
 
 class _FoldedText(Static):

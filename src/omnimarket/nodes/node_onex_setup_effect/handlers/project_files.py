@@ -18,6 +18,9 @@ from collections.abc import Iterable, Iterator
 from itertools import chain, islice
 from pathlib import Path
 
+from omnimarket.handlers.container.container_overlay_dependencies import (
+    packaged_contract_value,
+)
 from omnimarket.handlers.task_context import ChosenFile
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.read_only_file_tools import (
     ReadOnlyFileTools,
@@ -28,7 +31,13 @@ __all__ = ["file_to_explain", "files_of", "files_offered", "names_here", "typed_
 
 #: Folders nobody chooses a file from, where git does not say what to leave out.
 _NOT_WALKED = frozenset(("node_modules", "__pycache__"))
-_GIT_SECONDS = 5
+_GIT_SECONDS = int(
+    packaged_contract_value(
+        "omnimarket.nodes.node_onex_setup_effect",
+        "tui_bounds",
+        "git_read_seconds",
+    )
+)
 #: How many names are looked at for one list of offers.
 _LOOKED_AT = 500
 #: What a first task can be about: code, or else text.
