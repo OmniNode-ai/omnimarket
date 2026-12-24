@@ -29,7 +29,6 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources i
     map_dod_checks,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models import (
-    ModelCloseoutRuling,
     ModelSprintCloserPlan,
     ModelTicketOutcome,
 )
@@ -50,7 +49,12 @@ class AllowingCloseout:
     The closer with the real decision node behind it is driven by ``closeout_seam``.
     """
 
-    def ask(self, **_facts: object) -> ModelCloseoutRuling:
+    def ask(self, **_facts: object) -> Any:
+        # Imported here: the seam's other users must load at a base that has no ruling model.
+        from omnimarket.nodes.node_sprint_closer_effect.models import (
+            ModelCloseoutRuling,
+        )
+
         return ModelCloseoutRuling(may_close=True)
 
     def record(self, ticket_id: str, verdict: object) -> None:
