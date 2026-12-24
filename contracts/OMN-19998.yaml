@@ -222,21 +222,21 @@ requirements:
   - id: req-omn19998-integration-rows-read-by-position
     statement: The lab fill and the sprint closer read the compacted integration rows topic to its end with no consumer group, and a tombstone on it deletes its key instead of holding the read.
     acceptance:
-      - id: AC1
-        statement: 'AC1: a tombstone on the topic deletes its key, the read joins no consumer group and ends within read_window_s -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_integration_rows_projection_source.py -q --no-cov -n 0 -p no:randomly, which fails at the merge base where the read subscribes under a group'
-      - id: AC2
-        statement: 'AC2: a declared snapshot directory is read from the dated linear-<date>.json files the snapshot node writes -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_live_work_source.py -q --no-cov -n 0 -p no:randomly, which fails at the merge base where the read globs a name nothing writes'
-      - id: AC3
-        statement: 'AC3: the scheduled launch step, run as its own process on the plan step''s output, places the live work instead of ending approved-work-unreadable -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_launch_step_reads_the_planned_work_omn19998.py -q --no-cov -n 0 -p no:randomly, which fails at the merge base'
-      - id: AC4
-        statement: 'AC4: the pre-launch ticket check reads through the ticket read command the step environment declares, so a host with no tracker key can launch and an assigned ticket is still skipped -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_ticket_read_command_omn19998.py -q --no-cov -n 0 -p no:randomly, which fails at the merge base'
-      - id: AC5
-        statement: 'AC5: the launch step hands the ownership reads and the lane this pass''s ledger rows from the bus, never the ledger file the host holds -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_launch_step_reads_the_planned_work_omn19998.py -q --no-cov -n 0 -p no:randomly, which fails at the merge base'
+      - id: AC101
+        statement: 'AC101: a tombstone on the topic deletes its key, the read joins no consumer group and ends within read_window_s -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_integration_rows_projection_source.py -q --no-cov -n 0 -p no:randomly, which fails at the merge base where the read subscribes under a group'
+      - id: AC102
+        statement: 'AC102: a declared snapshot directory is read from the dated linear-<date>.json files the snapshot node writes -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_live_work_source.py -q --no-cov -n 0 -p no:randomly, which fails at the merge base where the read globs a name nothing writes'
+      - id: AC103
+        statement: 'AC103: the scheduled launch step, run as its own process on the plan step''s output, places the live work instead of ending approved-work-unreadable -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_launch_step_reads_the_planned_work_omn19998.py -q --no-cov -n 0 -p no:randomly, which fails at the merge base'
+      - id: AC104
+        statement: 'AC104: the pre-launch ticket check reads through the ticket read command the step environment declares, so a host with no tracker key can launch and an assigned ticket is still skipped -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_ticket_read_command_omn19998.py -q --no-cov -n 0 -p no:randomly, which fails at the merge base'
+      - id: AC105
+        statement: 'AC105: the launch step hands the ownership reads and the lane this pass''s ledger rows from the bus, never the ledger file the host holds -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_launch_step_reads_the_planned_work_omn19998.py -q --no-cov -n 0 -p no:randomly, which fails at the merge base'
   - id: req-omn19998-lab-fill-reads-only-what-it-needs
     statement: The scheduled lab fill asks the ledger for one ticket's rows, takes the operator from the settings store, does not fence a red pull request by itself, sees every open claim, and ends its own pass before its scheduler does.
     acceptance:
-      - id: AC1
-        statement: 'AC1: a ticket''s terminal rows are read by ticket in the narrowest window holding one, the stored operator_id reaches the pass, a red pull request with no live claim is placeable while a live claim or another open pull request still fences it, a claim older than the pass''s rows owns its ticket, a pass starts no lane that does not fit before its bound, and a second pass on the host launches nothing while the first runs -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_fill_reads_only_what_it_needs_omn19998.py -q --no-cov -n 0 -p no:randomly, which does not exist at the merge base'
+      - id: AC106
+        statement: 'AC106: a ticket''s terminal rows are read by ticket in the narrowest window holding one, the stored operator_id reaches the pass, a red pull request with no live claim is placeable while a live claim or another open pull request still fences it, a claim older than the pass''s rows owns its ticket, a pass starts no lane that does not fit before its bound, and a second pass on the host launches nothing while the first runs -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_fill_reads_only_what_it_needs_omn19998.py -q --no-cov -n 0 -p no:randomly, which does not exist at the merge base'
   - id: req-omn19998-lab-fill-store-record-and-pinned-no-host
     statement: The fill work sources can be set on a store record that holds the whole overlay, and a no-host answer of a line pinned to one host does not end a queue pass for the other lines.
     acceptance:
@@ -246,6 +246,8 @@ requirements:
         statement: 'AC2: no-host answers of host-pinned lines do not stop a pass while host faults still do -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_no_host_run_omn28116.py -q --no-cov -n 0 -p no:randomly'
   - id: req-omn19998-fill-placements-side-by-side
     statement: A lab fill pass tries leased lines side by side up to the ceiling's room, starts lines only until the floor's room is placed, and never places past the ceiling.
+  - id: req-omn19998-fill-rows-limit-fence
+    statement: A lab fill pass appends the rows of the lines it closes together after its placements, takes the placements it runs side by side from the settings store alone, and leases no line of a ticket that a running lane or a line in flight holds.
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -2098,7 +2100,7 @@ dod_evidence:
   - id: dod-omn19998-integration-rows-read-by-position
     description: The integration rows read applies a tombstone as a delete, joins no group and keeps its declared time bound. This does not assert that a lab host's fill has read the live topic.
     source: manual
-    binds_ac: [AC1, AC2, AC3, AC4, AC5]
+    binds_ac: [AC101, AC102, AC103, AC104, AC105]
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_integration_rows_projection_source.py tests/nodes/node_lab_fill_effect/test_live_work_source.py tests/nodes/node_lab_fill_temporal_effect/test_launch_step_reads_the_planned_work_omn19998.py tests/nodes/node_lab_fill_effect/test_ticket_read_command_omn19998.py -q --no-cov -n 0 -p no:randomly
@@ -2106,7 +2108,7 @@ dod_evidence:
   - id: dod-omn19998-lab-fill-reads-only-what-it-needs
     description: The fill's narrow reads, operator setting, pull request fence, open claims and pass end behave as stated. This does not assert that a lab host's scheduled pass has placed a lane.
     source: manual
-    binds_ac: [AC1]
+    binds_ac: [AC106]
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_fill_reads_only_what_it_needs_omn19998.py -q --no-cov -n 0 -p no:randomly
@@ -2126,4 +2128,12 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_lane_fill_tick.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-fill-rows-limit-fence
+    description: Refusal rows are one append after the placements; an absent, invalid or unanswered limit record is a named refusal that leases nothing; a second line of one ticket is not sent beside the first. Both test files do not exist at the merge base.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_fill_tick_rows_limit_fence_omn19998.py tests/nodes/node_lab_fill_temporal_effect/test_one_ticket_one_lane_omn19998.py -q --no-cov -n 0 -p no:randomly
         cwd: .

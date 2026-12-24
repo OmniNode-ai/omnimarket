@@ -16,6 +16,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.enums.enum_harness_login_reason import EnumHarnessLoginReason
 from omnimarket.enums.enum_harness_rung_refusal import EnumHarnessRungRefusal
 from omnimarket.models.delegation.wire.model_bifrost_delegation_config import (
     EnumDelegationBackendSurface,
@@ -69,6 +70,8 @@ class ModelHarnessRunReceipt(BaseModel):
     model: str | None = None
     # A refusal names the offending variable (never its value); empty otherwise.
     detail: str = ""
+    # OMN-22350: which credential legs gave no login, when the run ends not_logged_in.
+    login_reasons: tuple[EnumHarnessLoginReason, ...] = ()
 
 
 class ModelHarnessGateVerdict(BaseModel):
@@ -105,6 +108,11 @@ class ModelHarnessAttemptRecord(BaseModel):
     gate_kind: str | None = None
     gate_reasons: tuple[str, ...] = ()
     caller_lane: str | None = None
+    # OMN-22350: the closed per-credential-mode tokens of a not_logged_in attempt; left out
+    # of the dump when empty, so every other record serialises as before.
+    login_reasons: tuple[EnumHarnessLoginReason, ...] = Field(
+        default=(), exclude_if=lambda value: not value
+    )
 
 
 class ModelHarnessRungRefusal(BaseModel):

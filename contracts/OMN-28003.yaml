@@ -15,7 +15,10 @@ summary: >-
   The tenth criterion adds the open pull request source: a red or conflicting pull request of ours with no worker becomes a
   queue line. A red beta board criterion is not read: no running job writes the board.
   The eleventh criterion sizes a pass under the floor to replace the lanes that ended since the previous pass.
-delivers: ["AC11"]
+  The twelfth criterion keeps the ticket backfill from ending placement: it runs as its own limited process, each stage is
+  written as it happens, and a pass starts no more runners than the pod's memory holds. The run on the lab cluster needs
+  the image built after the merge and is not delivered here.
+delivers: ["AC12"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -65,6 +68,11 @@ requirements:
     acceptance:
       - id: "AC11"
         statement: "AC11: a pass under the floor places the shortfall plus the lanes that ended since the previous pass, never above the ceiling -- falsifier: uv run pytest tests/nodes/node_lane_fill_tick_effect -q -k ended_since_previous_pass"
+  - id: "req-omn28003-ac12"
+    statement: "the ticket backfill cannot end placement and a killed pass says where it died"
+    acceptance:
+      - id: "AC12"
+        statement: "AC12: the scheduled lab fill pass finishes placement when the ticket backfill runs out of memory or time, and each stage is written as it happens (falsifier: a backfill forced over its limit leaves no line placed)"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -182,4 +190,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov -p no:randomly -k ended_since_previous_pass"
+        cwd: "."
+  - id: "dod-omn28003-ac12-backfill-limited"
+    description: >-
+      The pass runs through main with a floor step that outgrows its memory limit, one that outlasts its time, one that
+      dies, and a cgroup with room for two runners. At the merge base a backfill out of memory ends the pass with no FILL
+      line and no stage line.
+    source: "manual"
+    binds_ac: ["AC12"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_pass_memory_omn28003.py -q --no-cov -p no:randomly"
         cwd: "."
