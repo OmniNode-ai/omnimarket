@@ -455,6 +455,14 @@ settable_settings:
     document_model: "omnimarket.models.overlay_documents.model_ticket_read_batch_overlay:ModelTicketReadBatchOverlay"
     first_document: {}
     whole_document: true
+  # OMN-27938: the oldest kept copy of a ticket a read may be answered with. With no record every read is live.
+  - overlay_id: node_create_ticket
+    loader_asserted: false
+    key: read_copy_max_age_ceiling_s
+    path: read_copy_max_age_ceiling_s
+    document_model: "omnimarket.models.overlay_documents.model_ticket_read_batch_overlay:ModelTicketReadBatchOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-28193: the receipt-gate callers a public file must not name. The pin-advance effect adds them to the contract's
   # public callers on every run and says so while the setting is absent. A declared setting holds no secret.
   - overlay_id: node_receipt_gate_pin_advance_compute

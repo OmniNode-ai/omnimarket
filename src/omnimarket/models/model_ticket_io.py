@@ -54,6 +54,11 @@ MAX_SEARCH_LIMIT = 100
 DEFAULT_SEARCH_LIMIT = 20
 
 
+def _unset(value: object) -> bool:
+    """Left off the wire when unset: a caller built before the field forbids it."""
+    return value is None
+
+
 class ModelTicketBatchEntry(BaseModel):
     """One ticket's answer inside a read_batch result (OMN-27938).
 
@@ -89,6 +94,21 @@ class ModelTicketBatchEntry(BaseModel):
     )
     project_id: str = Field(default="", description="Empty when in no project.")
     project_name: str = Field(default="", description="Empty when in no project.")
+    read_at: AwareDatetime | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="When the ticket was read from Linear; set when max_age_s was above zero.",
+    )
+    age_s: float | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="Seconds since read_at; set with read_at.",
+    )
+    retry_at: AwareDatetime | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="rate_limited: the UTC time Linear's allowance returns, when Linear named it.",
+    )
 
 
 class ModelTicketStateTransition(BaseModel):
@@ -184,6 +204,15 @@ class ModelCreateTicketRequest(BaseModel):
         description=(
             "read_batch: seconds one ticket's read may take; past it that ticket is "
             "marked unread and the others are unaffected."
+        ),
+    )
+    max_age_s: float = Field(
+        default=0.0,
+        ge=0,
+        allow_inf_nan=False,
+        description=(
+            "read and read_batch: above zero, a kept copy no older than this answers with no "
+            "Linear request, up to the settings store's ceiling; zero reads live (OMN-27938)."
         ),
     )
     body: str = Field(default="", description="Comment body (comment).")
@@ -454,6 +483,16 @@ class ModelCreateTicketResult(BaseModel):
     state_history_unread_reason: str = Field(
         default="",
         description="read: exception type name when the history was not read.",
+    )
+    read_at: AwareDatetime | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="read: when the ticket was read from Linear; set when max_age_s was above zero.",
+    )
+    age_s: float | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="read: seconds since read_at; set with read_at.",
     )
     comment_id: str = Field(default="", description="Created comment id (comment).")
     guard_path: str = Field(
