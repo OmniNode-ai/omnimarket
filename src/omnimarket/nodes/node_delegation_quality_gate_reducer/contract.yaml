@@ -755,3 +755,8 @@ required_input_content:
         - '\b(?:name|include|identify|report|state|give)\b[^\n.]*\bupstream run[- ]ID\b'
       source_value_patterns:
         - '^\s*(?:[-*]\s*)?(?:\*\*)?Upstream run[- ]ID(?:\*\*)?\s*:\s*[`"\x27]?(?P<value>\d{9,12})\b'
+
+# OMN-19260: a failed record is delivered again. The reason names what removes the double.
+failed_delivery:
+  redeliver: true
+  reason: "A second run judges the same answer again and writes nothing outside: the orchestrator takes one gate result for the run's correlation id."
