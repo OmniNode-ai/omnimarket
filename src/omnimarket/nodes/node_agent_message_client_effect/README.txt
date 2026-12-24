@@ -199,8 +199,9 @@ The settings are the contract's `agent_wake` block with the file laid over it. T
 and a thread carries at most `max_exchanges_per_thread` answers in one window; after `max_consecutive_failures`
 failed turns or sends it sends one alarm and stops until its unit is restarted.
 
-The turn is behind a socket (`runtime_agent_turn_command.py`, standard library only), so the waker's account never
-holds the agent's own account. The unit files are in `agent_wake_units/`.
+The turn is behind a socket (`runtime_agent_turn_command`, which builds `HandlerAgentTurn`), so the waker's account
+never holds the agent's own account. A chat turn is a model call and goes through the delegation call effect. The host
+that serves a turn socket needs this package installed. The unit files are in `agent_wake_units/`.
 
 ## Verified senders
 

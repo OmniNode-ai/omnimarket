@@ -73,6 +73,10 @@ handler_routing:
       handler:
         name: HandlerAgentWake
         module: omnimarket.nodes.node_agent_message_client_effect.handlers.handler_agent_wake
+    - operation: run_agent_turn
+      handler:
+        name: HandlerAgentTurn
+        module: omnimarket.nodes.node_agent_message_client_effect.handlers.handler_agent_turn
 
 # Run from the `onex agent-message` command or its MCP server, not by a bus
 # command: the topic belongs to the agent message node this client calls.
@@ -80,7 +84,7 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
-  external_trigger: An agent runs onex agent-message send, read, serve-mcp, relay-agent-hub or relay-concord by hand or through its MCP client, and the waker (runtime_agent_wake) runs as a host unit; nothing on the bus starts this node.
+  external_trigger: An agent runs onex agent-message send, read, serve-mcp, relay-agent-hub or relay-concord by hand or through its MCP client, and the waker (runtime_agent_wake) and its turn (runtime_agent_turn_command) run as host units; nothing on the bus starts this node.
   # An agent runs it by hand or through its MCP client; it never runs on a timer.
   on_demand:
     command: onex agent-message send | read | serve-mcp, which build the handlers in process and print their typed results

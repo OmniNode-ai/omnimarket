@@ -1,5 +1,5 @@
 # One turn of one agent (OMN-28238), installed as onex-<agent>-turn@.service beside its socket. It runs as the
-# agent's own account. The turn is either `-- <command> {prompt}` or `--chat-url <local url> --chat-model <name>`.
+# agent's own account, from the same installed package as the waker, which this host therefore needs. The turn is either `-- <command> {prompt}` or `--chat-url <local url> --chat-model <name>`.
 [Unit]
 Description=One turn of @AGENT@
 
@@ -10,5 +10,5 @@ Environment=HOME=@HOME@
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal
-ExecStart=/usr/bin/python3 -I /opt/onex-agent-turn/runtime_agent_turn_command.py --timeout 590 @TURN@
+ExecStart=/opt/onex-agent/wake/venv/bin/python -I -m omnimarket.nodes.node_agent_message_client_effect.runtime_agent_turn_command --timeout 590 @TURN@
 RuntimeMaxSec=600

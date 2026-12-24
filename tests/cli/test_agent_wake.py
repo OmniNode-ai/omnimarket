@@ -11,7 +11,6 @@ import sys
 import threading
 from collections.abc import AsyncIterator
 from datetime import datetime, timedelta
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
@@ -26,6 +25,9 @@ from omnimarket.nodes.node_agent_message_client_effect.adapter_agent_turn import
 from omnimarket.nodes.node_agent_message_client_effect.agent_wake_settings import (
     load_agent_wake_config,
 )
+from omnimarket.nodes.node_agent_message_client_effect.handlers.handler_agent_turn import (
+    HandlerAgentTurn,
+)
 from omnimarket.nodes.node_agent_message_client_effect.handlers.handler_agent_wake import (
     AgentWakeRefusalError,
     HandlerAgentWake,
@@ -34,6 +36,10 @@ from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_messag
     EnumAgentMessageKind,
     EnumAgentMessagePlatform,
     ModelAgentMessage,
+)
+from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_turn import (
+    ModelAgentTurnReply,
+    ModelAgentTurnRequest,
 )
 from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_wake import (
     EnumAgentWakeRefusal,
@@ -49,10 +55,6 @@ from omnimarket.nodes.node_agent_message_client_effect.models.refusal import (
 from omnimarket.nodes.node_agent_message_client_effect.ports.protocol_agent_turn import (
     AgentTurnError,
 )
-from omnimarket.nodes.node_agent_message_client_effect.runtime_agent_turn_command import (
-    chat_turn,
-    run_turn,
-)
 from omnimarket.nodes.node_agent_message_effect.handlers.handler_agent_message import (
     load_contract,
 )
@@ -60,6 +62,10 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols.protocol_ungrouped_bus
     ProtocolUngroupedLabRunBus,
     require_ungrouped,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_llm_delegation_call import (
+    HandlerLlmDelegationCall,
+)
+from tests.cli.agent_chat_fakes import serving_chat
 from tests.cli.agent_message_fakes import FIXED_NOW, FakeAgentMessageNode, make_runtime
 
 pytestmark = pytest.mark.unit
@@ -299,17 +305,21 @@ def test_the_answer_is_cut_to_the_declared_length() -> None:
     assert len(h.answers[0].text) == 100
 
 
+def _turn(prompt: str, **way: object) -> ModelAgentTurnReply:
+    request = ModelAgentTurnRequest.model_validate(
+        {"prompt": prompt, "timeout_seconds": 30, **way}
+    )
+    return HandlerAgentTurn().handle(request, chat_call=HandlerLlmDelegationCall())
+
+
 def test_the_command_turn_runs_the_declared_command_with_the_prompt() -> None:
-    answer = run_turn(
-        "hello",
-        [sys.executable, "-c", "import sys; print(sys.argv[1].upper())", "{prompt}"],
-        30,
+    upper = (sys.executable, "-c", "import sys; print(sys.argv[1].upper())")
+    answer = _turn("hello", command=(*upper, "{prompt}"))
+    assert answer == ModelAgentTurnReply(ok=True, text="HELLO")
+    failed = _turn(
+        "x", command=(sys.executable, "-c", "raise SystemExit(4)", "{prompt}")
     )
-    assert answer == {"ok": True, "text": "HELLO"}
-    failed = run_turn(
-        "x", [sys.executable, "-c", "raise SystemExit(4)", "{prompt}"], 30
-    )
-    assert failed == {"ok": False, "error": "exit_4"}
+    assert failed == ModelAgentTurnReply(ok=False, error="exit_4")
 
 
 def test_the_socket_turn_reads_the_answer_and_refuses_an_error(tmp_path: Path) -> None:
@@ -396,23 +406,14 @@ def test_a_record_addressed_to_the_agent_wakes_it_at_once(
 
 
 def test_the_chat_turn_asks_a_local_endpoint_only() -> None:
-    class Chat(BaseHTTPRequestHandler):
-        def do_POST(self) -> None:
-            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            said = body["messages"][0]["content"]
-            reply = {"choices": [{"message": {"content": f"heard {said}"}}]}
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(json.dumps(reply).encode())
-
-        def log_message(self, *args: object) -> None:
-            pass
-
-    server = HTTPServer(("127.0.0.1", 0), Chat)
-    thread = threading.Thread(target=server.handle_request, daemon=True)
-    thread.start()
-    url = f"http://127.0.0.1:{server.server_port}/v1/chat/completions"
-    assert chat_turn("hello", url, "m", 10) == {"ok": True, "text": "heard hello"}
-    server.server_close()
-    far = chat_turn("hello", "http://example.invalid/v1/chat/completions", "m", 10)
-    assert far == {"ok": False, "error": "chat_url_not_local"}
+    with serving_chat("local-model") as chat:
+        heard = _turn("hello", chat_url=chat.url, chat_model="local-model")
+        assert heard == ModelAgentTurnReply(ok=True, text="heard hello")
+        other = _turn("hello", chat_url=chat.url, chat_model="not-served")
+    # The delegation call effect refuses a model the endpoint does not serve, before any call.
+    assert other == ModelAgentTurnReply(
+        ok=False, error="chat_model_attribution_mismatch"
+    )
+    assert [body["model"] for body in chat.asked] == ["local-model"]
+    far = _turn("hello", chat_url="http://192.0.2.1/", chat_model="local-model")
+    assert far == ModelAgentTurnReply(ok=False, error="chat_url_not_local")

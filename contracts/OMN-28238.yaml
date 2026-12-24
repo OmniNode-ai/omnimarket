@@ -29,20 +29,32 @@ emergency_bypass:
   follow_up_ticket_id: ""
 dod_evidence:
   - id: dod-omn28238-agent-wake
-    description: "AC1 and AC2: the waker against a fake topic and a fake turn, and the turn socket and chat turns against real local sockets. The cases fail at the merge base, where the waker does not exist. AC3 is read live on the agent hosts and is not proven by this item."
+    description: "AC1 and AC2: the waker against a fake topic and a fake turn, and the turn socket and chat turns against real local sockets. The cases fail at the merge base, where the waker does not exist. AC3 is not proven by this item."
     source: manual
     binds_ac: [AC1, AC2]
     checks:
       - check_type: test_passes
         check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/cli/test_agent_wake.py -q --no-cov -p no:randomly --refuse-skips
         cwd: .
+  - id: dod-omn28238-concord-answer-chain
+    description: >-
+      AC3 in the repository: a message said in a fake Concord store is answered there with no further step, through the
+      real relay, waker, turn socket adapter and the turn unit's own command line, for a command turn and for a chat
+      turn. It fails at the merge base, where there is no waker. It does not read the running agent hosts or the running
+      Concord store; that reading is the Lab line of the pull request.
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/cli/test_agent_wake_concord_chain.py -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
   - id: "dod-omn28238-integration-proof"
     description: >-
-      On a lab host, at the pushed sha, the waker's test file runs through the lab work unit, real local sockets
+      On a lab host, at the pushed sha, the waker's test files run through the lab work unit, real local sockets
       included. It binds no acceptance criterion; the Lab line carries the live reading on the two agent hosts.
     source: "manual"
     execution_scope: "local_done_gate"
     checks:
       - check_type: "command"
-        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28238 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/cli/test_agent_wake.py -q --no-cov -p no:randomly"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28238 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/cli/test_agent_wake.py tests/cli/test_agent_wake_concord_chain.py -q --no-cov -p no:randomly"
         cwd: "."
