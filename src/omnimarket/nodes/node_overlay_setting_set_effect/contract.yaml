@@ -448,6 +448,15 @@ settable_settings:
     document_model: "omnimarket.models.overlay_documents.model_ticket_read_batch_overlay:ModelTicketReadBatchOverlay"
     first_document: {}
     whole_document: true
+  # OMN-28308: the most delegation calls a plans-today batch has in flight at once, set to no more than the free slots of
+  # the models that serve it. With no record the batch sends one call at a time.
+  - overlay_id: plans_today
+    loader_asserted: false
+    key: summary_in_flight
+    path: summary_in_flight
+    document_model: "omnimarket.models.overlay_documents.model_plans_today_overlay:ModelPlansTodayOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-28193: the receipt-gate callers a public file must not name. The pin-advance effect adds them to the contract's
   # public callers on every run and says so while the setting is absent. A declared setting holds no secret.
   - overlay_id: node_receipt_gate_pin_advance_compute
