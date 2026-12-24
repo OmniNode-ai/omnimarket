@@ -171,6 +171,43 @@ class ModelTuiWordmark(BaseModel):
         return self
 
 
+class ModelTuiGoesAlong(BaseModel):
+    """What starts a follow-up, and how many bytes go to the model with a task
+    (OMN-26620 AC201)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    mark: str = Field(min_length=1)
+    most: int = Field(gt=0)
+    earlier: int = Field(gt=0)
+
+
+class ModelTuiFiles(BaseModel):
+    """What an ``@`` lists (OMN-26620 AC202)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    most: int = Field(gt=0)
+    offered: int = Field(gt=0)
+    more: str = Field(min_length=1)
+
+
+class ModelTuiKept(BaseModel):
+    """The files that hold what the TUI keeps for its next start."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    theme: Path
+    status: Path
+    agents: Path
+    launches: Path
+
+    @field_validator("*")
+    @classmethod
+    def _of_this_person(cls, place: Path) -> Path:
+        return place.expanduser()
+
+
 class ModelTuiShortcut(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -409,6 +446,8 @@ class ModelTuiDelegation(BaseModel):
     done_seconds: float = Field(default=2.0, gt=0)
     #: The mark of a switch's step not reached yet.
     step_waiting: str = Field(min_length=1)  # tui_design.yaml says it
+    #: The widest model name in Recent tasks, in cells.
+    recent_model_cells: int = Field(gt=0)
     state_on: str
     state_off: str
     state_pending: str
@@ -953,6 +992,11 @@ class ModelTuiDesign(BaseModel):
     glyphs: ModelTuiGlyphs
     drawing: ModelTuiDrawing
     prompt_placeholder: str
+    #: The same once a task was answered: it says how to follow it up.
+    prompt_follow_up: str
+    goes_along: ModelTuiGoesAlong
+    files: ModelTuiFiles
+    kept: ModelTuiKept
     help: str
     auto_find_seconds: float = Field(gt=0)
     #: Passed by the Dashboard page; ``feedback`` holds the times used.

@@ -65,7 +65,7 @@
     {
       "name": "/clear",
       "hint": "clear the screen",
-      "text": "Clear the output."
+      "text": "Clear the output and start afresh."
     },
     {
       "name": "/help",
@@ -135,12 +135,20 @@
           "does": "delegate the task you typed"
         },
         {
+          "key": "@",
+          "does": "choose a file to send along"
+        },
+        {
+          "key": "+",
+          "does": "follow up on the last answer"
+        },
+        {
           "key": "↑↓",
-          "does": "earlier tasks, or the / menu"
+          "does": "earlier tasks, or the open menu"
         },
         {
           "key": "tab",
-          "does": "complete a command"
+          "does": "complete a command or a file"
         },
         {
           "key": "alt+↑↓",
@@ -156,7 +164,7 @@
         },
         {
           "key": "esc",
-          "does": "close the / menu, or stop a task"
+          "does": "close the menu, or stop a task"
         },
         {
           "key": "shift+tab",
