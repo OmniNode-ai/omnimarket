@@ -1,0 +1,128 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Outbox Sender Ensure Effect (OMN-27481)
+#
+# A sender start that needs no supervisor job, run by a hook event or by command, and one ledger row per outbox per
+# hour while its oldest unsent row has waited past the limit.
+name: node_outbox_sender_ensure_effect
+contract_name: node_outbox_sender_ensure_effect
+node_name: node_outbox_sender_ensure_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  For each declared outbox of this machine: when rows wait and the sender lock is free, starts the declared sender
+  detached in its own session; when the oldest row has waited past the limit, appends one ledger row per outbox per
+  hour, whether or not a sender is running. It deletes and moves no outbox row. The settings store row named under
+  outbox_sender_ensure.settings_store may override an outbox.
+
+handler:
+  module: omnimarket.nodes.node_outbox_sender_ensure_effect.handlers.handler_outbox_sender_ensure
+  class: HandlerOutboxSenderEnsure
+  input_model: omnimarket.nodes.node_outbox_sender_ensure_effect.models.model_outbox_sender_ensure.ModelOutboxSenderEnsureCommand
+
+# The handler takes these settings as a constructor parameter, so the node runs through its own entry point, not
+# handler_routing.
+
+descriptor:
+  node_archetype: effect
+  runtime_profiles: [effects]
+  purity: impure
+  idempotent: true
+  side_effects: [sender-process-start, ledger-row-append, alarm-state-write]
+  timeout_ms: 120000
+
+input_model:
+  name: ModelOutboxSenderEnsureCommand
+  module: omnimarket.nodes.node_outbox_sender_ensure_effect.models.model_outbox_sender_ensure
+  description: One ensure pass over the declared outboxes.
+output_model:
+  name: ModelOutboxSenderEnsureResult
+  module: omnimarket.nodes.node_outbox_sender_ensure_effect.models.model_outbox_sender_ensure
+  description: Per outbox, what was found, what was started and whether an age row was written.
+
+terminal_event: onex.evt.omnimarket.outbox-sender-ensure-completed.v1
+
+runtime_dispatch:
+  external_trigger: true
+  # The session start and prompt hooks of the onex plugin run this command. They live in another repository, so
+  # they cannot be named under callers.
+  on_demand:
+    command: python -m omnimarket.nodes.node_outbox_sender_ensure_effect
+    owner: OmniNode Platform Team
+
+lab_proof_surface:
+  runs_by: command
+  reason: "A session hook runs the node's own module on the machine that holds the outbox; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host"
+    host_classes: [lab]
+
+# Directory entries are tried in order; one naming an unset variable is passed over. {parent:<name>} is the parent of
+# an earlier outbox's directory.
+outbox_sender_ensure:
+  # A JSON row {"outboxes": {"<name>": {...}}} overrides the values below. No row, or no answer, keeps them.
+  settings_store:
+    folder: /outbox-sender-ensure
+    name: overrides
+    timeout_seconds: 10
+  state_directory:
+    - "${ONEX_STATE_DIR}/outbox_sender_ensure"
+    - "${HOME}/.onex_state/outbox_sender_ensure"
+  start_grace_seconds: 60
+  ledger:
+    lane: outbox-sender-ensure
+    ticket: OMN-27481
+    command_env: ONEX_OUTBOX_ENSURE_LEDGER_COMMAND
+    timeout_seconds: 90
+    retry_seconds: 300
+    repeat_seconds: 3600
+  outboxes:
+    - name: hook_journal
+      directory:
+        - "${ONEX_HOOK_EMIT_JOURNAL_DIR}"
+        - "${ONEX_STATE_DIR}/hook_emit_journal"
+        - "${HOME}/.onex_state/hook_emit_journal"
+      age_limit_seconds: 3600
+      lock_file: "{parent:hook_journal}/hook_emit_drainer.lock"
+      sender:
+        # The drainer imports the omniclaude package, which a caller's own interpreter may lack.
+        requires_module: omniclaude
+        python:
+          - "${OMNI_HOME}/omniclaude/.venv/bin/python3"
+        script:
+          - "${CLAUDE_PLUGIN_ROOT}/hooks/lib/hook_emit_drainer.py"
+          - "${OMNI_HOME}/omniclaude/plugins/onex/hooks/lib/hook_emit_drainer.py"
+        # --preserve-backlog always: without it the first cycle drops all but the newest 50000 rows.
+        args: ["--journal-dir", "{directory}", "--lock-path", "{lock}", "--preserve-backlog"]
+    - name: hook_cloud_spool
+      directory:
+        - "${ONEX_HOOK_CLOUD_SPOOL_DIR}"
+        - "{parent:hook_journal}/hook_cloud_spool"
+      age_limit_seconds: 3600
+    - name: event_emit_spool
+      directory:
+        - "${ONEX_EMIT_EFFECT_SPOOL_DIR}"
+        - "${XDG_RUNTIME_DIR}/onex/event-emit-effect-spool"
+        - "/tmp/onex-event-emit-effect-spool"
+      age_limit_seconds: 3600
+
+topics:
+  outbox_sender_ensure_requested: onex.cmd.omnimarket.outbox-sender-ensure-requested.v1
+  outbox_sender_ensure_completed: onex.evt.omnimarket.outbox-sender-ensure-completed.v1
+  outbox_sender_ensure_failed: onex.evt.omnimarket.outbox-sender-ensure-failed.v1
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.outbox-sender-ensure-completed.v1
+  - onex.evt.omnimarket.outbox-sender-ensure-failed.v1
+
+metadata:
+  ticket: OMN-27481
+  transport_type: inmemory

@@ -522,6 +522,15 @@ class ModelEvidenceCheckResult(BaseModel):
         ),
     )
 
+    # OMN-28224: the commands a passing item's test checks ran, so a consumer can
+    # tell WHICH tests a green covered. The ticket closer compares them with the
+    # criterion's falsifier. Empty for every other result.
+    test_commands: tuple[str, ...] = Field(
+        default=(),
+        exclude_if=lambda value: not value,
+        description="The commands of the item's passing test and command checks.",
+    )
+
     @model_validator(mode="after")
     def _cause_requires_skipped(self) -> Self:
         """A cause asserts "this check did not run" — it may not contradict a

@@ -11,6 +11,7 @@ never read in its place.
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -90,6 +91,12 @@ def read_ledger_rows_via_node(
     return _run(argv, reader, runner, timeout_s)
 
 
+# The last line of a traceback: an optionally module-qualified exception class and message.
+_EXCEPTION_LINE_RE = re.compile(
+    r"^(?:\w+\.)*(\w+(?:Error|Exception): .*)$", re.MULTILINE
+)
+
+
 def _run(
     argv: list[str], reader: str, runner: ProtocolRunner, timeout_s: float
 ) -> tuple[str, ...]:
@@ -100,7 +107,12 @@ def _run(
             f"the rows loader did not run for reader {reader}: {type(exc).__name__}"
         ) from exc
     if done.returncode != 0:
+        stderr = done.stderr.strip()
+        # A traceback names its cause last, and a reader of this error may cut its
+        # end off (a check title), so the raising exception goes first.
+        raised = _EXCEPTION_LINE_RE.findall(stderr)
+        cause = f"{raised[-1].strip()}; " if raised else ""
         raise LedgerRowsUnreadableError(
-            f"the rows loader exited {done.returncode} for reader {reader}: {done.stderr.strip()[-400:]}"
+            f"{cause}the rows loader exited {done.returncode} for reader {reader}: {stderr[-400:]}"
         )
     return tuple(done.stdout.splitlines())

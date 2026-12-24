@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 name: node_dev_keycloak_client_effect
-version: 1.0.0
+version: 2.0.0
 description: Ensures one confidential dev Keycloak service-account client with only the allowed realm-management roles and a store-generated secret, and proves it with a client_credentials token; dev lanes only, refused elsewhere.
 pack: operator_tooling
 node_role: effect
