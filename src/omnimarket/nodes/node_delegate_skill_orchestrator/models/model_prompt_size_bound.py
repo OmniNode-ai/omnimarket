@@ -13,8 +13,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field
+
+from omnimarket.handlers.libyaml_loader import load_yaml_text
 
 _DEFAULT_CONTRACT_PATH = Path(__file__).resolve().parent.parent / "contract.yaml"
 _BOUND_KEY = "prompt_size_bound"
@@ -32,7 +33,7 @@ def load_prompt_size_bound(
     contract_path: Path = _DEFAULT_CONTRACT_PATH,
 ) -> ModelPromptSizeBound:
     """Load the prompt size bound, refusing a contract that declares none."""
-    raw = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    raw = load_yaml_text(contract_path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError(f"{contract_path} must contain a mapping")
     declared = raw.get(_BOUND_KEY)

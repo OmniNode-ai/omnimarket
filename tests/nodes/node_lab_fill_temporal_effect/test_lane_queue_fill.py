@@ -356,6 +356,13 @@ def test_load_and_read_count_both_sides_and_a_plan_without_settings_is_refused(
         "refused": [],
         "stored_names": ["q-a", "q-b", "q-c", "q-d"],
         "refused_names": [],
+        # No PR watcher snapshot, so the continuing line's head is not read and the answer says so (OMN-26961).
+        "head_delivers_unread": [
+            {
+                "lane": "q-c",
+                "reason": "the PR watcher snapshot holds no head of omnibase_core#7",
+            }
+        ],
     }
     assert _run(["queue-read", *root], store, {}) == 0
     assert json.loads(capsys.readouterr().out) == {"counts": {"held": 4}}

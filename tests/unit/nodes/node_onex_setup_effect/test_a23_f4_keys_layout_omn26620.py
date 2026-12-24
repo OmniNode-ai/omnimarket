@@ -22,7 +22,6 @@ Failure modes:
 
 from __future__ import annotations
 
-import inspect
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +32,7 @@ from textual.screen import Screen
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
+from tests.unit.nodes.node_onex_setup_effect import tui_parts
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     app,
     command,
@@ -99,7 +99,7 @@ def _keys_title(page: str) -> str:
 
 def test_no_keys_window_without_its_page() -> None:
     """F1: every KeysScreen names the page or window it opened over."""
-    source = inspect.getsource(cli_tui)
+    source = tui_parts.source()
     assert "KeysScreen()" not in source
     assert 'push_screen("picker_keys")' not in source
 

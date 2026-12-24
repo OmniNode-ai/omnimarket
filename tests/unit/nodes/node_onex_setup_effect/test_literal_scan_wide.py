@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
+from tests.unit.nodes.node_onex_setup_effect import tui_parts
 
 pytestmark = pytest.mark.unit
 
@@ -55,7 +56,7 @@ def test_the_scan_passes_docstrings_logs_and_spaces() -> None:
 
 @pytest.mark.parametrize(
     "name",
-    ["cli_tui.py", "doctor_page.py", "metering_page.py"],
+    [*(path.name for path in tui_parts.FILES), "doctor_page.py", "metering_page.py"],
 )
 def test_the_pages_hold_no_literal(name: str) -> None:
     """LS4."""

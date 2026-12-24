@@ -76,6 +76,49 @@ broker_acl_grants:
 # the refresh keeps (keys from the document's root joined by "/"); ``document_model`` is the model the whole document
 # must satisfy with the value set. A declared setting holds no secret: its values ride in the audit row.
 settable_settings:
+  # OMN-17427: the Concord bridge's settings (namespace, images, delivery and reconnect times, backup). The node's contract
+  # holds the defaults; the document holds only what differs from them.
+  - overlay_id: node_concord_bridge_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.overlay_documents.model_concord_bridge_overlay:ModelConcordBridgeOverlay"
+    first_document: {}
+    whole_document: true
+  # OMN-28225: the shared lab admission limits. They live only in the store, so the first ``document`` set creates the
+  # record with all of them; after that one limit is set on its own.
+  - overlay_id: node_host_capability_compute
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_admit_bars:ModelAdmitBarsDocument"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_host_capability_compute
+    loader_asserted: false
+    key: admit.max_load_per_core
+    path: admit/max_load_per_core
+    document_model: "omnimarket.models.model_admit_bars:ModelAdmitBarsDocument"
+  - overlay_id: node_host_capability_compute
+    loader_asserted: false
+    key: admit.max_cpu_psi
+    path: admit/max_cpu_psi
+    document_model: "omnimarket.models.model_admit_bars:ModelAdmitBarsDocument"
+  - overlay_id: node_host_capability_compute
+    loader_asserted: false
+    key: admit.max_io_psi
+    path: admit/max_io_psi
+    document_model: "omnimarket.models.model_admit_bars:ModelAdmitBarsDocument"
+  - overlay_id: node_host_capability_compute
+    loader_asserted: false
+    key: admit.max_swap_out_kb_s
+    path: admit/max_swap_out_kb_s
+    document_model: "omnimarket.models.model_admit_bars:ModelAdmitBarsDocument"
+  - overlay_id: node_host_capability_compute
+    loader_asserted: false
+    key: admit.headroom_gb
+    path: admit/headroom_gb
+    document_model: "omnimarket.models.model_admit_bars:ModelAdmitBarsDocument"
   # OMN-28109: a container's CPU and memory override, per environment and node. The first record is set as the whole
   # ``document``; after that one quantity of a container the record already holds is set on its own.
   - overlay_id: runtime_resources
@@ -395,6 +438,14 @@ settable_settings:
     key: admitted_assignees
     path: admitted_assignees
     document_model: "omnimarket.models.overlay_documents.model_ticket_write_admission_overlay:ModelTicketWriteAdmissionOverlay"
+    first_document: {}
+    whole_document: true
+  # OMN-27938: how many tickets the ticket node's read_batch reads at once. With no record the node's contract value holds.
+  - overlay_id: node_create_ticket
+    loader_asserted: false
+    key: read_batch_max_concurrent_reads
+    path: read_batch_max_concurrent_reads
+    document_model: "omnimarket.models.overlay_documents.model_ticket_read_batch_overlay:ModelTicketReadBatchOverlay"
     first_document: {}
     whole_document: true
   # OMN-28193: the receipt-gate callers a public file must not name. The pin-advance effect adds them to the contract's
@@ -732,6 +783,31 @@ settable_settings:
     path: check_interval_seconds
     document_model: "omnimarket.nodes.node_hook_install_silence_alert_effect.models.model_hook_install_silence:ModelHookInstallSilenceOverlay"
     first_document: {}
+  # OMN-27645: the lab test copy lease. A key the store does not hold takes the node's contract default (settings_defaults).
+  - overlay_id: node_lab_copy_lease_effect
+    loader_asserted: false
+    key: lease_ttl_seconds
+    path: lease_ttl_seconds
+    document_model: "omnimarket.models.overlay_documents.model_lab_copy_lease_overlay:ModelLabCopyLeaseOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: node_lab_copy_lease_effect
+    loader_asserted: false
+    key: idle_window_seconds
+    path: idle_window_seconds
+    document_model: "omnimarket.models.overlay_documents.model_lab_copy_lease_overlay:ModelLabCopyLeaseOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: node_lab_copy_lease_effect
+    loader_asserted: false
+    key: hold_window_hours
+    path: hold_window_hours
+    document_model: "omnimarket.models.overlay_documents.model_lab_copy_lease_overlay:ModelLabCopyLeaseOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: node_lab_copy_lease_effect
+    loader_asserted: false
+    key: ledger_reader_name
+    path: ledger_reader_name
+    document_model: "omnimarket.models.overlay_documents.model_lab_copy_lease_overlay:ModelLabCopyLeaseOverlay"
+    first_document: {schema_version: 1}
   # OMN-23776: the ticket hand-edit alarm's operational settings. Each key is optional in the document; one the store does not hold takes
   # the node's contract default (settings_defaults). The node reads them from the store on every sweep and keeps no settings file.
   - overlay_id: node_ticket_hand_edit_alarm_effect
@@ -977,6 +1053,12 @@ settable_settings:
   - overlay_id: lab_hosts
     key: hosts.{name}.lab_cache_root
     path: hosts/[name={name}]/lab_cache_root
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  # OMN-28145: the Claude client version of every lab host, one value for the whole table. The host installer's lane-account
+  # unit moves each host's client to it, so a new model release is one set and no edit on any host.
+  - overlay_id: lab_hosts
+    key: claude_client_version
+    path: claude_client_version
     document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
   # OMN-23331: the dev lane host the delegation events defect scan reads delegation_events from. A scheduled unit carries only the
   # variables set where it was installed, so the host rides in the overlay document the store holds. The store record already holds

@@ -40,6 +40,7 @@ ENV = {
     "ONEX_ACL_DEV_ROLL_CAPTURE_PRINCIPAL": "User:dev-roll-capture",
     "ONEX_ACL_BRANCH_DEPLOY_PRINCIPAL": "User:branch-deploy",
     "ONEX_ACL_BRANCH_DEPLOY_CALLER_PRINCIPAL": "User:branch-deploy-caller",
+    "ONEX_ACL_HERMES_CAPTURE_PRINCIPAL": "User:hermes-capture",
     "ONEX_ACL_BUS_MODEL_SEAM_PRINCIPAL": "User:bus-model-seam",
     "ONEX_ACL_CODE_EDIT_PRINCIPAL": "User:code-edit",
     "ONEX_ACL_GPU_POWER_CAPS_PRINCIPAL": "User:gpu-power-caps",

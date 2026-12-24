@@ -48,6 +48,7 @@ _EXPORTS: dict[str, str] = {
     "current_call_observer": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_llm_delegation_call",
     "current_local_model_entry": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_llm_delegation_call",
     "post_chat_completion": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.transport",
+    "probe_served_models": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.transport",
     "slot_receipt_fields": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.credential_failover",
 }
 
@@ -121,6 +122,9 @@ if TYPE_CHECKING:
     from omnimarket.nodes.node_llm_delegation_call_effect.handlers.transport import (
         post_chat_completion as post_chat_completion,
     )
+    from omnimarket.nodes.node_llm_delegation_call_effect.handlers.transport import (
+        probe_served_models as probe_served_models,
+    )
     from omnimarket.nodes.node_llm_delegation_call_effect.models.model_codex_harness_attempt import (
         ModelCodexHarnessPolicy as ModelCodexHarnessPolicy,
     )
@@ -187,5 +191,6 @@ __all__ = [
     "current_local_model_entry",
     "forget_endpoint_health",
     "post_chat_completion",
+    "probe_served_models",
     "slot_receipt_fields",
 ]

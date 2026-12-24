@@ -80,6 +80,8 @@ welcome:
     # request 2026-12-06, E5); false keeps it still on the junction.
     pulse: true
     pulse_seconds: 0.15
+    # Four loops, then the welcome is still (AC200).
+    pulse_for_seconds: 8.4
   # The Setup guide (A23 item 21, AC133; operator design 2026-12-06): four
   # numbered cards joined by arrows, each with its icon, its command and a tick
   # once it is done; two rows of two, then one line a step, where they do not fit.
@@ -121,7 +123,7 @@ shortcuts:
   - {path: [login], action: login, help: "Sign in to OmniNode in your browser, or with a code."}
   - {path: [logout], action: logout, help: Sign out of OmniNode on this computer.}
   - {path: [debug], action: debug, help: "Show or hide the debug drawer: the running task's log lines and steps (also F2)."}
-  - {path: [clear], action: clear, help: Clear the output.}
+  - {path: [clear], action: clear, help: Clear the output and start afresh.}
   - {path: [help], action: help, help: Show keys and how commands work.}
   - {path: [quit], action: quit, help: Leave the TUI.}
 
@@ -159,6 +161,7 @@ customer_commands:
 # Typed but not listed: each opens the shortcut it names.
 aliases:
   exit: quit
+  new: clear
 
 # CLI commands a shortcut replaces in the TUI: neither listed nor typed here.
 # /config offers the guided setup CLI and a separate Save for model changes.
@@ -217,7 +220,29 @@ drawing:
   # Between the parts of the status bar and of the line under an answer.
   wide_separator: "  ·  "
 
-prompt_placeholder: Ask onex to delegate a task, or type / for commands
+prompt_placeholder: Ask onex to delegate a task, or type / for commands, @ for files
+# Once a task was answered. A new task goes alone, for a provider charges for all that is
+# sent; one that starts with ``mark`` follows the last answer (OMN-26620 AC201).
+prompt_follow_up: Type a new task, or + and a follow-up question
+# What goes to the model with a follow-up, in bytes. The task just before it goes whole or
+# not at all, and older ones as long as all of them fit in ``earlier``. ``most`` stays
+# under what onex delegate takes.
+goes_along:
+  mark: "+"
+  most: 200000
+  earlier: 24000
+# What @ lists (OMN-26620 AC202): how many files of a project are looked through,
+# how many of them the menu holds, and its last line when some are below.
+files:
+  most: 50000
+  offered: 50
+  more: "↓ more, type to narrow"
+# What the TUI keeps for its next start, each in a small file of its own.
+kept:
+  theme: ~/.cache/onex-tui-theme
+  status: ~/.cache/onex-tui-status.json
+  agents: ~/.config/onex/tui-agents.json
+  launches: ~/.cache/onex-tui-launches
 # /help: this sentence, then each command as the / menu shows it, then
 # words.help_keys (each pair is a key and its word).
 help: Type a task and press enter to delegate it, or run one of these commands.
@@ -231,9 +256,23 @@ auto_find_seconds: 0.8
 activity:
   frames: ["◐", "◓", "◑", "◒"]
   frame_seconds: 0.15
-  verbs: ["Delegating", "Working", "Thinking", "Reasoning", "Composing"]
-  verb_seconds: 3
+  # Where a task is, as the task itself tells it (OMN-26620 AC197); "starting"
+  # until it does, and "cloud" for one that OmniNode Cloud runs.
+  steps:
+    starting: "Starting"
+    cloud: "Waiting for OmniNode Cloud"
+    choosing: "Choosing a model"
+    asking: "Asking {model}"
+    thinking: "{model} is thinking"
+    writing: "{model} is writing"
+    checking: "Checking the answer from {model}"
   line: "{frame} {verb}… {seconds}s · esc cancel"
+  line_tokens: "{frame} {verb}… {seconds}s · {tokens} · esc cancel"
+  tokens: "{count} tokens"
+  tokens_one: "1 token"
+  tokens_about: "about {tokens}"
+  # Over an answer while it is written and checked (AC196).
+  unchecked: "checking: this is not the result yet"
   # The task's path, with a dot travelling it while the task runs.
   flow: ["Your task", "ONEX", "{model}"]
   flow_auto: "best model"
@@ -404,6 +443,8 @@ delegation:
   done_seconds: 2.0
   # A step of a switch not reached yet.
   step_waiting: "·"
+  # The widest model name in Recent tasks; a longer one is cut.
+  recent_model_cells: 28
   title: Agent delegation
   table_title: Your selected models (from /config), in the order delegation tries them
   enable:
@@ -1122,6 +1163,7 @@ words:
   cloud_failed: "The cloud task did not finish (run {run}). Send it again in a moment."
   cloud_no_provider_key: "Your team has no model provider key on {where} yet, so the cloud has no model to run this task. Add one in the OmniNode app under Provider keys, then send the task again."
   cloud_provider_key_rejected: "The model provider refused your team's provider key on {where}. Add a new one in the OmniNode app under Provider keys, then send the task again."
+  cloud_too_long: "This task is too long for OmniNode Cloud. Shorten it, or take a file out of it."
   cloud_could_not_start: "The cloud task could not start. Run /doctor, or press F2 for the log."
   last_cloud_run: "last run {model}"
   dash_cloud_about: "The same figures for all your computers, from any browser."
@@ -1205,7 +1247,7 @@ words:
   cannot_be_first: "{model} cannot be tried first: {reason}"
   nothing_set_up: "No model is set up yet. Add one on Providers (/config)."
   tab_too_small: "This window is {width}×{height}. The tabs need at least {min_width}×{min_height}: make the window bigger, or press esc to go back."
-  help_keys: "/ commands · ↑↓ history · tab complete · ctrl+p palette · esc back · ctrl+c quit"
+  help_keys: "/ commands · @ files · ↑↓ history · tab complete · ctrl+p palette · esc back · ctrl+c quit"
   # OMN-26620 AC191: the task waits, in memory only, for the first model
   task_no_model: "No model is set up yet. onex keeps this task and runs it once you add one on Providers (/config)."
   task_kept_new: "No model is set up yet. onex keeps this task in place of the one before and runs it once you add one on Providers (/config)."
@@ -1259,6 +1301,25 @@ words:
   undo_changed: "Not undone: the setup changed since. Add it again on Providers (/config)."
   undo_failed: "Not undone. Add it again on Providers (/config)."
   task_done: "Task done"
+  answer_left_out: "The answer before this one is too long to send along. The model sees this task alone."
+  answers_fewer: "OmniNode Cloud takes less text, so the oldest of these answers did not go along."
+  # A follow-up (AC201): what goes along with it, and why one is not sent.
+  answers_go_along_one: "With the last answer"
+  answers_go_along: "With the last {count} answers"
+  follow_up_nothing: "There is no answer to follow up on yet. Type the task without +."
+  follow_up_empty: "There is no question. Type your question after the +, such as: + make it shorter"
+  follow_up_in_cloud: "The last answer came from OmniNode Cloud and stays there. Press shift+tab to follow it up there, or type the task without +."
+  follow_up_here: "The last answer was given in Local and does not go to OmniNode Cloud. Press shift+tab to follow it up in Local, or type the task without +."
+  follow_up_failed: "A follow-up goes only to your own models and to the provider that gave the answers before it. To ask all your models, type the task without +."
+  # The files a task names with @ (OMN-26620 AC202). One that cannot go along stops the
+  # task: without its file it asks something else.
+  files_go_along: "With {files}"
+  files_none_here: "No files to choose here. Start onex in a project folder to add one with @."
+  file_secret: "{file} is a secret file, so onex does not send it. Take it out of the task."
+  file_outside: "{file} is outside this folder, so onex does not send it. Start onex in the folder it is in."
+  file_home: "onex reads files only in a project folder, so {file} cannot go along. Take it out, or start onex in a project folder."
+  file_large: "{file} is too large to send with this task. Take it out, or name a smaller file."
+  file_unreadable: "{file} is not a text file onex can read. Take it out, or choose another one."
   # A failed task (OMN-26620 Amendment 23 item 1, AC113): one sentence, the cause
   # and the fix, in the onex CLI's causes; never the provider's text or a code.
   task_failed: "The task did not run: {why} {fix}"
@@ -1274,7 +1335,13 @@ words:
   task_why_other: "no model finished it."
   task_why_provider_error: "the provider had an error."
   task_why_onex: "onex hit a problem running the task."
+  task_why_follow_up: "no model that may get the earlier answer could be asked."
+  task_why_too_long: "it is too long for your models."
+  task_why_too_long_along: "with the answers before it, it is too long for your models."
   task_fix_later: "Try again later."
+  task_fix_follow_up: "Type the task without + to ask all your models."
+  task_fix_too_long: "Shorten it, or take a file out of it."
+  task_fix_too_long_along: "Type it without + to send it alone."
   task_fix_doctor: "Run /doctor, then try again."
   task_fix_key: "Change it on Providers (/config), then run the task again."
   task_fix_credit: "Add credit with the provider, then run the task again."
@@ -1859,6 +1926,8 @@ words:
   # A zero cost with cost_measured false is unknown, not free (audit S9-1, OMN-24224).
   run_cost_unmeasured: "cost not measured"
   run_saved: "saved ${saved}"
+  # A finished task in a small window is one line (AC199).
+  line_saved: "saved {saved}"
   run_saved_unmeasured: "savings not measured"
   run_id: "run {run}"
   last_run: "last run {model} ${cost}"
@@ -1979,12 +2048,14 @@ keys:
     page: main
     rows:
       - ["enter", "delegate the task you typed"]
-      - ["↑↓", "earlier tasks, or the / menu"]
-      - ["tab", "complete a command"]
+      - ["@", "choose a file to send along"]
+      - ["+", "follow up on the last answer"]
+      - ["↑↓", "earlier tasks, or the open menu"]
+      - ["tab", "complete a command or a file"]
       - ["alt+↑↓", "move between answers"]
       - ["c", "copy the answer you moved to"]
       - ["f2", "show or hide the debug drawer"]
-      - ["esc", "close the / menu, or stop a task"]
+      - ["esc", "close the menu, or stop a task"]
       - ["shift+tab", "local or cloud for the next task"]
       - ["ctrl+t", "the cloud task type"]
   - title: Providers
@@ -2407,6 +2478,21 @@ messages:
 # and code, and the test checks onex has them. Older entries name commands onex no
 # longer has in plain words, never as markers.
 changelog:
+  - version: "0.0.9"
+    summary: Your own model servers are found by themselves, and your files stay private.
+    changes:
+      - "onex finds Ollama, LM Studio, llama.cpp and vLLM on this computer and offers to add them. It asks no other computer and adds nothing without your yes."
+      - "Type a task in the onex TUI before you have set up a model, and onex keeps it, opens the Providers page, and runs the task once after you add one."
+      - "Commands are simpler: onex \"your task\" runs a task, onex models lists your models, and a mistyped command names the one you meant."
+      - "The help shows the everyday commands first, each with one plain sentence. Add --all for the rest."
+      - "onex doctor shows which checks need fixing and which pass, and puts the skipped ones on one line."
+      - "In the onex TUI a finished task shows the time you really waited."
+      - "onex does not let a model read known secret files, such as .env or id_rsa, and offers it no files when you start onex in your home folder."
+      - "The files that keep your tasks' events can be read only by you."
+      - "Closing the terminal window ends onex and every task it started within 10 seconds."
+      - "Models written in the settings file are listed, and used while no model added in onex works."
+      - "A model on this computer works behind a company proxy."
+      - "onex now installs omnimarket 0.4.361, with OmniDash 1.1.20 as the local dashboard."
   - version: "0.0.8"
     summary: Local routing reads true on a clean install.
     changes:
