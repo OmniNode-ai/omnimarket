@@ -36,10 +36,10 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
       - id: settings-store-address-check
-        name: Settings store surface holds no address, port, prefix or kind (OMN-26638)
+        name: Settings store surface holds no address, port, prefix or kind, and no source holds a lab limit (OMN-26638, OMN-28225)
         entry: uv run --frozen python -m omnimarket.handlers.overlay_store.store_address_check
         language: system
-        files: ^(src/omnimarket/handlers/(overlay_store/.*|floor_fill_scheduled_tick\.py)|src/omnimarket/nodes/(node_floor_fill_scheduled_effect|node_host_table_keys_ingest_effect)/.*)$
+        files: ^src/omnimarket/.*\.(py|yaml|yml)$
         pass_filenames: false
         stages: [pre-commit]
       - id: github-webhook-http
@@ -731,6 +731,17 @@ repos:
         language: system
         entry: uv run pytest tests/unit/test_ci_shard_plan_omn19684.py tests/unit/test_ci_workflow_shape_durations_merge.py -q --no-cov
         files: ^(\.github/workflows/ci\.yml|scripts/ci/merge_test_durations\.py|config/test_file_durations\.json|tests/unit/test_ci_shard_plan_omn19684\.py|tests/unit/test_ci_workflow_shape_durations_merge\.py)$
+        pass_filenames: false
+        stages: [pre-commit]
+
+      # OMN-28227: every node's scenario tests sit beside the node, outside testpaths. The file left out is
+      # listed in tests/chains/scenarios/node_scenario_tests_not_run.yaml, and test_node_scenario_coverage.py holds
+      # this entry and the CI gate to that list. The CI gate is the "Event Chain Gate" job in ci.yml.
+      - id: node-chain-scenarios
+        name: Node chain scenario tests (OMN-28227)
+        language: system
+        entry: bash -c 'env -u PYTHONPATH uv run --frozen pytest tests/chains/scenarios/test_generated_scenario_tests.py tests/chains/scenarios/test_node_scenario_coverage.py src/omnimarket/nodes/*/tests/test_chain_scenarios.py --deselect=src/omnimarket/nodes/node_work_ledger_emit_effect/tests/test_chain_scenarios.py -q -n 0 -p no:randomly --no-cov'
+        files: ^(\.github/workflows/ci\.yml|\.pre-commit-config\.yaml|src/omnimarket/(handlers/chain_scenarios/.*|nodes/.+/(contract\.yaml|chain_scenario_receipts\.json|tests/test_chain_scenarios\.py))|tests/chains/scenarios/(test_generated_scenario_tests\.py|test_node_scenario_coverage\.py|node_scenario_tests_not_run\.yaml))$
         pass_filenames: false
         stages: [pre-commit]
 

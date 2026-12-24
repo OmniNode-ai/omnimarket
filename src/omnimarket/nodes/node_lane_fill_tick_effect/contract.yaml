@@ -4,7 +4,8 @@
 #
 # One pass of the job the orchestrator's launchd fill_tick.py ran every ten minutes: count the running lanes, send
 # queued lines until the count reaches the floor and never above the ceiling, print QUEUE-EMPTY when under the floor
-# with nothing to send. The queue is the lab fill's declared store (node_lab_fill_temporal_effect's lane queue), the
+# with nothing to send. Under the floor the pass also replaces the lanes that ended since the previous pass, up to the
+# ceiling (AC11). The queue is the lab fill's declared store (node_lab_fill_temporal_effect's lane queue), the
 # running count is the ledger's bus read, and a host is chosen by the remote-lane runner's own admission, so this node
 # keeps no host table and reads no scratch file. It composes the lane queue's plan and launch functions in one process.
 name: node_lane_fill_tick_effect
@@ -18,14 +19,17 @@ runtime_profiles: [effects]
 
 description: >
   Runs one lab fill-tick pass for the lab CronJob fill-tick. It reads the lanes running from the ledger over the bus,
-  takes room = min(floor, ceiling) less the running count, leases that many lines from the declared lane queue, places
+  takes, under the floor, room = the shortfall plus the lanes that ended since the previous pass and never above the
+  ceiling less the running count (none at or over the floor), leases lines from the declared lane queue, places
   each through the settings' runner and settles it, then prints one FILL line (and QUEUE-EMPTY when under the floor
   with nothing pending). A pass under the floor with nothing queued derives lines from the newest Linear snapshot through
   the queue backfill compute and stores those the queue's intake accepts; a count under the floor for two passes raises
   one alarm through the lab alarm delivery node, naming the count, the floor and each unread source; a placement host that takes
   no lane for host_idle.after_s while lines wait raises its own. With --dry-run it reads the settings, the lanes, the runner and the runner's secrets and prints
   FILL DRY-RUN with the room, leasing and placing nothing. An input it cannot read ends the pass with a typed refusal and exit 69 before any line is
-  leased; a floor above the ceiling, or a missing state or plans-today directory, ends it with exit 78.
+  leased; a floor above the ceiling, or a missing state or plans-today directory, ends it with exit 78. The pass starts no more placement
+  runners than the pod's memory holds, writes a STAGE line to stderr as each stage happens, and runs the floor step as its
+  own limited process, so a backfill out of memory or time is named UNREAD and the pass still ends with its FILL line.
 
 handler:
   module: omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_lane_fill_tick
@@ -94,6 +98,19 @@ pass_budget:
   # running) is placed, and returns the rest with no attempt counted (OMN-28116 AC4). It tries them side by side up to the ceiling's
   # room (ceiling less running, never more than max_parallel), so a wave may pass the floor and never the ceiling (OMN-19998).
   lease_factor: 1000
+
+# The pod's memory (OMN-28003 AC12). Each placement starts a runner that stays in the pod following its lane. Measured
+# 2026-12-24: a runner process held 238 to 262 MiB of private memory (one 354), and a pass placing up to 12 at once took the
+# pod to 2277 MiB of its 4Gi; earlier passes were OOMKilled. The floor step read on a lab host peaked at 265 MiB with a git
+# child of 232 MiB. A pass starts no more runners than (limit less working set less reserve_mib) / runner_mib.
+pass_memory:
+  runner_mib: 260
+  reserve_mib: 768
+  cgroup_dir: /sys/fs/cgroup
+
+# The floor step runs as its own process (AC12): this is its data limit, so a backfill that outgrows it fails alone.
+floor_process:
+  memory_limit_mib: 1024
 
 # The lanes' runs on the lab hosts (OMN-26673). The pass counts the live processes the hosts report, and writes the TERMINAL of a
 # claimed run that ended without one: the outcome the lane stated, else ``died`` with its signal, worktree and branch. The queue then

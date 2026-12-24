@@ -19,8 +19,9 @@ from __future__ import annotations
 import json
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
+import httpx
 import pytest
 from click.testing import CliRunner
 from omnibase_core.enums.enum_core_error_code import EnumCoreErrorCode
@@ -33,6 +34,10 @@ from omnimarket.cloud.model_cloud_delegation import (
     ModelCloudDelegationReceipt,
     ModelCloudDelegationStatus,
 )
+from omnimarket.cloud.transport_cloud_delegation import TransportCloudDelegation
+from omnimarket.handlers import task_context
+from omnimarket.handlers.gateway_prompt import TOO_LONG
+from omnimarket.handlers.task_context import ChosenFile, Exchange, TaskContext
 
 pytestmark = pytest.mark.unit
 
@@ -1455,3 +1460,137 @@ def test_cloud_autotype_ac43_local_record(tmp_path: Path, resolution: str) -> No
         "review",
         "document",
     }
+
+
+# ---------------------------------------------------------------------------
+# OMN-26620 AC201: what the onex TUI gives with a task, inside the gateway's limit
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("limit", "goes", "said"),
+    [
+        (None, ("first", "second"), False),  # the gateway does not say
+        (100_000, ("first", "second"), False),
+        (2_500, ("second",), False),  # the oldest is left out first
+        (1_000, (), True),
+    ],
+)
+def test_ac201_the_earlier_tasks_go_along_as_far_as_the_gateway_takes_them(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    limit: int | None,
+    goes: tuple[str, ...],
+    said: bool,
+) -> None:
+    """The gateway takes less than onex: such a task was refused, and every later one."""
+    earlier = tuple(Exchange(name, f"{name} " * 300) for name in ("first", "second"))
+    monkeypatch.setattr(task_context, "given", lambda: TaskContext(earlier=earlier))
+    sent = _sent_with_a_limit(tmp_path, limit)
+    assert sent.exit_code == 0, sent.output
+    prompt = sent.prompt
+    assert prompt.endswith("Make it shorter")
+    assert tuple(name for name in ("first", "second") if name in prompt) == goes
+    assert limit is None or len(prompt) <= limit
+    assert (task_context.LEFT_OUT in sent.output) == said
+    # The onex TUI has said before how many go along.
+    assert (task_context.FEWER in sent.output) == (len(goes) == 1)
+
+
+@pytest.mark.parametrize(("limit", "stays"), [(2_000, True), (3_000, False)])
+def test_ac202_a_file_that_fits_goes_and_the_earlier_tasks_stay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: int, stays: bool
+) -> None:
+    """The gateway counts letters, and one of these takes three bytes: the file seemed
+    too long, went with every earlier task, and the whole was refused. With room for
+    both, both go."""
+    file = ChosenFile("kahani.txt", "\u0939" * 1_500)
+    along = TaskContext((Exchange("first", "word " * 200),), (file,))
+    monkeypatch.setattr(task_context, "given", lambda: along)
+    sent = _sent_with_a_limit(tmp_path, limit)
+    assert sent.exit_code == 0, sent.output
+    assert file.text in sent.prompt
+    assert ("word" not in sent.prompt) is stays
+    assert (task_context.LEFT_OUT in sent.output) is stays
+
+
+def test_ac201_an_earlier_answer_is_measured_as_the_gateway_measures_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In letters: two answers in Hindi were left out, although both had room."""
+    earlier = tuple(Exchange(name, "\u0939" * 600) for name in ("first", "second"))
+    monkeypatch.setattr(task_context, "given", lambda: TaskContext(earlier=earlier))
+    sent = _sent_with_a_limit(tmp_path, 1_500)
+    assert sent.exit_code == 0, sent.output
+    assert "first" in sent.prompt
+    assert "second" in sent.prompt
+    assert task_context.LEFT_OUT not in sent.output
+
+
+def test_ac202_a_chosen_file_is_never_left_out_in_silence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It is refused with both sizes, as a task that is too long by itself."""
+    along = TaskContext(files=(ChosenFile("long.txt", "x" * 5_000),))
+    monkeypatch.setattr(task_context, "given", lambda: along)
+    sent = _sent_with_a_limit(tmp_path, 1_000)
+    assert sent.exit_code != 0
+    assert sent.prompt == ""
+    assert f"{TOO_LONG} 1000" in sent.output
+
+
+class _Sent(NamedTuple):
+    exit_code: int
+    output: str
+    prompt: str
+
+
+def _sent_with_a_limit(tmp_path: Path, limit: int | None) -> _Sent:
+    """`onex cloud delegate`, with a gateway that takes ``limit`` letters."""
+    prompts: list[str] = []
+
+    def gateway(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/workflows/contracts":
+            text = {"type": "string"} | ({} if limit is None else {"maxLength": limit})
+            entry = {
+                "workflow_type": "delegation-inference",
+                "payload_schema": {"properties": {"prompt": text}},
+            }
+            return httpx.Response(200, json={"contracts": [entry]})
+        prompts.append(json.loads(request.content)["payload"]["prompt"])
+        ack = _ack(correlation_id=uuid.uuid4())
+        return httpx.Response(202, json=json.loads(ack.model_dump_json()))
+
+    class _Real(TransportCloudDelegation):
+        """The real client; only what follows the submission is made up."""
+
+        def __init__(self, **more: Any) -> None:
+            web = httpx.Client(transport=httpx.MockTransport(gateway))
+            super().__init__(**more, http_client=web)
+            self._after = _FakeTransport(**more)
+
+        def poll_until_terminal(self, workflow_id: str, **more: Any) -> Any:
+            return self._after.poll_until_terminal(workflow_id, **more)
+
+        def receipt(self, workflow_id: str, **more: Any) -> Any:
+            return self._after.receipt(workflow_id, **more)
+
+        def submit(self, **more: Any) -> ModelCloudDelegationAck:
+            super().submit(**more)
+            return self._after.submit(**more)
+
+    done = CliRunner().invoke(
+        cloud_group,
+        [
+            "delegate",
+            "Make it shorter",
+            "--task-type",
+            "summarization",
+            "--output-dir",
+            str(tmp_path / "runs"),
+            "--onex-home",
+            str(_logged_in(tmp_path)),
+        ],
+        obj={"transport_factory": _Real},
+    )
+    return _Sent(done.exit_code, done.output, prompts[0] if prompts else "")

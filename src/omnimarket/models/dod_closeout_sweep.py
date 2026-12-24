@@ -21,6 +21,7 @@ from pydantic import (
 from omnimarket.models.closeout_scope_overlay import (
     ModelCloseoutScopeOverlay,
 )
+from omnimarket.models.closer_guard_facts import ModelCloserGuardFacts
 from omnimarket.models.runtime_proof.model_runtime_proof_close import (
     ModelProofCloseRequest,
 )
@@ -399,6 +400,9 @@ class ModelDodCloseoutDecisionRequest(BaseModel):
     # flip_decision (OMN-22334): the facts the runtime-proof conjunct reads; absent holds.
     runtime_proof: ModelProofCloseRequest | None = None
     released: EnumReleasedState = EnumReleasedState.NOT_APPLICABLE
+    # flip_decision and decide_ticket (OMN-28270): the facts the carried refusals read;
+    # absent, or any one fact unread, holds.
+    guard_facts: ModelCloserGuardFacts | None = None
     # report
     project_name: str = ""
     scope_counts: ModelScopeCounts | None = None
@@ -525,6 +529,7 @@ class ModelDodCloseoutDecisionRequest(BaseModel):
                 "outcome_changed_since_reversal",
                 "released",
                 "runtime_proof",
+                "guard_facts",
             ),
             EnumCloseoutDecisionKind.REPORT: (
                 "project_name",
@@ -559,6 +564,7 @@ class ModelDodCloseoutDecisionRequest(BaseModel):
                 "description",
                 "verified_head",
                 "verify_detail",
+                "guard_facts",
             ),
             EnumCloseoutDecisionKind.COMPLETION: (
                 "report_ref",

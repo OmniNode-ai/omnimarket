@@ -202,6 +202,13 @@ k3s_datastore:
   max_database_bytes: 8589934592
   journal_window_seconds: 86400
   timeout_seconds: 60
+# The house-route-drift condition (OMN-23906). Needed by the house-route-drift verbs only. rows_command runs the query it is
+# given on standard input against the database that holds the routing overlay table (psql where that database is); a
+# house row naming an address or model the delegation ladder and its server do not is an ALARM.
+house_route_drift:
+  rows_command: [ssh, -o, BatchMode=yes, -o, ConnectTimeout=10, example-user@example-host, psql, -d, example_analytics, -At, -v, ON_ERROR_STOP=1, -f, "-"]
+  timeout_seconds: 60
+  probe_timeout_seconds: 10
 # The idle-runner-waiting-job condition (OMN-28201). Needed by the idle-runner-waiting-job verbs only. A job asking for one of
 # labels that has queued longer than wait_bound_seconds, while a runner of another label is idle, is an ALARM. The first
 # repository's owner is the organization whose runners are listed; the write node's overlay must allow runner_list for it.
@@ -404,6 +411,22 @@ condition_schedules:
   k3s-datastore:
     unit_name: example-lab-alarm-k3s-datastore
     launchd_label: example.lab-alarm-k3s-datastore
+    state_directory: .onex_state/lab-alarm
+    interval_seconds: 900
+    timeout_seconds: 120
+    hosts:
+      - name: example-mac
+        scheduler: launchd
+        venv: examplepkg/.venv
+        environment:
+          EXAMPLE_SETTING: $OMNI_HOME/example
+      - name: example-linux
+        scheduler: systemd-user
+        venv: examplepkg/.venv
+        environment: {}
+  house-route-drift:
+    unit_name: example-lab-alarm-house-route-drift
+    launchd_label: example.lab-alarm-house-route-drift
     state_directory: .onex_state/lab-alarm
     interval_seconds: 900
     timeout_seconds: 120

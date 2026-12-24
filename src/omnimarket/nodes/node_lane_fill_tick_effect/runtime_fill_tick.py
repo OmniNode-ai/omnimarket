@@ -91,15 +91,20 @@ from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_open_change_ba
 from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_waiting_report import (
     HandlerWaitingReport,
 )
+from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill import (
+    ModelFloorBackfillRequest,
+)
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick import (
     EnumLaneFillRefusal,
     ModelLaneFillRefusal,
     ModelLaneFillTickRequest,
     ModelLaneFillTickResult,
     ModelPassBudget,
+    ModelPreviousPass,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_tick import (
     Placer,
+    ProtocolFloorKeeper,
     ProtocolLaneLauncher,
     ProtocolLanePlanner,
     ProtocolLaneRowsReader,
@@ -110,12 +115,21 @@ from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_backfill import (
     Deliver,
     floor_keeper,
 )
+from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_process import (
+    floor_process_settings,
+    isolated_floor_keeper,
+)
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_host_idle import host_watch
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_lane_runs import (
     lane_settler,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_open_change_backfill import (
     open_change_step,
+)
+from omnimarket.nodes.node_lane_fill_tick_effect.runtime_pass_memory import (
+    pass_memory_settings,
+    runners_that_fit,
+    stage_writer,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_place_runner import (
     RunnerPlacementError,
@@ -132,6 +146,8 @@ from omnimarket.nodes.node_queue_backfill_compute.handlers.handler_queue_backfil
 )
 
 LAST_RUN_FILE = "last-run.json"
+#: The queue-store document of the last pass that could place; it starts with ``@``, which no lane name does.
+PREVIOUS_PASS_KEY = "@fill-tick/previous-pass"
 EXIT_LINE_REFUSED = 65
 EXIT_INPUT_UNAVAILABLE = 69
 EXIT_BAD_CONFIGURATION = 78
@@ -315,6 +331,28 @@ def p0_waiting(queue: HandlerFloorFillWorkQueue) -> tuple[str, ...]:
         return ()
 
 
+def previous_pass(queue: HandlerFloorFillWorkQueue) -> ModelPreviousPass | None:
+    """The stored mark; one that cannot be read is named on stderr and the pass fills to the floor alone."""
+    try:
+        text = queue.document(PREVIOUS_PASS_KEY)
+        return None if text is None else ModelPreviousPass.model_validate_json(text)
+    except (ValueError, OSError, RuntimeError, NodeOverlayError) as exc:
+        sys.stderr.write(
+            f"fill-tick PREVIOUS-PASS-UNREAD {type(exc).__name__}: {exc}\n"
+        )
+        return None
+
+
+def keep_pass(queue: HandlerFloorFillWorkQueue, mark: ModelPreviousPass) -> None:
+    """Store the mark; a store that refuses is named on stderr, since the lines are already placed."""
+    try:
+        queue.put_document(PREVIOUS_PASS_KEY, mark.model_dump_json())
+    except (ValueError, OSError, RuntimeError, NodeOverlayError) as exc:
+        sys.stderr.write(
+            f"fill-tick PREVIOUS-PASS-UNKEPT {type(exc).__name__}: {exc}\n"
+        )
+
+
 def lane_hosts(env: Mapping[str, str]) -> ModelLaneHosts:
     """The hosts of the lab host table that can hold a lane; a row out of placement, or this host's own, is not asked."""
     try:
@@ -355,6 +393,7 @@ def main(
     now: Callable[[], datetime] | None = None,
     deliver_alarm: Deliver | None = None,
     read_hosts: Callable[[], ModelLaneHosts] | None = None,
+    floor_command: Sequence[str] | None = None,
 ) -> int:
     parser = argparse.ArgumentParser(
         prog="node_lane_fill_tick_effect", description=__doc__
@@ -405,7 +444,12 @@ def main(
         action="store_true",
         help="read the settings, the running lanes, the runner and the secrets, then stop: nothing is leased or placed",
     )
-    args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
+    # Set only on the child process that runs the floor step (``runtime_floor_process``).
+    parser.add_argument("--floor-reading", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--floor-result", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--floor-ends", type=int, help=argparse.SUPPRESS)
+    given = list(sys.argv[1:] if argv is None else argv)
+    args = parser.parse_args(given)
     clock = now or (lambda: datetime.now(UTC))
     env = dict(process_environment() if environ is None else environ)
 
@@ -464,6 +508,51 @@ def main(
     deliver = deliver_alarm or HandlerLabAlarmDeliverRoute().handle
     placer_id = f"fill-tick-{clock():%Y-%m-%dT%H:%M:%SZ}"
     report: WaitingReport | None = None
+
+    def keeper(
+        queue: HandlerFloorFillWorkQueue, until: datetime
+    ) -> ProtocolFloorKeeper:
+        snapshot_dirs = tuple(args.snapshot_dir) or (Path(args.plans_today_dir),)
+        return floor_keeper(
+            queue,
+            env,
+            clock,
+            state_dir,
+            snapshot_dirs,
+            deliver,
+            decision=HandlerFloorBackfill(),
+            backfill=HandlerQueueBackfill(),
+            ends=until,
+            open_changes_step=open_change_step(
+                queue, env, clock, snapshot_dirs, HandlerOpenChangeBackfill()
+            ),
+        )
+
+    if args.floor_reading is not None:
+        if store is None:
+            from omnimarket.nodes.node_floor_fill_orchestrator.runtime_floor_fill_work_queue import (
+                live_store,
+            )
+
+            store = live_store(env)
+        queue = HandlerFloorFillWorkQueue(
+            store=store, now=clock, lease_ttl_seconds=int(config["lease_ttl_seconds"])
+        )
+        reading = ModelFloorBackfillRequest.model_validate_json(
+            args.floor_reading.read_text(encoding="utf-8")
+        )
+        kept = keeper(queue, datetime.fromtimestamp(args.floor_ends, UTC))(reading)
+        args.floor_result.write_text(kept.model_dump_json(), encoding="utf-8")
+        return 0
+    # With a store of its own the pass runs the floor step as a child process; an injected store cannot cross one.
+    if floor_command is None and store is None:
+        floor_command = (
+            sys.executable,
+            "-m",
+            "omnimarket.nodes.node_lane_fill_tick_effect.runtime_fill_tick",
+            *given,
+        )
+    memory = pass_memory_settings()
     try:
         if store is None:
             from omnimarket.nodes.node_floor_fill_orchestrator.runtime_floor_fill_work_queue import (
@@ -524,23 +613,16 @@ def main(
             clock=clock,
             last_start=last_start,
             keep_floor=host_watch(
-                floor_keeper(
-                    queue,
+                keeper(queue, ends)
+                if floor_command is None
+                else isolated_floor_keeper(
+                    floor_command,
+                    floor_process_settings(),
+                    state_dir,
                     env,
                     clock,
-                    state_dir,
-                    tuple(args.snapshot_dir) or (Path(args.plans_today_dir),),
-                    deliver,
-                    decision=HandlerFloorBackfill(),
-                    backfill=HandlerQueueBackfill(),
-                    ends=ends,
-                    open_changes_step=open_change_step(
-                        queue,
-                        env,
-                        clock,
-                        tuple(args.snapshot_dir) or (Path(args.plans_today_dir),),
-                        HandlerOpenChangeBackfill(),
-                    ),
+                    ends,
+                    fallback=keeper(queue, ends),
                 ),
                 hosts,
                 clock,
@@ -554,6 +636,10 @@ def main(
             placement_seconds=budget.placement_s,
             lease_factor=budget.lease_factor,
             read_p0=lambda: p0_waiting(queue),
+            read_previous=lambda: previous_pass(queue),
+            keep_previous=lambda mark: keep_pass(queue, mark),
+            stage=stage_writer(memory, clock),
+            runner_fit=lambda: runners_that_fit(memory),
         )
         result = handler.handle(request)
     except (ValueError, OSError, RuntimeError, NodeOverlayError) as exc:
