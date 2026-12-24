@@ -6,16 +6,27 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
+from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
 from omnimarket.events.llm_delegation_call import ModelLlmDelegationCallRequest
-from omnimarket.nodes.node_llm_delegation_call_effect.models.model_llm_delegation_call_result import (
-    ModelLlmDelegationCallResult,
-)
+
+
+class ProtocolAgentChatResult(Protocol):
+    """What a turn reads off the call's result."""
+
+    @property
+    def success(self) -> bool: ...
+
+    @property
+    def content(self) -> str | None: ...
+
+    @property
+    def failure_class(self) -> EnumDelegationFailureClass | None: ...
 
 
 @runtime_checkable
 class ProtocolAgentChatCall(Protocol):
     def call_endpoint(
         self, request: ModelLlmDelegationCallRequest, endpoint_url: str
-    ) -> ModelLlmDelegationCallResult:
+    ) -> ProtocolAgentChatResult:
         """Post one call to ``endpoint_url`` and return its typed result."""
         ...
