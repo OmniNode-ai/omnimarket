@@ -219,6 +219,15 @@ requirements:
     acceptance:
       - id: AC1
         statement: 'AC1: an inline json_compact or text entry is rendered, written and read back in sync with no source file, refuses a refuse marker, and the setting set contract declares repo_variables of node_github_repo_write_effect -- falsifier: uv run --frozen pytest tests/unit/nodes/node_github_repo_write_effect/test_repo_variable_inline_value.py -q --no-cov -n 0 -p no:randomly, which fails at the merge base where the inline entry and the declaration do not exist'
+  - id: req-omn19998-lab-fill-store-record-and-pinned-no-host
+    statement: The fill work sources can be set on a store record that holds the whole overlay, and a no-host answer of a line pinned to one host does not end a queue pass for the other lines.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: settings set writes integration_rows and a null ledger on a whole-overlay record and refuses a wrong topic, an unknown key and a home ledger path -- falsifier: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_lab_fill_whole_overlay_record_omn19998.py -q --no-cov -n 0 -p no:randomly'
+      - id: AC2
+        statement: 'AC2: no-host answers of host-pinned lines do not stop a pass while host faults still do -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_no_host_run_omn28116.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-fill-placements-side-by-side
+    statement: A lab fill pass tries leased lines side by side up to the ceiling's room, starts lines only until the floor's room is placed, and never places past the ceiling.
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -2067,4 +2076,20 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_github_repo_write_effect/test_repo_variable_inline_value.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-fill-store-and-pinned-host
+    description: The setting set accepts the fill work sources on a whole-overlay store record, and pinned lines that find no host leave the pass running. The setting test file does not exist at the merge base. This does not assert that a lab host's fill reads the stored rows.
+    source: manual
+    binds_ac: [AC1, AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_lab_fill_whole_overlay_record_omn19998.py tests/nodes/node_lab_fill_temporal_effect/test_queue_no_host_run_omn28116.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-fill-placements-side-by-side
+    description: A lab fill pass tries leased lines side by side up to the ceiling's room while still starting them only until the floor's room is placed, and never places past the ceiling. The side-by-side test fails at the merge base.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_lane_fill_tick.py -q --no-cov -n 0 -p no:randomly
         cwd: .

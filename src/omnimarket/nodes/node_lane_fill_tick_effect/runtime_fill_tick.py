@@ -281,7 +281,7 @@ def lane_launcher(
     bounds = ModelLaneQueueBounds.model_validate(config["bounds"])
 
     def launch(
-        plan: ModelLaneQueuePlan, place: Placer, fill: int, /
+        plan: ModelLaneQueuePlan, place: Placer, fill: int, limit: int, /
     ) -> ModelLaneQueueLaunch:
         return launch_tick(
             plan,
@@ -292,6 +292,7 @@ def lane_launcher(
             now=now,
             on_refused=report.closing(refusal_appender(config, env, now)),
             fill=fill,
+            limit=limit,
         )
 
     return launch
