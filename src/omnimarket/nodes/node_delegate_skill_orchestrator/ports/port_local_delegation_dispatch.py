@@ -136,13 +136,19 @@ from omnimarket.enums.enum_requested_response_shape import EnumRequestedResponse
 from omnimarket.enums.enum_usage_source import EnumUsageSource
 from omnimarket.events.emit_effect_topic_publisher import EmitEffectTopicPublisher
 from omnimarket.events.provider_quota import ModelProviderQuotaObserved
-from omnimarket.handlers import answer_parts, model_process, run_progress
+from omnimarket.handlers import (
+    answer_parts,
+    model_process,
+    run_progress,
+    task_context,
+)
 from omnimarket.handlers.delegation_first_choice import (
     first_choice_route,
     first_choice_routes,
     selected_model_routes,
 )
 from omnimarket.handlers.delegation_model_scope import (
+    earlier_answers_skip_reason,
     is_free_model,
     model_scope_refusal,
     model_scope_skip_reason,
@@ -3242,6 +3248,16 @@ class LocalDelegationDispatchPort:
                 route_skip_reason = not_chosen_reason(backend)
                 if route_skip_reason is not None:
                     skip_rule = "model_not_chosen"
+            # OMN-26620 AC201: a follow-up is not sent to a provider that did not
+            # give the answers before it.
+            if route_skip_reason is None:
+                route_skip_reason = earlier_answers_skip_reason(
+                    backend,
+                    task_context.given(),
+                    is_local_rung=_is_local_ladder_rung,
+                )
+                if route_skip_reason is not None:
+                    skip_rule = "earlier_answers"
             # OMN-23511: a probe rung that declares its credential absent is
             # never attempted -- no provider call, the same skip production
             # takes for a rung whose credential has no value (OMN-23170).
@@ -3289,7 +3305,8 @@ class LocalDelegationDispatchPort:
                 next_route = (
                     next_available(
                         backend,
-                        quota_skip=skip_rule in ("provider_quota", "model_not_chosen"),
+                        quota_skip=skip_rule
+                        in ("provider_quota", "model_not_chosen", "earlier_answers"),
                     )
                     if may_skip
                     else None
@@ -3365,6 +3382,11 @@ class LocalDelegationDispatchPort:
                         started_monotonic=dispatch_started,
                     )
                     raise route_refused
+                # A follow-up that a model did get, and that failed there, ends with
+                # that failure: the ones passed over after it did not cause it.
+                why = str(route_refused)
+                if skip_rule == "earlier_answers":
+                    why = str(attempts[-1]["error_message"] or why)
                 _settle_final_rung_as_terminate(attempts)
                 run_steps.terminal(
                     succeeded=False,
@@ -3378,8 +3400,8 @@ class LocalDelegationDispatchPort:
                     "model_name": backend.model_id,
                     "quality_gate_passed": False,
                     "quality_score": 0.0,
-                    "quality_gates_failed": [str(route_refused)],
-                    "error_message": str(route_refused),
+                    "quality_gates_failed": [why],
+                    "error_message": why,
                     "delegation_latency_ms": 0,
                     "input_tokens": 0,
                     "output_tokens": 0,
@@ -4557,6 +4579,16 @@ class LocalDelegationDispatchPort:
                     run_attempt=self._run_single_attempt,
                     is_accepted=self._is_quality_accepted,
                     next_backend=resolve_next_backend,
+                    may_not_get=lambda other: (
+                        model_scope_skip_reason(
+                            other, scope_rule, is_local_rung=_is_local_ladder_rung
+                        )
+                        or earlier_answers_skip_reason(
+                            other,
+                            task_context.given(),
+                            is_local_rung=_is_local_ladder_rung,
+                        )
+                    ),
                     evaluate_gate=self._evaluate_quality_gate,
                     caps=shrink_caps,
                     backend=backend,
@@ -5962,7 +5994,12 @@ class LocalDelegationDispatchPort:
         # unchanged. The gate still resolves the DoD from ``prompt`` itself,
         # and grades against ``stated_prompt`` so a count or line number the
         # model was told is grounded.
-        stated_prompt = state_prompt_for_task_class(prompt=prompt, task_class=task_type)
+        # OMN-26620 AC201: the tasks before this one and the chosen files go to the
+        # model and to the judge; what is kept of the run is ``prompt``.
+        stated_prompt = task_context.with_context(
+            state_prompt_for_task_class(prompt=prompt, task_class=task_type),
+            task_context.given(),
+        )
         outbound_user_prompt = compose_user_prompt_with_output_directives(
             prompt=stated_prompt,
             acceptance_directives=(
@@ -7580,6 +7617,7 @@ class _LocalShrinkPorts:
         run_attempt: Callable[..., Awaitable[_AttemptOutcome]],
         is_accepted: Callable[..., bool],
         next_backend: Callable[..., ModelResolvedDelegationBackend | None],
+        may_not_get: Callable[[ModelResolvedDelegationBackend], str | None],
         evaluate_gate: Callable[..., Awaitable[ModelQualityGateResult]],
         caps: ModelShrinkRetryCaps,
         backend: ModelResolvedDelegationBackend,
@@ -7597,6 +7635,7 @@ class _LocalShrinkPorts:
         self._run_attempt = run_attempt
         self._is_accepted = is_accepted
         self._next_backend = next_backend
+        self._may_not_get = may_not_get
         self._evaluate_gate = evaluate_gate
         self._caps = caps
         self._backend = backend
@@ -7688,9 +7727,10 @@ class _LocalShrinkPorts:
             excluded_backend_refs=frozenset({self._backend.backend_id}),
             spread_key=str(self._correlation_id),
         )
-        if next_backend is None:
-            # No other responder is reachable: the unit's answer from this model
-            # stands unaccepted and the whole check below decides.
+        if next_backend is None or self._may_not_get(next_backend):
+            # No other responder may be asked: the unit's answer from this model
+            # stands unaccepted and the whole check below decides. A part keeps to
+            # the same rules as the whole task (OMN-26620 AC201).
             return await self._run(self._backend, unit)
         return await self._run(next_backend, unit)
 
