@@ -1,0 +1,410 @@
+{
+ "changes": [
+  {
+   "id": "c1",
+   "merge": "18847e1d6a60917a2290cdef693dfbc9df54b648",
+   "product_files": [
+    "src/omnimarket/nodes/node_lab_work_unit_effect/protocols/local_shell_work_runner.py"
+   ],
+   "test_files": [
+    "tests/nodes/node_lab_work_unit_effect/test_borrow_canonical_objects.py"
+   ],
+   "task": "The lab work unit runner keeps a bare repository cache per repository. After the bare repository exists and before the cat-file check for the sha, list the objects directory of the host's canonical clone at $OMNI_HOME/<repository name>/.git in the bare repository's objects/info/alternates, so a sha the clone holds is not fetched. Keep existing alternates entries and list the clone once. With no clone, or OMNI_HOME unset, change nothing. A shallow clone is listed only when the bare repository already holds the history of every boundary commit named in its .git/shallow file.",
+   "names": [
+    {
+     "name": "LocalShellLabWorkExecutor._borrow_canonical_objects",
+     "signature": "def _borrow_canonical_objects(self, bare: Path, name: str, env: dict[str, str]) -> None:",
+     "requirement": "Read OMNI_HOME from env; append str(<registry>/<name>/.git/objects) to bare/objects/info/alternates, one entry per line with a trailing newline, keeping existing entries (the file may lack a trailing newline), never twice. Do nothing without OMNI_HOME or that objects directory. For a shallow clone list it only when `git -C bare rev-list --quiet <boundary>` succeeds for every boundary commit (use self._git).",
+     "node_kind": "effect",
+     "path": "src/omnimarket/nodes/node_lab_work_unit_effect/protocols/local_shell_work_runner.py",
+     "calls": []
+    },
+    {
+     "name": "LocalShellLabWorkExecutor.run",
+     "signature": "def run(self, request: ModelLabWorkUnitRequest, target_host: str) -> ModelLabWorkUnitReceipt:",
+     "requirement": "The existing method, unchanged except that it calls self._borrow_canonical_objects(bare, name, env) after the origin is ensured and before the cat-file check for the sha.",
+     "node_kind": "effect",
+     "path": "src/omnimarket/nodes/node_lab_work_unit_effect/protocols/local_shell_work_runner.py",
+     "calls": [
+      "LocalShellLabWorkExecutor._borrow_canonical_objects"
+     ]
+    }
+   ],
+   "parent": "f31929c0d4096366b04cca64a5b7af7d3a8a720b",
+   "added_product_lines": 40
+  },
+  {
+   "id": "c2",
+   "merge": "01ca6499c5bc9037b8457a3f55f312f4590eda98",
+   "product_files": [
+    "src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/queue_intake.py"
+   ],
+   "test_files": [
+    "tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py"
+   ],
+   "task": "A CRITERIA-FIT refusal of queue-load must end with the lines to put in the brief. When at least one criterion label of the ticket is known (from the live criteria or the quoted ones), append to each such refusal: the words 'lines to put in the brief, replacing any `proves:` line', then `appends-criterion: ACn` in backticks (n above every label of the live and quoted criteria) with the first step `onex ticket append-criteria <ticket> --label ACn --line-file <f>` in backticks, and then, when the line is not a five whys repair on a new pull request and a quoted criterion can be shown by one lane, `proves: AC1, AC4` in backticks naming those quoted unticked labels. With no label known, add nothing. The refusal prefixes are unchanged.",
+   "names": [
+    {
+     "name": "_lines_to_put",
+     "signature": "def _lines_to_put(ticket: str, brief: str, live_criteria: Collection[str]) -> str:",
+     "requirement": "The text appended to a CRITERIA-FIT refusal as the task describes, starting with '; '; empty when no label is known. Use the module's _quoted, _labelled, _next_label, _norm, _QUOTE_LABEL and APPEND_VERB.",
+     "node_kind": "compute",
+     "path": "src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/queue_intake.py",
+     "calls": []
+    },
+    {
+     "name": "_criteria_fit_refusals",
+     "signature": "def _criteria_fit_refusals(ticket: str, brief: str, live_criteria: Collection[str]) -> list[str]:",
+     "requirement": "The same refusals as before, each ending in _lines_to_put(ticket, brief, live_criteria).",
+     "node_kind": "compute",
+     "path": "src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/queue_intake.py",
+     "calls": [
+      "_lines_to_put"
+     ]
+    },
+    {
+     "name": "intake_problems",
+     "signature": "def intake_problems(... , live_criteria: Collection[str] = (), ...) -> tuple[str, ...]:",
+     "requirement": "The existing function with one new keyword parameter live_criteria, passed to _criteria_fit_refusals. Keep every other parameter and behaviour.",
+     "node_kind": "compute",
+     "path": "src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/queue_intake.py",
+     "calls": [
+      "_criteria_fit_refusals"
+     ]
+    },
+    {
+     "name": "row_verdict",
+     "signature": "def row_verdict(...):",
+     "requirement": "The existing function, unchanged except that it passes live_criteria=live_criteria to intake_problems.",
+     "node_kind": "compute",
+     "path": "src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/queue_intake.py",
+     "calls": [
+      "intake_problems"
+     ]
+    }
+   ],
+   "parent": "cd076275ced88dbd84cdbe72f840f77e15d735bf",
+   "added_product_lines": 47
+  },
+  {
+   "id": "c3",
+   "merge": "6253c784f87f8e8e5ae0584cf04b5d577f88a0b3",
+   "product_files": [
+    "src/omnimarket/nodes/node_lab_disk_watermark_effect/handlers/disk_alarm.py",
+    "src/omnimarket/nodes/node_lab_disk_watermark_effect/handlers/handler_lab_disk_watermark.py"
+   ],
+   "test_files": [
+    "tests/nodes/node_lab_disk_watermark_effect/test_mark_alarm_before_scan.py"
+   ],
+   "task": "A disk watermark run that its start timeout stops inside the folder class scan must still have raised a volume alarm. Raise the alarms of volumes past their page mark right after the reading file is written and before the scan, only when the run has a scan and is not a dry run. This early row and post name folders from the last completed scan. The alarm call after the scan still names the folder that grew and does not append or post the same fault again. The early call ends or forgets only mark faults (keys starting with 'mark:'), so other remembered faults are not reported as over.",
+   "names": [
+    {
+     "name": "raise_disk_alarms",
+     "signature": "def raise_disk_alarms(... , judged: str = '') -> tuple[ModelDiskAlarm, ...]:",
+     "requirement": "The existing function with a new parameter judged: the key prefix the given faults are complete for. A remembered fault outside it is neither ended nor forgotten. Empty means every fault.",
+     "node_kind": "compute",
+     "path": "src/omnimarket/nodes/node_lab_disk_watermark_effect/handlers/disk_alarm.py",
+     "calls": []
+    },
+    {
+     "name": "_fault_key",
+     "signature": "def _fault_key(state_key: str) -> str:",
+     "requirement": "The fault key of a state key: the key with its _POSTED or _ENDED prefix removed.",
+     "node_kind": "compute",
+     "path": "src/omnimarket/nodes/node_lab_disk_watermark_effect/handlers/disk_alarm.py",
+     "calls": []
+    },
+    {
+     "name": "_with_early",
+     "signature": "def _with_early(alarms: tuple[ModelDiskAlarm, ...], early: tuple[ModelDiskAlarm, ...]) -> tuple[ModelDiskAlarm, ...]:",
+     "requirement": "The run's alarms, each reporting the row and post that already went out for it before the scan (written, row, note from the early one when written; posted when either posted).",
+     "node_kind": "compute",
+     "path": "src/omnimarket/nodes/node_lab_disk_watermark_effect/handlers/handler_lab_disk_watermark.py",
+     "calls": []
+    },
+    {
+     "name": "HandlerLabDiskWatermark._mark_alarms",
+     "signature": "def _mark_alarms(self, row: ModelWatermarkHost, reading: ModelLabDiskWatermarkGrowthReading, reading_file: Path, route: _AlarmRoute) -> tuple[ModelDiskAlarm, ...]:",
+     "requirement": "Raise the alarms of the volumes past their page mark with volume_faults and raise_disk_alarms(judged='mark:'), naming the folder from the class history file of the last completed scan and saying '(as of the last completed scan, <time>)'.",
+     "node_kind": "effect",
+     "path": "src/omnimarket/nodes/node_lab_disk_watermark_effect/handlers/handler_lab_disk_watermark.py",
+     "calls": [
+      "raise_disk_alarms"
+     ]
+    },
+    {
+     "name": "HandlerLabDiskWatermark.handle",
+     "signature": "def handle(self, request):",
+     "requirement": "The existing method, calling _mark_alarms after the reading file is written and before the class scan, and passing its alarms through _with_early to the final disk_alarms.",
+     "node_kind": "effect",
+     "path": "src/omnimarket/nodes/node_lab_disk_watermark_effect/handlers/handler_lab_disk_watermark.py",
+     "calls": [
+      "HandlerLabDiskWatermark._mark_alarms",
+      "_with_early"
+     ]
+    }
+   ],
+   "parent": "89d16826bb0a78f3e068b7684784b7b1ee03500c",
+   "added_product_lines": 89
+  },
+  {
+   "id": "c4",
+   "merge": "d94e600201476668bfb368a3d8e27879681295de",
+   "product_files": [
+    "src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/lane_queue.py",
+    "src/omnimarket/nodes/node_lab_fill_temporal_effect/runtime_lane_queue_fill.py"
+   ],
+   "test_files": [
+    "tests/nodes/node_lab_fill_temporal_effect/test_gate_blocked_line_reopened.py"
+   ],
+   "task": "The lab lane queue reader reopens a line whose lane crashed or ended partial or needs-pr-open. Also reopen a line whose newest TERMINAL is blocked on a commit hook or gate and names a saved patch or a kept worktree, within the existing restart bound. The re-sent brief carries addresses-block=<predecessor lane>, the blocker text and the TERMINAL row, the last two as quoted lines. A lane blocked on a person's decision is not reopened. Split the end-paragraph code into end_brief and end_line.",
+   "names": [
+    {
+     "name": "end_brief",
+     "signature": "def end_brief(brief: str, note: Mapping[str, str]) -> str:",
+     "requirement": "The line's brief with its end paragraph replaced, not stacked. A note with the BLOCKED_LANE_KEY ('addresses-block') names the lane on an addresses-block= line (only once), quotes the other entries with '> ' and orders the first step to remove the blocker.",
+     "node_kind": "compute",
+     "path": "src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/lane_queue.py",
+     "calls": []
+    },
+    {
+     "name": "end_line",
+     "signature": "def end_line(line: ModelLaneQueueLine, note: Mapping[str, str]) -> ModelLaneQueueLine:",
+     "requirement": "The line with its end paragraph; a pull request the note names (repo#n) becomes its pr.",
+     "node_kind": "compute",
+     "path": "src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/lane_queue.py",
+     "calls": [
+      "end_brief"
+     ]
+    },
+    {
+     "name": "_carry_end",
+     "signature": "def _carry_end(queue: HandlerFloorFillWorkQueue, lane: str, note: Mapping[str, str]) -> None:",
+     "requirement": "Store end_line of the stored line.",
+     "node_kind": "effect",
+     "path": "src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/lane_queue.py",
+     "calls": [
+      "end_line"
+     ]
+    },
+    {
+     "name": "_end_why",
+     "signature": "def _end_why(row: Mapping[str, Any]) -> str:",
+     "requirement": "The existing function; also 'ended-blocked' for a blocked outcome that _gate_blocked_with_saved_work accepts.",
+     "node_kind": "compute",
+     "path": "src/omnimarket/nodes/node_lab_fill_temporal_effect/runtime_lane_queue_fill.py",
+     "calls": [
+      "_gate_blocked_with_saved_work"
+     ]
+    },
+    {
+     "name": "_gate_blocked_with_saved_work",
+     "signature": "def _gate_blocked_with_saved_work(raw: str) -> bool:",
+     "requirement": "A hook or gate block not waiting on a person (decision, ruling, approval, consent, operator), naming a saved patch or a kept: worktree cell.",
+     "node_kind": "compute",
+     "path": "src/omnimarket/nodes/node_lab_fill_temporal_effect/runtime_lane_queue_fill.py",
+     "calls": []
+    },
+    {
+     "name": "_end_note",
+     "signature": "def _end_note(row: Mapping[str, Any]) -> Mapping[str, str]:",
+     "requirement": "The existing function; for an ended-blocked row return addresses-block=<lane cell>, blocker (the blocker cell and closing text) and TERMINAL (the row without its principal= cell), plus pr when present.",
+     "node_kind": "compute",
+     "path": "src/omnimarket/nodes/node_lab_fill_temporal_effect/runtime_lane_queue_fill.py",
+     "calls": [
+      "_end_why"
+     ]
+    }
+   ],
+   "parent": "38e4e499a1cfc5f2ae3f5ce9c9adbb6be20e9496",
+   "added_product_lines": 93
+  },
+  {
+   "id": "c5",
+   "merge": "182633deed8ff615b792c657fcd0ab41a8251ae9",
+   "product_files": [
+    "src/omnimarket/nodes/node_delegated_test_loop_orchestrator/handlers/delegate_receipt.py"
+   ],
+   "test_files": [
+    "tests/nodes/node_delegated_test_loop_orchestrator/test_delegate_receipt.py",
+    "tests/unit/cli/test_cli_test_loop.py"
+   ],
+   "task": "The delegated test loop must reject failed saved receipts. A saved receipt yields an answer only when it and its envelope say success with exit code 0, records an attributed terminal and no routing mismatch, and every terminal carrier validates as a successful ModelDelegateSkillResponse. Conflicting run or correlation ids are refused. Usage counts are non-negative integers, read once.",
+   "names": [
+    {
+     "name": "delegate_run",
+     "signature": "def delegate_run(stdout: str, stderr: str, state_root: Path) -> DelegateRun:",
+     "requirement": "The existing function; when the identity has no outcome use _saved_outcome(receipt).",
+     "node_kind": "compute",
+     "path": "src/omnimarket/nodes/node_delegated_test_loop_orchestrator/handlers/delegate_receipt.py",
+     "calls": [
+      "_saved_outcome"
+     ]
+    },
+    {
+     "name": "_envelope_outcome",
+     "signature": "def _envelope_outcome(envelope: dict[str, object]) -> str:",
+     "requirement": "The existing function; a success envelope also needs a valid correlation id and skill_name node_delegate_skill_orchestrator.",
+     "node_kind": "compute",
+     "path": "src/omnimarket/nodes/node_delegated_test_loop_orchestrator/handlers/delegate_receipt.py",
+     "calls": [
+      "_zero_exit"
+     ]
+    },
+    {
+     "name": "_identity_conflict",
+     "signature": "def _identity_conflict(receipt: dict[str, object]) -> bool:",
+     "requirement": "True when receipt, envelope, result, carriers or payloads name different run or correlation ids.",
+     "node_kind": "compute",
+     "path": "src/omnimarket/nodes/node_delegated_test_loop_orchestrator/handlers/delegate_receipt.py",
+     "calls": [
+      "_carriers"
+     ]
+    },
+    {
+     "name": "_receipt_identity",
+     "signature": "def _receipt_identity(...):",
+     "requirement": "The existing function, also refusing a receipt with _identity_conflict.",
+     "node_kind": "compute",
+     "path": "src/omnimarket/nodes/node_delegated_test_loop_orchestrator/handlers/delegate_receipt.py",
+     "calls": [
+      "_identity_conflict"
+     ]
+    },
+    {
+     "name": "_zero_exit",
+     "signature": "def _zero_exit(code: object) -> bool:",
+     "requirement": "True only for the int 0.",
+     "node_kind": "compute",
+     "path": "src/omnimarket/nodes/node_delegated_test_loop_orchestrator/handlers/delegate_receipt.py",
+     "calls": []
+    },
+    {
+     "name": "_saved_outcome",
+     "signature": "def _saved_outcome(receipt: dict[str, object]) -> str:",
+     "requirement": "Empty for a saved successful delegation, else why it may not be used; use delegate_skill_succeeded and ModelDelegateSkillResponse from omnimarket.models.delegation.wire.model_delegate_skill_response.",
+     "node_kind": "compute",
+     "path": "src/omnimarket/nodes/node_delegated_test_loop_orchestrator/handlers/delegate_receipt.py",
+     "calls": [
+      "_envelope_outcome",
+      "_carriers",
+      "_terminal",
+      "_zero_exit"
+     ]
+    },
+    {
+     "name": "delegate_usage",
+     "signature": "def delegate_usage(receipt: dict[str, object]) -> tuple[str, int, int]:",
+     "requirement": "The existing function, reading metrics once from the first carrier.",
+     "node_kind": "compute",
+     "path": "src/omnimarket/nodes/node_delegated_test_loop_orchestrator/handlers/delegate_receipt.py",
+     "calls": [
+      "_carriers",
+      "_terminal",
+      "_count"
+     ]
+    },
+    {
+     "name": "_carriers",
+     "signature": "def _carriers(result: dict[str, object]) -> tuple[dict[str, object], ...]:",
+     "requirement": "The dict values of terminal_payload and handler_result in that order, else (result,).",
+     "node_kind": "compute",
+     "path": "src/omnimarket/nodes/node_delegated_test_loop_orchestrator/handlers/delegate_receipt.py",
+     "calls": []
+    },
+    {
+     "name": "_terminal",
+     "signature": "def _terminal(carrier: dict[str, object]) -> dict[str, object]:",
+     "requirement": "The payload of a dispatched event envelope (has envelope_id), else the carrier.",
+     "node_kind": "compute",
+     "path": "src/omnimarket/nodes/node_delegated_test_loop_orchestrator/handlers/delegate_receipt.py",
+     "calls": []
+    },
+    {
+     "name": "_count",
+     "signature": "def _count(value: object) -> int:",
+     "requirement": "The value when it is an int (not bool) of zero or more, else 0.",
+     "node_kind": "compute",
+     "path": "src/omnimarket/nodes/node_delegated_test_loop_orchestrator/handlers/delegate_receipt.py",
+     "calls": []
+    }
+   ],
+   "parent": "3d3ee864b1b5840464bc5a0f0f68f3bddfac6891",
+   "added_product_lines": 103
+  },
+  {
+   "id": "c6",
+   "merge": "d435cb58f9137bdcd068c93051c49c53a0a46f72",
+   "product_files": [
+    "src/omnimarket/nodes/node_lab_fill_temporal_effect/runtime_lane_queue_fill.py"
+   ],
+   "test_files": [
+    "tests/nodes/node_lab_fill_temporal_effect/test_lane_rows_oversized_window_omn28003.py"
+   ],
+   "task": "The queue fill pass reads ledger lane rows one window at a time (CLAIM, TERMINAL and STATUS together). When a window is refused for its size, read CLAIM and TERMINAL apart from STATUS; they still refuse the pass when not whole. Read STATUS rows by cursor pages, narrowed with term ' | status='. A page over the byte bound is asked again smaller (use the offered limit=). A range no page size can read is halved down to one second; a second still too large is left out and named on stderr.",
+   "names": [
+    {
+     "name": "_AnswerTooLargeError",
+     "signature": "class _AnswerTooLargeError(LaneQueueInputError):",
+     "requirement": "A reader refusal for size: built from (message, said), with over_rows (the refusal said 'the read would take over N rows') and offered (the N of 'set limit=N', else None).",
+     "node_kind": "compute",
+     "path": "src/omnimarket/nodes/node_lab_fill_temporal_effect/runtime_lane_queue_fill.py",
+     "calls": []
+    },
+    {
+     "name": "_ask",
+     "signature": "def _ask(config: Mapping[str, Any], argv: Sequence[str], query: Mapping[str, Any]) -> dict[str, Any]:",
+     "requirement": "One query's whole answer; a size refusal ('against the bound of N bytes' or over rows) raises _AnswerTooLargeError, any other failure LaneQueueInputError.",
+     "node_kind": "effect",
+     "path": "src/omnimarket/nodes/node_lab_fill_temporal_effect/runtime_lane_queue_fill.py",
+     "calls": [
+      "_AnswerTooLargeError"
+     ]
+    },
+    {
+     "name": "_window_query",
+     "signature": "def _window_query(since: datetime, until: datetime, kinds: Sequence[str]) -> dict[str, Any]:",
+     "requirement": "The 'rows' query of a window.",
+     "node_kind": "compute",
+     "path": "src/omnimarket/nodes/node_lab_fill_temporal_effect/runtime_lane_queue_fill.py",
+     "calls": []
+    },
+    {
+     "name": "_rows_between",
+     "signature": "def _rows_between(config: Mapping[str, Any], argv: Sequence[str], since: datetime, until: datetime) -> list[dict[str, Any]]:",
+     "requirement": "The existing function, falling back as the task describes.",
+     "node_kind": "effect",
+     "path": "src/omnimarket/nodes/node_lab_fill_temporal_effect/runtime_lane_queue_fill.py",
+     "calls": [
+      "_ask",
+      "_window_query",
+      "_status_rows"
+     ]
+    },
+    {
+     "name": "_status_rows",
+     "signature": "def _status_rows(config: Mapping[str, Any], argv: Sequence[str], since: datetime, until: datetime) -> list[dict[str, Any]]:",
+     "requirement": "STATUS rows by cursor pages (page_size from config row_limit, cursor from next_cursor).",
+     "node_kind": "effect",
+     "path": "src/omnimarket/nodes/node_lab_fill_temporal_effect/runtime_lane_queue_fill.py",
+     "calls": [
+      "_ask",
+      "_status_halves"
+     ]
+    },
+    {
+     "name": "_status_halves",
+     "signature": "def _status_halves(config, argv, since, until, refused) -> list[dict[str, Any]]:",
+     "requirement": "Read the two halves (inclusive bounds, no shared second); a single second is left out and named on stderr.",
+     "node_kind": "effect",
+     "path": "src/omnimarket/nodes/node_lab_fill_temporal_effect/runtime_lane_queue_fill.py",
+     "calls": [
+      "_status_rows"
+     ]
+    }
+   ],
+   "parent": "37e62a13f570745c0c5fb28a0c3182cbc5f19ffb",
+   "added_product_lines": 119
+  }
+ ]
+}
