@@ -2784,7 +2784,7 @@ repos:
         name: Command topics with no reader only shrink
         language: system
         entry: bash -c 'env -u PYTHONPATH -u CONTRACT_GRAPH_CHECKOUT_ROOT uv run --frozen pytest tests/validators/test_contract_topic_graph.py -q -k command_topic_without_reader --no-cov -p no:randomly'
-        files: ^(src/omnimarket/nodes/.*/contract\.yaml|tests/validators/(test_contract_topic_graph\.py|command_topics_without_reader\.yaml))$
+        files: ^(src/omnimarket/nodes/.*/contract\.yaml|tests/validators/(test_contract_topic_graph\.py|command_topics_without_reader(_ceiling)?\.yaml))$
         pass_filenames: false
         stages: [pre-commit]
 
