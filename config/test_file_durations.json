@@ -133,6 +133,7 @@
   "tests/ci/test_hostile_review_clone_timeout_omn17427.py": 0.11,
   "tests/ci/test_hostile_review_gate_fail_closed_omn15296.py": 0.62,
   "tests/ci/test_hostile_review_lan_runner_omn17292.py": 0.03,
+  "tests/ci/test_hostile_reviewer_standing_rules_omn20785.py": 0.6,
   "tests/ci/test_hostile_reviewer_dev_tag_key_omn20910.py": 0.66,
   "tests/ci/test_hostile_reviewer_finding_policy_omn17427.py": 0.83,
   "tests/ci/test_hostile_reviewer_head_sha_omn20947.py": 0.09,
