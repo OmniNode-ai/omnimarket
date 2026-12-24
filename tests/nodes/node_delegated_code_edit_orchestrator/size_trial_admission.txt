@@ -43,3 +43,26 @@ FAILED tests/nodes/node_lab_fill_temporal_effect/test_gate_blocked_line_reopened
 -- with merged product files
 ............                                                             [100%]
 12 passed in 13.68s
+== c5 parent=3d3ee864b1 parent_tests=fail merged_tests=pass admitted=True
+-- at parent
+FAILED tests/nodes/node_delegated_test_loop_orchestrator/test_delegate_receipt.py::test_saved_secondary_verdict[False-failed-False]
+FAILED tests/nodes/node_delegated_test_loop_orchestrator/test_delegate_receipt.py::test_saved_secondary_verdict[False-named_veto-False]
+FAILED tests/nodes/node_delegated_test_loop_orchestrator/test_delegate_receipt.py::test_saved_secondary_verdict[False-exit-False]
+FAILED tests/nodes/node_delegated_test_loop_orchestrator/test_delegate_receipt.py::test_saved_secondary_verdict[False-invalid_exit-False]
+FAILED tests/nodes/node_delegated_test_loop_orchestrator/test_delegate_receipt.py::test_saved_secondary_verdict[False-foreign_failure-False]
+47 failed, 55 passed in 22.48s
+-- with merged product files
+........................................................................ [ 70%]
+..............................                                           [100%]
+102 passed in 15.51s
+== c6 parent=37e62a13f5 parent_tests=fail merged_tests=pass admitted=True
+-- at parent
+=========================== short test summary info ============================
+FAILED tests/nodes/node_lab_fill_temporal_effect/test_lane_rows_oversized_window_omn28003.py::test_a_burst_of_one_writer_s_status_rows_does_not_refuse_the_pass
+FAILED tests/nodes/node_lab_fill_temporal_effect/test_lane_rows_oversized_window_omn28003.py::test_status_rows_the_plan_reads_are_paged_whole_when_they_pass_the_bound
+FAILED tests/nodes/node_lab_fill_temporal_effect/test_lane_rows_oversized_window_omn28003.py::test_a_status_read_over_the_row_bound_halves_the_time_range
+FAILED tests/nodes/node_lab_fill_temporal_effect/test_lane_rows_oversized_window_omn28003.py::test_a_second_too_large_to_read_keeps_the_rest_and_is_named
+4 failed, 1 passed in 21.04s
+-- with merged product files
+.....                                                                    [100%]
+5 passed in 11.98s

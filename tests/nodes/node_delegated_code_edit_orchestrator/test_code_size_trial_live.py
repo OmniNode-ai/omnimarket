@@ -256,8 +256,6 @@ def request_for(
         "max_turns": MAX_TURNS,
         "wall_budget_seconds": LOOP_WALL_SECONDS,
         "ticket": "OMN-28282",
-        "traffic_class": "synthetic",
-        "source_surface": "code-size-trial",
         "code_interface": {
             "model": LIMIT_MODEL,
             "summary": change["task"],
