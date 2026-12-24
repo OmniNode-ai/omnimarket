@@ -139,6 +139,7 @@ def run_once(
         proven=FileProvenBuild(state_dir / PROVEN_BUILD_FILE),
         registry_root=registry_root,
         lag_alarm=FilePinAlarm(state_dir / "merged-lag-alarm.json"),
+        runtime_lag_alarm=FilePinAlarm(state_dir / "runtime-lag-alarm.json"),
         alarm_state=FileFailedRollAlarm(state_dir / "failed-roll-alarm.json"),
         alarm_send=AlertChannelSender(
             {k: v for k, v in environ.items() if k not in set(keys.values())},

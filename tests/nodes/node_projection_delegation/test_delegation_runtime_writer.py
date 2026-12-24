@@ -19,6 +19,7 @@ it proved nothing.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 from pathlib import Path
 from typing import Any
@@ -192,9 +193,13 @@ class TestOneRuntimeDeliveryWritesTheRow:
             await provisioned.__aexit__(None, None, None)
 
     async def test_a_boundary_failure_terminal_opens_no_pool_and_stores_no_row(
-        self, dsn: str | None, monkeypatch: pytest.MonkeyPatch
+        self,
+        dsn: str | None,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
     ) -> None:
-        """OMN-27557: a failure_code with no task_type is answered before any pool opens."""
+        """OMN-27557: answered before any pool opens, and its duration is still logged."""
+        caplog.set_level(logging.INFO, logger="omnimarket.handlers.delivery_timing")
         try:
             provisioned = _provisioned_runner(dsn)
             runner, admin_conn, _schema = await provisioned.__aenter__()
@@ -223,6 +228,8 @@ class TestOneRuntimeDeliveryWritesTheRow:
             result = await asyncio.to_thread(writer.handle, request)
             assert result == {"projected": True}
             assert opened == [], "a boundary failure terminal opened a pool"
+            timed = [m for m in caplog.messages if "handler_duration_ms=" in m]
+            assert len(timed) == 1, "the acknowledged delivery logged no duration"
             count = await admin_conn.fetchval(
                 "SELECT count(*) FROM delegation_events WHERE correlation_id = $1",
                 correlation_id,

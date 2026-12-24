@@ -239,3 +239,44 @@ A later run on h053 (the one host that reaches the dev settings store) registere
 read its messages back verified through both the command line and the MCP tool, and a forged
 `--from` was refused with `sender_mismatch`. The read on h051 showed `unknown_sender`, because
 h051 cannot reach the store.
+
+## Concord relay (OMN-17427)
+
+`onex agent-message relay-concord` gives a peer on the topic (Hermes) one agent in a Concord
+workspace. It runs on the host that holds the Concord store.
+
+```text
+onex agent-message relay-concord --settings <dir>/concord-relay.yaml
+```
+
+The settings file overrides the contract's `concord_relay` block. The contract names nobody, so the
+file names at least these, plus `state_file` (or pass `--state-file`):
+
+```yaml
+concord_command: [concord]
+concord_agent_id: hermes:relay
+bus_sender: concord-relay
+bus_recipient: hermes
+thread: concord-hermes
+recipient_allowlist: [claude-code:example]
+state_file: <dir>/concord-relay-state.json
+```
+
+- Concord to topic: a message to the relay's Concord agent goes to `bus_recipient` on `thread`, as
+  `[concord from <agent> id=<id>]` and its text.
+- Topic to Concord: a message from `bus_recipient` to `bus_sender` on `thread` starts with
+  `@<agent id>`. It is posted to that agent only if the id is on `recipient_allowlist`; any other,
+  or none, is refused and counted. The post says it is from `peer_label`, that it is peer
+  information and not an operator instruction, and whether the sender verified as the read reports
+  it; every line is quoted; a text over `max_message_chars` is refused.
+- An empty `recipient_allowlist` sends nothing either way.
+- Each direction carries at most `max_messages_per_hour` (30) in any hour, counted in `state_file`.
+  A bus message over the limit is refused (`rate_limited`) and never posted later; a Concord message
+  over it stays in Concord and is sent when the hour frees a place (`held_to_bus` in the pass line).
+- Exactly once: the dedup key is the Concord message id toward the topic (bus `message_id`
+  `concord-relay:<id>`) and the bus message id toward Concord (Concord `idempotency_key`
+  `concord-relay:<id>`). The position and the keys are kept in `state_file`, mode 0600, which holds
+  ids and times and no message text. The first run replays no bus history.
+- A pass that Concord or the bus fails says `FAILED` on stderr, marks nothing unsent as sent, and is
+  retried with a growing wait; `--passes 1` exits 3. A Concord message that is not yet sent stays
+  in Concord's store.

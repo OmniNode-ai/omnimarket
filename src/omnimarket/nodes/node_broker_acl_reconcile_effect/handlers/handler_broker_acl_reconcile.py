@@ -163,6 +163,22 @@ def demanded_placeholders(nodes_root: Path | None = None) -> frozenset[str]:
     return frozenset(names)
 
 
+def broker_declaration(
+    loaded: Mapping[str, Any], environ: Mapping[str, str]
+) -> dict[str, Any]:
+    """The contract's declaration, with the broker target the principals overlay names in place of the declared one."""
+    declaration = dict(loaded["broker_acl_declaration"])
+    scope = loaded["broker_acl_reconcile"].get("derive_principals_scope")
+    if scope:
+        try:
+            overlay = load_principals_overlay(scope, environ)
+        except NodeOverlayNotFoundError:
+            return declaration
+        if overlay.broker_kubernetes is not None:
+            declaration["broker_kubernetes"] = overlay.broker_kubernetes.model_dump()
+    return declaration
+
+
 def derived_grants(
     settings: Mapping[str, Any],
     declared: Sequence[Mapping[str, str]],
@@ -462,7 +478,7 @@ class HandlerBrokerAclReconcile:
                     raise ValueError(
                         f"{request.node} derives no rows for {request.principal}"
                     )
-            declaration = dict(loaded["broker_acl_declaration"])
+            declaration = broker_declaration(loaded, self._environ)
             declaration.pop("principals", None)
             keys = ("principal", "resource_type", "pattern", "name", "operation")
             declaration["rows"] = [
@@ -522,7 +538,7 @@ class HandlerBrokerAclReconcile:
         int,
     ]:
         """The aggregated declared and derived rows as a validated connection, grants and runner."""
-        declaration = dict(loaded["broker_acl_declaration"])
+        declaration = broker_declaration(loaded, self._environ)
         declared = aggregate_declared_grants()
         derived, uncovered = derived_grants(
             loaded["broker_acl_reconcile"], declared, self._environ
