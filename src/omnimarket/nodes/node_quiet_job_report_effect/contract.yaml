@@ -1,0 +1,62 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_quiet_job_report_effect
+node_type: EFFECT_GENERIC
+lifecycle: experimental
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: "1.0.0"
+description: >-
+  Read the declared list of jobs that must report, from the file the request names, and each job's own record of its last run, last result, last report
+  and last alarm delivery. Return one finding for each job that did not run within its interval, failed, reported
+  nothing for longer than its setting, or had its alarm refused or suppressed. A record that cannot be read is a
+  finding. The node reads files and sends nothing.
+input_model:
+  name: ModelQuietJobReportRequest
+  module: omnimarket.nodes.node_quiet_job_report_effect.models.model_quiet_job_report
+output_model:
+  name: ModelQuietJobReportResult
+  module: omnimarket.nodes.node_quiet_job_report_effect.models.model_quiet_job_report
+handler:
+  module: omnimarket.nodes.node_quiet_job_report_effect.handlers.handler_quiet_job_report
+  class: HandlerQuietJobReport
+  input_model: omnimarket.nodes.node_quiet_job_report_effect.models.model_quiet_job_report.ModelQuietJobReportRequest
+  output_model: omnimarket.nodes.node_quiet_job_report_effect.models.model_quiet_job_report.ModelQuietJobReportResult
+entrypoint:
+  name: NodeQuietJobReportEffect
+  module: omnimarket.nodes.node_quiet_job_report_effect.node
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: quiet_job_report.read
+      topic: onex.cmd.omnimarket.quiet-job-report-requested.v1
+      handler:
+        name: HandlerQuietJobReport
+        module: omnimarket.nodes.node_quiet_job_report_effect.handlers.handler_quiet_job_report
+terminal_event: onex.evt.omnimarket.quiet-job-report-completed.v1
+# OMN-28248 AC3 adds the caller this command topic lacks: the run on the agent machine.
+caller_owed:
+  ticket: OMN-28248
+  criterion: AC3
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.quiet-job-report-requested.v1
+event_bus:
+  subscribe_topics: [onex.cmd.omnimarket.quiet-job-report-requested.v1]
+  publish_topics: [onex.evt.omnimarket.quiet-job-report-completed.v1]
+externally_consumed_topics: [onex.evt.omnimarket.quiet-job-report-completed.v1]
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.quiet-job-report-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.quiet-job-report-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.quiet-job-report-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.quiet-job-report-completed.v1, operation: DESCRIBE}
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 60000
+  runtime_profiles: [effects]
+  side_effects: [read the declared job list and each job's record file]
+metadata:
+  ticket: OMN-28248
+  transport_type: local
