@@ -680,9 +680,10 @@ units:
     evidence_file: .local/state/omni/lane-result-sweep/last-run.json
     state_directory: .onex_state/lane-result-sweep
   # The development broker permission check (OMN-24005): installed on the broker host only. Every 3600 s and at load one
-  # tick runs the reconcile's dry run against the broker of that host, prints one line naming each missing row and exits
-  # 1 when a row is missing or 2 when the broker or the declared logins are unread, so the unit fails and the host's
-  # onex- unit failure drop-in (unit-failure-emit-systemd) queues an exception row. It creates and removes nothing. It
+  # tick runs the reconcile's apply against the broker of that host, creating each missing declared row, prints one line
+  # naming the rows created and the rows still missing and exits
+  # 1 when a row is still missing or 2 when the broker or the declared logins are unread, so the unit fails and the host's
+  # onex- unit failure drop-in (unit-failure-emit-systemd) queues an exception row. It removes nothing. It
   # runs the broker commands on its own host (no ssh), and the broker login is read by name from the env file the node's
   # contract declares there; the unit holds no credential.
   broker-acl-check-systemd:

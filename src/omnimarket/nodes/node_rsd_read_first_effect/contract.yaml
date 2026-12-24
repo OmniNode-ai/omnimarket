@@ -4,15 +4,16 @@
 # Direct invocation only: the command runs tests in the job's own worktree on the job's own host, so it
 # subscribes to no topic. A bus command would run them on whichever runtime consumed it.
 name: node_rsd_read_first_effect
-contract_version: {major: 1, minor: 0, patch: 0}
-node_version: {major: 1, minor: 0, patch: 0}
+contract_version: {major: 1, minor: 1, patch: 0}
+node_version: {major: 1, minor: 1, patch: 0}
 node_type: EFFECT_GENERIC
 lifecycle: experimental
 
 description: >
   Runs the falsifier command of each named criterion on a clean worktree at the default branch head.
   Answers NOTHING-CHANGED with each command, exit code and output tail only when every one runs at least
-  one test and passes; anything else answers PROCEED naming the criterion and why.
+  one test and passes and no test's own handle(self, request) ran in place of a node handler; anything else
+  answers PROCEED naming the criterion and why.
 
 handler:
   module: omnimarket.nodes.node_rsd_read_first_effect.handlers.handler_rsd_read_first
