@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -19,6 +20,6 @@ pytestmark = pytest.mark.unit
 @pytest.mark.parametrize(
     "tick", [runtime_mac_step_surface_tick, runtime_mac_step_run_tick]
 )
-def test_tick_accepts_the_installer_argv(tick: object, tmp_path: Path) -> None:
+def test_tick_accepts_the_installer_argv(tick: ModuleType, tmp_path: Path) -> None:
     argv = ["--omni-home", str(tmp_path), "--state-dir", str(tmp_path), "--probe"]
-    assert tick.main(argv) == 0  # type: ignore[attr-defined]
+    assert tick.main(argv) == 0
