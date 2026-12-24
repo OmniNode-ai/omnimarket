@@ -1688,6 +1688,7 @@ class HandlerDelegateSkill:
         if not verdict.admitted:
             return ModelDelegateSkillFailed(
                 status="failed",
+                prompt_text=request.prompt,
                 correlation_id=request.correlation_id,
                 task_type=request.task_type,
                 tenant_id=_request_tenant_id(request),
@@ -1813,6 +1814,7 @@ class HandlerDelegateSkill:
         ):
             return ModelDelegateSkillFailed(
                 status="failed",
+                prompt_text=request.prompt,
                 correlation_id=request.correlation_id,
                 task_type=request.task_type,
                 tenant_id=resolved_tenant_id,
@@ -1848,6 +1850,7 @@ class HandlerDelegateSkill:
         if prompt_bytes > max_prompt_bytes:
             return ModelDelegateSkillFailed(
                 status="failed",
+                prompt_text=request.prompt,
                 correlation_id=request.correlation_id,
                 task_type=request.task_type,
                 tenant_id=resolved_tenant_id,
@@ -1901,6 +1904,7 @@ class HandlerDelegateSkill:
         if remaining_execution_ms <= 0:
             return ModelDelegateSkillFailed(
                 status="failed",
+                prompt_text=request.prompt,
                 correlation_id=request.correlation_id,
                 task_type=request.task_type,
                 tenant_id=resolved_tenant_id,
@@ -2040,6 +2044,7 @@ class HandlerDelegateSkill:
                 current.uncancel()
             return ModelDelegateSkillFailed(
                 status="failed",
+                prompt_text=request.prompt,
                 correlation_id=request.correlation_id,
                 task_type=request.task_type,
                 tenant_id=resolved_tenant_id,
@@ -2116,6 +2121,7 @@ class HandlerDelegateSkill:
             )
             return ModelDelegateSkillFailed(
                 status="failed",
+                prompt_text=request.prompt,
                 correlation_id=request.correlation_id,
                 task_type=request.task_type,
                 # OMN-14485: a failed delegation still writes a projection row —
@@ -2190,6 +2196,7 @@ class HandlerDelegateSkill:
             if other is not None:
                 return ModelDelegateSkillFailed(
                     status="failed",
+                    prompt_text=request.prompt,
                     correlation_id=request.correlation_id,
                     task_type=request.task_type,
                     tenant_id=_request_tenant_id(request),
