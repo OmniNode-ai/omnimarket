@@ -86,6 +86,8 @@ class _Rows:
         window_hours: int,
         kinds: Sequence[str] = (),
         lanes: Sequence[str] = (),
+        ticket: str = "",
+        term: str = "",
     ) -> tuple[str, ...]:
         if self._fail:
             raise LedgerReadError(self._fail)
@@ -386,7 +388,7 @@ def test_live_checks_assignment_and_completion_and_fences(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        LocalLiveChecks, "_fences", staticmethod(lambda _ledger: {"OMN-9"})
+        LocalLiveChecks, "_fences", staticmethod(lambda _ledger, _pr: {"OMN-9"})
     )
     kwargs = {"pr": "", "operator_id": "me", "ledger_path": "/l"}
     checks = _linear(
@@ -420,7 +422,7 @@ def test_live_checks_assignment_and_completion_and_fences(
 def test_live_checks_fences_that_cannot_be_read_stop_the_lane(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def broken(ledger: str) -> set[str]:
+    def broken(ledger: str, own_pr: str) -> set[str]:
         raise LabFillPortError("onex-triage-fences: FileNotFoundError")
 
     monkeypatch.setattr(LocalLiveChecks, "_fences", staticmethod(broken))

@@ -40,6 +40,9 @@ from omnibase_spi.contracts.services import ModelLaneHostPoolRequest
 from omnibase_spi.protocols.storage import ProtocolOverlayStore
 from pydantic import ValidationError
 
+from omnimarket.handlers.adapter_work_ledger_rows_reader import (
+    SubprocessLedgerRowsReader,
+)
 from omnimarket.handlers.floor_projection.integration_rows import (
     read_integration_publications,
 )
@@ -108,6 +111,9 @@ from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_live_work im
     LiveWorkSourceError,
     read_live_work,
 )
+from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_open_claims import (
+    StateTableOwnerReader,
+)
 from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_ticket_read_command import (
     ticket_facts_reader,
 )
@@ -139,6 +145,8 @@ from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.snapshot_erro
 PROBE_FLAG = "--probe"
 PROBE_STATUS = "probe_ok"
 EVIDENCE_FILE = "last-run.json"
+#: The seconds the scheduler gives this step (the schedule's activity bound); unset, the pass has no end of its own.
+PASS_SECONDS_ENV = "ONEX_LAB_FILL_PASS_SECONDS"
 _EXIT_INPUT_UNAVAILABLE = 69
 _EXIT_OVERLAY = 78
 _EXIT_SELECT_FAILED = 3
@@ -179,8 +187,8 @@ def load_lab_fill_overlay(
 ) -> ModelLabFillTickOverlay:
     """The unit's overlay file with the settings store's work sources laid over it (OMN-27693).
 
-    The store holds two settable keys, not the document: ``work_sources.integration_rows`` replaces the file's and a null
-    ``work_sources.integration_ledger`` removes the retired ledger source. A store with no record leaves the file; a store
+    The store holds three settable keys, not the document: ``operator_id`` and ``work_sources.integration_rows`` replace the
+    file's and a null ``work_sources.integration_ledger`` removes the retired ledger source. A store with no record leaves the file; a store
     that does not answer, or holds an invalid record, refuses and never reads as absent. ``store`` injects one; otherwise
     the process's declared store is read when ``declared_store`` is true.
     """
@@ -204,6 +212,8 @@ def load_lab_fill_overlay(
         raise NodeOverlayError(
             f"settings store overlay {OVERLAY_ID} is invalid (ValidationError)"
         ) from None
+    if held.operator_id is not None:
+        overlay = overlay.model_copy(update={"operator_id": held.operator_id})
     sources = overlay.work_sources
     if sources is None:
         return overlay
@@ -526,10 +536,16 @@ def run_once(
                     _RefusedError("ledger-snapshot", str(exc), _EXIT_INPUT_UNAVAILABLE)
                 )
             return _EXIT_INPUT_UNAVAILABLE
-        request = request.model_copy(update={"ledger_path": snapshot})
+        request = request.model_copy(
+            update={
+                "ledger_path": snapshot,
+                "pass_end_epoch_s": _pass_end(environ, now),
+            }
+        )
         live = LiveWorkRows(rows)
         ticker = HandlerLabFillTick(
             approved=live,
+            owners=StateTableOwnerReader(SubprocessLedgerRowsReader(environ)),
             launch=HandlerLabFillLaunch(
                 approved=live,
                 checks=LocalLiveChecks(ticket_facts_reader(environ)),
@@ -542,6 +558,12 @@ def run_once(
         stderr=stderr,
         ticker=ticker,
     )
+
+
+def _pass_end(environ: Mapping[str, str], started: datetime) -> int | None:
+    """When the scheduler ends this step, from the bound it declares in the step's environment; None when it names none."""
+    declared = environ.get(PASS_SECONDS_ENV, "")
+    return int(started.timestamp()) + int(declared) if declared else None
 
 
 def _parser() -> argparse.ArgumentParser:

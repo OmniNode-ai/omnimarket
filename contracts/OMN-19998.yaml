@@ -232,6 +232,11 @@ requirements:
         statement: 'AC4: the pre-launch ticket check reads through the ticket read command the step environment declares, so a host with no tracker key can launch and an assigned ticket is still skipped -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_ticket_read_command_omn19998.py -q --no-cov -n 0 -p no:randomly, which fails at the merge base'
       - id: AC5
         statement: 'AC5: the launch step hands the ownership reads and the lane this pass''s ledger rows from the bus, never the ledger file the host holds -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_launch_step_reads_the_planned_work_omn19998.py -q --no-cov -n 0 -p no:randomly, which fails at the merge base'
+  - id: req-omn19998-lab-fill-reads-only-what-it-needs
+    statement: The scheduled lab fill asks the ledger for one ticket's rows, takes the operator from the settings store, does not fence a red pull request by itself, sees every open claim, and ends its own pass before its scheduler does.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: a ticket''s terminal rows are read by ticket in the narrowest window holding one, the stored operator_id reaches the pass, a red pull request with no live claim is placeable while a live claim or another open pull request still fences it, a claim older than the pass''s rows owns its ticket, and a pass starts no lane that does not fit before its bound -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_fill_reads_only_what_it_needs_omn19998.py -q --no-cov -n 0 -p no:randomly, which does not exist at the merge base'
   - id: req-omn19998-lab-fill-store-record-and-pinned-no-host
     statement: The fill work sources can be set on a store record that holds the whole overlay, and a no-host answer of a line pinned to one host does not end a queue pass for the other lines.
     acceptance:
@@ -2095,6 +2100,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_integration_rows_projection_source.py tests/nodes/node_lab_fill_effect/test_live_work_source.py tests/nodes/node_lab_fill_temporal_effect/test_launch_step_reads_the_planned_work_omn19998.py tests/nodes/node_lab_fill_effect/test_ticket_read_command_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-lab-fill-reads-only-what-it-needs
+    description: The fill's narrow reads, operator setting, pull request fence, open claims and pass end behave as stated. This does not assert that a lab host's scheduled pass has placed a lane.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_fill_reads_only_what_it_needs_omn19998.py -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn19998-fill-store-and-pinned-host
     description: The setting set accepts the fill work sources on a whole-overlay store record, and pinned lines that find no host leave the pass running. The setting test file does not exist at the merge base. This does not assert that a lab host's fill reads the stored rows.
