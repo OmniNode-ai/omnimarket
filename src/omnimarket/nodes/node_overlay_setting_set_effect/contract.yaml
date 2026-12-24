@@ -406,6 +406,14 @@ settable_settings:
     document_model: "omnimarket.models.overlay_documents.model_ticket_write_admission_overlay:ModelTicketWriteAdmissionOverlay"
     first_document: {}
     whole_document: true
+  # OMN-27938: how many tickets the ticket node's read_batch reads at once. With no record the node's contract value holds.
+  - overlay_id: node_create_ticket
+    loader_asserted: false
+    key: read_batch_max_concurrent_reads
+    path: read_batch_max_concurrent_reads
+    document_model: "omnimarket.models.overlay_documents.model_ticket_read_batch_overlay:ModelTicketReadBatchOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-28193: the receipt-gate callers a public file must not name. The pin-advance effect adds them to the contract's
   # public callers on every run and says so while the setting is absent. A declared setting holds no secret.
   - overlay_id: node_receipt_gate_pin_advance_compute
