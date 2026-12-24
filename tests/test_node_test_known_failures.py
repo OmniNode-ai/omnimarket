@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Gate: the list of failing node tests only gets shorter (OMN-14880).
 
+A full run, the shard plan of ``scripts/ci/merge_test_durations.py``, holds every
+node test file; the files are found on disk by this module's own search.
 ``node_tests_known_failures.yaml`` names the node test ids that fail today. The
 root ``conftest.py`` marks them strict xfail, so a listed id that passes fails the
 run. This check refuses an added id and an id pytest no longer collects.
@@ -9,10 +11,12 @@ run. This check refuses an added id and an id pytest no longer collects.
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import subprocess
 import sys
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 import yaml
@@ -119,6 +123,55 @@ def test_the_root_conftest_marks_a_listed_id_expected_to_fail() -> None:
     assert "1 xfailed" in run.stdout
 
 
+def _node_test_files(root: Path) -> set[str]:
+    """Every node test file, found by this module's own search.
+
+    Searches ``root / _NODES / <node> / tests`` at any depth for
+    ``test_*.py`` and ``*_test.py`` files, returning POSIX paths
+    relative to ``root``. Deliberately does not use any planner
+    function, so a planner that misses a node directory is caught.
+    """
+    found: set[str] = set()
+    for tests_dir in sorted((root / _NODES).glob("*/tests")):
+        if not tests_dir.is_dir():
+            continue
+        for pattern in ("test_*.py", "*_test.py"):
+            for path in tests_dir.rglob(pattern):
+                if path.is_file():
+                    found.add(path.relative_to(root).as_posix())
+    return found
+
+
+def _planner() -> ModuleType:
+    spec = importlib.util.spec_from_file_location(
+        "merge_test_durations_14880",
+        _REPO / "scripts" / "ci" / "merge_test_durations.py",
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _planned(root: Path) -> set[str]:
+    """The union of all shards of a full run planned for ``root``."""
+    _, _, shards = _planner()._plan(
+        root, _REPO / "config" / "test_file_durations.json", 20
+    )
+    return {name for shard in shards for name in shard}
+
+
+def _in_no_shard(found: set[str], planned: set[str]) -> list[str]:
+    return [f"{name}: in no shard of a full run" for name in sorted(found - planned)]
+
+
+def test_every_node_test_file_is_in_a_shard_of_a_full_run() -> None:
+    assert _node_test_files(_REPO)
+    assert _in_no_shard(_node_test_files(_REPO), _planned(_REPO)) == []
+
+
 # --- planted cases: each must be reported ----------------------------------------------
 
 
@@ -172,3 +225,18 @@ def test_a_planted_listed_id(
     run = _pytest(tmp_path, "-q", "-rX")
     assert run.returncode == returncode, run.stdout + run.stderr
     assert word in run.stdout
+
+
+def test_a_planted_node_test_file_in_no_shard_is_reported(tmp_path: Path) -> None:
+    node_tests = tmp_path / _NODES / "node_planted" / "tests"
+    node_tests.mkdir(parents=True)
+    (node_tests / "test_planted.py").write_text(
+        "def test_planted():\n    assert True\n", encoding="utf-8"
+    )
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_a.py").write_text(
+        "def test_a():\n    assert True\n", encoding="utf-8"
+    )
+    assert _in_no_shard(_node_test_files(tmp_path), {"tests/test_a.py"}) == [
+        f"{_NODES}/node_planted/tests/test_planted.py: in no shard of a full run"
+    ]

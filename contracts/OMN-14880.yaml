@@ -37,6 +37,16 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/test_node_test_known_failures.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn14880-every-node-test-file-planned
+    description: >-
+      Every node test file found on disk is in a shard of a full run, and a planted file outside the plan is reported.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_node_test_known_failures.py -k "every_node_test_file or in_no_shard" -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn14880-golden-chains-collected
     description: The golden chain files of the nine named nodes are in the full-run shard plan.
     source: manual
