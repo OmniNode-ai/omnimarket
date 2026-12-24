@@ -12,6 +12,7 @@ import pytest
 from omnibase_core.container import ModelONEXContainer
 
 from omnimarket.handlers.bus_binding.outbox import CLASH_MARK
+from omnimarket.handlers.ledger_row_grammar import _id_refusal, parse_row
 from omnimarket.models.work_ledger_append import (
     EnumWorkLedgerAppendStatus,
     ModelWorkLedgerAppendReceipt,
@@ -225,3 +226,13 @@ async def test_step_reason_resend_after_a_later_clock_is_duplicate() -> None:
     await registry.register_instance(ProtocolLabFillClock, clock)
     result = HandlerMacStepSurface(container).handle(_step())
     assert result.outcome == "duplicate"
+
+
+async def test_surface_once_row_id_passes_the_ledger_grammar() -> None:
+    """The append node refuses a MSG whose id is not its own timestamp and from= lane."""
+    handler, appender = await _handler()
+    result = handler.handle(_surface((_row("2026-12-17T03:00:00Z", "s1"),)))
+    assert result.outcome == "surfaced"
+    row = parse_row(appender.sent[0].rows.strip())
+    assert row is not None
+    assert _id_refusal(row, "from") is None

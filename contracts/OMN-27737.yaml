@@ -96,3 +96,11 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_mac_step_surface_effect/test_mac_step_surface.py -q -n 0 --no-cov -p no:cacheprovider -k resend"
         cwd: "."
+  - id: "dod-omn27737-surface-row-grammar"
+    description: "The surfacing MSG carries an id the ledger row grammar accepts, its own timestamp and from= lane; the merge base appends the step id to it and the live append node refuses the row."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_mac_step_surface_effect/test_mac_step_surface.py -q -n 0 --no-cov -p no:cacheprovider -k grammar"
+        cwd: "."
