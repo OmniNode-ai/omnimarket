@@ -38,8 +38,6 @@ from .model_lab_placement import (
     ModelUnitProfile,
 )
 from .model_lab_pool_place import (
-    DEFAULT_MAX_LOAD_PER_CORE,
-    DEFAULT_MIN_FREE_BYTES,
     LAB_WORK_WEIGHT_ENV,
     EnumPlacementDecision,
     EnumRefusalReason,
@@ -50,8 +48,6 @@ from .model_lab_pool_place import (
 
 __all__ = [
     "CAPABILITY_COLUMNS",
-    "DEFAULT_MAX_LOAD_PER_CORE",
-    "DEFAULT_MIN_FREE_BYTES",
     "LAB_WORK_WEIGHT_ENV",
     "PRIORITY_OTHER",
     "AdmissionCheck",
