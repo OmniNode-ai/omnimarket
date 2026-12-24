@@ -67,6 +67,7 @@ from omnimarket.inference.local_byok_credential_adapter import (
 )
 from omnimarket.inference.protocol_config import apply_inference_protocol
 from omnimarket.inference.provider_finish_reason import (
+    REASONING_ONLY_TRUNCATION_ERROR_MESSAGE,
     TRUNCATED_RESPONSE_ERROR_MESSAGE,
     finish_reason_from_choice,
     is_truncated_by_output_budget,
@@ -1343,8 +1344,11 @@ class HandlerInferenceIntent:
         # provider's ``choices[]``, and writing ``== "length"`` inline here is
         # exactly how the sibling came to have no truncation check at all.
         if is_truncated_by_output_budget(finish_reason):
+            answer = choice.get("message", {}).get("content")
             raise InferenceUsageError(
-                TRUNCATED_RESPONSE_ERROR_MESSAGE,
+                TRUNCATED_RESPONSE_ERROR_MESSAGE
+                if isinstance(answer, str) and answer.strip()
+                else REASONING_ONLY_TRUNCATION_ERROR_MESSAGE,
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 total_tokens=total_tokens,

@@ -5,6 +5,7 @@
     python -m omnimarket.cli.cli_explain_routing
     python -m omnimarket.cli.cli_explain_routing --fail-on-shadow
     python -m omnimarket.cli.cli_explain_routing --fail-on-unbound-local
+    python -m omnimarket.cli.cli_explain_routing --fail-on-unbounded-thinking
 
 The delegation routing config an `onex delegate` run actually resolves is not
 any one file. It is the committed contract
@@ -40,12 +41,21 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from omnimarket.handlers.delegation_sampling_reader import (
+    read_model_sampling_settings,
+)
+from omnimarket.handlers.routing.backend_placement import load_bound_bifrost_placements
 from omnimarket.handlers.routing.delegation_backend_resolution import (
     load_bifrost_backends_with_provenance,
 )
+from omnimarket.handlers.routing.routing_tiers_path import resolve_routing_tiers_path
+from omnimarket.inference.thinking_control import unbounded_thinking_rungs
 from omnimarket.models.delegation.model_bifrost_overlay_provenance import (
     AUTHORITATIVE_BACKEND_FIELDS,
     ModelBifrostOverlayProvenance,
+)
+from omnimarket.nodes.node_delegation_routing_reducer.models.model_delegation_config import (
+    parse_placed_delegation_config,
 )
 
 
@@ -93,6 +103,15 @@ def _build_parser() -> argparse.ArgumentParser:
             "Exit 1 when a local backend has an endpoint but no model_name: "
             "the binding the routing reducer refuses at dispatch as "
             "local_model_binding_missing (OMN-17427)."
+        ),
+    )
+    parser.add_argument(
+        "--fail-on-unbounded-thinking",
+        action="store_true",
+        help=(
+            "Exit 1 when a model on a task class's self-served ladder has "
+            "neither thinking off nor a thinking bound, so it can spend its "
+            "whole output budget without answering (OMN-28277)."
         ),
     )
     return parser
@@ -198,6 +217,24 @@ def _resolve(
     )[1]
 
 
+def _unbounded_thinking() -> list[tuple[str, str, str]]:
+    """The rungs of the ladder delegation resolves that can think without end."""
+    backends = load_bifrost_backends_with_provenance()[0]
+    return unbounded_thinking_rungs(
+        parse_placed_delegation_config(
+            resolve_routing_tiers_path().read_text(), load_bound_bifrost_placements()
+        ),
+        served_models={
+            str(row["backend_id"]): str(row["model_name"])
+            for row in backends
+            if row.get("model_name")
+        },
+        scoped_sampling=lambda task_class, model: read_model_sampling_settings(
+            task_class, model, class_wide=False, files=False
+        ),
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Print the merged routing with a per-key source. Returns the exit code."""
     args = _build_parser().parse_args(argv)
@@ -213,6 +250,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     if args.fail_on_unbound_local and provenance.unbound_local_backends():
         return 1
+    if args.fail_on_unbounded_thinking:
+        uncovered = _unbounded_thinking()
+        sys.stdout.write(
+            f"{len(uncovered)} self-served rung(s) with neither thinking off nor "
+            "a thinking bound (OMN-28277)\n"
+        )
+        for task_class, backend_id, model in uncovered:
+            sys.stdout.write(f"  - {task_class} on {backend_id} ({model})\n")
+        if uncovered:
+            sys.stdout.write(
+                "Name delegation.code_budget class_sampling.<task class>@<model> "
+                "with enable_thinking false or a thinking_token_budget.\n"
+            )
+            return 1
     return 0
 
 
