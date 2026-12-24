@@ -98,7 +98,11 @@ class _Reader:
         self.calls: list[tuple[ModelCaptureSource, datetime]] = []
 
     def read(
-        self, source: ModelCaptureSource, *, active_since: datetime
+        self,
+        source: ModelCaptureSource,
+        *,
+        active_since: datetime,
+        expected_actors: tuple[str, ...] = (),
     ) -> ModelCaptureObservation:
         self.calls.append((source, active_since))
         if self.error:
@@ -127,6 +131,8 @@ def _secrets(monkeypatch: pytest.MonkeyPatch) -> None:
         "resolve_api_key_loop_safe",
         lambda _ref, **_kw: SecretStr("C0TESTCHANNEL"),
     )
+    # OMN-28247: these cases list no expected host; the setting has its own tests.
+    monkeypatch.setattr(HANDLER_MODULE, "load_expected_hosts", lambda: ())
 
 
 def _contract_copy(tmp_path: Path, raw: dict[str, Any]) -> Path:

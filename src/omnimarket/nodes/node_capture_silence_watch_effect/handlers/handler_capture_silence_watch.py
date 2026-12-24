@@ -41,6 +41,9 @@ from omnimarket.nodes.node_capture_silence_watch_effect.handlers.classify_captur
 from omnimarket.nodes.node_capture_silence_watch_effect.handlers.load_capture_watch_config import (
     load_capture_watch_config,
 )
+from omnimarket.nodes.node_capture_silence_watch_effect.handlers.load_expected_hosts import (
+    load_expected_hosts,
+)
 from omnimarket.nodes.node_capture_silence_watch_effect.handlers.protocol_capture_watch_reader import (
     ProtocolCaptureWatchReader,
 )
@@ -113,7 +116,15 @@ class HandlerCaptureSilenceWatch:
         correlation_id = request.correlation_id or uuid4()
         verdicts: list[ModelCaptureWatchVerdict] = []
         deliveries: list[ModelCaptureWatchDelivery] = []
+        expected: tuple[str, ...] = ()
+        setting_error: str | None = None
+        if any(source.expects_hosts for source in self._sources):
+            try:
+                expected = await asyncio.to_thread(load_expected_hosts)
+            except Exception as exc:
+                setting_error = f"expected hosts setting: {type(exc).__name__}: {exc}"
         for source in self._sources:
+            hosts = expected if source.expects_hosts else ()
             error: str | None = None
             observation: ModelCaptureObservation | None = None
             try:
@@ -129,15 +140,41 @@ class HandlerCaptureSilenceWatch:
                     )
                 observation = ModelCaptureObservation.model_validate(
                     await asyncio.to_thread(
-                        self._reader.read, source, active_since=active_since
+                        self._reader.read,
+                        source,
+                        active_since=active_since,
+                        expected_actors=hosts,
                     )
                 )
             except Exception as exc:
                 error = f"{type(exc).__name__}: {exc}"
             findings = classify_capture_silence(
-                source=source, observation=observation, now=now, error=error
+                source=source,
+                observation=observation,
+                now=now,
+                error=error,
+                expected_hosts=hosts,
             )
             verdicts.extend(findings)
+            if source.expects_hosts and setting_error is not None:
+                # The run ends failed, and the hosts seen in the window still alarm.
+                logger.error(
+                    "Capture UNKNOWN: source_id=%s error=%s",
+                    source.source_id,
+                    setting_error,
+                )
+                verdicts.append(
+                    ModelCaptureWatchVerdict(
+                        source_id=source.source_id,
+                        scope="source",
+                        actor=None,
+                        state=EnumCaptureWatchState.UNKNOWN,
+                        newest_at=None,
+                        age_seconds=None,
+                        bound_seconds=source.source_stale_seconds,
+                        error=setting_error,
+                    )
+                )
             source_verdict = findings[0]
             if source_verdict.state is EnumCaptureWatchState.UNKNOWN:
                 logger.error(

@@ -54,7 +54,11 @@ class _SilentActorReader:
     """A fresh source with one principal silent past its limit, so one alarm is due."""
 
     def read(
-        self, source: ModelCaptureSource, *, active_since: datetime
+        self,
+        source: ModelCaptureSource,
+        *,
+        active_since: datetime,
+        expected_actors: tuple[str, ...] = (),
     ) -> ModelCaptureObservation:
         return ModelCaptureObservation(
             source_newest_at=NOW,
@@ -92,6 +96,8 @@ def _channel(monkeypatch: pytest.MonkeyPatch) -> None:
         "resolve_api_key_loop_safe",
         lambda _ref, **_kw: SecretStr("C0TESTCHANNEL"),
     )
+    # OMN-28247: no expected host is listed here; the setting has its own tests.
+    monkeypatch.setattr(HANDLER_MODULE, "load_expected_hosts", lambda: ())
 
 
 @pytest.fixture

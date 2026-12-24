@@ -21,6 +21,11 @@ class ModelCaptureSource(BaseModel):
     actor_silence_seconds: int = Field(..., gt=0, strict=True)
     source_stale_seconds: int = Field(..., gt=0, strict=True)
 
+    @property
+    def expects_hosts(self) -> bool:
+        """A source whose actors are hosts is held to the expected-host setting (OMN-28247)."""
+        return self.actor_column == "host"
+
     @field_validator("actor_pattern")
     @classmethod
     def _one_capture_group(cls, value: str | None) -> str | None:

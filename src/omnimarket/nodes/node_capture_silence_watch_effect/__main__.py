@@ -99,6 +99,12 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.write(f"INDETERMINATE: {exc}\n")
         return 3
     sys.stdout.write(result.model_dump_json() + "\n")
+    for verdict in result.verdicts:
+        if verdict.expected:
+            newest = verdict.newest_at.isoformat() if verdict.newest_at else "never"
+            sys.stderr.write(
+                json.dumps({"expected_host": verdict.actor, "newest": newest}) + "\n"
+            )
     if (
         any(
             verdict.state is EnumCaptureWatchState.UNKNOWN

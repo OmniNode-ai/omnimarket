@@ -45,6 +45,14 @@ def build_slack_command(
             f"newest row {newest} "
             f"({age} min old, limit {verdict.bound_seconds / _SECONDS_PER_MINUTE:g} min)"
         )
+    if verdict.expected:
+        # An expected host may be older than the active window, or never heard.
+        seen = "never" if verdict.newest_at is None else f"{newest} ({age} min old)"
+        text = (
+            f":warning: *CAPTURE SILENT* — expected host `{verdict.actor}` on "
+            f"`{source.source_id}`; newest row {seen}, "
+            f"limit {verdict.bound_seconds / _SECONDS_PER_MINUTE:g} min"
+        )
     return ModelCaptureWatchSlackCommand(
         channel=channel,
         text=f"{text}\ncorrelation_id={correlation_id}",

@@ -76,6 +76,14 @@ broker_acl_grants:
 # the refresh keeps (keys from the document's root joined by "/"); ``document_model`` is the model the whole document
 # must satisfy with the value set. A declared setting holds no secret: its values ride in the audit row.
 settable_settings:
+  # OMN-28247: the hosts the capture silence watch expects (node_capture_silence_watch_effect). Read every tick; a
+  # listed host is alarmed however long it has been silent. Unset, the watch's run ends failed.
+  - overlay_id: capture_silence_expected_hosts
+    loader_asserted: false
+    key: expected_hosts
+    path: expected_hosts
+    document_model: "omnimarket.models.overlay_documents.model_capture_silence_expected_hosts_overlay:ModelCaptureSilenceExpectedHostsOverlay"
+    first_document: {schema_version: 1}
   # OMN-28109: a container's CPU and memory override, per environment and node. The first record is set as the whole
   # ``document``; after that one quantity of a container the record already holds is set on its own.
   - overlay_id: runtime_resources

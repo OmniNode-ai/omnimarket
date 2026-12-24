@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28247"
+title: "The capture silence check expects hosts from a setting and no longer forgets one after 24 hours"
+summary: >-
+  node_capture_silence_watch_effect reads the expected hosts from the settings-store key expected_hosts of overlay
+  capture_silence_expected_hosts. A listed host is read however old its newest row is, is alarmed when silent past its
+  bound, and is alarmed by name when it has never sent. An unset or unreadable setting ends the run failed while the
+  hosts seen in the active window still alarm. AC1 and AC3 are read after the merge and are not delivered here.
+delivers: ["AC2", "AC4"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28247-ac2"
+    statement: "a listed host that never sent is alarmed and a missing setting fails the run"
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: a listed host that has never sent is alarmed by name, and an unset or unreadable expected-host setting ends the run failed instead of quiet -- falsifier: uv run pytest over the node's tests with the setting removed"
+  - id: "req-omn28247-ac4"
+    statement: "a listed host silent for 72 hours is alarmed"
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: a listed expected host last seen 72 hours ago is classified silent and alarmed -- falsifier: uv run pytest tests/nodes/node_capture_silence_watch_effect -q fails on the new case at the merge base"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28247-ac2-never-sent-and-unset"
+    description: >-
+      One tick with a listed host that never sent alarms it by name; a tick with the setting unset, empty, misspelt or
+      unreadable records UNKNOWN, the CLI exits 3, and hosts seen in the window still alarm. Red at the merge base.
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_capture_silence_watch_effect/test_capture_silence_watch_expected_hosts.py -q --no-cov -p no:randomly -k 'never_sent or broken_setting or exit_code'"
+        cwd: "."
+  - id: "dod-omn28247-ac4-silent-72-hours"
+    description: >-
+      A tick over a reader that drops actors older than the active window, as the database query does, alarms a listed
+      host last seen 72 hours ago and leaves a fresh one quiet. Red at the merge base.
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_capture_silence_watch_effect -q --no-cov -p no:randomly -k 'silent_72_hours or outside_the_window'"
+        cwd: "."
+  - id: "dod-omn28247-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the node's tests run through the lab work unit. It binds no acceptance
+      criterion; the Lab line carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28247 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_capture_silence_watch_effect -q --no-cov -p no:randomly"
+        cwd: "."

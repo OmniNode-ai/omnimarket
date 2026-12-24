@@ -115,7 +115,11 @@ class PostgresCaptureWatchReader:
             connection.close()
 
     def read(
-        self, source: ModelCaptureSource, *, active_since: datetime
+        self,
+        source: ModelCaptureSource,
+        *,
+        active_since: datetime,
+        expected_actors: tuple[str, ...] = (),
     ) -> ModelCaptureObservation:
         """Interpolate validated identifiers; bind both cutoff and actor pattern."""
         relation = validate_identifier(source.relation)
@@ -136,6 +140,21 @@ class PostgresCaptureWatchReader:
                     params,
                 )
                 actor_rows = cursor.fetchall()
+                if expected_actors:
+                    # No time bound: a listed actor is never forgotten (OMN-28247).
+                    cursor.execute(
+                        f"SELECT {actor}, max({timestamp}) FROM {relation} "
+                        f"WHERE {actor} = ANY(%s) GROUP BY 1",
+                        (
+                            (source.actor_pattern, source.actor_pattern)
+                            if source.actor_pattern is not None
+                            else ()
+                        )
+                        + (list(expected_actors),),
+                    )
+                    newest_by_actor = dict(actor_rows)
+                    newest_by_actor.update(dict(cursor.fetchall()))
+                    actor_rows = list(newest_by_actor.items())
             if source_row is None:
                 raise ValueError("capture source aggregate returned no result row")
             return ModelCaptureObservation(

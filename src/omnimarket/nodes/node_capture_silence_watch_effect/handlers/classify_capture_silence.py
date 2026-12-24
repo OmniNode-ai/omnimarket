@@ -18,8 +18,12 @@ def classify_capture_silence(
     observation: ModelCaptureObservation | None,
     now: datetime,
     error: str | None = None,
+    expected_hosts: tuple[str, ...] = (),
 ) -> tuple[ModelCaptureWatchVerdict, ...]:
-    """Equality is fresh, future rows have age zero, and failures never alarm."""
+    """Equality is fresh, future rows have age zero, and failures never alarm.
+
+    An expected host with no row is SILENT with no newest time (never sent).
+    """
     if error is None:
         try:
             if now.utcoffset() is None:
@@ -73,6 +77,21 @@ def classify_capture_silence(
                 newest_at=actor.newest_at,
                 age_seconds=age,
                 bound_seconds=source.actor_silence_seconds,
+                expected=actor.actor in expected_hosts,
             )
         )
+    heard = {item.actor for item in observation.actors}
+    verdicts.extend(
+        ModelCaptureWatchVerdict(
+            source_id=source.source_id,
+            scope="actor",
+            actor=host,
+            state=EnumCaptureWatchState.SILENT,
+            newest_at=None,
+            age_seconds=None,
+            bound_seconds=source.actor_silence_seconds,
+            expected=True,
+        )
+        for host in sorted(set(expected_hosts) - heard)
+    )
     return tuple(verdicts)

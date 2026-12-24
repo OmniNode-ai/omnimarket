@@ -11,6 +11,7 @@ Shape followed: tests/nodes/node_capture_silence_watch_effect/test_capture_silen
 
 from __future__ import annotations
 
+import importlib
 import re
 import subprocess
 from datetime import UTC, datetime, timedelta
@@ -59,6 +60,13 @@ REFERENCE = "secret://onex/shared/env/OMNINODE_RUNTIME_PASSWORD"
 CORRELATION = UUID("8ea39bab-e7bb-4178-917e-749fbaf7aee4")
 NOW = datetime(2026, 10, 23, 18, tzinfo=UTC)
 CHANNEL_RE = re.compile(r"\bC[A-Z0-9]{8,}\b")
+HANDLER_MODULE = importlib.import_module(HandlerCaptureSilenceWatch.__module__)
+
+
+@pytest.fixture(autouse=True)
+def _no_expected_hosts(monkeypatch: pytest.MonkeyPatch) -> None:
+    # OMN-28247: the setting has its own tests; a host's real store must not reach these.
+    monkeypatch.setattr(HANDLER_MODULE, "load_expected_hosts", lambda: ())
 
 
 def _no_command(argv: list[str]) -> subprocess.CompletedProcess[str]:
@@ -98,7 +106,13 @@ class _Reader:
         self.error = error
         self.calls: list[tuple[Any, datetime]] = []
 
-    def read(self, source: Any, *, active_since: datetime) -> ModelCaptureObservation:
+    def read(
+        self,
+        source: Any,
+        *,
+        active_since: datetime,
+        expected_actors: tuple[str, ...] = (),
+    ) -> ModelCaptureObservation:
         self.calls.append((source, active_since))
         if self.error:
             raise RuntimeError(self.error)

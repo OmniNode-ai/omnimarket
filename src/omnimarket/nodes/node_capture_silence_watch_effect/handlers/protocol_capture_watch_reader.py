@@ -15,7 +15,14 @@ class ProtocolCaptureWatchReader(Protocol):
     """Implemented by the Postgres boundary and hermetic test readers."""
 
     def read(
-        self, source: ModelCaptureSource, *, active_since: datetime
+        self,
+        source: ModelCaptureSource,
+        *,
+        active_since: datetime,
+        expected_actors: tuple[str, ...] = (),
     ) -> ModelCaptureObservation:
-        """Read both aggregates, raising if either cannot be observed."""
+        """Read the aggregates, raising if any cannot be observed.
+
+        ``expected_actors`` are reported however old their newest row is.
+        """
         ...
