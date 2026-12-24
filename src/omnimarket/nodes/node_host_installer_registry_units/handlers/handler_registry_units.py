@@ -54,6 +54,9 @@ from omnimarket.handlers.scm.scm_branch_checkout import (
 )
 from omnimarket.handlers.venv_build_aside import fingerprint, refresh_aside
 from omnimarket.models.overlay_keys import ModelLabHostsTable
+from omnimarket.nodes.node_host_installer_registry_units.handlers.agent_wake_unit import (
+    run_agent_wake,
+)
 from omnimarket.nodes.node_host_installer_registry_units.handlers.dev_host_unit import (
     Applier,
     bootstrap_apply,
@@ -415,6 +418,14 @@ class HandlerRegistryUnits:
                     if isinstance(planned, ModelRegistryUnitsResult):
                         return planned
                     request = planned
+                if unit.get("kind") == "agent_wake_units":
+                    project, _ = self.project_for(request, unit)
+                    return run_agent_wake(
+                        request,
+                        unit,
+                        run=lambda command: self.run(list(command)),
+                        project=project,
+                    )
                 if unit.get("platform") == "systemd":
                     return self.dispatch_systemd(request, unit)
                 return self.dispatch(request, unit)

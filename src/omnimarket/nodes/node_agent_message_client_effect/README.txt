@@ -297,3 +297,7 @@ state_file: <dir>/concord-relay-state.json
 - A pass that Concord or the bus fails says `FAILED` on stderr, marks nothing unsent as sent, and is
   retried with a growing wait; `--passes 1` exits 3. A Concord message that is not yet sent stays
   in Concord's store.
+
+Install: `onex-host-install-units agent-wake-units --install --host-name <host> --agent-hosts-file <file>`
+(--status compares the host with the render, --rollback restores what the last install replaced). The file is host
+data, kept outside this repository; its shape is model_agent_wake_install in node_host_installer_registry_units.

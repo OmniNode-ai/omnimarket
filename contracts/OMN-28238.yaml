@@ -19,6 +19,8 @@ requirements:
         statement: "AC2: the waker keeps to its declared limits (turns an hour, one turn at a time, exchanges in one thread, an answer never wakes) and stops after the declared number of consecutive failures with one alarm -- falsifier: a flood case starts more turns than the limit, or a second alarm is sent"
       - id: AC3
         statement: "AC3: integrated: on each running agent host a message sent through Concord is answered in Concord with no person starting a turn -- falsifier: the message is sent to the running waker and no answer on its thread reaches Concord, read from the running Concord store"
+      - id: AC4
+        statement: "AC4: the agent wake units are installed on both agent machines by the declared installer and one test message is answered (falsifier: no answer row)"
 evidence_requirements:
   - kind: tests
     description: The waker cases pass at the pushed head.

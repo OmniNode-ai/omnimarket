@@ -146,6 +146,8 @@ class ModelRegistryUnitsRequest(BaseModel):
         default="",
         pattern=r"^(?:secret://onex/(?:[A-Za-z0-9][A-Za-z0-9_.-]*/)*[A-Za-z0-9][A-Za-z0-9_.-]*)?$",
     )
+    # The host file of the agent wake unit (OMN-28238): the agent hosts, how each is reached and what it runs.
+    agent_hosts_file: str = Field(default="", pattern=r"^(?:/[^\s]+)?$")
     # Set only with mode "dry-run": the verb the dry run was asked about; the handler returns its plan and touches nothing.
     plan_verb: Literal["kickstart", "uninstall", "rollback"] | None = None
 
