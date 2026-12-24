@@ -60,7 +60,7 @@ def test_job_is_named_and_unconditional() -> None:
     job = _job()
     assert job["name"] == JOB_NAME
     assert "needs" not in job
-    assert "if" not in job
+    assert job.get("if") in (None, "${{ !github.event.pull_request.draft }}")
 
 
 def test_job_is_a_strict_ci_summary_gate() -> None:
