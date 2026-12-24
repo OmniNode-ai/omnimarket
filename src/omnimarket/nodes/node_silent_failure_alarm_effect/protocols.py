@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The same per-host observation and installer boundary for local and remote drainers."""
 
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Protocol
 
@@ -30,3 +31,10 @@ class ProtocolAlarmLedger(Protocol):
 
     def append(self, row: str) -> tuple[bool, str]:
         """Append one row; return whether it was accepted and the reason it was or was not."""
+
+
+class ProtocolHookEventsReader(Protocol):
+    """Each host's newest hook event, read from the hook-event projection (OMN-27826)."""
+
+    def read(self, since: datetime) -> Mapping[str, datetime]:
+        """Return host label -> newest event time since ``since``; raise HookEventsUnreadableError naming the source."""
