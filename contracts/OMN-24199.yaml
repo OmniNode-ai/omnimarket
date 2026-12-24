@@ -2,6 +2,10 @@ schema_version: 1.0.0
 ticket_id: OMN-24199
 title: Clear old tool caches on a lab host whose disk is nearly full
 summary: 'node_host_retention_effect gains a pre_commit_store age class: an aged hook repository folder of the pre-commit cache is removed whole after its row is deleted from the store''s sqlite index under the store''s lock, so pre-commit never finds a row whose folder is gone; the process-hold check reads ps command lines where /proc is absent (macOS); the uv cache folder may be named uv. The overlays repository declares host h101 (a Mac with no docker): the pre-commit store at seven days and the uv cache pruned from ten GiB. On h101 the uv cache measured about 240 GiB on 2026-11-13.'
+delivers:
+- AC1
+- AC2
+- AC3
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
