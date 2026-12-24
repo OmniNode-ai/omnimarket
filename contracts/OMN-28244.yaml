@@ -1,0 +1,79 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: 1.0.0
+ticket_id: OMN-28244
+title: "A code job is sized before its first model call and split when over its stored limit"
+summary: "The delegated code edit loop sent a whole code job to one model call whatever its size. A job that declares its code interface is now sized, split by node kind and function when over the stored per-model limit, joined with name checks and tested as a whole."
+delivers: [AC1, AC2, AC3, AC4, AC5, AC6]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: []
+requirements:
+  - id: req-code-size
+    statement: A code job is measured from its declared interface before a model starts it, against a limit read from the settings store.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the complexity result for a code job carries its size of work (functions to write and expected answer tokens), computed from the declared interface; a whole job reads larger than each of its parts, and a size supplied by the caller is refused by field name -- falsifier: uv run pytest tests/nodes/node_routing_complexity_compute -k size_of_work -v"
+      - id: AC4
+        statement: "AC4: the limit for a model is read from the settings store; with no stored limit the result says the limit is unknown and never says the job fits, and no limit value is written in a contract or in code -- falsifier: uv run pytest tests/nodes/node_routing_complexity_compute -k limit_from_store -v"
+  - id: req-code-split-join
+    statement: A job over its limit is split into smaller parts whose joined result is checked as a whole.
+    acceptance:
+      - id: AC2
+        statement: "AC2: a code job over its limit is split by node kind first and then by named function, each part carrying only its own names and the contracts of its direct neighbours; a job with fewer than two parts returns the typed not_decomposable result -- falsifier: uv run pytest tests/nodes/node_delegation_split_compute -k code_generation_split -v"
+      - id: AC3
+        statement: "AC3: joined parts are refused when a declared name is missing or a part wrote a name owned by another part, with the part and the name in the refusal -- falsifier: uv run pytest tests/nodes/node_delegation_recombine_compute -k code_join_names -v"
+      - id: AC5
+        statement: "AC5: the code generation path measures and, when over the limit, splits before its first model call, and records the size, the limit used, the parts and the parent test result of each job -- falsifier: uv run pytest tests -k code_split_before_first_call -v"
+      - id: AC6
+        statement: "AC6: integrated: at the pushed revision a lab host runs one over-limit code job through the dev lab work runner, and its record shows the split made before the first model call and the parent tests run on the joined result -- falsifier: the lab run receipt for that revision, read back with its record; a record with no size or with a model call before the split fails it"
+evidence_requirements:
+  - kind: tests
+    description: The size, split, join and before-first-call cases pass at the pushed head.
+    command: uv run pytest tests/nodes/node_routing_complexity_compute/test_size_of_work.py tests/nodes/node_delegation_split_compute/test_code_generation_split.py tests/nodes/node_delegation_recombine_compute/test_code_join_names.py tests/nodes/node_delegated_code_edit_orchestrator/test_code_split_before_first_call.py -q --no-cov -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28244-size-of-work
+    description: "AC1 and AC4: size of work from the declared interface, supplied sizes refused by field name, and the limit read from the settings store with an unknown limit never reading as fits. The cases fail at the merge base, where the request has no code interface."
+    source: manual
+    binds_ac: [AC1, AC4]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_routing_complexity_compute/test_size_of_work.py -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
+  - id: dod-omn28244-code-split
+    description: "AC2: split by node kind then named function, each part with its own names and neighbour signatures, typed not_decomposable under two parts."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_delegation_split_compute/test_code_generation_split.py -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
+  - id: dod-omn28244-code-join
+    description: "AC3: a join is refused for a missing declared name or a foreign name, naming the part and the name."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_delegation_recombine_compute/test_code_join_names.py -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
+  - id: dod-omn28244-before-first-call
+    description: "AC5, and the hosted half of AC6: the delegated code edit loop sizes and splits before its first delegate turn and records size, limit, parts and the parent test result on the joined result. The model here is a fake; the job against a real model on a lab host is the local gate item below."
+    source: manual
+    binds_ac: [AC5, AC6]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_split_before_first_call.py -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
+  - id: dod-omn28244-integration-proof
+    description: "AC6: on a lab host, at the pushed sha, one over-limit code job runs through onex code-edit against a real model, and its record shows the split made before the first model call and the parent tests run on the joined result. The limit is test data in a settings store that lives only in the test process."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28244 --kind test -- env PYTHONDONTWRITEBYTECODE=1 OMN_ALLOW_LIVE_LADDER=1 uv run --frozen pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_split_live_job.py -q -s --no-cov --refuse-skips
+        cwd: .
