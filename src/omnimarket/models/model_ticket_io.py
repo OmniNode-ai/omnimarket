@@ -69,7 +69,8 @@ class ModelTicketBatchEntry(BaseModel):
     title: str = ""
     ticket_url: str = ""
     unread_reason: str = Field(
-        default="", description="Exception type name or timeout when read is False."
+        default="",
+        description="Exception type name, timeout or rate_limited when read is False.",
     )
     chain_read: bool = Field(
         default=False,
@@ -81,7 +82,7 @@ class ModelTicketBatchEntry(BaseModel):
     )
     chain_unread_reason: str = Field(
         default="",
-        description="Exception type name when read is True and chain_read is False.",
+        description="Exception type name, timeout or rate_limited when read is True and chain_read is False.",
     )
     parent_id: str = Field(
         default="", description="The parent's identifier, empty when none."

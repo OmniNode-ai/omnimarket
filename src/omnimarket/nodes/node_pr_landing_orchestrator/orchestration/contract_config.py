@@ -53,6 +53,7 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.core import (
 CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
 CONFIG_KEY = "landing_config"
 GATE_FACTS_KEY = "landing_gate_facts"
+GOAL_FACTS_KEY = "landing_goal_facts"
 
 _KEYS = frozenset(
     {
@@ -214,6 +215,19 @@ def gate_facts_from_block(block: object) -> PrLandingGateFactsConfig:
     )
 
 
+def goal_fact_max_age_from_block(block: object) -> timedelta:
+    """How old a goal judgment may be, from ``landing_goal_facts`` (OMN-20866)."""
+    seconds = (
+        block.get("max_age_seconds")
+        if isinstance(block, Mapping) and set(block) == {"max_age_seconds"}
+        else None
+    )
+    if isinstance(seconds, bool) or not isinstance(seconds, int) or seconds < 1:
+        msg = f"{GOAL_FACTS_KEY} must declare one positive integer max_age_seconds"
+        raise PrLandingContractConfigError(msg)
+    return timedelta(seconds=seconds)
+
+
 def load_contract_config(path: Path = CONTRACT_PATH) -> PrLandingOrchestratorConfig:
     """The config node_pr_landing_orchestrator's contract.yaml declares."""
     with path.open(encoding="utf-8") as stream:
@@ -224,6 +238,7 @@ def load_contract_config(path: Path = CONTRACT_PATH) -> PrLandingOrchestratorCon
     return replace(
         config_from_block(contract.get(CONFIG_KEY)),
         gate_facts=gate_facts_from_block(contract.get(GATE_FACTS_KEY)),
+        goal_fact_max_age=goal_fact_max_age_from_block(contract.get(GOAL_FACTS_KEY)),
     )
 
 
@@ -231,8 +246,10 @@ __all__: list[str] = [
     "CONFIG_KEY",
     "CONTRACT_PATH",
     "GATE_FACTS_KEY",
+    "GOAL_FACTS_KEY",
     "PrLandingContractConfigError",
     "config_from_block",
     "gate_facts_from_block",
+    "goal_fact_max_age_from_block",
     "load_contract_config",
 ]

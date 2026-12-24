@@ -108,6 +108,8 @@ description: >
   alarm, the lab database reconcile) reaches the alarm router and not only a Job list. It is ALARM for each CronJob (or bare Job)
   with a Job whose Failed condition turned true inside the overlay's window, subject <namespace>/<owner>; OK when none did; and
   INDETERMINATE when a namespace cannot be read or an answer is not a Job list, which dominates an alarm found in the others.
+  It also reads each CronJob of the overlay's required_successes (OMN-28167), such as a backup: ALARM when the CronJob does
+  not exist or has had no successful run within its max_age_seconds, counted from its creation when it never succeeded.
 
   The k3s-datastore condition (HandlerK3sDatastore, verb k3s-datastore, OMN-28167) reads the lab cluster server's
   compaction lines (journalctl) and database file size (stat) through the overlay's argv prefix. It is ALARM when the newest
@@ -126,6 +128,13 @@ description: >
   pull request with a refusal notice from the overlay's controller lane that no ACK and no later CLAIM answered within the
   overlay's bound, subject repo#n; a subject clears when answered or when it leaves the gateway's open list. Rows or an open
   list that cannot be read whole are INDETERMINATE.
+
+  The house-route-drift condition (HandlerHouseRouteDrift, verb house-route-drift, OMN-23906) reads the house rows of the
+  routing overlay table through the overlay's rows_command, the ladder (the delegation routing overlay, read store first,
+  and the packaged contract's hosted backends) and each local server's /models. It is ALARM for each route whose address
+  the ladder does not hold, whose model the ladder does not declare there, or whose model the address does not serve; OK
+  when every row agrees or there is none; INDETERMINATE when the rows, the ladder or a served list cannot be read and
+  nothing else alarms. A house all-task-types row is never read, because the house never resolves it (OMN-26220).
 
 handler:
   module: omnimarket.nodes.node_lab_alarm.handlers.handler_broker_lag
@@ -197,6 +206,10 @@ cli_handlers:
     handler:
       name: HandlerK3sDatastore
       module: omnimarket.nodes.node_lab_alarm.handlers.handler_k3s_datastore
+  - operation: house_route_drift
+    handler:
+      name: HandlerHouseRouteDrift
+      module: omnimarket.nodes.node_lab_alarm.handlers.handler_house_route_drift
   - operation: idle_runner_waiting_job
     handler:
       name: HandlerIdleRunnerWaitingJob
@@ -314,6 +327,10 @@ topics:
   k3s_datastore_run_started: onex.evt.omnimarket.lab-alarm-k3s-datastore-started.v1
   k3s_datastore_run_completed: onex.evt.omnimarket.lab-alarm-k3s-datastore-completed.v1
   k3s_datastore_run_failed: onex.evt.omnimarket.lab-alarm-k3s-datastore-failed.v1
+  house_route_drift_requested: onex.cmd.omnimarket.lab-alarm-house-route-drift-requested.v1
+  house_route_drift_run_started: onex.evt.omnimarket.lab-alarm-house-route-drift-started.v1
+  house_route_drift_run_completed: onex.evt.omnimarket.lab-alarm-house-route-drift-completed.v1
+  house_route_drift_run_failed: onex.evt.omnimarket.lab-alarm-house-route-drift-failed.v1
   idle_runner_waiting_job_requested: onex.cmd.omnimarket.lab-alarm-idle-runner-waiting-job-requested.v1
   idle_runner_waiting_job_run_started: onex.evt.omnimarket.lab-alarm-idle-runner-waiting-job-started.v1
   idle_runner_waiting_job_run_completed: onex.evt.omnimarket.lab-alarm-idle-runner-waiting-job-completed.v1
@@ -349,6 +366,9 @@ externally_consumed_topics:
   - onex.evt.omnimarket.lab-alarm-k3s-datastore-started.v1
   - onex.evt.omnimarket.lab-alarm-k3s-datastore-completed.v1
   - onex.evt.omnimarket.lab-alarm-k3s-datastore-failed.v1
+  - onex.evt.omnimarket.lab-alarm-house-route-drift-started.v1
+  - onex.evt.omnimarket.lab-alarm-house-route-drift-completed.v1
+  - onex.evt.omnimarket.lab-alarm-house-route-drift-failed.v1
   - onex.evt.omnimarket.lab-alarm-idle-runner-waiting-job-started.v1
   - onex.evt.omnimarket.lab-alarm-idle-runner-waiting-job-completed.v1
   - onex.evt.omnimarket.lab-alarm-idle-runner-waiting-job-failed.v1
@@ -454,6 +474,8 @@ alarm_sources:
   - {condition: failed_jobs, severity: fix-cause, review_name: none (a Job of a lab Kubernetes namespace ended Failed; the alarm names the CronJob and the Job's failure reason), basis: default, posts_via: router, operation: failed_jobs,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_failed_jobs.py:43,
      cause: "a lab CronJob's Job reached its backoff limit (the lab projection writer restart alarm, the lab database reconcile); fix the cause the Job's pods name"}
+  - {condition: house_route_drift, severity: page, review_name: none (a house routing row names an address or model the delegation ladder and its server do not), basis: default, posts_via: router, operation: house_route_drift,
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_house_route_drift.py:41}
   - {condition: loaded_code_sha, severity: drop, review_name: "none (a read; never an alarm and never delivered)", basis: default, posts_via: direct, operation: loaded_code_sha,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_loaded_code_sha.py:1}
   - {condition: lab_alarm_daily_digest, severity: digest, review_name: none (this node's own daily digest), basis: default, posts_via: direct, operation: alarm_digest,

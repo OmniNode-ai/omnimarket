@@ -5175,6 +5175,12 @@ class EvidenceCollector:
             message="; ".join(messages) if messages else None,
             proof_class=item_proof_class,
             product_clones=tuple(clones),
+            test_commands=tuple(
+                str(command)
+                for check in checks
+                if check.get("check_type") in ("command", "test_passes")
+                and (command := check.get("command") or check.get("check_value"))
+            ),
         )
 
     def _resolve_cwd(

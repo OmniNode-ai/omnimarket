@@ -69,6 +69,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     delivers_line,
     intake_problems,
     is_read_only,
+    public_lab_refusals,
     read_at,
 )
 
@@ -290,6 +291,7 @@ def parse_line(
     dev_read_prefix: str = "",
     frozen_repos: Mapping[str, ModelFrozenRepo] | None = None,
     base_file: BaseFileReader | None = None,
+    public_repos: Collection[str] = (),
 ) -> ModelLaneQueueLine:
     cells = text.rstrip("\n").split("\t")
     if len(cells) not in (len(COLUMNS) - 1, len(COLUMNS)):
@@ -314,6 +316,10 @@ def parse_line(
         dev_read_prefix=dev_read_prefix,
         frozen_repos=frozen_repos,
         base_file=base_file,
+    ) + (
+        public_lab_refusals(line.brief, line.repo, public_repos, base_file)
+        if base_file is not None
+        else ()
     ):
         raise LaneQueueError(f"{line.lane} refused at intake: " + "; ".join(problems))
     return line
@@ -345,6 +351,7 @@ def split_lines(
     dev_read_prefix: str = "",
     frozen_repos: Mapping[str, ModelFrozenRepo] | None = None,
     base_file: BaseFileReader | None = None,
+    public_repos: Collection[str] = (),
 ) -> tuple[dict[str, str], tuple[ModelLineRefusal, ...]]:
     """The queue file's lines by lane name, and each refused line: one that is not a lane, one that the runner's brief check
     will certainly refuse (``queue_intake``), one with no Read at line when ``require_read_at``, or a name used for two lines. A refused line never stops the others."""
@@ -356,7 +363,13 @@ def split_lines(
         lane, ticket = _cells_named(raw)
         try:
             line = parse_line(
-                raw, kept_out, open_changes, dev_read_prefix, frozen_repos, base_file
+                raw,
+                kept_out,
+                open_changes,
+                dev_read_prefix,
+                frozen_repos,
+                base_file,
+                public_repos,
             )
         except LaneQueueError as exc:
             refused.append(ModelLineRefusal(lane=lane, ticket=ticket, reason=str(exc)))
@@ -884,27 +897,34 @@ def placement_shortfall(
 
 
 class _Room:
-    """The lines a run may still place. A refused line gives its slot to the next one, and a line waits only while a slot
-    may come back from one being placed."""
+    """The lines a run may still place: it starts lines until ``target`` of them are placed, never holding or placing more
+    than ``limit`` at once. A refused line gives its slot to the next one, and a line waits only while a slot may come back
+    from one being placed. With ``limit`` above ``target`` the refusals of a wave do not each cost a second wave."""
 
-    def __init__(self, slots: int) -> None:
-        self._free = slots
+    def __init__(self, target: int, limit: int) -> None:
+        self._target = target
+        self._limit = max(target, limit)
+        self._held = 0
         self._placing = 0
         self._changed = Condition()
 
+    def _free(self) -> bool:
+        return self._held < self._target and self._held + self._placing < self._limit
+
     def take(self) -> bool:
         with self._changed:
-            self._changed.wait_for(lambda: self._free > 0 or self._placing == 0)
-            if self._free == 0:
+            self._changed.wait_for(
+                lambda: self._free() or self._held >= self._target or self._placing == 0
+            )
+            if not self._free():
                 return False
-            self._free -= 1
             self._placing += 1
             return True
 
     def settle(self, *, placed: bool) -> None:
         with self._changed:
             self._placing -= 1
-            self._free += 0 if placed else 1
+            self._held += 1 if placed else 0
             self._changed.notify_all()
 
 
@@ -918,11 +938,14 @@ def launch_tick(
     now: Callable[[], datetime],
     on_refused: RefusedHook | None = None,
     fill: int | None = None,
+    limit: int | None = None,
     already_met: AlreadyMet | None = None,
 ) -> ModelLaneQueueLaunch:
     """Place the leased lines and settle each, until ``start_by``: no placement starts after it, and its line goes back
-    uncounted. At most ``fill`` lines are placed (every leased one when it is None), so a run may lease more lines than its
-    room and still never pass it: a refused line's slot goes to the next, and the lines left over go back uncounted. A worker that finishes a line takes the next leased one, so a refused line costs only its own attempt. Once
+    uncounted. Lines start until ``fill`` are placed (every leased one when it is None), so a run may lease more lines than its
+    room: a refused line's slot goes to the next, and the lines left over go back uncounted. ``limit`` is the most lines
+    placed or being placed at once, ``fill`` when None; a caller whose ceiling is above its floor passes the ceiling's room,
+    so more lines are tried side by side and the run may pass ``fill`` by the lines already in flight, never ``limit``. A worker that finishes a line takes the next leased one, so a refused line costs only its own attempt. Once
     ``bounds.max_stop_answers_in_a_row`` placements in a row find no host, or that this host cannot place, the lines not
     yet started go back; a placed line starts the count again. A host-pinned line that finds no host asked one host
     only, so it is not counted."""
@@ -931,7 +954,8 @@ def launch_tick(
     counting = Lock()
     out_of_time = Event()
     started: list[str] = []
-    room = _Room(plan.leased if fill is None else fill)
+    target = plan.leased if fill is None else fill
+    room = _Room(target, target if limit is None else limit)
 
     def one(lane: str) -> ModelLaneQueuePlacement:
         if not room.take():

@@ -43,9 +43,15 @@ from omnimarket.nodes.node_sprint_closer_effect.models import (
 pytestmark = pytest.mark.unit
 
 QUEUE = "sprint-closer-test"
-DESC = "## Acceptance criteria\n\n- [ ] AC1: one\n"
+DESC = "## Acceptance criteria\n\n- [ ] AC1: one -- falsifier: uv run pytest tests/test_one.py\n"
 PASS = (
-    ModelCheckResult(evidence_id="c1", status=EnumCheckStatus.PASS, binds=("AC1",)),
+    ModelCheckResult(
+        evidence_id="c1",
+        status=EnumCheckStatus.PASS,
+        binds=("AC1",),
+        proof_class="behavior",
+        test_commands=("uv run pytest tests/test_one.py -q",),
+    ),
 )
 FAIL = (
     ModelCheckResult(
@@ -70,7 +76,7 @@ class FakeLinear:
             identifier=ticket_id,
             title=ticket_id,
             description=DESC,
-            state="In Review",
+            state="Done" if ticket_id in self.states else "In Review",
             assignee=self.tickets[ticket_id],
         )
 

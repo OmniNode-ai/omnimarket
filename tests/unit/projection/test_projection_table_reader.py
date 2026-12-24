@@ -139,7 +139,7 @@ class _FakePool:
         self.raise_on_execute: Exception | None = None
 
     @asynccontextmanager
-    async def acquire(self) -> Any:
+    async def acquire(self, *, timeout: float | None = None) -> Any:
         yield _FakeConnection(self)
 
     async def close(self) -> None:

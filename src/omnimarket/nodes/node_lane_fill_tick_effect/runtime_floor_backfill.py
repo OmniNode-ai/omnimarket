@@ -60,6 +60,7 @@ from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill imp
 from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_tick import (
     ProtocolFloorDecision,
     ProtocolFloorKeeper,
+    ProtocolOpenChangeStep,
     ProtocolQueueBackfill,
 )
 
@@ -83,7 +84,7 @@ class SnapshotUnreadError(Exception):
     """The ticket snapshot could not be read; the text is the reason."""
 
 
-def _newest_snapshot(
+def newest_snapshot(
     directories: tuple[Path, ...], now: datetime, max_age_s: int
 ) -> Path:
     """The newest ``linear-<date>.json`` of the declared directories, readable and fresh."""
@@ -111,7 +112,7 @@ def _newest_snapshot(
     return newest
 
 
-def _read_snapshot(path: Path) -> ModelFloorSnapshot:
+def read_ticket_snapshot(path: Path) -> ModelFloorSnapshot:
     try:
         read = json.loads(path.read_text(encoding="utf-8"))
         written = datetime.fromtimestamp(path.stat().st_mtime, UTC)
@@ -140,7 +141,7 @@ def _watcher_unread(env: Mapping[str, str]) -> str:
 Bound = Callable[[], float]
 
 
-def _git(clone: Path, bound: Bound, *args: str) -> str:
+def read_clone(clone: Path, bound: Bound, *args: str) -> str:
     """One read of a clone. The pod's clones belong to the host's user, so the clone is named safe for this call."""
     done = subprocess.run(
         ["git", "-C", str(clone), "-c", f"safe.directory={clone}", *args],
@@ -159,14 +160,14 @@ def _git(clone: Path, bound: Bound, *args: str) -> str:
 def _base_ref(clone: Path, bound: Bound) -> str:
     """The clone's default branch as ``origin/<branch>``."""
     try:
-        return _git(
+        return read_clone(
             clone, bound, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"
         ).strip()
     except OSError:
         pass
     for ref in ("origin/dev", "origin/main"):
         try:
-            _git(clone, bound, "rev-parse", "-q", "--verify", ref)
+            read_clone(clone, bound, "rev-parse", "-q", "--verify", ref)
         except OSError:
             continue
         return ref
@@ -178,13 +179,13 @@ def _read_repo(
 ) -> ModelSiteRepo:
     ref = _base_ref(clone, bound)
     tree = frozenset(
-        _git(clone, bound, "ls-tree", "-r", "-z", "--name-only", ref).split("\0")
+        read_clone(clone, bound, "ls-tree", "-r", "-z", "--name-only", ref).split("\0")
     ) - {""}
     baseline: set[str] = set()
     for name in settings.shrink_only_baselines:
         if name in tree:
-            baseline |= load_baseline(_git(clone, bound, "show", f"{ref}:{name}"))
-    log = _git(
+            baseline |= load_baseline(read_clone(clone, bound, "show", f"{ref}:{name}"))
+    log = read_clone(
         clone,
         bound,
         "-c",
@@ -341,14 +342,29 @@ def floor_keeper(
     backfill: ProtocolQueueBackfill,
     *,
     ends: datetime,
+    open_changes_step: ProtocolOpenChangeStep | None = None,
 ) -> ProtocolFloorKeeper:
-    """The floor step of one pass, which has until ``ends``."""
+    """The floor step of one pass, which has until ``ends``.
+
+    ``open_changes_step`` stores the lines of open red or conflicting pull requests first, at or over the floor too
+    (OMN-28003 AC10).
+    """
     settings = ModelFloorBackfillSettings.model_validate(
         load_packaged_contract_section("node_lane_fill_tick_effect", "floor_backfill")
     )
     state_file = state_dir / STATE_FILE
 
     def keep(reading: ModelFloorBackfillRequest, /) -> ModelFloorBackfillResult:
+        opened: tuple[str, ...] = ()
+        open_skipped: dict[str, int] = {}
+        open_unread: tuple[str, ...] = ()
+        if open_changes_step is not None and not reading.refusal:
+            until = ends - timedelta(seconds=settings.store_reserve_s)
+            if (until - now()).total_seconds() >= settings.derive_min_s:
+                opened, skipped_open, open_unread = open_changes_step(
+                    reading.claimed_tickets, until, reading.floor
+                )
+                open_skipped = {f"open-{k}": v for k, v in skipped_open.items()}
         state = _load_state(state_file)
         attempted = bool(state.get("attempted"))
         delivered = bool(state.get("delivered"))
@@ -363,7 +379,12 @@ def floor_keeper(
             elif state:
                 _save_state(state_file, 0, attempted=False, delivered=False)
             return ModelFloorBackfillResult(
-                count=reading.count, floor=reading.floor, passes_under=0
+                count=reading.count,
+                floor=reading.floor,
+                passes_under=0,
+                stored=opened,
+                skipped=open_skipped,
+                unread=open_unread,
             )
 
         unread: list[str] = []
@@ -380,9 +401,9 @@ def floor_keeper(
                 "the derivation needs"
             )
         try:
-            path = _newest_snapshot(snapshot_dirs, now(), settings.snapshot_max_age_s)
+            path = newest_snapshot(snapshot_dirs, now(), settings.snapshot_max_age_s)
             if derive:
-                snapshot = _read_snapshot(path)
+                snapshot = read_ticket_snapshot(path)
         except SnapshotUnreadError as exc:
             unread.append(f"linear-snapshot: {exc}")
         if watcher := _watcher_unread(env):
@@ -463,9 +484,9 @@ def floor_keeper(
             count=reading.count,
             floor=reading.floor,
             passes_under=plan.passes_under,
-            stored=tuple(accepted),
-            skipped=dict(skipped),
-            unread=tuple(unread),
+            stored=(*opened, *accepted),
+            skipped={**open_skipped, **skipped},
+            unread=(*open_unread, *unread),
             alarm=alarm,
             alarm_failure=failure,
             deadline=deadline,
@@ -474,4 +495,15 @@ def floor_keeper(
     return keep
 
 
-__all__ = ["ALARM_CONDITION", "STATE_FILE", "Deliver", "floor_keeper", "send_alarm"]
+__all__ = [
+    "ALARM_CONDITION",
+    "CLONES_ENV",
+    "STATE_FILE",
+    "Deliver",
+    "SnapshotUnreadError",
+    "floor_keeper",
+    "newest_snapshot",
+    "read_clone",
+    "read_ticket_snapshot",
+    "send_alarm",
+]

@@ -651,10 +651,11 @@ state_machine:
       trigger: completion_bound_expired
 # OMN-20866: the orchestrator's operator config, read by the handler at start
 # (orchestration/contract_config.py). The canary is omnimarket:
-#   * enforce for reads and the arm. The landing controller and auto-merge.yml
-#     already arm omnimarket PRs with auto-merge; the effect completes an arm
-#     that is already in place without sending the mutation again, so a second
-#     arm path changes nothing on GitHub.
+#   * reads are always sent. The arm is sent only where a lane's overlay binds
+#     both the mode and the arm action to enforce (below). The landing controller
+#     and auto-merge.yml already arm omnimarket PRs with auto-merge; the effect
+#     completes an arm that is already in place without sending the mutation
+#     again, so a second arm path changes nothing on GitHub.
 #   * companion-exempt: omnimarket's change-control cut-over has landed (its dev
 #     ruleset and classic protection require no change-control context), so its
 #     PRs go from evaluation straight to the head-check read.
@@ -685,13 +686,13 @@ state_machine:
 #     dev branch of theirs requires conversation resolution. Their push prompts
 #     still start rows, so the watcher does not prompt them.
 # A lane's private overlay sets whether that lane acts (OMN-20867): the
-# enforce repositories' mode and the arm gate's action_mode are overlay
-# references whose inline default is the shipped value. A lane bound to
-# dry_run and report_only sends reads only, and arms nothing.
+# canary's mode and the arm gate's action_mode are overlay references whose
+# inline default does not act (OMN-20866): a lane that binds neither sends
+# reads only and arms nothing. A lane acts only when it binds enforce.
 landing_config:
   github_mode: dry_run
   github_mode_by_repository:
-    OmniNode-ai/omnimarket: "${env.ONEX_PR_LANDING_GITHUB_MODE:enforce}"
+    OmniNode-ai/omnimarket: "${env.ONEX_PR_LANDING_GITHUB_MODE:dry_run}"
   dry_run_operations:
     - rerun_runs
     - update_branch
@@ -705,7 +706,7 @@ landing_config:
     - OmniNode-ai/omnimarket
     - OmniNode-ai/omnibase_infra
   arm_policy:
-    action_mode: "${env.ONEX_PR_LANDING_ARM_ACTION_MODE:enforce}"
+    action_mode: "${env.ONEX_PR_LANDING_ARM_ACTION_MODE:report_only}"
     kill_switch: false
 event_bus:
   version:
@@ -725,6 +726,8 @@ event_bus:
     # I3 (OMN-20866): the PR watcher's observations, a prompt for the
     # repositories landing_config.observed_prompt_repositories names.
     - onex.evt.omnimarket.pr-state-observed.v1
+    # OMN-20866: the watcher facts node's goal judgment of one PR.
+    - onex.evt.omnimarket.pr-landing-goal-judged.v1
   publish_topics:
     # Companion commands (op derive, regenerate, verify) to the producer.
     - onex.cmd.omnimarket.occ-autobind.v1
@@ -820,6 +823,16 @@ handler_routing:
         module: "omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_ingress"
       topic: onex.evt.omnimarket.pr-state-observed.v1
       description: "A watcher observation of a named repository issues a conditional read_pr_state and drains the row; any other repository is dropped."
+    - operation: "pr_landing.orchestrate.goal_judged"
+      message_category: "event"
+      handler:
+        name: "HandlerPrLandingOrchestrator"
+        module: "omnimarket.nodes.node_pr_landing_orchestrator.handlers.handler_pr_landing_orchestrator"
+      event_model:
+        name: "ModelPrLandingGoalJudgedIngress"
+        module: "omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_ingress"
+      topic: onex.evt.omnimarket.pr-landing-goal-judged.v1
+      description: "The newest goal-scope judgment of the PR is kept on its row; no arm or enqueue is sent without one (OMN-20866)."
 # OMN-20866: the ledger facts every green head is checked against before an arm
 # or enqueue (orchestration/gate_facts.py), read by the handler from the lab
 # projections the bus already folds (orchestration/gate_facts_reader.py):
@@ -845,6 +858,20 @@ landing_gate_facts:
     hold_state_relation: omninode_internal.work_ledger_state
     ledger_rows_relation: omninode_internal.work_ledger_rows
     lab_proof_receipts_relation: omninode_internal.lab_proof_receipts
+# OMN-20866: a green head is armed or enqueued only while the newest goal-scope
+# judgment of that head admits the PR (orchestration/goal_admission.py), and it
+# is judged again as the arm is sent. The judgments are the watcher facts node's;
+# the lander reads no ticket system. An absent judgment, one of another head, or
+# one older than this bound (the producer's own bound on the watcher state it
+# judges) withholds the arm.
+landing_goal_facts:
+  max_age_seconds: 900
+# OMN-24005: the broker permission for the goal judgment subscription (OMN-20866).
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-goal-judged.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-goal-judged.v1, operation: DESCRIBE}
 # The landing goal and the repository scope (rebuild piece 9, OMN-22918): read from the node's overlay, no key has a default.
 overlay:
   node: node_pr_landing_orchestrator

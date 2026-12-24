@@ -26,6 +26,8 @@ from ..models.model_codex_landing import (
     ModelCodexHookDecision,
     ModelCodexHookFailure,
     ModelCodexHookPlan,
+    ModelCodexHookRoundsDecision,
+    ModelCodexHookRoundsRequest,
     ModelCodexHookRun,
     ModelCodexLandingRequest,
     ModelCodexLandingResult,
@@ -40,6 +42,8 @@ _HOOK_USAGE_ERROR_RE = re.compile(
     r"(?im)^(?:usage: |.*: error: unrecogni[sz]ed arguments|"
     r".*unrecogni[sz]ed option|.*unknown option)"
 )
+# A run ends at this many times one hook's limit, so hooks that fail in turn cannot loop for ever.
+_RUN_ROUNDS_PER_HOOK_LIMIT = 2
 _LAB_FIELD_RE = re.compile(r"(?<!\S)(host|lane|command|observed|head|installed)=")
 _INSTALLED_CELL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*:[0-9a-f]{7,40}")
 
@@ -55,6 +59,23 @@ def hook_argv(plan: ModelCodexHookPlan) -> tuple[tuple[str, ...], ...]:
         ("pre-commit", "run", hook, *stage_args, "--files", *files)
         for hook in plan.hooks
     )
+
+
+def decide_hook_rounds(
+    request: ModelCodexHookRoundsRequest,
+) -> ModelCodexHookRoundsDecision:
+    """Count retry rounds for each failing hook, under a fixed total for the run (OMN-24650)."""
+    spent = dict(request.spent)
+    if request.round_ran:
+        for hook in dict.fromkeys(request.failing):
+            spent[hook] = spent.get(hook, 0) + 1
+    exhausted = next(
+        (h for h in request.failing if spent.get(h, 0) >= request.hook_limit), None
+    )
+    run_limit = request.hook_limit * _RUN_ROUNDS_PER_HOOK_LIMIT
+    if exhausted is None and request.failing and request.rounds_used >= run_limit:
+        exhausted = request.failing[0]
+    return ModelCodexHookRoundsDecision(spent=spent, exhausted_hook=exhausted)
 
 
 def hook_failure_class(output: str) -> HookClass:
@@ -521,5 +542,8 @@ class HandlerCodexLanding:
             else None,
             handoff_decision=decide_handoff(request.handoff)
             if request.handoff
+            else None,
+            rounds_decision=decide_hook_rounds(request.hook_rounds)
+            if request.hook_rounds
             else None,
         )
