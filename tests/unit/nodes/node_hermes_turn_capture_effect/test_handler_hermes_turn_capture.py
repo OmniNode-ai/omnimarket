@@ -7,10 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from omnimarket.nodes.node_hermes_turn_capture_effect.__main__ import (
-    main,
-    publish_topic,
-)
 from omnimarket.nodes.node_hermes_turn_capture_effect.handlers.adapter_io import (
     FileCursorStore,
     SqliteHermesStore,
@@ -23,6 +19,10 @@ from omnimarket.nodes.node_hermes_turn_capture_effect.models.model_hermes_turn_c
 )
 from omnimarket.nodes.node_hermes_turn_capture_effect.models.model_hermes_turn_captured import (
     ModelHermesTurnCaptured,
+)
+from omnimarket.nodes.node_hermes_turn_capture_effect.runtime_hermes_turn_capture import (
+    main,
+    publish_topic,
 )
 
 pytestmark = pytest.mark.unit
@@ -190,3 +190,27 @@ def test_the_command_refuses_to_run_without_a_declared_bus_lane(
 
     assert refused.value.code == 2
     assert "--bus-lane" in capsys.readouterr().err
+
+
+def test_the_result_names_the_turns_found_and_the_sessions_still_open(
+    store_path: Path,
+) -> None:
+    publisher = RecordingPublisher()
+    handler = HandlerHermesTurnCapture(
+        store=SqliteHermesStore(busy_timeout_seconds=1.0),
+        cursors=FileCursorStore(),
+        publisher=publisher,
+        topic=publish_topic(),
+    )
+
+    result = handler.handle(
+        ModelHermesTurnCaptureCommand(
+            store_path=str(store_path),
+            state_path=str(store_path.parent / "cursor.json"),
+            host="agent-host",
+        )
+    )
+
+    assert publisher.sent[0][0] == "onex.evt.omnimarket.hermes-turn-captured.v1"
+    assert result.event_ids == (publisher.sent[0][2].event_id,)
+    assert result.open_sessions == 1
