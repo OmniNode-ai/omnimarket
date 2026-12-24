@@ -39,14 +39,14 @@ guard holds to "never skipped"), plus the one a ruleset requires.
 
 from __future__ import annotations
 
+import json
 import re
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 import yaml
-
-from scripts.ci.ci_summary_gate import drop_draft_era_rows
 
 pytestmark = pytest.mark.unit
 
@@ -455,12 +455,34 @@ def _row(name: str, conclusion: str, completed_at: str) -> dict[str, object]:
 
 
 def test_after_ready_a_verdict_left_by_the_draft_is_no_verdict() -> None:
+    """The CI Summary poll drops the draft run's rows with this jq filter."""
+    text = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    found = re.search(r"""jq -s --arg ready "\$\{PR_READY_SINCE:-\}" '([^']+)'""", text)
+    assert found, "the poll step no longer filters rows by the ready time"
     rows = [
-        _row("Security", "skipped", "2026-12-23T10:00:00Z"),
-        _row("Stale TODO Gate", "failure", "2026-12-23T10:00:00Z"),
-        _row("Stale TODO Gate", "success", "2026-12-23T10:00:01Z"),
-        _row("Security", "skipped", "2026-12-23T12:00:05Z"),
+        {"name": name, "conclusion": conclusion, "completed_at": completed}
+        for name, conclusion, completed in (
+            ("draft-skip", "skipped", "2026-12-23T11:00:00Z"),
+            ("draft-failure", "failure", "2026-12-23T11:00:00Z"),
+            ("earlier-success", "success", "2026-12-23T11:00:00Z"),
+            ("ready-failure", "failure", "2026-12-23T12:30:00Z"),
+            ("running", None, None),
+        )
     ]
-    kept = drop_draft_era_rows(rows, "2026-12-23T12:00:00Z")
-    assert kept == rows[2:]
-    assert drop_draft_era_rows(rows, "") == rows
+
+    def kept(ready: str) -> list[str]:
+        done = subprocess.run(
+            ["jq", "--arg", "ready", ready, found.group(1)],
+            input=json.dumps(rows),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return [row["name"] for row in json.loads(done.stdout)]
+
+    assert kept("2026-12-23T12:00:00Z") == [
+        "earlier-success",
+        "ready-failure",
+        "running",
+    ]
+    assert kept("") == [row["name"] for row in rows]
