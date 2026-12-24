@@ -65,7 +65,9 @@ from tests.unit.nodes.node_delegate_skill_orchestrator.test_local_dispatch_escal
 )
 from tests.unit.nodes.node_delegate_skill_orchestrator.test_routing_refusal_publishes_a_terminal_omn19919 import (
     _RecordingPublisher,
-    clean_install,  # noqa: F401  (fixture)
+)
+from tests.unit.nodes.node_delegate_skill_orchestrator.test_routing_refusal_publishes_a_terminal_omn19919 import (
+    clean_install as clean_install,
 )
 
 pytestmark = pytest.mark.unit
