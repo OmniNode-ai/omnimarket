@@ -274,11 +274,17 @@ def evaluate_must_fail_control(
     runner: ProtocolMustFailTreeRunner | None,
     repo_dir: Path | None,
     timeout_seconds: int,
+    targets: tuple[str, ...] | None = None,
+    require_changed_target: bool = True,
 ) -> ModelMustFailControl:
     """Run the control for one diff-derived item whose check passed at the head.
 
     Call this only for a check that already passed at the head: "passes at the
     head" is the collector's own result, and a control on a red check is noise.
+
+    A caller that read the command itself passes ``targets``, which the runner
+    receives as its ``test_path``. With ``require_changed_target`` off, every
+    target is run against the earlier code, whether or not the change edited it.
     """
     description = item.get("description")
     if isinstance(description, str):
@@ -291,7 +297,7 @@ def evaluate_must_fail_control(
                 facts=facts,
             )
 
-    targets = pytest_targets(command)
+    targets = targets or pytest_targets(command)
     if targets is None:
         return _impossible(
             EnumMustFailImpossibleReason.COMMAND_NOT_A_TEST_FILE_LIST,
@@ -318,7 +324,9 @@ def evaluate_must_fail_control(
             facts=facts,
         )
     present = {f.path for f in files if f.status in _PRESENT_STATUSES}
-    changed_targets = tuple(t for t in targets if t in present)
+    changed_targets = tuple(
+        t for t in targets if t in present or not require_changed_target
+    )
     if not changed_targets:
         return _impossible(
             EnumMustFailImpossibleReason.NO_TEST_FILE_IN_DIFF,
