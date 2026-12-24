@@ -25,6 +25,7 @@ from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_shell import HintLine
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from tests.unit.nodes.node_onex_setup_effect import dplus_support as sup
+from tests.unit.nodes.node_onex_setup_effect import tui_parts
 
 __all__ = ["offline"]
 offline = sup.offline
@@ -46,6 +47,12 @@ _NAMED |= {"delete"}
 # Amended 2026-12-08 (OMN-19998): f2 is the one spelling of the debug drawer's
 # toggle (cli_tui.py), so it is a standard name.
 _NAMED |= {"f2"}
+# Amended 2026-12-23 (OMN-26620 AC202, the operator's choice): @ chooses a file for the
+# task being typed, with one spelling.
+_NAMED |= {"@"}
+# Amended 2026-12-24 (OMN-26620 AC201, the operator's choice): + starts a follow-up,
+# with one spelling.
+_NAMED |= {"+"}
 _KEY = re.compile(r"^(?:ctrl\+[a-z]|[a-z])$")
 #: How a hint's key is pressed.
 _PRESS = {
@@ -120,7 +127,7 @@ def test_one_spelling_per_key() -> None:
 
 def _bound() -> set[str]:
     keys = set()
-    for path in _FOLDER.glob("cli_*.py"):
+    for path in {*_FOLDER.glob("cli_*.py"), *tui_parts.FILES}:
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "Binding":
                 first = node.args[0]

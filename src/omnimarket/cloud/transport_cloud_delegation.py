@@ -81,6 +81,7 @@ from omnimarket.cloud.model_cloud_delegation import (
     ModelCloudDelegationReceipt,
     ModelCloudDelegationStatus,
 )
+from omnimarket.handlers.gateway_prompt import gateway_prompt
 from omnimarket.models.gateway_refusal import (
     gateway_detail,
     is_fenced,
@@ -223,7 +224,9 @@ class TransportCloudDelegation:
         A per-minute 429 is waited out within ``budget_seconds`` (unset: the
         client timeout) and comes out of the next poll's deadline.
         """
-        self._refuse_oversize_prompt(prompt)
+        prompt = gateway_prompt(
+            prompt, self._prompt_max_length, f"{self._base_url}/v1/workflows/contracts"
+        )
 
         limit = {} if max_tokens is None else {"max_tokens": max_tokens}
         payload: dict[str, Any] = {"prompt": prompt, "task_type": task_type, **limit}
@@ -250,29 +253,6 @@ class TransportCloudDelegation:
         return ModelCloudDelegationAck.model_validate(self._json(response))
 
     # -- contract-resolved input limits (OMN-18294) -------------------------
-
-    def _refuse_oversize_prompt(self, prompt: str) -> None:
-        """Refuse locally, before the network, when the ceiling is known.
-
-        A customer who exceeds a declared limit should learn that from the
-        limit, not from a round trip. The refusal names both numbers: the
-        ceiling alone does not tell you how far over you are, and the measured
-        size alone does not tell you what you broke.
-
-        Silent when the ceiling is unknown — see :meth:`_prompt_max_length`.
-        """
-        limit = self._prompt_max_length()
-        if limit is None or len(prompt) <= limit:
-            return
-        raise ModelOnexError(
-            f"the prompt is {len(prompt)} characters and this gateway's "
-            f"'delegation-inference' contract declares a maximum of {limit} "
-            f"for the 'prompt' field, so it would be refused at submission. "
-            f"Shorten the prompt by {len(prompt) - limit} characters, or split "
-            f"the work across delegations. Read the live limits with "
-            f"GET {self._base_url}/v1/workflows/contracts.",
-            error_code=EnumCoreErrorCode.INVALID_INPUT,
-        )
 
     def _prompt_max_length(self) -> int | None:
         """The gateway's declared ``prompt`` ceiling, or ``None`` if unknown.

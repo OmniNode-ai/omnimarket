@@ -136,16 +136,25 @@ def main(argv: list[str] | None = None) -> int:
             json.dumps({"ran_at": ran_at, "exit_code": 3, "indeterminate": message}),
         )
         return 3
-    read_timeout = ModelHostMirrorSettings().read_timeout_seconds
+    settings = ModelHostMirrorSettings()
 
     def mirror_stream(stream: Stream) -> ModelHostMirrorResult:
+        state_path = args.state_dir / f"{stream.name}-state.json"
         handler = HandlerWorkLedgerHostMirror(
-            BusLedgerRowsReader(command, read_timeout, stream.kinds)
+            BusLedgerRowsReader(
+                command,
+                settings.read_timeout_seconds,
+                stream.kinds,
+                # A stream with no earlier state is a snapshot: only its lines are written.
+                snapshot_page_size=None
+                if state_path.exists()
+                else settings.snapshot_page_size,
+            )
         )
         return handler.handle(
             ModelHostMirrorRequest(
                 mirror_path=args.registry_root / MIRROR_DIRECTORY / f"{stream.name}.md",
-                state_path=args.state_dir / f"{stream.name}-state.json",
+                state_path=state_path,
                 window_seconds=args.window_seconds or stream.window_seconds,
             )
         )

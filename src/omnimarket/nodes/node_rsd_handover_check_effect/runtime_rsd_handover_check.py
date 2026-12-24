@@ -107,6 +107,8 @@ def build_request(
         workers=settings.workers,
         direct_test_seconds=settings.direct_test_seconds,
         heavy_test_seconds=settings.heavy_test_seconds,
+        ticket_bus_lane=settings.ticket_bus_lane,
+        ticket_read_timeout_s=settings.ticket_read_timeout_s,
         checks=settings.repositories.get(
             repository_of(root), ModelRsdRepositoryChecks()
         ),
