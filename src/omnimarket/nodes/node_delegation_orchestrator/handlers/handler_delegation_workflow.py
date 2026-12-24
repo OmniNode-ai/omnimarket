@@ -136,6 +136,12 @@ from omnimarket.events.provider_quota import (
 from omnimarket.handlers.delegation_sampling_reader import (
     read_model_sampling_settings,
 )
+from omnimarket.handlers.delegation_thinking_control import (
+    SELF_SERVED_TIER,
+    apply_class_sampling,
+    thinking_is_off,
+    with_thinking_off,
+)
 from omnimarket.handlers.hosted_model_retry import next_customer_retry
 from omnimarket.handlers.routing.backend_placement import (
     load_bound_bifrost_placements,
@@ -188,12 +194,6 @@ from omnimarket.inference.provider_response_error import (
 )
 from omnimarket.inference.task_class_authority import (
     resolve_task_class_execution_required,
-)
-from omnimarket.inference.thinking_control import (
-    SELF_SERVED_TIER,
-    apply_class_sampling,
-    thinking_is_off,
-    with_thinking_off,
 )
 from omnimarket.models.delegation.delegation_attempt_lineage import endpoint_host
 from omnimarket.models.delegation.llm_cost_routing.model_llm_delegation_escalation_triggered_event import (

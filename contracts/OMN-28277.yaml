@@ -46,6 +46,15 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/delegation/test_thinking_empty_answer_omn28277.py -k 'scoped or model_entry or class_wide' -q --no-cov"
         cwd: "."
+  - id: "dod-omn28277-overlay-values-on-request"
+    description: "The settings values, applied by the thinking control module, go onto the outbound request."
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/test_delegation_sampling_wiring.py tests/unit/nodes/node_llm_delegation_call_effect/test_anthropic_messages_options_omn27999.py -q --no-cov"
+        cwd: "."
   - id: "dod-omn28277-failed-attempt"
     description: "A cut reply with no answer text is named, failed, and asked once more with thinking off."
     source: "manual"
@@ -71,7 +80,7 @@ dod_evidence:
     source: "manual"
     checks:
       - check_type: "command"
-        check_value: "bash -o pipefail -c 'gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/inference/thinking_control.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -F \"def unbounded_thinking_rungs\"'"
+        check_value: "bash -o pipefail -c 'gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/handlers/delegation_thinking_control.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -F \"def unbounded_thinking_rungs\"'"
         cwd: "."
   - id: "dod-omn28277-integration-proof"
     description: "On a lab host, at the pushed sha, the tests of this change pass."

@@ -28,6 +28,7 @@ from omnibase_core.models.delegation.wire import ModelInferenceIntent
 from omnimarket.cli import cli_explain_routing
 from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
 from omnimarket.handlers import delegation_sampling_reader as reader
+from omnimarket.handlers import delegation_thinking_control as thinking_control
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.handlers.routing.delegation_backend_resolution import (
     ModelResolvedDelegationBackend,
@@ -36,7 +37,6 @@ from omnimarket.handlers.routing.measured_correct_ceiling import CODE_BUDGET_OVE
 from omnimarket.handlers.routing.routing_tiers_path import (
     ROUTING_TIERS_PACKAGED_DEFAULT_PATH,
 )
-from omnimarket.inference import thinking_control
 from omnimarket.inference.provider_finish_reason import (
     REASONING_ONLY_TRUNCATION_ERROR_MESSAGE,
     TRUNCATED_RESPONSE_ERROR_MESSAGE,

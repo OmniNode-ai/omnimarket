@@ -163,6 +163,13 @@ from omnimarket.handlers.delegation_sampling_reader import (
     read_model_sampling_settings,
     read_sampling_settings,
 )
+from omnimarket.handlers.delegation_thinking_control import (
+    SELF_SERVED_TIER,
+    apply_class_sampling,
+    thinking_is_off,
+    thinking_spent_the_answer,
+    with_thinking_off,
+)
 from omnimarket.handlers.handler_capability_start import (
     ProtocolCapabilityCellReader,
     read_capability_cells,
@@ -257,13 +264,6 @@ from omnimarket.inference.task_class_authority import (
     resolve_task_class_execution_required,
     resolve_task_class_rung_floor_seconds,
     withheld_delegation_refusal,
-)
-from omnimarket.inference.thinking_control import (
-    SELF_SERVED_TIER,
-    apply_class_sampling,
-    thinking_is_off,
-    thinking_spent_the_answer,
-    with_thinking_off,
 )
 from omnimarket.local_deployment.tenant_identity import (
     ensure_install_identity_mirrored,

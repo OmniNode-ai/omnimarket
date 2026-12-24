@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from omnimarket.inference.thinking_control import apply_class_sampling
+from omnimarket.handlers.delegation_thinking_control import apply_class_sampling
 from omnimarket.models.model_delegation_code_budget import ModelClassSampling
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.anthropic_messages import (
     build_messages_payload,

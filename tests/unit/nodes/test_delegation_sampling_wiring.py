@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.handlers.delegation_thinking_control import apply_class_sampling
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.handlers.routing.measured_correct_ceiling import CODE_BUDGET_OVERLAY_ID
-from omnimarket.inference.thinking_control import apply_class_sampling
 from omnimarket.models.model_delegation_code_budget import ModelClassSampling
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
     port_local_delegation_dispatch as port,

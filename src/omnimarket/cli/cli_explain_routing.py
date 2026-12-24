@@ -44,12 +44,12 @@ from pathlib import Path
 from omnimarket.handlers.delegation_sampling_reader import (
     read_model_sampling_settings,
 )
+from omnimarket.handlers.delegation_thinking_control import unbounded_thinking_rungs
 from omnimarket.handlers.routing.backend_placement import load_bound_bifrost_placements
 from omnimarket.handlers.routing.delegation_backend_resolution import (
     load_bifrost_backends_with_provenance,
 )
 from omnimarket.handlers.routing.routing_tiers_path import resolve_routing_tiers_path
-from omnimarket.inference.thinking_control import unbounded_thinking_rungs
 from omnimarket.models.delegation.model_bifrost_overlay_provenance import (
     AUTHORITATIVE_BACKEND_FIELDS,
     ModelBifrostOverlayProvenance,
