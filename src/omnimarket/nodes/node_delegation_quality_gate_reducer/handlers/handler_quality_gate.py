@@ -1520,11 +1520,36 @@ _SENTENCE_LIMIT_RE = re.compile(
 )
 
 
+# OMN-28294: a count asked for as "in N sentences" or "exactly N sentences". It
+# is held as a ceiling. A count per item ("in one sentence each", "explain each
+# tier in one sentence") is not a total and is not read.
+_SENTENCE_COUNT_RE = re.compile(
+    r"\b(?:in\s+exactly|exactly|in)\s+(\d+|" + "|".join(_SENTENCE_LIMIT_WORDS) + r")"
+    r"\s+sentences?\b(?!\s+(?:per|a|each|every|apiece)\b)",
+    re.IGNORECASE,
+)
+_PER_ITEM_RE = re.compile(r"\b(?:each|every)\b", re.IGNORECASE)
+_SENTENCE_END_RE = re.compile(r"[.!?]\s|\n")
+
+
+def _total_sentence_count(prompt: str) -> re.Match[str] | None:
+    """The first "in N" / "exactly N sentences" that counts the whole answer."""
+    for match in _SENTENCE_COUNT_RE.finditer(prompt):
+        lead = _SENTENCE_END_RE.split(prompt[: match.start()])[-1]
+        if _PER_ITEM_RE.search(lead) is None:
+            return match
+    return None
+
+
 def _sentence_limit(prompt: str | None) -> int | None:
-    """The first "at most N sentences" limit the prompt states, if any."""
+    """The sentence count the prompt holds the answer to, if it states one.
+
+    An "at most N" or "no more than N" ceiling is read first; otherwise the first
+    "in N sentences" or "exactly N sentences".
+    """
     if prompt is None:
         return None
-    match = _SENTENCE_LIMIT_RE.search(prompt)
+    match = _SENTENCE_LIMIT_RE.search(prompt) or _total_sentence_count(prompt)
     if match is None:
         return None
     raw = match.group(1).lower()
