@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-25856
 title: A timed-out DoD verify command check kills its whole process tree
 summary: The evidence collector runs each command check in its own process group and kills the group when the check times out, so a check's uv and pytest children no longer outlive it inside the runtime container.
-delivers: [AC4]
+delivers: [AC16]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -13,6 +13,11 @@ context:
         criterion_hash: "5cbdefa5dc532ae736fadcc076c6384f9a3c2dafe45a9ccf9d09f57f00146199"
         proposed_by: lane=q-g6910-2125c
 requirements:
+- id: req-omn25856-recorded-ticket-copy-current
+  statement: The recorded ticket copy of the criteria drift tests carries the criteria a contract of this ticket may bind.
+  acceptance:
+  - id: AC16
+    statement: 'AC16: the recorded ticket copy that the two OMN-25856 criteria drift tests compare against carries AC15 and AC16, so a contract that binds either label reports no deleted label -- falsifier: tests/unit/contracts/test_omn25856_criteria_bindings_current.py or tests/unit/contracts/test_omn25856_live_criteria_drift.py reports a deleted label, or the recorded copy has no AC15 line'
 - id: req-omn25856-check-process-group
   statement: A DoD verify command check that exceeds its time budget leaves no process of its own running, so it cannot hold the runtime container's CPU quota against the event loop.
   acceptance:
@@ -47,6 +52,18 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+- id: dod-omn25856-ac16-recorded-ticket-copy
+  description: The two criteria drift tests report no deleted label over this contract, and the recorded ticket copy has an AC15 line. This proves the copy only, not the behaviour AC15 names.
+  source: manual
+  binds_ac:
+  - AC16
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/contracts/test_omn25856_criteria_bindings_current.py tests/unit/contracts/test_omn25856_live_criteria_drift.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  - check_type: command
+    check_value: 'grep -c "AC15: in node_linear_ticket_write_effect" tests/unit/contracts/fixtures_omn25856/criteria_OMN-25856.txt'
+    cwd: .
 - id: dod-omn25856-ac12-byok-writer-identity
   description: The intake store is built from the writer identity when both writer variables are set, from the process identity when neither is, and a half-set pair refuses without echoing a value.
   source: manual
