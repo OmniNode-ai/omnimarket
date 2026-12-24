@@ -18,6 +18,9 @@ from omnimarket.enums.enum_agent_message_verification_reason import (
 )
 from omnimarket.handlers.agent_message.signature import verify_signature
 from omnimarket.models.agent_message.model_agent_message import ModelAgentMessage
+from omnimarket.models.agent_message.model_registered_agent_sender import (
+    ModelRegisteredAgentSender,
+)
 from omnimarket.nodes.node_agent_message_effect.protocols import (
     ProtocolAgentSenderRegistry,
 )
@@ -50,6 +53,29 @@ def validation_detail(exc: ValidationError) -> str:
         f"{'.'.join(str(part) for part in err['loc']) or 'message'}: {err['msg']}"
         for err in exc.errors()
     )
+
+
+class PerReadSenderMemo:
+    """One read's view of the sender registry: each sender and the cutover flag are asked of it once.
+
+    A registry answer is a round trip to the settings store, and a topic holds many messages from few senders. The
+    answers are dropped with this object, so a revocation or a cutover is seen by the next read.
+    """
+
+    def __init__(self, registry: ProtocolAgentSenderRegistry) -> None:
+        self._registry = registry
+        self._senders: dict[str, ModelRegisteredAgentSender | None] = {}
+        self._accepts_legacy: bool | None = None
+
+    async def lookup(self, name: str) -> ModelRegisteredAgentSender | None:
+        if name not in self._senders:
+            self._senders[name] = await self._registry.lookup(name)
+        return self._senders[name]
+
+    async def accepts_legacy(self) -> bool:
+        if self._accepts_legacy is None:
+            self._accepts_legacy = await self._registry.accepts_legacy()
+        return self._accepts_legacy
 
 
 class AgentMessageVerifier:
@@ -117,6 +143,7 @@ __all__: list[str] = [
     "SUPPORTED_SCHEMA_VERSIONS",
     "AgentMessageVerificationError",
     "AgentMessageVerifier",
+    "PerReadSenderMemo",
     "classify_validation_error",
     "validation_detail",
 ]

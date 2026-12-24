@@ -3,6 +3,7 @@ ticket_id: OMN-24239
 title: Each open host drift item past its limit gets one owned fix lane
 summary: A new effect node reads the host drift checker's open items, renders each as the FRICTION row the alarm owner responder reads, and starts one lane per cause that no live lane covers, through the remote-lane runner. The runner path, the bounds, the actor and the paths are the node's overlay; the unit that runs it is declared in the registry units installer, so the dispatch command is no longer set by hand.
 delivers:
+- AC32
 - AC27
 is_seam_ticket: false
 interface_change: false
@@ -39,6 +40,11 @@ requirements:
   acceptance:
   - id: AC27
     statement: 'AC27: isolated: node_secret_store_effect writes a lane credential map (one entry per declared credential ref with username and password) from stored names a contract binding declares, mode 0600, and its receipt carries names and digests only -- falsifier: uv run pytest tests/unit/nodes/node_secret_store_effect/test_lane_credential_map_omn24239.py -q fails at the merge base, and fails when a value appears in the receipt or one of the stored names is absent and a file is still written'
+- id: req-omn24239-reader-rows-parts
+  statement: A long rows window taken to a file is read in parts, and a part that is not read makes the whole answer unread.
+  acceptance:
+  - id: AC32
+    statement: 'AC32: isolated: with --out, a rows window longer than a part is read as consecutive parts and a failed part answers unreadable -- falsifier: uv run pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_rows_parts_omn24239.py -q fails at the merge base and passes on the change'
 evidence_requirements:
 - kind: tests
   description: The tests of the owner dispatch node and of its installer unit pass.
@@ -236,3 +242,12 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24239-c15-c28 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_golden_chain_c15_check_trigger_effect.py tests/test_golden_chain_c28_check_trigger_effect.py tests/unit/nodes/node_c15_check_trigger_effect tests/unit/nodes/node_c28_check_trigger_effect -q --no-cov -n 0
+- id: dod-omn24239-reader-rows-parts
+  description: The reader takes a rows window longer than a part to a file as consecutive parts, asks a failed part again and answers unreadable when it still is not read; a read without --out is unchanged. The new cases fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC32
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_rows_parts_omn24239.py -q --no-cov -n 0 -p no:cacheprovider
+    cwd: .
