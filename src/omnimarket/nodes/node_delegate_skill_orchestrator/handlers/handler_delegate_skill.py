@@ -55,7 +55,10 @@ from omnimarket.enums.enum_delegation_handback_reason import (
 from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
 from omnimarket.enums.enum_secret_source import EnumSecretSource
 from omnimarket.enums.enum_usage_source import EnumUsageSource
-from omnimarket.handlers.execution_budget_overlay import execution_budget_source
+from omnimarket.handlers.execution_budget_overlay import (
+    budget_evidence_for,
+    execution_budget_source,
+)
 from omnimarket.inference.task_class_authority import (
     resolve_task_class_execution_budget,
 )
@@ -1887,13 +1890,8 @@ class HandlerDelegateSkill:
             if requested_timeout_seconds is None
             else requested_timeout_seconds
         )
-        budget_evidence = ModelDelegationBudgetEvidence(
-            requested_timeout_seconds=requested_timeout_seconds,
-            task_class_timeout_ceiling_seconds=timeout_ceiling_seconds,
-            execution_timeout_seconds=execution_timeout_seconds,
-            terminal_delivery_margin_seconds=(
-                execution_budget.terminal_delivery_margin_seconds
-            ),
+        budget_evidence = budget_evidence_for(
+            execution_budget, budget_source, requested_timeout_seconds
         )
         # OMN-21326: a caller who named a timeout is answered inside it plus the
         # declared grace. The delivery margin stays the allowance for a run
@@ -2290,6 +2288,12 @@ def _request_reap_context(
         ceiling if requested is None or requested > ceiling else requested
     )
     config = process_delegation_reaper_config()
+    source = execution_budget_source(request.task_type)
+    evidence = (
+        None
+        if requested is not None and requested > ceiling
+        else budget_evidence_for(budget, source, requested)
+    )
     return ModelDelegationReapContext(
         correlation_id=request.correlation_id,
         task_type=request.task_type,
@@ -2300,6 +2304,8 @@ def _request_reap_context(
         provenance=request.provenance,
         runtime_instance_id=DELEGATION_RUNTIME_INSTANCE_ID,
         request=request,
+        budget_evidence=evidence,
+        budget_source=source,
         # Grace is the whole recovery window after execution. Adding the
         # caller's delivery margin again delays recovery beyond budget + grace.
         deadline_at=datetime.now(UTC)

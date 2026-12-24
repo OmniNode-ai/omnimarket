@@ -16,6 +16,10 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import yaml
+from omnibase_core.enums.enum_delegation_ceiling_source import (
+    EnumDelegationCeilingSource,
+)
+from omnibase_core.models.delegation.wire import ModelDelegationBudgetEvidence
 from pydantic import ValidationError
 
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError, find_node_overlay
@@ -156,6 +160,36 @@ def execution_budget_source(
         return None
 
 
+def budget_evidence_for(
+    budget: ModelTaskClassExecutionBudget,
+    source: str | None,
+    requested_timeout_seconds: int | None,
+) -> ModelDelegationBudgetEvidence:
+    """The limit a run is held to, naming an overlay or stored ceiling as one.
+
+    ``requested_timeout_seconds`` must not exceed the class ceiling: a caller
+    refused for that has no execution limit to record.
+    """
+    overlaid = source is not None and (
+        source.startswith("overlay:") or "+settings_store:" in source
+    )
+    ceiling = budget.task_class_timeout_ceiling_seconds
+    return ModelDelegationBudgetEvidence(
+        requested_timeout_seconds=requested_timeout_seconds,
+        task_class_timeout_ceiling_seconds=ceiling,
+        execution_timeout_seconds=(
+            ceiling if requested_timeout_seconds is None else requested_timeout_seconds
+        ),
+        terminal_delivery_margin_seconds=budget.terminal_delivery_margin_seconds,
+        ceiling_source=(
+            EnumDelegationCeilingSource.OVERLAY
+            if overlaid
+            else EnumDelegationCeilingSource.PACKAGED
+        ),
+        ceiling_overlay_ref=source if overlaid else None,
+    )
+
+
 def largest_execution_budget(
     environ: Mapping[str, str] | None = None,
 ) -> ModelResolvedExecutionBudget | None:
@@ -184,6 +218,7 @@ def largest_execution_budget(
 
 __all__ = [
     "EXECUTION_BUDGET_OVERLAY_ID",
+    "budget_evidence_for",
     "execution_budget_source",
     "largest_execution_budget",
     "load_execution_budget_overlay",
