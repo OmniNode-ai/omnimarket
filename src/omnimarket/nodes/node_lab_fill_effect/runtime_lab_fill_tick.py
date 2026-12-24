@@ -95,12 +95,18 @@ from omnimarket.nodes.node_lab_fill_effect.models.model_lab_fill_work_sources im
     ModelLabFillWorkSource,
     ModelLabFillWorkSources,
 )
+from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_adapters import (
+    LocalLiveChecks,
+)
 from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_live_work import (
     SOURCE_INTEGRATION,
     LiveWorkRead,
     LiveWorkRows,
     LiveWorkSourceError,
     read_live_work,
+)
+from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_ticket_read_command import (
+    ticket_facts_reader,
 )
 from omnimarket.nodes.node_lab_fill_effect.select_entry import main as run_select_entry
 from omnimarket.nodes.node_lab_fill_effect.tick_entry import main as run_tick_entry
@@ -496,7 +502,11 @@ def run_once(
         live = LiveWorkRows(rows)
         ticker = HandlerLabFillTick(
             approved=live,
-            launch=HandlerLabFillLaunch(approved=live, appender=appender_or_unwired()),
+            launch=HandlerLabFillLaunch(
+                approved=live,
+                checks=LocalLiveChecks(ticket_facts_reader(environ)),
+                appender=appender_or_unwired(),
+            ),
         )
     return run_tick_entry(
         stdin=io.StringIO(request.model_dump_json()),

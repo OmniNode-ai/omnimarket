@@ -27,6 +27,9 @@ from omnimarket.nodes.node_lab_fill_effect.handlers.handler_lab_fill_select impo
 from omnimarket.nodes.node_lab_fill_effect.handlers.handler_lab_fill_tick import (
     HandlerLabFillTick,
 )
+from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_ticket_read_command import (
+    CommandTicketFactsReader,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_lab_fill_run import (
     HandlerLabFillRun,
 )
@@ -58,8 +61,10 @@ def test_the_scheduled_launch_step_places_the_planned_work(
     env = write_unit(tmp_path)
     write_snapshot(tmp_path)
     lanes = FakeRunner()
+    wired: list[Any] = []
 
     def launch(**ports: Any) -> HandlerLabFillLaunch:
+        wired.append(ports["checks"])
         return HandlerLabFillLaunch(
             approved=ports["approved"],
             merged=FakeMerged(),
@@ -84,7 +89,7 @@ def test_the_scheduled_launch_step_places_the_planned_work(
             assert module == runtime_lab_fill_tick.__name__
             code = runtime_lab_fill_tick.main(
                 args,
-                environ=env,
+                environ={**env, **step_env},
                 clock=clock_at(0),
                 selector=HandlerLabFillSelect(FakeLedgerRows()),
                 stdout=out,
@@ -105,3 +110,5 @@ def test_the_scheduled_launch_step_places_the_planned_work(
     launched = json.loads(result.launch_output)
     assert launched["outcome"] != "approved-work-unreadable", launched["detail"]
     assert launched["placed"] == len(lanes.calls) > 0
+    # The launch step's ticket check reads through the command its step environment declares.
+    assert isinstance(wired[0]._facts, CommandTicketFactsReader)
