@@ -16,9 +16,9 @@ from typing import Any, cast
 
 import pytest
 
-from omnimarket.handlers import projection_table_pool
-from omnimarket.handlers.projection_table_pool import BoundedPool
+from omnimarket.projection import table_pool
 from omnimarket.projection.models import ProjectionTableConfig
+from omnimarket.projection.table_pool import BoundedPool
 from omnimarket.projection.table_reader import (
     DEFAULT_DSN_ENV,
     TableRowSource,
@@ -90,9 +90,9 @@ def _topics() -> dict[str, ProjectionTableConfig]:
 
 
 def _source(pool: _Pool, monkeypatch: pytest.MonkeyPatch) -> TableRowSource:
-    monkeypatch.setattr(projection_table_pool, "_HELD_LIMIT_SECONDS", 0.2)
-    monkeypatch.setattr(projection_table_pool, "_ROLLBACK_LIMIT_SECONDS", 0.2)
-    monkeypatch.setattr(projection_table_pool, "_QUEUE_LIMIT_SECONDS", 0.2)
+    monkeypatch.setattr(table_pool, "_HELD_LIMIT_SECONDS", 0.2)
+    monkeypatch.setattr(table_pool, "_ROLLBACK_LIMIT_SECONDS", 0.2)
+    monkeypatch.setattr(table_pool, "_QUEUE_LIMIT_SECONDS", 0.2)
     source = TableRowSource(environ={DEFAULT_DSN_ENV: "postgresql://unused/db"})
 
     async def _pool(cfg: ProjectionTableConfig) -> Any:

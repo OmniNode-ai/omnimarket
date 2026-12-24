@@ -61,7 +61,6 @@ from omnimarket.handlers.projection_table_page_view import (
 from omnimarket.handlers.projection_table_page_view import (
     TablePageView as TablePageView,
 )
-from omnimarket.handlers.projection_table_pool import POOL_MAX_SIZE, BoundedPool
 from omnimarket.handlers.projection_table_sql import (
     UNIQUE_KEY_CATALOGUE_SQL,
     WINDOW_ORDER_ALIAS,
@@ -84,6 +83,7 @@ from omnimarket.handlers.projection_window_instant import (
     window_where_clauses,
 )
 from omnimarket.projection.models import ProjectionTableConfig
+from omnimarket.projection.table_pool import POOL_MAX_SIZE, BoundedPool
 from omnimarket.projection.tenant_isolation import TENANT_GUC
 from omnimarket.projection.tenant_registry_resolution import (
     TENANT_REGISTRY_MIRROR_TABLE,

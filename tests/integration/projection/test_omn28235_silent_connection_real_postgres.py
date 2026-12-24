@@ -19,8 +19,7 @@ from urllib.parse import quote_plus
 
 import pytest
 
-from omnimarket.handlers import projection_table_pool
-from omnimarket.projection import table_reader
+from omnimarket.projection import table_pool, table_reader
 from omnimarket.projection.models import ProjectionTableConfig
 from omnimarket.projection.table_reader import (
     DEFAULT_DSN_ENV,
@@ -130,7 +129,7 @@ async def test_silent_connection_is_dropped_and_readiness_answers_again(
 ) -> None:
     proxy, dsn = proxied
     monkeypatch.setattr(table_reader, "_COMMAND_TIMEOUT_SECONDS", 0.5)
-    monkeypatch.setattr(projection_table_pool, "_HELD_LIMIT_SECONDS", 1.0)
+    monkeypatch.setattr(table_pool, "_HELD_LIMIT_SECONDS", 1.0)
     source = TableRowSource(environ={DEFAULT_DSN_ENV: dsn})
     topics = _topics(12)
     try:
