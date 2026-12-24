@@ -52,6 +52,9 @@ from omnimarket.enums.enum_delegation_end_of_ladder_reason import (
 from omnimarket.enums.enum_delegation_failure_class import (
     EnumDelegationFailureClass,
 )
+from omnimarket.enums.enum_delegation_handback_reason import (
+    EnumDelegationHandbackReason,
+)
 from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
 from omnimarket.enums.enum_secret_source import EnumSecretSource
 from omnimarket.enums.enum_usage_source import EnumUsageSource
@@ -1192,6 +1195,14 @@ def _request_session_id(request: ModelDelegateSkillRequest) -> str | None:
         return None
 
 
+def _handback_text(port_stop_reason: str | None) -> str | None:
+    """Why a typed hand-back happened, in the words the user reads (OMN-27471)."""
+    try:
+        return EnumDelegationHandbackReason(port_stop_reason or "").user_text
+    except ValueError:
+        return None
+
+
 def _response_from_result(
     request: ModelDelegateSkillRequest,
     result: dict[str, object],
@@ -1312,9 +1323,9 @@ def _response_from_result(
     # quota refusal or a rejected key is still told apart there.
     returned_reason: str | None = None
     if returned_to_caller:
+        port_stop_reason = str(result.get("terminal_failure_reason") or "") or None
         returned_reason = resolve_end_of_ladder_reason(
-            attempts,
-            port_stop_reason=str(result.get("terminal_failure_reason") or "") or None,
+            attempts, port_stop_reason=port_stop_reason
         ).value
         terminal_failure_cause = EnumDelegationTerminalFailureCause.RETURNED_TO_CALLER
         if {attempt.failure_class for attempt in attempts} == {
@@ -1330,6 +1341,11 @@ def _response_from_result(
             if last_error
             else f"{RETURNED_TO_CALLER_MESSAGE} (reason: {returned_reason})"
         )
+        # The closed end-of-ladder list reads a declined prompt as a gate veto;
+        # the port's typed hand-back says what the prompt needs.
+        handback_text = _handback_text(port_stop_reason)
+        if handback_text:
+            error_message = f"{error_message}; {handback_text}"
     score_vs_required_bar = _as_quality_score_comparison(
         result.get("score_vs_required_bar")
     )
