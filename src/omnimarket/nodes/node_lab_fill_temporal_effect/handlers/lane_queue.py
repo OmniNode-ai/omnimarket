@@ -56,6 +56,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     named_prs,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
+    NO_HOST,
     ModelPlacementVerdict,
     judge,
 )
@@ -200,6 +201,8 @@ class ModelLaneQueueBounds(BaseModel):
     max_attempts: int = Field(ge=1)
     #: This many no-host or host-fault answers in a row, with no line placed between them, stop the run.
     max_stop_answers_in_a_row: int = Field(ge=1)
+    #: A line's host cell that pins no host: the runner places it on any host with a free slot.
+    pool_host: str = Field(min_length=1)
     #: A run that placed under this share of ``min(room, pending)`` is flagged in its answer.
     shortfall_percent: int = Field(ge=1, le=100)
     #: A started line with no CLAIM is left alone this long: its runner may still be placing the lane.
@@ -921,7 +924,8 @@ def launch_tick(
     uncounted. At most ``fill`` lines are placed (every leased one when it is None), so a run may lease more lines than its
     room and still never pass it: a refused line's slot goes to the next, and the lines left over go back uncounted. A worker that finishes a line takes the next leased one, so a refused line costs only its own attempt. Once
     ``bounds.max_stop_answers_in_a_row`` placements in a row find no host, or that this host cannot place, the lines not
-    yet started go back; a placed line starts the count again."""
+    yet started go back; a placed line starts the count again. A host-pinned line that finds no host asked one host
+    only, so it is not counted."""
     stopped = Event()
     stop_answers = 0
     counting = Lock()
@@ -944,12 +948,14 @@ def launch_tick(
         finally:
             room.settle(placed=held)
 
-    def count(verdict: ModelPlacementVerdict) -> None:
+    def count(verdict: ModelPlacementVerdict, host: str) -> None:
         nonlocal stop_answers
         with counting:
             if verdict.action == "placed":
                 stop_answers = 0
-            elif verdict.stops_run:
+            elif verdict.stops_run and (
+                verdict.reason != NO_HOST or host == bounds.pool_host
+            ):
                 stop_answers += 1
                 if stop_answers >= bounds.max_stop_answers_in_a_row:
                     stopped.set()
@@ -1004,7 +1010,7 @@ def launch_tick(
             attempts=int(row.get("attempts", 0)),
             max_attempts=bounds.max_attempts,
         )
-        count(verdict)
+        count(verdict, line.host)
         if verdict.action == "placed":
             queue.complete(lane, plan.placer)
         else:

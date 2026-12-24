@@ -54,6 +54,18 @@ dod_evidence:
     check_value: uv run pytest tests/nodes/node_claude_code_hook_adapter_effect/test_session_recovery_route.py -q
       --no-cov -p no:randomly -k 'overlay_changes_deadline or row_deadline_not_below_orchestrator_deadline'
     cwd: .
+- id: dod-omn27486-overlay-deadline-startup-time
+  description: The overlay deadline cases run with a 0.9 s settings read and a frozen process clock, so the client
+    gets exactly the overlay's value and runner-dependent startup time is not counted against it. With the real
+    process clock and the same slow read both cases fail.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_claude_code_hook_adapter_effect/test_session_recovery_route.py -q
+      --no-cov -p no:randomly -k overlay_changes_deadline
+    cwd: .
 - id: dod-omn27486-deploy-probe
   description: Deploy probe. The console entry from this checkout prints nothing for an unmarked compact payload
     and the never_started failure line for a marked one whose client cannot load. It fails at the merge base, where

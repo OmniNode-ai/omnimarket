@@ -8,7 +8,7 @@ node_version:
   major: 1
   minor: 0
   patch: 0
-description: Aggregates declared broker ACL grants and reconciles them with the broker through SSH, listing live rows before changes and reading them back after apply; reconcile also removes live rows of its own managed logins that no declaration holds, inside the configured removal scope only.
+description: Aggregates declared broker ACL grants and reconciles them with the broker (rpk inside its Kubernetes pod, or on the broker host), listing live rows before changes and reading them back after apply; reconcile also removes live rows of its own managed logins that no declaration holds, inside the configured removal scope only.
 # The omnimarket driver is the default; an explicit request command uses the legacy path.
 broker_acl_reconcile:
   reconcile_command_env: ONEX_ACL_RECONCILE_COMMAND
@@ -46,6 +46,15 @@ broker_acl_declaration:
   lane: dev
   host: dev-lane-broker
   compose_project: omnibase-infra
+  # Where the development broker runs. When declared, rpk runs inside this pod with the login the pod already holds
+  # (DEV_KAFKA_SASL_USERNAME and DEV_KAFKA_SASL_PASSWORD in its environment) and no docker command is built. The
+  # principals overlay (the settings store or a file) may name another target under broker_kubernetes. The host that
+  # runs rpk needs a kubeconfig that may get deployments, list pods and create pods/exec in this namespace.
+  broker_kubernetes:
+    namespace: lab-bus
+    deployment: dev-bus-redpanda
+    container: redpanda
+  # The next cells serve only a broker run by docker on the broker host, and the command override's declaration shape.
   broker_container: omnibase-infra-redpanda
   superuser_source_container: omnibase-infra-redpanda-sasl-enable
   # The declared secret source: DEV_KAFKA_SASL_USERNAME and DEV_KAFKA_SASL_PASSWORD are read by name from this
