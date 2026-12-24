@@ -5495,6 +5495,7 @@ jobs:
           uv run pytest
           tests/unit/nodes/node_bus_model_seam_check_effect
           tests/test_golden_chain_bus_model_seam_check_effect.py
+          tests/ci/test_omn23995_bus_model_seam_hook_reach.py
           -q -p no:randomly
       - name: Every bus model has a consumer that reads its shape
         run: uv run python -m omnimarket.nodes.node_bus_model_seam_check_effect
