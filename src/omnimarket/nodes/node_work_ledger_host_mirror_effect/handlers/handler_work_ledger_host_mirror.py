@@ -18,7 +18,8 @@ A failed read keeps the pages already recorded and appends nothing more.
 A tick that found no watermark has no earlier mirror and may be the only one: the lab fill pod runs it once on an empty
 directory and ends its whole pass on a failure (OMN-27381). Such a tick asks a timed-out read again, ``timeout_rereads``
 times in all; the ledger reader's replacement leaves it without a ready pod for longer than one read's bound. A tick
-that resumes a mirror asks once, because the next tick is its retry and its run limit holds one read.
+that resumes a mirror asks a timed-out read at most once more, and only while ``resume_reread_budget_seconds`` leaves room
+for it: leaving it to the next tick put a row 120 s later and past the 300 s bound.
 """
 
 from __future__ import annotations
@@ -45,6 +46,9 @@ from omnimarket.nodes.node_work_ledger_host_mirror_effect.protocols import (
     ModelLedgerRow,
     ProtocolLedgerRowsReader,
 )
+
+# A re-ask with less than this left would only be cut off: an answered read takes a few seconds.
+_MIN_REREAD_SECONDS = 10.0
 
 
 def _atomic_write(path: Path, text: str) -> None:
@@ -83,7 +87,11 @@ class HandlerWorkLedgerHostMirror:
         detail = ""
         failed = False
         slowest = 0.0
-        rereads = request.timeout_rereads if watermark is None else 0
+        resumed = watermark is not None
+        rereads = 0 if resumed else request.timeout_rereads
+        tick_started = time.monotonic()
+        # Set for the one re-ask of a resumed tick: what is left of its budget.
+        bound: float | None = None
         reread = 0
         page_reads = 0
         while True:
@@ -93,15 +101,31 @@ class HandlerWorkLedgerHostMirror:
             started = time.monotonic()
             page_reads += 1
             try:
-                page = self._reader.read_rows(
-                    since=since, cursor=cursor, page_size=request.page_size
-                )
+                if bound is None:
+                    page = self._reader.read_rows(
+                        since=since, cursor=cursor, page_size=request.page_size
+                    )
+                else:
+                    left, bound = bound, None
+                    page = self._reader.read_rows(
+                        since=since,
+                        cursor=cursor,
+                        page_size=request.page_size,
+                        timeout_seconds=left,
+                    )
             except LedgerReadError as exc:
                 slowest = max(slowest, time.monotonic() - started)
                 timed_out = isinstance(exc, LedgerReadTimeoutError)
                 if timed_out and reread < rereads:
                     reread += 1
                     continue
+                if timed_out and resumed and reread == 0:
+                    left = request.resume_reread_budget_seconds - (
+                        time.monotonic() - tick_started
+                    )
+                    if left >= _MIN_REREAD_SECONDS:
+                        reread, bound = 1, left
+                        continue
                 failed, detail = True, str(exc)
                 if timed_out:
                     detail = (

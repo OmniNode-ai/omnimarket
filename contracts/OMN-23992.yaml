@@ -1,5 +1,10 @@
 schema_version: 1.0.0
 ticket_id: OMN-23992
+delivers:
+- AC1
+- AC2
+- AC3
+- AC4
 title: 'Consumer group guard: state in a reducer, reaps as checked commands, lag reading'
 summary: A reducer node holds the state of a bus's consumer groups (state, first census time of the current unbroken Empty run, the names Empty past the overlay bound) so no file is needed. A new reap
   effect takes a typed command that proves a reducer decided it, refuses a command decided from a file or hand-built list, deletes in batches and reads the groups back. The guard effect gains a census
@@ -71,13 +76,14 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/nodes/node_consumer_group_guard_effect/test_reap_chain_events.py tests/nodes/node_consumer_group_reap_effect/test_seam_reducer.py tests/nodes/node_consumer_group_guard_effect/test_census_event.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn23992-ac4
-  description: Every setting is a required overlay value with no default and an absent key refuses the load, for the reducer and for the reap effect.
+  description: Every setting is a required overlay value with no default and an absent key refuses the load, for the reducer, for the reap effect and for the lag bar (lag.ceiling.max_lag of the lab alarm
+    node, which takes the lag reading).
   source: manual
   binds_ac:
   - AC4
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_consumer_group_state_reducer/test_overlay.py tests/nodes/node_consumer_group_reap_effect/test_contract.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run --frozen pytest tests/nodes/node_consumer_group_state_reducer/test_overlay.py tests/nodes/node_consumer_group_reap_effect/test_contract.py tests/nodes/node_lab_alarm/test_lab_alarm_lag_ceiling_omn26609.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn23992-ac5
   description: The integrated reading is taken in the running runtime after this change is deployed; the tests at the head stand behind the code half.

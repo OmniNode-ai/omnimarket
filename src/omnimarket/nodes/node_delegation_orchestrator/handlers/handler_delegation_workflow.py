@@ -165,6 +165,7 @@ from omnimarket.inference.protocol_config import (
 from omnimarket.inference.provider_finish_reason import (
     TRUNCATED_RESPONSE_FAILURE_MARKER,
     TRUNCATION_CHECK_NAME,
+    parse_finish_reason,
 )
 from omnimarket.inference.provider_quota_observation import (
     build_quota_observation,
@@ -754,6 +755,20 @@ def _attempt_customer_key_ref(
     return ref if is_tenant_credential_ref(ref) else None
 
 
+def _attempt_finish_reason(
+    result: ModelQualityGateResult, workflow: DelegationWorkflowState
+) -> EnumProviderFinishReason:
+    """The finish reason an attempt records: the gate's, else the model-call step's.
+
+    OMN-27474 AC39. On the bus path the gate is told no finish reason (its verdict says
+    ABSENT), while the model-call step read the provider's. A reason the gate was told
+    always wins; ABSENT from both stays ABSENT, never a guessed "stop".
+    """
+    if result.finish_reason is not EnumProviderFinishReason.ABSENT:
+        return result.finish_reason
+    return workflow.inference_finish_reason
+
+
 def _record_inference_response(
     workflow: DelegationWorkflowState,
     response: ModelInferenceResponseData,
@@ -797,6 +812,10 @@ def _record_inference_response(
     workflow.inference_credential_source = getattr(response, "credential_source", None)
     workflow.inference_provider_reported_cost_usd = getattr(
         response, "provider_reported_cost_usd", None
+    )
+    # OMN-27474 AC39: absent on an omnibase_core that does not carry it (ABSENT, unchanged).
+    workflow.inference_finish_reason = parse_finish_reason(
+        getattr(response, "finish_reason", None)
     )
     workflow.response_contract_evidence = response.response_contract_evidence
 
@@ -1670,9 +1689,13 @@ def _outbound_user_prompt(
         # OMN-19432: a class that declares ``prompt_shape: facts_first`` states
         # the facts computed from the prompt before it; the prompt follows
         # unchanged, and a class that declares nothing gets it byte-identical.
-        prompt=state_prompt_for_task_class(
-            prompt=_prompt_with_context_pack(workflow.request, prompt),
-            task_class=workflow.request.task_type,
+        # OMN-21119: the facts are the caller's prompt's alone and follow the
+        # pack, so nothing per-request precedes the pack's stable blocks.
+        prompt=_prompt_with_context_pack(
+            workflow.request,
+            state_prompt_for_task_class(
+                prompt=prompt, task_class=workflow.request.task_type
+            ),
         ),
         acceptance_directives=acceptance,
         text_shape_instruction=text_shape_instruction,
@@ -2478,6 +2501,9 @@ def _unconstructible_terminal(
     return ModelDelegationFailed(
         correlation_id=inputs.correlation_id,
         task_type=inputs.task_type,
+        # OMN-22221: attribution is not optional evidence. The projection writer
+        # refuses a terminal with no tenant (OMN-20651).
+        tenant_id=inputs.tenant_id,
         model_used=inputs.model_used,
         endpoint_url=inputs.endpoint_url,
         content=inputs.content,
@@ -2711,6 +2737,9 @@ class DelegationWorkflowState:
     # OMN-27474 r6: the charge the provider stated for the recorded call (OpenRouter usage.cost);
     # None when it stated none. Cleared with the rest of the inference state.
     inference_provider_reported_cost_usd: Decimal | None = None
+    # OMN-27474 AC39: why the provider stopped on the recorded call, as the model-call step
+    # reported it; ABSENT when it reported none. Cleared with the rest of the inference state.
+    inference_finish_reason: EnumProviderFinishReason = EnumProviderFinishReason.ABSENT
     # OMN-13644: context-pack hash captured ONCE at request acceptance so it
     # persists onto EVERY terminal (COMPLETED and FAILED/ESCALATED) — escalation
     # re-routing or prompt-text loss between attempts must NOT drop it. Reading it
@@ -3044,6 +3073,21 @@ class HandlerDelegationWorkflow:
             return None
         started_at = datetime.fromtimestamp(workflow.started_at_ns / 1e9, UTC)
         return started_at, str(workflow.request.task_type)
+
+    def recorded_route_candidates(self, correlation_id: UUID) -> tuple[str, ...]:
+        """The models this delegation's route chose from, in the route's order.
+
+        OMN-27474 AC39. An own-key route names its key's ordered models
+        (``model_candidates``); a route that names none, or a correlation this
+        process does not hold, gives none. Never derived from anything else.
+        """
+        workflow = self._workflows.get(correlation_id)
+        if workflow is None:
+            return ()
+        decision = workflow.routing_decision or workflow.last_served_routing_decision
+        if decision is None:
+            return ()
+        return tuple(decision.model_candidates)
 
     def recorded_tenant_id(self, correlation_id: UUID) -> str | None:
         """Return the tenant this delegation recorded, for the ENVELOPE stamp.
@@ -4318,6 +4362,7 @@ class HandlerDelegationWorkflow:
                 workflow.inference_content = None
                 workflow.inference_model_used = None
                 workflow.inference_provider_reported_cost_usd = None
+                workflow.inference_finish_reason = EnumProviderFinishReason.ABSENT
                 workflow.inference_intent_in_flight = False
                 workflow.routing_decision = None
 
@@ -5053,8 +5098,9 @@ class HandlerDelegationWorkflow:
                     acceptance_reason=acceptance_reason,
                     attempted_at=datetime.now(UTC),
                     routing_decision_id=(workflow.routing_decision.selected_backend_id),
-                    # OMN-19436: what the gate was told about this response.
-                    finish_reason=result.finish_reason,
+                    # OMN-19436: what the gate was told about this response;
+                    # OMN-27474 AC39: else what the model-call step reported.
+                    finish_reason=_attempt_finish_reason(result, workflow),
                     reasoning_preamble_rule=result.reasoning_preamble_rule or None,
                     rubric_verdict=rubric_verdict,
                 ),
@@ -5139,8 +5185,9 @@ class HandlerDelegationWorkflow:
                 if hasattr(result, "evaluated_at") and result.evaluated_at is not None
                 else datetime.now(UTC),
                 routing_decision_id=workflow.routing_decision.selected_backend_id,
-                # OMN-19436: what the gate was told about this response.
-                finish_reason=result.finish_reason,
+                # OMN-19436: what the gate was told about this response;
+                # OMN-27474 AC39: else what the model-call step reported.
+                finish_reason=_attempt_finish_reason(result, workflow),
                 reasoning_preamble_rule=result.reasoning_preamble_rule or None,
                 rubric_verdict=rubric_verdict,
                 failure_class=(
@@ -5283,6 +5330,7 @@ class HandlerDelegationWorkflow:
             workflow.inference_content = None
             workflow.inference_model_used = None
             workflow.inference_provider_reported_cost_usd = None
+            workflow.inference_finish_reason = EnumProviderFinishReason.ABSENT
             workflow.inference_intent_in_flight = False
             workflow.routing_decision = None
 
@@ -5444,6 +5492,7 @@ class HandlerDelegationWorkflow:
         workflow.inference_content = None
         workflow.inference_model_used = None
         workflow.inference_provider_reported_cost_usd = None
+        workflow.inference_finish_reason = EnumProviderFinishReason.ABSENT
         workflow.inference_intent_in_flight = False
         workflow.routing_decision = None
         self._advance(workflow, EnumDelegationState.ROUTED)
@@ -5500,6 +5549,7 @@ class HandlerDelegationWorkflow:
         workflow.inference_content = None
         workflow.inference_model_used = None
         workflow.inference_provider_reported_cost_usd = None
+        workflow.inference_finish_reason = EnumProviderFinishReason.ABSENT
         workflow.inference_intent_in_flight = False
         workflow.routing_decision = None
         self._advance(workflow, EnumDelegationState.ROUTED)
@@ -5554,6 +5604,7 @@ class HandlerDelegationWorkflow:
         workflow.inference_content = None
         workflow.inference_model_used = None
         workflow.inference_provider_reported_cost_usd = None
+        workflow.inference_finish_reason = EnumProviderFinishReason.ABSENT
         workflow.inference_intent_in_flight = False
         workflow.routing_decision = None
         self._advance(workflow, EnumDelegationState.ROUTED)
@@ -5659,6 +5710,7 @@ class HandlerDelegationWorkflow:
         workflow.inference_content = None
         workflow.inference_model_used = None
         workflow.inference_provider_reported_cost_usd = None
+        workflow.inference_finish_reason = EnumProviderFinishReason.ABSENT
         workflow.inference_intent_in_flight = False
         workflow.routing_decision = None
         self._advance(workflow, EnumDelegationState.ROUTED)

@@ -55,9 +55,6 @@ import json
 import logging
 import os
 import subprocess
-import urllib.error
-import urllib.parse
-import urllib.request
 from typing import Final
 from uuid import uuid4
 
@@ -66,7 +63,6 @@ from omnibase_core.validators.no_unguarded_git_subprocess import (
     scrub_git_location_env,
 )
 
-from omnimarket.config.service_endpoints import LINEAR_GRAPHQL_URL
 from omnimarket.delegated_test_loop.must_fail_models import (
     ModelPrChangedFile,
     ModelPrDiffFacts,
@@ -2087,19 +2083,14 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
 # receipt_tracked, contract_cites_merge_commit and contract_on_occ_main checks
 # the dod_verify skill advertises never ran when an operator invoked it. This
 # EFFECT owns the gate's production probes and its two non-GitHub inputs (the
-# ticket's Linear description and labels). Every probe reads the canonical
+# ticket's description, read over the bus). Every probe reads the canonical
 # clones and the PR watcher's state first, through HandlerDodEvidenceGithubEffect
 # and its local source; ``gh`` answers only what they do not hold. The probes
 # keep the gate's fail-closed contract: an unreadable fact is ``None``, an empty
 # tuple or ``False``, never an affirmative answer.
 # ---------------------------------------------------------------------------
 
-LINEAR_API_KEY_ENV: Final[str] = "LINEAR_API_KEY"
 _GATE_GIT_TIMEOUT_S: Final[int] = 60
-_LINEAR_TIMEOUT_S: Final[int] = 30
-_TICKET_QUERY: Final[str] = (
-    "query($id: String!) { issue(id: $id) { description labels { nodes { name } } } }"
-)
 
 
 def _gate_git(repo_path: str, *args: str) -> tuple[int, str]:
@@ -2149,44 +2140,24 @@ class HandlerDurableEvidenceGateEffect:
             result=result, ticket_read_detail=ticket_detail
         )
 
-    # ------------------------------------------------------------ Linear
+    # ------------------------------------------------------------ Ticket read
 
     @staticmethod
     def read_ticket(ticket_id: str) -> tuple[str, frozenset[str], str]:
-        """The ticket's description and label names, and why when unreadable.
+        """Read the ticket's description over the bus; the node's read answers no labels.
 
-        Read with ``$LINEAR_API_KEY`` (the lab hosts' Linear credential). An
-        unreadable ticket yields an empty description and no labels, which the
-        gate refuses on every path that needs them.
+        Label-only gate checks therefore see no labels; dod_verify verdict
+        checks are unaffected.
         """
-        api_key = os.environ.get(LINEAR_API_KEY_ENV, "")
-        if not api_key:
-            return "", frozenset(), f"{LINEAR_API_KEY_ENV} is not set"
-        request = urllib.request.Request(
-            LINEAR_GRAPHQL_URL,
-            data=json.dumps(
-                {"query": _TICKET_QUERY, "variables": {"id": ticket_id}}
-            ).encode("utf-8"),
-            headers={"Authorization": api_key, "Content-Type": "application/json"},
+        from omnimarket.nodes.node_dod_verify.services.criteria_ticket_read import (
+            contract_ticket_reader,
         )
-        try:
-            timeout_s = clamp_to_budget(_LINEAR_TIMEOUT_S)
-            with urllib.request.urlopen(request, timeout=timeout_s) as response:
-                payload = json.loads(response.read().decode("utf-8"))
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-            return "", frozenset(), f"Linear read failed: {type(exc).__name__}"
-        data = payload.get("data") if isinstance(payload, dict) else None
-        issue = data.get("issue") if isinstance(data, dict) else None
-        if not isinstance(issue, dict):
-            return "", frozenset(), f"Linear returned no issue {ticket_id}"
-        labels_node = issue.get("labels")
-        nodes = labels_node.get("nodes") if isinstance(labels_node, dict) else None
-        labels = frozenset(
-            str(node["name"])
-            for node in nodes or ()
-            if isinstance(node, dict) and isinstance(node.get("name"), str)
+        from omnimarket.nodes.node_dod_verify.services.evidence_collector import (
+            _CONTRACT_PATH,
         )
-        return str(issue.get("description") or ""), labels, ""
+
+        read = contract_ticket_reader(_CONTRACT_PATH).read(ticket_id)
+        return read.description or "", frozenset(), read.unavailable_reason or ""
 
     # ------------------------------------------------------------ PR probes
 
@@ -2241,7 +2212,6 @@ class HandlerDurableEvidenceGateEffect:
 
 
 __all__ = [
-    "LINEAR_API_KEY_ENV",
     "HandlerDodEvidenceGithubEffect",
     "HandlerDurableEvidenceGateEffect",
 ]

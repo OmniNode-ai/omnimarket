@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -13,6 +15,7 @@ class ModelCompactPackageReadRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     transcript_path: str = Field(min_length=1)
+    mode: Literal["compact", "precompact"] = "compact"
     tail_bytes: int = Field(default=8 * 1024 * 1024, gt=0)
     attempts: int = Field(default=6, ge=1)
     pause_s: float = Field(default=0.5, ge=0)

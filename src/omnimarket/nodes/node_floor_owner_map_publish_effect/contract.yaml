@@ -44,6 +44,15 @@ output_model:
 
 runtime_dispatch:
   external_trigger: python -m omnimarket.nodes.node_floor_owner_map_publish_effect, from a unit on the landing controller's host (the unit is declared in the overlays repository).
+  callers:
+    - path: src/omnimarket/nodes/node_factory_floor_publish_effect/contract.yaml
+
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "A step of the factory floor publish, or a unit on the landing controller's host, runs the node's own module; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one run of the installed unit read from its journal"
+    host_classes: [lab]
 
 event_bus:
   subscribe_topics: []

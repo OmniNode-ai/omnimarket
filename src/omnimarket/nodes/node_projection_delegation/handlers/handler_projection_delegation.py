@@ -86,6 +86,12 @@ from omnimarket.models.model_tenant_routing_overlay_backend import (
 from omnimarket.nodes.node_projection_delegation.handlers.byok_actual_cost import (
     byok_priced_actual_cost,
 )
+from omnimarket.nodes.node_projection_delegation.handlers.cloud_run_prompt_store import (
+    capture_request_prompt,
+    discard_held_prompt,
+    held_prompt_for_terminal,
+    request_tenant,
+)
 from omnimarket.nodes.node_projection_delegation.handlers.handler_budget_state import (
     ModelDelegationBudgetStateEvent,
     materialize_budget_state,
@@ -798,16 +804,16 @@ class HandlerProjectionDelegation:
         OMN-27557: a boundary failure terminal (a failure_code and no
         task_type) is counted and acknowledged here, before the database
         adapter is read, a model is built or the dispatch can raise into the
-        dead letter route. Every other delivery is timed.
+        dead letter route. Every delivery is timed, acknowledged ones too.
         """
-        if acknowledge_boundary_failure_terminal(
-            input_data, node="node_projection_delegation_dispatch"
-        ):
-            return ModelProjectionResult().model_dump(mode="json")
         with log_delivery_duration(
             "node_projection_delegation_dispatch",
             str(input_data.get("_event_type", "")),
         ):
+            if acknowledge_boundary_failure_terminal(
+                input_data, node="node_projection_delegation_dispatch"
+            ):
+                return ModelProjectionResult().model_dump(mode="json")
             return self._handle_delivery(input_data)
 
     def _handle_delivery(self, input_data: dict[str, object]) -> dict[str, object]:
@@ -816,6 +822,12 @@ class HandlerProjectionDelegation:
         if not isinstance(db_raw, DatabaseAdapter):
             raise TypeError("handle() requires a DatabaseAdapter in input_data['_db']")
         event_type = str(payload.pop("_event_type", ""))
+        if "delegation-request" in event_type:
+            # OMN-27474 AC5: same hold as the async runner; never a row.
+            capture_request_prompt(
+                payload, request_tenant(payload, envelope_tenant_identity(input_data))
+            )
+            return ModelProjectionResult().model_dump(mode="json")
         if "delegation-judge-verdict" in event_type:
             # OMN-14855: the multi-topic dispatch fan-out injects an envelope-only
             # "_topic" key into input_data (same pattern as handler_instruction_eval,
@@ -874,6 +886,7 @@ class HandlerProjectionDelegation:
             )
             return result.model_dump(mode="json")
         canonical_counterfactual = None
+        held_prompt: str | None = None
         if "delegation-completed" in event_type or "delegation-failed" in event_type:
             canonical_counterfactual = (
                 ModelTaskDelegatedSavingsSource.counterfactual_from_canonical_payload(
@@ -881,11 +894,17 @@ class HandlerProjectionDelegation:
                 )
             )
             payload = _canonical_result_to_task_delegated_payload(payload)
+            # OMN-27474 AC5: fill a blank prompt from the same tenant's request.
+            held_prompt = held_prompt_for_terminal(payload, payload.get("tenant_id"))
+            if held_prompt is not None:
+                payload["prompt_text"] = held_prompt
 
         event = ModelTaskDelegatedEvent.model_validate(payload)
         result = self.project(
             event, db_raw, canonical_counterfactual=canonical_counterfactual
         )
+        if held_prompt is not None:
+            discard_held_prompt(payload, payload.get("tenant_id"))
         return result.model_dump(mode="json")
 
     def project(

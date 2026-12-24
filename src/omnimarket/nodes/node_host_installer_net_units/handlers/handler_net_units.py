@@ -12,6 +12,12 @@ restart. ``sshd-dropin``: the file is placed, ``sshd -t`` validates the whole co
 previous bytes (or absence) back before anything is reloaded; the reload is ``systemctl reload``, never a restart, so
 the sessions already open stay. A request whose installed files already match writes and reloads nothing.
 
+A declared service that runs outside the slice systemd now reads for it is not restarted: with ``KillMode=process``
+the stopped unit's children keep its old cgroup, systemd keeps a cgroup that holds processes, and a restart starts the
+service there again (measured on systemd 255, OMN-28167). It is stopped, the processes left behind are moved into a
+transient scope of the slice they are in, and it is started; it is started whatever the move did, and an install that
+leaves it outside its slice fails with ``slice-not-applied``. ``status`` fails while it runs outside its slice.
+
 ``systemd-system-slice``: the slice's unit file is written, ``daemon-reload`` runs when it changed, the slice is started
 and its limits are read back with ``systemctl show`` through the injected runner; a limit the contract requires bounded
 that reads the contract's unbounded value, or one it requires zero that is not 0, fails the install with
@@ -39,6 +45,7 @@ import asyncio
 import base64
 import binascii
 import functools
+import glob
 import grp
 import hashlib
 import math
@@ -47,6 +54,8 @@ import platform
 import re
 import subprocess
 import tempfile
+import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -69,7 +78,9 @@ from omnimarket.models.secret_store.model_secret_store_result import (
     EnumSecretStoreOutcome,
 )
 from omnimarket.nodes.node_host_installer_net_units.models.model_net_units import (
+    ModelBinaryReading,
     ModelGpuBudget,
+    ModelHostCapabilityReadback,
     ModelNetUnitsRequest,
     ModelNetUnitsResult,
 )
@@ -185,6 +196,23 @@ class UnitPlan:
     gpu_budget: dict[str, Any] | None = None
     gpu_fraction: str = ""
     active_services: list[str] = field(default_factory=list)
+    package: str = ""
+    binaries: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class OutsideSlice:
+    """A service holding processes in a cgroup that is not under the slice systemd reads for it."""
+
+    service: str
+    slice_name: str
+    cgroup: str
+    parent: str
+
+    def describe(self) -> str:
+        return (
+            f"{self.service} runs in {self.cgroup}, outside its slice {self.slice_name}"
+        )
 
 
 class HandlerNetUnits:
@@ -199,8 +227,10 @@ class HandlerNetUnits:
         fs_root: Path = Path("/"),
         contract: dict[str, Any] | None = None,
         secret_reader: SecretReader | None = None,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self.run = run
+        self.sleep = sleep
         self.system = system
         self.sudo = (
             sudo if sudo is not None else ([] if os.geteuid() == 0 else ["sudo", "-n"])
@@ -221,6 +251,8 @@ class HandlerNetUnits:
                 )
             unit = self.declared_unit(request)
             plan = self.plan(request, unit)
+            if plan.package:
+                return self.package_unit(request, plan)
             if request.mode == "status":
                 return self.status(request, plan)
             if request.mode == "dry-run":
@@ -313,6 +345,9 @@ class HandlerNetUnits:
         plan.serving = bool(unit.get("serving"))
         plan.gpu_budget = unit.get("gpu_budget")
         plan.active_services = [str(s) for s in unit.get("active_services") or []]
+        if spec.get("needs_package"):
+            self.check_package(request, unit, plan)
+            return plan
         for entry in unit.get("files") or []:
             plan.files.append(self.file_plan(request, entry, spec, plan))
         if not plan.files:
@@ -320,6 +355,145 @@ class HandlerNetUnits:
         if spec.get("needs_slice"):
             self.check_slice(request, plan, spec)
         return plan
+
+    def check_package(
+        self, request: ModelNetUnitsRequest, unit: dict[str, Any], plan: UnitPlan
+    ) -> None:
+        """A `server-package` unit installs one package the contract allows and reads declared binaries back; never a file."""
+        spec = self.contract["server_package"]
+        package = str(unit.get("package") or "")
+        if not re.fullmatch(str(spec["package_pattern"]), package):
+            raise RefusalError(
+                "package-not-allowed",
+                f"{request.unit} names package {package!r}; the contract allows {spec['package_pattern']}",
+            )
+        binaries = [str(b) for b in unit.get("binaries") or []]
+        outside = [b for b in binaries if b not in spec["binaries_allowed"]]
+        if not binaries or outside:
+            raise RefusalError(
+                "binaries-not-allowed",
+                f"{request.unit} binaries {binaries} must be a non-empty subset of {spec['binaries_allowed']}",
+            )
+        if unit.get("files"):
+            raise RefusalError(
+                "files-not-allowed",
+                f"{request.unit} is a package unit and declares files",
+            )
+        plan.package = package
+        plan.binaries = binaries
+
+    def read_binary(self, name: str) -> ModelBinaryReading:
+        found = self.run(["sh", "-c", 'command -v "$1"', "sh", name])
+        path = found.stdout.strip() if found.returncode == 0 else ""
+        on_path = bool(path)
+        if not path:
+            root = str(self.fs_root).rstrip("/")
+            for pattern in self.contract["server_package"]["binary_dirs"]:
+                hits = sorted(
+                    glob.glob(f"{root}{pattern}/{name}"),
+                    reverse=True,
+                )
+                hits = [h for h in hits if os.access(h, os.X_OK)]
+                if hits:
+                    path = hits[0][len(root) :] if root else hits[0]
+                    break
+        return ModelBinaryReading(
+            name=name, present=bool(path), path=path, on_path=on_path
+        )
+
+    def read_capability(
+        self, request: ModelNetUnitsRequest, plan: UnitPlan
+    ) -> ModelHostCapabilityReadback:
+        readings = [self.read_binary(name) for name in plan.binaries]
+        missing = [r.name for r in readings if not r.present]
+        return ModelHostCapabilityReadback(
+            host_name=request.host_name,
+            package=plan.package,
+            binaries=readings,
+            missing=missing,
+            present=not missing,
+        )
+
+    def package_unit(
+        self, request: ModelNetUnitsRequest, plan: UnitPlan
+    ) -> ModelNetUnitsResult:
+        if request.mode == "uninstall":
+            raise RefusalError(
+                "uninstall-not-supported",
+                f"{plan.name} is a package unit; this node never removes a server package",
+            )
+        spec = self.contract["server_package"]
+        command_dir = str(spec["command_dir"])
+        record = self.read_capability(request, plan)
+        out, changed = "", False
+        if request.mode == "install" and record.missing:
+            manager = str(spec["package_manager"])
+            self.write_cluster_dropin()
+            done = self.run([*self.sudo, manager, "install", "-y", plan.package])
+            out += f"installed package {plan.package}\n"
+            changed = True
+            if done.returncode != 0:
+                return self.result(
+                    request,
+                    1,
+                    out=out,
+                    error=f"{manager} install {plan.package} failed: {done.stderr.strip()}\n",
+                    plan=plan,
+                    changed=True,
+                    capability=record,
+                )
+            record = self.read_capability(request, plan)
+        off_path = [r for r in record.binaries if r.present and not r.on_path]
+        if request.mode == "install" and off_path:
+            for reading in off_path:
+                link = f"{command_dir}/{reading.name}"
+                done = self.run([*self.sudo, "ln", "-sfn", reading.path, link])
+                if done.returncode != 0:
+                    return self.result(
+                        request,
+                        1,
+                        out=out,
+                        error=f"ln {link} failed: {done.stderr.strip()}\n",
+                        plan=plan,
+                        changed=changed,
+                        capability=record,
+                    )
+                out += f"linked {link} -> {reading.path}\n"
+                changed = True
+            record = self.read_capability(request, plan)
+        elif request.mode == "dry-run":
+            if record.missing:
+                out += f"would install package {plan.package}\n"
+            for reading in off_path:
+                out += f"would link {reading.name} into {command_dir}\n"
+            changed = bool(record.missing or off_path)
+        for reading in record.binaries:
+            if not reading.present:
+                out += f"{reading.name} MISSING\n"
+                continue
+            note = "" if reading.on_path else " (not on PATH)"
+            out += f"{reading.name} present {reading.path}{note}\n"
+        met = all(r.on_path for r in record.binaries)
+        if met and not changed:
+            out = f"no change: {plan.name} already matches its declaration\n" + out
+        code = 0 if met or request.mode == "dry-run" else 1
+        return self.result(
+            request, code, out=out, plan=plan, changed=changed, capability=record
+        )
+
+    def write_cluster_dropin(self) -> None:
+        """Stop the server package from creating (and starting) a default database cluster when it installs."""
+        spec = self.contract["server_package"]
+        path = self.fs_root / str(spec["cluster_dropin"]).lstrip("/")
+        if self.sudo:
+            done = self.run(
+                [*self.sudo, "install", "-d", "-m", "0755", str(path.parent)]
+            )
+            if done.returncode:
+                raise OSError(
+                    f"install -d {path.parent} failed ({done.returncode}): {done.stderr.strip()}"
+                )
+        self.write(path, str(spec["cluster_dropin_content"]).encode(), 0o644)
 
     def check_slice(
         self, request: ModelNetUnitsRequest, plan: UnitPlan, spec: dict[str, Any]
@@ -675,6 +849,12 @@ class HandlerNetUnits:
         if wake:
             lines.append(f"would start {plan.service}")
         changed = changed or wake
+        outside = self.outside_slice(plan) if plan.service else None
+        if outside:
+            lines.append(
+                f"would stop, move the left processes and start: {outside.describe()}"
+            )
+            changed = True
         if not changed:
             lines.append(f"no change: {plan.name} already matches its declaration")
         return self.result(
@@ -723,6 +903,10 @@ class HandlerNetUnits:
             active = self.is_active(service)
             out += f"{service} {'active' if active else 'NOT RUNNING: inactive'}\n"
             failed |= not active
+            outside = self.outside_slice(plan) if plan.service else None
+            if outside:
+                out += f"{outside.describe()}\n"
+                failed = True
         else:
             check = self.run([*self.sudo, str(self.contract["sshd"]["binary"]), "-t"])
             out += (
@@ -753,7 +937,7 @@ class HandlerNetUnits:
         self, request: ModelNetUnitsRequest, plan: UnitPlan, todo: list[FilePlan]
     ) -> ModelNetUnitsResult:
         out = ""
-        if not todo and self.is_active(plan.service):
+        if not todo and self.is_active(plan.service) and not self.outside_slice(plan):
             return self.result(
                 request,
                 0,
@@ -770,14 +954,29 @@ class HandlerNetUnits:
         if any(item.is_unit_file for item in todo):
             self.systemctl("daemon-reload")
         self.systemctl("enable", plan.service)
-        self.systemctl("restart" if todo else "start", plan.service)
-        out += f"{'restarted' if todo else 'started'} {plan.service}\n"
+        outside = self.outside_slice(plan)
+        if outside:
+            out += self.move_into_slice(outside)
+        else:
+            self.systemctl("restart" if todo else "start", plan.service)
+            out += f"{'restarted' if todo else 'started'} {plan.service}\n"
         if not self.is_active(plan.service):
             return self.result(
                 request,
                 1,
                 out=out,
                 error=f"{plan.service} is not active after the install\n",
+                plan=plan,
+                changed=True,
+            )
+        still = self.outside_slice(plan) if outside else None
+        if still:
+            return self.result(
+                request,
+                1,
+                reason="slice-not-applied",
+                out=out,
+                error=f"{still.describe()}\n",
                 plan=plan,
                 changed=True,
             )
@@ -794,6 +993,80 @@ class HandlerNetUnits:
         return self.result(
             request, 0, out=out + f"{plan.service} active\n", plan=plan, changed=True
         )
+
+    def outside_slice(self, plan: UnitPlan) -> OutsideSlice | None:
+        """Where the plan's service holds processes, when that is not under the slice systemd reads for it.
+
+        Only a unit whose declared files name a ``Slice=`` is read; any other is left to a plain restart.
+        """
+        if not any(
+            line.startswith(b"Slice=")
+            for item in plan.files
+            for line in item.data.splitlines()
+        ):
+            return None
+        service = plan.service
+        readings = self.slice_properties(service, ["Slice", "ControlGroup"])
+        slice_name = readings.get("Slice", "")
+        cgroup = readings.get("ControlGroup", "")
+        if not slice_name or not cgroup.startswith("/"):
+            return None
+        parent = cgroup.rsplit("/", 2)[-2] or str(
+            self.contract["slice_move"]["root_slice"]
+        )
+        if parent == slice_name:
+            return None
+        return OutsideSlice(service, slice_name, cgroup, parent)
+
+    def move_into_slice(self, outside: OutsideSlice) -> str:
+        """Stop the service, empty its old cgroup and start it, so that it starts in its declared slice."""
+        self.systemctl("stop", outside.service)
+        try:
+            moved = self.empty_cgroup(outside)
+        finally:
+            self.systemctl("start", outside.service)
+        return (
+            f"stopped {outside.service}; moved {moved} processes out of {outside.cgroup}; "
+            f"started {outside.service}\n"
+        )
+
+    def cgroup_processes(self, cgroup: str) -> list[int]:
+        root = self.fs_root / "sys/fs/cgroup" / cgroup.lstrip("/")
+        pids: list[int] = []
+        for listing in sorted(root.rglob("cgroup.procs")):
+            pids += [int(pid) for pid in listing.read_text(encoding="utf-8").split()]
+        return pids
+
+    def empty_cgroup(self, outside: OutsideSlice) -> int:
+        """Move what the stopped service left into a scope beside it; returns how many processes were moved.
+
+        The scope goes in the slice the processes are already in: the start of the new slice is held while the
+        service's own jobs run. ``DefaultDependencies=false`` keeps a shutdown treating them as it did inside the unit.
+        """
+        rule = self.contract["slice_move"]
+        pause = float(rule["read_interval_seconds"])
+        stem = outside.service.rsplit(".", 1)[0]
+        moved: set[int] = set()
+        for _ in range(int(rule["attempts"])):
+            pids = self.cgroup_processes(outside.cgroup)
+            if not pids:
+                break
+            scope = f"{stem}-left-{uuid.uuid4().hex[:12]}.scope"
+            call = [*self.sudo, "busctl", "call", *(str(a) for a in rule["manager"])]
+            call += ["StartTransientUnit", "ssa(sv)a(sa(sv))", scope, "fail", "3"]
+            call += ["PIDs", "au", str(len(pids)), *(str(pid) for pid in pids)]
+            call += ["Slice", "s", outside.parent]
+            call += ["DefaultDependencies", "b", "false", "0"]
+            if self.run(call).returncode:
+                # a process that exited between the read and the call fails the whole call: read again
+                self.sleep(pause)
+                continue
+            moved.update(pids)
+            for _ in range(int(rule["reads_per_attempt"])):
+                if not self.cgroup_processes(outside.cgroup):
+                    break
+                self.sleep(pause)
+        return len(moved)
 
     def install_restarted(
         self, request: ModelNetUnitsRequest, plan: UnitPlan, todo: list[FilePlan]
@@ -1056,6 +1329,7 @@ class HandlerNetUnits:
                     [
                         *self.sudo,
                         "install",
+                        "-D",  # a unit's drop-in directory may not exist yet
                         "-m",
                         f"{mode:04o}",
                         "-o",
@@ -1100,6 +1374,7 @@ class HandlerNetUnits:
         error: str = "",
         plan: UnitPlan | None = None,
         changed: bool = False,
+        capability: ModelHostCapabilityReadback | None = None,
     ) -> ModelNetUnitsResult:
         return ModelNetUnitsResult(
             unit=request.unit,
@@ -1118,4 +1393,5 @@ class HandlerNetUnits:
             if plan
             else {},
             gpu_memory_utilization=plan.gpu_fraction if plan else "",
+            capability=capability,
         )

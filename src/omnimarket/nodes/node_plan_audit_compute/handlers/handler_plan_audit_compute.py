@@ -21,6 +21,10 @@ Supported-format contract (OMN-13923):
   contract, not in this module.
 - any other extension — reported as SKIPPED with a reason, never an error.
 
+When the request carries ``code_facts`` (graph facts at the plan's read commit and
+at the tip), a cited symbol that changed or is gone is a violation and a cited
+place that cannot be mapped is an ``unknown`` warning (``cited_code.py``).
+
 ``plan_path`` may also point at a directory, in which case every regular file
 directly inside it is audited (or SKIPPED); a run that audits zero files is an
 error, never a vacuous pass.
@@ -36,6 +40,9 @@ from typing import Any, TypeGuard
 import yaml
 from pydantic import BaseModel, ConfigDict
 
+from omnimarket.nodes.node_plan_audit_compute.handlers.cited_code import (
+    judge_cited_code,
+)
 from omnimarket.nodes.node_plan_audit_compute.models.model_plan_audit_compute_request import (
     ModelPlanAuditComputeRequest,
 )
@@ -44,6 +51,9 @@ from omnimarket.nodes.node_plan_audit_compute.models.model_plan_audit_compute_re
     ModelCheckResult,
     ModelPlanAuditComputeResult,
     ModelPlanFileAuditResult,
+)
+from omnimarket.nodes.node_plan_audit_compute.models.model_plan_code_facts import (
+    ModelPlanCodeFacts,
 )
 
 _REQUIRED_PLAN_FIELDS = ("title", "tasks")
@@ -120,6 +130,9 @@ class HandlerPlanAuditCompute:
             return self._error_result("path", "plan_path must be absolute")
 
         if plan_path.is_dir():
+            if request.code_facts is not None:
+                detail = "code_facts describe one plan file, not a directory"
+                return self._error_result("code_facts", detail)
             return self._handle_directory(plan_path)
 
         if not plan_path.is_file():
@@ -134,6 +147,9 @@ class HandlerPlanAuditCompute:
                 else "no auditable plan file"
             )
             return self._error_result("format", detail, plans=[entry])
+
+        if request.code_facts is not None:
+            entry = self._check_cited_code(plan_path, entry, request.code_facts)
 
         checks = [ModelCheckResult(name="path", passed=True), *entry.checks]
         return self._aggregate_result(checks, [entry])
@@ -382,6 +398,44 @@ class HandlerPlanAuditCompute:
             )
         )
         violations.extend(issues)
+
+    def _check_cited_code(
+        self,
+        plan_path: Path,
+        entry: ModelPlanFileAuditResult,
+        facts: ModelPlanCodeFacts,
+    ) -> ModelPlanFileAuditResult:
+        """Add the cited-code findings to one audited plan file."""
+        if plan_path.name.endswith(load_companion_rule().companion_suffix):
+            return entry
+        try:
+            text = _read_text(plan_path)
+        except (OSError, UnicodeDecodeError):
+            return entry  # already a violation of the format audit
+        places = judge_cited_code(text, facts)
+        violations = [
+            f"cited symbol {place.status} since the read commit: "
+            f"{place.symbol} ({place.citation})"
+            for place in places
+            if place.status in ("changed", "gone")
+        ]
+        warnings = [
+            f"cited place unknown: {place.citation}: {place.reason}"
+            for place in places
+            if place.status == "unknown"
+        ]
+        check = ModelCheckResult(
+            name="cited_code",
+            passed=not violations,
+            detail="; ".join([*violations, *warnings]),
+        )
+        result = self._file_result(
+            plan_path,
+            [*entry.checks, check],
+            [*entry.violations, *violations],
+            [*entry.warnings, *warnings],
+        )
+        return result.model_copy(update={"cited_code": places})
 
     # ------------------------------------------------------------------
     # Result assembly

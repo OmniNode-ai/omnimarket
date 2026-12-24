@@ -448,11 +448,9 @@ class HandlerBrokerLag:
     def _over_ceiling(self, readings: Sequence[ModelGroupReading]) -> tuple[str, ...]:
         """One alarm line per read group whose lag is above the overlay's declared ceiling (OMN-26609).
 
-        The bound and the owner are the overlay's data; with no ``lag.ceiling`` block nothing is over.
+        The bound and the owner are the overlay's data.
         """
         ceiling = self._overlay.lag.ceiling
-        if ceiling is None:
-            return ()
         return tuple(
             f"{r.group}: lag {r.lag} is over the declared ceiling {ceiling.max_lag} (owner {ceiling.owner})"
             for r in readings

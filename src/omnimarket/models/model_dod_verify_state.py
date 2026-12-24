@@ -23,6 +23,11 @@ from omnimarket.models.model_criteria_drift import (
 )
 from omnimarket.models.model_local_done_gate_receipt import ModelLocalDoneGateReceipt
 
+# The opening of a check message that a local Done gate phase bound ended, and the phase that reads the ticket;
+# readers of a verdict match them to tell an unanswered ticket read from a slow check.
+PHASE_BOUND_MARKER = "GATE_PHASE_BOUND_EXCEEDED:"
+PHASE_TICKET_READ = "ticket_read"
+
 
 class EnumEvidenceCheckStatus(StrEnum):
     """Status of a single evidence check."""
@@ -515,6 +520,15 @@ class ModelEvidenceCheckResult(BaseModel):
             "The must-fail control's record: whether the item's tests failed "
             "on the code before the change, or why no control exists."
         ),
+    )
+
+    # OMN-28224: the commands a passing item's test checks ran, so a consumer can
+    # tell WHICH tests a green covered. The ticket closer compares them with the
+    # criterion's falsifier. Empty for every other result.
+    test_commands: tuple[str, ...] = Field(
+        default=(),
+        exclude_if=lambda value: not value,
+        description="The commands of the item's passing test and command checks.",
     )
 
     @model_validator(mode="after")

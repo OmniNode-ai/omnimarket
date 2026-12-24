@@ -5,7 +5,8 @@
 #
 # Runs one daily line on the runtime tick.
 # Shape of node_floor_simple_scheduled_effect: it subscribes to the runtime scheduler's tick, gates on its own overlay
-# (run_interval_seconds, grace_seconds) and returns its terminal event for the runtime to publish.
+# and returns its terminal event for the runtime to publish. It runs once a day at the schedule node_daily_line_effect's
+# contract declares (05:30 America/New_York); the overlay's grace_seconds bounds how late a tick may start that run.
 name: node_daily_line_scheduled_effect
 contract_name: node_daily_line_scheduled_effect
 node_name: node_daily_line_scheduled_effect
@@ -16,7 +17,7 @@ lifecycle: experimental
 runtime_profiles: [effects]
 
 description: >
-  Runs one daily line on the runtime's tick and returns a typed run event. Runner construction or execution failures are reported by exception class and message.
+  Runs one daily line a day at 05:30 Eastern on the runtime's tick and returns a typed run event. Runner construction or execution failures are reported by exception class and message.
 
 handler:
   module: omnimarket.nodes.node_daily_line_scheduled_effect.handlers.handler_daily_line_scheduled
@@ -34,7 +35,7 @@ handler_routing:
       event_model: omnibase_infra.runtime.models.model_runtime_tick.ModelRuntimeTick
       event_type: platform.runtime-tick
       description: >
-        Gate on the overlay's run_interval_seconds, then run one daily line and return the run event.
+        Gate on the daily schedule and the overlay's grace_seconds, then run one daily line and return the run event.
 
 input_model:
   name: ModelRuntimeTick

@@ -1,11 +1,12 @@
 schema_version: 1.0.0
 ticket_id: OMN-24398
 title: Add a code-scanning alerts read to the GitHub service
-summary: The GitHub gateway effect node gains the read operation code_scanning_alerts and onex scm the verb code-scanning-alerts, which lists the open code-scanning alerts of a pull request merge ref or a branch (number, rule id, severity, path, line). A missing analysis, scanning off and a token without access are typed available=false answers with a reason.
+summary: The GitHub gateway effect node gains the read operation code_scanning_alerts and onex scm the verb code-scanning-alerts, which lists the open code-scanning alerts of a pull request merge ref or a branch (number, rule id, severity, path, line). A missing analysis, scanning off, a token without access and a failed or missing GitHub answer are typed available=false answers with a reason.
 is_seam_ticket: true
 interface_change: true
 interfaces_touched:
 - public_api
+delivers: [AC1, AC2, AC3, AC4]
 requirements:
 - id: req-omn24398-code-scanning-alerts
   statement: A lane reads a pull request's open code-scanning alerts through onex scm over the bus.
@@ -15,7 +16,7 @@ requirements:
   - id: AC2
     statement: 'AC2: a missing scope, a forbidden answer, a repository with no scanning data and a transport failure each end as a typed refusal, never an exception -- falsifier: uv run pytest tests/nodes/node_github_repo_gateway_effect -q --no-cov -k code_scanning_error_chain'
   - id: AC3
-    statement: 'AC3: the failing control: a request with neither a pull request nor a ref is refused at the model -- falsifier: uv run pytest tests/nodes/node_github_repo_gateway_effect -q --no-cov -k code_scanning_failing_control'
+    statement: 'AC3: the failing control: a request with neither a pull request nor a ref is refused at the model, so the check on the request is what refuses it -- falsifier: uv run pytest tests/nodes/node_github_repo_gateway_effect -q --no-cov -k code_scanning_failing_control'
   - id: AC4
     statement: 'AC4: the CLI verb, the bus request and the gateway agree on the request and result shape, on the in-memory bus -- falsifier: uv run pytest tests/unit/handlers/scm/test_code_scanning_alerts_seam.py -q --no-cov'
   - id: AC5
@@ -38,7 +39,7 @@ dod_evidence:
     check_value: uv run pytest tests/nodes/node_github_repo_gateway_effect/test_code_scanning_alerts.py -q -n 0 --no-cov -p no:cacheprovider -k code_scanning_golden_chain
     cwd: .
 - id: dod-omn24398-ac2
-  description: 'AC2: error chain: unavailable answers carry a reason, other statuses raise'
+  description: 'AC2: error chain: unavailable answers carry a reason; any other failed or missing answer is transport_failure and a quota refusal is rate_limited, none raises'
   source: manual
   binds_ac: [AC2]
   checks:

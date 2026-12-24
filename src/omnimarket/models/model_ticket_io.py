@@ -12,7 +12,7 @@ from uuid import UUID
 
 from omnibase_core.models.ticket.model_ticket_contract import ModelTicketContract
 from omnibase_core.models.ticket.model_ticket_draft import ModelTicketDraft
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 _TICKET_ID_RE = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
 _DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -69,7 +69,8 @@ class ModelTicketBatchEntry(BaseModel):
     title: str = ""
     ticket_url: str = ""
     unread_reason: str = Field(
-        default="", description="Exception type name or timeout when read is False."
+        default="",
+        description="Exception type name, timeout or rate_limited when read is False.",
     )
     chain_read: bool = Field(
         default=False,
@@ -81,13 +82,27 @@ class ModelTicketBatchEntry(BaseModel):
     )
     chain_unread_reason: str = Field(
         default="",
-        description="Exception type name when read is True and chain_read is False.",
+        description="Exception type name, timeout or rate_limited when read is True and chain_read is False.",
     )
     parent_id: str = Field(
         default="", description="The parent's identifier, empty when none."
     )
     project_id: str = Field(default="", description="Empty when in no project.")
     project_name: str = Field(default="", description="Empty when in no project.")
+
+
+class ModelTicketStateTransition(BaseModel):
+    """One move of a ticket from one workflow state to another (OMN-28010)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    from_state: str
+    from_type: str = Field(
+        description="Linear's state type: triage, backlog, unstarted, started, completed or canceled."
+    )
+    to_state: str
+    to_type: str = Field(description="As from_type.")
+    at: AwareDatetime
 
 
 class ModelTicketSearchEntry(BaseModel):
@@ -386,6 +401,21 @@ class ModelCreateTicketResult(BaseModel):
     )
     project_id: str = Field(default="", description="read: empty when in no project.")
     project_name: str = Field(default="", description="read: empty when in no project.")
+    state_history_read: bool = Field(
+        default=False,
+        description="read: True when the ticket's whole state history was read (OMN-28010).",
+    )
+    state_history: list[ModelTicketStateTransition] | None = Field(
+        default=None,
+        description=(
+            "read: the ticket's state transitions, oldest first; empty when it never changed "
+            "state, None when the history was not read."
+        ),
+    )
+    state_history_unread_reason: str = Field(
+        default="",
+        description="read: exception type name when the history was not read.",
+    )
     comment_id: str = Field(default="", description="Created comment id (comment).")
     guard_path: str = Field(
         default="", description="The ticket-creation guard that admitted a create."

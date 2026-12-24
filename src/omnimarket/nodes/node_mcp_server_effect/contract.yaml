@@ -59,9 +59,8 @@ config:
     allowed_hosts_env: "ONEX_MCP_ALLOWED_HOSTS"
     allowed_origins_env: "ONEX_MCP_ALLOWED_ORIGINS"
     credentials_env: "ONEX_MCP_CREDENTIALS"
-  # Bootstrap overlay: the tools the server lists until a settings store carries the allow list.
-  # `delegate` is the first tool of the one-MCP-server plan; the node that owns it declares it
-  # in its own contract's mcp block. A request that carries an overlay replaces this one.
+  # The settings store record of node_mcp_server_effect (field allowed_tools) replaces this
+  # default when the store holds one. A request that carries an overlay replaces this one.
   overlay:
     allowed_tools:
       - delegate

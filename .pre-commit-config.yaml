@@ -734,6 +734,17 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      # OMN-28227: every node's scenario tests sit beside the node, outside testpaths. The file left out is
+      # listed in tests/chains/scenarios/node_scenario_tests_not_run.yaml, and test_node_scenario_coverage.py holds
+      # this entry and the CI gate to that list. The CI gate is the "Event Chain Gate" job in ci.yml.
+      - id: node-chain-scenarios
+        name: Node chain scenario tests (OMN-28227)
+        language: system
+        entry: bash -c 'env -u PYTHONPATH uv run --frozen pytest tests/chains/scenarios/test_generated_scenario_tests.py tests/chains/scenarios/test_node_scenario_coverage.py src/omnimarket/nodes/*/tests/test_chain_scenarios.py --deselect=src/omnimarket/nodes/node_work_ledger_emit_effect/tests/test_chain_scenarios.py -q -n 0 -p no:randomly --no-cov'
+        files: ^(\.github/workflows/ci\.yml|\.pre-commit-config\.yaml|src/omnimarket/(handlers/chain_scenarios/.*|nodes/.+/(contract\.yaml|chain_scenario_receipts\.json|tests/test_chain_scenarios\.py))|tests/chains/scenarios/(test_generated_scenario_tests\.py|test_node_scenario_coverage\.py|node_scenario_tests_not_run\.yaml))$
+        pass_filenames: false
+        stages: [pre-commit]
+
       - id: queue-run-once-policy
         name: Queue full-suite admission policy (OMN-19998)
         language: system
@@ -914,7 +925,10 @@ repos:
         name: Bus models and the consumers that read them stay compatible (OMN-23995)
         language: system
         entry: env -u PYTHONPATH uv run --frozen python -m omnimarket.nodes.node_bus_model_seam_check_effect
-        files: ^src/omnimarket/(nodes/.*/contract\.yaml|nodes/node_bus_model_seam_check_effect/.*|models/.*\.py|events/.*\.py)$
+        # A paired model may be declared in any node's own models package, a shared models or
+        # events package, lab_work, or an installed dependency (uv.lock). The reach is held by
+        # tests/ci/test_omn23995_bus_model_seam_hook_reach.py, which reads the pairs.
+        files: ^(uv\.lock|src/omnimarket/(nodes/.*/contract\.yaml|nodes/node_bus_model_seam_check_effect/.*|(.*/)?models(/.*)?\.py|(.*/)?events/.*\.py|lab_work/.*\.py))$
         pass_filenames: false
         stages: [pre-commit]
 
@@ -1074,6 +1088,22 @@ repos:
             |scripts/ci/check_corpus_criteria_vocabulary\.py
             |src/omnimarket/models/delegation/wire/model_delegation_request\.py
             |src/omnimarket/nodes/node_delegation_quality_gate_reducer/handlers/handler_quality_gate\.py
+          )$
+        stages: [pre-commit]
+
+      # OMN-22949: a public repository's scheduled job must run on a hosted label,
+      # because the lab runner groups take no public repository and a run that
+      # names them never starts. CI runs the same test in the required pytest job.
+      - id: scheduled-public-self-hosted
+        name: Scheduled workflows of this public repository run on hosted runners
+        language: system
+        entry: uv run pytest tests/nodes/node_workflow_routing_scan_compute -q -n 0 --no-cov -k scheduled_public_self_hosted
+        pass_filenames: false
+        files: >-
+          (?x)^(
+            \.github/workflows/.*\.ya?ml
+            |src/omnimarket/nodes/node_workflow_routing_scan_compute/.*
+            |tests/nodes/node_workflow_routing_scan_compute/.*
           )$
         stages: [pre-commit]
 
@@ -1733,8 +1763,10 @@ repos:
       - id: contract-lab-surface
         name: Contract lab surface (OMN-28118)
         language: system
-        entry: uv run python -m omnimarket.nodes.node_lab_proof_judge_compute contract-surface
+        entry: uv run python -m omnimarket.nodes.node_lab_proof_judge_compute contract-surface --staged
         files: ^src/omnimarket/nodes/[^/]+/
+        # Pre-commit omits deleted files. Read those from the index even on deletion-only commits.
+        always_run: true
         pass_filenames: true
         require_serial: true
         stages: [pre-commit]

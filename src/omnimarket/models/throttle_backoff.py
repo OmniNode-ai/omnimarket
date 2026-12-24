@@ -121,6 +121,25 @@ def poll_budget_note(
     )
 
 
+def poll_failure_note(
+    workflow_id: str,
+    failure: str,
+    *,
+    elapsed_seconds: float,
+    deadline_seconds: float,
+    deadline_source: str | None,
+    observed: str,
+) -> str:
+    """The message for a status poll that failed inside a bounded wait (OMN-18296)."""
+    source = f", {deadline_source}" if deadline_source else ""
+    return (
+        f"delegation {workflow_id}: a status poll failed {elapsed_seconds:g}s "
+        f"into the {deadline_seconds:g}s bound{source}. The workflow was last "
+        f"seen '{observed}'. Failure: {failure} Retrieve it later with "
+        f"'onex cloud receipt {workflow_id}'."
+    )
+
+
 def receipt_budget(
     explicit: float | None, poll_deadline_at: float | None, now: float
 ) -> float:

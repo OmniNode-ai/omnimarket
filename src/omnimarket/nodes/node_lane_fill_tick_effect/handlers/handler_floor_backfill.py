@@ -4,8 +4,9 @@
 
 Pure. The facts come from the hourly Linear snapshot and go to the queue backfill compute, which skips a collaborator's
 ticket, a ticket with children and one a live CLAIM or a queued line names. A ticket becomes a fact only when it is open
-and its description declares a ``fix-site:`` and an unmet criterion: the runner refuses a code line without them, and
-neither is invented here. The alarm is due once for each run of passes under the floor.
+and has an unmet criterion with a falsifier and a site: the ``fix-site:`` its description declares, else one derived from
+the files at the base branch (``floor_site``), else it is skipped as needs-site. A ticket a merged change already cites is
+marked so the line acknowledges it (OMN-28116 AC8). The alarm is due once for each run of passes under the floor.
 """
 
 from __future__ import annotations
@@ -19,6 +20,10 @@ from omnimarket.models.queue_backfill import (
     ModelQueueBackfillRequest,
     ModelTicketFact,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    outruns_lane,
+)
+from omnimarket.nodes.node_lane_fill_tick_effect.handlers.floor_site import SiteIndex
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill import (
     ModelFloorPlan,
     ModelFloorPlanRequest,
@@ -29,8 +34,9 @@ _FIX_SITE = re.compile(
     r"^[ \t]*(?:[-*+][ \t]+)?fix-site:[ \t]*`?(?P<site>[^@\s`]+@[^:\s`]+:[^\s`]+)`?[ \t]*$",
     re.MULTILINE,
 )
+#: Checkbox lines only: the brief check compares a quote with these, never with a plain repeat of a criterion.
 _CRITERION = re.compile(
-    r"^[ \t]*(?:[-*+][ \t]+)?(?:\[(?P<mark>[ xX])\][ \t]*)?(?P<label>AC\d+)[ \t]*:[ \t]*(?P<text>\S.*)$",
+    r"^[ \t]*[-*][ \t]*\[(?P<mark>[ xX])\][ \t]*(?P<label>AC\d+)[ \t]*:[ \t]*(?P<text>\S.*)$",
     re.MULTILINE,
 )
 _CLOSED_TYPES = frozenset({"completed", "canceled", "duplicate"})
@@ -46,8 +52,9 @@ class HandlerFloorBackfill:
         passes = request.passes_before + 1
         facts: ModelQueueBackfillRequest | None = None
         skipped: dict[str, int] = {}
+        tickets_unread = 0
         if request.snapshot is not None:
-            facts, skipped = self._facts(request, request.snapshot)
+            facts, skipped, tickets_unread = self._facts(request, request.snapshot)
         detail = ""
         if passes >= request.alarm_after_passes and not request.alarm_delivered:
             detail = (
@@ -58,44 +65,67 @@ class HandlerFloorBackfill:
             passes_under=passes,
             facts=facts,
             skipped=skipped,
+            tickets_unread=tickets_unread,
             alarm_detail=detail,
         )
 
     def _facts(
         self, request: ModelFloorPlanRequest, snapshot: ModelFloorSnapshot
-    ) -> tuple[ModelQueueBackfillRequest, dict[str, int]]:
+    ) -> tuple[ModelQueueBackfillRequest, dict[str, int], int]:
         skipped: Counter[str] = Counter()
         facts: list[ModelTicketFact] = []
-        for issue in sorted(snapshot.issues, key=_order, reverse=True):
-            if str(issue.get("statusType", "")) in _CLOSED_TYPES:
-                continue
+        index = SiteIndex(request.repos)
+        shrink_only = {
+            f"{repo.repo}@{repo.base}:{path}"
+            for repo in request.repos
+            for path in repo.baseline
+        }
+        open_issues = [
+            issue
+            for issue in sorted(snapshot.issues, key=_order, reverse=True)
+            if str(issue.get("statusType", "")) not in _CLOSED_TYPES
+        ]
+        tickets_unread = 0
+        for position, issue in enumerate(open_issues):
+            # The best ticket is first, so what was read before the deadline is what is worth storing.
+            if request.out_of_time and request.out_of_time():
+                tickets_unread = len(open_issues) - position
+                break
             description = str(issue.get("description") or "")
-            criteria = [
-                f"{m['label']}: {m['text'].strip()}"
-                for m in _CRITERION.finditer(description)
-                if m["mark"] not in ("x", "X")
-            ]
-            # An "integrated" criterion is proved after the merge, so a line proves none with only those.
-            if all(
-                c.split(": ", 1)[1].lower().startswith("integrated") for c in criteria
-            ):
+            criteria: list[str] = []
+            unprovable: list[str] = []
+            for m in _CRITERION.finditer(description):
+                text = " ".join(m["text"].split())
+                if m["mark"] in ("x", "X") or "falsifier:" not in text.lower():
+                    continue
+                criteria.append(f"{m['label']}: {m['text'].strip()}")
+                # An "integrated" criterion is proved after the merge; the intake's rule covers the rest.
+                if text.lower().startswith("integrated") or outruns_lane(text):
+                    unprovable.append(m["label"])
+            if len(unprovable) == len(criteria):
                 skipped["needs-criteria"] += 1
                 continue
-            site = _FIX_SITE.search(description)
-            if site is None:
+            ticket, title = str(issue.get("id", "")), str(issue.get("title", ""))
+            declared = [m["site"] for m in _FIX_SITE.finditer(description)]
+            # Of several declared sites, one outside every shrink-only baseline is taken first.
+            declared.sort(key=lambda each: each in shrink_only)
+            site = declared[0] if declared else index.site(ticket, title, description)
+            if not site:
                 skipped["needs-site"] += 1
                 continue
             assignee = str(issue.get("assignee") or "")
             facts.append(
                 ModelTicketFact(
-                    id=str(issue.get("id", "")),
-                    title=str(issue.get("title", "")),
+                    id=ticket,
+                    title=title,
                     state=str(issue.get("status", "")),
                     collaborator=assignee not in ("", snapshot.operator),
                     umbrella=bool(issue.get("children")),
-                    repo=site["site"].partition("@")[0],
-                    fix_site=site["site"],
+                    repo=site.partition("@")[0],
+                    fix_site=site,
+                    merged_change=index.merged_change(ticket),
                     criteria=criteria,
+                    unprovable=unprovable,
                 )
             )
         return (
@@ -106,6 +136,7 @@ class HandlerFloorBackfill:
                 read_at=snapshot.read_at,
             ),
             dict(skipped),
+            tickets_unread,
         )
 
 

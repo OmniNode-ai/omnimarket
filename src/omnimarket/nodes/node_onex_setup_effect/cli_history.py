@@ -91,6 +91,12 @@ def caller_lane_column(conn: sqlite3.Connection) -> str:
     return "caller_lane" if "caller_lane" in columns else "NULL"
 
 
+def attempts_column(conn: sqlite3.Connection) -> str:
+    """SQL projection of a run's tries, for ledgers that predate them."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(delegation_events)")}
+    return "attempt_history" if "attempt_history" in columns else "NULL"
+
+
 def returned_to_claude(
     cause: str | None, caller: str | None, lane: str | None = None
 ) -> bool:

@@ -59,6 +59,9 @@ from uuid import UUID, uuid4
 from omnimarket.models.delegation.wire.model_delegate_skill_request import (
     ModelDelegateSkillRequest,
 )
+from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_delegation_late_answer import (
+    ModelDelegationLateAnswer,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_delegation_reap_context import (
     ModelDelegationReapContext,
 )
@@ -214,6 +217,12 @@ class ProtocolDelegationRecoveryPort(Protocol):
     def record_terminal(
         self, *, delivery_id: UUID, terminal: dict[str, object]
     ) -> ModelDelegationTerminalOutcome: ...
+
+    def closed_run(
+        self, *, correlation_id: UUID
+    ) -> tuple[UUID, dict[str, object]] | None: ...
+
+    def keep_late_answer(self, answer: ModelDelegationLateAnswer) -> None: ...
 
 
 class _ProtocolClaimDatabase(
@@ -504,6 +513,64 @@ class DelegationClaimPort:
                 continue
         stalled.sort(key=lambda claim: claim.context.deadline_at)
         return stalled
+
+    def closed_run(
+        self, *, correlation_id: UUID
+    ) -> tuple[UUID, dict[str, object]] | None:
+        """The one command on this correlation and the terminal it holds."""
+        rows = self._database().query(
+            CLAIMS_TABLE, {"correlation_id": str(correlation_id)}
+        )
+        deliveries: list[UUID] = []
+        for row in rows:
+            try:
+                deliveries.append(UUID(str(row[_DELIVERY_COLUMN])))
+            except (KeyError, ValueError):
+                continue
+        if len(deliveries) != 1:
+            return None
+        slot = self._database().query(
+            CLAIMS_TABLE,
+            {_DELIVERY_COLUMN: f"{TERMINAL_SLOT_PREFIX}{deliveries[0]}"},
+        )
+        held = _decode_terminal(slot[0].get("terminal_json")) if slot else None
+        return None if held is None else (deliveries[0], held)
+
+    def keep_late_answer(self, answer: ModelDelegationLateAnswer) -> None:
+        """Store one late answer per command; a redelivery changes nothing."""
+        self._insert_only(
+            f"{LATE_EVIDENCE_PREFIX}{answer.delivery_id}:answer",
+            str(answer.correlation_id),
+            answer.model_dump_json(),
+            datetime.now(UTC).isoformat(),
+        )
+
+    def late_answer(self, *, correlation_id: UUID) -> ModelDelegationLateAnswer | None:
+        """Read a kept late answer by run correlation id, with its run's status.
+
+        A run whose one terminal is completed has no late answer.
+        """
+        rows = self._database().query(
+            CLAIMS_TABLE, {"correlation_id": str(correlation_id)}
+        )
+        for row in rows:
+            key = str(row.get(_DELIVERY_COLUMN, ""))
+            if not (key.startswith(LATE_EVIDENCE_PREFIX) and key.endswith(":answer")):
+                continue
+            answer = ModelDelegationLateAnswer.model_validate_json(
+                str(row.get("terminal_json", ""))
+            )
+            slot = self._database().query(
+                CLAIMS_TABLE,
+                {_DELIVERY_COLUMN: f"{TERMINAL_SLOT_PREFIX}{answer.delivery_id}"},
+            )
+            held = _decode_terminal(slot[0].get("terminal_json")) if slot else None
+            data = None if held is None else held.get("data")
+            status = str(data.get("status", "")) if isinstance(data, dict) else "open"
+            if status == "completed":
+                return None
+            return answer.model_copy(update={"run_status": status})
+        return None
 
     def pending_claims(
         self, *, correlation_id: UUID

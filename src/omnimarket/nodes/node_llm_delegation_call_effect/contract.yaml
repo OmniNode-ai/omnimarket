@@ -157,6 +157,9 @@ overlay:
   defaults:
     own_machine_runtime_id: ""
     own_machine_endpoint_url: ""
+    # OMN-28167: slots of a shared self-hosted model server that factory (house-tenant) requests never name, so a
+    # customer's request finds one free. 0 limits nothing, which is what a customer's own machine wants.
+    customer_reserved_slots: 0
 
 # OMN-28109: CPU and memory of the containers of a workload that answers with this node on a user's machine (the lab
 # customer runtime). node_runtime_resources_render_compute writes these into the manifest; the settings store's
@@ -183,6 +186,14 @@ runtime_resources:
 handler_dependencies:
   - omnimarket.protocols.protocol_process_environment.ProtocolProcessEnvironment
   - omnimarket.protocols.protocol_overlay_document.ProtocolOverlayDocument
+
+# OMN-28167: the limit on each read of a self-hosted server's /props and /slots, and how long the stored reserve and a
+# server's slot count are kept before they are read again.
+customer_slot_reserve:
+  slot_read_timeout_seconds: 2.0
+  setting_cache_seconds: 60
+  slot_count_cache_seconds: 300
+  no_slot_count_cache_seconds: 60
 
 # Transport default; a "transport" overlay document overrides runtime_profile.
 transport:
@@ -358,6 +369,12 @@ runtime_dispatch:
   # OMN-26043: the local dispatch port builds this handler in process for each rung of a delegation.
   callers:
     - path: src/omnimarket/nodes/node_delegate_skill_orchestrator/ports/port_local_delegation_dispatch.py
+
+# No file in this repository sends delegation-target-execute yet: its callers come in through the runtime (see
+# externally_produced_topics below). The ticket and criterion here keep this node as the way to start a coding harness.
+caller_owed:
+  ticket: OMN-21289
+  criterion: AC1
 
 externally_consumed_topics:
   - "onex.evt.omnimarket.delegation-target-completed.v1"
@@ -580,6 +597,33 @@ provider_quota_reset:
   handler:
     name: "HandlerProviderQuotaReset"
     module: "omnimarket.handlers.handler_provider_quota_reset"
+
+# OMN-28180: what the read-only file tools never give a model. Letter case is ignored. A name is a glob on the
+# file's own name; a folder is one or two parts, refused wherever it stands in the path. readable_names are the
+# templates people commit, which a name glob would otherwise refuse. Read by handlers/read_only_file_tools.py.
+file_tools:
+  secret_names:
+    - ".env"
+    - ".env.*"
+    - "*.env"
+    - ".envrc"
+    - "*.pem"
+    - "*.key"
+    - "*.p12"
+    - "*.pfx"
+    - "id_rsa*"
+    - "id_ed25519*"
+    - "id_ecdsa*"
+    - ".netrc"
+    - ".npmrc"
+    - ".pypirc"
+    - ".pgpass"
+    - ".git-credentials"
+    - "credentials"
+    - "credentials.json"
+    - "*.tfvars"
+  readable_names: [".env.example", ".env.sample", ".env.template"]
+  secret_folders: [".ssh", ".aws", ".gnupg", ".kube", ".docker", ".onex", ".omninode", ".git", ".config/gcloud"]
 
 # Credential probe (OMN-21626): one Claude Code call that proves the credential in the host's environment.
 # The credential is CLAUDE_CODE_OAUTH_TOKEN, exported by the caller on the host whose pool holds it; it is

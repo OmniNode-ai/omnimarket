@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -427,7 +428,8 @@ async def test_plain_text_is_delegated_and_its_receipt_reaches_the_status_bar() 
         assert "A receipt proves the run happened." in text
         assert "Qwen3.8-27B" in text
         assert "2.3k tokens" in text
-        assert "6.7 s" in text
+        # The time waited; test_card_time_omn26620_a29.py proves which (AC180).
+        assert re.search(r"\d+\.\d s", text), text
         assert "saved $0.0104" in text
         status = str(app.query_one("#status").render())
         assert "$0.0000" in status

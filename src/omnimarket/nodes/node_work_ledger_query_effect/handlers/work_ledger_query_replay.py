@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from omnimarket.handlers.work_ledger_text import ledger_order_key
 from omnimarket.models.work_ledger_query import (
     EnumWorkLedgerParityStatus,
+    EnumWorkLedgerPromiseState,
     ModelWorkLedgerHoldCounts,
     ModelWorkLedgerHoldInForce,
     ModelWorkLedgerInbox,
@@ -365,8 +366,53 @@ def holds_in_force(
     return shown, counts
 
 
-def inbox(rows: Sequence[LedgerRow], lane: str) -> ModelWorkLedgerInbox:
-    """The ``inbox`` verb for one lane: MSG with no ACK, HOLD with no RELEASE."""
+def _promise_entry(
+    row: LedgerRow, needs_action: bool, now: datetime | None
+) -> ModelWorkLedgerInboxEntry:
+    """The entry of one open row, marked from a MSG's ``due=``, ``after=`` or ``until=`` cell."""
+    plain = ModelWorkLedgerInboxEntry(row=row.record, needs_action=needs_action)
+    if row.row_type != "MSG":
+        return plain
+    due = row.value("due")
+    if due:
+        try:
+            due_time = datetime.fromisoformat(due)
+        except ValueError:
+            due_time = None
+        if due_time is not None and due_time.tzinfo is not None:
+            overdue = now is not None and due_time < now
+            state = (
+                EnumWorkLedgerPromiseState.OVERDUE
+                if overdue
+                else EnumWorkLedgerPromiseState.PENDING
+            )
+            return plain.model_copy(
+                update={"due": due, "overdue": overdue, "promise": state}
+            )
+        condition = f"due={due}"
+    else:
+        condition = next(
+            (
+                f"{key}={value}"
+                for key in ("after", "until")
+                if (value := row.value(key))
+            ),
+            "",
+        )
+    if not condition:
+        return plain
+    return plain.model_copy(
+        update={
+            "promise": EnumWorkLedgerPromiseState.CONDITIONAL,
+            "condition": condition,
+        }
+    )
+
+
+def inbox(
+    rows: Sequence[LedgerRow], lane: str, now: datetime | None = None
+) -> ModelWorkLedgerInbox:
+    """The ``inbox`` verb for one lane: MSG with no ACK, HOLD with no RELEASE, overdue promises first."""
     acked = {row.token("re") for row in rows if row.row_type == "ACK"}
     released = {row.token("re") for row in rows if row.row_type == "RELEASE"}
     entries = []
@@ -379,11 +425,9 @@ def inbox(rows: Sequence[LedgerRow], lane: str) -> ModelWorkLedgerInbox:
         if row.token("id") in (acked if row.row_type == "MSG" else released):
             continue
         entries.append(
-            ModelWorkLedgerInboxEntry(
-                row=row.record,
-                needs_action=row.row_type == "HOLD" or lane in addressed,
-            )
+            _promise_entry(row, row.row_type == "HOLD" or lane in addressed, now)
         )
+    entries.sort(key=lambda entry: not entry.overdue)
     return ModelWorkLedgerInbox(lane=lane, entries=tuple(entries))
 
 
