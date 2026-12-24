@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 import pytest
@@ -60,8 +60,8 @@ def writer(
 ) -> Iterator[ConsumerFlowProjectionWriter]:
     monkeypatch.setenv("OMNIDASH_ANALYTICS_DB_URL", "postgresql://fixture/db")
     instance = ConsumerFlowProjectionWriter()
-    instance._db = _Adapter()  # type: ignore[assignment]
-    instance._snapshot_exposure = None
+    monkeypatch.setattr(instance, "_db", _Adapter())
+    monkeypatch.setattr(instance, "_snapshot_exposure", None)
     yield instance
     instance.close_dispatch()
 
@@ -104,7 +104,7 @@ def test_a_window_with_no_consumer_deltas_is_attested_as_a_no_op(
     reason = read_attested_noop_reason(result, topic=_TOPIC)
     assert reason is not None, f"the runtime would log a zero-row ERROR: {result}"
     assert reason.value == "skipped"
-    statements = writer.db.statements  # type: ignore[attr-defined]
+    statements = cast("_Adapter", writer.db).statements
     assert any("topic_produce_windows (" in s for s in statements) is bool(produced)
 
 
