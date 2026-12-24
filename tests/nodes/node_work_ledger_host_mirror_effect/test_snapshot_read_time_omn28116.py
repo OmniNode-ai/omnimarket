@@ -15,6 +15,7 @@ import shlex
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -78,7 +79,7 @@ def _run(
     *,
     row_bytes: int = ROW_BYTES,
     stamped: str = "yes",
-) -> tuple[int, list[str], list[dict[str, object]]]:
+) -> tuple[int, list[str], list[dict[str, Any]]]:
     script = tmp_path / "fake_read.py"
     script.write_text(FAKE_READ, encoding="utf-8")
     log = tmp_path / "reads.jsonl"
@@ -120,8 +121,7 @@ def test_snapshot_read_takes_under_its_time(
     assert len(mirrored) == ROWS
     assert len({line.split(" | ")[2] for line in mirrored}) == ROWS
     taken = sum(
-        SECONDS_PER_READ + int(str(read["bytes"])) / 1e6 * SECONDS_PER_MEGABYTE
-        for read in reads
+        SECONDS_PER_READ + read["bytes"] / 1e6 * SECONDS_PER_MEGABYTE for read in reads
     )
     assert taken < SNAPSHOT_READ_SECONDS, f"{len(reads)} reads took {taken:.1f} s"
 
@@ -134,7 +134,7 @@ def test_a_resumed_tick_holds_the_rows_the_snapshot_took_as_lines(
 
     assert code == 0
     assert len(mirrored) == len(set(mirrored))
-    assert not any("lines_only" in read["request"] for read in reads)  # type: ignore[operator]
+    assert not any("lines_only" in read["request"] for read in reads)
 
 
 @pytest.mark.parametrize(("row_bytes", "stamped"), [(1100, "yes"), (ROW_BYTES, "no")])
@@ -148,5 +148,5 @@ def test_lines_that_cannot_serve_are_read_as_typed_rows(
 
     assert code == 0
     assert len(mirrored) == ROWS
-    assert reads[0]["request"]["lines_only"] is True  # type: ignore[index]
-    assert "lines_only" not in reads[1]["request"]  # type: ignore[operator]
+    assert reads[0]["request"]["lines_only"] is True
+    assert "lines_only" not in reads[1]["request"]
