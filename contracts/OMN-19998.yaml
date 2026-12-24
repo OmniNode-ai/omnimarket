@@ -226,6 +226,8 @@ requirements:
         statement: 'AC1: settings set writes integration_rows and a null ledger on a whole-overlay record and refuses a wrong topic, an unknown key and a home ledger path -- falsifier: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_lab_fill_whole_overlay_record_omn19998.py -q --no-cov -n 0 -p no:randomly'
       - id: AC2
         statement: 'AC2: no-host answers of host-pinned lines do not stop a pass while host faults still do -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_no_host_run_omn28116.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-fill-placements-side-by-side
+    statement: A lab fill pass tries leased lines side by side up to the ceiling's room, starts lines only until the floor's room is placed, and never places past the ceiling.
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
