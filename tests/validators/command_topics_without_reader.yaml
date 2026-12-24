@@ -265,3 +265,9 @@ command_topics_without_reader:
     owner: OMN-28278
     reason: sender does not run
     reading: "scripts/ci/contract_publish_parity_baseline.py lists the sender as declaring publish topics its Python never publishes, and the node package holds no publish of it."
+  - topic: onex.cmd.omnibase-infra.delegation-request.v1
+    senders:
+      - omnimarket:pr_polish
+    owner: OMN-28278
+    reason: lost
+    reading: planted

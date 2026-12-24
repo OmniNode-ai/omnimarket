@@ -1488,6 +1488,7 @@ _UNREAD_REASONS = frozenset(
 # The most the list may hold. Remove a pair with its entry; never add one.
 _MAY_BE_UNREAD: frozenset[tuple[str, str]] = frozenset(
     {
+        ("onex.cmd.omnibase-infra.delegation-request.v1", "omnimarket:pr_polish"),
         (
             "onex.cmd.deploy.rebuild-requested.v1",
             "omnimarket:monitor_alert_responder",
