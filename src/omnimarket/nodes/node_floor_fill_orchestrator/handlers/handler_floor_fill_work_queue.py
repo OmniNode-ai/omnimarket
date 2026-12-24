@@ -285,6 +285,13 @@ class HandlerFloorFillWorkQueue:
             item, version, {**row, "started_at": now, "expires_at": self._lapses_at()}
         )
 
+    def renew(self, item: str, placer: str) -> bool:
+        """Start the holder's lease again from now; False when another placer took it over or the line is closed."""
+        row, version = self._mine(item, placer)
+        if row is None:
+            return False
+        return self._write(item, version, {**row, "expires_at": self._lapses_at()})
+
     def clear_started(self, item: str, placer: str) -> bool:
         """Drop the started mark: the holder read that the attempted send left no lane behind."""
         row, version = self._mine(item, placer)

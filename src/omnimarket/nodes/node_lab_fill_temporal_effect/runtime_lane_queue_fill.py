@@ -109,6 +109,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_criteria_lines
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     ConfigReader,
     base_config_reader,
+    base_file_reader,
     controller_kept_out_reader,
     delivers_of,
     open_labels,
@@ -291,7 +292,9 @@ def already_met_reader(
     )
     write = ledger_appender(config, environ)
 
-    def read(line: ModelLaneQueueLine, start_by: datetime) -> str | None:
+    def read(
+        line: ModelLaneQueueLine, start_by: datetime, hold: Callable[[], bool]
+    ) -> str | None:
         # The reading may take its whole limit, and the job must still be placeable after it.
         if now() + timedelta(seconds=handler.time_limit_seconds) > start_by:
             sys.stderr.write(f"lane-queue READ-FIRST {line.lane}: no time left\n")
@@ -308,12 +311,20 @@ def already_met_reader(
         if result.verdict is EnumAlreadyMet.PROCEED:
             sys.stderr.write(f"lane-queue READ-FIRST {line.lane}: {result.reason}\n")
             return None
+        # The reading may outlast the lease: a line another placer holds now gets no row from this step.
+        if not hold():
+            sys.stderr.write(
+                f"lane-queue READ-FIRST {line.lane}: the lease was lost during the reading, no row\n"
+            )
+            return None
         row = already_met_row(line, result, now())
         refused = write(row, str(uuid5(NAMESPACE_URL, f"onex:already-met:{row}")))
         if refused:
+            # A line is closed only with its receipt: with no row the job is placed as before.
             sys.stderr.write(
-                f"lane-queue LEDGER-ROW-LOST {line.lane} already-met: {refused}\n"
+                f"lane-queue READ-FIRST {line.lane}: the already-met row was refused, placing: {refused}\n"
             )
+            return None
         return f"{ALREADY_MET_REASON_PREFIX}: head={result.head}"
 
     return read
@@ -1224,21 +1235,18 @@ def load_text(
     held: bool = False,
 ) -> tuple[dict[str, Any], tuple[ModelLineRefusal, ...]]:
     """The one load of queue lines, ``queue-load``'s: the intake checks, the store, the refusal rows."""
+    clones = config["pr_state"]
+    at_base = (Path(str(clones["clone_root"])), int(clones["git_timeout_seconds"]))
     lines, refused = split_lines(
         text,
         controller_kept_out_reader(env),
         require_read_at=True,
         open_changes=watcher_open_changes_reader(env),
         **_load_settings(queue),
+        base_file=base_file_reader(*at_base),
     )
     lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
-    clones = config["pr_state"]
-    lines = _with_repo_checks(
-        lines,
-        base_config_reader(
-            Path(str(clones["clone_root"])), int(clones["git_timeout_seconds"])
-        ),
-    )
+    lines = _with_repo_checks(lines, base_config_reader(*at_base))
     added = queue.enqueue_documents(lines, held=held)
     loaded = _stamp(now())
     for lane in lines:

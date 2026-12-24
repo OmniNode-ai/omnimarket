@@ -104,6 +104,10 @@ input_subscriptions:
   operation: host_hygiene.unit_completed
 - topic: onex.evt.omnimarket.lab-work-unit-failed.v1
   operation: host_hygiene.unit_failed
+# OMN-28213 AC3 adds the caller this command topic lacks.
+caller_owed:
+  ticket: OMN-28213
+  criterion: AC3
 runtime_dispatch:
   # `onex run-node` is this command's producer; declared so the topic graph sees a sender.
   command_topic: onex.cmd.omnimarket.host-hygiene-run-requested.v1
@@ -123,9 +127,6 @@ event_bus:
   - onex.evt.omnimarket.host-hygiene-run-completed.v1
   - onex.evt.omnimarket.schedule-run.v1
 terminal_event: onex.evt.omnimarket.host-hygiene-run-completed.v1
-# The run command has no publisher, schedule or workflow step: it is asked for by hand through
-# `onex run-node`, and the read of that call on the running dev runtime is not yet made.
-caller_owed: {ticket: OMN-24610, criterion: AC5}
 published_events:
 - topic: onex.cmd.omnimarket.lab-work-unit-requested.v1
   event_type: ModelHostHygieneUnitCommand
