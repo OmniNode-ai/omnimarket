@@ -5,18 +5,14 @@ summary: >-
   The closer types each criterion's falsifier and meets it only with a passing behaviour check bound to it that ran the
   tests the falsifier names; dod_verify names those commands on a passing result. A ticket whose assignee is not read is
   not set Done. The state changes first, is read back as Done, and only then one comment is written. The replay over the
-  recorded tickets (AC5) is run on a lab host and is not bound here. AC1 is not delivered in full and is not bound:
-  its merged pull request clause would undo the by-PR basis of RULING 2026-12-08T22:26:58Z, which this change keeps.
+  recorded tickets (AC5) is run on a lab host and is not bound here. The ticket's first criterion, AC1, is not
+  delivered in full, so it is neither listed nor bound here: its merged pull request clause would undo the by-PR basis
+  of RULING 2026-12-08T22:26:58Z, which this change keeps.
 delivers: ["AC2", "AC3", "AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
-  - id: "req-omn28224-falsifier-kind"
-    statement: "A criterion is met only by evidence of the kind its falsifier asks for."
-    acceptance:
-      - id: "AC1"
-        statement: "AC1: a criterion is met only by a passing behaviour check bound to it that runs every test its falsifier names; any other falsifier, and a close resting on a SEEN RUNNING reading or a merged pull request alone, leaves the criterion open with the reason named -- falsifier: uv run pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_falsifier_kind.py -q, failing at the merge base"
   - id: "req-omn28224-unread-assignee"
     statement: "A ticket whose assignee is not read is never set Done."
     acceptance:
