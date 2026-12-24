@@ -7,8 +7,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import datetime
 from typing import Any, Protocol
+from uuid import UUID
 
 from omnimarket.models.alarm_send_receipt import ModelAlarmSendReceipt
+from omnimarket.models.lab_alarm_delivery import (
+    ModelLabAlarmDeliveryRequest,
+    ModelLabAlarmDeliveryResult,
+)
 
 
 class ProtocolAlarmChannel(Protocol):
@@ -60,6 +65,28 @@ class ProtocolDeliveryStateStore(Protocol):
     def save(self, state: Mapping[str, Any]) -> None: ...
 
 
+class ProtocolProbeSender(Protocol):
+    async def send(
+        self,
+        command: ModelLabAlarmDeliveryRequest,
+        *,
+        correlation_id: UUID,
+        timeout_seconds: float,
+    ) -> ModelLabAlarmDeliveryResult:
+        """Send one request to the running member and return its completed result; raises TimeoutError."""
+        ...
+
+
+class ProtocolProbeChannel(Protocol):
+    def exists(self, message_ts: str) -> bool | None:
+        """True when the channel returns the post, False when not, None when it cannot be read."""
+        ...
+
+    def delete(self, message_ts: str) -> str:
+        """Remove the post; empty when removed, else why it was not."""
+        ...
+
+
 __all__ = [
     "FiveWhysStartError",
     "LedgerAppendError",
@@ -69,4 +96,6 @@ __all__ = [
     "ProtocolAlarmLedgerReader",
     "ProtocolDeliveryStateStore",
     "ProtocolFiveWhysStarter",
+    "ProtocolProbeChannel",
+    "ProtocolProbeSender",
 ]

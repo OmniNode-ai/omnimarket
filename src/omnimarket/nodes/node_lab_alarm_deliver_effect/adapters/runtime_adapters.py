@@ -100,6 +100,18 @@ class ChannelFromSlackApi:
             )
         return ModelAlarmSendReceipt(delivered=True, message_ref=stamp)
 
+    def exists(self, message_ts: str) -> bool | None:
+        """Whether the channel returns the post; None when it cannot be read."""
+        return self._api.exists(message_ts)
+
+    def delete(self, message_ts: str) -> str:
+        """Remove the post; empty when removed, else why it was not."""
+        try:
+            self._api.delete(message_ts)
+        except AlarmSendRefusedError as exc:
+            return str(exc)[:200]
+        return ""
+
 
 class CommandFiveWhysStarter:
     """Writes the brief beside the delivery state and runs the overlay's argv, without a shell."""

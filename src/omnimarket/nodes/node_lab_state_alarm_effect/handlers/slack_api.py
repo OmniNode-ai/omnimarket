@@ -132,7 +132,7 @@ def urllib_http(
 
 
 class SlackWebApi:
-    """``chat.postMessage`` and ``conversations.history`` with the response read, over an injected HTTP function."""
+    """``chat.postMessage``, ``conversations.history`` and ``chat.delete`` with the response read, over an injected HTTP function."""
 
     def __init__(
         self,
@@ -222,6 +222,21 @@ class SlackWebApi:
                 "Slack accepted the post and returned no timestamp"
             )
         return stamp
+
+    def delete(self, message_ts: str) -> None:
+        """``chat.delete`` of one message this token posted; raises ``AlarmSendRefusedError`` when refused."""
+        from omnimarket.config.service_endpoints import service_endpoint_url
+
+        token, channel = self._resolve()
+        body = self._call(
+            service_endpoint_url("slack.chat_delete_url"),
+            {"channel": channel, "ts": message_ts},
+            token,
+        )
+        if body.get("ok") is not True:
+            raise AlarmSendRefusedError(
+                f"Slack refused the delete: {str(body.get('error', 'no reason given'))[:60]}"
+            )
 
     def exists(self, message_ts: str) -> bool | None:
         from omnimarket.config.service_endpoints import service_endpoint_url

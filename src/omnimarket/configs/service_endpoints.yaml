@@ -30,6 +30,8 @@ slack:
   conversations_info_url: "https://slack.com/api/conversations.info"
   # Read-only delivery read-back (OMN-19998): asks the channel for the one message by its timestamp.
   conversations_history_url: "https://slack.com/api/conversations.history"
+  # Removes a message the same token posted: the delivery probe deletes its own test post (OMN-26619).
+  chat_delete_url: "https://slack.com/api/chat.delete"
 
 dharma:
   # Dharma Evaluation Runs API origin (OMN-20088). The trajectory evaluation
