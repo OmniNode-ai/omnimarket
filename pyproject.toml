@@ -903,6 +903,7 @@ node_handwritten_event_payload_check_effect = "omnimarket.nodes.node_handwritten
 node_harness_invocation_check_effect = "omnimarket.nodes.node_harness_invocation_check_effect"
 node_harness_usage_receipt_compute = "omnimarket.nodes.node_harness_usage_receipt_compute"
 node_heavy_work_guard_compute = "omnimarket.nodes.node_heavy_work_guard_compute"
+node_hermes_turn_capture_effect = "omnimarket.nodes.node_hermes_turn_capture_effect"
 node_hook_chain_probe_effect = "omnimarket.nodes.node_hook_chain_probe_effect"
 node_hook_chain_probe_trigger_effect = "omnimarket.nodes.node_hook_chain_probe_trigger_effect"
 node_hook_chain_probe_verdict_effect = "omnimarket.nodes.node_hook_chain_probe_verdict_effect"
