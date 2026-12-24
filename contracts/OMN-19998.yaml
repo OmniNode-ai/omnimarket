@@ -2083,3 +2083,11 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_lab_fill_whole_overlay_record_omn19998.py tests/nodes/node_lab_fill_temporal_effect/test_queue_no_host_run_omn28116.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn19998-fill-placements-side-by-side
+    description: A lab fill pass tries leased lines side by side up to the ceiling's room while still starting them only until the floor's room is placed, and never places past the ceiling. The side-by-side test fails at the merge base.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_lane_fill_tick.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
