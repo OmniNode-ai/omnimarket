@@ -2,16 +2,23 @@
 # SPDX-License-Identifier: MIT
 """Model the settings store validates the lab-fill unit's settable work sources through (OMN-27693).
 
-The store holds only what an operator set, never the unit's overlay: ``work_sources.integration_rows`` (the
-floor_integration_rows snapshot topic, its age bound and read window) and the removal of
-``work_sources.integration_ledger`` (set to null). The tick lays both over the overlay file's ``work_sources``;
-the unit's other facts stay in the file. No value is a secret.
+Two keys are settable: ``work_sources.integration_rows`` (the floor_integration_rows snapshot topic, its age bound and
+read window) and the removal of ``work_sources.integration_ledger`` (set to null). The tick lays both over the overlay
+file's ``work_sources``; the unit's other facts stay in the file. No value is a secret.
+
+The store's record is either those keys alone (the first record a set creates) or the unit's whole overlay, which the
+loader publishes from the overlay home (OMN-19998). A whole overlay is checked by the unit's own overlay model and then
+read as the two settable keys, so a set is admitted on it and the tick can read it. The home's declared ledger source in
+such a record is no removal; only null removes it.
 """
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from omnimarket.nodes.node_lab_fill_effect.models.model_lab_fill_tick_overlay import (
+    ModelLabFillTickOverlay,
+)
 from omnimarket.nodes.node_lab_fill_effect.models.model_lab_fill_work_sources import (
     ModelLabFillProjectionSource,
 )
@@ -51,6 +58,23 @@ class ModelLabFillSettingsOverlay(BaseModel):
     work_sources: ModelLabFillWorkSourcesSetting = Field(
         default_factory=ModelLabFillWorkSourcesSetting
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _a_whole_overlay_is_read_as_its_settable_keys(cls, data: object) -> object:
+        if not isinstance(data, dict) or set(data) <= set(cls.model_fields):
+            return data
+        whole = ModelLabFillTickOverlay.model_validate(data).work_sources
+        settable: dict[str, object] = {}
+        if whole is not None:
+            if "integration_rows" in whole.model_fields_set:
+                settable["integration_rows"] = whole.integration_rows
+            if (
+                "integration_ledger" in whole.model_fields_set
+                and whole.integration_ledger is None
+            ):
+                settable["integration_ledger"] = None
+        return {"work_sources": settable}
 
 
 __all__: list[str] = [
