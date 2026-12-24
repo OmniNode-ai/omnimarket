@@ -391,9 +391,15 @@ class _Models(BaseHTTPRequestHandler):
         return
 
 
+class _NoModelList(_Models):
+    def do_GET(self) -> None:
+        self.send_response(404)
+        self.end_headers()
+
+
 @contextmanager
-def _model_server() -> Iterator[str]:
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _Models)
+def _model_server(handler: type[_Models] = _Models) -> Iterator[str]:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -406,8 +412,11 @@ def _model_server() -> Iterator[str]:
 def test_the_served_model_reader_reads_the_ids_of_a_live_server() -> None:
     with _model_server() as base:
         assert HttpServedModelReader().read(f"{base}/v1", 5) == ("served-model",)
-        with pytest.raises(ServedModelsUnreadableError):
-            HttpServedModelReader().read(f"{base}/absent", 5)
+    with (
+        _model_server(_NoModelList) as base,
+        pytest.raises(ServedModelsUnreadableError),
+    ):
+        HttpServedModelReader().read(f"{base}/v1", 5)
 
 
 def test_the_ladder_is_the_delegation_routing_overlay_and_the_packaged_hosted_backends(

@@ -4,7 +4,8 @@
 
 The house rows come from the overlay's own command (psql where the database is), which takes the query on standard
 input. The ladder is the delegation routing overlay, read the store-first way the router reads it, with the hosted
-backends of the packaged delegation contract. A served-model list is the server's own ``/models`` answer.
+backends of the packaged delegation contract. A served-model list is read through the delegation call effect, which
+owns every request to a model server.
 """
 
 from __future__ import annotations
@@ -14,7 +15,6 @@ import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-import httpx
 from omnibase_infra.errors import ProtocolConfigurationError
 from pydantic import ValidationError
 
@@ -33,6 +33,7 @@ from omnimarket.nodes.node_lab_alarm.protocols import (
     RouteLadderUnreadableError,
     ServedModelsUnreadableError,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect import probe_served_models
 from omnimarket.projection.tenant_isolation import HOUSE_TENANT_UUID
 from omnimarket.routing.tenant_overlay_resolver import (
     BYOK_ALL_TASK_TYPES,
@@ -151,22 +152,18 @@ class StoreRouteLadderReader:
 
 
 class HttpServedModelReader:
-    """``GET <base>/models`` of an OpenAI-compatible server: the model ids it serves now."""
+    """The model ids an OpenAI-compatible server serves now, as the delegation call effect reads them."""
 
     def read(self, base_url: str, timeout: float) -> tuple[str, ...]:
-        try:
-            response = httpx.get(
-                f"{base_url}/models", timeout=timeout
-            )  # no-contract-check: port boundary; the address is the row's and the ladder's own
-            response.raise_for_status()
-            ids = tuple(str(entry["id"]) for entry in response.json()["data"])
-        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
-            raise ServedModelsUnreadableError(
-                f"{base_url}/models did not answer with a model list: {type(exc).__name__}"
-            ) from None
+        # The probe takes a chat URL and reads the model list of the server it names.
+        ids = probe_served_models(
+            f"{base_url}/chat/completions", timeout_seconds=timeout
+        )
         if not ids:
-            raise ServedModelsUnreadableError(f"{base_url}/models listed no model")
-        return ids
+            raise ServedModelsUnreadableError(
+                f"the server at {base_url} did not answer with a model list"
+            )
+        return tuple(sorted(ids))
 
 
 class InMemoryHouseRouteRowReader:
