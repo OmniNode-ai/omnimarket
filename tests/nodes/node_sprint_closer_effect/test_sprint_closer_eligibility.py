@@ -24,6 +24,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources i
 from omnimarket.nodes.node_sprint_closer_effect.models import (
     EnumCheckStatus,
     EnumCloserAction,
+    EnumCloserRefusal,
     EnumCloserVerdict,
     ModelCheckResult,
     ModelTicketEvidence,
@@ -202,7 +203,7 @@ def test_parse_criteria_and_dod_mapping() -> None:
     assert err == "CONTRACT_MISSING: none"
 
 
-# The second basis: a merged PR that names the ticket (the closer's by-PR ruling), decided by closer_by_pr_rules.decide.
+# A merged PR that names the ticket finds it and proves no criterion: the shared Done gate's rule (OMN-22334).
 def _by_pr(**kw: object) -> ModelTicketEvidence:
     base: dict[str, object] = {
         "ticket_id": "OMN-1",
@@ -216,35 +217,19 @@ def _by_pr(**kw: object) -> ModelTicketEvidence:
     return ModelTicketEvidence.model_validate(base)
 
 
-def test_merged_pr_alone_closes() -> None:
+def test_merged_pr_alone_leaves_with_a_typed_refusal() -> None:
     el = decide_eligibility(_by_pr())
-    assert el.verdict is EnumCloserVerdict.CLOSE
-    assert el.basis == "merged_pr"
-    assert any("OmniNode-ai/omnimarket#10" in e for e in el.evidence)
-    assert not el.missing
-
-
-@pytest.mark.parametrize(
-    ("kw", "reason"),
-    [
-        ({"child_count": 2}, "epic"),
-        ({"open_prs": ("OmniNode-ai/omnimarket#11",)}, "open-pr"),
-        ({"merged_prs": ()}, "no-merged-pr"),
-    ],
-)
-def test_by_pr_exceptions_leave_with_named_reason(
-    kw: dict[str, object], reason: str
-) -> None:
-    el = decide_eligibility(_by_pr(**kw))
     assert el.verdict is EnumCloserVerdict.LEAVE
     assert el.basis == ""
-    assert any(reason in m for m in el.missing)
+    assert el.refusal is EnumCloserRefusal.MERGED_NOT_PROVEN_RUNNING
+    assert any("OmniNode-ai/omnimarket#10" in e for e in el.evidence)
+    assert any(m.startswith("merged, not yet proven running:") for m in el.missing)
 
 
-def test_unread_child_count_is_left() -> None:
-    el = decide_eligibility(_by_pr(child_count=None))
+def test_no_merged_pr_is_left_without_that_refusal() -> None:
+    el = decide_eligibility(_by_pr(merged_prs=()))
     assert el.verdict is EnumCloserVerdict.LEAVE
-    assert any("child" in m for m in el.missing)
+    assert el.refusal is None
 
 
 def test_merged_pr_does_not_override_failing_check() -> None:

@@ -134,12 +134,19 @@ class ModelTicketEvidence(BaseModel):
     )
 
 
+class EnumCloserRefusal(StrEnum):
+    """A refusal the closer names by type, beside the text in ``missing``."""
+
+    MERGED_NOT_PROVEN_RUNNING = "merged_not_proven_running"
+
+
 class ModelEligibility(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     ticket_id: str
     verdict: EnumCloserVerdict
-    basis: str = Field(default="", description="checks | merged_pr | empty when left.")
+    basis: str = Field(default="", description="checks | empty when left.")
+    refusal: EnumCloserRefusal | None = None
     evidence: tuple[str, ...] = ()
     missing: tuple[str, ...] = ()
 
