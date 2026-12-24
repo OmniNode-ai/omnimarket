@@ -8,7 +8,7 @@ summary: >-
   and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
   stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
   submit-command criteria are the manifest change's, not this one's.
-delivers: ["AC18"]
+delivers: ["AC23"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -76,6 +76,11 @@ requirements:
     acceptance:
       - id: "AC20"
         statement: "AC20: one placement that finds no host or a host fault does not stop the fill pass: the pass goes on to its next lines and stops only after three such answers in a row -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_no_host_run_omn28116.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac23"
+    statement: "the fill pass's ledger snapshot read reads only the lines the snapshot writes"
+    acceptance:
+      - id: "AC23"
+        statement: "AC23: the fill pass's ledger snapshot read takes under the time the placement settings give it -- falsifier: uv run pytest tests/nodes/node_work_ledger_host_mirror_effect/test_snapshot_read_time_omn28116.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -229,4 +234,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_no_host_run_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac23-snapshot-read-time"
+    description: >-
+      The prepare step's tick over a stand-in read command with the measured shape (1223 rows, 670 bytes a row, the read
+      node's byte bound) reads it in two calls and stays under the time the test gives it; a resumed tick adds no row
+      twice; lines that cannot serve are read as typed rows. At the merge base it takes 7 reads and goes over.
+    source: "manual"
+    binds_ac: ["AC23"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_work_ledger_host_mirror_effect/test_snapshot_read_time_omn28116.py -q --no-cov -p no:randomly"
         cwd: "."
