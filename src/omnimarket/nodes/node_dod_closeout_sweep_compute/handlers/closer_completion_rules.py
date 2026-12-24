@@ -48,6 +48,21 @@ REASON_CLASSES = (
     (re.compile(r"dod_verify did not run"), "verify-not-run"),
     (re.compile(r"no contract:"), "no-contract"),
     (re.compile(r"waiting on"), "waiting-on-condition"),
+    (re.compile(r"no acceptance criterion could be read"), "no-readable-criteria"),
+    (
+        re.compile(r"an unchecked acceptance box names no criterion label"),
+        "box-unlabelled",
+    ),
+    (
+        re.compile(r"its acceptance box has no verified bound check"),
+        "box-not-verified",
+    ),
+    (re.compile(r"not adjudicated:"), "not-adjudicated"),
+    (re.compile(r"this chunk returned nothing"), "not-adjudicated"),
+    (
+        re.compile(r"dod_verify bound no check to any criterion"),
+        "verify-bound-nothing",
+    ),
 )
 # The one line every unverified run shares; its class carries the error code, else the
 # status, so the shared line no longer outvotes every unique reason by repeating itself.
@@ -142,14 +157,17 @@ def cell(value: str) -> str:
     return " ".join(value.replace("|", "/").split())
 
 
-def reason_class(reason: str) -> str:
+def reason_class(reason: str, label: str = "") -> str:
     """The class an unmet criterion's reason counts under (OMN-19998).
 
     A refused binding keeps its refusal class, the first REASON_CLASSES pattern that
     matches the start of the reason names its class and the shared verify line carries
     the verifier's error code or status. Unknown prose keeps today's behaviour: its
-    ledger-safe cell.
+    ledger-safe cell. A reason under the ``criteria`` label is the binder's own free
+    prose, so it counts as no-readable-criteria.
     """
+    if label == "criteria":
+        return "no-readable-criteria"
     stripped = reason.strip()
     refused = _REFUSED_BINDING.match(stripped)
     if refused:
@@ -172,7 +190,7 @@ def top_reason(summary: ModelRunSummary) -> str:
     counts: Counter[str] = Counter()
     for ticket in summary.open:
         for unmet in ticket.unmet:
-            counts[reason_class(unmet.reason)] += 1
+            counts[reason_class(unmet.reason, unmet.label)] += 1
     if not counts:
         counts.update(f"binding-refused:{r.refused}" for r in summary.refused_bindings)
     if counts:
@@ -196,7 +214,7 @@ def held_reason_counts(summary: ModelRunSummary) -> dict[str, int]:
     counts: Counter[str] = Counter()
     for ticket in summary.open:
         for unmet in ticket.unmet:
-            counts[reason_class(unmet.reason)] += 1
+            counts[reason_class(unmet.reason, unmet.label)] += 1
     if not counts:
         counts.update(f"binding-refused:{r.refused}" for r in summary.refused_bindings)
     if summary.flip_refused:

@@ -13,7 +13,9 @@ description: >-
   (`units.yaml` beside the payload files), never in this node: each declares the hosts it may install on, its
   destinations, modes and the sha256 its rendered bytes must have, and this node installs the bytes unchanged, writes
   nothing when the installed bytes and mode already match, validates sshd with `sshd -t` after placing a drop-in and
-  restores the previous file when the check fails, and reloads sshd (never restarts it). A systemd unit may also
+  restores the previous file when the check fails, and reloads sshd (never restarts it). A declared service that runs
+  outside the slice systemd reads for it is stopped, the processes it left are moved out of its old cgroup, and it is
+  started, because a restart alone keeps a cgroup that still holds processes. A systemd unit may also
   declare drop-in files beside its unit file: the kind's `dropin_roots`, `dropin_dir_suffix` and `dropin_suffix`
   allow exactly the files inside that unit's own `<service>.d` directory. A payload that is rendered
   from the host takes the interface that carries the lowest-metric IPv4 default route. Any host that is not Linux is
@@ -127,6 +129,15 @@ slice:
   unbounded_value: infinity
   bounded_required: [MemoryMax, CPUQuotaPerSecUSec]
   zero_required: [MemorySwapMax]
+# Moving a running service into its declared slice (OMN-28167). `manager` is the busctl address of the systemd manager whose
+# StartTransientUnit takes the processes. On a lab host a move read complete within 0.5 s, so ten reads at that interval are
+# ten times the measured time; `attempts` covers a process that exits between the read and the call.
+slice_move:
+  root_slice: "-.slice"
+  manager: [org.freedesktop.systemd1, /org/freedesktop/systemd1, org.freedesktop.systemd1.Manager]
+  attempts: 5
+  reads_per_attempt: 10
+  read_interval_seconds: 0.5
 sshd:
   binary: /usr/sbin/sshd
   services: [ssh.service, sshd.service]

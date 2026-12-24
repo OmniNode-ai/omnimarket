@@ -110,6 +110,12 @@ config:
     # A CronJob whose image lacks a change merged more than this long ago to a node its command runs raises one STATUS row
     # (verdict merged_not_running) naming it, repeated as the pin alarm is. LAB_ROLLOUT_MERGED_MAX_AGE_HOURS overrides.
     merged_not_running_max_age_hours: 6
+    # The same for the runtime Deployment: a row when its running image lacks a change to runtime_paths (what
+    # Dockerfile.runtime copies into the image) merged more than this long ago, naming the newest such change and the tag
+    # still running (OMN-27589). LAB_ROLLOUT_RUNTIME_MERGED_MAX_AGE_HOURS overrides.
+    runtime_merged_not_running_max_age_hours: 1
+    runtime_deployment: omninode-runtime
+    runtime_paths: [src, pyproject.toml, Dockerfile.runtime, config/ci_bus_lanes.yaml, config/onex]
   # Where merged history is read: the registry clone under the run's --omni-home and its dev ref (OMN-28116).
   lab_merged_lag:
     clone_name: omnimarket
@@ -189,6 +195,7 @@ settings_store:
   pin_namespaces: LAB_ROLLOUT_PIN_NAMESPACES
   max_age_hours: LAB_ROLLOUT_MAX_AGE_HOURS
   merged_max_age_hours: LAB_ROLLOUT_MERGED_MAX_AGE_HOURS
+  runtime_merged_max_age_hours: LAB_ROLLOUT_RUNTIME_MERGED_MAX_AGE_HOURS
   # Optional: a comma-separated list of Deployments the lab no longer runs. The readiness read before the apply skips them, so
   # one that lingers unready until its removal is applied holds no roll. Unset or empty skips none.
   retired_deployments: LAB_ROLLOUT_RETIRED_DEPLOYMENTS
