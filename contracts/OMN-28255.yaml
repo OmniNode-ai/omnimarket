@@ -35,6 +35,8 @@ dod_evidence:
       - label: "AC3"
         criterion_hash: "4901162658ad1a37a1f0007262562bbbe8bc13d22b9fd4cd96628b874ae060aa"
         proposed_by: "lane=q-cap-failedprompt-0355"
+        accepted_by: "lane=verify8814-1145"
+        accepted_at: "2026-12-24T16:37:35Z"
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_delegate_skill_orchestrator -q -n 0 --no-cov -p no:randomly"
