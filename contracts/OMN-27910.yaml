@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-27910
 title: A runtime's delegation terminals reach the cloud delegation projection under the runtime's tenant
 summary: A delegation sender beside a runtime forwards that runtime tenant's delegation-completed and delegation-failed events to the cloud batch ingest door, the door declares both topics and writes each only on the token tenant's wire topic, and a cloud fold puts each tenant's terminals onto the canonical topics under the tenant the door verified, which the delegation projection writer reads.
+  A second change of this ticket adds one command that reads the delegation projection per backend for a window, and a comparison that sends
+  the delegation quality set once to each named backend, every run pinned to it over the dev lane.
 delivers:
 - AC4
 is_seam_ticket: true
