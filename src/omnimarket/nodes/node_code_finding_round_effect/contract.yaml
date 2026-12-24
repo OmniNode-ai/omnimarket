@@ -49,6 +49,10 @@ runtime_dispatch:
   terminal_events:
     success: "onex.evt.omnimarket.code-finding-round-completed.v1"
     failure: "onex.evt.omnimarket.code-finding-round-failed.v1"
+  # A per-user timer the `install` verb writes on an agent machine runs one round; nothing on the bus starts it.
+  on_demand:
+    command: python -m omnimarket.nodes.node_code_finding_round_effect run --settings <settings.yaml>
+    owner: OmniNode Platform Team
 externally_produced_topics:
   - topic: onex.cmd.omnimarket.code-finding-round-requested.v1
     producer: "the host timer or an operator, not a node contract"
