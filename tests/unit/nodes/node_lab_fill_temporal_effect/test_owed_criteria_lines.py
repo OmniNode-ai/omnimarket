@@ -29,6 +29,9 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
 from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
+    ModelLaneQueueLimits,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -270,6 +273,11 @@ def test_the_queue_plan_step_the_fill_tick_runs_reads_the_owed_criteria(
     monkeypatch.setattr(fill, "queue_owed_criteria", read)
     monkeypatch.setattr(fill, "placement_settings", lambda _queue: object())
     monkeypatch.setattr(fill, "lane_rows", stop)
+    monkeypatch.setattr(
+        fill,
+        "read_queue_limits",
+        lambda *_args, **_kwargs: ModelLaneQueueLimits(max_parallel=20),
+    )
 
     with pytest.raises(_StopError):
         fill._answer(

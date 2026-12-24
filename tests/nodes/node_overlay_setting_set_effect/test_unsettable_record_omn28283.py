@@ -58,6 +58,10 @@ FROZEN_UNRESOLVED = frozenset(
             "contract.overlay_id",
         ),
         (
+            "nodes/node_lab_fill_temporal_effect/runtime_lane_queue_fill.py",
+            "overlay_id",
+        ),
+        (
             "nodes/node_rsd_handover_check_effect/runtime_rsd_handover_check.py",
             "policy.overlay_id",
         ),
