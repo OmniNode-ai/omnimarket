@@ -147,7 +147,7 @@ _INSERT_CRITERIA = f"""
     )
     SELECT r.ticket_id, r.correlation_id, r.completed_at, r.criterion_label,
         r.verdict, r.evidence_id, r.contract_revision, r.contract_commit_sha,
-        r.criteria_revision, $2
+        r.criteria_revision, now()
     FROM jsonb_to_recordset($1::jsonb) AS r(
         ticket_id text, correlation_id uuid, completed_at timestamptz,
         criterion_label text, verdict text, evidence_id text,
@@ -379,9 +379,7 @@ class DodVerdictProjectionWriter(BaseProjectionRunner):
         if not result.criterion_rows:
             return 0
         rows = [row.model_dump(mode="json") for row in result.criterion_rows]
-        written = await self.db.execute(
-            _INSERT_CRITERIA, json.dumps(rows), datetime.now(UTC)
-        )
+        written = await self.db.execute(_INSERT_CRITERIA, json.dumps(rows))
         return len(written or [])
 
     async def _persist(self, row: ModelDodVerdictRow) -> dict[str, Any] | None:

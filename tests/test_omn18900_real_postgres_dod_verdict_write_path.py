@@ -427,3 +427,5 @@ async def test_criterion_rows_land_once_in_real_postgres() -> None:
         ]
         assert stored[0]["correlation_id"] == CORRELATION
         assert stored[0]["completed_at"] == COMPLETED
+        # The database stamps the projection time of each criterion row.
+        assert all(isinstance(r["projected_at"], datetime) for r in stored)
