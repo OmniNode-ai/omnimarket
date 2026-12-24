@@ -48,6 +48,7 @@ import hashlib
 import json
 import logging
 import os
+import socket
 import threading
 import time
 from collections.abc import Callable, Coroutine, Iterator
@@ -56,6 +57,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from uuid import UUID, uuid4
 
+from omnimarket.nodes.contract_topics import lab_alarm_delivery_requested_topic
 from omnimarket.nodes.node_event_emit_effect.enrichment import (
     apply_transform,
     content_event_id,
@@ -77,6 +79,9 @@ from omnimarket.nodes.node_event_emit_effect.spool.enum_publish_outcome import (
 )
 from omnimarket.nodes.node_event_emit_effect.spool.model_quarantine_reason import (
     ModelQuarantineReason,
+)
+from omnimarket.nodes.node_event_emit_effect.spool.quarantine_report import (
+    report_quarantine,
 )
 from omnimarket.nodes.node_event_emit_effect.spool.spool_outbox import (
     SpoolFile,
@@ -995,6 +1000,15 @@ class HandlerEventEmitEffect:
                     )
                 )
                 quarantined_count += backlog_quarantined
+            if not publish_failed:
+                report_quarantine(
+                    spool.quarantine_dir,
+                    spool.spool_dir / "alarms" / "quarantine.alarm.json",
+                    host=socket.gethostname(),
+                    topic=lab_alarm_delivery_requested_topic(),
+                    publish=adapter.publish,
+                    now=datetime.now(UTC),
+                )
         self._write_size_alarm(spool)
 
         failure_count: int | None = None
