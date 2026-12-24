@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-27481
 title: "Operator capture is lossless, every prompt gets a raw ledger row, and captures.jsonl becomes a projection of ledger rows"
 summary: "node_operator_capture_compute builds raw multipart rows and reads captures since a time; node_operator_capture_effect writes a raw row per prompt (chat included), derives captures.jsonl from ledger rows and dead-letters a prompt after dead_letter_after_attempts failed appends."
-delivers: [AC6]
+delivers: [AC3, AC4]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -17,6 +17,13 @@ requirements:
     acceptance:
       - id: AC6
         statement: "AC6: the capture drift check asks the ledger reader for ruling rows only, and a read that does not answer within 10 seconds is given up so the prompt is not held; a captured prompt is never delayed longer by this read -- falsifier: uv run pytest tests/unit -q -k operator_capture_drift_read fails at the merge base and passes on the change"
+  - id: req-omn27481-outbox-sender
+    statement: The capture sender is started with no supervisor job, and an outbox whose oldest row waits more than an hour is written to the ledger.
+    acceptance:
+      - id: AC3
+        statement: "AC3: a node in omnimarket, run from a hook event or by command, starts the existing capture sender without a launchd job when a declared outbox holds unsent rows and the sender lock is free, keeps the backlog (no row is dropped for the journal bound) and starts no second sender -- falsifier: uv run pytest tests/nodes/node_outbox_sender_ensure_effect -q -k starts_one_sender_that_keeps_the_backlog fails at the merge base and passes on the change"
+      - id: AC4
+        statement: "AC4: the same node reads the oldest unsent row of every outbox declared in its contract and, when it has waited more than one hour, appends one ledger row per hour naming the outbox, the row count and the age, whether or not a sender is running -- falsifier: uv run pytest tests/nodes/node_outbox_sender_ensure_effect -q -k oldest_row_over_one_hour_writes_one_ledger_row fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: tests
     description: The lossless capture tests pass at the pushed head.
@@ -29,6 +36,30 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: dod-omn27481-ac3-outbox-sender
+    description: 'With rows waiting and the lock free, one sender is started in its own session with --preserve-backlog, a second pass starts none, no row is removed, and a pass after the sender exits starts it again.'
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_outbox_sender_ensure_effect -q --no-cov -n 0 -p no:randomly -k starts_one_sender_that_keeps_the_backlog
+        cwd: .
+  - id: dod-omn27481-ac4-outbox-sender
+    description: 'An outbox whose oldest row is two hours old gets one ledger row naming the outbox, row count and age, while a sender holds the lock, and a second row only after an hour.'
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_outbox_sender_ensure_effect -q --no-cov -n 0 -p no:randomly -k oldest_row_over_one_hour_writes_one_ledger_row
+        cwd: .
+  - id: dod-omn27481-outbox-sender-lab-proof
+    description: On a lab host, at the pushed sha, the outbox sender tests pass outside the lane's own tree. It binds no acceptance criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-outbox-sender-proof-27481 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_outbox_sender_ensure_effect -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn27481-lossless-capture
     description: 'A 9,000 character prompt whose last sentence is a rule, with a pipe, quotes and a line break in it, becomes raw rows of at most 2,000 characters with one head row, round-trips verbatim through the capture reader, a chat prompt has a raw row, captures.jsonl re-derived from ledger rows is identical, and a prompt is dead-lettered after 3 failed appends (and after 1 when configured).'
     source: manual
