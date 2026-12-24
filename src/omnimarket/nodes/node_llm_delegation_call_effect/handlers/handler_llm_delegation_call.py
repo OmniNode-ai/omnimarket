@@ -50,6 +50,7 @@ from omnimarket.events.provider_quota import (
     EnumProviderQuotaSource,
     ModelProviderQuotaObserved,
 )
+from omnimarket.handlers import answer_parts
 from omnimarket.handlers import openai_compatible_endpoint as endpoints
 from omnimarket.handlers.model_catalog import (
     SHIPPED_PRICE_SOURCE,
@@ -1357,12 +1358,17 @@ class HandlerLlmDelegationCall:
                         raise ValueError(
                             "provider payload differs from the pinned request"
                         )
-                return transport.post_chat_completion(
-                    endpoint_url=endpoint_url,
-                    payload=body,
-                    timeout_seconds=request.timeout_seconds,
-                    extra_headers=outbound_headers,
-                )
+                try:
+                    return transport.post_chat_completion(
+                        endpoint_url=endpoint_url,
+                        payload=body,
+                        timeout_seconds=request.timeout_seconds,
+                        extra_headers=outbound_headers,
+                    )
+                except answer_parts.PartsRefusedError:
+                    # OMN-26620 AC196: it is asked once more, for the whole answer.
+                    answer_parts.listener.set(None)
+                    return _post(body)
 
             file_tool_calls: tuple[dict[str, Any], ...] = ()
             if request.file_tools_root and not native:
