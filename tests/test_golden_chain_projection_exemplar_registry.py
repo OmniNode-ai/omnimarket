@@ -46,6 +46,7 @@ _WRITER_NODE = _NODES / "node_projection_exemplar_registry"
 _ORCHESTRATOR_NODE = _NODES / "node_exemplar_admission_orchestrator"
 _COMPUTED = "onex.evt.omnimarket.exemplar-admission-computed.v1"  # onex-topic-allow: asserted against the contract
 _DECIDED = "onex.evt.omnimarket.exemplar-admission-decided.v1"  # onex-topic-allow: asserted against the contract
+_APPLIED = "onex.evt.omnimarket.projection-exemplar-registry-applied.v1"  # onex-topic-allow: asserted against the contract
 _T0 = datetime(2026, 12, 1, tzinfo=UTC)
 
 
@@ -245,6 +246,8 @@ def test_the_contracts_wire_the_three_steps_and_the_internal_table() -> None:
     assert orchestrator["event_bus"]["publish_topics"] == [_DECIDED]
     writer = yaml.safe_load((_WRITER_NODE / "contract.yaml").read_text())
     assert writer["event_bus"]["subscribe_topics"] == [_DECIDED]
+    assert writer["event_bus"]["publish_topics"] == [_APPLIED]
+    assert writer["terminal_event"] == _APPLIED
     (table,) = writer["db_io"]["db_tables"]
     assert (table["schema"], table["name"], table["access"], table["database_ref"]) == (
         "omninode_internal",
