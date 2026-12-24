@@ -12,6 +12,8 @@ Failure modes:
       with the answers before it.
   N6  the provider that gave the answers was asked and stayed silent, and the run says
       that nobody could be asked, because the providers after it were passed over.
+  N7  the follow-up is longer than the settings allow for the model that gave the answers,
+      so nobody was asked, and the run does not say so: the typed text would be lost.
 """
 
 from __future__ import annotations
@@ -159,6 +161,27 @@ async def test_ac201_none_of_several_providers_gets_what_another_said(
     with pytest.raises(ProtocolConfigurationError, match=STAYS):
         await _run(monkeypatch, providers, before)
     assert not providers.asked
+
+
+async def test_ac201_a_follow_up_that_was_sent_to_nobody_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """N7: the control is the same follow-up without a limit in the settings."""
+    before = TaskContext(earlier=(BEFORE,), answered_at="local.example")
+    _install_ladder(monkeypatch, max_escalations=2)
+    for limit, asked, said in (
+        (None, {"local.example"}, "no answer in time"),
+        (1, set(), STAYS),
+    ):
+        monkeypatch.setattr(
+            port_local_delegation_dispatch,
+            "resolve_backend_grounding_budget",
+            lambda _backend, _task_type, limit=limit: limit,
+        )
+        providers = _Silent()
+        ended = await _run(monkeypatch, providers, before)
+        assert set(providers.asked) == asked
+        assert said in str(ended["error_message"]), limit
 
 
 async def test_ac201_a_part_of_a_task_goes_to_no_other_provider(

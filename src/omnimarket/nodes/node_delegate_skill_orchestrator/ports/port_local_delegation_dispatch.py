@@ -3383,10 +3383,12 @@ class LocalDelegationDispatchPort:
                     )
                     raise route_refused
                 # A follow-up that a model did get, and that failed there, ends with
-                # that failure: the ones passed over after it did not cause it.
+                # that failure: the ones passed over after it did not cause it. One
+                # that was over a model's input budget was not sent there.
                 why = str(route_refused)
                 if skip_rule == "earlier_answers":
-                    why = str(attempts[-1]["error_message"] or why)
+                    sent = [a for a in attempts if "input_token_budget" not in a]
+                    why = str(sent[-1]["error_message"] or why) if sent else why
                 _settle_final_rung_as_terminate(attempts)
                 run_steps.terminal(
                     succeeded=False,
