@@ -181,7 +181,7 @@ def test_admin_token_refused() -> None:
     assert result.outcome.value == "admin_token_refused"
     # Nothing was generated or stored past a refused admin token.
     assert gen.calls == []
-    assert store.calls == []
+    assert store.calls == [_ADMIN_REF]  # the admin login only
     # Only the token call happened.
     assert len(transport.call_log) == 1
     _assert_no_secret(result)
@@ -221,13 +221,14 @@ def test_client_secret_generator_failure_is_client_secret_unavailable() -> None:
     assert "dev_keycloak_client_secret" in result.detail
     # Only the admin token call happened; the store was never asked.
     assert len(transport.call_log) == 1
-    assert store.calls == []
+    assert store.calls == [_ADMIN_REF]  # the admin login only
     _assert_no_secret(result)
 
 
 def test_client_secret_read_none_is_client_secret_unavailable() -> None:
     transport = FakeKeycloak()
-    store = FakeSettingStore()  # the generator ran, the store holds no secret
+    store = FakeSettingStore()  # holds the admin login, not the client secret
+    store.set(*_ADMIN_REF, _ADMIN_PASSWORD)
     gen = FakeKeyGenerator(outcome="created", value=_SECRET)
     handler = _build(transport, store, gen)
 
