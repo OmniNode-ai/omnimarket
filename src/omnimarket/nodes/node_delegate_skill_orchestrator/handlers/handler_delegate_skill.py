@@ -49,6 +49,9 @@ from omnimarket.enums.enum_delegation_attempt_kind import EnumDelegationAttemptK
 from omnimarket.enums.enum_delegation_end_of_ladder_reason import (
     EnumDelegationEndOfLadderReason,
 )
+from omnimarket.enums.enum_delegation_handback_reason import (
+    EnumDelegationHandbackReason,
+)
 from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
 from omnimarket.enums.enum_secret_source import EnumSecretSource
 from omnimarket.enums.enum_usage_source import EnumUsageSource
@@ -1188,6 +1191,14 @@ def _request_session_id(request: ModelDelegateSkillRequest) -> str | None:
         return None
 
 
+def _handback_text(port_stop_reason: str | None) -> str | None:
+    """Why a typed hand-back happened, in the words the user reads (OMN-27471)."""
+    try:
+        return EnumDelegationHandbackReason(port_stop_reason or "").user_text
+    except ValueError:
+        return None
+
+
 def _response_from_result(
     request: ModelDelegateSkillRequest,
     result: dict[str, object],
@@ -1308,9 +1319,9 @@ def _response_from_result(
     # quota refusal or a rejected key is still told apart there.
     returned_reason: str | None = None
     if returned_to_caller:
+        port_stop_reason = str(result.get("terminal_failure_reason") or "") or None
         returned_reason = resolve_end_of_ladder_reason(
-            attempts,
-            port_stop_reason=str(result.get("terminal_failure_reason") or "") or None,
+            attempts, port_stop_reason=port_stop_reason
         ).value
         terminal_failure_cause = EnumDelegationTerminalFailureCause.RETURNED_TO_CALLER
         last_error = error_message or next(
@@ -1322,6 +1333,11 @@ def _response_from_result(
             if last_error
             else f"{RETURNED_TO_CALLER_MESSAGE} (reason: {returned_reason})"
         )
+        # The closed end-of-ladder list reads a declined prompt as a gate veto;
+        # the port's typed hand-back says what the prompt needs.
+        handback_text = _handback_text(port_stop_reason)
+        if handback_text:
+            error_message = f"{error_message}; {handback_text}"
     score_vs_required_bar = _as_quality_score_comparison(
         result.get("score_vs_required_bar")
     )
@@ -1688,6 +1704,7 @@ class HandlerDelegateSkill:
         if not verdict.admitted:
             return ModelDelegateSkillFailed(
                 status="failed",
+                prompt_text=request.prompt,
                 correlation_id=request.correlation_id,
                 task_type=request.task_type,
                 tenant_id=_request_tenant_id(request),
@@ -1813,6 +1830,7 @@ class HandlerDelegateSkill:
         ):
             return ModelDelegateSkillFailed(
                 status="failed",
+                prompt_text=request.prompt,
                 correlation_id=request.correlation_id,
                 task_type=request.task_type,
                 tenant_id=resolved_tenant_id,
@@ -1848,6 +1866,7 @@ class HandlerDelegateSkill:
         if prompt_bytes > max_prompt_bytes:
             return ModelDelegateSkillFailed(
                 status="failed",
+                prompt_text=request.prompt,
                 correlation_id=request.correlation_id,
                 task_type=request.task_type,
                 tenant_id=resolved_tenant_id,
@@ -1901,6 +1920,7 @@ class HandlerDelegateSkill:
         if remaining_execution_ms <= 0:
             return ModelDelegateSkillFailed(
                 status="failed",
+                prompt_text=request.prompt,
                 correlation_id=request.correlation_id,
                 task_type=request.task_type,
                 tenant_id=resolved_tenant_id,
@@ -2040,6 +2060,7 @@ class HandlerDelegateSkill:
                 current.uncancel()
             return ModelDelegateSkillFailed(
                 status="failed",
+                prompt_text=request.prompt,
                 correlation_id=request.correlation_id,
                 task_type=request.task_type,
                 tenant_id=resolved_tenant_id,
@@ -2116,6 +2137,7 @@ class HandlerDelegateSkill:
             )
             return ModelDelegateSkillFailed(
                 status="failed",
+                prompt_text=request.prompt,
                 correlation_id=request.correlation_id,
                 task_type=request.task_type,
                 # OMN-14485: a failed delegation still writes a projection row —
@@ -2190,6 +2212,7 @@ class HandlerDelegateSkill:
             if other is not None:
                 return ModelDelegateSkillFailed(
                     status="failed",
+                    prompt_text=request.prompt,
                     correlation_id=request.correlation_id,
                     task_type=request.task_type,
                     tenant_id=_request_tenant_id(request),
