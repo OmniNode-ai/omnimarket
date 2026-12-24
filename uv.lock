@@ -3240,7 +3240,7 @@ requires-dist = [
     { name = "omnibase-core", git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261221092308-c0b38edbe005" },
     { name = "omnibase-infra", git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261222013442-6f6169c605df" },
     { name = "omnibase-spi", git = "https://github.com/OmniNode-ai/omnibase_spi.git?tag=dev-20261108170744-52946639a23a" },
-    { name = "omninode-memory", git = "https://github.com/OmniNode-ai/omnimemory.git?tag=dev-20261222023742-59b18477be54" },
+    { name = "omninode-memory", git = "https://github.com/OmniNode-ai/omnimemory.git?tag=dev-20261224163734-2226417de017" },
     { name = "packaging", specifier = ">=24.0" },
     { name = "pixeltable-pgserver", specifier = ">=0.4.0" },
     { name = "psutil", specifier = ">=7.2.1" },
@@ -3282,8 +3282,8 @@ parity = [{ name = "mutmut", specifier = ">=3.3,<4" }]
 
 [[package]]
 name = "omninode-memory"
-version = "0.18.22"
-source = { git = "https://github.com/OmniNode-ai/omnimemory.git?tag=dev-20261222023742-59b18477be54#59b18477be544bbeca5d31fd0b6243e73a711ccb" }
+version = "0.18.23"
+source = { git = "https://github.com/OmniNode-ai/omnimemory.git?tag=dev-20261224163734-2226417de017#2226417de017002c0dde5f2b14d631bade503398" }
 dependencies = [
     { name = "aiohttp" },
     { name = "alembic" },
