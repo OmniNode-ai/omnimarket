@@ -112,3 +112,55 @@ def test_a_login_the_store_does_not_hold_names_the_reference() -> None:
         f"{bootstrap.secret_folder}/{bootstrap.secret_key}"
     )
     assert transport.call_log == []
+
+
+# --- while the deployed document moves (OMN-27397): it still holds the old host env file bootstrap block --------------
+
+_RETIRED_LOGIN = {
+    "env_file": ".example/.env",
+    "username_name": "ADMIN_USERNAME",
+    "password_name": "ADMIN_PASSWORD",
+    "admin_client_id": "admin-cli",
+}
+
+
+def test_the_old_document_loads_and_a_run_on_it_reads_and_calls_nothing() -> None:
+    document = _document()
+    document["bootstrap"] = dict(_RETIRED_LOGIN)
+    transport = FakeKeycloak()
+    store = FakeSettingStore()
+    generator = FakeKeyGenerator(outcome="exists")
+    handler = HandlerDevKeycloakClient(
+        overlay=ModelDevKeycloakClientOverlay.model_validate(document),
+        transport=transport,
+        settings_store=store,
+        key_generator=generator,
+        contract_path=_NODE / "contract.yaml",
+    )
+
+    result = asyncio.run(
+        handler.handle(ModelDevKeycloakClientCommand(lane="dev", write=True))
+    )
+
+    assert result.outcome.value == "bootstrap_credential_missing"
+    assert store.calls == []
+    assert generator.calls == []
+    assert transport.call_log == []
+
+
+@pytest.mark.parametrize(
+    "bootstrap",
+    [
+        {"admin_client_id": "admin-cli"},
+        {"admin_client_id": "admin-cli", "username": "admin"},
+        {**_RETIRED_LOGIN, "username": "admin"},
+        {key: value for key, value in _RETIRED_LOGIN.items() if key != "env_file"},
+    ],
+)
+def test_a_bootstrap_block_that_is_neither_whole_shape_is_refused(
+    bootstrap: dict[str, str],
+) -> None:
+    document = _document()
+    document["bootstrap"] = bootstrap
+    with pytest.raises(ValueError, match="secret_folder"):
+        ModelDevKeycloakClientOverlay.model_validate(document)

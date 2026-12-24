@@ -159,6 +159,15 @@ class HandlerDevKeycloakClient:
         if guard is not None:
             return guard
 
+        if (
+            bootstrap.username is None
+            or bootstrap.secret_folder is None
+            or bootstrap.secret_key is None
+        ):
+            return self._result(
+                EnumDevKeycloakClientOutcome.BOOTSTRAP_CREDENTIAL_MISSING,
+                detail="the overlay names no store login for the bootstrap admin (it still holds the retired host env file fields)",
+            )
         location = f"{bootstrap.secret_folder}/{bootstrap.secret_key}"
         password = await self._settings_store.read(
             bootstrap.secret_folder, bootstrap.secret_key
