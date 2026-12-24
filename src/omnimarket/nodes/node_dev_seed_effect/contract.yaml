@@ -54,6 +54,12 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegate-skill-failed.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegate-skill-failed.v1, operation: DESCRIBE}
 
+# OMN-26490: nothing schedules the seed; a person or a lane runs it.
+runtime_dispatch:
+  on_demand:
+    command: onex seed
+    owner: OmniNode Platform Team
+
 lab_proof_surface:
   runs_by: command
   reason: "A person or a lane runs `onex seed`; the node subscribes to no topic and no runtime attaches it."
