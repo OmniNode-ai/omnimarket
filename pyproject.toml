@@ -2089,6 +2089,8 @@ code_entity_repository = "omnimarket.plugins.plugin_code_entity_repository:Plugi
 # Registers ProtocolBusRecordReader over the runtime's own event bus, for a node that reads the bus by position
 # (node_gateway_batch_pull_effect). Its HTTP mount does not start without it.
 bus_record_reader = "omnimarket.handlers.plugin_bus_record_reader:PluginBusRecordReader"
+# Registers ProtocolMcpRegistryReader, which the /mcp mount (node_mcp_server_effect) declares as a dependency.
+mcp_registry_reader = "omnimarket.nodes.node_mcp_server_effect.plugin:PluginMcpRegistryReader"
 
 # The runtime-bus forwarder omnibase_core's RuntimeLocal calls after a run on a runtime-local in-memory bus
 # (OMN-24003). Exactly one provider may register: two would let install order pick.
