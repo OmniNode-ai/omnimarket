@@ -56,9 +56,6 @@ from omnimarket.models.model_review_finding import (
     ModelReviewFinding,
 )
 from omnimarket.models.model_review_target_snapshot import ModelReviewTargetSnapshot
-from omnimarket.nodes.node_fable_review_gate_compute.handlers.handler_fable_review_gate import (
-    HandlerFableReviewGate,
-)
 from omnimarket.nodes.node_fable_review_gate_compute.overlay import (
     load_overlay as load_fable_gate_overlay,
 )
@@ -68,6 +65,10 @@ from omnimarket.nodes.node_github_diff_effect.handlers.handler_github_diff impor
 )
 from omnimarket.nodes.node_hostile_reviewer_orchestrator.container.container_hostile_reviewer import (
     build_delegation_review_inference,
+    build_fable_review_gate,
+    build_github_diff_effect,
+    build_prompt_builder,
+    build_response_parser,
 )
 from omnimarket.nodes.node_hostile_reviewer_orchestrator.model_config_loader import (
     ModelFallbackRoute,
@@ -82,12 +83,6 @@ from omnimarket.nodes.node_hostile_reviewer_orchestrator.models.model_hostile_re
 )
 from omnimarket.nodes.node_hostile_reviewer_orchestrator.models.model_hostile_reviewer_start_command import (
     ModelHostileReviewerStartCommand,
-)
-from omnimarket.nodes.node_review_prompt_builder_compute.handlers.handler_prompt_builder_compute import (
-    HandlerPromptBuilderCompute,
-)
-from omnimarket.nodes.node_review_response_parser_compute.handlers.handler_response_parser_compute import (
-    HandlerResponseParserCompute,
 )
 from omnimarket.review.finding_aggregator import FindingAggregatorGateway
 from omnimarket.review.node_io import (
@@ -217,10 +212,10 @@ class HandlerHostileReviewerOrchestrator:
         self._inference_adapter = inference_adapter
         self._fable_overlay = fable_overlay
         self._host_environ = host_environ
-        self._github_diff_effect = github_diff_effect or HandlerGithubDiffEffect()
+        self._github_diff_effect = github_diff_effect or build_github_diff_effect()
         self._fallback_route: ModelFallbackRoute | None = load_fallback_route()
-        self._prompt_builder = HandlerPromptBuilderCompute()
-        self._response_parser = HandlerResponseParserCompute()
+        self._prompt_builder = build_prompt_builder()
+        self._response_parser = build_response_parser()
         self._aggregator = FindingAggregatorGateway()
 
     async def handle(
@@ -374,7 +369,7 @@ class HandlerHostileReviewerOrchestrator:
                     command.correlation_id,
                 )
                 return None
-        return HandlerFableReviewGate(overlay=overlay).handle(
+        return build_fable_review_gate(overlay).handle(
             ModelFableReviewGateRequest(
                 correlation_id=command.correlation_id,
                 route_keys=tuple(command.models),

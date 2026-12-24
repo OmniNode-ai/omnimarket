@@ -127,17 +127,30 @@ class GitMergedHistory:
         folder = f"{NODES_DIRECTORY}/{node}"
         self._git("cat-file", "-e", f"{commit}^{{commit}}")
         self._git("cat-file", "-e", f"{self._ref}:{folder}")
+        changes = self._missing(commit, (folder,))
+        return changes[0] if changes else None
+
+    def missing_under(
+        self, commit: str, paths: tuple[str, ...]
+    ) -> tuple[ModelMergedChange, ...]:
+        """Every commit on the ref under the paths that ``commit`` does not hold, oldest first."""
+        self._git("cat-file", "-e", f"{commit}^{{commit}}")
+        return self._missing(commit, paths)
+
+    def _missing(
+        self, commit: str, paths: tuple[str, ...]
+    ) -> tuple[ModelMergedChange, ...]:
         out = self._git(
-            "log", "--format=%H%x09%ct%x09%s", f"{commit}..{self._ref}", "--", folder
+            "log", "--format=%H%x09%ct%x09%s", f"{commit}..{self._ref}", "--", *paths
         )
         changes = [line.split("\t", 2) for line in out.splitlines() if line]
-        if not changes:
-            return None
-        sha, merged, subject = min(changes, key=lambda change: int(change[1]))
-        return ModelMergedChange(
-            sha=sha,
-            merged_at=datetime.fromtimestamp(int(merged), UTC),
-            subject=subject,
+        return tuple(
+            ModelMergedChange(
+                sha=sha,
+                merged_at=datetime.fromtimestamp(int(merged), UTC),
+                subject=subject,
+            )
+            for sha, merged, subject in sorted(changes, key=lambda c: int(c[1]))
         )
 
 
