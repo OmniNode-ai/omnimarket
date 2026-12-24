@@ -25,7 +25,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader impo
     DISK_WATERMARK_PAGE_TOOL,
 )
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("lab_admit_limits")]
 
 NOW = datetime(2026, 12, 11, 12, 0, 0, tzinfo=UTC)
 GIB = 1024**3

@@ -6,7 +6,7 @@ title: "The lab Kubernetes namespace rolls to the newest registry tag on its own
 summary: >-
   Adds a pure rollout decision node and a scheduled rollout effect node. The ticket's three written criteria concern the
   k3s agent unit and the read-only kubectl in another repository, so this change binds AC4 (the two nodes) and AC5 (the row names the failing step).
-delivers: ["AC4", "AC5", "AC6", "AC7", "DOD1", "AC10", "AC11", "AC13", "AC14"]
+delivers: ["AC15"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -56,6 +56,11 @@ requirements:
     acceptance:
       - id: "AC14"
         statement: "AC14: the lab rollout tick writes a merged_not_running row for the runtime deployment too when its running image lacks a merged runtime change older than one hour (the bound a contract default with a settings store override), naming the newest change and the tag still running -- falsifier: uv run pytest tests/nodes/node_lab_rollout_scheduled_effect -q -k deployment_merged_not_running"
+  - id: "req-omn27589-ac15"
+    statement: "a branch deploy or release only takes a state directory the scheduled rollout has marked"
+    acceptance:
+      - id: "AC15"
+        statement: "AC15: a branch deploy or release given a state directory the scheduled rollout has not marked refuses with exit 2 and applies nothing (falsifier: an unmarked directory reaches the apply command)"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -302,4 +307,17 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect -q --no-cov -p no:randomly -k deployment_merged_not_running"
+        cwd: "."
+  - id: "dod-omn27589-state-dir-mark"
+    description: >-
+      A deploy and a release given a state directory with no scheduled-rollout mark return exit 2, naming the directory,
+      call no command and write nothing into it; the directory a scheduled tick used (also one that found the roll lock
+      held) is accepted and applied to; a probe marks nothing. The two unmarked cases and the probe case fail without
+      the change.
+    source: "manual"
+    binds_ac: ["AC15"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_state_dir_mark_omn27589.py -q --no-cov -p no:randomly"
         cwd: "."

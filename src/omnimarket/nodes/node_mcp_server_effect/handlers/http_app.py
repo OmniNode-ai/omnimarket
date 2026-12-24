@@ -46,6 +46,9 @@ from omnimarket.nodes.node_mcp_server_effect.handlers.handler_mcp_tool_call_disp
 from omnimarket.nodes.node_mcp_server_effect.handlers.handler_mcp_tools_list import (
     HandlerMcpToolsList,
 )
+from omnimarket.nodes.node_mcp_server_effect.handlers.mcp_runtime_bus import (
+    McpRuntimeBus,
+)
 from omnimarket.nodes.node_mcp_server_effect.models.model_mcp_tool_dispatch import (
     ModelMcpToolDispatchRequest,
 )
@@ -59,6 +62,9 @@ from omnimarket.nodes.node_mcp_server_effect.models.model_mcp_tools_list import 
 from omnimarket.nodes.node_mcp_server_effect.models.refusal import McpServerRefusalError
 
 if TYPE_CHECKING:
+    from omnibase_infra.models.runtime.model_resolved_dependencies import (
+        ModelResolvedDependencies,
+    )
     from starlette.datastructures import Headers
     from starlette.types import ASGIApp
 
@@ -306,6 +312,7 @@ def build_mounted_app(
 
 
 def create_mounted_app(
+    dependencies: ModelResolvedDependencies | None = None,
     *,
     environ: Mapping[str, str] | None = None,
     reader: Any | None = None,
@@ -313,12 +320,21 @@ def create_mounted_app(
     bus_client: ProtocolMcpBusClient | None = None,
     overlay: ModelMcpOverlay | None = None,
 ) -> ASGIApp:
-    """The runtime's no-argument factory: an ASGI app that builds the real one lazily.
+    """The factory ``http_mount`` names: an ASGI app that builds the real one lazily.
+
+    The runtime passes the contract's resolved dependencies (``inject_dependencies``): the
+    event bus every tools/call is dispatched over, and the registry reader. An argument given
+    by keyword wins over the dependency.
 
     The runtime calls this on its event loop at boot, and importing the MCP SDK there held
     the loop past the boot check's bound. The real app is built in a worker thread on the
     lifespan startup, so a build failure still fails the mount's startup.
     """
+    if dependencies is not None:
+        if bus_client is None:
+            bus_client = McpRuntimeBus(dependencies.get("ProtocolEventBusPublisher"))
+        if reader is None:
+            reader = dependencies.get("ProtocolMcpRegistryReader")
     built: ASGIApp | None = None
 
     async def serve(scope: Any, receive: Any, send: Any) -> None:
