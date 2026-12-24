@@ -49,10 +49,16 @@ from omnimarket.enums.enum_delegation_attempt_kind import EnumDelegationAttemptK
 from omnimarket.enums.enum_delegation_end_of_ladder_reason import (
     EnumDelegationEndOfLadderReason,
 )
+from omnimarket.enums.enum_delegation_pre_dispatch_refusal_reason import (
+    EnumDelegationPreDispatchRefusalReason,
+)
 from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
 from omnimarket.enums.enum_secret_source import EnumSecretSource
 from omnimarket.enums.enum_usage_source import EnumUsageSource
 from omnimarket.handlers.execution_budget_overlay import execution_budget_source
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    NodeOverlayStoreUnansweredError,
+)
 from omnimarket.inference.task_class_authority import (
     resolve_task_class_execution_budget,
 )
@@ -2111,6 +2117,18 @@ class HandlerDelegateSkill:
             )
         except Exception as exc:
             failure_cause = resolve_terminal_failure_cause((), error_message=str(exc))
+            # OMN-21370: an unanswered settings store refuses the run only when
+            # no rung was routed; after that no cause names it.
+            refused_unrouted = False
+            if isinstance(exc, NodeOverlayStoreUnansweredError):
+                refused_unrouted = (
+                    not progress.attempts and progress.in_flight_attempt is None
+                )
+                failure_cause = (
+                    EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
+                    if refused_unrouted
+                    else None
+                )
             progress.finalize_run_steps(
                 "unknown" if failure_cause is None else failure_cause.value, str(exc)
             )
@@ -2130,6 +2148,12 @@ class HandlerDelegateSkill:
                 # response here routed hard dispatch failures onto the SUCCESS
                 # terminal by map-miss fallback.
                 terminal_failure_cause=failure_cause,
+                terminal_failure_reason=(
+                    EnumDelegationPreDispatchRefusalReason.SETTINGS_STORE_UNANSWERED.value
+                    if refused_unrouted
+                    else None
+                ),
+                attempts_count=0 if refused_unrouted else 1,
                 budget_evidence=budget_evidence,
                 budget_source=budget_source,
             )

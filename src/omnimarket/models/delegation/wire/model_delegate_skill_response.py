@@ -1510,6 +1510,11 @@ _TERMINAL_CAUSE_BY_FAILURE_CLASS: Mapping[str, EnumDelegationTerminalFailureCaus
 }
 
 
+#: OMN-21370: the words ``NodeOverlayStoreUnansweredError`` is raised with. The
+#: port and bus paths carry only the text, so it is read from the message.
+_SETTINGS_STORE_UNANSWERED_PATTERN = re.compile(r"\bsettings store did not answer\b")
+
+
 def _typed_cause_claim(
     attempts: Sequence[ModelDelegateSkillAttemptRecord],
 ) -> EnumDelegationTerminalFailureCause | None:
@@ -1600,6 +1605,8 @@ def resolve_terminal_failure_cause(
         ``provider call timed out ... against a resolved timeout`` signal
         resolves to ``TIMEOUT`` when an older bus attempt omitted its typed
         ``failure_class``.
+    2c. **Settings store unanswered (OMN-21370).** Never a provider cause:
+        ``REFUSED_BEFORE_DISPATCH`` with no attempt, ``None`` with one.
     3. **Observed failure, unrecognised shape.** Anything else the ladder or the
        outer error actually reported resolves to ``PROVIDER_ERROR``.
 
@@ -1628,6 +1635,15 @@ def resolve_terminal_failure_cause(
         for text in (*(attempt.error_message for attempt in attempts), error_message)
         if text
     ]
+    # OMN-21370: the settings store is not a provider. With no rung dispatched
+    # the run was refused before dispatch; after a dispatch no cause names it.
+    if _SETTINGS_STORE_UNANSWERED_PATTERN.search(error_message) or (
+        observed
+        and all(_SETTINGS_STORE_UNANSWERED_PATTERN.search(text) for text in observed)
+    ):
+        if attempts:
+            return None
+        return EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
     # Status and body must corroborate each other within a single reported
     # failure: a 429 on one rung and quota wording on another are not one event.
     quota_corroborated = any(

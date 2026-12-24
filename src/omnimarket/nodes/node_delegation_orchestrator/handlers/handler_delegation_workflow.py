@@ -1029,6 +1029,10 @@ def _inference_error_failure_class(error_message: str) -> EnumDelegationFailureC
         return EnumDelegationFailureClass.PROVIDER_AUTH_FAILED
     if "unavailable" in normalized or "connection" in normalized or "503" in normalized:
         return EnumDelegationFailureClass.MODEL_UNAVAILABLE
+    # OMN-21370: a reply with no content is the class the local call effect
+    # already gives an empty choices or content array.
+    if any(marker in normalized for marker in _EMPTY_INFERENCE_RESPONSE_MARKERS):
+        return EnumDelegationFailureClass.INVALID_JSON
     return EnumDelegationFailureClass.UNKNOWN
 
 
