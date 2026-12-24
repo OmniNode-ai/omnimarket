@@ -5,8 +5,10 @@
 from __future__ import annotations
 
 from enum import StrEnum
+from importlib.resources import files
 from typing import Annotated, Literal
 
+import yaml
 from pydantic import (
     AwareDatetime,
     BaseModel,
@@ -17,6 +19,11 @@ from pydantic import (
 )
 
 _LANE = r"^[A-Za-z0-9][A-Za-z0-9._:@/+-]{0,127}$"
+
+
+_OVERLAY_DEFAULTS: dict[str, int] = yaml.safe_load(
+    (files("omnimarket.models") / "contract.yaml").read_text(encoding="utf-8")
+)["work_ledger_reader_overlay"]
 
 
 class EnumReaderQuery(StrEnum):
@@ -345,8 +352,10 @@ class ModelReaderOverlay(BaseModel):
     # rows_part_attempts times. A week is about 90,000 rows in one request against the route's
     # request bound; a part still not read makes the whole answer unreadable. Optional, so every
     # overlay document written before these keys still loads and reads in parts.
-    rows_part_hours: int = Field(default=24, ge=1)
-    rows_part_attempts: int = Field(default=2, ge=1, le=5)
+    rows_part_hours: int = Field(default=_OVERLAY_DEFAULTS["rows_part_hours"], ge=1)
+    rows_part_attempts: int = Field(
+        default=_OVERLAY_DEFAULTS["rows_part_attempts"], ge=1, le=5
+    )
     route: ModelCommandReadRoute | ModelInMemoryReadRoute | ModelBusSessionReadRoute = (
         Field(discriminator="kind")
     )

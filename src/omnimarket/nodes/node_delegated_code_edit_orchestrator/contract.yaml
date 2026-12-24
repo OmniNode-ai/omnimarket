@@ -135,3 +135,7 @@ metadata:
 caller_owed:
   ticket: OMN-28258
   criterion: AC4
+
+# Bounds of one code job (OMN-28228): characters of the module shown to one part.
+code_job_bounds:
+  max_part_base_chars: 60000

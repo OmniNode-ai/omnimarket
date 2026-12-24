@@ -196,8 +196,10 @@ customer_slot_reserve:
   no_slot_count_cache_seconds: 60
 
 # Transport default; a "transport" overlay document overrides runtime_profile.
+# report_every_seconds is the shortest time between two reports of an answer read while it is written (OMN-26620).
 transport:
   runtime_profile: main
+  report_every_seconds: 0.1
 
 config_dependencies:
   - key: "INFERENCE_PROTOCOL_CONFIG_PATH"

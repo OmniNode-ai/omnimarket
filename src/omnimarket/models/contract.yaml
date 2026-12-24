@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+
+# Defaults of the shared models that belong to no one node (RULING 2026-12-21T12:03:22Z, OMN-28228):
+# a value lives here; the code holds no default of its own. An overlay key overrides it.
+work_ledger_reader_overlay:
+  rows_part_hours: 24
+  rows_part_attempts: 2
+ci_job_record:
+  # A job cancelled this close before its limit still counts as cut at it.
+  limit_tolerance_seconds: 30
+ticket_io:
+  # transition to a completed state: reads of the new state and history, and the delay between them (OMN-28270).
+  readback_attempts: 5
+  readback_delay_s: 2.0
