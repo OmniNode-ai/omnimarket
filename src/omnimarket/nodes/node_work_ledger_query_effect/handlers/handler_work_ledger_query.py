@@ -1075,6 +1075,7 @@ class HandlerWorkLedgerQuery:
                     ),
                     since=since,
                     now=until,
+                    stale_after=self._hold_stale_after,
                 )
                 named = reader.read_rows_matching(
                     since=since, until=until, kinds=(), contains=None, term=request.repo

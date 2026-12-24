@@ -13,11 +13,14 @@ types with no start, because a hold does not lapse with age), so the query node 
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from omnimarket.models.work_ledger_query import ModelWorkLedgerRowRecord
 from omnimarket.nodes.node_work_ledger_query_effect.handlers import (
     work_ledger_query_replay as replay,
+)
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_state_answer import (
+    stale_hold,
 )
 
 #: The row types catchup's digest lists or folds; STATUS rows are only counted.
@@ -51,12 +54,27 @@ def _ordered(
 
 
 def pause_rows(
-    records: Sequence[ModelWorkLedgerRowRecord], *, since: datetime, now: datetime
+    records: Sequence[ModelWorkLedgerRowRecord],
+    *,
+    since: datetime,
+    now: datetime,
+    stale_after: timedelta,
 ) -> list[ModelWorkLedgerRowRecord]:
     """``records`` (the pause types, read with no start) cut to the window's rows plus, from before it, each
-    hold still in force and each RELEASE naming one, so a scoped release still frees its pull requests."""
+    hold still in force and each RELEASE naming one, so a scoped release still frees its pull requests.
+    In force is the ``holds`` verb's reading: an until=open hold past ``stale_after`` is not."""
     parsed = replay.parse_rows(records)
-    held = replay.ids_in_force(parsed, types=_HELD_KINDS, now=now)
+    stale = {
+        r.record.row_id
+        for r in parsed
+        if stale_hold(r.token("until") or None, r.record.row_ts, now, stale_after)
+    }
+    standing = replay.ids_in_force(parsed, types=_HELD_KINDS, now=now)
+    held = {
+        identifier
+        for identifier, row_id, freed in standing
+        if freed or row_id not in stale
+    }
     older = {
         r.record.row_id
         for r in parsed

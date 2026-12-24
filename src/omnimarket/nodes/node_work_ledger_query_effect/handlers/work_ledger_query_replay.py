@@ -314,16 +314,20 @@ def _releases_by_hold(rows: Sequence[LedgerRow]) -> dict[str | None, list[Ledger
 
 def ids_in_force(
     rows: Sequence[LedgerRow], *, types: Iterable[str], now: datetime
-) -> frozenset[str]:
-    """The ids of the ``types`` rows still in force, by the rule of the ``holds`` verb."""
+) -> frozenset[tuple[str, str, bool]]:
+    """(id, row id, partly released) of each ``types`` row neither released nor expired. The caller
+    drops the stale ones, as the ``holds`` verb does: a partly released hold is never stale."""
     wanted = frozenset(types)
     releases = _releases_by_hold(rows)
-    return frozenset(
-        identifier
+    standing = [
+        (identifier, row, _hold_standing(row, releases.get(identifier, ()), now))
         for row in rows
-        if row.row_type in wanted
-        and (identifier := row.token("id"))
-        and _hold_standing(row, releases.get(identifier, ()), now)[0] == "active"
+        if row.row_type in wanted and (identifier := row.token("id"))
+    ]
+    return frozenset(
+        (identifier, row.record.row_id, bool(freed))
+        for identifier, row, (state, freed) in standing
+        if state == "active"
     )
 
 
