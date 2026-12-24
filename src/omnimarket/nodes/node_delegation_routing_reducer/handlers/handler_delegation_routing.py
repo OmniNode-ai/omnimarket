@@ -108,6 +108,7 @@ from omnimarket.handlers.routing.paid_rungs import (
     paid_rung_gate_reason,
     with_registered_byok_tier,
 )
+from omnimarket.handlers.routing.pin_refusal import pinned_backend_refusal
 from omnimarket.handlers.routing.prompt_waiver import prompt_waived_rules
 from omnimarket.handlers.routing.routing_tiers_path import (
     load_delegation_routing_overlay,
@@ -193,10 +194,6 @@ from omnimarket.routing.tenant_overlay_resolver import (
 )
 
 _logger = logging.getLogger(__name__)
-
-
-# OMN-27892: the typed code a refused caller pin leads with.
-_PIN_REFUSED_CODE = "backend_pin_refused"
 
 
 def _roi_suppressed_tiers(
@@ -2455,80 +2452,6 @@ def _candidate_exclusion_reason(
     return (None, backend)
 
 
-def _pinned_backend_exclusions(
-    pinned_ref: str,
-    request: ModelDelegationRequest,
-    *,
-    min_tier_name: str | None,
-    excluded_backend_refs: frozenset[str],
-    quota_state: ModelProviderQuotaSnapshot | None,
-) -> tuple[EnumRoutingExclusionReason, ...]:
-    """Why the pinned backend itself was not selected (OMN-27892).
-
-    The ladder report walks the task class's tier order, which may never name
-    the pin. This reads the pin across every declared tier, with the checks the
-    pinned branch of ``delta`` applies (no ``use_for``, no unreachable-host skip).
-    """
-    config = _get_config()
-    backend = _load_bifrost_endpoints().get(pinned_ref)
-    tier_names = [tier.name for tier in config.tiers]
-    floor = tier_names.index(min_tier_name) if min_tier_name in tier_names else 0
-    estimated_tokens = _estimate_prompt_tokens(request.prompt)
-    found: list[EnumRoutingExclusionReason] = []
-    if pinned_ref in excluded_backend_refs:
-        found.append(
-            EnumRoutingExclusionReason.BACKEND_EXCLUDED_AFTER_TRANSPORT_FAILURE
-        )
-    if not any(m.backend_ref == pinned_ref for t in config.tiers for m in t.models):
-        found.append(EnumRoutingExclusionReason.BACKEND_NOT_IN_ROUTING_TIERS)
-    if backend is None:
-        found.append(EnumRoutingExclusionReason.BACKEND_NOT_DECLARED_WITH_AN_ENDPOINT)
-    else:
-        if not _backend_secret_available(backend):
-            found.append(EnumRoutingExclusionReason.BACKEND_SECRET_REF_UNRESOLVED)
-        block = _quota_block(backend, quota_state)
-        if block is not None and block.disposition != HOST_UNREACHABLE_DISPOSITION:
-            found.append(EnumRoutingExclusionReason.BACKEND_QUOTA_DOMAIN_DISABLED)
-    for index, tier in enumerate(config.tiers):
-        if not any(m.backend_ref == pinned_ref for m in tier.models):
-            continue
-        if index < floor:
-            found.append(EnumRoutingExclusionReason.TIER_BELOW_ESCALATION_FLOOR)
-            continue
-        if paid_gate_closed_for(tier):
-            found.append(EnumRoutingExclusionReason.TIER_PAID_GATE_CLOSED)
-        elif (paid_reason := paid_rung_gate_reason(tier)) is not None:
-            found.append(paid_reason)
-        members = [
-            m
-            for m in input_bound_members(tier.name, tier.models, request.prompt)
-            if m.backend_ref == pinned_ref
-        ]
-        if not members:
-            found.append(EnumRoutingExclusionReason.TIER_INPUT_BOUND_EXCEEDED)
-        elif all(estimated_tokens > m.max_context_tokens for m in members):
-            found.append(EnumRoutingExclusionReason.PROMPT_EXCEEDS_MODEL_CONTEXT)
-    return tuple(dict.fromkeys(found))
-
-
-def _pinned_backend_refusal(
-    pinned_ref: str, reasons: tuple[EnumRoutingExclusionReason, ...]
-) -> str:
-    """The refusal a caller reads for a pinned backend (OMN-27892).
-
-    The error sanitizer drops a whole message that holds a sensitive word, so
-    this line leads with its typed code, spells ``secret_ref`` as ``key_ref`` and
-    carries no ladder report. A value in the backend name is still redacted.
-    """
-    exclusion = ",".join(
-        reason.value.replace("secret_ref", "key_ref") for reason in reasons
-    )
-    return (
-        f"{_PIN_REFUSED_CODE}: Caller-pinned backend_id='{pinned_ref}' is not "
-        f"routable; exclusion={exclusion or 'unrecorded'}"
-    )
-
-
 def build_routing_exclusion_report(
     request: ModelDelegationRequest,
     *,
@@ -3322,22 +3245,16 @@ def delta(
             f"(OMN-20203).\n{report.render()}"
         )
     elif requested_backend_ref is not None:
-        # The full report names declarations in words the sanitizer drops, so it
-        # goes to the log and the caller gets the typed line (OMN-27892).
-        _logger.warning(
-            "delegation pin refused: correlation_id=%s\n%s",
-            request.correlation_id,
-            report.render(),
-        )
-        msg = _pinned_backend_refusal(
+        msg = pinned_backend_refusal(
             requested_backend_ref,
-            _pinned_backend_exclusions(
-                requested_backend_ref,
-                request,
-                min_tier_name=min_tier_name,
-                excluded_backend_refs=excluded_backend_refs,
-                quota_state=quota_state,
-            ),
+            request,
+            report,
+            _get_config().tiers,
+            _load_bifrost_endpoints().get(requested_backend_ref),
+            key_available=_backend_secret_available,
+            quota_block=lambda backend: _quota_block(backend, quota_state),
+            excluded=excluded_backend_refs,
+            floor=min_tier_name,
         )
     else:
         msg = report.render()
