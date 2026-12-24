@@ -1,0 +1,129 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""OMN-21261 AC9: the release check's hook-vs-`onex cloud delegate` parity judge.
+
+AC9 (Amendment 2026-12-19b, d): the same prompt sent through the Claude Code hook and
+through `onex cloud delegate` records the same task type and gate set; the hook adds
+no --criteria, --criteria-mode, --max-tokens or --task-type of its own; and a run of
+up to 240 s is answered, not cut off. Failure modes, one test or more each:
+
+  J1  the hook adds a flag the person's command does not (the "Auto" task type of
+      2026-12-19 was one), so the cloud runs it differently;
+  J2  the two runs record different task types;
+  J3  the two runs record different gate sets (rule names), or one records none;
+  J4  either run did not complete, so there is nothing to compare;
+  J5  the hook waits less than the AC9 bound for a cloud run;
+  J6  the hook's command is read from a stand-in instead of the candidate's own code.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from scripts.ci import release_check_hook_parity as parity
+
+pytestmark = pytest.mark.unit
+
+_PROMPT = "Summarize in one sentence: onex sends your prompt to a model you choose."
+
+
+def _doc(**fields: object) -> dict[str, object]:
+    return {
+        "workflow_id": "w-1",
+        "status": "completed",
+        "task_type": "summarization",
+    } | fields
+
+
+def _run(*rules: str) -> dict[str, object]:
+    return {"rule_evaluations": [{"rule": r, "passed": True} for r in rules]}
+
+
+def _hook_args(*extra: str, wait: int = 240) -> list[str]:
+    return [
+        "cloud",
+        "delegate",
+        _PROMPT,
+        "--json",
+        "--output-dir",
+        "/x",
+        "--timeout",
+        str(wait),
+        *extra,
+    ]
+
+
+def _judge(**over: object) -> list[str]:
+    given: dict[str, object] = {
+        "hook_args": _hook_args(),
+        "hook_doc": _doc(),
+        "hook_run": _run("length", "grounded"),
+        "direct_doc": _doc(),
+        "direct_run": _run("grounded", "length"),
+    }
+    given.update(over)
+    return parity.judge(**given)  # type: ignore[arg-type]
+
+
+def test_matching_runs_pass() -> None:
+    assert _judge() == []
+
+
+@pytest.mark.parametrize(
+    "flag", ["--task-type", "--criteria", "--criteria-mode", "--max-tokens"]
+)
+def test_j1_a_flag_of_the_hooks_own_is_refused(flag: str) -> None:
+    refusals = _judge(hook_args=_hook_args(flag, "x"))
+    assert any(flag in r for r in refusals), refusals
+
+
+def test_j2_different_task_types_are_refused() -> None:
+    refusals = _judge(hook_doc=_doc(task_type="refactor"))
+    assert any("task type" in r for r in refusals), refusals
+
+
+def test_j3_different_gate_sets_are_refused() -> None:
+    refusals = _judge(hook_run=_run("length"))
+    assert any("gate set" in r for r in refusals), refusals
+
+
+def test_j3_no_gates_recorded_is_refused_even_when_both_are_empty() -> None:
+    refusals = _judge(hook_run=_run(), direct_run=_run())
+    assert any("no gate" in r for r in refusals), refusals
+
+
+@pytest.mark.parametrize("side", ["hook_doc", "direct_doc"])
+def test_j4_a_run_that_did_not_complete_is_refused(side: str) -> None:
+    refusals = _judge(**{side: _doc(status="failed")})
+    assert any("did not complete" in r for r in refusals), refusals
+
+
+def test_j5_a_wait_below_the_bound_is_refused() -> None:
+    refusals = _judge(hook_args=_hook_args(wait=220))
+    assert any("240" in r for r in refusals), refusals
+
+
+def test_j5_a_missing_wait_is_refused() -> None:
+    args = [a for a in _hook_args() if a not in {"--timeout", "240"}]
+    refusals = _judge(hook_args=args)
+    assert any("--timeout" in r for r in refusals), refusals
+
+
+def test_j6_the_hook_call_comes_from_the_candidates_cloud_route() -> None:
+    args, limit = parity.hook_cloud_call(_PROMPT)
+    assert args[:3] == ["cloud", "delegate", _PROMPT]
+    assert "--json" in args
+    assert limit > 0
+
+
+def test_read_run_reads_run_json_from_the_documents_run_dir(tmp_path: Path) -> None:
+    (tmp_path / "w-1").mkdir()
+    (tmp_path / "w-1" / "run.json").write_text(json.dumps(_run("length")))
+    assert parity.read_run({"run_dir": str(tmp_path / "w-1")}) == _run("length")
+
+
+def test_read_run_without_a_run_dir_is_empty() -> None:
+    assert parity.read_run({}) == {}
