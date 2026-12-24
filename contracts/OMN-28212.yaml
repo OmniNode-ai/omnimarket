@@ -69,12 +69,12 @@ dod_evidence:
   - id: "dod-omn28212-self-host-key-deploy-head-content"
     description: >-
       Deploy check on the checked-out head: the handler of the onex-host-key-distribution command no longer skips the
-      destination's own row.
+      destination's own row, and the case for that row passes.
     source: "manual"
     binds_ac: ["AC9"]
     checks:
       - check_type: "command"
-        check_value: "test \"$(grep -cF 'peer.name == destination.name' src/omnimarket/nodes/node_lab_host_key_distribution_effect/handlers/handler_lab_host_declared_host_keys_install.py)\" = 0 && grep -qF 'for peer in peers:' src/omnimarket/nodes/node_lab_host_key_distribution_effect/handlers/handler_lab_host_declared_host_keys_install.py"
+        check_value: "test \"$(grep -cF 'peer.name == destination.name' src/omnimarket/nodes/node_lab_host_key_distribution_effect/handlers/handler_lab_host_declared_host_keys_install.py)\" = 0 && grep -qF 'for peer in peers:' src/omnimarket/nodes/node_lab_host_key_distribution_effect/handlers/handler_lab_host_declared_host_keys_install.py && uv run pytest tests/nodes/node_lab_host_key_distribution_effect/test_lab_host_declared_host_keys_install.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28212-self-host-key-integration-proof"
     description: >-
