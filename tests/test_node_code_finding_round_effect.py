@@ -20,7 +20,10 @@ from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_locat
 from omnimarket.nodes.node_ab_inference_effect.handlers.handler_ab_inference_effect import (
     HandlerAbInferenceEffect,
 )
-from omnimarket.nodes.node_code_finding_round_effect.__main__ import render_units
+from omnimarket.nodes.node_code_finding_round_effect.__main__ import (
+    main,
+    render_units,
+)
 from omnimarket.nodes.node_code_finding_round_effect.container.container_code_finding_round import (
     LocalCodeFindingRoundPorts,
     declared_topics,
@@ -312,3 +315,16 @@ def test_both_readers_are_told_what_they_cannot_see(lab: Lab) -> None:
     judge, reader = lab.prompts
     assert "Today is 2026-12-23." in judge  # or no dated exemption can lapse
     assert "parts of each file" in reader  # an absence is not proved by a part
+
+
+def test_an_entry_a_hand_check_refutes_is_counted_and_never_read_again(
+    lab: Lab, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lab.round()
+    path = lab.tmp / "state/state.json"
+    (key,) = load_state(path.parent).findings
+    assert main(["refute", str(path), key]) == 0
+    result = lab.round()
+    assert (result.judged, result.open_total, result.refused_total) == (0, 0, 1)
+    main(["page", str(path)])
+    assert "0 open, 0 closed, 1 refused" in capsys.readouterr().out

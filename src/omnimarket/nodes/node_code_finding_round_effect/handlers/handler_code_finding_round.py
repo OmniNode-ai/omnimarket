@@ -427,7 +427,7 @@ class HandlerCodeFindingRound:
         unread_claims = [
             (key, claim)
             for key, claim in claims.items()
-            if not (key in state.findings and state.findings[key].status == "open")
+            if not (key in state.findings and state.findings[key].status != "closed")
             and state.refused.get(key) != place_hash(claim)
             and state.dismissed.get(key) != place_hash(claim)
         ]

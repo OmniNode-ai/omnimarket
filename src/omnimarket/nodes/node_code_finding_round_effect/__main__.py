@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""``run`` one round, ``resume`` a halted agent, ``page`` lists, ``install`` the timer."""
+"""``run``, ``resume`` a halted agent, ``page``, ``refute`` an entry, ``install``."""
 
 from __future__ import annotations
 
@@ -51,6 +51,9 @@ def main(argv: list[str] | None = None) -> int:
     resume.add_argument("--settings", required=True, type=Path)
     page = commands.add_parser("page", help="one page from several state.json files")
     page.add_argument("states", nargs="+", type=Path)
+    refute = commands.add_parser("refute", help="drop entries a hand check disproved")
+    refute.add_argument("state", type=Path, help="the agent's state.json")
+    refute.add_argument("keys", nargs="+")
     install = commands.add_parser("install", help="write this user's systemd timer")
     install.add_argument("--settings", required=True, type=Path)
     install.add_argument("--unit-dir", required=True, type=Path)
@@ -69,6 +72,15 @@ def main(argv: list[str] | None = None) -> int:
             for p in args.states
         ]
         sys.stdout.write(render_page(states))
+        return 0
+    if args.command == "refute":
+        state = load_state(args.state.parent)
+        for key in args.keys:
+            state.findings[key] = state.findings[key].model_copy(
+                update={"status": "refuted"}
+            )
+            state.refused_total += 1
+        save_state(args.state.parent, state)
         return 0
     if args.command == "resume":
         state_dir = Path(read_settings(args.settings).state_dir)

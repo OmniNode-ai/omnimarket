@@ -135,7 +135,7 @@ class ModelCodeFinding(_Frozen):
     covered_by_tickets: tuple[str, ...]
     covered_by_branches: tuple[str, ...]
     tracker_searched: bool
-    status: Literal["open", "closed"]
+    status: Literal["open", "closed", "refuted"]
     first_seen: str
     closed_at_commit: str | None = None
 

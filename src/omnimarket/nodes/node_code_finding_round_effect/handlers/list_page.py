@@ -27,11 +27,12 @@ def render_page(states: Sequence[ModelRoundState]) -> str:
         for key, finding in state.findings.items():
             entries.setdefault(key, finding)
     opened = [f for f in entries.values() if f.status == "open"]
+    closed = sum(f.status == "closed" for f in entries.values())
     lines = [
         "# Code findings",
         "",
-        f"{len(opened)} open, {len(entries) - len(opened)} closed, "
-        f"{sum(s.refused_total for s in states)} refused by a check before entry.",
+        f"{len(opened)} open, {closed} closed, "
+        f"{sum(s.refused_total for s in states)} refused by a check or a hand reading.",
         "Each entry is two model readings of the cited lines, not a proven defect.",
     ]
     for severity in SEVERITIES:
