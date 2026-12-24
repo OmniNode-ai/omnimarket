@@ -7,6 +7,8 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 
+from omnimarket.nodes.node_failure_alarm_router_effect.handler import HostJournal
+
 ORCHESTRATOR = "orchestrator-31d9-swarm"
 NOW = datetime(2026, 11, 22, 19, 0, tzinfo=UTC)
 REFUSAL = "positive control failed: zero CLAIM rows parsed"
@@ -48,6 +50,9 @@ class FakePorts:
 
     def read_unit_restarts(self) -> list[str] | None:
         return None if self.unit_journal is None else list(self.unit_journal)
+
+    def read_host_units(self, rules: object) -> list[HostJournal]:
+        return []
 
     def append(self, request_id: str, rows: list[str]) -> None:
         self.appends.append((request_id, list(rows)))

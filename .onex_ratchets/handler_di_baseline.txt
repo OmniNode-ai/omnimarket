@@ -1420,7 +1420,7 @@ src/omnimarket/nodes/node_onex_setup_effect/cli_delegation.py 1
 src/omnimarket/nodes/node_onex_setup_effect/cli_plugins.py 1
 src/omnimarket/nodes/node_onex_setup_effect/cli_stack.py 1
 src/omnimarket/nodes/node_onex_setup_effect/cli_state_names.py 1
-src/omnimarket/nodes/node_onex_setup_effect/cli_tui.py 4
+src/omnimarket/nodes/node_onex_setup_effect/cli_tui.py 2
 src/omnimarket/nodes/node_onex_setup_effect/cli_usage.py 1
 src/omnimarket/nodes/node_onex_setup_effect/cli_workflow.py 1
 src/omnimarket/nodes/node_onex_setup_effect/handlers/handler_onex_command.py 4

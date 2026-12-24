@@ -100,6 +100,8 @@ class HandlerLaneFillTick:
         keep_floor: ProtocolFloorKeeper,
         read_previous: Callable[[], ModelPreviousPass | None],
         keep_previous: Callable[[ModelPreviousPass], None],
+        stage: Callable[[str], None] = lambda _text: None,
+        runner_fit: Callable[[], int | None] = lambda: None,
     ) -> None:
         self._read_settings = read_settings
         self._read_lanes = read_lanes
@@ -118,6 +120,8 @@ class HandlerLaneFillTick:
         self._keep_floor = keep_floor
         self._read_previous = read_previous
         self._keep_previous = keep_previous
+        self._stage = stage
+        self._runner_fit = runner_fit
 
     def _placeable(self) -> tuple[int, float]:
         """The lines this pass can still start, in whole waves, and the seconds left until its last start time."""
@@ -178,6 +182,7 @@ class HandlerLaneFillTick:
             "unread_hosts": settled.unread,
             "settled_lanes": tuple(f"{e.lane}:{e.outcome}" for e in settled.endings),
         }
+        self._stage(f"lanes-read running={running}")
         floor_bound = min(request.min_lanes, ceiling)
         endings = tuple(e.lane for e in settled.endings)
         ended = _ended_since(self._read_previous(), lanes, endings)
@@ -220,14 +225,24 @@ class HandlerLaneFillTick:
                 f"with {room} under the floor"
             )
         room = min(room, capacity)
+        width = max(0, ceiling - running)
+        # Each placement leaves a runner in this pod, so the pass starts no more than its memory holds (AC12).
+        fit = self._runner_fit()
+        if fit is not None:
+            if room and not fit:
+                late = f"no placement can start: the pod's memory holds no runner, with {room} under the floor"
+            room, width = min(room, fit), min(width, fit)
         # Lines the brief rules refuse place nothing, so the pass leases more than its room and stops when the room is full.
         lease = room * self._lease_factor
 
+        self._stage(
+            f"placement-start room={room} fit={'unbounded' if fit is None else fit}"
+        )
         try:
             plan = self._plan(lease, lanes)
             # The floor is the target and the ceiling the bound: lines are tried side by side up to the ceiling's room, so the
             # refused ones of a wave cost no second wave inside the pass's short start window (OMN-19998).
-            launched = self._launch(plan, placer, room, max(0, ceiling - running))
+            launched = self._launch(plan, placer, room, width)
         except LaneQueueError as exc:
             return self._floor_of_refusal(
                 refused(
@@ -258,7 +273,12 @@ class HandlerLaneFillTick:
             shortfall=late or launched.shortfall,
             **reading,
         )
+        self._stage(
+            f"placement-done leased={plan.leased} placed={launched.placed} "
+            f"pending={plan.pending - launched.placed}"
+        )
         self._keep_previous(ModelPreviousPass(read_at=self._now, settled=endings))
+        self._stage("backfill-start")
         floor = self._keep_floor(
             ModelFloorBackfillRequest(
                 count=running + launched.placed,
@@ -272,6 +292,7 @@ class HandlerLaneFillTick:
                 ),
             )
         )
+        self._stage(f"backfill-done stored={len(floor.stored)}")
         return result.model_copy(
             update={
                 "floor": floor,
