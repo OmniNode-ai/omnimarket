@@ -131,6 +131,11 @@ class CanaryWorld:
         route refuses with the busy exit code, as the placement route does for a pinned absent host."""
         self.breaks[host] = "unadvertised"
 
+    def break_fall_through(self, host: str) -> None:
+        """The placement refuses the pinned host, runs the canary on the next admitted host and
+        exits 0 with that other host's typed result (the pin is a preference, OMN-21470)."""
+        self.breaks[host] = "fall_through"
+
     def break_replay_old_result(self, host: str) -> None:
         self.breaks[host] = "replay"
 
@@ -228,6 +233,12 @@ class CanaryWorld:
                 'echo "lab-run: h-other: not the requested host" >&2; '
                 'echo "lab-run: no pool host passes the shared admission rule" >&2; exit 75'
             ),
+            "fall_through": (
+                'echo "lab-run: pinned host $0 is not admitted; falling through to the next '
+                'admitted host" >&2; '
+                'echo "lab-run: $0: disk watermark: a volume is past its page mark" >&2; '
+                'echo "lab-run: h-other: admitted (h-other:cores=8,slots=4)" >&2'
+            ),
             "replay": (
                 'echo \'HOST-CANARY-RESULT {"nonce": "old", "free_disk_gb": 50}\'; '
                 f"echo {WRAPPER_END}; exit 0"
@@ -237,7 +248,9 @@ class CanaryWorld:
             f"{host}) {cases[kind]};; " for host, kind in self.breaks.items()
         )
         silent = "|".join(
-            host for host, kind in self.breaks.items() if kind == "unadvertised"
+            host
+            for host, kind in self.breaks.items()
+            if kind in ("unadvertised", "fall_through")
         )
         admit = 'echo "lab-run: $0: admitted ($0:cores=8,slots=4)" >&2'
         if silent:
@@ -283,10 +296,19 @@ class CanaryWorld:
                 stderr="lab-run: h-other: not the requested host\n"
                 "lab-run: no pool host passes the shared admission rule\n",
             )
+        if kind == "fall_through":
+            admitted = (
+                f"lab-run: pinned host {host} is not admitted; falling through to the next "
+                "admitted host\n"
+                f"lab-run: {host}: disk watermark: a volume is past its page mark\n"
+                "lab-run: h-other: admitted (h-other:cores=8,slots=4)\n"
+            )
         if kind == "replay":
             nonce = "old"
         disk = None if self.disk_paths == ("/no/such/canary/path",) else 50.0
-        result = json.dumps({"nonce": nonce, "free_disk_gb": disk})
+        result = json.dumps(
+            {"nonce": nonce, "free_disk_gb": disk, "free_disk_volume": "/example"}
+        )
         return ModelCanaryRun(
             exit_code=0,
             stdout=f"{marker} {result}\n{WRAPPER_END}\n",
@@ -446,6 +468,36 @@ def test_a_host_the_table_or_the_bar_keeps_out_reads_parked_never_failed(
     assert cells["typed"] == "h-a"
     assert cells["failed_hosts"] == "none"
     assert cells["refused"] == f"h-b:{refusal}"
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_canary_that_fell_through_to_another_host_is_never_this_hosts_reading(
+    backend: str,
+) -> None:
+    """OMN-28162: at 2026-12-22T10:25Z three pinned hosts were refused, all three canaries ran on
+    a fourth, and its free disk, load and memory were written under all three names. The pinned
+    host ends busy with the placement's refusal and carries no reading."""
+    world = CanaryWorld(backend)
+    world.break_fall_through("h-b")
+    verdict, _, cells = _read(world)
+    assert verdict == "WORKING"
+    assert cells["typed"] == "h-a"
+    assert cells["busy"] == "h-b"
+    assert cells["refused"].startswith("h-b:disk")
+    assert cells["refused"].endswith("a-volume-is-past-its-page-mark")
+    assert "h-b" not in cells["free_disk_gb"]
+    assert "h-b" not in cells["free_disk_volume"]
+    assert "h-b:none" in cells["load1"].split(",")
+    assert "h-b:none" in cells["mem_avail_gb"].split(",")
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_the_free_disk_names_the_volume_it_was_read_on(backend: str) -> None:
+    """OMN-28162: the row said 22.22 GB free and not which of the host's volumes had it."""
+    _, _, cells = _read(CanaryWorld(backend))
+    volumes = dict(pair.split(":", 1) for pair in cells["free_disk_volume"].split(","))
+    assert set(volumes) == set(POOLED)
+    assert all(volume.startswith("/") for volume in volumes.values()), volumes
 
 
 @pytest.mark.parametrize("backend", BACKENDS)

@@ -81,9 +81,15 @@ from omnimarket.cloud.model_cloud_delegation import (
     ModelCloudDelegationReceipt,
     ModelCloudDelegationStatus,
 )
+from omnimarket.models.gateway_refusal import (
+    gateway_detail,
+    is_fenced,
+    retry_after_seconds,
+)
 from omnimarket.models.throttle_backoff import (
     next_throttle_pause,
     poll_budget_note,
+    poll_failure_note,
     poll_throttle_note,
     receipt_budget,
     receipt_refusal,
@@ -313,13 +319,19 @@ class TransportCloudDelegation:
             return None
         return None
 
-    def status(self, workflow_id: str) -> ModelCloudDelegationStatus:
-        """Read one workflow's current lifecycle state."""
+    def status(
+        self, workflow_id: str, *, max_timeout_seconds: float | None = None
+    ) -> ModelCloudDelegationStatus:
+        """Read one workflow's current lifecycle state.
+
+        ``max_timeout_seconds`` lowers this request's timeout, never raises it.
+        """
         response = self._request(
             "GET",
             f"/v1/workflows/{workflow_id}/status",
             json_body=None,
             operation="read the delegation status",
+            max_timeout_seconds=max_timeout_seconds,
         )
         self._raise_for_status(response, operation="read the delegation status")
         return ModelCloudDelegationStatus.model_validate(self._json(response))
@@ -343,6 +355,9 @@ class TransportCloudDelegation:
         ``max_interval_seconds``, and a throttled poll waits longer still. A
         count would mean a customer who asked for five minutes got a different
         number of minutes depending on how hard the gateway pushed back.
+
+        Each status request's timeout is capped by the time left, and no poll
+        starts once none is left (OMN-18296).
 
         Returns the last status observed. ``failed`` ends the loop on the spot:
         it is a terminal answer, and continuing to poll it would turn a legible
@@ -379,6 +394,9 @@ class TransportCloudDelegation:
                 customer can retrieve it later, and a run that spent its budget
                 being throttled says so -- "still running" and "never asked"
                 are different facts and the message must not merge them.
+            ModelOnexError: a poll failed. The message names the bound and the
+                failure; the code is the failure's own, or
+                ``TIMEOUT_EXCEEDED`` if the bound was spent by then.
         """
         started_at = monotonic_fn()
         self._poll_ends_at = started_at + deadline_seconds
@@ -387,9 +405,10 @@ class TransportCloudDelegation:
         throttle_base: float | None = None
         throttled_polls = 0
 
-        while True:
+        remaining = deadline_seconds
+        while remaining > 0.0:
             try:
-                last = self.status(workflow_id)
+                last = self.status(workflow_id, max_timeout_seconds=remaining)
             except CloudDelegationThrottledError as throttled:
                 throttled_polls += 1
                 throttle_base, wait = next_throttle_pause(
@@ -399,6 +418,21 @@ class TransportCloudDelegation:
                     minimum=DEFAULT_POLL_INTERVAL_SECONDS,
                     jitter_fn=jitter_fn,
                 )
+            except ModelOnexError as failed:
+                elapsed = monotonic_fn() - started_at
+                raise ModelOnexError(
+                    poll_failure_note(
+                        workflow_id,
+                        failed.message,
+                        elapsed_seconds=elapsed,
+                        deadline_seconds=deadline_seconds,
+                        deadline_source=deadline_source,
+                        observed=last.status if last is not None else "unknown",
+                    ),
+                    error_code=EnumCoreErrorCode.TIMEOUT_EXCEEDED
+                    if elapsed >= deadline_seconds
+                    else failed.error_code,
+                ) from failed
             else:
                 if last.status in TERMINAL_STATUSES:
                     return last
@@ -407,10 +441,10 @@ class TransportCloudDelegation:
                 wait = interval
                 interval = min(interval * _POLL_BACKOFF_FACTOR, max_interval_seconds)
 
+            sleep_fn(
+                max(0.0, min(wait, deadline_seconds - (monotonic_fn() - started_at)))
+            )
             remaining = deadline_seconds - (monotonic_fn() - started_at)
-            if remaining <= 0.0:
-                break
-            sleep_fn(min(wait, remaining))
 
         observed = last.status if last is not None else "unknown"
         throttle_note = poll_throttle_note(throttled_polls)
@@ -500,6 +534,7 @@ class TransportCloudDelegation:
         json_body: dict[str, Any] | None,
         operation: str,
         params: dict[str, str] | None = None,
+        max_timeout_seconds: float | None = None,
     ) -> httpx.Response:
         """Issue one request, translating an unreached server into an error.
 
@@ -514,7 +549,9 @@ class TransportCloudDelegation:
                 json=json_body,
                 params=params,
                 headers=self._headers(has_body=json_body is not None),
-                timeout=self._timeout,
+                timeout=self._timeout
+                if max_timeout_seconds is None
+                else min(self._timeout, max_timeout_seconds),
             )
         except httpx.HTTPError as exc:
             raise ModelOnexError(
@@ -546,7 +583,7 @@ class TransportCloudDelegation:
         if 200 <= response.status_code < 300:
             return
 
-        detail = self._detail(response)
+        detail = gateway_detail(response)
 
         if response.status_code in (401, 403):
             raise ModelOnexError(
@@ -557,7 +594,7 @@ class TransportCloudDelegation:
                 error_code=EnumCoreErrorCode.AUTHENTICATION_ERROR,
             )
 
-        if response.status_code == 400 and self._is_fenced(response):
+        if response.status_code == 400 and is_fenced(response):
             raise ModelOnexError(
                 f"the gateway declares workflow type "
                 f"'{CLOUD_DELEGATION_WORKFLOW_TYPE}' but has it FENCED — it is "
@@ -570,7 +607,7 @@ class TransportCloudDelegation:
             raise CloudDelegationThrottledError(
                 f"the gateway answered 429 when asked to {operation} — a rate "
                 f"limit or a plan quota. Gateway detail: {detail}",
-                retry_after_seconds=self._retry_after_seconds(response),
+                retry_after_seconds=retry_after_seconds(response),
             )
 
         if 400 <= response.status_code < 500:
@@ -585,75 +622,3 @@ class TransportCloudDelegation:
             f"Gateway detail: {detail}",
             error_code=EnumCoreErrorCode.SERVICE_UNAVAILABLE,
         )
-
-    @staticmethod
-    def _detail(response: httpx.Response) -> str:
-        """The server's own ``detail``, plus the field-level errors beside it.
-
-        OMN-18294. This read ``detail`` alone, and ``detail`` on a contract
-        violation is the deliberately generic "payload does not conform to the
-        workflow contract". The specifics were already in the same body: the
-        gateway merges an ``errors`` list of ``{field, message}`` next to
-        ``detail`` (onex-api ``routers/workflows.py``, via
-        ``refusal_codes.error_response``). Dropping it is what turned an
-        actionable refusal — "prompt: must be at most 65536 characters" — into
-        a sentence a customer could do nothing with. Measured live in dogfood
-        round 2 on a 58,368-character prompt.
-
-        Still not the whole body: ``errors`` is a declared, structured field
-        with a known shape, not arbitrary server content. Anything malformed
-        is skipped rather than rendered, because an exception raised while
-        formatting a refusal would replace it with a traceback.
-        """
-        try:
-            body = response.json()
-        except ValueError:
-            return "(no JSON body)"
-        if not isinstance(body, dict):
-            return "(no detail field)"
-
-        detail = body.get("detail")
-        rendered = detail if isinstance(detail, str) else "(no detail field)"
-
-        errors = body.get("errors")
-        if not isinstance(errors, list):
-            return rendered
-        fields = [
-            f"{item['field']}: {item['message']}"
-            for item in errors
-            if isinstance(item, dict)
-            and isinstance(item.get("field"), str)
-            and isinstance(item.get("message"), str)
-        ]
-        if not fields:
-            return rendered
-        # Every violation at once. Fixing one, resubmitting to discover the
-        # next, and repeating is not a workflow a customer should be handed.
-        return f"{rendered} ({'; '.join(fields)})"
-
-    @staticmethod
-    def _retry_after_seconds(response: httpx.Response) -> float | None:
-        """Read ``Retry-After`` as a delay in seconds, or report it absent.
-
-        Only the delta-seconds form is read. The HTTP-date form is legal and
-        this gateway does not send it; reporting an unread header as absent
-        falls back to the loop's own backoff, which is the behaviour the header
-        would have produced anyway. A negative or non-numeric value is likewise
-        absent -- obeying "come back 5 seconds ago" is not obedience.
-        """
-        raw = response.headers.get("retry-after")
-        if raw is None:
-            return None
-        try:
-            seconds = float(raw.strip())
-        except ValueError:
-            return None
-        return seconds if seconds >= 0.0 else None
-
-    @staticmethod
-    def _is_fenced(response: httpx.Response) -> bool:
-        try:
-            body = response.json()
-        except ValueError:
-            return False
-        return isinstance(body, dict) and body.get("fenced") is True

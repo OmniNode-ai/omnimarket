@@ -21,14 +21,20 @@ on:
 # superseded run cannot publish a stale red CI Summary and a genuine standalone
 # cancellation still fails closed.
 #
-# Every non-PR event keeps its ref-scoped group and never cancels. In particular,
-# push and merge_group runs remain full independent verdicts; future schedule or
-# workflow_dispatch triggers inherit the same no-cancel posture automatically.
+# OMN-26446: a push to dev gets one group per commit. A shared ref group keeps only
+# one pending run, so a later push cancelled the run testing an earlier merge
+# (run 51093886138, the push of 3d51b168e4) and that merge got no verdict.
+#
+# Every other non-PR event keeps its ref-scoped group. No non-PR run cancels a run
+# in progress; future schedule or workflow_dispatch triggers inherit the same
+# posture automatically.
 concurrency:
   group: >-
     ${{ github.workflow }}-${{
       github.event_name == 'pull_request'
       && format('pr-{0}', github.event.pull_request.number)
+      || github.event_name == 'push' && github.ref == 'refs/heads/dev'
+      && format('dev-push-{0}', github.sha)
       || github.ref
     }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -522,7 +528,7 @@ jobs:
       # hardcoded onex.evt.* constants until OMN-7922 migrates them to contract-declared
       # topics. This lint was added in OMN-7921 (branched from PR #76 / OMN-7918).
       - name: Topic-literal guardrail
-        run: python scripts/lint_no_hardcoded_topics.py
+        run: uv run python scripts/lint_no_hardcoded_topics.py
       # OMN-10909: stricter topic-literal gate — allowlist is topics.py, test_* files,
       # and inline `# onex-topic-allow` annotations (delegation thin-shim plan, Task 8).
       - name: Topic-literal guardrail (annotation allowlist)
@@ -675,6 +681,19 @@ jobs:
             REF="HEAD~1"
           fi
           uv run python scripts/validation/validate_contract_overlay_boundary.py --changed-since "$REF"
+      # OMN-28118: SYNC with pre-commit hook 'contract-lab-surface'. A node the change touches whose contract leaves open where
+      # the lab can see it run is refused here, before the landing lab proof spends a slot on it.
+      - name: Contract lab surface gate (changed nodes)
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ -n "$BASE_REF" ]; then
+            git fetch origin "$BASE_REF" --no-tags
+            REF="origin/$BASE_REF"
+          else
+            REF="HEAD~1"
+          fi
+          uv run python -m omnimarket.nodes.node_lab_proof_judge_compute contract-surface --changed-since "$REF"
       # SYNC: OMN-10926 — delegation env read scanner in enforce mode (Wave 2)
       # Fails CI if any delegation/LLM/bifrost module adds a new os.environ/os.getenv read.
       - name: Delegation env read scanner (enforce)
@@ -4687,6 +4706,12 @@ jobs:
           OMNIMARKET_ALLOW_PYTHONPATH_OVERRIDE: "1"
           ONEX_ENVELOPE_EXAMPLE_TEST_PROFILE: redpanda
         run: uv run --no-sync pytest tests/nodes/node_envelope_example_post_effect/test_http_runtime_profiles.py tests/nodes/node_envelope_example_post_effect/test_both_mounts_together.py tests/nodes/node_envelope_example_get_effect/test_http_runtime_profiles.py -q --no-cov --refuse-skips
+      # OMN-23607: golden and error chains of the pool usage verdict on a real broker.
+      - name: Verify pool usage verdict chains, Redpanda runtime profile
+        env:
+          OMNIMARKET_ALLOW_PYTHONPATH_OVERRIDE: "1"
+          ONEX_POOL_USAGE_VERDICT_TEST_PROFILE: redpanda
+        run: uv run --no-sync pytest tests/nodes/node_pool_usage_verdict_compute/test_golden_chain_pool_usage_verdict_compute.py tests/nodes/node_pool_usage_verdict_compute/test_error_chain_pool_usage_verdict_compute.py -q --no-cov --refuse-skips
 
   # ============================================================================
   # JS TOOLCHAIN HERMETIC (OMN-18012 gate 5)
@@ -4966,7 +4991,8 @@ jobs:
       contents: read
     uses: ./.github/workflows/hardcoded-model-config-reusable.yml
     with:
-      core_ref: 095ea7558cf0584f84ef4ba71319ef66ec0369e1
+      # OMN-28020: the commit of the core dev tag the hook rev below names.
+      core_ref: c0b38edbe005433ded0e31522e18d9cb3d87f278
 
   # Canonical-file-shape ratchet (OMN-20304). Operator ruling 2026-10-01: no
   # new scripts, plugins or exceptions in any repository. Refuses a new code
@@ -5123,6 +5149,13 @@ jobs:
           uv run python -m omnimarket.nodes.node_overlay_main_load_check_effect \
             --overlays-root "$OVERLAYS_CHECKOUT/$OVERLAYS_DOCUMENTS_DIR" \
             --pins-file "$OVERLAYS_CHECKOUT/$OVERLAYS_PINS_FILE"
+      # OMN-25548: the batch ingest client proof overlay and the door lab overlay on that checkout's main are loaded together and joined.
+      # This step names the checkout in OVERLAY_DOCUMENTS_ROOT, so every join test runs here and fails on a missing document;
+      # the Tests splits hold no checkout, name none, and deselect the marked tests.
+      - name: The batch ingest client and door overlay documents join (OMN-25548)
+        env:
+          OVERLAY_DOCUMENTS_ROOT: ${{ github.workspace }}/${{ env.OVERLAYS_CHECKOUT }}/${{ env.OVERLAYS_DOCUMENTS_DIR }}
+        run: uv run pytest tests/nodes/node_gateway_batch_ingest_effect/test_overlay_join.py tests/nodes/node_gateway_batch_ingest_effect/test_deadline_join.py -q --no-cov -p no:cacheprovider
       # OMN-26490: omnimarket 6569 added a node while overlays main held no document for it, and the dev runtime refused the node
       # at its first tick. The check is the same node (added-nodes command): it judges only the node directories this pull request
       # adds against its base (the first parent of the merge commit), never the backlog, and refuses one that requires an overlay
@@ -5185,6 +5218,12 @@ jobs:
       OVERLAYS_REF: main
       OVERLAYS_CHECKOUT: .overlays-main
       OVERLAYS_DOCUMENTS_DIR: overlays
+      # OMN-21261: this job runs on a GitHub-hosted runner, which cannot read the settings store. The private settings
+      # repository's self-hosted job exports the declared_settings register; this job downloads the newest export from a
+      # successful run on main, and the check trusts it only when its sha256 matches and it is under a day old.
+      REGISTER_EXPORT_WORKFLOW: declared-settings-export.yml
+      REGISTER_EXPORT_ARTIFACT: declared-settings-register
+      REGISTER_EXPORT_FILE: .declared-settings-export/declared_settings.export.json
     steps:
       - name: Checkout this pull request
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
@@ -5200,6 +5239,7 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ env.OVERLAYS_REPOSITORY_NAME }}
           permission-contents: read
+          permission-actions: read
       - name: Checkout the overlays repository at its main branch
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
         with:
@@ -5208,6 +5248,48 @@ jobs:
           path: ${{ env.OVERLAYS_CHECKOUT }}
           token: ${{ steps.overlays-token.outputs.token }}
           persist-credentials: false
+      # OMN-21261: a missing export is not an error here. The file is simply absent, and the check below then answers
+      # INDETERMINATE (exit 3), which fails this job: a missing register is never a pass.
+      - name: Download the newest declared settings export (OMN-21261)
+        env:
+          GH_TOKEN: ${{ steps.overlays-token.outputs.token }}
+          OVERLAYS_REPOSITORY: ${{ github.repository_owner }}/${{ env.OVERLAYS_REPOSITORY_NAME }}
+        run: |
+          set -euo pipefail
+          dir="$(dirname "$REGISTER_EXPORT_FILE")"
+          # The folder is inside this pull request's checkout. Anything the pull request put there goes first, so a
+          # failed download below leaves no file at all and the check cannot trust a committed one.
+          rm -rf "$dir"
+          mkdir -p "$dir"
+          # gh api prints the error body on stdout when a call fails, so each call's status is checked and its stderr
+          # line (e.g. "gh: Not Found (HTTP 404)") is what the warning names; the body is never read as data.
+          err="$RUNNER_TEMP/register-export-gh.err"
+          if ! runs="$(gh api "repos/$OVERLAYS_REPOSITORY/actions/workflows/$REGISTER_EXPORT_WORKFLOW/runs?branch=$OVERLAYS_REF&status=success&per_page=1" 2>"$err")"; then
+            echo "::warning::listing $REGISTER_EXPORT_WORKFLOW runs failed: $(head -n 1 "$err"); the check will answer INDETERMINATE"
+            exit 0
+          fi
+          run_id="$(jq -r '.workflow_runs[0].id // empty' <<<"$runs")"
+          if [ -z "$run_id" ]; then
+            echo "::warning::no successful $REGISTER_EXPORT_WORKFLOW run on $OVERLAYS_REF; the check will answer INDETERMINATE"
+            exit 0
+          fi
+          if ! artifacts="$(gh api "repos/$OVERLAYS_REPOSITORY/actions/runs/$run_id/artifacts" 2>"$err")"; then
+            echo "::warning::listing the artifacts of run $run_id failed: $(head -n 1 "$err"); the check will answer INDETERMINATE"
+            exit 0
+          fi
+          artifact_id="$(jq -r --arg name "$REGISTER_EXPORT_ARTIFACT" \
+            'first(.artifacts[] | select(.name == $name and (.expired | not)) | .id) // empty' <<<"$artifacts")"
+          if [ -z "$artifact_id" ]; then
+            echo "::warning::run $run_id holds no unexpired $REGISTER_EXPORT_ARTIFACT artifact; the check will answer INDETERMINATE"
+            exit 0
+          fi
+          if ! gh api "repos/$OVERLAYS_REPOSITORY/actions/artifacts/$artifact_id/zip" > "$RUNNER_TEMP/register-export.zip" 2>"$err"; then
+            echo "::warning::downloading artifact $artifact_id of run $run_id failed: $(head -n 1 "$err"); the check will answer INDETERMINATE"
+            exit 0
+          fi
+          unzip -o -q "$RUNNER_TEMP/register-export.zip" -d "$dir"
+          echo "declared settings export from run $run_id, artifact $artifact_id:"
+          jq -r '"exported_at=\(.exported_at) sha256=\(.sha256)"' "$REGISTER_EXPORT_FILE"
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
         with:
@@ -5215,7 +5297,7 @@ jobs:
       - name: Sync the environment
         run: uv sync --locked
       - name: The planted undeclared reads turn the check red
-        run: uv run pytest tests/test_undeclared_read_check.py tests/test_undeclared_read_tree_ceiling.py -q --no-cov -p no:cacheprovider
+        run: uv run pytest tests/test_undeclared_read_check.py tests/test_undeclared_read_tree_ceiling.py tests/test_undeclared_read_register_file_omn21261.py tests/test_register_export_download_step_omn21261.py -q --no-cov -p no:cacheprovider
       - name: This pull request adds no read of a setting that no overlay declares
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
@@ -5226,14 +5308,16 @@ jobs:
           git diff -U0 --no-color --no-renames "$base"...HEAD > change.diff
           uv run python -m omnimarket.nodes.node_undeclared_read_check_compute.runtime_undeclared_read_check \
             --diff-file change.diff \
-            --overlays-root "$OVERLAYS_CHECKOUT/$OVERLAYS_DOCUMENTS_DIR"
+            --overlays-root "$OVERLAYS_CHECKOUT/$OVERLAYS_DOCUMENTS_DIR" \
+            --register-file "$REGISTER_EXPORT_FILE"
       # OMN-26424: the whole tree against the count ceiling of the reads that are undeclared today. A count above the ceiling is
       # refused (the ceiling never rises) and a count below it is refused too until the ceiling is lowered (it only falls).
       - name: The tree holds no undeclared read beyond the count ceiling
         run: |
           uv run python -m omnimarket.nodes.node_undeclared_read_check_compute.runtime_undeclared_read_check \
             --tree-ceiling .onex_ratchets/undeclared_read_ceiling.yaml \
-            --overlays-root "$OVERLAYS_CHECKOUT/$OVERLAYS_DOCUMENTS_DIR"
+            --overlays-root "$OVERLAYS_CHECKOUT/$OVERLAYS_DOCUMENTS_DIR" \
+            --register-file "$REGISTER_EXPORT_FILE"
       # OMN-24537: the overlay-before-code gate. A node contract declares the overlay rows it depends on
       # (metadata.declared_dependencies); omnibase_core's depends-on validator refuses the node when a declared row is
       # not in the overlay checkout above, the revision echoed in the assert step. The weekly coding test trigger without
@@ -5417,6 +5501,7 @@ jobs:
           uv run pytest
           tests/unit/nodes/node_bus_model_seam_check_effect
           tests/test_golden_chain_bus_model_seam_check_effect.py
+          tests/ci/test_omn23995_bus_model_seam_hook_reach.py
           -q -p no:randomly
       - name: Every bus model has a consumer that reads its shape
         run: uv run python -m omnimarket.nodes.node_bus_model_seam_check_effect
@@ -5667,11 +5752,14 @@ jobs:
       # node_ci_summary_registry_compute; the gate reads its answer and holds no loader.
       # A missing or unparsable registry file stops this step, and the gate then finds
       # no resolved registry and refuses.
+      # OMN-27674: the node is the base's, like the files it reads, so a head older than
+      # the base's registry format cannot refuse it. The head's copy is used only where
+      # the base carries no such node.
       - name: Resolve the registries through node_ci_summary_registry_compute (OMN-23505)
         run: |
           set -euo pipefail
           src=src
-          if [ -d .ci-summary-head/src ]; then src=.ci-summary-head/src; fi
+          if [ ! -d src/omnimarket/nodes/node_ci_summary_registry_compute ]; then src=.ci-summary-head/src; fi
           jq -n \
             --slurpfile ex scripts/ci/ci_summary_sweep_exclusions.json \
             --slurpfile ct scripts/ci/ci_summary_external_check_modes.contract.json \

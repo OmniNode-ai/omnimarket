@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from omnimarket.models.landing_decision import PR_KEY_PATTERN, SHA_PATTERN
 from omnimarket.models.pr_landing_rerun_request.enum_rerun_verdict import (
@@ -45,6 +45,16 @@ class ModelLandingRerunAnswer(BaseModel):
         description="Act mode: the re-run went out through the GitHub landing effect's writer.",
     )
     detail: str = ""
+
+    @model_validator(mode="after")
+    def _head_moved_names_the_head(self) -> ModelLandingRerunAnswer:
+        """head_moved says which head the tick read; with none it read no head at all."""
+        if (
+            self.verdict is EnumRerunVerdict.HEAD_MOVED
+            and self.current_head_sha is None
+        ):
+            raise ValueError("head_moved requires current_head_sha")
+        return self
 
 
 __all__: list[str] = ["ModelLandingRerunAnswer"]

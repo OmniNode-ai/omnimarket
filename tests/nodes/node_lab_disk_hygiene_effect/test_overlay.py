@@ -169,7 +169,7 @@ def test_no_census_preserves_containers_and_runs_prunes(tmp_path: Path) -> None:
     result = HandlerLabDiskHygiene(
         run=docker.run,
         disk_free=docker.disk_free,
-        which=lambda _: "docker",
+        which=lambda name: name if name == "docker" else None,
         held_paths=set,
     ).handle(ModelLabDiskHygieneRequest(omni_home=tmp_path))
     assert result.removed_containers == ()

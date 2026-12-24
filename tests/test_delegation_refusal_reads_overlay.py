@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """OMN-20203: the delegation refusal reads the routing the runtime resolves.
 
-The bus routing consumer (``HandlerRoutingIntent``) declared the CLOUD surface
+The bus routing consumer (``RoutingIntentDecider``) declared the CLOUD surface
 for every request. On a developer's own runtime (the laptop profile, ``make
 up-local``) the runtime's lane tenant IS the developer, and the model their
 overlay binds is their own hardware. With a tenant set (which registering a
@@ -44,8 +44,8 @@ from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_reque
 from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
     handler_delegation_routing as routing,
 )
-from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent import (
-    HandlerRoutingIntent,
+from omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider import (
+    RoutingIntentDecider,
 )
 
 pytestmark = pytest.mark.usefixtures("stub_provider_quota_reader")
@@ -190,8 +190,8 @@ def _route(tenant_id: str) -> object:
         emitted_at=datetime.now(tz=UTC),
         tenant_id=tenant_id,
     )
-    handler = HandlerRoutingIntent(tenant_overlay_db=None)
-    return handler.handle(ModelRoutingIntent(payload=request))
+    handler = RoutingIntentDecider(tenant_overlay_db=None)
+    return handler.decide(ModelRoutingIntent(payload=request))
 
 
 @pytest.mark.usefixtures("developer_overlay", "developer_runtime")

@@ -255,7 +255,7 @@ identifier_grounding:
 # Measured on the matrix: zero refusals across the 20 prose trials whose DoD
 # passed, two refusals among the trials whose DoD failed.
 numeric_grounding:
-  policy_version: "numeric-grounding.v1"
+  policy_version: "numeric-grounding.v2"
   check_name: "numbers_grounded"
   # A digit claim. The look-behind keeps numbers that belong to an identifier
   # (OMN-123, #45, v1.2, a/b/3, file.py:12, 2026-09-25) out of the claim set;
@@ -313,6 +313,37 @@ numeric_grounding:
   # generous. The compound pattern consumes "twenty-three" before this follower
   # is tried, so an unjoined "twenty-three rows" remains a claim of 23.
   spelled_modifier_follower: '-[^\W\d_]'
+  # A count the input proves. An input that lists "a development lane, a
+  # stability lane, a judge lane, and a collaborator lane" holds the number four
+  # without writing it. Measured on the staging gateway 2026-12-21: a customer's
+  # own key returned "four local compose lanes" over exactly
+  # that list, and the gate refused the correct answer on 6 of 10 runs, each a
+  # finished, billed answer the customer never received. The list has to be of
+  # the noun the answer counts (the only plural the introducing words name, so
+  # "tickets for several teams: ..." proves neither), or be repeated item by item
+  # next to the number
+  # ("four components (a mutable development lane, ...)", the same recording
+  # day), and be exactly as long as the number says; a wrong
+  # count, a count of something the input does not list, or a list whose length
+  # cannot be read stays ungrounded. A request that limits the answer to its own
+  # numbers, or forbids counting, still refuses a derived count (run f740d9ca).
+  counted_items:
+    min_items: 2
+    max_items: 20
+    noun_window_words: 4
+    introducer_pattern: ':|\b(?:are|were|namely|comprise[sd]?|comprising)\b'
+    # A prose "a and b" is read as often from two adjectives as from two things.
+    min_series_items: 3
+    phrase_break_pattern: '\b(?:of|in|on|at|to|for|per|across|from|with|by|than|and|or|but|percent|times)\b'
+    clause_pattern: '\b(?:is|are|was|were|be|been|has|have|had|will|would|can|could|should|may|might|must|because|which|that|while|but)\b'
+    partial_list_pattern: '\b(?:such as|include[sd]?|including|for example|for instance|among|some)\b'
+    open_tail_pattern: '\b(?:others?|more|so on|so forth|etc|the like|the rest)\b'
+    request_forbids_patterns:
+      - '\bonly\b[^.\n]{0,40}\b(?:numbers?|figures?|counts?)\b'
+      - '\b(?:numbers?|figures?|counts?)\b[^.\n]{0,20}\bonly\b'
+      - "\\b(?:do not|don't|never|without)\\b[^.\\n]{0,30}\\b(?:count(?:ing)?|deriv(?:e|ed|ing)|comput(?:e|ing)|new numbers?|other numbers?)\\b"
+      - "\\b(?:do not|don't|never|without)\\b[^.\\n]{0,30}\\b(?:add(?:ing)?|invent(?:ing)?|introduc(?:e|ing)|mak(?:e|ing) up)\\b[^.\\n]{0,30}\\b(?:numbers?|figures?|counts?)\\b"
+      - '\bno (?:new|added|extra|derived|invented) (?:numbers?|figures?|counts?)\b'
   # Same convention as identifier grounding: a response may state a number it
   # could not check, provided it says so right after it.
   unverified_markers:

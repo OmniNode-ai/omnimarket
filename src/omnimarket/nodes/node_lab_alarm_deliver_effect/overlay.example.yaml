@@ -33,6 +33,17 @@ owner_routes:
     push_template: ":rotating_light: lab alarm {condition} needs an owner - *{subject}*\n{detail}\nevidence: {evidence}"
     text_template: "owner request: lab alarm {condition} on {subject}: {detail}; evidence: {evidence}"
 state_path: .onex_state/lab-alarm/delivery-state.json
+# The lab-wide placement outage: no successful placement in the window while one error class is refused at
+# least the minimum number of times. One post, one FRICTION row and one five whys lane per outage.
+# The command is run without a shell and returns once the lane is started. Synthetic values.
+placement_outage:
+  placement_outage_window_seconds: 900
+  placement_outage_min_refusals: 3
+  five_whys_command: [examplepkg-start-lane, --lane, "{lane}", --ticket, "{ticket}", --brief, "{brief_path}"]
+  five_whys_ticket: OMN-3
+  five_whys_lane_prefix: example-five-whys
+  five_whys_brief_template: "Five whys for placement outage {subject}: {detail}"
+  five_whys_timeout_seconds: 120
 # The post policy (OMN-24562): a post only when a person must act. Synthetic values; the deployment declares its own.
 post_policy_state_path: .onex_state/lab-alarm/post-policy-state.json
 post_policy:

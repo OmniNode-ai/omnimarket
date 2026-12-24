@@ -31,6 +31,14 @@ handler:
 # HandlerStabilityLaneRefresh takes the overlay, pin source, applied-set store, runner, tag check, disk
 # reading and health probe as constructor parameters, so the node runs through its own CLI, not handler_routing.
 
+# Where the node runs outside the runtime, and what proves a change to it (the lab proof judge reads this block).
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "The stability-refresh-serve-systemd unit on the stability lane's host runs the node's serve tick; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one pass of the serve unit read from its last-run evidence"
+    host_classes: [lab]
+
 descriptor:
   node_archetype: effect
   runtime_profiles: [effects]

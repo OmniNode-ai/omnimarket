@@ -15,6 +15,7 @@ from .model_idle_slot_fill import (
 )
 from .model_idle_slot_fill_overlay import (
     ModelCloudBacklogOverlay,
+    ModelFillPriorityOverlay,
     ModelIdleSlotFillOverlay,
     ModelReposRoles,
 )
@@ -23,6 +24,7 @@ __all__ = [
     "ModelBacklogItem",
     "ModelBacklogSources",
     "ModelCloudBacklogOverlay",
+    "ModelFillPriorityOverlay",
     "ModelIdleSlotFillOverlay",
     "ModelIdleSlotFillRequest",
     "ModelIdleSlotFillResult",

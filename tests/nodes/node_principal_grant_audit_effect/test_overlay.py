@@ -83,6 +83,37 @@ def test_roots_use_first_existing_file(
     assert load_deployment_overlay() is not None
 
 
+def test_a_null_issuer_container_and_a_broker_login_section_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pod's document holds no container and a broker_login section the secret store node reads (OMN-24239)."""
+    path = _write(
+        tmp_path / "overlay.yaml",
+        {
+            **FULL,
+            "issuer_container": None,
+            "broker_login": {
+                "user_env": "STORED_USER",
+                "password_env": "STORED_PASS",
+                "env_file": "private/broker-login.env",
+            },
+        },
+    )
+    monkeypatch.setenv(OVERLAY_ENV, str(path))
+    deployment = load_deployment_overlay()
+    assert deployment is not None
+    assert deployment.issuer_container is None
+
+
+def test_a_blank_issuer_container_is_still_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _write(tmp_path / "overlay.yaml", {**FULL, "issuer_container": " "})
+    monkeypatch.setenv(OVERLAY_ENV, str(path))
+    with pytest.raises(PrincipalGrantAuditConfigurationError, match=OVERLAY_ENV):
+        load_deployment_overlay()
+
+
 def test_no_overlay_resolves_none() -> None:
     assert load_deployment_overlay() is None
 
@@ -92,6 +123,7 @@ def test_no_overlay_resolves_none() -> None:
     [
         {k: v for k, v in FULL.items() if k != "infra_checkout"},
         {**FULL, "unexpected": True},
+        {k: v for k, v in FULL.items() if k != "issuer_container"},
         {**FULL, "infra_checkout": ""},
         {**FULL, "timeout_seconds": True},
         {**FULL, "timeout_seconds": 0},
@@ -120,7 +152,7 @@ def test_non_mapping_document_raises(
 
 
 def test_the_overlay_document_model_and_the_handler_read_the_same_keys() -> None:
-    """The model the settings store loads an overlay through and the handler's own reader name the same eight keys
+    """The model the settings store loads an overlay through and the handler's own reader name the same eight keys (the settings document adds the optional broker_login section the secret store node reads)
     (the model held overlay_mount_target while the handler read overlay_source, so the host unit exited 3)."""
     from dataclasses import fields
 
@@ -128,10 +160,21 @@ def test_the_overlay_document_model_and_the_handler_read_the_same_keys() -> None
         ModelPrincipalGrantAuditOverlay,
     )
 
-    assert set(ModelPrincipalGrantAuditOverlay.model_fields) == {
+    assert set(ModelPrincipalGrantAuditOverlay.model_fields) - {"broker_login"} == {
         f.name for f in fields(ModelPrincipalGrantAuditDeployment)
     }
     ModelPrincipalGrantAuditOverlay(**FULL)
+    ModelPrincipalGrantAuditOverlay(
+        **{
+            **FULL,
+            "issuer_container": None,
+            "broker_login": {
+                "user_env": "STORED_USER",
+                "password_env": "STORED_PASS",
+                "env_file": "private/broker-login.env",
+            },
+        }
+    )
 
 
 def test_a_document_naming_the_legacy_mount_target_key_still_loads() -> None:

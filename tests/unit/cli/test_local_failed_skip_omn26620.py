@@ -85,13 +85,8 @@ class _Pinned:
     def __call__(self, backend_id: str) -> tuple[int, str, str]:
         if backend_id in self.failing:
             return 1, "", "onex delegate failed: connection refused\n"
-        model = next(
-            (
-                b["model_name"]
-                for b in _backends(self.state)
-                if b["backend_id"] == backend_id
-            ),
-            _KEY_MODEL,
+        own = next(
+            (b for b in _backends(self.state) if b["backend_id"] == backend_id), {}
         )
         receipt = self.tmp_path / f"run-{uuid4().hex}" / "receipt.json"
         receipt.parent.mkdir()
@@ -100,8 +95,10 @@ class _Pinned:
                 {
                     "status": "success",
                     "backend_id": backend_id,
-                    "model": model,
-                    "endpoint": "stub",
+                    "model": own.get("model_name", _KEY_MODEL),
+                    # Amended 2026-12-23 (OMN-26620 AC189): a run names the server it
+                    # asked, and since AC185 a test counts for that one only.
+                    "endpoint": own.get("endpoint_url", "stub"),
                 }
             ),
             encoding="utf-8",

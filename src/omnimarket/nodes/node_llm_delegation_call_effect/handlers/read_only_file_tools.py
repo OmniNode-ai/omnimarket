@@ -4,23 +4,60 @@
 
 Two tools, ``list_dir`` and ``read_file``, rooted at one folder (the folder the
 caller runs from). A path that resolves outside the root (absolute, ``..`` or a
-symlink out) is refused, as are binary files, files over the size limit and any
-call past the call limit. Nothing is written and nothing is run. Every call and
+symlink out) is refused, as are secret files and folders (OMN-28180: the lists in
+this node's contract), binary files, files over the size limit and any call past
+the call limit. Nothing is written and nothing is run. Every call and
 its outcome is returned as a plain dict so the caller can record it.
 """
 
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Callable
+from fnmatch import fnmatchcase
+from functools import cache
+from importlib import resources
 from pathlib import Path
 from typing import Any
+
+import yaml
+
+from omnimarket.inference.provider_response_error import provider_error_from_body
+
+_NODE = "omnimarket.nodes.node_llm_delegation_call_effect"
 
 DEFAULT_MAX_FILE_BYTES = 256 * 1024
 DEFAULT_MAX_ENTRIES = 200
 DEFAULT_MAX_CALLS = 8
 _BINARY_SNIFF_BYTES = 8192
 _RESULT_CAP_CHARS = 200_000
+
+
+@cache
+def _secret_rules() -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+    """The contract's secret names, readable names and secret folders."""
+    contract = resources.files(_NODE).joinpath("contract.yaml")
+    rules = yaml.safe_load(contract.read_text(encoding="utf-8"))["file_tools"]
+    return (
+        tuple(rules["secret_names"]),
+        tuple(rules["readable_names"]),
+        tuple(rules["secret_folders"]),
+    )
+
+
+def _is_secret(path: Path) -> bool:
+    """True when ``path``'s name, or a folder it is or is in, is a secret one."""
+    names, readable, folders = _secret_rules()
+    # casefold, not lower: macOS opens id_rsa for a name spelled with a long s.
+    whole = f"/{path.as_posix().strip('/').casefold()}/"
+    if any(f"/{folder}/" in whole for folder in folders):
+        return True
+    name = path.name.casefold()
+    # A folder may carry such a name (src/credentials/): only a file is a secret by name.
+    if name in readable or path.is_dir():
+        return False
+    return any(fnmatchcase(name, glob) for glob in names)
 
 
 class ReadOnlyFileTools:
@@ -110,6 +147,10 @@ class ReadOnlyFileTools:
         resolved = (self._root / raw).resolve()
         if not resolved.is_relative_to(self._root):
             raise ValueError("path is outside the working folder")
+        # Both the path asked for and what it resolves to: a link hides either one.
+        asked = Path(os.path.normpath(self._root / raw))
+        if _is_secret(asked) or _is_secret(resolved):
+            raise ValueError("secret file or folder refused")
         return resolved
 
     def _list(self, target: Path) -> str:
@@ -150,7 +191,8 @@ def run_tool_loop(
     ``post`` sends one chat-completion payload and returns the transport
     response. A model or endpoint that refuses the ``tools`` field is asked
     again without it, so it still answers in text. At the call limit the model
-    is asked once more with no tools. Returns the final response and every call.
+    is asked once more with no tools. A reply in which the server reports an error
+    is the final one. Returns the final response and every call.
     """
     messages: list[dict[str, Any]] = list(payload["messages"])
     sent = {**payload, "messages": messages, "tools": tools.schemas()}
@@ -163,6 +205,9 @@ def run_tool_loop(
             raise
         return post(payload), ()
     while True:
+        # An error that comes half way can cut off what the model asks for.
+        if provider_error_from_body(response.json_body) is not None:
+            return response, tuple(recorded)
         choices = response.json_body.get("choices") or []
         message = choices[0].get("message", {}) if choices else {}
         calls = message.get("tool_calls") or []

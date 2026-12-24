@@ -1,12 +1,17 @@
 schema_version: 1.0.0
 ticket_id: OMN-27495
-title: "The hook spool reconcile node declares the host timer unit that runs it"
-summary: "node_hook_spool_reconcile_effect subscribed to no topic and its contract named no trigger, so nothing ran it. Its contract now names a host timer unit in the host installer registry, whose tick module is the node's own main. It proves AC2 for the one trigger this change declares, not AC1 and not AC3, which cover seven changes."
-delivers: [AC2]
+title: "The merged changes the ticket names declare a trigger"
+summary: "node_hook_spool_reconcile_effect subscribed to no topic and its contract named no trigger, so nothing ran it. Its contract now names a host timer unit in the host installer registry, whose tick module is the node's own main. It proves AC2 for that one trigger. A later test reads the declared trigger of each of the seven merged changes and is bound to AC1; the integration ledger lines that the AC1 falsifier and AC3 name are not read here, and AC3 is not bound."
+delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
+  - id: req-omn27495-seven-declared-triggers
+    statement: Each of the seven merged changes has a declared trigger read from the repository.
+    acceptance:
+      - id: AC1
+        statement: "AC1: each of the seven lines has a declared trigger (a schedule entry or a producer) or a CI-only reason naming the contract file read -- falsifier: grep of the line in the integration ledger for state SEEN RUNNING or CI-ONLY with a contract path"
   - id: req-omn27495-declared-trigger-runs
     statement: Each trigger this change declares has one run line read on the host that runs it.
     acceptance:
@@ -21,6 +26,14 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: dod-omn27495-seven-declared-triggers
+    description: 'The test reads the node contracts of the seven merged changes: six nodes get no finding from the trigger declaration check, the lane work projection consumes a topic the orchestrator publishes, and the ledger outbox drain pass is run by the scheduled node on the runtime tick. The integration ledger named by the criterion''s falsifier is not read by this check.'
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/contracts/test_seven_merged_nodes_declare_triggers_omn27495.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn27495-hook-spool-trigger
     description: 'The test reads the real node contract and the host unit registry: the unit resolves to a scheduled systemd unit that runs a module of the node, the trigger declaration check reports no finding for the contract (at the merge base it reports no-trigger-declared), and the node main run as the unit renders it writes last-run.json while the probe verb writes none.'
     source: manual

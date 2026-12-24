@@ -9,6 +9,11 @@ is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
+- id: req-omn21261-register-list-settable
+  statement: "The declared settings register's repository-variable list is set through the settings store's write node, so a new declaration changes no overlay file."
+  acceptance:
+  - id: AC8
+    statement: 'AC8 (Linear AC12): a set of declared_settings declared_repo_variables that adds one line is kept as operator-set, and the undeclared-read check counts the added name declared; a value that is not a list of strings is refused and nothing is published. Falsifier: the set is refused as not declared, the line is not kept as operator-set, or the added name is not counted declared.'
 - id: req-omn21261-packaged-setup-proof
   statement: "Each onex CLI release candidate is proven by the packaged onex setup end-to-end suite run with complete evidence required."
   acceptance:
@@ -24,7 +29,20 @@ requirements:
   acceptance:
   - id: AC6
     statement: 'AC6 (Linear AC46): the installer proof reads the install guide''s uv line with or without @latest and refuses a longer name or a pin, and the one-package check splits the wheel requirements into exact pins and upper-bound caps, keeps every first-party distribution pinned exactly and checks each installed capped version against its cap; Falsifier: uv run pytest tests/e2e/test_setup_packaged_journey.py::test_ac1_guide_line_is_read_from_the_page tests/e2e/test_setup_packaged_journey.py::test_ac3_requirements_split_into_pins_and_caps tests/e2e/test_setup_packaged_journey.py::test_ac3_caps_are_read_from_the_installed_versions fails, or the onex installer workflow fails at the guide-line or one-package step.'
+- id: req-omn21261-register-from-overlays-export
+  statement: "On a GitHub-hosted runner the undeclared-read check takes the declared_settings register from the newest settings export, and trusts it only when whole and fresh."
+  acceptance:
+  - id: AC7
+    statement: 'AC7 (Linear AC12): with --register-file the check reads the register from the settings export and refuses a missing file, a file that is not JSON, an empty or non-mapping document, another overlay, a sha256 that does not match, an exported_at that is missing, unreadable, naive, older than the limit (24 h by default) or dated in the future, as INDETERMINATE (exit 3); --register-file with --register-from-store is a usage error; the undeclared-read-check job downloads the newest export from a successful export run on main through the GitHub app token; Falsifier: uv run pytest tests/test_undeclared_read_register_file_omn21261.py fails, or the undeclared-read-check job passes with no export, a stale export, or an added undeclared read.'
+- id: req-omn21261-review-fixes
+  statement: "The settings export, the register-file flag and the settable register list each refuse what the undeclared-read check could otherwise trust or skip."
+  acceptance:
+  - id: AC9
+    statement: 'AC9 (spec AC14): a file committed at the export path does not survive a failed download; the set refuses a declared_repo_variables line the undeclared-read check cannot read and publishes nothing; an empty --register-file is INDETERMINATE (exit 3) in the diff check and the tree ceiling; the undeclared-read job runs the download step tests. Falsifier: test_d7, the unreadable-line cases of the set test or test_f11 fail, or the Undeclared Read Check job log does not run the download step tests.'
 evidence_requirements:
+- kind: tests
+  description: The register's repository-variable list is set through the store and read by the undeclared-read check.
+  command: uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_declared_repo_variables_omn21261.py -q --no-cov -n 0 -p no:cacheprovider
 - kind: tests
   description: The run's own switches reach the tests under the suite conftest.
   command: uv run pytest tests/unit/test_omn26620_run_switches_reach_tests.py -q --no-cov -n 0 -p no:cacheprovider
@@ -34,14 +52,40 @@ evidence_requirements:
 - kind: tests
   description: The installer guide-line and one-package requirement checks.
   command: uv run pytest tests/e2e/test_setup_packaged_journey.py::test_ac1_guide_line_is_read_from_the_page tests/e2e/test_setup_packaged_journey.py::test_ac3_requirements_split_into_pins_and_caps tests/e2e/test_setup_packaged_journey.py::test_ac3_caps_are_read_from_the_installed_versions -q --no-cov -n 0 -p no:cacheprovider
+- kind: tests
+  description: The register export reader refuses each untrusted export and admits a fresh one.
+  command: uv run pytest tests/test_undeclared_read_register_file_omn21261.py -q --no-cov -n 0 -p no:cacheprovider
+- kind: tests
+  description: The download step names each failure and leaves no export file after one, even when the pull request committed a file there.
+  command: uv run pytest tests/test_register_export_download_step_omn21261.py -q --no-cov -n 0 -p no:cacheprovider
 emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
 delivers:
+- AC8
 - AC5
 - AC6
+- AC7
+- AC9
 dod_evidence:
+- id: dod-omn21261-ac8-register-list-settable
+  description: "A set of the register's repository-variable list keeps the added line as operator-set and the undeclared-read check counts its name declared; a value that is not a list of strings publishes nothing."
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_declared_repo_variables_omn21261.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn21261-ac8-deploy-probe
+  description: 'Deploy probe: the pushed head declares the register list settable.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_overlay_setting_set_effect/contract.yaml?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "declared_repo_variables" > /dev/null'
+    cwd: .
 - id: dod-omn21261-run-switches-reach-packaged-e2e
   description: 'The run''s own switches (ONEX_E2E_*, ONEX_TEST_* and ONEX_COMBINED_HOOK_SOURCE) reach the tests
     under the suite conftest, so a release proof that sets ONEX_E2E_REQUIRE_COMPLETE=1 fails on a skip instead of
@@ -95,4 +139,38 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/tests/e2e/test_setup_packaged_journey.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "_ac3_split_requirements" > /dev/null'
+    cwd: .
+- id: dod-omn21261-ac7-register-from-overlays-export
+  description: "The undeclared-read check trusts the settings export of the register only when it is whole, matches its sha256 and is fresh; every other export is INDETERMINATE."
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_undeclared_read_register_file_omn21261.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn21261-ac7-deploy-probe
+  description: 'Deploy probe: the pushed head carries the register export reader.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_undeclared_read_check_compute/runtime_undeclared_read_check.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "def register_file_reader" > /dev/null'
+    cwd: .
+- id: dod-omn21261-ac9-review-fixes
+  description: "A committed export does not survive a failed download, the set refuses a line the check cannot read, an empty --register-file is INDETERMINATE, and the job runs the download step tests."
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_register_export_download_step_omn21261.py tests/unit/nodes/node_overlay_setting_set/test_setting_set_declared_repo_variables_omn21261.py tests/test_undeclared_read_register_file_omn21261.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn21261-ac9-deploy-probe
+  description: 'Deploy probe: the pushed head clears the export folder before the download.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/.github/workflows/ci.yml?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "the check cannot trust a committed one" > /dev/null'
     cwd: .

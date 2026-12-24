@@ -25,7 +25,10 @@ operations:
   - name: create
     description: Guard the final body, create in Backlog without project, and certify draft readbacks.
   - name: read
-    description: Read the ticket through the Linear adapter; no local stub.
+    description: >
+      Read the ticket through the Linear adapter; no local stub. Also answers its parent, project
+      and state history (oldest first, from Linear's issue history). A history that could not be
+      read is marked unread and is never an empty list.
   - name: read_batch
     description: >
       Read up to 200 tickets in one request through one Linear client; one result per ticket in
@@ -46,6 +49,13 @@ operations:
       Read the ticket description and append one labelled criterion line exactly as given under
       the acceptance criteria section; unchanged when label and line are present, refused when
       the label exists with different text.
+  - name: replace_criterion
+    description: >
+      Replace one criterion line, named by its exact current text, so a label carried twice can be
+      repaired; refused when no line matches or the new label is on another line.
+  - name: remove_criterion
+    description: >
+      Remove one criterion line, named by its exact current text; of identical twins one stays.
 descriptor:
   node_archetype: effect
   purity: impure
@@ -110,3 +120,9 @@ metadata:
   transport_type: kafka
   description: Guarded Linear ticket operations for workers over the event bus.
   tags: [effect, linear, ticket]
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run creates the ticket or comment again. The node's idempotency record ends with its process."

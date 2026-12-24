@@ -56,6 +56,9 @@ terminal_event: onex.evt.omnimarket.dod-sweep-completed.v1
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.dod-sweep.v1
+  on_demand:
+    command: "onex run-node node_dod_sweep_orchestrator --input '<envelope-json>'"
+    owner: OmniNode Platform Team
   terminal_events:
     success: onex.evt.omnimarket.dod-sweep-completed.v1
     failure: onex.evt.omnimarket.dod-sweep-failed.v1
@@ -77,3 +80,9 @@ config:
   ONEX_CC_REPO_PATH:
     description: "Path to the omniclaude repository for Claude Code plugin operations."
     required: true
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run posts a second comment on every flagged ticket."

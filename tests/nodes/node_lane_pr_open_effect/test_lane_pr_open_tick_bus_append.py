@@ -34,7 +34,9 @@ NO_BRANCH_ROW = (
 def _main_with(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, run: Mock) -> int:
     monkeypatch.setattr(tick, "process_environment", lambda: HOST_ENV)
     monkeypatch.setattr(
-        tick, "read_ledger_rows_via_node", lambda _reader, _hours: (NO_BRANCH_ROW,)
+        tick,
+        "read_ledger_rows_via_node",
+        lambda _reader, _hours, **_: (NO_BRANCH_ROW,),
     )
     monkeypatch.setattr(append_module.subprocess, "run", run)
     return tick.main(["--state-dir", str(tmp_path)])
@@ -67,7 +69,7 @@ def test_pr_list_failure_isolated_to_its_repository(tmp_path: Path) -> None:
         "2026-12-19T09:00:00Z | TERMINAL | lane=lane-a | ticket=OMN-27000 | outcome=needs-pr-open | "
         "repo=OmniNode-ai/bad | branch=omn-1-a | done",
         "2026-12-19T09:01:00Z | TERMINAL | lane=lane-b | ticket=OMN-27000 | outcome=needs-pr-open | "
-        "repo=OmniNode-ai/good | branch=omn-2-b | done",
+        "repo=OmniNode-ai/omnimarket | branch=omn-2-b | done",
         "2026-12-19T09:02:00Z | TERMINAL | lane=lane-c | pr-state=unknown | done",
     ]
     created: list[str] = []
@@ -77,7 +79,13 @@ def test_pr_list_failure_isolated_to_its_repository(tmp_path: Path) -> None:
             return False
 
         def create_pr(
-            self, repo: str, branch: str, base: str | None, title: str, body: str
+            self,
+            repo: str,
+            branch: str,
+            base: str | None,
+            title: str,
+            body: str,
+            lane: str,
         ) -> tuple[int, str]:
             created.append(f"{repo}:{branch}")
             return 0, "ok"
@@ -103,14 +111,14 @@ def test_pr_list_failure_isolated_to_its_repository(tmp_path: Path) -> None:
         now=NOW,
         state_dir=tmp_path / "state",
     )
-    assert created == ["OmniNode-ai/good:omn-2-b"]
+    assert created == ["OmniNode-ai/omnimarket:omn-2-b"]
     assert report.opened == 1
     assert report.failed == 1
     failure = [r for r in appended if " | FRICTION | " in r]
     assert len(failure) == 1
     assert "OmniNode-ai/bad" in failure[0]
     assert "HTTP 502" in failure[0]
-    assert any(" | ACK | " in r and "good" in r for r in appended)
+    assert any(" | ACK | " in r and "omnimarket" in r for r in appended)
     assert any(" | ACK | " in r and "lane-c" in r for r in appended)
 
 

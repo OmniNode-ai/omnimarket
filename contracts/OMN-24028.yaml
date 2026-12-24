@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-24028
 title: The settings store keeps the newest copy of every setting, not only the last one written
 summary: The overlay store projection published each snapshot record on a compacted topic with no message key, so compaction kept only the newest record of the whole topic and the host table read 3.1 days old. the projection handler gains get_keyed_publish_fn over the runner producer and publishes with the overlay id as key; the seam tests in tests/unit/nodes/node_overlay_store and the real-Postgres projection test hold the producer side and the reader side to one shape.
-delivers: ["AC13"]
+delivers: ["AC16"]
 is_seam_ticket: true
 interface_change: true
 interfaces_touched:
@@ -58,6 +58,21 @@ requirements:
   acceptance:
   - id: AC13
     statement: 'AC13: onex settings get reads the replay to its end and answers the newest revision, a quiet spell does not end the read before a recent record arrives, and set --expect-revision refuses a stale base without publishing -- falsifier: uv run --frozen pytest tests/unit/handlers/settings/test_settings_get_reads_newest_revision.py -q -n 0 --no-cov -p no:cacheprovider fails when get answers an older revision'
+- id: req-omn24028-host-reads-once
+  statement: Every reader of the settings store on a host shares one copy of it, brought to the end of the snapshot topic by position, and readers that ask together read the broker once.
+  acceptance:
+  - id: AC14
+    statement: 'AC14: a settings read reaches the end of the snapshot topic by position with no consumer group, the next read on the host takes only the records since, a hundred reads at once are answered by at most two reads of the log, and a read that did not reach the end raises and never answers an older revision -- falsifier: uv run --frozen pytest tests/unit/handlers/overlay_store/test_host_reads_once_omn24028.py -q -n 0 --no-cov -p no:cacheprovider fails when a read joins a group or answers an older revision'
+- id: req-omn24028-sets-pass-loads
+  statement: A set never waits behind loads and is applied once and in order, and a load nobody has a use for is dropped.
+  acceptance:
+  - id: AC15
+    statement: 'AC15: a set queued behind loads is answered while the first of them is delivered, sets keep their order and each is applied once, a set does not pass a load of its own overlay, a load that is older than the held record or repeats it within the declared period is dropped, and a set that lost its revision to another is built again on what the store then holds -- falsifier: uv run --frozen pytest tests/unit/nodes/node_projection_overlay_store/test_sets_pass_loads_omn24028.py tests/unit/nodes/node_overlay_setting_set/test_setting_set_one_bus.py -q -n 0 --no-cov -p no:cacheprovider fails when a set waits for the loads before it, a repeat is published or a conflict ends the set'
+- id: req-omn24028-set-says-why
+  statement: A set that changes nothing says why and what to do next, and get and list show a setting whose value is the whole document.
+  acceptance:
+  - id: AC16
+    statement: 'AC16: a set that changes nothing says in one sentence why and what to do next, with a different sentence for a login with no write grant (it names the topic), no answer from a settings writer, a revision that moved, and a store that could not be read in time, and get and list show the value of a whole-document setting -- falsifier: uv run --frozen pytest tests/unit/handlers/settings/test_settings_set_says_why_omn24028.py -q -n 0 --no-cov -p no:cacheprovider fails when the command prints only that the setting was not changed'
 evidence_requirements:
 - kind: tests
   description: The projection key tests and the overlay store golden and error chain tests pass at the pushed head.
@@ -67,6 +82,24 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+- id: dod-omn24028-host-reads-once
+  description: 'AC14: the readers of a host share one copy read by position; the tests failed on origin/dev before the change'
+  source: manual
+  binds_ac:
+  - AC14
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/handlers/overlay_store/test_host_reads_once_omn24028.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn24028-sets-pass-loads
+  description: 'AC15: sets are applied before the loads queued ahead of them, once and in order, and repeats are dropped; the tests failed on origin/dev before the change'
+  source: manual
+  binds_ac:
+  - AC15
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_projection_overlay_store/test_sets_pass_loads_omn24028.py tests/unit/nodes/node_overlay_setting_set/test_setting_set_one_bus.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
 - id: dod-omn24028-ac1
   description: 'AC1: the golden test passes at the head; replacing the key with None in the handler turned test_keyed_publish_survives_compaction red (1 failed, 4 passed).'
   source: manual
@@ -207,4 +240,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/handlers/settings/test_settings_get_reads_newest_revision.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn24028-set-says-why
+  description: 'AC16: the real command over the real setter command line ends in each refusal class and prints its own sentence with the next step, never the class name or a broker address, and get and list show a whole-document setting; 7 of the 9 tests fail at the merge base'
+  source: manual
+  binds_ac:
+  - AC16
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/handlers/settings/test_settings_set_says_why_omn24028.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .

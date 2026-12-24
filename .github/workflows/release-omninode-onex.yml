@@ -93,6 +93,18 @@ jobs:
           PYPI_PIN_RESOLVE_TIMEOUT_SECONDS: '900'
         run: python3 scripts/ci/verify_pypi_pin_resolvability.py dist/
 
+      # OMN-26620 AC187: the built package, on the omnibase_core it pins, must show a
+      # sentence for every command and never a code name.
+      - name: Check the built package's help page
+        env:
+          ONEX_HELP_UNDER_TEST: ${{ runner.temp }}/onex-help/bin/onex
+        run: |
+          uv venv --python 3.12 "$RUNNER_TEMP/onex-help"
+          uv pip install --python "$RUNNER_TEMP/onex-help" dist/*.whl
+          uv run --no-project --python 3.12 --with pytest \
+            pytest -c /dev/null --noconftest -p no:cacheprovider \
+            tests/unit/cli/test_help_words_on_pinned_core_omn26620_a30.py
+
       # --check-url skips files already on PyPI, so a rerun is idempotent.
       - name: Publish to PyPI
         run: |

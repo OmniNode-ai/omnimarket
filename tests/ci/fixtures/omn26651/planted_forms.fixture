@@ -38,3 +38,23 @@ inference endpoint:
   path: src/omnimarket/nodes/node_planted_effect/handler_planted.py
   text: "URL = \"http://inference.example.test/v1/chat/completions\"\n"
   family: E
+timeout keyword in a call:
+  path: src/omnimarket/nodes/node_planted_effect/handler_planted.py
+  text: "RESULT = run(argv, timeout=45)\n"
+  family: O
+timeout constant:
+  path: src/omnimarket/nodes/node_planted_effect/handler_planted.py
+  text: "PROBE_TIMEOUT_SECONDS = 90\n"
+  family: O
+sleep call:
+  path: src/omnimarket/nodes/node_planted_effect/handler_planted.py
+  text: "time.sleep(15)\n"
+  family: O
+budget constant:
+  path: src/omnimarket/nodes/node_planted_effect/handler_planted.py
+  text: "REPLY_BYTES_LIMIT = 4096\n"
+  family: B
+first-party repository url:
+  path: src/omnimarket/nodes/node_planted_effect/handler_planted.py
+  text: "REMOTE = \"https://github.com/OmniNode-ai/omnimarket\"\n"
+  family: G

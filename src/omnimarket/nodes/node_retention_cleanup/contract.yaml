@@ -138,6 +138,10 @@ retention_policy:
   # reads it back again and removes the unit once the attribute is there.
   file_retention:
     archive_root_env: ONEX_RETENTION_ARCHIVE_ROOT
+    # OMN-28081: a host's archive root is a store setting (archive_roots.{host} of this node's overlay), read from this
+    # host's snapshot of the store before the environment value above. The row is keyed by the host name the pass runs as
+    # (ONEX_RETENTION_HOST, else the machine's short name).
+    store_snapshot_root: ~/.local/state/onex/overlay-store
     synced_marker_xattr: com.google.drivefs.item-id
     entries:
       # Readers can keep citing detail= after its original call. Keep a detail

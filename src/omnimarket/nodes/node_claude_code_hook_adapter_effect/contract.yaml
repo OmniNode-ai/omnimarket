@@ -112,6 +112,11 @@ runtime_dispatch:
   command_topic: onex.cmd.omnimarket.claude-code-hook-adapt.v1
   terminal_events:
     success: onex.evt.omnimarket.claude-code-hook-adapted.v1
+  # Claude Code itself starts this node: each installed binding is a hook that runs the console
+  # entry point, so no tick or schedule triggers it.
+  on_demand:
+    command: onex-claude-code-hook --binding <row name>, run by the installed Claude Code hook
+    owner: OmniNode Platform Team
 
 terminal_event: onex.evt.omnimarket.claude-code-hook-adapted.v1
 
@@ -241,6 +246,35 @@ client_bindings:
         deadline_ms: 500
         unverified_action: none
         probe_rows: [P18, P19]
+
+      # SessionStart recovery after a compaction (OMN-27486, plan task RC.8). Keyed on the
+      # session's opt-in marker, never the working directory: an unmarked session publishes
+      # nothing. A marked one gets the orchestrator's block, or the one failure line. The
+      # deadline is replaced by the settings-store record claude_code_hook_adapter, key
+      # session_recovery.deadline_ms, when there is one, and is
+      # never below node_session_recovery_orchestrator's. That node does not yet subscribe the
+      # command topic, so a live call answers with the failure line until it does.
+      - name: session_recovery
+        kind: additive
+        hook_event: SessionStart
+        matcher_tool: compact
+        command_topic: onex.cmd.omnimarket.session-recovery-requested.v1
+        command_type: session_recovery_requested
+        arguments:
+          - {name: invocation_id, source: "@invocation_id"}
+          - {name: session_id, source: "$.session_id"}
+          - {name: cwd, source: "$.cwd"}
+          - {name: source, source: "$.source"}
+          - {name: opted_in, source: "@session_opt_in"}
+        awaited_events:
+          - onex.evt.omnimarket.session-recovery-block-ready.v1
+          - onex.evt.omnimarket.session-recovery-failed.v1
+        verdict_compute: session_recovery_verdict
+        deadline_ms: 8000
+        unverified_action: none
+        probe_rows: [P16, P19]
+        block_marker: "[recovery] source=compact"
+        failure_line: "[recovery] unavailable ({reason}); run the manual recovery process: ledger catch-up, the inbox read, morning brief, lane liveness, then write what is missing"
 
 metadata:
   author: OmniNode Team

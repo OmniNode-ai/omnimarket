@@ -121,6 +121,7 @@ class Rig:
         self.events = self.tmp / "state" / "token-rotations.jsonl"
         self.host = host
         self.tick_handler = HandlerClaudeTokenRotation(
+            login_board=None,
             pool=self.pool,
             token_file=self.token_file,
             marks_source=self.source,

@@ -6,6 +6,7 @@ ticket_id: OMN-26566
 title: "The stability gateway key provision overlay model reaches dev before the node that reads it, so the node's overlay document can be added to the overlays repository"
 summary: "This change adds only the overlay model of node_stability_gateway_key_provision_effect (overlay.py, under omnimarket.models, not a node directory) with a unit test, and no contract.yaml, no overlay.example.yaml and no node wiring, so the overlay required check has nothing to require of it. The overlays repository pins a document to a commit on dev, and the key provision node cannot merge until that document is on overlays main; adding the model first breaks that cycle. It is one step of the fix for the C16 refusal, not the whole fix."
 is_seam_ticket: false
+delivers: [AC4]
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -18,6 +19,8 @@ requirements:
         statement: "AC2: the cause is fixed on our side through a PR handed to the landing controller or through dev provisioning, or the report states the cause is omnimarket#6638 not yet merged and stops with no write -- falsifier: a write to prod or the cloud, a widened probe clause, or a PR that merges nothing and is not handed to the landing controller"
       - id: AC3
         statement: "AC3: one STATUS row `crit=C16 probe=c16-receipt-identity verdict=<green|red> read_at=<UTC>` with the failing step of the re-run probe is on the ledger after this ticket's creation -- falsifier: a ledger grep for `crit=C16 probe=c16-receipt-identity` finds no STATUS row dated after this ticket's creation"
+      - id: AC4
+        statement: "AC4: the four reader overlay values that still name the disabled omnibase_infra copy are settings store keys a lane can set, and the reader takes the stored value first -- falsifier: uv run pytest -q -k c16_reader_setting_from_store fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: tests
     description: "The overlay model tests pass at the pushed head."
@@ -28,6 +31,9 @@ evidence_requirements:
   - kind: manual
     description: "Deploy validation command for the caller-contract deploy gate: the secret store contract declares C16's own key id. It starts nothing and touches no running lane."
     command: "deploy: git grep -n stability_gateway_api_key_c16 -- src/omnimarket/nodes/node_secret_store_effect/contract.yaml"
+  - kind: manual
+    description: "Deploy validation command for the deploy gate: the setting command's contract declares the per-check repository key. It starts nothing and touches no running lane."
+    command: "deploy: git grep -n 'checks.{check}.repository' -- src/omnimarket/nodes/node_overlay_setting_set_effect/contract.yaml"
 emergency_bypass:
   enabled: false
   justification: ""
@@ -150,4 +156,13 @@ dod_evidence:
         cwd: .
       - check_type: command
         check_value: "bash -c 'gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/handlers/overlay_store/store_wiring.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -Fq -- \"def environ_secrets\"'"
+        cwd: .
+  - id: dod-omn26566-ac4-reader-values-settable
+    description: "AC4: the board, transition-check and MVP reading and scenario workflow repositories are declared store keys, set through the settings command's handler, and each reader takes the stored value over an overlay file that names the old repository. The tests fail at origin/dev (no key declared) and pass with the change."
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_c16_reader_setting_from_store.py -q --no-cov -n 0 -p no:cacheprovider
         cwd: .

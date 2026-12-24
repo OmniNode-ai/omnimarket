@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: MIT
 """One timer tick of the C15 check trigger, the unit the host installer renders (OMN-26963).
 
-The unit passes ``--omni-home`` and ``--state-dir``. The two required inputs, ``probe_url`` and ``tenant``, are settings of the
-store's ``node_c15_check_trigger_effect`` record (OMN-27062); the environment file supplies only the optional ones, ONEX_C15_TASK_TYPE,
-ONEX_C15_BUDGET_MS, ONEX_C15_TERMINAL_BOOTSTRAP_SERVERS, ONEX_C15_QUARANTINE_BOOTSTRAP_SERVERS, ONEX_C15_PROJECTION_DSN_ENV and
+The unit passes ``--omni-home`` and ``--state-dir``. The three required inputs, ``probe_url``, ``tenant`` and ``terminal_bootstrap_servers``, are settings of the
+store's ``node_c15_check_trigger_effect`` record (OMN-27062, OMN-28023); the environment file supplies only the optional ones, ONEX_C15_TASK_TYPE,
+ONEX_C15_BUDGET_MS, ONEX_C15_QUARANTINE_BOOTSTRAP_SERVERS, ONEX_C15_PROJECTION_DSN_ENV and
 ONEX_C15_LEDGER_DSN_ENV (the NAMES of the variables holding the DSNs), ONEX_C15_EXPECTED_LEDGER_HOPS, ONEX_C15_DEPLOY_AGENT_URL,
 ONEX_C15_DEPLOY_WAIT_SECONDS and ONEX_C15_TIMEOUT_SECONDS. A tick publishes one check command on the contract's
 topic and writes ``<state-dir>/last-run.json``.
@@ -54,11 +54,10 @@ PROBE_FLAG = "--probe"
 PROBE_STATUS = "probe_ok"
 EXIT_REFUSED = 1
 EXIT_MISSING_INPUT = 3
-_REQUIRED = ("probe_url", "tenant")
+_REQUIRED = ("probe_url", "tenant", "terminal_bootstrap_servers")
 _OPTIONAL = {
     "ONEX_C15_TASK_TYPE": "task_type",
     "ONEX_C15_BUDGET_MS": "budget_ms",
-    "ONEX_C15_TERMINAL_BOOTSTRAP_SERVERS": "terminal_bootstrap_servers",
     "ONEX_C15_QUARANTINE_BOOTSTRAP_SERVERS": "quarantine_bootstrap_servers",
     "ONEX_C15_PROJECTION_DSN_ENV": "projection_dsn_env",
     "ONEX_C15_LEDGER_DSN_ENV": "ledger_dsn_env",

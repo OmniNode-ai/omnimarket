@@ -59,10 +59,10 @@ descriptor:
 inputs:
   operation:
     type: str
-    description: "create (default), read, read_batch, comment, transition, clear_project, repair_project, list_open, append_criteria or search"
+    description: "create (default), read, read_batch, comment, transition, clear_project, repair_project, list_open, append_criteria, replace_criterion, remove_criterion or search"
     required: false
     default: "create"
-    allowed_values: ["create", "read", "read_batch", "comment", "transition", "clear_project", "repair_project", "list_open", "append_criteria", "search"]
+    allowed_values: ["create", "read", "read_batch", "comment", "transition", "clear_project", "repair_project", "list_open", "append_criteria", "replace_criterion", "remove_criterion", "search"]
   title:
     type: str
     description: "Ticket title (create)"
@@ -132,7 +132,11 @@ inputs:
     required: false
   criterion_line:
     type: str
-    description: "One criterion line appended exactly as given, '- [ ] AC3: text -- falsifier: text' (append_criteria)"
+    description: "One criterion line appended exactly as given, '- [ ] AC3: text -- falsifier: text' (append_criteria); or the exact current text of the line to change (replace_criterion, remove_criterion)"
+    required: false
+  replacement_line:
+    type: str
+    description: "The criterion line that takes the named line's place (replace_criterion)"
     required: false
   requesting_principal:
     type: str
@@ -221,6 +225,12 @@ integrations:
   linear:
     graphql_url_ref: linear.graphql_url
 
+# OMN-27938: the most tickets one read_batch reads at once. The settings store's node_create_ticket record
+# (read_batch_max_concurrent_reads) replaces it. A rate-limit answer ends the batch's calls, so this is
+# also the most calls already in flight when that answer arrives.
+read_batch:
+  max_concurrent_reads: 8
+
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.create-ticket-start.v1
@@ -242,3 +252,9 @@ runtime_dispatch:
 # No node contract subscribes to these; they leave the ONEX node graph here.
 externally_consumed_topics:
   - onex.evt.omnimarket.create-ticket-completed.v1
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run creates a second ticket."
