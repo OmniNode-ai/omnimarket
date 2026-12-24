@@ -27,7 +27,7 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from pydantic import ValidationError
 
@@ -62,14 +62,15 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     LaneQueueInputError,
+    LedgerRowBatch,
     ModelLaneRows,
-    ended_appender,
     lane_rows,
     load_queue_config,
     placement_settings,
-    refusal_appender,
     runner_placer,
+    running_tickets,
     store_secrets,
+    with_store_limits,
 )
 from omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_placement import (
     HostTableError,
@@ -144,6 +145,9 @@ from omnimarket.nodes.node_lane_settlement_compute.handlers.handler_lane_settlem
 from omnimarket.nodes.node_queue_backfill_compute.handlers.handler_queue_backfill import (
     HandlerQueueBackfill,
 )
+
+if TYPE_CHECKING:
+    from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 LAST_RUN_FILE = "last-run.json"
 #: The queue-store document of the last pass that could place; it starts with ``@``, which no lane name does.
@@ -265,6 +269,7 @@ def lane_planner(
     now: Callable[[], datetime],
     placer_id: str,
     report: WaitingReport,
+    batch: LedgerRowBatch,
 ) -> ProtocolLanePlanner:
     bounds = ModelLaneQueueBounds.model_validate(config["bounds"])
 
@@ -277,13 +282,12 @@ def lane_planner(
             crashed=lanes.crashed_after_claim(now(), bounds.claim_lookback_seconds),
             why=lanes.why,
             notes=lanes.notes,
-            on_queue_ended=report.closing(
-                ended_appender(config, env, now), "queue-ended: "
-            ),
+            on_queue_ended=report.closing(batch.ended(), "queue-ended: "),
             now=now(),
             bounds=bounds,
             gone_pr=reader_from_config(config["pr_state"]),
-            on_refused=report.closing(refusal_appender(config, env, now)),
+            on_refused=report.closing(batch.refused()),
+            busy_tickets=running_tickets(lanes),
             no_host=lanes.no_host,
             host_state=lanes.host_state,
             runner_refused=lanes.runner_refused,
@@ -299,6 +303,7 @@ def lane_launcher(
     now: Callable[[], datetime],
     last_start: datetime,
     report: WaitingReport,
+    batch: LedgerRowBatch,
 ) -> ProtocolLaneLauncher:
     bounds = ModelLaneQueueBounds.model_validate(config["bounds"])
 
@@ -312,7 +317,7 @@ def lane_launcher(
             bounds,
             start_by=last_start,
             now=now,
-            on_refused=report.closing(refusal_appender(config, env, now)),
+            on_refused=report.closing(batch.refused()),
             fill=fill,
             limit=limit,
         )
@@ -394,6 +399,7 @@ def main(
     deliver_alarm: Deliver | None = None,
     read_hosts: Callable[[], ModelLaneHosts] | None = None,
     floor_command: Sequence[str] | None = None,
+    limits_store: ProtocolOverlayStore | None = None,
 ) -> int:
     parser = argparse.ArgumentParser(
         prog="node_lane_fill_tick_effect", description=__doc__
@@ -563,6 +569,9 @@ def main(
         queue = HandlerFloorFillWorkQueue(
             store=store, now=clock, lease_ttl_seconds=int(config["lease_ttl_seconds"])
         )
+        # Read before anything is leased: a pass that cannot read its parallel limit places nothing and says why.
+        config = with_store_limits(config, env, limits_store)
+        batch = LedgerRowBatch(config, env, clock)
         report = WaitingReport(
             queue,
             config,
@@ -604,8 +613,8 @@ def main(
                     args.scratch_dir,
                 )
             ),
-            plan=lane_planner(config, queue, env, clock, placer_id, report),
-            launch=lane_launcher(config, queue, env, clock, last_start, report),
+            plan=lane_planner(config, queue, env, clock, placer_id, report, batch),
+            launch=lane_launcher(config, queue, env, clock, last_start, report, batch),
             now=clock(),
             lookback_seconds=ModelLaneQueueBounds.model_validate(
                 config["bounds"]
@@ -630,9 +639,7 @@ def main(
                 deliver,
                 decision=HandlerHostIdle(),
             ),
-            wave_size=ModelLaneQueueBounds.model_validate(
-                config["bounds"]
-            ).max_parallel,
+            wave_size=int(config["bounds"]["max_parallel"]),
             placement_seconds=budget.placement_s,
             lease_factor=budget.lease_factor,
             read_p0=lambda: p0_waiting(queue),
@@ -641,7 +648,11 @@ def main(
             stage=stage_writer(memory, clock),
             runner_fit=lambda: runners_that_fit(memory),
         )
-        result = handler.handle(request)
+        try:
+            result = handler.handle(request)
+        finally:
+            # After the placements, so no row holds back a start; written also when the pass fails part way.
+            batch.flush()
     except (ValueError, OSError, RuntimeError, NodeOverlayError) as exc:
         result = _refusal_result(
             args.min_lanes,
