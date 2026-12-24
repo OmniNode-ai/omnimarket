@@ -163,7 +163,7 @@ def test_split_contract_rules_and_registration() -> None:
         "migration": "per_listed_unit",
         "planning": "not_decomposable",
         "reasoning": "not_decomposable",
-        "code_generation": "not_decomposable",
+        "code_generation": "by_node_kind_then_named_function",
     }
     entries = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"][
         "entry-points"
