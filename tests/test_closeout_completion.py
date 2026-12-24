@@ -37,6 +37,9 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_ticket_rul
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.handler_dod_closeout_sweep import (
     HandlerDodCloseoutSweep,
 )
+from tests.nodes.node_dod_closeout_sweep_compute.clear_guard_facts import (
+    CLEAR_GUARD_FACTS,
+)
 from tests.runtime_local_compat import RuntimeLocal
 
 pytestmark = pytest.mark.unit
@@ -596,6 +599,7 @@ def test_every_reason_decide_ticket_writes_has_a_class_without_a_criterion(
             acs=acs,
             criteria_note=note,
             description=description,
+            guard_facts=CLEAR_GUARD_FACTS,
         )
     )
     assert result.ticket_unmet

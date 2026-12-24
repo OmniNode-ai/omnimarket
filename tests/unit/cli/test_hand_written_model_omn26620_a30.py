@@ -86,6 +86,7 @@ from tests.unit.cli.test_local_failed_skip_omn26620 import (
     state,
 )
 from tests.unit.cli.test_model_setup_local_url_omn21162 import server
+from tests.unit.nodes.node_onex_setup_effect import tui_parts
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     Backend,
     command,
@@ -102,6 +103,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect import (  # isort: skip
     ModelLlmDelegationCallRequest,
     ModelLlmDelegationCallResult,
 )
+
+#: A name replaced in cli_tui is replaced in every file of the onex TUI (OMN-26620 AC203).
+monkeypatch = tui_parts.monkeypatch
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
