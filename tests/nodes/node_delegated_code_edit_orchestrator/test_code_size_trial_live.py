@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -151,6 +152,7 @@ def outcome_of(
                 "answer_tokens": t["tokens_out"],
                 "seconds": meta.get("seconds"),
                 "ok": t["ok"],
+                "cause": meta.get("cause", ""),
             }
         )
 
@@ -175,6 +177,9 @@ def outcome_of(
     if strangers:
         answered = False
         reason = f"answered by {', '.join(strangers)}, pinned to {backend}"
+    causes = sorted({t["cause"] for t in turns if t["cause"]})
+    if causes and not answered:
+        reason = f"{reason} [delegate cause: {', '.join(causes)}]"
 
     return {
         "loop_status": status,
@@ -327,6 +332,7 @@ def _turn_meta(state: Path, run_ids: list[str]) -> dict[str, dict[str, Any]]:
         meta[run_id] = {
             "backend": saved.get("backend_id") or "",
             "model": saved.get("model") or "",
+            "cause": saved.get("terminal_failure_cause") or "",
             "seconds": None if millis is None else round(millis / 1000, 1),
         }
     return meta
@@ -426,7 +432,9 @@ def record_row(rows_file: Path, row: Mapping[str, Any]) -> None:
     """A row without an answer goes into the second file beside the first."""
     target = rows_file if row["answered"] else rows_file.with_name(UNANSWERED_FILE)
     with target.open("a") as sink:
-        sink.write(json.dumps(row, sort_keys=True) + "\n")
+        line = json.dumps(row, sort_keys=True)
+        # the row files are public; a loop's reason can name a lab host's address
+        sink.write(re.sub(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "<address>", line) + "\n")
 
 
 def plan_runs(
@@ -561,6 +569,10 @@ def test_a_run_that_ran_out_of_time_is_unanswered_and_names_its_reason() -> None
     lost = outcome_of({"result": late, "turns": [turn]}, meta)
     assert not lost["answered"]
     assert lost["reason"] == "ran past"
+    cut = outcome_of(
+        {"result": late, "turns": [turn]}, {"r1": {"cause": "runtime_shutdown"}}
+    )
+    assert cut["reason"] == "ran past [delegate cause: runtime_shutdown]"
     assert outcome_of(None, {})["loop_status"] == "no_receipt"
 
 
@@ -618,7 +630,10 @@ def test_a_row_without_an_answer_goes_into_the_second_file(tmp_path: Path) -> No
     rows = tmp_path / "size_trial_rows.jsonl"
     record_row(rows, {"answered": False, "reason": "lost"})
     record_row(rows, {"answered": True})
-    assert len(held_rows(rows)) == 2
+    address = ".".join(["10", "0", "0", "1"])
+    record_row(rows, {"answered": True, "reason": f"host {address}"})
+    assert address not in rows.read_text()
+    assert len(held_rows(rows)) == 3
     assert "lost" in (tmp_path / "size_trial_unanswered.jsonl").read_text()
     assert "lost" not in rows.read_text()
 
