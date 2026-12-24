@@ -917,7 +917,10 @@ repos:
         name: Bus models and the consumers that read them stay compatible (OMN-23995)
         language: system
         entry: env -u PYTHONPATH uv run --frozen python -m omnimarket.nodes.node_bus_model_seam_check_effect
-        files: ^src/omnimarket/(nodes/.*/contract\.yaml|nodes/node_bus_model_seam_check_effect/.*|models/.*\.py|events/.*\.py)$
+        # A paired model may be declared in any node's own models package, a shared models or
+        # events package, lab_work, or an installed dependency (uv.lock). The reach is held by
+        # tests/ci/test_omn23995_bus_model_seam_hook_reach.py, which reads the pairs.
+        files: ^(uv\.lock|src/omnimarket/(nodes/.*/contract\.yaml|nodes/node_bus_model_seam_check_effect/.*|(.*/)?models(/.*)?\.py|(.*/)?events/.*\.py|lab_work/.*\.py))$
         pass_filenames: false
         stages: [pre-commit]
 

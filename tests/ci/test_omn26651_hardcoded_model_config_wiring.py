@@ -90,7 +90,7 @@ OPERATIONAL_FAMILIES = frozenset({"O", "G", "F", "P", "S", "H", "B"})
 # in the same pull request.
 COUNT_BEFORE_ADOPTION = 8235
 ADOPTION_COUNT = 10619
-BASELINE_CEILING = 10589
+BASELINE_CEILING = 10588
 # The rules this repository ran before the adoption, and the number of entries that sit on a line
 # those rules find. An entry of an older rule added to the list raises the number.
 RULES_BEFORE_ADOPTION = "c0b38edbe005433ded0e31522e18d9cb3d87f278"

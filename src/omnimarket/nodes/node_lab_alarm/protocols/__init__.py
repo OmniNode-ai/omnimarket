@@ -273,6 +273,24 @@ class ProtocolJobReader(Protocol):
         ...
 
 
+class K3sDatastoreUnreadableError(Exception):
+    """The server's journal or database size could not be read; the message names the cause."""
+
+
+class ProtocolK3sDatastoreReader(Protocol):
+    def read_compaction_journal(self, window_seconds: float, timeout: float) -> str:
+        """The compaction lines of the server's journal inside the window, or raise K3sDatastoreUnreadableError."""
+        ...
+
+    def unit_logged(self, window_seconds: float, timeout: float) -> bool:
+        """Whether the server's unit wrote anything inside the window, or raise K3sDatastoreUnreadableError."""
+        ...
+
+    def read_database_bytes(self, timeout: float) -> int:
+        """The size of the database file, or raise K3sDatastoreUnreadableError."""
+        ...
+
+
 class ProtocolAlarmDelivery(Protocol):
     def handle(
         self, request: ModelLabAlarmDeliveryRequest
@@ -354,6 +372,7 @@ __all__ = [
     "HeartbeatUnreadableError",
     "HygieneSourceUnreadableError",
     "JobsUnreadableError",
+    "K3sDatastoreUnreadableError",
     "LaneDispatchError",
     "LedgerUnreadableError",
     "ListenerRefusedError",
@@ -376,6 +395,7 @@ __all__ = [
     "ProtocolHeldStateStore",
     "ProtocolHygieneLastRunSource",
     "ProtocolJobReader",
+    "ProtocolK3sDatastoreReader",
     "ProtocolLabPassReceiptSource",
     "ProtocolLaneDispatcher",
     "ProtocolLedgerNewestReader",

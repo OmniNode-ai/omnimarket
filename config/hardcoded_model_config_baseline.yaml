@@ -4328,9 +4328,6 @@ entries:
     content_sha1: 4a94894263ca45408d9714d6a0277620b1594bae
   - path: src/omnimarket/handlers/scm/handler_gateway_read_client.py
     family: O
-    content_sha1: 4a94894263ca45408d9714d6a0277620b1594bae
-  - path: src/omnimarket/handlers/scm/handler_gateway_read_client.py
-    family: O
     content_sha1: a4f04b8608e717af763952df4def710938a518a2
   - path: src/omnimarket/handlers/scm/handler_scm_consumer_diagnostics.py
     family: O

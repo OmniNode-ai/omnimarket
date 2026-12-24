@@ -169,7 +169,8 @@ async def test_changes_still_open_when_the_budget_is_spent_end_in_one_row_each(
     batch_files: dict[str, Path],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Every change is started, none finishes inside the pass (each reads for 360 s, the pass has 180 s): each ends in a row of its own."""
+    """Every change is started, none finishes inside the pass (each reads for 360 s, the pass has 180 s): the summary
+    row counts them."""
     monkeypatch.setenv("FAKE_RUNNING_AFTER", "0")
     result, status = await _run_pass(
         env,
@@ -181,9 +182,10 @@ async def test_changes_still_open_when_the_budget_is_spent_end_in_one_row_each(
     )
     assert status is WorkflowExecutionStatus.COMPLETED
     assert result.read_changes == 3
-    assert result.results_written == 3
-    rows = batch_files["ledger"].read_text(encoding="utf-8").splitlines()
-    assert len(rows) == 3
-    for number in (41, 42, 43):
-        (row,) = [r for r in rows if f" | pr=omnimarket#{number} | " in r]
-        assert "case=pass-budget-spent" in row
+    assert result.results_written == 0
+    assert result.summary is not None
+    assert result.summary.budget_spent == 3
+    (row,) = batch_files["ledger"].read_text(encoding="utf-8").splitlines()
+    assert " | case=pass-summary | " in row
+    assert " | budget_spent=3 | " in row
+    assert " | stopped_in=children | " in row
