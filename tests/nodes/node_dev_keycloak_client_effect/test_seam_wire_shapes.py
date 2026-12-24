@@ -33,7 +33,6 @@ from omnimarket.nodes.node_dev_keycloak_client_effect.overlay import (
 )
 
 from .fakes import (
-    FakeCredentialSource,
     FakeKeycloak,
     FakeKeyGenerator,
     FakeSettingStore,
@@ -52,6 +51,7 @@ CLIENT_TOKEN_URL = f"{BASE}/realms/omninode/protocol/openid-connect/token"
 
 _ADMIN_USERNAME = "bootstrap-admin"
 _ADMIN_PASSWORD = "bootstrap-password-value"
+_ADMIN_REF = ("/example/keycloak", "KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD")
 _SECRET = "Gk7!dev-client-secret"
 
 
@@ -74,9 +74,9 @@ def _overlay(**overrides: object) -> ModelDevKeycloakClientOverlay:
             "client_protocol_mapper_path_template": "/admin/realms/{realm}/clients/{client_uuid}/protocol-mappers/models/{mapper_id}",
         },
         "bootstrap": {
-            "env_file": ".example/.env",
-            "username_name": "ADMIN_USERNAME",
-            "password_name": "ADMIN_PASSWORD",
+            "username": _ADMIN_USERNAME,
+            "secret_folder": _ADMIN_REF[0],
+            "secret_key": _ADMIN_REF[1],
             "admin_client_id": "admin-cli",
         },
         "client": {
@@ -130,15 +130,12 @@ def _rig(
     store = FakeSettingStore()
     store.set("/shared/env", "KEYCLOAK_DEV_CLIENT_SECRET", _SECRET)
     gen = FakeKeyGenerator(outcome="created", value=_SECRET)
-    credentials = FakeCredentialSource(
-        {"ADMIN_USERNAME": _ADMIN_USERNAME, "ADMIN_PASSWORD": _ADMIN_PASSWORD}
-    )
+    store.set(*_ADMIN_REF, _ADMIN_PASSWORD)
     handler = HandlerDevKeycloakClient(
         overlay=overlay,
         transport=transport,
         settings_store=store,
         key_generator=gen,
-        credential_source=credentials,
         contract_path=CONTRACT_PATH,
     )
     return handler, transport

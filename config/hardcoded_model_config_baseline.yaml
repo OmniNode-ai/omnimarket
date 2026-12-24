@@ -5232,9 +5232,6 @@ entries:
   - path: src/omnimarket/nodes/node_dev_deploy_reading_effect/runtime_dev_deploy_reading.py
     family: F
     content_sha1: 555dd9b43a4ac7dbc5dfb19d63db59c3130db2a1
-  - path: src/omnimarket/nodes/node_dev_keycloak_client_effect/runtime_dev_keycloak_client.py
-    family: F
-    content_sha1: 4d0e252508a4c99380fa973010763e3d3a62da8a
   - path: src/omnimarket/nodes/node_dev_merge_redeploy_trigger_effect/__main__.py
     family: F
     content_sha1: 5e048d57faf79d2e56d4d60a0059760c60f3b7c0

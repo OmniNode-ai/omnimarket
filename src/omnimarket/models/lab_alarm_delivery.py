@@ -102,6 +102,8 @@ class ModelLabAlarmDeliveryRequest(BaseModel):
     evidence: str = ""
     #: When set on an OK request, send this notice before clearing each active episode.
     recovery_detail: str = ""
+    #: Subjects whose episodes this run ends, for a condition whose subjects clear one at a time (OMN-23242).
+    cleared_subjects: tuple[str, ...] = ()
     #: False delivers nothing and keeps nothing (a probe or a drill).
     write: bool = True
     #: The pool's recent placement attempts, for ``lab_wide_placement_outage`` only. The delivery derives the
@@ -118,6 +120,8 @@ class ModelLabAlarmDeliveryRequest(BaseModel):
             raise ValueError("a recovery notice requires an OK outcome")
         if self.alarms and self.outcome is not EnumDeliveryCondition.ALARM:
             raise ValueError("alarms are carried only by an ALARM outcome")
+        if set(self.cleared_subjects) & {a.subject for a in self.alarms}:
+            raise ValueError("a subject is both alarming and cleared")
         if self.placement_attempts and (
             self.condition != PLACEMENT_OUTAGE_CONDITION
             or self.outcome is not EnumDeliveryCondition.INDETERMINATE

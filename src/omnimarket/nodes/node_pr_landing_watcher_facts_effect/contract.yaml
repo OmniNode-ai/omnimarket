@@ -72,6 +72,8 @@ event_bus:
   publish_topics:
     - "onex.evt.omnimarket.pr-landing-watcher-facts-written.v1"
     - "onex.evt.omnimarket.pr-landing-watcher-facts-failed.v1"
+    # OMN-20866: one per pull request the goal rule judged, when the overlay names it.
+    - "onex.evt.omnimarket.pr-landing-goal-judged.v1"
 terminal_event: "onex.evt.omnimarket.pr-landing-watcher-facts-written.v1"
 runtime_dispatch:
   command_topic: "onex.cmd.omnimarket.pr-landing-watcher-facts-requested.v1"
@@ -82,6 +84,18 @@ runtime_dispatch:
   # Every 60 s and at load, the host timer of node_host_installer_registry_units runs this node's main (OMN-26736: the trigger check refuses a changed node that declares none).
   host_unit:
     unit: landing-watcher-facts
+# OMN-24005: the broker permission for the goal judgment publish (OMN-20866).
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-goal-judged.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-goal-judged.v1, operation: DESCRIBE}
+# OMN-28118: nothing publishes the command topic yet; the host unit runs the module and its file backend only journals
+# its events. The lander arms nothing until this node's goal judgments are on the bus, so the live dev-lane ARMED
+# record (OMN-20866 AC3) is the criterion that needs the caller.
+caller_owed:
+  ticket: OMN-20866
+  criterion: AC3
 descriptor:
   node_archetype: effect
   purity: side_effecting

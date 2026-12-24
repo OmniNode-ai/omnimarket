@@ -186,12 +186,12 @@ def test_declared_host_keys_reach_the_ssh_reachable_row_and_still_skip_the_parke
     statuses = {r.host: r.status for r in result.hosts}
     assert statuses["parked"] == EnumHostInstallStatus.SKIPPED
     assert statuses["alpha"] == statuses["beta"] == EnumHostInstallStatus.OK
-    # The reachable row declares its own host key, so it takes none for itself and nothing else declares one.
+    # The reachable row is the only one that declares a host key, and it takes its own like every other destination.
     assert statuses["mac"] == EnumHostInstallStatus.OK
-    written = {
-        host for host, file, _line in fake.lines if file == EnumKeyFile.KNOWN_HOSTS
-    }
-    assert written == {"alpha", "beta"}
+    line = f"mac,mac.example.invalid {HOST_KEY}"
+    assert fake.lines == [
+        (host, EnumKeyFile.KNOWN_HOSTS, line) for host in ("alpha", "beta", "mac")
+    ]
 
 
 def test_render_alias_names_the_row_its_address_and_its_login() -> None:

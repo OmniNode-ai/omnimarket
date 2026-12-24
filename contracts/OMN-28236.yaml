@@ -1,0 +1,44 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: 1.0.0
+ticket_id: OMN-28236
+title: "onex agent-message relay-concord joins one Concord agent's inbox to the agent message topic"
+summary: "A peer on the agent message topic that is not on the host holding the Concord store had no way into a Concord workspace. relay-concord joins one Concord agent's inbox to the topic, once each way, under an hourly limit."
+delivers: [AC873201, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-concord-relay-read-position
+    statement: The Concord relay carries messages between one Concord agent and the agent message topic once each, and an empty or unfinished read leaves its saved read position where it was.
+    acceptance:
+      - id: AC873201
+        statement: "AC873201: the relay carries each message once across restarts, and an empty or unfinished read does not move the saved read position -- falsifier: tests/cli/test_agent_concord_relay.py fails at the merge base, where there is no relay"
+      - id: AC2
+        statement: "AC2: integrated: on a lab host at the pushed sha the relay cases pass through the lab work unit -- falsifier: onex lab-work run --bus-lane dev --kind test -- uv run pytest tests/cli/test_agent_concord_relay.py -q --no-cov exits non-zero on the lab host"
+evidence_requirements:
+  - kind: tests
+    description: The relay cases pass at the pushed head.
+    command: uv run pytest tests/cli/test_agent_concord_relay.py -q --no-cov -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28236-concord-relay
+    description: "AC873201 and AC2 (AC2 also runs on a lab host in the item below): onex agent-message relay-concord against a fake Concord and a fake topic, and against the node with a read that does not finish. The cases fail at the merge base, where the relay does not exist."
+    source: manual
+    binds_ac: [AC873201, AC2]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/cli/test_agent_concord_relay.py -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
+  - id: dod-omn28236-integration-proof
+    description: "AC2: on a lab host, at the pushed sha, the relay cases run through the lab work unit."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28236 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/cli/test_agent_concord_relay.py -q --no-cov
+        cwd: .

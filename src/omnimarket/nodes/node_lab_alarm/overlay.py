@@ -20,7 +20,10 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
-from omnimarket.models.model_github_gateway_io import MAX_ARTIFACT_MAX_BYTES
+from omnimarket.models.model_github_gateway_io import (
+    MAX_ARTIFACT_MAX_BYTES,
+    MAX_LIST_LIMIT,
+)
 
 NODE_NAME = "node_lab_alarm"
 
@@ -188,6 +191,8 @@ SCHEDULABLE_VERBS = (
     "container-restarts",
     "failed-jobs",
     "k3s-datastore",
+    "handoff-refusal-unanswered",
+    "house-route-drift",
     "idle-runner-waiting-job",
     "lab-pass-receipt",
     "stale-indeterminate",
@@ -226,6 +231,17 @@ class ModelContainerRestartsSettings(BaseModel):
     timeout_seconds: float = Field(gt=0)
 
 
+class ModelRequiredSuccess(BaseModel):
+    """A CronJob that must keep succeeding, such as a backup (OMN-28167), and how old its last success may be."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    namespace: str = Field(min_length=1)
+    cronjob: str = Field(min_length=1)
+    #: A newest successful run older than this, or none at all, is an ALARM.
+    max_age_seconds: float = Field(gt=0)
+
+
 class ModelFailedJobsSettings(BaseModel):
     """The failed-jobs condition (OMN-28033): which lab Kubernetes namespaces, reached how, and how far back a failure counts."""
 
@@ -237,8 +253,10 @@ class ModelFailedJobsSettings(BaseModel):
     kubectl_command: tuple[str, ...] = Field(min_length=1)
     #: A Job that failed longer ago than this is history a CronJob keeps, not a current failure.
     window_seconds: float = Field(gt=0)
-    #: The bound on one ``kubectl get jobs``, held here as data.
+    #: The bound on one ``kubectl get``, held here as data.
     timeout_seconds: float = Field(gt=0)
+    #: The CronJobs whose missing success is an ALARM; none is assumed.
+    required_successes: tuple[ModelRequiredSuccess, ...] = ()
 
 
 class ModelK3sDatastoreSettings(BaseModel):
@@ -270,6 +288,46 @@ class ModelK3sDatastoreSettings(BaseModel):
                 "journal_window_seconds must be at least max_compaction_age_seconds"
             )
         return self
+
+
+class ModelHandoffRefusalUnansweredSettings(BaseModel):
+    """The handoff-refusal-unanswered condition (OMN-23242): whose notices, how long unanswered, how far back."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The ``from=`` lane of the refusal notices.
+    controller_lane: str = Field(min_length=1)
+    #: The GitHub organization a notice's short ``repo#n`` belongs to.
+    organization: str = Field(min_length=1)
+    #: How long a notice may go without an ACK or a later CLAIM before it alarms.
+    unanswered_after_seconds: float = Field(gt=0)
+    #: How far back notices and answers are read.
+    lookback_seconds: float = Field(gt=0)
+    page_size: int = Field(ge=1, le=5000)
+    #: A read with rows left after this many pages is unread.
+    max_pages: int = Field(ge=1)
+    #: An open list that reaches this many entries is unread.
+    open_prs_limit: int = Field(ge=1, le=MAX_LIST_LIMIT)
+    timeout_seconds: float = Field(gt=0)
+
+    @model_validator(mode="after")
+    def _lookback_covers_the_bound(self) -> ModelHandoffRefusalUnansweredSettings:
+        if self.lookback_seconds <= self.unanswered_after_seconds:
+            raise ValueError("lookback_seconds must exceed unanswered_after_seconds")
+        return self
+
+
+class ModelHouseRouteDriftSettings(BaseModel):
+    """The house-route-drift condition (OMN-23906): how the house rows are read, and how long each read may take."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The argv that runs the query it is given on standard input against the routing overlay's database.
+    rows_command: tuple[str, ...] = Field(min_length=1)
+    #: The bound on the one rows read.
+    timeout_seconds: float = Field(gt=0)
+    #: The bound on one server's ``/models`` read.
+    probe_timeout_seconds: float = Field(gt=0)
 
 
 class ModelIdleRunnerSettings(BaseModel):
@@ -629,8 +687,12 @@ class ModelLabAlarmOverlay(BaseModel):
     failed_jobs: ModelFailedJobsSettings | None = None
     #: Read by the k3s-datastore verbs alone; absent, the other verbs run and these refuse it themselves.
     k3s_datastore: ModelK3sDatastoreSettings | None = None
+    #: Read by the house-route-drift verbs alone; absent, the other verbs run and these refuse it themselves.
+    house_route_drift: ModelHouseRouteDriftSettings | None = None
     #: Read by the idle-runner-waiting-job verbs alone; absent, the other verbs run and these refuse it themselves.
     idle_runner_waiting_job: ModelIdleRunnerSettings | None = None
+    #: Read by the handoff-refusal-unanswered verbs alone; absent, the other verbs run and these refuse it themselves.
+    handoff_refusal_unanswered: ModelHandoffRefusalUnansweredSettings | None = None
     lane_census: ModelLaneCensusSettings | None = None
     #: Read by the lab-pass-receipt verbs alone; absent, the overlay still loads and the other verbs run.
     lab_pass_receipt: ModelLabPassReceiptSettings | None = None
@@ -686,6 +748,8 @@ __all__ = [
     "ModelEscalationSettings",
     "ModelFailedJobsSettings",
     "ModelGroupDerivation",
+    "ModelHandoffRefusalUnansweredSettings",
+    "ModelHouseRouteDriftSettings",
     "ModelHygieneHost",
     "ModelHygieneLastRunStaleSettings",
     "ModelIdleRunnerSettings",
@@ -701,6 +765,7 @@ __all__ = [
     "ModelManifestResilience",
     "ModelManifestSettings",
     "ModelOnexDevImageStaleSettings",
+    "ModelRequiredSuccess",
     "ModelStaleIndeterminateSettings",
     "ModelVerdictRecordSettings",
     "ModelWatchedCondition",

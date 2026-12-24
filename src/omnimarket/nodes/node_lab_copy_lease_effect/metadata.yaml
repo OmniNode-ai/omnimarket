@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_lab_copy_lease_effect
+version: 0.1.0
+description: >
+  Lease of private lab test copies: an expired, unheld, unused copy is scaled to zero and its
+  CronJobs suspended. Dry run by default; nothing is deleted.
+omnibase_core_compat: '>=0.47.31,<0.48.0'
+entry_points:
+  onex.nodes:
+    node_lab_copy_lease_effect: omnimarket.nodes.node_lab_copy_lease_effect
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: true
+  requires_repo: false
+  requires_secrets: false
+  side_effect_class: external_api
+dependencies:
+- PyYAML>=6.0.3
+- httpx>=0.27
+license: MIT
+authors:
+- OmniNode Team
+tags:
+- effect
+- lab
+- kubernetes
+pack: operator_tooling
+display_name: Lab Copy Lease Effect
+node_role: effect

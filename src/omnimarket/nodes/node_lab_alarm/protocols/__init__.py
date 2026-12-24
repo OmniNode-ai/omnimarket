@@ -20,6 +20,10 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_effects_held import 
     ModelEffectsGroupReading,
     ModelEscalationBrief,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_house_route_drift import (
+    ModelHouseRoute,
+    ModelLadderRung,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_idle_runner import (
     ModelQueuedJobsReading,
 )
@@ -239,6 +243,26 @@ class ProtocolProjectionNewestReader(Protocol):
         ...
 
 
+class HandoffRowsUnreadableError(Exception):
+    """The ledger rows the handoff-refusal condition reads could not be read whole."""
+
+
+class OpenPrsUnreadableError(Exception):
+    """A repository's open pull requests could not be listed whole."""
+
+
+class ProtocolHandoffRowReader(Protocol):
+    def read(self, since: datetime) -> tuple[str, ...]:
+        """The first line of every MSG, ACK and CLAIM row since ``since``; raises HandoffRowsUnreadableError."""
+        ...
+
+
+class ProtocolOpenPrReader(Protocol):
+    def open_numbers(self, repository: str) -> frozenset[int]:
+        """The open pull request numbers of ``owner/name``; raises OpenPrsUnreadableError."""
+        ...
+
+
 class ContainerUnreadableError(Exception):
     """Docker could not answer, the container is absent, or the answer is not ``<int> <status>``."""
 
@@ -272,6 +296,10 @@ class ProtocolJobReader(Protocol):
         """The namespace's Jobs as one ``kubectl get jobs -o json`` document, or raise JobsUnreadableError."""
         ...
 
+    def read_cronjob(self, namespace: str, cronjob: str, timeout: float) -> str:
+        """One CronJob as ``kubectl get cronjob -o json``; empty when it does not exist, or raise JobsUnreadableError."""
+        ...
+
 
 class K3sDatastoreUnreadableError(Exception):
     """The server's journal or database size could not be read; the message names the cause."""
@@ -288,6 +316,36 @@ class ProtocolK3sDatastoreReader(Protocol):
 
     def read_database_bytes(self, timeout: float) -> int:
         """The size of the database file, or raise K3sDatastoreUnreadableError."""
+        ...
+
+
+class HouseRouteRowsUnreadableError(Exception):
+    """The house routing rows could not be read, or the answer is not a list of rows."""
+
+
+class RouteLadderUnreadableError(Exception):
+    """The delegation routing overlay could not be read."""
+
+
+class ServedModelsUnreadableError(Exception):
+    """A model server did not answer with the models it serves."""
+
+
+class ProtocolHouseRouteRowReader(Protocol):
+    def read(self) -> tuple[ModelHouseRoute, ...]:
+        """The house rows of the routing overlay table, or raise HouseRouteRowsUnreadableError."""
+        ...
+
+
+class ProtocolRouteLadderReader(Protocol):
+    def read(self) -> tuple[ModelLadderRung, ...]:
+        """The delegation ladder's addresses and declared models, or raise RouteLadderUnreadableError."""
+        ...
+
+
+class ProtocolServedModelReader(Protocol):
+    def read(self, base_url: str, timeout: float) -> tuple[str, ...]:
+        """The model ids served at ``base_url``, or raise ServedModelsUnreadableError."""
         ...
 
 
@@ -369,7 +427,9 @@ __all__ = [
     "EffectsGroupReadError",
     "GroupNeverCommittedError",
     "GroupUnreadableError",
+    "HandoffRowsUnreadableError",
     "HeartbeatUnreadableError",
+    "HouseRouteRowsUnreadableError",
     "HygieneSourceUnreadableError",
     "JobsUnreadableError",
     "K3sDatastoreUnreadableError",
@@ -379,6 +439,7 @@ __all__ = [
     "ListenerUnresolvableError",
     "ManifestUnreachableError",
     "ManifestUnreadableError",
+    "OpenPrsUnreadableError",
     "ProjectionUnreadableError",
     "ProtocolAlarmDelivery",
     "ProtocolCanaryRunSource",
@@ -391,8 +452,10 @@ __all__ = [
     "ProtocolEffectsGroupReader",
     "ProtocolGroupLagReader",
     "ProtocolGrowthStreakStore",
+    "ProtocolHandoffRowReader",
     "ProtocolHeartbeatSource",
     "ProtocolHeldStateStore",
+    "ProtocolHouseRouteRowReader",
     "ProtocolHygieneLastRunSource",
     "ProtocolJobReader",
     "ProtocolK3sDatastoreReader",
@@ -402,22 +465,27 @@ __all__ = [
     "ProtocolListenerProbe",
     "ProtocolManifestCache",
     "ProtocolManifestSource",
+    "ProtocolOpenPrReader",
     "ProtocolProjectionNewestReader",
     "ProtocolQueuedJobReader",
     "ProtocolRestartBoundSource",
+    "ProtocolRouteLadderReader",
     "ProtocolRunRecordReader",
     "ProtocolRunRecordStore",
     "ProtocolRunnerReader",
     "ProtocolSampleStore",
+    "ProtocolServedModelReader",
     "ProtocolUnitStateSource",
     "QueuedJobsUnreadableError",
     "ReceiptAbsentError",
     "ReceiptMalformedError",
     "ReceiptSurfaceUnreadableError",
     "RestartBoundsUnreadableError",
+    "RouteLadderUnreadableError",
     "RunRecordUnreadableError",
     "RunRecordUnwritableError",
     "RunnersUnreadableError",
+    "ServedModelsUnreadableError",
     "ShaUnresolvedError",
     "UnitStateUnreadableError",
 ]

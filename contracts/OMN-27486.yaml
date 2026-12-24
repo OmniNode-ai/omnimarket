@@ -8,8 +8,7 @@ summary: 'node_claude_code_hook_adapter_effect gains the session_recovery additi
   gated on the session opt-in marker, injecting the orchestrator''s block or one failure line, with the deadline
   replaceable by an overlay key.'
 delivers:
-- AC1
-- AC2
+- AC9
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -26,6 +25,10 @@ requirements:
   - id: AC2
     statement: 'AC2: the overlay deadline is read, not literal: a stub answering after 200 ms yields the failure
       line at deadline_ms 50 and the block at 1000 -- falsifier: uv run pytest -k "overlay_changes_deadline or row_deadline_not_below_orchestrator_deadline"'
+  - id: AC9
+    statement: 'AC9: the overlay deadline test allows 5000 ms in the injected case and still fails when the overlay
+      value is not read -- falsifier: uv run pytest tests/nodes/node_claude_code_hook_adapter_effect/test_session_recovery_route.py
+      -q -k overlay_changes_deadline'
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -53,6 +56,30 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_claude_code_hook_adapter_effect/test_session_recovery_route.py -q
       --no-cov -p no:randomly -k 'overlay_changes_deadline or row_deadline_not_below_orchestrator_deadline'
+    cwd: .
+- id: dod-omn27486-overlay-deadline-startup-time
+  description: The overlay deadline cases run with a 0.9 s settings read and a frozen process clock, so the client
+    gets exactly the overlay's value and runner-dependent startup time is not counted against it. With the real
+    process clock and the same slow read both cases fail.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_claude_code_hook_adapter_effect/test_session_recovery_route.py -q
+      --no-cov -p no:randomly -k overlay_changes_deadline
+    cwd: .
+- id: dod-omn27486-overlay-deadline-allowance
+  description: The injected case runs at overlay deadline_ms 5000 beside the 50 case. Both assert the client got
+    exactly the overlay's value, so an unread overlay fails them. The 5000 case does not exist at the merge base.
+  source: manual
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest 'tests/nodes/node_claude_code_hook_adapter_effect/test_session_recovery_route.py::test_overlay_changes_deadline[5000-True]'
+      'tests/nodes/node_claude_code_hook_adapter_effect/test_session_recovery_route.py::test_overlay_changes_deadline[50-False]'
+      -q --no-cov -p no:randomly
     cwd: .
 - id: dod-omn27486-deploy-probe
   description: Deploy probe. The console entry from this checkout prints nothing for an unmarked compact payload

@@ -76,3 +76,31 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_mac_step_surface_effect/test_mac_step_surface_declared.py -q -n 0 --no-cov -p no:cacheprovider -k local_only_transport"
         cwd: "."
+  - id: "dod-omn27737-tick-installer-argv"
+    description: "Both Mac-step ticks accept the argv the registry unit installer renders (--omni-home, --state-dir), so the declared mac-step-surface unit passes its start check; the merge base rejects --omni-home."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_mac_step_surface_effect/test_mac_step_tick_argv.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+      - check_type: "command"
+        check_value: |-
+          curl -fsS "https://raw.githubusercontent.com/OmniNode-ai/omnimarket/$(git rev-parse HEAD)/src/omnimarket/nodes/node_mac_step_surface_effect/runtime_mac_step_surface_tick.py" | grep -c -- '"--omni-home"'
+        cwd: "."
+  - id: "dod-omn27737-resend-duplicate"
+    description: "A resend with the same step id answers duplicate when the ledger append node refuses the request id as other rows, which is what it does for a resend carrying a later timestamp."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_mac_step_surface_effect/test_mac_step_surface.py -q -n 0 --no-cov -p no:cacheprovider -k resend"
+        cwd: "."
+  - id: "dod-omn27737-surface-row-grammar"
+    description: "The surfacing MSG carries an id the ledger row grammar accepts, its own timestamp and from= lane; the merge base appends the step id to it and the live append node refuses the row."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_mac_step_surface_effect/test_mac_step_surface.py -q -n 0 --no-cov -p no:cacheprovider -k grammar"
+        cwd: "."

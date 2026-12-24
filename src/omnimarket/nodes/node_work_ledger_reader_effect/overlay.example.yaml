@@ -16,6 +16,10 @@ max_pages: 50
 # its range under this bound and is refused (open-set-longer-than-N-pages) past it. Absent,
 # a range read keeps max_pages.
 range_max_pages: 3000
+# A --out rows read of a window_hours window longer than a part is read part by part, a failed
+# part asked again. Both keys are optional.
+rows_part_hours: 24
+rows_part_attempts: 2
 # The real overlay sets true once the query node serves lines-only pages.
 rows_lines_only: false
 route:
