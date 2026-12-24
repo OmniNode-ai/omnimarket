@@ -9,6 +9,7 @@ nothing at all.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import subprocess
@@ -112,8 +113,7 @@ def files_of(
     hand counts when there is such a file; any other word after an ``@`` is only text.
     """
     root = file_tools_root()
-    if root is None:
-        return (), {}
+    here = root or Path.cwd()
     at: dict[str, int] = {}
     ends = rf"(?={_ITS}[{re.escape(_AFTER_A_NAME)}]*(?:\s|$))"
     for name in sorted(chosen, key=len, reverse=True):
@@ -124,19 +124,29 @@ def files_of(
     for word in re.finditer(_AT + r"(\S+)", task):
         short = word[1].rstrip(_AFTER_A_NAME)
         for name in (word[1], short, re.sub(_ITS + "$", "", short)):
-            if os.path.lexists(root / name) and not os.path.isdir(root / name):
+            path = here / _meant(name)
+            if os.path.lexists(path) and not os.path.isdir(path):
                 at.setdefault(name, word.start())
                 break
+    if root is None:
+        return (), dict.fromkeys(sorted(at, key=at.__getitem__), "home")
     tools = ReadOnlyFileTools(root)
     files: list[ChosenFile] = []
     refused: dict[str, str] = {}
     for name in sorted(at, key=at.__getitem__):
-        read = tools.call("read_file", {"path": name})
+        read = tools.call("read_file", {"path": str(_meant(name))})
         if read["ok"]:
             files.append(ChosenFile(name, read["result"]))
         else:
             refused[name] = _why(read["error"])
     return tuple(files), refused
+
+
+def _meant(name: str) -> Path:
+    """``~/`` in a name is the home folder, as in a terminal."""
+    with contextlib.suppress(RuntimeError):  # ~ and a name that is no account here
+        return Path(name).expanduser()
+    return Path(name)
 
 
 def _why(error: str) -> str:

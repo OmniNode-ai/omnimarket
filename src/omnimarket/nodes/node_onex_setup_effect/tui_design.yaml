@@ -1317,6 +1317,7 @@ words:
   files_none_here: "No files to choose here. Start onex in a project folder to add one with @."
   file_secret: "{file} is a secret file, so onex does not send it. Take it out of the task."
   file_outside: "{file} is outside this folder, so onex does not send it. Start onex in the folder it is in."
+  file_home: "onex reads files only in a project folder, so {file} cannot go along. Take it out, or start onex in a project folder."
   file_large: "{file} is too large to send with this task. Take it out, or name a smaller file."
   file_unreadable: "{file} is not a text file onex can read. Take it out, or choose another one."
   # A failed task (OMN-26620 Amendment 23 item 1, AC113): one sentence, the cause

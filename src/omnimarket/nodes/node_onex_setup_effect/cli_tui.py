@@ -2446,6 +2446,9 @@ class OnexTui(OnexApp):
         waited = time.monotonic() - started  # AC181: as a local task's card
         document = _last_json_object(out)
         failed = _style("error")
+        for noted, words in ((LEFT_OUT, "answer_left_out"), (FEWER, "answers_fewer")):
+            if noted in err:
+                self._write(Text(_say(words), style=_style("warning")))
         if not document:
             _LOG.warning("cloud task failed (exit %s): %r", code, err.strip())
             said = cloud_failure_line(err, self._cloud_where()) or _say(
@@ -2457,6 +2460,8 @@ class OnexTui(OnexApp):
                     save_cloud(False)
                 self._render_status()
             self._write(Text(f"{tui_design().glyphs.failed} {said}", style=failed))
+            if said == _say("cloud_too_long"):  # it was not sent: it can be shortened
+                self._give_back(typed)
             self.toast(said, "error")
             self._notify_desktop(title, ok=False, started=started)
             return
@@ -2492,9 +2497,6 @@ class OnexTui(OnexApp):
             self.toast(said, "error")
             self._notify_desktop(title, ok=False, started=started)
             return
-        for noted, said in ((LEFT_OUT, "answer_left_out"), (FEWER, "answers_fewer")):
-            if noted in err:
-                self._write(Text(_say(said), style=_style("warning")))
         answer = _printable(str(response).strip())
         self._main().query_one("#output", OutputPane).write(
             answer_renderable(answer), kind="answer", plain=answer

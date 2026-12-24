@@ -3451,7 +3451,9 @@ class LocalDelegationDispatchPort:
             # back confidently citing pull requests the trimmed input never
             # contained. The ladder escalates instead; the receipt carries both
             # the budget and the measured input so the hop is attributable.
-            measured_input_tokens = measure_grounding_input_tokens(prompt)
+            measured_input_tokens = measure_grounding_input_tokens(
+                task_context.with_context(prompt, task_context.given())
+            )
             grounding_budget = resolve_backend_grounding_budget(
                 backend.backend_id, task_type
             )

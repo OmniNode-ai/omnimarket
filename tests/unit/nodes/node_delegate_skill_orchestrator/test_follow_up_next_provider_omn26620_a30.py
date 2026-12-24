@@ -17,6 +17,8 @@ Failure modes:
   N8  the provider that gave the answers has no quota left, the others were passed over for
       the answers, and the run names the quota only: that the task can go to the others
       without its + is not said, and the typed text would be lost.
+  N9  the limit is measured on the typed words alone, so the model gets more than its
+      settings allow as soon as earlier answers or a chosen file go along.
 """
 
 from __future__ import annotations
@@ -31,7 +33,13 @@ from omnibase_infra.errors import ProtocolConfigurationError
 
 from omnimarket.enums.enum_secret_source import EnumSecretSource
 from omnimarket.handlers import task_context
-from omnimarket.handlers.task_context import STAYS, Exchange, TaskContext, server_in
+from omnimarket.handlers.task_context import (
+    STAYS,
+    ChosenFile,
+    Exchange,
+    TaskContext,
+    server_in,
+)
 from omnimarket.inference.local_byok_credential_adapter import (
     register_local_byok_credential,
 )
@@ -213,6 +221,32 @@ async def test_ac201_a_follow_up_that_was_sent_to_nobody_says_so(
         ended = await _run(monkeypatch, providers, before)
         assert set(providers.asked) == asked
         assert said in str(ended["error_message"]), limit
+
+
+@pytest.mark.parametrize(
+    "beside",
+    [
+        TaskContext(
+            earlier=(Exchange("Why?", "So. " * 900),), answered_at="local.example"
+        ),
+        TaskContext(files=(ChosenFile("long.txt", "So. " * 900),)),
+    ],
+    ids=["an earlier answer", "a chosen file"],
+)
+async def test_ac201_what_goes_along_counts_for_the_limit(
+    monkeypatch: pytest.MonkeyPatch, beside: TaskContext
+) -> None:
+    """N9: the control is a limit that all of it fits in."""
+    _install_ladder(monkeypatch, max_escalations=0)
+    for limit, asked in ((5000, {"local.example"}), (500, set())):
+        monkeypatch.setattr(
+            port_local_delegation_dispatch,
+            "resolve_backend_grounding_budget",
+            lambda _backend, _task_type, limit=limit: limit,
+        )
+        providers = _Silent()
+        await _run(monkeypatch, providers, beside)
+        assert set(providers.asked) == asked, limit
 
 
 async def test_ac201_a_part_of_a_task_goes_to_no_other_provider(

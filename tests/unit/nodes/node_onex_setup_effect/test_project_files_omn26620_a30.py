@@ -7,7 +7,8 @@ Failure modes, listed before the code:
 P1  a secret file is offered or sent, by its own name, by its folder, or through a link
     with a harmless name (OMN-28180)
 P2  a file outside the project is offered or sent, through a link or with ``..``
-P3  the files of the home folder are offered
+P3  the files of the home folder are offered, or a task that names one there goes without
+    it and nobody knows
 P4  a very large folder is read to its end before anything is shown
 P5  what git ignores, such as installed packages, fills the list
 P6  a folder that git does not know offers nothing, or git is asked although nothing says
@@ -114,10 +115,11 @@ def test_ac202_the_home_folder_offers_nothing(
 ) -> None:
     """P3: and a folder above it offers nothing either."""
     (home / "diary.txt").write_text("x")
-    for folder in (home, home.parent):
+    for folder, name in ((home, "diary.txt"), (home.parent, "home/diary.txt")):
         monkeypatch.chdir(folder)
         assert names_here(MANY) == ()
-        assert files_offered(["diary.txt"], "", MANY) == []
+        assert files_offered([name], "", MANY) == []
+        assert files_of(f"explain @{name} and @property", ()) == ((), {name: "home"})
 
 
 def test_ac202_a_very_large_folder_is_not_read_to_its_end(
@@ -195,6 +197,7 @@ def test_ac202_what_is_no_file_is_only_text(project: Path, task: str) -> None:
         ("settings.txt", "secret"),
         ("letters.txt", "outside"),
         ("../letters.txt", "outside"),
+        ("~/letters.txt", "outside"),
         ("photo.png", "unreadable"),
         ("long.txt", "large"),
     ],

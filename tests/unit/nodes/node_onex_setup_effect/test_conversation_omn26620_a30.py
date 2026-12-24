@@ -29,6 +29,8 @@ T16 a follow-up fails and nothing says that not every model was asked, or that i
     one that went alone, for its answer was too long
 T17 the model that is asked first otherwise, and was passed over, is named as the one
     that failed, or marked as not working: no task goes there any more
+T18 a follow-up in OmniNode Cloud fails, and that its answers were left out is not said
+T19 a file is too long for OmniNode Cloud, nothing is sent, and the typed text is lost
 """
 
 from __future__ import annotations
@@ -537,24 +539,30 @@ async def test_ac201_the_model_that_was_asked_is_named_and_marked(
     ("noted", "said"),
     [(LEFT_OUT, "too long to send along"), (FEWER, "the oldest of these answers")],
 )
+@pytest.mark.parametrize("fails", [False, True])
 async def test_ac201_what_the_cloud_command_left_out_is_said(
-    models: _Models, noted: str, said: str
+    models: _Models, noted: str, said: str, fails: bool
 ) -> None:
-    """T10."""
+    """T10, T18."""
     the_app = _app(models)
     async with the_app.run_test(size=(120, 34)) as pilot:
         await settle(pilot, 6)
         the_app._cloud = True
         await _answered(pilot, models, FIRST.task)
         models.noted = f"submitted delegation w1\n{noted}\n"
-        await _answered(pilot, models, f"+ {SHORTER.task}")
+        models.refused = models.noted if fails else ""
+        await _ask(pilot, f"+ {SHORTER.task}", lambda: len(models.sent) == 2)
+        assert await until(pilot, lambda: the_app._active_task is None)
+        await settle(pilot, 6)
         assert said in _shown(pilot)
+        assert (SHORTER.answer in _shown(pilot)) is not fails
 
 
 async def test_ac202_a_task_the_cloud_finds_too_long_is_said_plainly(
     models: _Models,
 ) -> None:
-    """T10: the command's own words name a contract; the reason and the fix are shown."""
+    """T10, T19: the command's own words name a contract; the reason and the fix are
+    shown, and what was typed is there to be changed."""
     the_app = _app(models)
     models.refused = f"Error: the prompt is 70000 characters and {TOO_LONG} 65536"
     async with the_app.run_test(size=(120, 34)) as pilot:
@@ -566,3 +574,4 @@ async def test_ac202_a_task_the_cloud_finds_too_long_is_said_plainly(
         shown = _shown(pilot)
         assert "too long for OmniNode Cloud" in shown
         assert "65536" not in shown
+        assert the_app.query_one("#prompt", Input).value == FIRST.task
