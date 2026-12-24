@@ -3,6 +3,8 @@ ticket_id: OMN-19260
 title: Nodes that are not safe to run twice decline a second delivery
 summary: >-
   The bus change of this ticket, in omnibase_infra, delivers a record again when its handler raised or was cut by a stop. This change declares failed_delivery.redeliver false, with the outside write a second run would repeat, on the 12 nodes of this repository that are not safe to run twice and that something runs. Nineteen more have no caller that is itself run, so they are not declared here. A second change declares every step of the delegation path, delivering again the steps where something removes the double and declining the two that would pay a model provider again, and declines two more nodes that would write outside twice. It must land before a runtime starts with the bus change. An older runtime ignores the key. Three of the nodes also name what runs them, because the trigger check asks it of a changed node.
+# This change delivers the declaring-node half of AC3; the other criteria are delivered in other repositories.
+delivers: [AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
