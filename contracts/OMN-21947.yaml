@@ -171,3 +171,6 @@ dod_evidence:
           done
           printf 'history head-row source readback matched %s\n' "$revision"
         cwd: .
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/nodes/node_projection_work_ledger/test_work_ledger_history_split_head.py -q --no-cov --tb=line
+        cwd: .
