@@ -511,15 +511,15 @@ _READ_OPERATIONS = {
     EnumPrLandingGithubOperation.READ_PR_STATE,
     EnumPrLandingGithubOperation.READ_HEAD_CHECKS,
 }
-# The block as it was declared before the act values took a lane overlay.
+# The block as the contract's inline defaults expand it: no lane overlay.
 _SHIPPED_BLOCK: dict[str, object] = {
     "github_mode": "dry_run",
-    "github_mode_by_repository": {CANARY: "enforce"},
+    "github_mode_by_repository": {CANARY: "dry_run"},
     "dry_run_operations": ["rerun_runs", "update_branch", "disarm"],
     "companion_exempt_repositories": [CANARY, "OmniNode-ai/omnibase_infra"],
     "queue_repositories": ["OmniNode-ai/omnibase_infra"],
     "observed_prompt_repositories": [CANARY, "OmniNode-ai/omnibase_infra"],
-    "arm_policy": {"action_mode": "enforce", "kill_switch": False},
+    "arm_policy": {"action_mode": "report_only", "kill_switch": False},
 }
 # The landing_gate_facts block beside it (OMN-20866), which takes no overlay.
 _SHIPPED_GATE_FACTS_BLOCK: dict[str, object] = {
@@ -553,7 +553,7 @@ async def _ready_canary_requests(
     return sent
 
 
-def test_overlay_unset_the_contract_declares_todays_config(
+def test_overlay_unset_the_contract_declares_a_non_acting_config(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv(MODE_ENV, raising=False)
@@ -581,17 +581,25 @@ async def test_overlay_non_acting_sends_only_reads_for_a_ready_pr(
     assert {r.operation for r in sent} <= _READ_OPERATIONS
 
 
-@pytest.mark.parametrize("bound", [False, True])
-async def test_overlay_acting_arms_a_ready_pr(
-    monkeypatch: pytest.MonkeyPatch, bound: bool
+async def test_overlay_unset_sends_only_reads_for_a_ready_pr(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The positive control: unset, or bound to acting, the canary is armed."""
-    if bound:
-        monkeypatch.setenv(MODE_ENV, "enforce")
-        monkeypatch.setenv(ARM_ENV, "enforce")
-    else:
-        monkeypatch.delenv(MODE_ENV, raising=False)
-        monkeypatch.delenv(ARM_ENV, raising=False)
+    """With neither name set the shipped contract sends no write (OMN-20866)."""
+    monkeypatch.delenv(MODE_ENV, raising=False)
+    monkeypatch.delenv(ARM_ENV, raising=False)
+    config = load_contract_config()
+    assert config.github_mode_for(CANARY) is EnumPrLandingGithubMode.DRY_RUN
+    assert config.arm_policy.action_mode is EnumArmActionMode.REPORT_ONLY
+    sent = await _ready_canary_requests(_contract_handler())
+    assert {r.operation for r in sent} <= _READ_OPERATIONS
+
+
+async def test_overlay_acting_arms_a_ready_pr(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The positive control: bound to acting, the canary is armed."""
+    monkeypatch.setenv(MODE_ENV, "enforce")
+    monkeypatch.setenv(ARM_ENV, "enforce")
     sent = await _ready_canary_requests(_contract_handler())
     arm = sent[-1]
     assert arm.operation is EnumPrLandingGithubOperation.ARM_AUTO_MERGE
@@ -637,19 +645,19 @@ def test_overlay_refs_expand_in_a_block_and_an_unbound_ref_fails(
 def test_overlay_mode_binds_only_the_canary_and_leaves_the_arm_gate_alone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv(MODE_ENV, "dry_run")
+    monkeypatch.setenv(MODE_ENV, "enforce")
     monkeypatch.delenv(ARM_ENV, raising=False)
     config = load_contract_config()
-    assert config.github_mode_for(CANARY) is EnumPrLandingGithubMode.DRY_RUN
+    assert config.github_mode_for(CANARY) is EnumPrLandingGithubMode.ENFORCE
     assert config.github_mode_for(OTHER) is EnumPrLandingGithubMode.DRY_RUN
-    assert config.arm_policy.action_mode is EnumArmActionMode.ENFORCE
+    assert config.arm_policy.action_mode is EnumArmActionMode.REPORT_ONLY
 
 
 def test_overlay_arm_mode_binds_only_the_arm_gate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv(MODE_ENV, raising=False)
-    monkeypatch.setenv(ARM_ENV, "report_only")
+    monkeypatch.setenv(ARM_ENV, "enforce")
     config = load_contract_config()
-    assert config.github_mode_for(CANARY) is EnumPrLandingGithubMode.ENFORCE
-    assert config.arm_policy.action_mode is EnumArmActionMode.REPORT_ONLY
+    assert config.github_mode_for(CANARY) is EnumPrLandingGithubMode.DRY_RUN
+    assert config.arm_policy.action_mode is EnumArmActionMode.ENFORCE
