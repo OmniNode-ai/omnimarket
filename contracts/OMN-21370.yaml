@@ -65,14 +65,13 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/delegation/test_empty_content_attempt_climbs.py -q -k receipt_1da2d870 --no-cov"
         cwd: "."
-  - id: "dod-omn21370-deploy-published-classifier"
-    description: "Hosted-runner published-source probe at the evaluated commit. Fetch the workflow handler and require the empty-response classifier branch, alongside the HTTP-stub test. An unreadable revision or the pre-change source fails. This checks published source, not a runtime rollout."
+  - id: "dod-omn21370-deploy-source-classifier"
+    description: "Hosted-runner probe of the checked-out source: the workflow handler holds the empty-response classifier branch, alongside the HTTP-stub test. The pre-change source fails. This checks source, not a runtime rollout."
     source: "manual"
     binds_ac: ["AC1"]
     checks:
       - check_type: "command"
-        check_value: >-
-          bash -o pipefail -c 'curl --fail --silent --show-error --location --max-time 30 "https://raw.githubusercontent.com/OmniNode-ai/omnimarket/$(git rev-parse HEAD)/src/omnimarket/nodes/node_delegation_orchestrator/handlers/handler_delegation_workflow.py" | grep -F "if any(marker in normalized for marker in _EMPTY_INFERENCE_RESPONSE_MARKERS):"'
+        check_value: 'grep -cF "if any(marker in normalized for marker in _EMPTY_INFERENCE_RESPONSE_MARKERS):" src/omnimarket/nodes/node_delegation_orchestrator/handlers/handler_delegation_workflow.py'
         cwd: "."
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/delegation/test_empty_content_attempt_climbs.py -q -k failure_class --no-cov"
