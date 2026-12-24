@@ -55,6 +55,10 @@ class ModelCiJobCollectResult(BaseModel):
     limit_hits: int
     alarms_raised: int
     alarms_failed: int
+    #: Unseen logs this tick did not reach within its read budget; a later tick reads them.
+    deferred: int = 0
+    #: Recent limit hits this tick did not deliver within its alarm budget; a later tick delivers them.
+    alarms_deferred: int = 0
     #: Over every stored record and this tick's reads, by repository then job.
     declared_below_computed: tuple[ModelCiJobLimitFinding, ...] = ()
 

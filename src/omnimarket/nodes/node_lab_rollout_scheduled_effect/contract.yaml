@@ -211,3 +211,9 @@ broker_acl_grants:
 metadata:
   ticket: OMN-27589
   transport_type: kafka
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run applies the roll again and writes a second status row."

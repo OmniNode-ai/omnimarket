@@ -52,6 +52,8 @@ class ModelRsdHandoverCheckRequest(BaseModel):
     workers: int = Field(gt=0)
     direct_test_seconds: float = Field(ge=0)
     heavy_test_seconds: float = Field(gt=0)
+    ticket_bus_lane: str = Field(min_length=1)
+    ticket_read_timeout_s: float = Field(gt=0)
     checks: ModelRsdRepositoryChecks = ModelRsdRepositoryChecks()
 
 
@@ -89,6 +91,8 @@ class ModelRsdHandoverCheckPolicy(BaseModel):
     workers: int = Field(gt=0)
     direct_test_seconds: float = Field(ge=0)
     heavy_test_seconds: float = Field(gt=0)
+    ticket_bus_lane: str = Field(min_length=1)
+    ticket_read_timeout_s: float = Field(gt=0)
     repositories: dict[str, ModelRsdRepositoryChecks] = Field(default_factory=dict)
 
 
