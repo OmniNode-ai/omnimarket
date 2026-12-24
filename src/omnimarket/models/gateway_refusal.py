@@ -71,6 +71,23 @@ def retry_after_seconds(response: httpx.Response) -> float | None:
     return seconds if seconds >= 0.0 else None
 
 
+def is_rate_window_refusal(response: httpx.Response) -> bool:
+    """Whether a 429 is the per-minute request window, which clears by waiting.
+
+    OMN-27346. The gateway's body names ``window: minute`` with the plan's
+    ``limit``. A limit of 0 is a blocked tenant, and a body with no window is a
+    plan quota: waiting clears neither.
+    """
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    if not isinstance(body, dict) or body.get("window") != "minute":
+        return False
+    limit = body.get("limit")
+    return isinstance(limit, int) and limit > 0
+
+
 def is_fenced(response: httpx.Response) -> bool:
     try:
         body = response.json()
