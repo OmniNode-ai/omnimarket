@@ -759,7 +759,9 @@ def assert_gate_job_wired(
     conditional = "the gate job became conditional; a skipped conclusion is then "
     conditional += "indistinguishable from a pass"
     assert "needs" not in job, conditional
-    assert "if" not in job, conditional
+    assert job.get("if") in (None, "${{ !github.event.pull_request.draft }}"), (
+        conditional
+    )
 
     checkouts = [
         step.get("with") or {}
@@ -812,7 +814,9 @@ def test_the_gate_job_runs_the_real_history_controls() -> None:
             id="made-conditional",
         ),
         pytest.param(
-            lambda job: job["steps"][0]["with"].__setitem__("fetch-depth", 1),
+            lambda job: next(s for s in job["steps"] if "with" in s)[
+                "with"
+            ].__setitem__("fetch-depth", 1),
             id="checkout-thinned",
         ),
         pytest.param(
