@@ -937,6 +937,14 @@ settable_settings:
     path: help_tiers
     document_model: "omnimarket.models.overlay_documents.model_lane_work_orchestrator_overlay:ModelLaneWorkOrchestratorOverlay"
     first_document: {schema_version: 1}
+  # OMN-28273: the tickets the sprint closer never sets Done. The closer holds every Done while the store has no record, so the first set
+  # creates it; an empty list excludes nothing. The row holds no secret: the list is OMN-<n> ticket ids.
+  - overlay_id: sprint_closer_exclusions
+    loader_asserted: false
+    key: excluded_ticket_ids
+    path: excluded_ticket_ids
+    document_model: "omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer:ModelSprintCloserExclusions"
+    first_document: {}
   # OMN-26461: the goal's ticket rule roots, the tickets and epics whose pull requests the landing goal admits. A set of the list is
   # validated against the whole overlay document, so a non-ticket string or a wrong type is refused with nothing written. The row holds no
   # secret: the list is OMN-<n> ticket ids.
