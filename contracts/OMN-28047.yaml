@@ -9,7 +9,7 @@ summary: >-
   sample size and margin beside it, and the reading unit limit moves from 600 s to 900 s. The disk watermark keeps 270 s:
   two hosts still end runs on it, and a higher limit needs a longer interval. AC4 is the integrated read on a lab host
   after the install and is carried by the pull request's lab proof.
-delivers: ["AC5"]
+delivers: ["AC6"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -34,6 +34,11 @@ requirements:
     acceptance:
       - id: "AC5"
         statement: "AC5: the rsd-arm-outcomes unit declares its run limit with its measured maximum, sample size and margin beside it, and the limit is at least 1.5 times the longest finished run (535 s on 2026-12-23; six of that day's runs were ended at the present 600 s) -- falsifier: `uv run pytest tests/nodes/node_host_installer_registry_units -q -k rsd_arm_outcomes_run_limit` fails at the merge base and passes on the change"
+  - id: "req-omn28047-ac6"
+    statement: "the pool snapshot pass publishes its record inside its declared publish step budget, with the bus client loaded outside that step"
+    acceptance:
+      - id: "AC6"
+        statement: "AC6: the pool snapshot pass publishes its record inside its declared step budget on each placing host -- falsifier: uv run pytest tests -k pool_snapshot_publish_budget -q"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -94,4 +99,16 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28047 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_work_ledger_host_mirror_effect/test_streams_concurrent_omn28047.py tests/nodes/node_host_installer_registry_units/test_lane_host_pool_snapshot_unit.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28047-pool-snapshot-publish-budget"
+    description: >-
+      A publisher whose client loads on first use publishes inside the publish grace, and the lane bus publisher's preload imports
+      the bus client. The tests fail at the merge base, where the load runs inside the publish step. The publish grace and the tick
+      budget are unchanged.
+    source: "manual"
+    binds_ac: ["AC6"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_host_pool_snapshot_effect/test_pool_snapshot_publish_budget_omn28047.py -q --no-cov -p no:randomly"
         cwd: "."

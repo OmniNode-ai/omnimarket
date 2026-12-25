@@ -14,11 +14,20 @@ acknowledgement, so a tick reported recorded is on the broker.
 from __future__ import annotations
 
 import asyncio
+import importlib
 from pathlib import Path
 
 from pydantic import BaseModel
 
 from omnimarket.topic_namespace import apply_topic_namespace
+
+# What a first publish on the lane bus imports lazily: the opener and the modules ``open_lab_run_bus`` imports when it runs.
+_LANE_BUS_CLIENT_MODULES = (
+    "omnimarket.handlers.overlay_store.bus_opener",
+    "omnibase_infra.cli.delegate_lane",
+    "omnibase_infra.cli.delegate_lane_credentials",
+    "omnibase_infra.event_bus.event_bus_kafka",
+)
 
 
 class KafkaSnapshotPublisher:
@@ -61,6 +70,11 @@ class LaneBusSnapshotPublisher:
     def __init__(self, bus_lane: str, workspace_root: Path) -> None:
         self._lane = bus_lane
         self._root = workspace_root
+
+    def preload(self) -> None:
+        """Load the bus client modules the first publish would otherwise import."""
+        for name in _LANE_BUS_CLIENT_MODULES:
+            importlib.import_module(name)
 
     def publish(self, topic: str, event: BaseModel) -> None:
         asyncio.run(self._send(topic, event))
