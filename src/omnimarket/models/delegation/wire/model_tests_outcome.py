@@ -63,9 +63,27 @@ def tests_outcome_from_rules(
     return None
 
 
+def ran_untested(rule_evaluations: object) -> bool:
+    """Whether a terminal's rule evaluations record that no named test ran.
+
+    OMN-28293: takes the evaluations as a terminal carries them, typed or as
+    decoded mappings; anything else records nothing.
+    """
+    if not isinstance(rule_evaluations, (list, tuple)):
+        return False
+    evaluations = [
+        item
+        if isinstance(item, ModelQualityRuleEvaluation)
+        else ModelQualityRuleEvaluation.model_validate(item)
+        for item in rule_evaluations
+    ]
+    return tests_outcome_from_rules(evaluations) == "untested"
+
+
 __all__ = [
     "NAMED_TESTS_RULE",
     "TESTS_FAILED_PREFIX",
     "EnumTestsOutcome",
+    "ran_untested",
     "tests_outcome_from_rules",
 ]

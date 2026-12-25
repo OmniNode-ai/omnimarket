@@ -4747,6 +4747,7 @@ class LocalDelegationDispatchPort:
                     attempt_usage=attempt_usage,
                     actual_score=gate_result.quality_score,
                     required_bar=_declared_required_bar(task_type),
+                    rule_evaluations=gate_result.rule_evaluations,
                 )
                 run_steps.terminal(
                     succeeded=True,
@@ -4791,6 +4792,9 @@ class LocalDelegationDispatchPort:
                     "model_name": attributed_model_id,
                     "quality_gate_passed": True,
                     "quality_score": gate_result.quality_score,
+                    "rule_evaluations": [
+                        e.model_dump(mode="json") for e in gate_result.rule_evaluations
+                    ],
                     "quality_gates_failed": list(gate_result.failure_reasons),
                     "delegation_latency_ms": result.latency_ms,
                     "input_tokens": result.tokens_in,
@@ -6916,6 +6920,7 @@ class LocalDelegationDispatchPort:
         queue_wait_ms: int | None = None,
         started_monotonic: float | None = None,
         provenance: ModelDelegationProvenance | None = None,
+        rule_evaluations: tuple[ModelQualityRuleEvaluation, ...] = (),
     ) -> None:
         """Materialize a delegation_events row via the canonical projection.
 
@@ -7053,6 +7058,11 @@ class LocalDelegationDispatchPort:
             payload["provenance"] = provenance.model_dump(mode="json")
         # OMN-19448: accepted runs mirror the runtime's completed/usable pair.
         # OMN-19448: failed runs need gate-branch evidence this payload lacks.
+        # OMN-28293: the row reads whether a code answer's tests ran.
+        if rule_evaluations:
+            payload["rule_evaluations"] = [
+                e.model_dump(mode="json") for e in rule_evaluations
+            ]
         if quality_passed:
             payload["operational_outcome"] = (
                 EnumDelegationOperationalOutcome.COMPLETED.value
