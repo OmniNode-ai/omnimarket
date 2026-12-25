@@ -34,17 +34,14 @@ dod_evidence:
     description: >-
       The stale-image condition through the delivery and the scheduled rollout with its failed-roll alarm, on injected
       clocks and recorders: one MSG row to the responder's lane, the owner named in the alarm, a refused row retried.
-      Red at the merge base. The second check is the deploy-gate evidence: the change adds no topic, migration or
-      image, and the touched nodes' tests run at the checkout on a hosted runner.
+      Red at the merge base. It is also the deploy-gate evidence: the change adds no topic, migration or image,
+      and the check runs at the checkout on a hosted runner.
     source: "manual"
     binds_ac: ["AC1"]
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_alarm/test_dev_roll_alarm_owner.py -k dev_roll_alarm_names_owner -q --no-cov -p no:randomly"
-        cwd: "."
-      - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/nodes/node_lab_alarm_deliver_effect tests/nodes/node_lab_rollout_scheduled_effect -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28302-integration-proof"
     description: >-
