@@ -336,8 +336,11 @@ def base_config_reader(clone_root: Path, timeout_seconds: int) -> ConfigReader:
     return lambda repo, base: read(repo, base, ".pre-commit-config.yaml")
 
 
-def repo_checks_block(brief: str, read_config: ConfigReader) -> str:
+def repo_checks_block(brief: str, read_config: ConfigReader, ticket: str) -> str:
     """The block a code line's stored brief gains: each commit-stage ratchet covering a declared site, or why unread.
+
+    The line's ticket contract counts as a declared path beside each site: a code lane writes it, so the hooks that
+    judge it are told before the first commit although no ``fix-site`` or ``creates`` line names it.
 
     Empty for a read-only line, a line that declares no site, a brief that already carries the block and a config with
     no covering ratchet. It refuses nothing. The comments are fenced, so no intake rule reads them as the line's words,
@@ -348,6 +351,8 @@ def repo_checks_block(brief: str, read_config: ConfigReader) -> str:
     declared: dict[tuple[str, str], list[str]] = {}
     for found in _SITE_LINE.finditer(_own_lines(brief)):
         declared.setdefault((found["repo"], found["base"]), []).append(found["path"])
+    for paths in declared.values():
+        paths.append(f"contracts/{ticket}.yaml")
     handler = create_handler_repo_commit_checks()
     said: list[str] = []
     for (repo, base), paths in declared.items():
@@ -357,7 +362,9 @@ def repo_checks_block(brief: str, read_config: ConfigReader) -> str:
             if text is None
             else handler.handle(
                 ModelRepoCommitChecksRequest(
-                    config_text=text, paths=tuple(dict.fromkeys(paths))
+                    config_text=text,
+                    paths=tuple(dict.fromkeys(paths)),
+                    contract_path=f"contracts/{ticket}.yaml",
                 )
             )
         )
