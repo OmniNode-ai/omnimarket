@@ -32,7 +32,6 @@ _OPERATIONS = {
     "dev_tag_heartbeat",
     "dev_image_stale",
     "delegation_chain_canary",
-    "delegation_queue_wait",
     "work_ledger_projection_stale",
     "lane_drift",
     "container_unhealthy",
@@ -47,6 +46,7 @@ _OPERATIONS = {
     "handoff_refusal_unanswered",
     "house_route_drift",
     "idle_runner_waiting_job",
+    "delegation_queue_wait",
 }
 _BOOT_INJECTABLE = {"event_bus", "container", "ownership_query"}
 
