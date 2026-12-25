@@ -60,16 +60,6 @@ from omnibase_infra.adapters.project_tracker.linear_graphql_project_tracker_adap
 from omnibase_infra.handlers.done_write_receipt_guard import DoneWriteRefusedError
 from pydantic import BaseModel, ConfigDict, Field
 
-from omnimarket.adapters.linear.ticket_snapshot_query import (
-    HISTORY_PAGE_QUERY,
-    SNAPSHOT_QUERY,
-    ProtocolLinearPoster,
-    history_page,
-    is_rate_limit,
-    post_query,
-    retry_at_of,
-    snapshot_from,
-)
 from omnimarket.config.service_endpoints import service_endpoint_url
 from omnimarket.handlers.handler_lane_intake import (
     ModelLaneIntakePolicy,
@@ -93,6 +83,16 @@ from omnimarket.handlers.ticket_read_batch_bound import (
 from omnimarket.handlers.ticket_read_copies import (
     SHARED_TICKET_READ_COPIES,
     TicketReadCopies,
+)
+from omnimarket.handlers.ticket_snapshot_query import (
+    HISTORY_PAGE_QUERY,
+    SNAPSHOT_QUERY,
+    ProtocolLinearPoster,
+    history_page,
+    is_rate_limit,
+    post_query,
+    retry_at_of,
+    snapshot_from,
 )
 from omnimarket.handlers.ticket_write_admission import admitted_assignees
 from omnimarket.inference.secret_store_resolver import resolve_api_key_loop_safe
