@@ -61,3 +61,56 @@ def test_a_host_with_no_unit_command_reads_nothing(tmp_path: Path) -> None:
     host = AlarmHost(tmp_path)
 
     assert "failed_units" not in host.tick().summary
+
+
+def test_a_unit_that_newly_fails_is_said_once_while_the_host_alarm_is_open(
+    tmp_path: Path,
+) -> None:
+    listing = tmp_path / "failed.txt"
+    host = AlarmHost(tmp_path, failed_units_command=("cat", str(listing)))
+    _units(host, listing, "onex-a.service")
+    host.tick()
+
+    _units(host, listing, "onex-a.service", "onex-b.service")
+    host.tick()
+    host.tick()
+
+    posts = host.posts("FAILED UNITS")
+    assert len(posts) == 2
+    assert (
+        "host-one: 1 newly failed service unit(s): onex-b.service (2 failed now)"
+        in posts[1]
+    )
+    assert "onex-a.service" not in posts[1]
+
+
+def test_a_unit_is_said_again_only_after_it_read_recovered(tmp_path: Path) -> None:
+    listing = tmp_path / "failed.txt"
+    states = tmp_path / "states.txt"
+    host = AlarmHost(
+        tmp_path,
+        failed_units_command=("cat", str(listing)),
+        unit_state_command=("sh", "-c", f"cat {states}"),
+    )
+    _units(host, listing, "onex-a.service", "onex-b.service")
+    host.tick()
+
+    # Running again is not recovered: however long it takes, the next failure is the same state.
+    _units(host, listing, "onex-a.service")
+    states.write_text("Id=onex-b.service\nActiveState=activating\nResult=success\n")
+    for _ in range(5):
+        host.tick()
+    _units(host, listing, "onex-a.service", "onex-b.service")
+    host.tick()
+    assert len(host.posts("FAILED UNITS")) == 1
+
+    _units(host, listing, "onex-a.service")
+    states.write_text("Id=onex-b.service\nActiveState=inactive\nResult=success\n")
+    for _ in range(3):
+        host.tick()
+    _units(host, listing, "onex-a.service", "onex-b.service")
+    host.tick()
+
+    posts = host.posts("FAILED UNITS")
+    assert len(posts) == 2
+    assert "1 newly failed service unit(s): onex-b.service" in posts[1]

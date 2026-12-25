@@ -3,8 +3,8 @@
 """Two conditions of a lab that wrote a row and reached nobody: failed units on a host, an unbacked daily backup (OMN-26619).
 
 A failed timer run wrote one exception row on its own host, and the daily backup check wrote ``alert=raised`` to the ledger every
-hour. Neither sent a message. One alarm names the host and lists its failed units, so it is one message for the host and never one
-per unit or per run; the backup alarm reads the check's newest row.
+hour. Neither sent a message. One alarm names the host and lists its failed units. While it is open, a unit that newly enters failed is
+said once, and a unit is never said again per run (OMN-28112); the backup alarm reads the check's newest row.
 """
 
 from __future__ import annotations
@@ -55,19 +55,75 @@ def read_failed_units(
     return tuple(each[0] for each in cells if each), ""
 
 
+def read_recovered_units(
+    command: Sequence[str] | None, names: Sequence[str], timeout_seconds: int
+) -> set[str]:
+    """Which of these units, none of them in the failed list, read recovered. A unit that is starting is not."""
+    if not names or not command:
+        return set(names)
+    try:
+        done = subprocess.run(
+            [*command, *names],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=timeout_seconds,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return set()
+    if done.returncode != 0:
+        return set()
+    recovered: set[str] = set()
+    for block in done.stdout.split("\n\n"):
+        cells = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+        if (
+            cells.get("ActiveState") in {"active", "inactive"}
+            and cells.get("Result") == "success"
+        ):
+            recovered.add(cells.get("Id", ""))
+    return recovered & set(names)
+
+
+def track_failed_units(
+    known: object,
+    failed: Sequence[str],
+    recovered: set[str],
+    healthy_reads: int,
+) -> tuple[tuple[str, ...], dict[str, int]]:
+    """The units that newly entered failed, and the units the open alarm still holds.
+
+    ``known`` maps a unit already alarmed to its recovered reads in a row. It is forgotten after ``healthy_reads`` of
+    them, so a later failure of it is a new state change. A read that is neither failed nor recovered changes nothing.
+    """
+    held = dict(known) if isinstance(known, dict) else {}
+    new = tuple(sorted(set(failed) - set(held)))
+    for name in list(held):
+        if name in recovered:
+            held[name] += 1
+            if held[name] >= healthy_reads:
+                del held[name]
+    held.update(dict.fromkeys(failed, 0))
+    return new, held
+
+
 def decide_failed_units(
-    host: str, units: tuple[str, ...] | None, ticket: str | None
+    host: str,
+    units: tuple[str, ...] | None,
+    ticket: str | None,
+    new: tuple[str, ...] = (),
 ) -> ModelFailedUnitsResult:
     """LIVE, FAILED or UNKNOWN; only FAILED raises."""
     if units is None:
         return ModelFailedUnitsResult(alarm=False, state="UNKNOWN")
     if not units:
         return ModelFailedUnitsResult(alarm=False, state="LIVE")
-    names = sorted(units)
+    names = sorted(new or units)
     listed = ", ".join(names[:_LISTED])
     if len(names) > _LISTED:
         listed += f" and {len(names) - _LISTED} more"
     finding = f"{host}: {len(names)} failed service unit(s): {listed}"
+    if new:
+        finding = f"{host}: {len(names)} newly failed service unit(s): {listed} ({len(units)} failed now)"
     cells = (
         f"FRICTION | lane={_LANE} | {ticket_cell(ticket)} | actor=launchd:{_LANE} | "
         f"class={FAILED_UNITS}-{host} | units={len(names)} | "
