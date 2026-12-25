@@ -7,26 +7,18 @@ title: "Delegation stores the full request prompt and response of every delegate
 summary: >-
   The omnimarket part of the ticket. Both delegation_events writers (the runtime runner and the sync handler) replace
   every span the capture redaction contract's secret patterns match in prompt_text and response_text before the row is
-  written; the text is otherwise kept at its full length. Storing the whole text was already on the base branch. AC1
-  (the emitter) and AC4 (a dev-lane round trip) are not listed here because this change does not prove them; they stay
-  open on the ticket.
-delivers: [AC2, AC3, AC5]
+  written; the text is otherwise kept at its full length. Storing the whole text was already on the base branch. This
+  change delivers AC5 only. AC1, AC2, AC3 and AC4 are not bound here and stay open on the ticket.
+delivers: [AC5]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
   - id: req-omn20481-full-text-kept
-    statement: A projected delegation keeps its whole prompt and response.
+    statement: A projected delegation keeps its whole prompt and response after redaction.
     acceptance:
-      - id: AC2
-        statement: "AC2: the omnimarket delegation projection persists the full prompt and response, or the blob reference with length and sha256, into delegation_events without dropping the new keys -- falsifier: a red-first pytest in node_projection_delegation that projects an event with a 12000-character prompt and reads the row back, asserting length and sha256 equal the input"
       - id: AC5
         statement: "AC5: a projected delegation with a prompt and response longer than 4000 characters keeps both whole, or a reference with length and sha256, after redaction -- falsifier: uv run pytest tests/unit/nodes/node_projection_delegation/test_omn20481_full_prompt_kept.py -q fails at the merge base and passes on the change"
-  - id: req-omn20481-redacted-before-storage
-    statement: A credential-shaped string does not reach delegation_events.
-    acceptance:
-      - id: AC3
-        statement: "AC3: secret redaction still runs before storage, so a prompt that contains a credential-shaped string is stored with that string redacted -- falsifier: a pytest that projects a prompt with a planted credential and asserts the stored text and blob contain no trace of it"
 evidence_requirements:
   - kind: tests
     description: The full-text and redaction cases pass at the pushed head.
@@ -36,18 +28,10 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
-  - id: dod-omn20481-ac2-full-text
-    description: "AC2: a 12000-character prompt and response projected from each terminal shape are read back with the same length and sha256. This case already passes at the merge base."
+  - id: dod-omn20481-ac5-redacted-and-whole
+    description: "AC5: a prompt and response over 4000 characters with a planted credential are stored whole apart from the redacted span, on both writers. All three cases fail at the merge base."
     source: manual
-    binds_ac: [AC2]
-    checks:
-      - check_type: test_passes
-        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/test_delegation_full_prompt_roundtrip.py -q --no-cov -p no:randomly
-        cwd: .
-  - id: dod-omn20481-ac3-ac5-redacted-and-whole
-    description: "AC3 and AC5: a prompt and response over 4000 characters with a planted credential are stored whole apart from the redacted span, on both writers. All three cases fail at the merge base."
-    source: manual
-    binds_ac: [AC3, AC5]
+    binds_ac: [AC5]
     checks:
       - check_type: test_passes
         check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/nodes/node_projection_delegation/test_omn20481_full_prompt_kept.py -q --no-cov -p no:randomly

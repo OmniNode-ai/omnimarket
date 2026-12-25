@@ -12,7 +12,6 @@ so no scanner reads this file as a leak.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 from typing import Any, cast
 from unittest.mock import AsyncMock
 from uuid import UUID
@@ -52,10 +51,6 @@ _PROMPT = f"{_HEAD}connect with {_URL}\n{_TAIL}"
 _RESPONSE = f"{_HEAD}the key is {_API_KEY}\n{_TAIL}"
 
 
-def _sha(text: str) -> str:
-    return hashlib.sha256(text.encode()).hexdigest()
-
-
 def _expected() -> tuple[str, str]:
     """The sent text with only the planted credential spans replaced."""
     return (
@@ -74,10 +69,9 @@ def _assert_kept_whole_and_redacted(prompt: object, response: object) -> None:
         assert _PASSWORD not in stored
         assert _API_KEY not in stored
     expected_prompt, expected_response = _expected()
-    assert len(str(prompt)) == len(expected_prompt)
-    assert _sha(str(prompt)) == _sha(expected_prompt)
-    assert len(str(response)) == len(expected_response)
-    assert _sha(str(response)) == _sha(expected_response)
+    # Exact equality: the same length and the same bytes, nothing cut.
+    assert str(prompt) == expected_prompt
+    assert str(response) == expected_response
 
 
 def _canonical_terminal(correlation_id: str) -> dict[str, Any]:
