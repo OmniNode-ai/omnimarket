@@ -91,12 +91,6 @@ dod_evidence:
     source: manual
     binds_ac:
     - AC1
-    ac_bindings:
-    - label: AC1
-      criterion_hash: 0b1b2eb6e39fc78f79d9baeffd69adcd5d5bde8e48fea06224c8607e7496a627
-      proposed_by: lane=q-sprint-omn-20088r
-      accepted_by: lane=q-finmark8633-0615
-      accepted_at: '2026-12-24T12:26:00Z'
     checks:
     - check_type: test_passes
       check_value: uv run pytest tests/unit/nodes/node_trajectory_evaluation_effect/test_evaluator_dharma.py
@@ -150,12 +144,6 @@ dod_evidence:
     source: manual
     binds_ac:
     - AC3
-    ac_bindings:
-    - label: AC3
-      criterion_hash: c36aa43c1beb39d4fa5931237994a6941d6d0a8d2c3fb33b28f941c0f643fe7d
-      proposed_by: lane=q-sprint-omn-20088r
-      accepted_by: lane=q-finmark8633-0615
-      accepted_at: '2026-12-24T12:26:00Z'
     checks:
     - check_type: test_passes
       check_value: uv run pytest tests/unit/nodes/node_trajectory_evaluation_effect/test_evaluator_dharma.py
@@ -166,12 +154,6 @@ dod_evidence:
     source: manual
     binds_ac:
     - AC6
-    ac_bindings:
-    - label: AC6
-      criterion_hash: ae23e4c6bfdad08f687e270d143d77ec91ca7a6c2dd3964c573d42127cc2f4fd
-      proposed_by: lane=q-sprint-omn-20088r
-      accepted_by: lane=q-finmark8633-0615
-      accepted_at: '2026-12-24T12:26:00Z'
     checks:
     - check_type: test_passes
       check_value: uv run pytest tests/unit/nodes/node_trajectory_evaluation_effect/test_evaluator_dharma.py
@@ -182,12 +164,6 @@ dod_evidence:
     source: manual
     binds_ac:
     - AC7
-    ac_bindings:
-    - label: AC7
-      criterion_hash: 9ee35f0db2518470d686029583b1db3a9b0d0f27ec28a3909531281138f25880
-      proposed_by: lane=q-sprint-omn-20088r
-      accepted_by: lane=q-finmark8633-0615
-      accepted_at: '2026-12-24T12:26:00Z'
     checks:
     - check_type: test_passes
       check_value: uv run pytest tests/unit/nodes/node_trajectory_evaluation_effect/test_evaluator_dharma.py
@@ -198,12 +174,6 @@ dod_evidence:
     source: manual
     binds_ac:
     - AC9
-    ac_bindings:
-    - label: AC9
-      criterion_hash: 88c07d69c4048df4ca066ee8d49511ddbb84ee1ab154d053acee06fd275b3514
-      proposed_by: lane=q-sprint-omn-20088r
-      accepted_by: lane=q-finmark8633-0615
-      accepted_at: '2026-12-24T12:26:00Z'
     checks:
     - check_type: test_passes
       check_value: uv run pytest tests/unit/nodes/node_trajectory_evaluation_effect/test_evaluator_dharma.py
@@ -214,12 +184,6 @@ dod_evidence:
     source: manual
     binds_ac:
     - AC10
-    ac_bindings:
-    - label: AC10
-      criterion_hash: 3a622534ecb2f228e68590a00139537e08819f22974ed6574b8f07d8d8d01d7e
-      proposed_by: lane=q-sprint-omn-20088r
-      accepted_by: lane=q-finmark8633-0615
-      accepted_at: '2026-12-24T12:26:00Z'
     checks:
     - check_type: test_passes
       check_value: uv run pytest tests/unit/nodes/node_trajectory_evaluation_effect/test_evaluator_dharma.py
