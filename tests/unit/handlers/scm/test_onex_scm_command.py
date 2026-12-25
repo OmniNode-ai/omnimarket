@@ -291,6 +291,44 @@ _GATEWAY_RESULTS: dict[str, Callable[[ModelGithubGatewayRequest], dict[str, Any]
         "repo": r.repo,
         "truncated": False,
     },
+    "pr_head_facts": lambda r: {
+        "operation": "pr_head_facts",
+        **_pr(r),
+        "head_sha": HEAD,
+    },
+    "pr_files": lambda r: {
+        "operation": "pr_files",
+        **_pr(r),
+        "truncated": False,
+    },
+    "commit_parents": lambda r: {
+        "operation": "commit_parents",
+        "repo": r.repo,
+        "head_sha": r.head_sha,
+    },
+    "merged_pr_search": lambda r: {
+        "operation": "merged_pr_search",
+        "repo": r.repo,
+        "ticket_id": r.ticket_id,
+        "truncated": False,
+    },
+    "required_contexts": lambda r: {
+        "operation": "required_contexts",
+        "repo": r.repo,
+        "branch": r.branch,
+    },
+    "commit_check_rollup": lambda r: {
+        "operation": "commit_check_rollup",
+        "repo": r.repo,
+        "head_sha": r.head_sha,
+        "truncated": False,
+    },
+    "check_run_annotations": lambda r: {
+        "operation": "check_run_annotations",
+        "repo": r.repo,
+        "check_run_id": r.check_run_id,
+        "truncated": False,
+    },
     "commit_statuses": lambda r: {
         "operation": "commit_statuses",
         "repo": r.repo,
@@ -512,6 +550,13 @@ _READ_ARGS: dict[str, list[str]] = {
     "pr-merged": [f"{REPO}#77"],
     "pr-threads": [f"{REPO}#77"],
     "code-scanning-alerts": [f"{REPO}#77"],
+    "pr-head-facts": [f"{REPO}#77"],
+    "pr-files": [f"{REPO}#77"],
+    "commit-parents": [REPO, "--head-sha", "a" * 40],
+    "merged-pr-search": [REPO, "--ticket-id", "OMN-20913"],
+    "required-contexts": [REPO, "--branch", "dev"],
+    "commit-check-rollup": [REPO, "--head-sha", "a" * 40],
+    "check-run-annotations": [REPO, "--check-run-id", "11"],
 }
 _WRITE_ARGS: dict[str, list[str]] = {
     "pr-create": [
@@ -719,7 +764,7 @@ def test_run_view_returns_step_timestamps_without_an_additional_read(
     transport.assert_drained()
     assert transport.sent == [get(path)]
     declared = sorted(contract_operations(EnumScmNode.GATEWAY))
-    assert len(declared) == 21
+    assert len(declared) == 28
     assert declared == sorted(
         spec.operation for spec in SCM_VERBS if spec.node is EnumScmNode.GATEWAY
     )
