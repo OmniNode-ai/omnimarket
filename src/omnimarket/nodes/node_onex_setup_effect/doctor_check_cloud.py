@@ -131,6 +131,12 @@ class CheckCloudGateway(_Row):
             return self._result(
                 EnumHealthStatusValue.UNKNOWN, "Not known for this environment."
             )
+        if not cloud_ready() and not (_view() or {}).get("signed_in"):
+            # Whoever works with models of their own asks nothing of this cloud (AC222).
+            return self._result(
+                EnumHealthStatusValue.UNKNOWN,
+                "Not asked: you do not use OmniNode Cloud.",
+            )
         if gateway_answers(gateway):
             return self._result(
                 EnumHealthStatusValue.HEALTHY, f"Answering at {gateway}."

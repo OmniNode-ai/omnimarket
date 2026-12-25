@@ -10,8 +10,10 @@ synthetic values). Nothing here has a default: an absent key refuses the load an
 from __future__ import annotations
 
 from collections.abc import Mapping
+from importlib import resources
 from typing import Literal
 
+import yaml
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -102,6 +104,17 @@ class ModelOwnerRoute(BaseModel):
         return value
 
 
+class ModelResponderOwners(BaseModel):
+    """The contract's ``config.responder_owners``: conditions whose owner the alarm owner responder answers."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    conditions: tuple[str, ...]
+    #: The two bounds of the responder's policy.
+    owner_required_after_hours: float = Field(gt=0)
+    redispatch_after_hours: float = Field(gt=0)
+
+
 class ModelPlacementOutageSettings(BaseModel):
     """The bounds of the lab-wide placement outage and the lane start it triggers (OMN-27317)."""
 
@@ -164,6 +177,16 @@ class ModelDeliveryOverlay(BaseModel):
         return self
 
 
+def load_responder_owners() -> ModelResponderOwners:
+    """The node contract's ``config.responder_owners``."""
+    text = (
+        resources.files(f"omnimarket.nodes.{NODE_NAME}") / "contract.yaml"
+    ).read_text(encoding="utf-8")
+    return ModelResponderOwners.model_validate(
+        yaml.safe_load(text)["config"]["responder_owners"]
+    )
+
+
 def load_overlay(environ: Mapping[str, str] | None = None) -> ModelDeliveryOverlay:
     return load_structured_overlay(NODE_NAME, ModelDeliveryOverlay, environ)
 
@@ -175,5 +198,7 @@ __all__ = [
     "ModelLedgerSettings",
     "ModelOwnerRoute",
     "ModelPlacementOutageSettings",
+    "ModelResponderOwners",
     "load_overlay",
+    "load_responder_owners",
 ]

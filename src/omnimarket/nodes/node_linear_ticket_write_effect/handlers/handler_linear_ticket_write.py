@@ -39,6 +39,7 @@ from omnimarket.models.model_ticket_io import (
 from omnimarket.models.secret_store.model_secret_resolution_error import (
     SecretResolutionError,
 )
+from omnimarket.models.ticket_rate_limit import TicketRateLimitedError
 from omnimarket.models.ticket_write_io import (
     ModelTicketContractWritten,
     ModelTicketWriteCompleted,
@@ -198,6 +199,11 @@ class HandlerLinearTicketWriteEffect:
             try:
                 core = self._factory(request.requested_by_lane)
                 result = await asyncio.to_thread(core.handle, request.ticket_request())
+            except TicketRateLimitedError as exc:
+                _LOG.warning("linear ticket write: rate limited")
+                return failed(
+                    "rate_limited", ["exception:InfraRateLimitedError"]
+                ).model_copy(update={"retry_at": exc.retry_at})
             except TicketDraftError as exc:
                 return failed(exc.reason)
             except TicketGuardRefusedError as exc:

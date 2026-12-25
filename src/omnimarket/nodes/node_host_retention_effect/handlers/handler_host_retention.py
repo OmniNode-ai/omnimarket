@@ -1443,6 +1443,8 @@ class HandlerHostRetention:
         # A tick with an uv cache OSError, or a real run that found a free-disk cache under its placement bar and freed 0 bytes there,
         # failed: it is never read as ok (h105, 2026-11-30: exit 3, 0 bytes freed, class status ok, nothing alarmed).
         failed = out.uv_failed or (out.under_bar and out.freed.get(UV_CACHE, 0) == 0)
+        # OMN-25931: a real run that kept over-age entries because it had no archive root is not ok either.
+        unarchived = any(k.reason == "archive_unavailable" for k in out.kept)
         stalled = () if request.dry_run or out.items else out.stalled_classes()
         if stalled and not failed:
             # A class whose budget ended with nothing removed and entries kept is a typed refusal that names the
@@ -1464,7 +1466,7 @@ class HandlerHostRetention:
         return ModelHostRetentionResult(
             host=request.host_name,
             dry_run=request.dry_run,
-            status="failed" if failed else "ok",
+            status="failed" if failed or unarchived else "ok",
             items=tuple(sorted(out.items, key=lambda i: (i.class_name, i.path))),
             kept=tuple(out.kept),
             totals=totals,
