@@ -249,6 +249,20 @@ settable_settings:
     path: max_parallel
     document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits:ModelLaneQueueLimits"
     first_document: {}
+  # OMN-28116: the fill-tick's floor and ceiling on running lanes. With a key absent the pass uses its command-line value.
+  # A runtime image older than these keys refuses a record that holds one, so set them only once the readers carry them.
+  - overlay_id: lane_queue_limits
+    loader_asserted: false
+    key: min_lanes
+    path: min_lanes
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits:ModelLaneQueueLimits"
+    first_document: {}
+  - overlay_id: lane_queue_limits
+    loader_asserted: false
+    key: max_lanes
+    path: max_lanes
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits:ModelLaneQueueLimits"
+    first_document: {}
   # OMN-28209: when the lane queue fill sends no third job after empty endings. Off until the record holds both keys.
   - overlay_id: lane_queue_empty_endings
     loader_asserted: false

@@ -304,9 +304,16 @@ def with_store_limits(
     environ: Mapping[str, str],
     store: ProtocolOverlayStore | None = None,
 ) -> dict[str, Any]:
-    """``config`` with the operating limits of a pass that places, read from the settings store into its bounds."""
+    """``config`` with the operating limits of a pass that places, read from the settings store.
+
+    ``max_parallel`` goes into its bounds; the floor and ceiling on running lanes, held or not, go beside them.
+    """
     limits = read_queue_limits(str(config["limits_overlay"]), environ, store=store)
-    return {**config, "bounds": {**config["bounds"], **limits.model_dump()}}
+    return {
+        **config,
+        "bounds": {**config["bounds"], "max_parallel": limits.max_parallel},
+        "lane_bounds": limits.model_dump(include={"min_lanes", "max_lanes"}),
+    }
 
 
 #: The most characters of rows one append carries: under the request's 65536, with room for each row's ``req`` cell.

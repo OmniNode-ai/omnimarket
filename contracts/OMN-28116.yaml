@@ -8,7 +8,7 @@ summary: >-
   and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
   stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
   submit-command criteria are the manifest change's, not this one's.
-delivers: ["AC18", "AC25"]
+delivers: ["AC15", "AC18", "AC25"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -186,7 +186,8 @@ dod_evidence:
     description: >-
       A host refused for every line while another took lanes is alarmed once after 30 minutes. Lanes sent past the refusal do
       not count, a held lane does, a lane taken ends the alarm, and nothing is alarmed while no line waits or the lab is at
-      its floor.
+      its floor. A pass whose process declares no state root delivers the alarm with its state under the pass's own state
+      directory; that case fails at the merge base.
     source: manual
     binds_ac: ["AC15"]
     checks:
