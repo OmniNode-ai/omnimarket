@@ -12,7 +12,7 @@ requirements:
   - id: AC1
     statement: "AC1: a hot graphics card cuts only the lane jobs that hold it while a hot processor still cuts every lane job, the heat reaches the alarm path, and a unit install retires the hand-installed timer it replaces and an uninstall enables it again -- falsifier: uv run pytest tests/nodes/node_host_thermal_guard_effect/test_card_heat.py tests/nodes/node_host_installer_registry_units/test_retire_unit.py -q fails at the merge base"
   - id: AC2
-    statement: "AC2: integrated: on host h202 the unit host-thermal-guard-systemd, installed from the merged revision with the hand-installed timer named to retire, runs as the only heat guard and its tick exits 0 -- falsifier: the running unit is read back on h202 and systemctl --user is-active onex-h202-thermal-guard.timer prints active"
+    statement: "AC2: integrated: on the lab host the ticket names, the unit host-thermal-guard-systemd, installed from the merged revision with the hand-installed timer named to retire, runs as the only heat guard and its tick exits 0 -- falsifier: the running unit is read back on that host and systemctl --user is-active on the hand-installed timer prints active"
 evidence_requirements:
 - kind: tests
   description: The card heat tests and the unit retirement tests pass at the pushed head.
