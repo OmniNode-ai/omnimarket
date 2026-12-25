@@ -27,12 +27,20 @@ import shutil
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from omnibase_core.validators.no_unguarded_git_subprocess import (
     scrub_git_location_env,
 )
 
+from omnimarket.handlers.scm.handler_gateway_read_client import GatewayReadError
+from omnimarket.models.model_github_gateway_io import (
+    EnumGithubGatewayOperation,
+    GithubGatewayResult,
+    ModelGithubGatewayRequest,
+    ModelRequiredContextsResult,
+)
 from omnimarket.nodes.node_dod_verify.handlers import (
     handler_dod_evidence_github_effect as hd_mod,
 )
@@ -175,6 +183,24 @@ def _run(
     return event
 
 
+class _RecordingGateway:
+    """Answers the required-context read and records every operation asked."""
+
+    def __init__(self) -> None:
+        self.operations: list[str] = []
+
+    def read(self, request: ModelGithubGatewayRequest) -> GithubGatewayResult:
+        self.operations.append(request.operation.value)
+        if request.operation is EnumGithubGatewayOperation.REQUIRED_CONTEXTS:
+            return ModelRequiredContextsResult(
+                repo=request.repo,
+                branch=request.branch or "",
+                classic_contexts=list(_REQUIRED),
+                rule_contexts=[],
+            )
+        raise GatewayReadError(f"{request.operation.value} is not answered")
+
+
 def _all_operations(
     world: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> dict[str, ModelDodEvidenceGithubLookupResultEvent]:
@@ -242,7 +268,7 @@ def test_required_context_set_unreadable_with_gh_absent_rests_on_the_merge_event
     assert unknown.checks_green is False
 
 
-def test_guard_read_layer_spawns_gh_only_for_the_required_context_set(
+def test_guard_read_layer_asks_the_gateway_only_for_the_required_context_set(
     world: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     log = tmp_path / "gh-spawns.log"
@@ -259,6 +285,9 @@ def test_guard_read_layer_spawns_gh_only_for_the_required_context_set(
     recorder.chmod(0o755)
     monkeypatch.setenv("PATH", _path_without_gh(tmp_path, recorder))
 
+    gateway = _RecordingGateway()
+    monkeypatch.setattr(hd_mod, "_default_gateway_client", lambda: gateway)
+
     got = _all_operations(world, monkeypatch)
     # A second rollup over the same base reads the required-context set from
     # the cache, not GitHub.
@@ -267,17 +296,8 @@ def test_guard_read_layer_spawns_gh_only_for_the_required_context_set(
     )
 
     spawns = log.read_text().splitlines() if log.exists() else []
-    reads_with_a_local_source = [
-        s for s in spawns if not any(e in s for e in _KEPT_ENDPOINTS)
-    ]
-    assert reads_with_a_local_source == [], (
-        "dod_verify's read layer spawned gh for a read the canonical clone or "
-        f"the PR watcher's state holds: {reads_with_a_local_source}"
-    )
-    assert sorted(spawns) == [
-        f"api repos/{_REPO}/branches/dev/protection/required_status_checks",
-        f"api repos/{_REPO}/rules/branches/dev",
-    ]
+    assert spawns == [], spawns
+    assert gateway.operations == ["required_contexts"], gateway.operations
     assert got["checks_green"].checks_green is True, got["checks_green"].detail
 
 
@@ -300,12 +320,15 @@ def test_watcher_read_missing_a_required_context_falls_back_to_github(
     monkeypatch.setenv("PATH", _path_without_gh(tmp_path, recorder))
     monkeypatch.chdir(world["clone"])
 
+    gateway = _RecordingGateway()
+    monkeypatch.setattr(hd_mod, "_default_gateway_client", lambda: gateway)
+
     got = _run(
         EnumDodEvidenceGithubOperation.FETCH_PR_CHECKS_GREEN, repo=_REPO, pr_number=_PR
     )
 
-    spawns = log.read_text().splitlines()
-    assert any("/check-suites" in s for s in spawns), spawns
+    assert not log.exists(), log.read_text()
+    assert "commit_check_rollup" in gateway.operations, gateway.operations
     assert got.checks_green is False
 
 
@@ -353,10 +376,10 @@ def test_per_process_read_caches_stay_bounded(
     and the newest read is the one kept."""
     cache: dict[tuple[str, str], tuple[object, str, object, str]] = {}
     monkeypatch.setattr(hd_mod, "_REQUIRED_CONTEXTS_CACHE", cache, raising=False)
-    monkeypatch.setattr(hd_mod, "_gh_json", lambda *_args: ({"contexts": []}, ""))
+    reads = SimpleNamespace(required_contexts=lambda *_args: ([], "", None, ""))
     cap = hd_mod._READ_CACHE_MAX_ENTRIES
     for n in range(cap + 5):
-        hd_mod._read_required_contexts(_REPO, f"base-{n}")
+        hd_mod._read_required_contexts(reads, _REPO, f"base-{n}")
     assert len(cache) == cap
     assert (_REPO, f"base-{cap + 4}") in cache
     assert (_REPO, "base-0") not in cache

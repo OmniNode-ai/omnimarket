@@ -67,6 +67,14 @@ class EnumGithubGatewayOperation(StrEnum):
     REPO_FILE = "repo_file"
     # The open code-scanning alerts of one ref: a pull request's merge ref or a branch.
     CODE_SCANNING_ALERTS = "code_scanning_alerts"
+    # OMN-21146: the reads of the ticket node's close path (node_dod_verify).
+    PR_HEAD_FACTS = "pr_head_facts"
+    PR_FILES = "pr_files"
+    COMMIT_PARENTS = "commit_parents"
+    MERGED_PR_SEARCH = "merged_pr_search"
+    REQUIRED_CONTEXTS = "required_contexts"
+    COMMIT_CHECK_ROLLUP = "commit_check_rollup"
+    CHECK_RUN_ANNOTATIONS = "check_run_annotations"
 
 
 # Operations that read one job's log and take its window fields.
@@ -85,6 +93,8 @@ _PR_SCOPED_OPERATIONS: frozenset[EnumGithubGatewayOperation] = frozenset(
         EnumGithubGatewayOperation.PR_TEXT,
         EnumGithubGatewayOperation.MERGED_PR,
         EnumGithubGatewayOperation.PR_REVIEW_THREADS,
+        EnumGithubGatewayOperation.PR_HEAD_FACTS,
+        EnumGithubGatewayOperation.PR_FILES,
     }
 )
 # Operations scoped to one workflow run require ``run_id``.
@@ -235,6 +245,16 @@ class ModelGithubGatewayRequest(BaseModel):
         max_length=512,
         description="repo_file only: the repo-relative path of the file to read.",
     )
+    ticket_id: str | None = Field(
+        default=None,
+        pattern=r"^[A-Z][A-Z0-9]*-\d+$",
+        description="merged_pr_search only: the ticket id the PRs are searched for.",
+    )
+    check_run_id: int | None = Field(
+        default=None,
+        gt=0,
+        description="check_run_annotations only: the check run to read.",
+    )
     correlation_id: UUID = Field(
         default_factory=uuid4,
         description="Correlation ID flowing through the pipeline (auto if omitted).",
@@ -251,8 +271,9 @@ class ModelGithubGatewayRequest(BaseModel):
         ``file_path`` or an off ``include_output`` must not be sent.
         """
         data: dict[str, object] = dict(handler(self))
-        if data.get("file_path") is None:
-            data.pop("file_path", None)
+        for name in ("file_path", "ticket_id", "check_run_id"):
+            if data.get(name) is None:
+                data.pop(name, None)
         if data.get("include_output") is False:
             data.pop("include_output")
         return data
@@ -290,6 +311,21 @@ class ModelGithubGatewayRequest(BaseModel):
             raise ValueError(
                 "operation 'commit_check_runs' requires head_sha to be set."
             )
+        for operation, name, value in (
+            (EnumGithubGatewayOperation.COMMIT_PARENTS, "head_sha", self.head_sha),
+            (EnumGithubGatewayOperation.COMMIT_CHECK_ROLLUP, "head_sha", self.head_sha),
+            (EnumGithubGatewayOperation.MERGED_PR_SEARCH, "ticket_id", self.ticket_id),
+            (EnumGithubGatewayOperation.REQUIRED_CONTEXTS, "branch", self.branch),
+            (
+                EnumGithubGatewayOperation.CHECK_RUN_ANNOTATIONS,
+                "check_run_id",
+                self.check_run_id,
+            ),
+        ):
+            if self.operation is operation and value is None:
+                raise ValueError(
+                    f"operation {operation.value!r} requires {name} to be set."
+                )
         if (
             self.operation is EnumGithubGatewayOperation.COMMIT_STATUSES
             and self.head_sha is None
@@ -1029,6 +1065,134 @@ class ModelOpenPrFactsResult(_ModelBoundedList):
     prs: list[ModelOpenPrFact] = Field(default_factory=list)
 
 
+class ModelPrHeadFactsResult(BaseModel):
+    """A PR's head commit, author, labels and title (OMN-21146)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    operation: Literal["pr_head_facts"] = "pr_head_facts"
+    repo: str
+    pr_number: int
+    head_sha: str
+    author: str = ""
+    labels: list[str] = Field(default_factory=list)
+    title: str = ""
+
+
+class ModelPrFile(BaseModel):
+    """One file a PR changed, with GitHub's change status (OMN-21146)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    filename: str
+    status: str
+
+
+class ModelPrFilesResult(_ModelBoundedList):
+    """The files a PR changed; a cut list says so."""
+
+    operation: Literal["pr_files"] = "pr_files"
+    repo: str
+    pr_number: int
+    files: list[ModelPrFile] = Field(default_factory=list)
+
+
+class ModelCommitParentsResult(BaseModel):
+    """The parent commits of one commit (OMN-21146)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    operation: Literal["commit_parents"] = "commit_parents"
+    repo: str
+    head_sha: str
+    parents: list[str] = Field(default_factory=list)
+
+
+class ModelMergedPrCandidate(BaseModel):
+    """One merged PR a ticket search matched (OMN-21146)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    number: int = Field(..., gt=0)
+    title: str
+    head_ref: str
+
+
+class ModelMergedPrSearchResult(_ModelBoundedList):
+    """Merged PRs GitHub's search matches for a ticket id.
+
+    The match is GitHub's full-text one; a caller keeps only the exact tokens.
+    """
+
+    operation: Literal["merged_pr_search"] = "merged_pr_search"
+    repo: str
+    ticket_id: str
+    prs: list[ModelMergedPrCandidate] = Field(default_factory=list)
+
+
+class ModelRequiredContextsResult(BaseModel):
+    """A branch's required check names from classic protection and rulesets.
+
+    Each source is read on its own. A source that could not be read has ``None``
+    names and the failure text in its detail, so a caller tells a deleted or
+    unprotected branch from a refused credential.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    operation: Literal["required_contexts"] = "required_contexts"
+    repo: str
+    branch: str
+    classic_contexts: list[str] | None = None
+    classic_detail: str = ""
+    rule_contexts: list[str] | None = None
+    rules_detail: str = ""
+
+
+class ModelRollupCheckRun(BaseModel):
+    """One latest check run with its check suite."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    id: int
+    name: str
+    status: str
+    conclusion: str | None = None
+    completed_at: str | None = None
+    suite_id: int | None = None
+
+
+class ModelCheckSuiteBranch(BaseModel):
+    """One check suite and the branch it ran for."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    id: int
+    head_branch: str | None = None
+
+
+class ModelCommitCheckRollupResult(_ModelBoundedList):
+    """A commit's latest check runs and its check suites' branches (OMN-21146).
+
+    ``truncated`` is true when either list was cut; a caller refuses that.
+    """
+
+    operation: Literal["commit_check_rollup"] = "commit_check_rollup"
+    repo: str
+    head_sha: str
+    check_runs: list[ModelRollupCheckRun] = Field(default_factory=list)
+    check_suites: list[ModelCheckSuiteBranch] = Field(default_factory=list)
+
+
+class ModelCheckRunAnnotationsResult(_ModelBoundedList):
+    """The annotation messages of one check run (OMN-21146)."""
+
+    operation: Literal["check_run_annotations"] = "check_run_annotations"
+    repo: str
+    check_run_id: int
+    messages: list[str] = Field(default_factory=list)
+
+
 class ModelNotFoundResult(BaseModel):
     """The read's subject does not exist: GitHub answered HTTP 404 (OMN-27042).
 
@@ -1101,6 +1265,13 @@ GithubGatewayResult = Annotated[
     | ModelCodeScanningAlertsResult
     | ModelPrReviewThreadsResult
     | ModelOpenPrFactsResult
+    | ModelPrHeadFactsResult
+    | ModelPrFilesResult
+    | ModelCommitParentsResult
+    | ModelMergedPrSearchResult
+    | ModelRequiredContextsResult
+    | ModelCommitCheckRollupResult
+    | ModelCheckRunAnnotationsResult
     | ModelNotFoundResult
     | ModelRateLimitedResult,
     Field(discriminator="operation"),
@@ -1147,10 +1318,14 @@ __all__: list[str] = [
     "ModelBranchProtectionResult",
     "ModelCheckContext",
     "ModelCheckRun",
+    "ModelCheckRunAnnotationsResult",
+    "ModelCheckSuiteBranch",
     "ModelCiChecksResult",
     "ModelCodeScanningAlert",
     "ModelCodeScanningAlertsResult",
+    "ModelCommitCheckRollupResult",
     "ModelCommitCheckRunsResult",
+    "ModelCommitParentsResult",
     "ModelCommitStatus",
     "ModelCommitStatusesResult",
     "ModelGithubGatewayRequest",
@@ -1159,14 +1334,19 @@ __all__: list[str] = [
     "ModelJobLogTailResult",
     "ModelJobStep",
     "ModelMergeCommitShaResult",
+    "ModelMergedPrCandidate",
     "ModelMergedPrResult",
+    "ModelMergedPrSearchResult",
     "ModelNotFoundResult",
     "ModelOpenPrFact",
     "ModelOpenPrFactsResult",
     "ModelOpenPrSummary",
     "ModelOpenPrsResult",
     "ModelPrComment",
+    "ModelPrFile",
+    "ModelPrFilesResult",
     "ModelPrHead",
+    "ModelPrHeadFactsResult",
     "ModelPrHeadsResult",
     "ModelPrReviewThread",
     "ModelPrReviewThreadComment",
@@ -1177,7 +1357,9 @@ __all__: list[str] = [
     "ModelRelease",
     "ModelReleasesResult",
     "ModelRepoFileResult",
+    "ModelRequiredContextsResult",
     "ModelReviewGateResult",
+    "ModelRollupCheckRun",
     "ModelRunJob",
     "ModelRunJobsResult",
     "ModelTag",

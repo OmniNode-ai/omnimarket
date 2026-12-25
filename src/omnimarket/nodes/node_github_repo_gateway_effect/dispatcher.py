@@ -24,22 +24,29 @@ from omnimarket.models.model_github_gateway_io import (
 from omnimarket.nodes.node_github_repo_gateway_effect.read_operations import (
     read_artifacts,
     read_branch_protection,
+    read_check_run_annotations,
     read_ci_checks,
     read_code_scanning_alerts,
+    read_commit_check_rollup,
     read_commit_check_runs,
+    read_commit_parents,
     read_commit_statuses,
     read_job_log_fill,
     read_job_log_tail,
     read_merge_commit_sha,
     read_merged_pr,
+    read_merged_pr_search,
     read_open_pr_facts,
     read_open_prs_list,
+    read_pr_files,
+    read_pr_head_facts,
     read_pr_heads,
     read_pr_review_threads,
     read_pr_status,
     read_pr_text,
     read_releases,
     read_repo_file,
+    read_required_contexts,
     read_review_gate,
     read_run_jobs,
     read_ticket_ref,
@@ -92,6 +99,21 @@ def dispatch(
         return read_pr_review_threads(transport, request)
     if op is EnumGithubGatewayOperation.OPEN_PR_FACTS:
         return read_open_pr_facts(transport, request)
+
+    if op is EnumGithubGatewayOperation.PR_HEAD_FACTS:
+        return read_pr_head_facts(transport, request)
+    if op is EnumGithubGatewayOperation.PR_FILES:
+        return read_pr_files(transport, request)
+    if op is EnumGithubGatewayOperation.COMMIT_PARENTS:
+        return read_commit_parents(transport, request)
+    if op is EnumGithubGatewayOperation.MERGED_PR_SEARCH:
+        return read_merged_pr_search(transport, request)
+    if op is EnumGithubGatewayOperation.REQUIRED_CONTEXTS:
+        return read_required_contexts(transport, request)
+    if op is EnumGithubGatewayOperation.COMMIT_CHECK_ROLLUP:
+        return read_commit_check_rollup(transport, request)
+    if op is EnumGithubGatewayOperation.CHECK_RUN_ANNOTATIONS:
+        return read_check_run_annotations(transport, request)
 
     # PR-scoped operations: the request validator guarantees pr_number is set.
     pr_number = request.pr_number
