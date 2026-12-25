@@ -23,6 +23,7 @@ from omnimarket.handlers.overlay_store.customer_path_settings import load_store_
 from omnimarket.handlers.scm.handler_gateway_read_client import (
     HandlerGatewayReadClient,
 )
+from omnimarket.handlers.state_path import resolve_state_path
 from omnimarket.models.node_overlays.model_node_overlays import ModelPrStateReadOverlay
 from omnimarket.nodes.node_host_down_compute.handlers.handler_host_down import (
     HandlerHostDown,
@@ -1163,7 +1164,11 @@ def _runtime_host_down_ports(
     return (
         load_host_table,
         TcpHostProber(),
-        FileGrowthStreaks(Path(settings.state_path)),
+        FileGrowthStreaks(
+            resolve_state_path(
+                settings.state_path, purpose="lab host-down failure store"
+            )
+        ),
     )
 
 
