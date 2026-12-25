@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 from collections.abc import Callable
 from pathlib import Path
 
@@ -41,6 +42,11 @@ from omnimarket.nodes.node_gateway_batch_ingest_effect.event_identity import (
 from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_cloud_spool import (
     CloudSpool,
 )
+from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_ingest_https import (
+    IngestTokenUnavailableError,
+)
+
+logger = logging.getLogger(__name__)
 
 # {"records":[ ... ]} around the comma-joined records.
 _BATCH_OVERHEAD = len(b'{"records":[]}')
@@ -128,12 +134,19 @@ class HandlerHookCloudSend:
             + b"]}"
         )
         try:
+            logger.info("phase: token read")
+            door_token = self._token.token(token_ref)
+            logger.info("phase: post")
             reply = self._transport.post(
                 endpoint,
-                self._token.token(token_ref),
+                door_token,
                 body,
                 settings.request_timeout_seconds,
             )
+        except IngestTokenUnavailableError as exc:
+            # The adapter's message names the reference and the class of failure, never a value.
+            logger.warning("no door token: %s", exc)
+            return self._kept(batch, parked, None, f"no door token: {exc}")
         except (OSError, RuntimeError) as exc:
             return self._kept(batch, parked, None, f"no answer: {type(exc).__name__}")
         if reply.status == 202:
