@@ -3,7 +3,7 @@ ticket_id: OMN-26424
 title: Every setting a lane, host, CI job or image build reads is declared in overlays, and a check fails on any undeclared read
 summary: Adds node_undeclared_read_check_compute (a pure check over a unified diff and the overlay documents), a CI job and a pre-commit hook that run it, so a change that adds a read of a setting that
   no overlay declares is refused. This pull request serves AC7 only; AC1 to AC6 are the declarations in the overlays pull request of the same ticket and are bound there.
-delivers: ["AC9"]
+delivers: ["AC7"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -131,4 +131,16 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: "gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_overlay_setting_set_effect/contract.yaml?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -cF 'key: declared_build_args'"
+    cwd: .
+- id: dod-omn26424-ac7-ceiling-330
+  description: 'AC7: the tree-wide count of undeclared reads that hosted CI reports on dev at 67fa273747 is 330, and the ceiling is lowered from 331 to 330 so the check passes at that count and refuses a 331st undeclared read.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: command
+    check_value: "grep -cxF '  undeclared_reads: 330' .onex_ratchets/undeclared_read_ceiling.yaml"
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/test_undeclared_read_tree_ceiling.py -q --no-cov -n 0 -p no:randomly
     cwd: .

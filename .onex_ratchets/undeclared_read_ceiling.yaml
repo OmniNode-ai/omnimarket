@@ -10,4 +10,4 @@
 schema_version: 1
 ticket: OMN-26424
 ceiling:
-  undeclared_reads: 331
+  undeclared_reads: 330
