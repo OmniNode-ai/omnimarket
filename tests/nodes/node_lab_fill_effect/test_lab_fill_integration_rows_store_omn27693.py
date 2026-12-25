@@ -119,6 +119,7 @@ def test_lab_fill_settable_integration_rows_declares_both_keys() -> None:
     assert set(rows) == {
         "work_sources.integration_rows",
         "work_sources.integration_ledger",
+        "operator_id",
     }
     for row in rows.values():
         assert row["loader_asserted"] is False

@@ -15,13 +15,14 @@ name: "node_enola_graph_effect"
 lifecycle: experimental
 node_type: "EFFECT_GENERIC"
 runtime_profiles: [effects]
-contract_version: {major: 0, minor: 1, patch: 0}
-node_version: "0.1.0"
+contract_version: {major: 0, minor: 2, patch: 0}
+node_version: "0.2.0"
 description: >
   Index one repository at one commit with the pinned Enola release and return typed
   claims: contracts whose handler is gone, handlers no contract names, handlers no test
   reaches, code nothing or only tests use, dispatch entries with no known target, and
-  calls that no longer fit a changed signature.
+  calls that no longer fit a changed signature. For named files it also returns where the
+  first-party names they import are defined, as file and line ranges, with the unlinked ones.
 input_model:
   name: "ModelEnolaGraphRequest"
   module: "omnimarket.nodes.node_enola_graph_effect.models.model_enola_graph"

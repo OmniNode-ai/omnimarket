@@ -54,6 +54,9 @@ from omnimarket.handlers.scm.scm_branch_checkout import (
 )
 from omnimarket.handlers.venv_build_aside import fingerprint, refresh_aside
 from omnimarket.models.overlay_keys import ModelLabHostsTable
+from omnimarket.nodes.node_host_installer_registry_units.handlers.agent_wake_unit import (
+    run_agent_wake,
+)
 from omnimarket.nodes.node_host_installer_registry_units.handlers.dev_host_unit import (
     Applier,
     bootstrap_apply,
@@ -65,6 +68,9 @@ from omnimarket.nodes.node_host_installer_registry_units.handlers.installed_inpu
 from omnimarket.nodes.node_host_installer_registry_units.handlers.node_schedule_unit import (
     default_overlay,
     run_node_schedule,
+)
+from omnimarket.nodes.node_host_installer_registry_units.handlers.required_inputs import (
+    missing_required_inputs,
 )
 from omnimarket.nodes.node_host_installer_registry_units.handlers.serve_front_unit import (
     run_serve_fronts,
@@ -415,6 +421,14 @@ class HandlerRegistryUnits:
                     if isinstance(planned, ModelRegistryUnitsResult):
                         return planned
                     request = planned
+                if unit.get("kind") == "agent_wake_units":
+                    project, _ = self.project_for(request, unit)
+                    return run_agent_wake(
+                        request,
+                        unit,
+                        run=lambda command: self.run(list(command)),
+                        project=project,
+                    )
                 if unit.get("platform") == "systemd":
                     return self.dispatch_systemd(request, unit)
                 return self.dispatch(request, unit)
@@ -1795,6 +1809,20 @@ class HandlerRegistryUnits:
             config_path=str(config_path or ""),
         )
 
+    @staticmethod
+    def missing_input_line(
+        request: ModelRegistryUnitsRequest, unit: dict[str, Any]
+    ) -> str:
+        """The status line naming each required input the installed unit lacks; empty when it lacks none."""
+        label = str(unit["label"])
+        missing = missing_required_inputs(Path(request.home), unit, label)
+        if not missing:
+            return ""
+        return (
+            f"{label} MISSING INPUT: {', '.join(missing)} unset in the installed unit; its next run will refuse. "
+            f"Install {request.unit} again with the input declared\n"
+        )
+
     def status_systemd(
         self,
         request: ModelRegistryUnitsRequest,
@@ -1825,6 +1853,10 @@ class HandlerRegistryUnits:
             out += f"installed revision {recorded.get('revision')} of {recorded.get('project')}\n"
         except (OSError, ValueError):
             out += f"no install record at {record}\n"
+        line = self.missing_input_line(request, unit)
+        if line:
+            out += line
+            failed = 1
         text, differs = self.unit_text_lines(request, unit, record)
         out += text
         if differs:
@@ -1921,6 +1953,10 @@ class HandlerRegistryUnits:
             out += f"installed revision {recorded.get('revision')} of {recorded.get('project')}\n"
         except (OSError, ValueError):
             out += f"no install record at {record}\n"
+        line = self.missing_input_line(request, unit)
+        if line:
+            out += line
+            failed = 1
         return self.result(request, failed, out=out)
 
     @staticmethod
@@ -2061,9 +2097,15 @@ class HandlerRegistryUnits:
                     sha.update(hashlib.sha256(path.read_bytes()).digest())
                 digest = sha.hexdigest()
                 schedule = unit["schedule"]
-                ledger = request.ledger_path or str(
-                    Path(request.registry_root) / "docs/tracking/ROLLING_WORK_LEDGER.md"
-                )
+                # OMN-28309: only a payload whose arguments name {ledger} is handed the file.
+                ledger_environment: dict[str, str] = {}
+                ledger = ""
+                if any("{ledger}" in str(arg) for arg in payload.arguments):
+                    ledger = request.ledger_path or str(
+                        Path(request.registry_root)
+                        / "docs/tracking/ROLLING_WORK_LEDGER.md"
+                    )
+                    ledger_environment = {"ONEX_LEDGER_PATH": ledger}
                 arguments = [
                     str(arg).format(state=str(state), ledger=ledger)
                     for arg in payload.arguments
@@ -2087,7 +2129,7 @@ class HandlerRegistryUnits:
                             "OMNI_HOME": request.registry_root,
                             "USER": user,
                             "LOGNAME": user,
-                            "ONEX_LEDGER_PATH": ledger,
+                            **ledger_environment,
                             "ONEX_STATE_DIR": str(
                                 Path(request.registry_root) / ".onex_state"
                             ),

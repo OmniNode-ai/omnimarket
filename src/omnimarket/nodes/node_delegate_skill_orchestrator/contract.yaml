@@ -383,6 +383,9 @@ delegation_runtime_dispatch:
     # harness handler of node_llm_delegation_call_effect, and answered on the completed topic.
     harness_command: onex.cmd.omnimarket.delegation-harness-execute.v1
     harness_completed: onex.evt.omnimarket.delegation-harness-completed.v1
+    # OMN-18925: node_delegation_orchestrator subscribes to this routing decision. The port
+    # reads it, joining no group, so a run that gets no terminal still names its routed model.
+    routing_decision: onex.evt.omnibase-infra.routing-decision.v1
   request_message_type: omnibase-infra.delegation-request
   source_tool: delegate-skill-runtime-port
   consumer_group_prefix: delegate-skill-runtime-port
@@ -811,3 +814,8 @@ shrink_retry:
   policy_node: node_delegation_shrink_retry_compute
   caps_source: configs/task_class_contracts.v1.yaml
   formal_model: formal/delegation_shrink_retry
+
+# OMN-19260: a failed record is delivered again. The reason names what removes the double.
+failed_delivery:
+  redeliver: true
+  reason: "A second run claims by the record's delivery id (delegate_skill_command_claims): the claim is lost, so no second model call is made and at most the held answer is published again."

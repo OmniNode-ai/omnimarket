@@ -32,6 +32,9 @@ from omnimarket.models.dod_closeout_sweep import (
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.handler_dod_closeout_sweep import (
     HandlerDodCloseoutSweep,
 )
+from tests.nodes.node_dod_closeout_sweep_compute.clear_guard_facts import (
+    with_clear_facts,
+)
 from tests.runtime_local_compat import RuntimeLocal
 
 pytestmark = pytest.mark.unit
@@ -48,7 +51,9 @@ UUID_C = "22222222-3333-4444-5555-666666666666"
 
 
 def decide(**fields: Any) -> ModelDodCloseoutDecisionResult:
-    return HANDLER.handle(ModelDodCloseoutDecisionRequest.model_validate(fields))
+    return HANDLER.handle(
+        ModelDodCloseoutDecisionRequest.model_validate(with_clear_facts(fields))
+    )
 
 
 # --- recorded corpus: the node answers as the closer did --------------------------
@@ -529,7 +534,7 @@ def test_error_chain_refuses_the_new_kinds_before_the_handler_runs(
     payload: dict[str, Any], message: str
 ) -> None:
     with pytest.raises(ValidationError, match=message):
-        ModelDodCloseoutDecisionRequest.model_validate(payload)
+        ModelDodCloseoutDecisionRequest.model_validate(with_clear_facts(payload))
 
 
 # --- golden chain over the in-memory bus ------------------------------------------
@@ -538,7 +543,7 @@ def test_error_chain_refuses_the_new_kinds_before_the_handler_runs(
 async def _run(tmp_path: Path, payload: dict[str, Any]) -> RuntimeLocal:
     tmp_path.mkdir(parents=True, exist_ok=True)
     input_path = tmp_path / "request.json"
-    input_path.write_text(json.dumps(payload))
+    input_path.write_text(json.dumps(with_clear_facts(payload)))
     runtime = RuntimeLocal(
         workflow_path=NODE_DIR / "contract.yaml",
         input_path=input_path,

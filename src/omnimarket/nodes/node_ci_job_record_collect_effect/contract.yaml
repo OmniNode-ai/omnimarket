@@ -22,6 +22,17 @@ settings:
     limit_percentile: 99
     limit_headroom_factor: 1.25
     limit_round_up_minutes: 5
+    # A job cut longer ago than this is stored and not alarmed; and the bound on each docker or git read.
+    alarm_max_age_hours: 24
+    read_timeout_seconds: 60
+    # The limit GitHub applies to a job that declares none.
+    undeclared_job_limit_minutes: 360
+    # A probe reads this many newest logs, seen or not, and writes and sends nothing.
+    probe_log_sample: 1
+    # The host unit ends a tick at 540 s: a tick stops starting log reads once this much of it has passed.
+    tick_read_budget_seconds: 300
+    # The tick stops starting alarm deliveries once this much of it has passed, leaving the last one room to finish.
+    tick_alarm_budget_seconds: 420
 
 handler:
   module: omnimarket.nodes.node_ci_job_record_collect_effect.handlers.handler_ci_job_record_collect

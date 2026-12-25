@@ -191,7 +191,9 @@ SCHEDULABLE_VERBS = (
     "container-restarts",
     "failed-jobs",
     "k3s-datastore",
+    "node-unreachable",
     "handoff-refusal-unanswered",
+    "house-route-drift",
     "idle-runner-waiting-job",
     "lab-pass-receipt",
     "stale-indeterminate",
@@ -289,6 +291,17 @@ class ModelK3sDatastoreSettings(BaseModel):
         return self
 
 
+class ModelNodeUnreachableSettings(BaseModel):
+    """The node-unreachable condition (OMN-27589): how the cluster is read and the bound on one read."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The argv prefix that reaches kubectl where the lab cluster is. Its identity needs ``get`` on ``nodes/proxy``.
+    kubectl_command: tuple[str, ...] = Field(min_length=1)
+    #: The bound on one command.
+    timeout_seconds: float = Field(gt=0)
+
+
 class ModelHandoffRefusalUnansweredSettings(BaseModel):
     """The handoff-refusal-unanswered condition (OMN-23242): whose notices, how long unanswered, how far back."""
 
@@ -314,6 +327,19 @@ class ModelHandoffRefusalUnansweredSettings(BaseModel):
         if self.lookback_seconds <= self.unanswered_after_seconds:
             raise ValueError("lookback_seconds must exceed unanswered_after_seconds")
         return self
+
+
+class ModelHouseRouteDriftSettings(BaseModel):
+    """The house-route-drift condition (OMN-23906): how the house rows are read, and how long each read may take."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The argv that runs the query it is given on standard input against the routing overlay's database.
+    rows_command: tuple[str, ...] = Field(min_length=1)
+    #: The bound on the one rows read.
+    timeout_seconds: float = Field(gt=0)
+    #: The bound on one server's ``/models`` read.
+    probe_timeout_seconds: float = Field(gt=0)
 
 
 class ModelIdleRunnerSettings(BaseModel):
@@ -673,6 +699,10 @@ class ModelLabAlarmOverlay(BaseModel):
     failed_jobs: ModelFailedJobsSettings | None = None
     #: Read by the k3s-datastore verbs alone; absent, the other verbs run and these refuse it themselves.
     k3s_datastore: ModelK3sDatastoreSettings | None = None
+    #: Read by the node-unreachable verbs alone; absent, the other verbs run and these refuse it themselves.
+    node_unreachable: ModelNodeUnreachableSettings | None = None
+    #: Read by the house-route-drift verbs alone; absent, the other verbs run and these refuse it themselves.
+    house_route_drift: ModelHouseRouteDriftSettings | None = None
     #: Read by the idle-runner-waiting-job verbs alone; absent, the other verbs run and these refuse it themselves.
     idle_runner_waiting_job: ModelIdleRunnerSettings | None = None
     #: Read by the handoff-refusal-unanswered verbs alone; absent, the other verbs run and these refuse it themselves.
@@ -733,6 +763,7 @@ __all__ = [
     "ModelFailedJobsSettings",
     "ModelGroupDerivation",
     "ModelHandoffRefusalUnansweredSettings",
+    "ModelHouseRouteDriftSettings",
     "ModelHygieneHost",
     "ModelHygieneLastRunStaleSettings",
     "ModelIdleRunnerSettings",
@@ -747,6 +778,7 @@ __all__ = [
     "ModelLaneCensusSettings",
     "ModelManifestResilience",
     "ModelManifestSettings",
+    "ModelNodeUnreachableSettings",
     "ModelOnexDevImageStaleSettings",
     "ModelRequiredSuccess",
     "ModelStaleIndeterminateSettings",

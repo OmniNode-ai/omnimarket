@@ -28,6 +28,8 @@ default.
 no value, or a value with no placeholder, is refused. The ``__GPU_MEMORY_UTILIZATION__`` placeholder is computed from the
 unit's ``gpu_budget`` measurements. A unit that declares ``serving: true`` must have a ``Restart=`` line in its systemd
 unit file whose value is in the contract's ``restart_policies``; this check runs before the sha256 pin check.
+A unit that declares ``card_memory`` is refused, before anything is written, when its GPU cannot hold the declared
+size of every unit placed on it plus what undeclared processes hold there (``card-over-budget``).
 A file entry may carry its payload inline via ``content`` instead of a ``source`` file name; the bytes are the UTF-8
 encoding of that string and the same rendering, pin and serving checks apply.
 
@@ -65,6 +67,7 @@ import yaml
 from pydantic import ValidationError
 
 from omnimarket.models.model_net_units_overlay import (
+    ModelNetUnitDeclaration,
     ModelNetUnitsOverlay,
 )
 from omnimarket.models.secret_store.model_secret_store_overlay import (
@@ -198,6 +201,7 @@ class UnitPlan:
     active_services: list[str] = field(default_factory=list)
     package: str = ""
     binaries: list[str] = field(default_factory=list)
+    keeps_running: bool = False
 
 
 @dataclass(frozen=True)
@@ -239,6 +243,7 @@ class HandlerNetUnits:
         self.contract = contract if contract is not None else load_contract()
         self.secret_reader = secret_reader
         self.secret_store: ModelSecretStoreOverlay | None = None
+        self.overlay_units: dict[str, ModelNetUnitDeclaration] = {}
 
     # ------------------------------------------------------------------ entry
 
@@ -255,10 +260,11 @@ class HandlerNetUnits:
                 return self.package_unit(request, plan)
             if request.mode == "status":
                 return self.status(request, plan)
-            if request.mode == "dry-run":
-                return self.dry_run(request, plan)
             if request.mode == "uninstall":
                 return self.uninstall(request, plan)
+            self.check_card(request)
+            if request.mode == "dry-run":
+                return self.dry_run(request, plan)
             return self.install(request, plan)
         except RefusalError as refusal:
             return self.result(
@@ -292,15 +298,15 @@ class HandlerNetUnits:
                 f"{units_file}: schema must be {self.contract['overlay']['schema']}",
             )
         try:
-            self.secret_store = ModelNetUnitsOverlay.model_validate(
-                document
-            ).secret_store
+            overlay_document = ModelNetUnitsOverlay.model_validate(document)
         except ValidationError as exc:
             paths = [
                 ".".join(str(p) for p in err["loc"])
                 for err in exc.errors(include_input=False)
             ]
             raise RefusalError("overlay-invalid", "; ".join(paths)) from exc
+        self.secret_store = overlay_document.secret_store
+        self.overlay_units = overlay_document.units
         unit = (document.get("units") or {}).get(request.unit)
         if unit is None:
             raise RefusalError(
@@ -341,6 +347,7 @@ class HandlerNetUnits:
             service=service,
             slice=slice_name,
             restart=str(spec.get("restarts_service") or ""),
+            keeps_running=bool(spec.get("keeps_running")),
         )
         plan.serving = bool(unit.get("serving"))
         plan.gpu_budget = unit.get("gpu_budget")
@@ -355,6 +362,92 @@ class HandlerNetUnits:
         if spec.get("needs_slice"):
             self.check_slice(request, plan, spec)
         return plan
+
+    def check_card(self, request: ModelNetUnitsRequest) -> None:
+        """Refuse a unit that declares card memory when its GPU cannot hold it (OMN-28167).
+
+        The card's claim is the declared size of every unit this document places on it on this host, plus what
+        processes of no such unit hold there now: a server that is declared nowhere still takes its share. Nothing is
+        stopped or shrunk.
+        """
+        units = self.overlay_units
+        wanted = units[request.unit].card_memory
+        if wanted is None:
+            return
+        rule = self.contract["card"]
+        total_gib: float | None = None
+        uuids: dict[str, str] = {}
+        for index, uuid_, total in self.card_readings(rule["cards_query"], 3):
+            uuids[index] = uuids[uuid_] = uuid_
+            if wanted.card in (index, uuid_):
+                total_gib = float(total) / 1024
+        if total_gib is None:
+            raise RefusalError(
+                "card-not-found", f"this host has no GPU {wanted.card!r}"
+            )
+        card = uuids[wanted.card]
+        declared = {
+            name: unit
+            for name, unit in units.items()
+            if request.host_name in unit.hosts
+            and unit.card_memory
+            and uuids.get(unit.card_memory.card) == card
+        }
+        services = {
+            name
+            for unit in declared.values()
+            for name in (
+                unit.service,
+                *unit.active_services,
+                *(Path(entry.destination).name for entry in unit.files),
+            )
+            if name.endswith(".service")
+        }
+        claims = {
+            name: unit.card_memory.resident_gib
+            for name, unit in declared.items()
+            if unit.card_memory
+        }
+        for pid, uuid_, used in self.card_readings(rule["processes_query"], 3):
+            if uuid_ != card:
+                continue
+            owner = self.process_unit(pid)
+            if owner not in services:
+                claims[owner] = claims.get(owner, 0.0) + float(used) / 1024
+        claimed = sum(claims.values())
+        if claimed > total_gib:
+            shares = ", ".join(f"{name} {size:.1f}" for name, size in claims.items())
+            raise RefusalError(
+                "card-over-budget",
+                f"{request.unit} does not fit GPU {wanted.card}: {claimed:.1f} GiB claimed of {total_gib:.1f} GiB"
+                f" ({shares})",
+            )
+
+    def card_readings(self, argv: list[str], fields: int) -> list[list[str]]:
+        done = self.run([str(part) for part in argv])
+        rows = [
+            [cell.strip() for cell in line.split(",")]
+            for line in done.stdout.splitlines()
+            if line.strip()
+        ]
+        if done.returncode or any(len(row) != fields for row in rows):
+            raise RefusalError(
+                "card-unreadable", f"{argv[0]} did not answer: {done.stderr.strip()}"
+            )
+        return rows
+
+    def process_unit(self, pid: str) -> str:
+        """The service whose cgroup holds the process, or ``pid <n>`` when no service does."""
+        try:
+            cgroups = (self.fs_root / "proc" / pid / "cgroup").read_text(
+                encoding="utf-8"
+            )
+        except OSError:
+            return f"pid {pid}"
+        for part in reversed(cgroups.strip().split("/")):
+            if part.endswith(".service"):
+                return part
+        return f"pid {pid}"
 
     def check_package(
         self, request: ModelNetUnitsRequest, unit: dict[str, Any], plan: UnitPlan
@@ -927,11 +1020,51 @@ class HandlerNetUnits:
         todo = [item for item in plan.files if item.state != "identical"]
         if plan.slice:
             return self.install_slice(request, plan, todo)
+        if plan.keeps_running:
+            return self.install_keeping_running(request, plan, todo)
         if plan.service:
             return self.install_service(request, plan, todo)
         if plan.restart:
             return self.install_restarted(request, plan, todo)
         return self.install_dropins(request, plan, todo)
+
+    def install_keeping_running(
+        self, request: ModelNetUnitsRequest, plan: UnitPlan, todo: list[FilePlan]
+    ) -> ModelNetUnitsResult:
+        """Write a packaged service's drop-ins and start it when it is enabled and down; never restart or stop it."""
+        out = ""
+        for item in todo:
+            self.write(item.path, item.data, item.mode, item.group)
+            out += f"wrote {item.destination} (sha256 {item.digest})\n"
+        if todo:
+            self.systemctl("daemon-reload")
+        if self.enabled_and_down(plan.service):
+            self.systemctl("start", plan.service)
+            out += f"started {plan.service}\n"
+            if not self.is_active(plan.service):
+                return self.result(
+                    request,
+                    1,
+                    out=out,
+                    error=f"{plan.service} is not active after the start\n",
+                    plan=plan,
+                    changed=True,
+                )
+        if not out:
+            out = f"no change: {plan.name} already matches its declaration\n"
+            return self.result(request, 0, out=out, plan=plan)
+        return self.result(request, 0, out=out, plan=plan, changed=True)
+
+    def enabled_and_down(self, service: str) -> bool:
+        """A loaded, enabled service that is not running; a disabled or absent one is left as it is."""
+        read = self.slice_properties(
+            service, ["LoadState", "UnitFileState", "ActiveState"]
+        )
+        return (
+            read.get("LoadState") == "loaded"
+            and read.get("UnitFileState") == "enabled"
+            and read.get("ActiveState") in ("inactive", "failed")
+        )
 
     def install_service(
         self, request: ModelNetUnitsRequest, plan: UnitPlan, todo: list[FilePlan]
@@ -1178,6 +1311,12 @@ class HandlerNetUnits:
             if present:
                 self.systemctl("restart", plan.restart)
                 out += f"restarted {plan.restart}\n"
+        elif plan.keeps_running:
+            for item in present:
+                self.remove(item.path)
+                out += f"removed {item.destination}\n"
+            if present:
+                self.systemctl("daemon-reload")
         elif plan.service:
             if present:
                 self.systemctl("disable", "--now", plan.service)
@@ -1314,11 +1453,11 @@ class HandlerNetUnits:
         return None
 
     def needs_start(self, plan: UnitPlan) -> bool:
-        return (
-            bool(plan.service)
-            and all(i.state == "identical" for i in plan.files)
-            and not self.is_active(plan.service)
-        )
+        if not plan.service or any(i.state != "identical" for i in plan.files):
+            return False
+        if plan.keeps_running:
+            return self.enabled_and_down(plan.service)
+        return not self.is_active(plan.service)
 
     def write(self, path: Path, data: bytes, mode: int, group: str = "root") -> None:
         if self.sudo:

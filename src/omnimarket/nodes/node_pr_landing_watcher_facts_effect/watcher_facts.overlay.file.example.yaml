@@ -12,6 +12,9 @@ owner: OmniNode-ai
 unclassified_red_class: product
 written_topic: onex.evt.omnimarket.pr-landing-watcher-facts-written.v1
 failed_topic: onex.evt.omnimarket.pr-landing-watcher-facts-failed.v1
+# OMN-20866: unset publishes no goal judgment. The file backend only journals events, so the
+# lander receives nothing until a publisher puts them on the bus.
+# goal_judged_topic: onex.evt.omnimarket.pr-landing-goal-judged.v1
 floor_piece: 9
 watcher_max_age_seconds: 900
 watcher_state_path: $OMNIBASE_PATH/.claude_scratch/pr-watcher/state.json

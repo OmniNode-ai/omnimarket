@@ -10,7 +10,10 @@ description: >-
   The sprint closer. Reads each open ticket of the current sprint once against its checks and sets it Done only when
   every acceptance criterion is met by a passing dod_verify check of the kind its falsifier asks for: a behaviour
   check that ran the tests the falsifier names; a draft binding binds nothing. A criterion whose falsifier the checks cannot be told to answer stays
-  open. A merged pull request naming the ticket finds it and proves no criterion, so it never closes one. A ticket of a collaborator, or one whose assignee was not read, gets an evidence comment and keeps its state.
+  open. A ticket that passes this rule is set Done only when node_dod_closeout_sweep_compute, asked with facts read
+  live (ticket children, attachments and history, pull request state, merges, runtime receipts, the exclusion list and
+  the verdict a reopened Done rested on), answers that it may close; a refusal, an error, no answer or an unread fact
+  holds the ticket and names itself. A merged pull request naming the ticket finds it and proves no criterion, so it never closes one. A ticket of a collaborator, or one whose assignee was not read, gets an evidence comment and keeps its state.
   The state changes first and the Done comment follows only when the ticket reads back Done; a ticket left gets one
   comment naming what is missing, written again only when that changes. The rule lives
   once, in handler_sprint_closer_eligibility.decide_eligibility. On Temporal the run is one workflow: one activity
@@ -33,6 +36,14 @@ dependencies:
   - name: omnimarket.nodes.node_dod_verify
     dependency_type: internal
     description: "each ticket's checks come from its declared CLI (python -m omnimarket.nodes.node_dod_verify), run as a process."
+    required: true
+  - name: omnimarket.nodes.node_dod_closeout_sweep_compute
+    dependency_type: internal
+    description: "the flip decision asked before any Done, its carried refusals and its pull request readers."
+    required: true
+  - name: omnimarket.nodes.node_ticket_closer_scheduled_effect
+    dependency_type: internal
+    description: "the merge reader, the verifier reading and the runtime receipts the decision request is made from."
     required: true
   - name: temporalio
     dependency_type: library
@@ -82,8 +93,26 @@ sprint_closer:
   actor: "sprint-closer-workflow (no model)"
   activity_timeout_seconds: 1200
   activity_max_attempts: 3
+  # Where the host keeps its copies of the settings store's records; the exclusion list is read from its copy there when
+  # the process declares no store. How old a copy may be is its stale_after_s in the host's keep list record.
+  store_snapshot_root: ~/.local/state/onex/overlay-store
 # The closer reads SEEN RUNNING from the floor_integration_rows snapshot topic on the bus (no ledger file, no host-declared reader).
 env_dependencies:
+  ONEX_PR_WATCHER_STATE:
+    required: false
+    default: ""
+    description: >-
+      The PR watcher's state file; unset means .claude_scratch/pr-watcher/state.json under the registry root. A state
+      that is absent or older than the scope overlay's bounds is unread, which holds every Done.
+  ONEX_SETTINGS_STORE_KIND:
+    required: false
+    default: ""
+    description: >-
+      Names the settings store, with that kind's own inputs. The exclusion list is the store's
+      sprint_closer_exclusions record (excluded_ticket_ids, required, may be empty). A declared store is read directly,
+      and no record or no answer is unread. With none declared, the host's copy of the record under
+      sprint_closer.store_snapshot_root is read; no copy, a damaged copy, a copy the host's keep list gives no bound, or
+      one last refreshed longer ago than that bound is unread. An unread list holds every Done.
   DOD_VERIFY_CHECK_TIMEOUT_S:
     required: false
     default: "240"
@@ -103,7 +132,7 @@ env_dependencies:
   ONEX_SPRINT_CLOSER_INTEGRATION_ROWS_WINDOW_S:
     required: false
     default: "5"
-    description: "Seconds one read of the projection topic listens from the earliest retained offset."
+    description: "Seconds one read of the projection topic to its end may take."
   ONEX_SPRINT_CLOSER_BATCH_WIDTH:
     required: false
     default: "4"
@@ -133,4 +162,4 @@ env_dependencies:
     default: "4320"
     description: >-
       Read by the worker. Seconds after which a run starts no new batch: two thirds of the 6480 s execution timeout of the 2-hour
-      schedule. The tickets not reached are named in the result and read first in the next run.
+      schedule. The tickets not reached are named in the result and read in the next run, after any unread ticket.

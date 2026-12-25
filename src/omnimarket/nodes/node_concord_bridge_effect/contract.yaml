@@ -37,6 +37,9 @@ runtime_dispatch:
 event_bus:
   subscribe_topics: []
   publish_topics: []
+# How long the MCP side's loop waits for input before it looks at its deadlines again (OMN-28228).
+client_loop:
+  select_timeout_seconds: 0.1
 # The values in force when the settings store holds no record of this node. A change is a set in the store (overlay
 # node_concord_bridge_effect), never a file edit. kubeconfig has no default: it names a file of one machine.
 settings_defaults:
