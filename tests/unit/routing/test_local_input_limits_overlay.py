@@ -189,6 +189,25 @@ def test_required_ceiling_names_the_key_of_an_unnamed_pair() -> None:
         required_input_ceiling(_CODER, "no_such_class")
 
 
+def test_unnamed_summarization_limit_refusal_names_the_settings_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A local-coder summarization with the key unset is refused by settings key, not by a packaged value."""
+    data = yaml.safe_load(_FIXTURE_OVERLAY.read_text(encoding="utf-8"))
+    data["input_ceilings"][_CODER].pop("summarization", None)
+    root = tmp_path / "overlay_roots"
+    target = root / "node_delegation_code_budget_compute" / "overlay.yaml"
+    target.parent.mkdir(parents=True)
+    target.write_text(yaml.safe_dump(data), encoding="utf-8")
+    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(root))
+    with pytest.raises(InputLimitNotDeclaredError) as raised:
+        required_input_ceiling(_CODER, "summarization")
+    message = str(raised.value)
+    assert f"settings key {_KEY}.{_CODER}.summarization is not set" in message
+    assert "node_delegation_code_budget_compute" in message
+    assert "packaged" not in message
+
+
 def test_backend_the_overlay_does_not_name_keeps_its_own_declaration() -> None:
     """A local backend of a customer's own, absent from the overlay, is not held to a house value."""
     assert required_input_ceiling("customer-local", "document") is None

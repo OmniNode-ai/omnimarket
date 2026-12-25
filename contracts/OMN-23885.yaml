@@ -7,7 +7,7 @@ interface_change: true
 interfaces_touched:
 - public_api
 delivers:
-- AC5
+- AC6
 requirements:
 - id: req-omn23885-overlay-window
   statement: The local rungs' input window and the local backends' dispatch budget are read from the code budget overlay, with no packaged value.
@@ -34,6 +34,11 @@ requirements:
   acceptance:
   - id: AC5
     statement: 'AC5: the size of prompt each local model server may be offered comes from that server (its stated window and its own token count) or from the settings store, no table of server names is left in input_token_bound.py, and a 70,000 character code prompt is offered to every local server whose window holds it -- falsifier: uv run pytest tests/unit/routing/test_local_input_limits_overlay.py -q -k large_prompt_offered_to_every_fitting_server fails at the merge base'
+- id: req-omn23885-unset-key-refusal
+  statement: A local-coder summarization reads its input limit from the settings store, and an unset limit is refused by its settings key.
+  acceptance:
+  - id: AC6
+    statement: 'AC6: a summarization delegation to the local coder reads its input limit from the settings store and a missing one names the settings key in its refusal -- falsifier: a unit test with the key unset reads the packaged-value text at the merge base'
 evidence_requirements:
 - kind: tests
   description: The local input limit tests build the routing ladder from the packaged contract and an in-memory overlay root; no endpoint is called.
@@ -125,4 +130,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/delegation/test_omn23885_reserve_only_for_offered_rungs.py -q --no-cov --tb=line
+    cwd: .
+- id: dod-omn23885-ac6-settings-key
+  description: AC6 with the local-coder summarization key unset the refusal names the settings key and carries no packaged-value text.
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/routing/test_local_input_limits_overlay.py -q --no-cov --tb=line -k unnamed_summarization
     cwd: .

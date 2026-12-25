@@ -208,8 +208,8 @@ def required_input_ceiling(
     names no ceiling for the backend at all: the backend's own declaration then
     stands (a local backend of a customer's own is not held to a house value).
     A backend the overlay names with the class missing raises
-    :class:`InputLimitNotDeclaredError` naming the key, because the local input
-    limit has no packaged value to fall back to.
+    :class:`InputLimitNotDeclaredError` naming the settings key to set; nothing
+    in the package stands in for it.
     """
     try:
         overlay = _load_code_budget_overlay(environ, store=store, files=files)
@@ -222,8 +222,8 @@ def required_input_ceiling(
     )
     if ceiling is None:
         raise InputLimitNotDeclaredError(
-            f"{input_ceiling_overlay_key(backend_id, task_type)}: the local input "
-            "limit has no packaged value"
+            f"settings key {input_ceiling_overlay_key(backend_id, task_type)} is not "
+            f"set in the {CODE_BUDGET_OVERLAY_ID} overlay; set it in the settings store"
         )
     return ceiling
 
