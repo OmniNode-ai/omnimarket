@@ -4,11 +4,16 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+from typing import cast, get_args
+from urllib.parse import unquote, urlsplit
+
 import pytest
 
 from omnimarket.nodes.node_lab_alarm.adapters.db_standby_adapters import (
     InMemoryDbPrimaryReader,
     InMemoryDbStandbySettings,
+    PostgresDbPrimaryReader,
 )
 from omnimarket.nodes.node_lab_alarm.adapters.inmemory_adapters import (
     InMemoryGrowthStreaks,
@@ -24,10 +29,17 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_db_standby import (
     ModelDbStandbyResult,
     ModelDbStandbySettings,
 )
+from omnimarket.nodes.node_lab_alarm.overlay import (
+    ModelAlarmBackend,
+    ModelLabAlarmOverlay,
+)
+from omnimarket.nodes.node_lab_alarm.protocols import DbStandbyUnreadableError
 from omnimarket.nodes.node_lab_alarm.runtime_lab_alarm_db_standby import (
     ModelDbStandbyPorts,
+    db_standby_ports,
     run_db_standby,
 )
+from omnimarket.projection import postgres_read_database
 
 pytestmark = pytest.mark.unit
 
@@ -190,3 +202,31 @@ def test_the_limits_are_settable_one_at_a_time() -> None:
 
     keys = {s.key for s in _declared() if s.overlay_id == "node_lab_alarm_db_standby"}
     assert keys == {"standby", "max_behind_bytes", "max_retained_wal_bytes"}
+
+
+@pytest.mark.parametrize(
+    "backend", get_args(ModelAlarmBackend.model_fields["backend"].annotation)
+)
+def test_every_declared_backend_has_its_adapters(backend: str) -> None:
+    overlay = SimpleNamespace(bus=SimpleNamespace(backend=backend))
+    source = db_standby_ports(cast(ModelLabAlarmOverlay, overlay)).settings_source
+    assert isinstance(source, InMemoryDbStandbySettings) is (backend == "inmemory")
+
+
+def test_a_password_with_url_characters_reaches_the_connector_quoted_and_never_the_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dialled: list[str] = []
+
+    def refuse(dsn: str, *, connect_timeout: int) -> None:
+        dialled.append(dsn)
+        raise OSError(dsn)
+
+    monkeypatch.setenv("EXAMPLE_PASSWORD_REF", "a/b@c:d")
+    monkeypatch.setattr(postgres_read_database, "connect_read_only", refuse)
+    with pytest.raises(DbStandbyUnreadableError) as caught:
+        PostgresDbPrimaryReader().read(_settings())
+    assert urlsplit(dialled[0]).hostname == "example-primary"
+    assert unquote(urlsplit(dialled[0]).password or "") == "a/b@c:d"
+    assert "a/b" not in str(caught.value)
+    assert "a%2Fb" not in str(caught.value)

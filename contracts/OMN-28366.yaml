@@ -2,14 +2,16 @@
 # SPDX-License-Identifier: MIT
 schema_version: "1.0.0"
 ticket_id: "OMN-28366"
-title: "The lab alarm reports a database standby that stops or falls behind"
+title: "A database standby's password comes from the store, and the lab alarm reports a standby that stops or falls behind"
 summary: >-
   node_lab_alarm gains the db-standby condition. It reads the primary's replication slots over one read-only login and
   alarms when the declared standby is missing, not connected, behind its byte limit or has lost the log it needs, when
   any slot makes the primary keep more log than the retained limit, and when max_slot_wal_keep_size is unbounded. The
   login and the limits are the settings store record node_lab_alarm_db_standby. Settings or a primary that cannot be read
-  are INDETERMINATE. This change delivers AC4; the ticket's other criteria are not here.
-delivers: ["AC4"]
+  are INDETERMINATE. The secret store node also generates the password of the standby's replication login itself,
+  create-only, and writes that stored key to a file for the standby. This change delivers AC3 and AC4; the ticket's other
+  criteria are not here.
+delivers: ["AC3", "AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -19,7 +21,15 @@ requirements:
     acceptance:
       - id: "AC4"
         statement: "AC4: node_lab_alarm alarms when the database standby stops or falls behind its limit and when the primary keeps more write-ahead log for a slot than its limit -- falsifier: uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_db_standby.py -q fails at the merge base and when any breach is read as OK"
+  - id: "req-omn28366-standby-password"
+    statement: "The generated password and the file handed to the standby are one stored key."
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: the secret store node generates the replication login's password itself, create-only, and writes the same stored key to the standby's file -- falsifier: uv run pytest tests/nodes/node_secret_store_effect/test_lab_dev_database_standby_key.py -q fails at the merge base and passes on the change"
 evidence_requirements:
+  - kind: "tests"
+    description: "The generated key and the file binding name one stored key."
+    command: "uv run --frozen pytest tests/nodes/node_secret_store_effect/test_lab_dev_database_standby_key.py -q"
   - kind: "tests"
     description: "Each breach alarms after it persists; an unread primary is never OK."
     command: "uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_db_standby.py -q"
@@ -39,6 +49,22 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_db_standby.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28366-standby-password"
+    description: "The generated key and the file binding name the same folder and key, and no other binding shares it."
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_secret_store_effect/test_lab_dev_database_standby_key.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28366-deploy-head-content-store"
+    description: "Deploy-gate evidence, read from the pushed head on GitHub: the head's store contract carries the binding."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_secret_store_effect/contract.yaml?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'lab_dev_database_standby_password:' > /dev/null"
         cwd: "."
   - id: "dod-omn28366-deploy-head-content"
     description: >-

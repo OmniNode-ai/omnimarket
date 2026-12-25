@@ -48,6 +48,7 @@ _OPERATIONS = {
     "handoff_refusal_unanswered",
     "house_route_drift",
     "idle_runner_waiting_job",
+    "delegation_queue_wait",
 }
 _BOOT_INJECTABLE = {"event_bus", "container", "ownership_query"}
 

@@ -4,9 +4,9 @@
 
 from __future__ import annotations
 
-import importlib
 from contextlib import closing
 from typing import Any
+from urllib.parse import quote
 
 from omnimarket.inference.secret_store_resolver import resolve_api_key
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_db_standby import (
@@ -49,39 +49,42 @@ class StoreDbStandbySettings:
             ) from None
 
 
+def _dsn(settings: ModelDbStandbySettings, password: str) -> str:
+    user, secret, database = (
+        quote(part, safe="") for part in (settings.db_user, password, settings.database)
+    )
+    return f"postgresql://{user}:{secret}@{settings.host}:{settings.port}/{database}"
+
+
 class PostgresDbPrimaryReader:
     """Three reads on one read-only connection; the password is resolved by reference at the moment of the read."""
 
     def read(self, settings: ModelDbStandbySettings) -> ModelDbPrimaryReading:
-        # psycopg2 ships no type stubs; load it as Any rather than suppress the import.
-        psycopg2: Any = importlib.import_module("psycopg2")
+        # Imported at the read, as every node reader does: the driver stays behind the package's one read-only boundary.
+        from omnimarket.projection.postgres_read_database import connect_read_only
+
         try:
             password = resolve_api_key(settings.password_ref)
             if password is None:
                 raise DbStandbyUnreadableError("the password reference is empty")
             with (
                 closing(
-                    psycopg2.connect(  # no-contract-check: read boundary, every value from the settings store
-                        host=settings.host,
-                        port=settings.port,
-                        dbname=settings.database,
-                        user=settings.db_user,
-                        password=password.get_secret_value(),
+                    connect_read_only(
+                        _dsn(settings, password.get_secret_value()),
                         connect_timeout=settings.connect_timeout_seconds,
                     )
-                ) as connection
+                ) as connection,
+                connection.cursor() as cursor,
             ):
-                connection.set_session(readonly=True, autocommit=True)
-                with connection.cursor() as cursor:
-                    cursor.execute(_RECOVERY_SQL)
-                    in_recovery = bool(cursor.fetchone()[0])
-                    cursor.execute(_BOUND_SQL)
-                    setting, unit = cursor.fetchone()
-                    slots: list[Any] = []
-                    if not in_recovery:
-                        # pg_current_wal_lsn() raises on a standby, so the slots are read on a primary only.
-                        cursor.execute(_SLOTS_SQL)
-                        slots = cursor.fetchall()
+                cursor.execute(_RECOVERY_SQL)
+                in_recovery = bool(cursor.fetchone()[0])
+                cursor.execute(_BOUND_SQL)
+                setting, unit = cursor.fetchone()
+                slots: list[Any] = []
+                if not in_recovery:
+                    # pg_current_wal_lsn() raises on a standby, so the slots are read on a primary only.
+                    cursor.execute(_SLOTS_SQL)
+                    slots = cursor.fetchall()
         except DbStandbyUnreadableError:
             raise
         except (
