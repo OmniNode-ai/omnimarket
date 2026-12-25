@@ -56,6 +56,13 @@ operations:
   - name: remove_criterion
     description: >
       Remove one criterion line, named by its exact current text; of identical twins one stays.
+# OMN-27938: without this the runtime awaits each command inside its poll loop, so a Done
+# write, which runs its check inside the call, held every ticket read behind it. Writes are
+# still one at a time (the handler's lock). A write waiting for that lock holds a place, so
+# a read waits only when this many records are unfinished.
+consume_concurrency:
+  max_in_flight_records: 32
+
 descriptor:
   node_archetype: effect
   purity: impure
