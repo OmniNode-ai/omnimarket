@@ -103,6 +103,12 @@ description: >
   container or the manifest cannot be read or the lane declares no bound: an unreadable source never reads as healthy, and it
   dominates an alarm found on the containers that could be read.
 
+  The db-standby condition (HandlerDbStandby, verb db-standby, OMN-28366) reads a database primary's replication slots over one
+  read-only login. It is ALARM when the declared standby's slot is missing, has lost the log it needs, is not connected, or is
+  behind its byte limit; when any slot makes the primary keep more log than the retained limit; and when
+  max_slot_wal_keep_size is unbounded. A subject alarms after persist_runs consecutive runs. The login and every limit are the
+  settings store's record node_lab_alarm_db_standby; settings or a primary that cannot be read are INDETERMINATE.
+
   The failed-jobs condition (HandlerFailedJobs, verb failed-jobs, OMN-28033) reads the Jobs of every lab Kubernetes namespace the
   overlay lists (kubectl through the overlay's kubectl command), so a CronJob whose Job turns red (the lab projection writer restart
   alarm, the lab database reconcile) reaches the alarm router and not only a Job list. It is ALARM for each CronJob (or bare Job)
@@ -208,6 +214,10 @@ cli_handlers:
     handler:
       name: HandlerFailedJobs
       module: omnimarket.nodes.node_lab_alarm.handlers.handler_failed_jobs
+  - operation: db_standby
+    handler:
+      name: HandlerDbStandby
+      module: omnimarket.nodes.node_lab_alarm.handlers.handler_db_standby
   - operation: k3s_datastore
     handler:
       name: HandlerK3sDatastore
@@ -329,6 +339,10 @@ topics:
   container_restarts_run_started: onex.evt.omnimarket.lab-alarm-container-restarts-started.v1
   container_restarts_run_completed: onex.evt.omnimarket.lab-alarm-container-restarts-completed.v1
   container_restarts_run_failed: onex.evt.omnimarket.lab-alarm-container-restarts-failed.v1
+  db_standby_requested: onex.cmd.omnimarket.lab-alarm-db-standby-requested.v1
+  db_standby_run_started: onex.evt.omnimarket.lab-alarm-db-standby-started.v1
+  db_standby_run_completed: onex.evt.omnimarket.lab-alarm-db-standby-completed.v1
+  db_standby_run_failed: onex.evt.omnimarket.lab-alarm-db-standby-failed.v1
   failed_jobs_requested: onex.cmd.omnimarket.lab-alarm-failed-jobs-requested.v1
   failed_jobs_run_started: onex.evt.omnimarket.lab-alarm-failed-jobs-started.v1
   failed_jobs_run_completed: onex.evt.omnimarket.lab-alarm-failed-jobs-completed.v1
@@ -374,6 +388,9 @@ externally_consumed_topics:
   - onex.evt.omnimarket.lab-alarm-container-restarts-started.v1
   - onex.evt.omnimarket.lab-alarm-container-restarts-completed.v1
   - onex.evt.omnimarket.lab-alarm-container-restarts-failed.v1
+  - onex.evt.omnimarket.lab-alarm-db-standby-started.v1
+  - onex.evt.omnimarket.lab-alarm-db-standby-completed.v1
+  - onex.evt.omnimarket.lab-alarm-db-standby-failed.v1
   - onex.evt.omnimarket.lab-alarm-failed-jobs-started.v1
   - onex.evt.omnimarket.lab-alarm-failed-jobs-completed.v1
   - onex.evt.omnimarket.lab-alarm-failed-jobs-failed.v1
@@ -488,6 +505,8 @@ alarm_sources:
   - {condition: container_restarts, severity: fix-cause, review_name: none (a lane container restarted above its bound; the alarm carries the crash line), basis: default, posts_via: router, operation: container_restarts,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_container_restarts.py:206,
      cause: "a lane container crashed and restarted past its declared bound (dev broker segfault in abort_old_txes, 2026-12-07T23:30:49Z); fix the crash, the alarm names its log line"}
+  - {condition: db_standby, severity: page, review_name: none (the database standby stopped or fell behind or the primary keeps too much log for a slot), basis: default, posts_via: router, operation: db_standby,
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_db_standby.py:49}
   - {condition: failed_jobs, severity: fix-cause, review_name: none (a Job of a lab Kubernetes namespace ended Failed; the alarm names the CronJob and the Job's failure reason), basis: default, posts_via: router, operation: failed_jobs,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_failed_jobs.py:43,
      cause: "a lab CronJob's Job reached its backoff limit (the lab projection writer restart alarm, the lab database reconcile); fix the cause the Job's pods name"}

@@ -42,6 +42,7 @@ _OPERATIONS = {
     "container_restarts",
     "hygiene_last_run_stale",
     "failed_jobs",
+    "db_standby",
     "k3s_datastore",
     "node_unreachable",
     "handoff_refusal_unanswered",
