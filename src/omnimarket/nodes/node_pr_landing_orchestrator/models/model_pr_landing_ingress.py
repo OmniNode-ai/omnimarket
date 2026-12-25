@@ -39,6 +39,7 @@ from omnimarket.events.pr_lifecycle_fix.model_fix_command import (
 )
 from omnimarket.events.pr_state import EnumPrState, pr_state_event_from_wire
 from omnimarket.models.ci_red_triage import ci_red_repo_slug
+from omnimarket.models.pr_landing_goal import ModelPrLandingGoalJudged
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_observation import (
     REPOSITORY_PATTERN,
     fill_landing_key,
@@ -98,6 +99,14 @@ class ModelPrLandingGithubCompletedIngress(ModelPrLandingGithubCompleted):
 
 class ModelPrLandingGithubFailedIngress(ModelPrLandingGithubFailed):
     """The GitHub landing effect's typed failure (T4, T9)."""
+
+    @property
+    def landing_key(self) -> str:
+        return landing_key(self.repository, self.pr_number)
+
+
+class ModelPrLandingGoalJudgedIngress(ModelPrLandingGoalJudged):
+    """The watcher facts node's goal-scope judgment of one PR (OMN-20866)."""
 
     @property
     def landing_key(self) -> str:
@@ -222,6 +231,7 @@ PrLandingOrchestratorInput = (
     | ModelPrLandingGithubCompletedIngress
     | ModelPrLandingGithubFailedIngress
     | ModelPrLandingReconcileCommand
+    | ModelPrLandingGoalJudgedIngress
 )
 
 
@@ -230,6 +240,7 @@ __all__: list[str] = [
     "ModelPrLandingCompanionOutcomeIngress",
     "ModelPrLandingGithubCompletedIngress",
     "ModelPrLandingGithubFailedIngress",
+    "ModelPrLandingGoalJudgedIngress",
     "ModelPrLandingMergedIngress",
     "ModelPrLandingObservedPrompt",
     "ModelPrLandingReconcileCommand",

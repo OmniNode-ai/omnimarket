@@ -122,14 +122,15 @@ BRIEF_INSTRUCTIONS: Final[dict[EnumLandingBriefClass, str]] = {
         "make it current. Bring the branch up to date with its base and push."
     ),
     EnumLandingBriefClass.CONFLICT_MECHANICAL: (
-        "This head conflicts with its base. Rebase onto the base, resolving only "
-        "mechanical conflicts (imports, lockfiles, adjacent edits), and push with "
-        "force-with-lease naming the head you rebased."
+        "This head conflicts with its base. Merge the base into the head, never "
+        "rebase, resolving only mechanical conflicts (imports, lockfiles, adjacent "
+        "edits), commit the merge, and push a plain fast-forward."
     ),
     EnumLandingBriefClass.CONFLICT_SUBSTANTIVE: (
         "This head conflicts with its base and an earlier mechanical attempt did not "
-        "resolve it. Resolve the conflict preserving both sides' behaviour, run the "
-        "focused tests, and push with force-with-lease naming the head you rebased."
+        "resolve it. Merge the base into the head, never rebase, resolve the "
+        "conflict preserving both sides' behaviour, run the focused tests, commit "
+        "the merge, and push a plain fast-forward."
     ),
     EnumLandingBriefClass.COMPANION_RED: (
         "This change-control companion is red while every member is eligible and at "
@@ -393,9 +394,10 @@ class ModelLandingGateRow(BaseModel):
 
 
 class ModelLandingBlockedHold(BaseModel):
-    """One head held after a worker ended blocked on it with this red set.
+    """One head parked by two blocked results in a row at one red set.
 
-    No new worker is dispatched at the head until the head or its red set changes.
+    The first blocked result holds nothing: the next worker goes out. The park ends when the
+    head or its red set changes, and names its owner until then.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -520,8 +522,8 @@ class ModelLandingDecision(BaseModel):
     blocked_holds: tuple[ModelLandingBlockedHold, ...] = Field(
         default=(),
         description=(
-            "Heads held this tick because a worker ended blocked on them with the "
-            "red set named here; one row per hold, naming the red checks and the reason."
+            "Heads parked this tick because two workers in a row ended blocked at the same "
+            "head and red set; one row per park, naming the red checks and the reason."
         ),
     )
     next_state: ModelLandingControllerState

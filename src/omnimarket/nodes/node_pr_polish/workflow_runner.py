@@ -20,13 +20,16 @@ import json
 import os
 import re
 import subprocess
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TypedDict
+from typing import TypedDict, cast
 from uuid import uuid4
 
+from omnimarket.handlers.handler_packaged_contract_loader import (
+    load_packaged_contract_section,
+)
 from omnimarket.handlers.scm.handler_gateway_read_client import (
     GatewayReadError,
     HandlerGatewayReadClient,
@@ -66,6 +69,16 @@ from omnimarket.nodes.node_pr_polish.models.model_pr_polish_state import (
 )
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
+_NODE = "node_pr_polish"
+
+
+def _timeout_s(name: str) -> int:
+    """The named time bound, in seconds, from the node's contract ``timeouts`` section (OMN-28038)."""
+    timeouts = cast(
+        "Mapping[str, int]", load_packaged_contract_section(_NODE, "timeouts")
+    )
+    return int(timeouts[name])
+
 
 _PRECOMMIT_OUTPUT_TAIL_CHARS = 4000
 
@@ -198,7 +211,7 @@ def run_live_pr_polish(
         expected_branch = _resolve_pr_head_branch(command.repo, command.pr_number)
         branch_before = _git_stdout(
             ["git", "-C", str(worktree), "rev-parse", "--abbrev-ref", "HEAD"],
-            timeout=15,
+            timeout=_timeout_s("git_read_s"),
         )
         if branch_before != expected_branch:
             if command.dry_run:
@@ -207,11 +220,11 @@ def run_live_pr_polish(
                 )
             _run_checked(
                 ["git", "-C", str(worktree), "checkout", expected_branch],
-                timeout=30,
+                timeout=_timeout_s("git_checkout_s"),
             )
         branch_after = _git_stdout(
             ["git", "-C", str(worktree), "rev-parse", "--abbrev-ref", "HEAD"],
-            timeout=15,
+            timeout=_timeout_s("git_read_s"),
         )
         if branch_after != expected_branch:
             raise RuntimeError(
@@ -219,7 +232,11 @@ def run_live_pr_polish(
             )
 
         if not command.dry_run:
-            _run_checked(["pre-commit", "install"], cwd=worktree, timeout=60)
+            _run_checked(
+                ["pre-commit", "install"],
+                cwd=worktree,
+                timeout=_timeout_s("pre_commit_install_s"),
+            )
         phase_results = _run_market_polish_phases(
             command,
             worktree=worktree,
@@ -234,13 +251,13 @@ def run_live_pr_polish(
             push_branch = _resolve_pr_head_branch(command.repo, command.pr_number)
             _run_checked(
                 ["git", "-C", str(worktree), "push", "origin", f"HEAD:{push_branch}"],
-                timeout=300,
+                timeout=_timeout_s("git_push_s"),
             )
             payload["push_status"] = "pushed"
             payload["push_branch"] = push_branch
             local_sha = _git_stdout(
                 ["git", "-C", str(worktree), "rev-parse", "HEAD"],
-                timeout=15,
+                timeout=_timeout_s("git_read_s"),
             )
             remote_sha = _resolve_pr_head_sha(command.repo, command.pr_number)
             payload["local_head_sha"] = local_sha
@@ -580,7 +597,7 @@ def _resolve_worktree_path(command: ModelPrPolishStartCommand) -> Path:
     output = _run_checked(
         ["git", "worktree", "list", "--porcelain"],
         cwd=_REPO_ROOT,
-        timeout=15,
+        timeout=_timeout_s("git_read_s"),
     )
     for block in output.split("\n\n"):
         raw_path = ""
@@ -617,7 +634,7 @@ def _run_market_polish_phases(
     else:
         unmerged = _git_stdout(
             ["git", "-C", str(worktree), "diff", "--name-only", "--diff-filter=U"],
-            timeout=30,
+            timeout=_timeout_s("git_read_s"),
         )
         if unmerged:
             raise RuntimeError(
@@ -691,7 +708,7 @@ def _run_precommit_all_files(worktree: Path) -> None:
         capture_output=True,
         text=True,
         check=False,
-        timeout=1800,
+        timeout=_timeout_s("polish_phase_s"),
     )
     if proc.returncode == 0:
         return
@@ -797,7 +814,7 @@ def _resolve_pr_node_id(repo: str, pr_number: int) -> str:
             "id",
         ],
         cwd=_REPO_ROOT,
-        timeout=30,
+        timeout=_timeout_s("gh_read_s"),
     )
     try:
         payload = json.loads(output)
@@ -833,7 +850,7 @@ def _enable_auto_merge(repo: str, pr_number: int) -> None:
             f"query={graphql}",
         ],
         cwd=_REPO_ROOT,
-        timeout=30,
+        timeout=_timeout_s("gh_graphql_s"),
     )
 
 

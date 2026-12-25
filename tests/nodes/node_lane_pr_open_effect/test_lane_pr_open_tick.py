@@ -14,6 +14,11 @@ from typing import Any, cast
 
 import pytest
 
+from omnimarket.handlers.ledger_row_grammar import (
+    GOVERNED_LEDGER_NAMES,
+    refusal_for_payload,
+    refusal_for_state,
+)
 from omnimarket.handlers.ledger_rows_unreadable_error import LedgerRowsUnreadableError
 from omnimarket.nodes.node_lane_pr_open_effect import runtime_lane_pr_open_tick as tick
 from omnimarket.nodes.node_lane_pr_open_effect.handlers import HandlerLanePrOpen
@@ -25,6 +30,8 @@ from omnimarket.nodes.node_lane_pr_open_effect.runtime_lane_pr_open_tick import 
 pytestmark = pytest.mark.unit
 NOW = datetime(2026, 12, 16, 18, 30, tzinfo=UTC)
 REPO = "OmniNode-ai/omnimarket"
+#: The grammar judges rows by ledger name alone; no ledger is read here.
+LEDGER_NAME = min(GOVERNED_LEDGER_NAMES)
 
 
 class FakeOpener:
@@ -37,7 +44,13 @@ class FakeOpener:
         return False
 
     def create_pr(
-        self, repo: str, branch: str, base: str | None, title: str, body_file: str
+        self,
+        repo: str,
+        branch: str,
+        base: str | None,
+        title: str,
+        body_file: str,
+        lane: str,
     ) -> tuple[int, str]:
         self.created.append(branch)
         self.bodies.append(body_file)
@@ -152,6 +165,50 @@ def test_a_missing_body_file_is_replaced_by_a_generated_one(tmp_path: Path) -> N
     assert " | ACK | " in appended[0]
 
 
+OTHER_REPO = "OmniNode-ai/omnibase_core"
+
+
+def test_targets_split_a_comma_joined_repo_cell_into_one_target_per_repository() -> (
+    None
+):
+    """The row that stopped the lab Job: two repositories in one repo cell, one branch (OMN-28098)."""
+    cells = {"repo": f"{REPO},{OTHER_REPO}", "branch": "omn-1-a"}
+    assert tick._targets(cells) == [(REPO, "omn-1-a"), (OTHER_REPO, "omn-1-a")]
+    assert tick._targets({"repo": f"{REPO},{OTHER_REPO}", "branch": "b1,b2"}) == [
+        (REPO, "b1"),
+        (OTHER_REPO, "b2"),
+    ]
+    assert tick._targets({"repo": REPO, "branch": "omn-1-a"}) == [(REPO, "omn-1-a")]
+    assert tick._targets({"unknown-repo": REPO, "unknown-branch": "b1,b2"}) == [
+        (REPO, "b1"),
+        (REPO, "b2"),
+    ]
+
+
+def test_a_row_naming_two_repositories_is_asked_about_one_repository_at_a_time(
+    tmp_path: Path,
+) -> None:
+    rows = [
+        "2026-12-16T17:00:00Z | TERMINAL | lane=lane-a | ticket=OMN-27000 | outcome=needs-pr-open | "
+        f"repo={REPO},{OTHER_REPO} | branch=omn-1-a | done"
+    ]
+    asked: list[str] = []
+    opener = FakeOpener()
+    handler = HandlerLanePrOpen(cast(Any, StubContainer(opener)))
+    run_tick(
+        rows=tuple(rows),
+        pr_exists=lambda repo, _branch: asked.append(repo) is not None and False,
+        open_pr=lambda raw: asyncio.run(
+            handler.handle(ModelLanePrOpenRequest(raw_row=raw))
+        ),
+        append=lambda _row: "",
+        now=NOW,
+        state_dir=tmp_path / "state",
+    )
+    assert asked == [REPO, OTHER_REPO]
+    assert opener.created == ["omn-1-a", "omn-1-a"]
+
+
 HOST_ENV = {
     "ONEX_LEDGER_HOST_NAME": "somehost",
     "ONEX_LEDGER_BUS_APPEND_COMMAND": "x",
@@ -164,7 +221,7 @@ def test_main_reads_rows_under_the_fixed_reader_name_not_the_host_name(
     monkeypatch.setattr(tick, "process_environment", lambda: HOST_ENV)
     readers: list[str] = []
 
-    def recording_rows(reader: str, hours: int) -> tuple[str, ...]:
+    def recording_rows(reader: str, hours: int, **_: object) -> tuple[str, ...]:
         readers.append(reader)
         return ()
 
@@ -178,7 +235,7 @@ def test_probe_exits_non_zero_when_the_rows_read_is_unreadable(
 ) -> None:
     monkeypatch.setattr(tick, "process_environment", lambda: HOST_ENV)
 
-    def exits_69(reader: str, hours: int) -> tuple[str, ...]:
+    def exits_69(reader: str, hours: int, **_: object) -> tuple[str, ...]:
         raise LedgerRowsUnreadableError("the rows loader exited 69")
 
     monkeypatch.setattr(tick, "read_ledger_rows_via_node", exits_69)
@@ -197,7 +254,7 @@ def test_reader_asked_for_168_hours(
     monkeypatch.setattr(tick, "process_environment", lambda: HOST_ENV)
     asked: list[int] = []
 
-    def recording_rows(reader: str, hours: int) -> tuple[str, ...]:
+    def recording_rows(reader: str, hours: int, **_: object) -> tuple[str, ...]:
         asked.append(hours)
         return ()
 
@@ -218,14 +275,14 @@ def test_terminal_row_60_hours_old_opens_its_pr(
         "2026-12-16T17:00:00Z", stamp, 1
     )
 
-    def window_reader(reader: str, hours: int) -> tuple[str, ...]:
+    def window_reader(reader: str, hours: int, **_: object) -> tuple[str, ...]:
         # Like the ledger reader: only rows inside the asked window come back.
         return (row,) if hours >= 60 else ()
 
     opener = FakeOpener()
     monkeypatch.setattr(tick, "process_environment", lambda: HOST_ENV)
     monkeypatch.setattr(tick, "read_ledger_rows_via_node", window_reader)
-    monkeypatch.setattr(tick, "scm_pr_exists", lambda _repo, _branch: False)
+    monkeypatch.setattr(tick, "scm_pr_exists", lambda _repo, _branch, **_: False)
     monkeypatch.setattr(tick, "append_row_via_bus", lambda *_a, **_k: (True, ""))
     monkeypatch.setattr(tick, "ModelONEXContainer", lambda: StubContainer(opener))
     assert tick.main(["--state-dir", str(tmp_path)]) == 0
@@ -244,3 +301,70 @@ def test_answered_row_older_than_48_hours_is_not_reopened(tmp_path: Path) -> Non
     _, appended = run([row, ack], tmp_path, opener, set())
     assert opener.created == []
     assert appended == []
+
+
+def test_answer_id_is_unique_per_request_and_stable_per_request(
+    tmp_path: Path,
+) -> None:
+    """One pass answers many requests under one stamp; the ledger host refuses a repeated id (OMN-28072)."""
+    body = tmp_path / "body.md"
+    body.write_text("body")
+    rows = [
+        terminal("lane-a", "omn-1-a", str(body), "outcome=needs-pr-open"),
+        terminal("lane-b", "omn-2-b", str(body), "pr-state=unknown"),
+        terminal("lane-c", "omn-3-c", str(body), "pr-state=unknown"),
+    ]
+    _, appended = run(rows, tmp_path, FakeOpener(), {"omn-3-c"})
+    ids = [
+        next(c for c in row.split(" | ") if c.startswith("id="))
+        for row in appended
+        if " | ACK | " in row
+    ]
+    assert len(ids) == 3
+    assert len(set(ids)) == 3
+    _, again = run(rows, tmp_path, FakeOpener(), {"omn-3-c"})
+    again_ids = [
+        next(c for c in row.split(" | ") if c.startswith("id=")) for row in again
+    ]
+    assert again_ids == ids
+    assert tick._answer_id("2026-12-16T18:30:00Z", "x") != tick._answer_id(
+        "2026-12-16T18:30:00Z", "y"
+    )
+
+
+def test_answer_id_rows_of_one_pass_are_accepted_by_the_ledger_grammar(
+    tmp_path: Path,
+) -> None:
+    """The ledger host takes an id only as ``<row stamp>-<from cell>``; every built row must pass that rule."""
+    body = tmp_path / "body.md"
+    body.write_text("body")
+    rows = [
+        terminal("lane-a", "omn-1-a", str(body), "outcome=needs-pr-open"),
+        terminal("lane-b", "omn-2-b", str(body), "pr-state=unknown"),
+        terminal("lane-c", "omn-3-c", str(body), "pr-state=unknown"),
+    ]
+    _, appended = run(rows, tmp_path, FakeOpener(), {"omn-3-c"})
+    assert len(appended) == 3
+    ledger = ""
+    for row in appended:
+        assert refusal_for_payload(row, LEDGER_NAME) is None
+        assert refusal_for_state(row, ledger, LEDGER_NAME) is None
+        ledger += row + "\n"
+    # The answers read back as answered, so the next pass repeats none of them.
+    _, again = run([*rows, *appended], tmp_path, FakeOpener(), {"omn-3-c"})
+    assert again == []
+
+
+def test_answer_id_friction_row_of_a_multi_line_refusal_is_one_accepted_row(
+    tmp_path: Path,
+) -> None:
+    """The ledger host refuses a second unindented line, a hold phrase in free text and so the whole answer."""
+    body = tmp_path / "body.md"
+    body.write_text("body")
+    rows = [terminal("lane-a", "omn-1-a", str(body), "outcome=needs-pr-open")]
+    output = 'PR-DUPLICATE-REFUSED omnimarket#7935\nsaid "do not merge" | held'
+    _, appended = run(rows, tmp_path, FakeOpener(rc=1, output=output), set())
+    assert len(appended) == 1
+    assert len(appended[0].splitlines()) == 1
+    assert "PR-DUPLICATE-REFUSED omnimarket#7935" in appended[0]
+    assert refusal_for_payload(appended[0], LEDGER_NAME) is None

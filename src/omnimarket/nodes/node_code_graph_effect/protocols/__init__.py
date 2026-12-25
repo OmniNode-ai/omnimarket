@@ -36,6 +36,17 @@ class ProtocolRepoSource(Protocol):
         ...
 
 
+class ProtocolShadowRepoSource(ProtocolRepoSource, Protocol):
+    """A repository source that also names the files a head changes."""
+
+    def changed_paths(self, repo: str, base_ref: str, head_ref: str) -> frozenset[str]:
+        """The paths the head changes since its merge base with ``base_ref``.
+
+        Raises :class:`RepoSourceError` when the repository or a ref cannot be read.
+        """
+        ...
+
+
 class ProtocolRepoHeads(Protocol):
     """The commit a repository's ref resolves to."""
 
@@ -97,6 +108,7 @@ __all__ = [
     "ProtocolPullRequestSource",
     "ProtocolRepoHeads",
     "ProtocolRepoSource",
+    "ProtocolShadowRepoSource",
     "PullRequestSourceError",
     "RepoNotClonedError",
     "RepoSourceError",

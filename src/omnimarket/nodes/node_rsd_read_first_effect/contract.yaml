@@ -1,0 +1,64 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - RSD Read First Effect (OMN-28203)
+# Direct invocation only: the command runs tests in the job's own worktree on the job's own host, so it
+# subscribes to no topic. A bus command would run them on whichever runtime consumed it.
+name: node_rsd_read_first_effect
+contract_version: {major: 1, minor: 1, patch: 0}
+node_version: {major: 1, minor: 1, patch: 0}
+node_type: EFFECT_GENERIC
+lifecycle: experimental
+
+description: >
+  Runs the falsifier command of each named criterion on a clean worktree at the default branch head.
+  Answers NOTHING-CHANGED with each command, exit code and output tail only when every one runs at least
+  one test and passes and no test's own handle(self, request) ran in place of a node handler; anything else
+  answers PROCEED naming the criterion and why.
+
+handler:
+  module: omnimarket.nodes.node_rsd_read_first_effect.handlers.handler_rsd_read_first
+  class: HandlerRsdReadFirst
+  input_model: omnimarket.nodes.node_rsd_read_first_effect.models.model_read_first.ModelReadFirstRequest
+  output_model: omnimarket.nodes.node_rsd_read_first_effect.models.model_read_first.ModelReadFirstResult
+
+input_model:
+  name: ModelReadFirstRequest
+  module: omnimarket.nodes.node_rsd_read_first_effect.models.model_read_first
+  description: The ticket, the delivered criterion labels, the file of quoted criterion lines and the worktree.
+output_model:
+  name: ModelReadFirstResult
+  module: omnimarket.nodes.node_rsd_read_first_effect.models.model_read_first
+  description: NOTHING-CHANGED or PROCEED with its reason, and each command's exit code and output tail.
+
+# The contract defaults, declared as the overlay's defaults: no overlay file is needed (OMN-23963). The settings
+# store's record of this node (shape in overlay.example.yaml) replaces each field it holds; with no store or no
+# record these stand. Every runner must be a pytest invocation: the handler counts the tests that ran from
+# pytest's own report.
+overlay:
+  node: node_rsd_read_first_effect
+  defaults:
+    time_limit_seconds: 540
+    allowed_runners:
+      - [uv, run, pytest]
+      - [uv, run, python, -m, pytest]
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 600000
+
+runtime_dispatch:
+  external_trigger: A version 2 job runs the command in its own worktree before it writes any file.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_rsd_read_first_effect --ticket <ticket> --labels <AC1,AC2> --criteria-file <file> --worktree <worktree>
+    owner: OmniNode Platform Team
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+metadata:
+  ticket: OMN-28203
+  transport_type: in_process

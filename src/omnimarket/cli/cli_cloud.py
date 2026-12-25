@@ -90,7 +90,6 @@ from pathlib import Path
 from typing import Any, Final
 
 import click
-from omnibase_core.enums.enum_core_error_code import EnumCoreErrorCode
 from omnibase_core.errors.model_onex_error import ModelOnexError
 from omnibase_infra.gateway.client.store_gateway_credential import (
     StoreGatewayCredential,
@@ -114,17 +113,17 @@ from omnimarket.inference.task_class_authority import load_task_class_authority
 from omnimarket.nodes.node_cloud_run_local_record_effect import record_gateway_run
 from omnimarket.nodes.node_onex_setup_effect.handlers import cloud_task_type as autotype
 from omnimarket.nodes.node_onex_setup_effect.handlers.cloud_receipt import (
+    _account_still_needed,
     _another_environments_key,
     _assert_binds_to_submission,
     _assert_receipt_is_for,
     _fail,
     _failure_attribution_lines,
-    _login_command,
     _named_by_gateway,
     _needs_a_key,
+    _refusal_line,
     _same_gateway,
     _sign_in_first,
-    _where,
     _write_receipt_files,
     _write_run_files,
 )
@@ -239,28 +238,13 @@ def _run_environment(
     return environments.get(chosen_environment_name(saved, default)), gateways
 
 
-def _signed_in(onex_home: Path | None, environment: ModelSignInEnvironment) -> bool:
-    """Whether `onex login` saved a sign-in for ``environment``; disk only."""
+def _signed_in(onex_home: Path | None, environment_name: str) -> bool:
+    """Whether `onex login` saved a sign-in for this environment; disk only."""
     try:
         store = StoreSignInSession(onex_home=_onex_root(onex_home))
-        return store.load(environment.name) is not None
+        return store.load(environment_name) is not None
     except Exception:  # a damaged sign-in is no sign-in
         return False
-
-
-def _refusal_line(exc: ModelOnexError, onex_home: Path | None) -> str:
-    """The line for a failed cloud call. A key the gateway refuses is one plain
-    sentence naming the environment and the fix, never the gateway's error code or
-    its own text; anything else keeps its message."""
-    if exc.error_code != EnumCoreErrorCode.AUTHENTICATION_ERROR:
-        return str(exc)
-    environment, _ = _run_environment(onex_home)
-    if environment is None:
-        return str(exc)
-    return (
-        f"{_where(environment)} did not accept your cloud key: run "
-        f"{_login_command(environment)} and paste a new one from your OmniNode dashboard."
-    )
 
 
 def _resolve_credential(
@@ -328,7 +312,7 @@ def _resolve_credential(
         base_url is None
         and environment is not None
         and stored == _same_gateway(environment.gateway)
-        and not _signed_in(onex_home, environment)
+        and not _signed_in(onex_home, environment.name)
     ):
         # E17 (YES OMN27629-CLOUD-SIGNIN-EDGES): the saved OmniNode key goes to its
         # OmniNode environment for a signed-in person only, as in the onex TUI.
@@ -354,7 +338,11 @@ def _transport_factory_from_context(ctx: click.Context) -> Any:
 
 @click.group("cloud")
 def cloud_group() -> None:  # stub-ok
-    """Delegate to the OmniNode platform with a dashboard API key."""
+    """Delegate to the OmniNode platform with a dashboard API key.
+
+    Cloud work on OmniNode also needs your account sign-in: run onex login
+    (onex --dev login or onex --staging login for those environments).
+    """
 
 
 # --------------------------------------------------------------------------
@@ -410,6 +398,10 @@ def cloud_login(
     OMN-18422 the two commands owned two different blocks of this one file, so a
     machine onboarded through either was told by the other that it held no key.
 
+    The key alone does not run cloud work on OmniNode: onex cloud delegate also
+    needs your account sign-in (onex login; onex --dev login or
+    onex --staging login for those environments). A self-hosted gateway does not.
+
     \b
     Example:
         read -rs ONXK && printf '%s' "$ONXK" | \\
@@ -449,10 +441,13 @@ def cloud_login(
             tenant_slug=tenant_slug, api_key=api_key, base_url=base_url
         )
     except ModelOnexError as exc:
-        raise _fail(_refusal_line(exc, onex_home)) from exc
+        raise _fail(_refusal_line(exc, _run_environment(onex_home)[0])) from exc
 
     click.echo(f"Stored the OmniNode API key for {base_url} (tenant '{tenant_slug}').")
     click.echo("Key written by reference to ~/.onex/credentials.json (mode 0600).")
+    ours = _named_by_gateway(_same_gateway(base_url))  # one of our own gateways
+    if ours is not None and not _signed_in(onex_home, ours.name):
+        click.echo(_account_still_needed(ours))
 
 
 @cloud_group.command("status")
@@ -634,6 +629,9 @@ def cloud_delegate(
     terminal failed state — with the receipt still saved, because a failed
     run's receipt is the evidence for why.
 
+    With the saved key, an OmniNode environment also needs your account sign-in:
+    run onex login (onex --dev login or onex --staging login) first.
+
     \b
     Examples:
         onex cloud delegate "summarize this changelog for the team"
@@ -687,7 +685,7 @@ def cloud_delegate(
             )
             receipt = client.receipt(workflow_id, runner_identity=identity)
     except ModelOnexError as exc:
-        raise _fail(_refusal_line(exc, onex_home)) from exc
+        raise _fail(_refusal_line(exc, _run_environment(onex_home)[0])) from exc
 
     # Both envelopes bind to the submission before the first byte is written.
     _assert_binds_to_submission(status, kind="terminal status", ack=ack)
@@ -877,7 +875,7 @@ def cloud_receipt(
             receipt = client.receipt(canonical_workflow_id, runner_identity=identity)
     except ModelOnexError as exc:
         # OMN-27629 (re-review of 77c566ef): the same plain sentence as delegate.
-        raise _fail(_refusal_line(exc, onex_home)) from exc
+        raise _fail(_refusal_line(exc, _run_environment(onex_home)[0])) from exc
 
     _assert_receipt_is_for(receipt, requested=workflow_id)
 

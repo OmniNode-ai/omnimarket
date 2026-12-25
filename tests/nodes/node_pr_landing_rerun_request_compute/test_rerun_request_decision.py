@@ -104,7 +104,7 @@ def test_each_refusal_is_its_own_verdict() -> None:
     other = ModelRerunGrant(head_sha=CURRENT.head_sha, job="some other job")
     assert decide(_input(granted=(other,))).verdict is EnumRerunVerdict.LIMIT_REACHED
     assert decide(_input(head="0" * 40)).verdict is EnumRerunVerdict.HEAD_MOVED
-    assert decide(_input(current=None)).verdict is EnumRerunVerdict.HEAD_MOVED
+    assert decide(_input(current=None)).verdict is EnumRerunVerdict.PR_NOT_READ
     assert decide(_input(job="green")).verdict is EnumRerunVerdict.JOB_NOT_FAILED
     # a grant on another head counts for nothing on this one
     stale = ModelRerunGrant(head_sha="1" * 40, job=JOB)

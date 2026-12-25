@@ -141,7 +141,6 @@ from omnimarket.models.delegation.wire.model_quality_gate import (
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.code_artifact_blocks import (
     _JSON_FENCE_LANG_TAGS,
-    _MARKDOWN_FENCE_RE,
     _PYTHON_FENCE_LANG_TAGS,
     _YAML_FENCE_LANG_TAGS,
     _block_is_code_artifact,
@@ -149,6 +148,7 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.code_artifac
     _declared_artifact_blocks,
     _extract_fenced_code_blocks,
     _extract_fenced_code_blocks_with_lang,
+    _fenced_code_blocks,
     _is_json_edit_artifact,
     _is_search_replace_artifact,
     _python_tree_is_code_artifact,
@@ -1218,13 +1218,12 @@ def _check_final_artifact_only(content: str) -> str | None:
     two blocks, one short label line (OMN-21258: ``**Usage:**`` above a usage
     example) is a caption and is allowed; anything longer is prose.
     """
-    fences = list(_MARKDOWN_FENCE_RE.finditer(content))
+    fences = _fenced_code_blocks(content)
     if not fences:
         return None
-    outside = [content[: fences[0].start()], content[fences[-1].end() :]]
+    outside = [content[: fences[0][0]], content[fences[-1][1] :]]
     gaps = [
-        content[before.end() : after.start()]
-        for before, after in itertools.pairwise(fences)
+        content[before[1] : after[0]] for before, after in itertools.pairwise(fences)
     ]
     outside.extend(gap for gap in gaps if not _is_caption(gap))
     if any(text.strip() for text in outside):
@@ -2656,24 +2655,14 @@ def _deterministic_fail(
 def _evaluate_response_contract(
     gate_input: ModelQualityGateInput, response_contract: dict[str, object]
 ) -> ModelQualityGateResult:
-    """Structural schema validation REPLACES the keyword-heuristic DoD (OMN-15193).
+    """Validate the extracted answer against the caller's schema (OMN-15193).
 
-    When a caller declares a ``response_contract`` (a JSON Schema describing the
-    expected response shape), the gate validates the raw response against that
-    schema instead of running the task-class keyword heuristics (the retired
-    ``sub_tasks_verified`` substring matching, ``no_refusal`` phrase matching).
-    Schema validation subsumes what those heuristics were actually checking for
-    -- empty/malformed/truncated/wrong-shape output all fail schema validation
-    with a specific per-violation reason -- without false-positiving on
-    legitimate prose that happens to contain a refusal-adjacent substring (e.g.
-    a ``rationale`` field containing the words "i cannot" as part of a coherent
-    explanation, not an actual refusal).
+    A response contract replaces keyword heuristics. For example, a literal
+    "I cannot" in a rationale is not evidence of a refusal. The surrounding
+    gate still enforces execution and input-content checks where applicable.
 
-    This is a HARD REPLACEMENT for this request: ``dod_deterministic`` /
-    ``dod_heuristic`` / ``acceptance_criteria`` / the LLM-judge combine are not
-    consulted at all when a contract is declared -- the schema is the sole
-    acceptance authority for shape. The calling branch separately retains
-    declared input-content obligations over the extracted deliverable.
+    The caller may already have supplied one extracted JSON span. Check that
+    span for nested alternatives before reporting success (OMN-27778).
     """
     deliverable_contract = resolve_deliverable_contract(response_contract)
     extraction = extract_deliverable(
@@ -2765,7 +2754,10 @@ def _evaluate_response_contract(
     embedded = False
     try:
         try:
-            candidate = parse_json_refusing_duplicate_keys(content)
+            candidate = parse_json_refusing_duplicate_keys(
+                content,
+                lambda value: not _schema_violation_reasons(value, response_contract),
+            )
         except json.JSONDecodeError as exc:
             # OMN-7942/OMN-18278: the answer may sit behind an untagged
             # reasoning preamble; search for a value that satisfies the schema.

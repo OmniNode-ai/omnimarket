@@ -58,7 +58,7 @@ from .conftest import (
 )
 
 pytestmark = pytest.mark.unit
-DOC = ModelMemoryPilotDocument(doc_id="a.md", text="The seed is 8123.\n\nOther text.")
+DOC = ModelMemoryPilotDocument(doc_id="a.md", text="The seed is 5150.\n\nOther text.")
 
 
 def _req(
@@ -187,6 +187,7 @@ async def test_cognee_backend_with_the_lab_model_down_fails_before_touching_the_
             },
             "embedding_dimensions": 8,
             "ingest_data_per_batch": 2,
+            "lab_max_in_flight": 2,
             "storage_root": tmp_path,
         }
     )
@@ -242,6 +243,35 @@ async def test_a_question_changed_after_the_freeze_is_refused(
         rec2,
         Code.PILOT_NOT_FROZEN,
     )
+
+
+@pytest.mark.parametrize(
+    ("removed", "named"),
+    [
+        (None, "pilot set {set} is absent"),
+        ("FROZEN.sha256", "FROZEN.sha256 is absent from pilot set {set}"),
+        ("questions.json", "questions.json is absent from pilot set {set}"),
+    ],
+)
+async def test_a_missing_set_refuses_by_name(
+    bus: RecordingBus,
+    recorder: RecordingRecorder,
+    tmp_path: Path,
+    removed: str | None,
+    named: str,
+) -> None:
+    copy = tmp_path / "set"
+    if removed is not None:
+        shutil.copytree(PILOT_DIR, copy)
+        (copy / removed).unlink()
+    handler = HandlerMemoryPilot(
+        event_bus=bus,
+        failure_recorder=recorder,
+        overlay=make_overlay(pilot_dir=copy, frozen=frozen_hash()),
+    )
+    result = await handler.handle(_req(EnumMemoryPilotOperation.INGEST))
+    _assert_typed_failure(result, bus, recorder, Code.PILOT_NOT_FROZEN)
+    assert result.error_detail == named.format(set=copy)
 
 
 async def test_an_endpoint_off_the_allowed_hosts_is_refused_and_never_called(

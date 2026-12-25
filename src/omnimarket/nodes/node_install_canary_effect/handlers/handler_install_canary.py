@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import logging
 import os
 import posixpath
 import re
@@ -20,15 +21,29 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
+
+from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.handlers.install_file_list import file_list_comparison, resolve
 from omnimarket.handlers.overlay_keys import resolve_overlay_key
 from omnimarket.handlers.runtime_paths import runtime_path
+from omnimarket.models.model_runtime_tick_schedule import scheduled_fire
+from omnimarket.models.schedule_trigger.model_schedule_trigger import (
+    ModelScheduleRunEvent,
+)
+from omnimarket.nodes.node_install_canary_effect.overlay import (
+    ModelInstallCanaryDaily,
+    ModelInstallCanaryPaths,
+    daily_config,
+    daily_paths,
+)
+
+_LOG = logging.getLogger(__name__)
 
 CANARY_RECORD = "$ONEX_REGISTRY_ROOT/.claude_scratch/adoption/canary.json"
 CANARY_RECORD_REL = ".claude_scratch/adoption/canary.json"
@@ -1390,3 +1405,82 @@ class HandlerInstallCanary:
             )
             staging.rename(dest)
         return dest
+
+
+class HandlerInstallCanaryScheduled:
+    """Runtime tick in, one daily probe's run event out; every other tick returns None."""
+
+    def __init__(
+        self,
+        *,
+        paths_loader: Callable[[], ModelInstallCanaryPaths] | None = None,
+        config: ModelInstallCanaryDaily | None = None,
+    ) -> None:
+        declared = config or daily_config()
+        self._schedule = declared.schedule
+        self._probe = declared.probe
+        self._paths_loader = paths_loader or daily_paths
+
+    def handle(self, request: ModelRuntimeTick) -> ModelScheduleRunEvent | None:
+        fire = scheduled_fire(
+            self._schedule,
+            now=request.now,
+            scheduled_at=request.scheduled_at,
+            tick_interval_ms=request.tick_interval_ms,
+            tick_id=request.tick_id,
+            scheduler_id=request.scheduler_id,
+        )
+        if fire is None:
+            return None
+        fired_at = datetime.now(UTC)
+        outcome: Literal["completed", "failed"] = "failed"
+        try:
+            probe = self._run_probe()
+            outcome = "completed" if probe.ok else "failed"
+            detail = (
+                f"trigger={probe.trigger} head={probe.head[:12]} expected={probe.expected} "
+                f"missing={len(probe.missing)} {','.join(probe.missing)}"
+            ).strip()
+        except Exception as exc:
+            detail = f"not run: {type(exc).__name__}: {exc}"
+        detail = detail[: self._probe.detail_max_chars]
+        _LOG.log(
+            logging.INFO if outcome == "completed" else logging.WARNING,
+            "install canary daily run: outcome=%s fire_id=%s %s",
+            outcome,
+            fire.fire_id,
+            detail,
+        )
+        return ModelScheduleRunEvent(
+            job_id="install_canary_daily",
+            node_name="node_install_canary_effect",
+            tick_id=str(request.tick_id),
+            scheduled_for=request.now,
+            fired_at=fired_at,
+            outcome=outcome,
+            detail=detail,
+        )
+
+    @staticmethod
+    def _folder(field: str, value: str) -> Path:
+        path = Path(value)
+        if not path.is_dir():
+            raise ValueError(f"overlay {field} names no folder: {value}")
+        return path
+
+    def _require_synced(self, clone: Path, ref: str) -> None:
+        """The daily run does not fetch: the canonical-clone sync does. Refuse a clone it has stopped updating."""
+        age = time.time() - (clone / ".git" / "FETCH_HEAD").stat().st_mtime
+        if age > self._probe.max_ref_age_seconds:
+            raise ValueError(
+                f"{clone} last synced {int(age)}s ago, so {ref} is no fresh head"
+            )
+
+    def _run_probe(self) -> ModelInstallProbe:
+        paths = self._paths_loader()
+        install_dir = self._folder("install_dir", paths.install_dir)
+        clone = self._folder("clone", paths.clone)
+        canary = HandlerInstallCanary({"refresh_clone": self._require_synced})
+        return canary.daily_install_probe(
+            clone, self._probe.ref, install_dir, self._probe.prefix
+        )

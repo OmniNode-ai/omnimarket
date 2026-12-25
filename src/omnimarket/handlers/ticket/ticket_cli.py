@@ -85,6 +85,8 @@ _DEFAULT_WAIT_S = {
     "comment": 60.0,
     "transition": 570.0,
     "append_criteria": 60.0,
+    "replace_criterion": 60.0,
+    "remove_criterion": 60.0,
     "search": 60.0,
 }
 
@@ -117,6 +119,21 @@ def _command(operation: str) -> click.Command:
                 if fields.get(name):
                     raise click.UsageError(f"give --{name} or --{name}-file, not both")
                 fields[name] = Path(str(path)).read_bytes().decode("utf-8")
+        replacement_file = fields.pop("replacement_line_file", None)
+        if replacement_file is not None:
+            if fields.get("replacement_line"):
+                raise click.UsageError(
+                    "give --replacement-line or --replacement-line-file, not both"
+                )
+            fields["replacement_line"] = (
+                Path(str(replacement_file)).read_bytes().decode("utf-8")
+            )
+        if operation in ("replace_criterion", "remove_criterion"):
+            # A one-line file ends in one newline (LF or CRLF); the line is without it.
+            for name in ("line", "replacement_line"):
+                value = fields.get(name)
+                if value is not None:
+                    fields[name] = str(value).removesuffix("\n").removesuffix("\r")
         raw_ticket_ids = fields.get("ticket_ids")
         if isinstance(raw_ticket_ids, tuple):
             fields["ticket_ids"] = [str(item) for item in raw_ticket_ids]
@@ -277,6 +294,21 @@ def _command(operation: str) -> click.Command:
             "--line-file", type=click.Path(exists=True, dir_okay=False)
         )(decorated)
         decorated = click.option("--requesting-principal", default=None)(decorated)
+    if operation in ("replace_criterion", "remove_criterion"):
+        decorated = click.option(
+            "--line", default=None, help="The exact current criterion line."
+        )(decorated)
+        decorated = click.option(
+            "--line-file", type=click.Path(exists=True, dir_okay=False)
+        )(decorated)
+        decorated = click.option("--requesting-principal", default=None)(decorated)
+    if operation == "replace_criterion":
+        decorated = click.option(
+            "--replacement-line", default=None, help="The line that takes its place."
+        )(decorated)
+        decorated = click.option(
+            "--replacement-line-file", type=click.Path(exists=True, dir_okay=False)
+        )(decorated)
     return click.command(operation.replace("_", "-"), help=_HELP[operation])(decorated)
 
 
@@ -287,6 +319,8 @@ _HELP: dict[str, str] = {
     "comment": "Add a comment to a ticket.",
     "transition": "Move a ticket to another state.",
     "append_criteria": "Append one acceptance criterion line to a ticket.",
+    "replace_criterion": "Replace one criterion line, named by its exact current text.",
+    "remove_criterion": "Remove one criterion line, named by its exact current text.",
     "search": "Search tickets by text, with optional state, parent and assignee filters; the duplicate check before a create.",
 }
 
@@ -297,6 +331,8 @@ for _operation in (
     "comment",
     "transition",
     "append_criteria",
+    "replace_criterion",
+    "remove_criterion",
     "search",
 ):
     ticket_group.add_command(_command(_operation))

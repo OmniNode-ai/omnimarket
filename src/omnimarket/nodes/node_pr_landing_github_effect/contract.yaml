@@ -39,10 +39,13 @@
 # and the class plan's deferred actions, into the controller's row kinds and
 # outcome words.
 #
-# 1.6.0 (OMN-20866): the final check uses the orchestrator contract's
-# landing_gate_facts and state_io blocks, including on recovered commands.
 name: node_pr_landing_github_effect
-contract_version: {major: 1, minor: 6, patch: 0}
+# 1.6.0 (OMN-28008): an arm or enqueue may carry the frozen base_ref and base_sha it was decided on;
+# the effect compares them with its own read and fails base_moved, naming the member.
+#
+# 1.7.0 (OMN-20866): the final check uses the orchestrator contract's
+# landing_gate_facts and state_io blocks, including on recovered commands.
+contract_version: {major: 1, minor: 7, patch: 0}
 node_type: EFFECT_GENERIC
 node_version: {major: 1, minor: 0, patch: 0}
 
@@ -235,3 +238,9 @@ handler_routing:
 
 metadata:
   transport_type: kafka
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run sends the check rerun again, and no longer finds the arm it made."

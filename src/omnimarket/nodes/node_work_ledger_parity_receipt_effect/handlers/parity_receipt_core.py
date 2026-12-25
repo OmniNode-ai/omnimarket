@@ -80,6 +80,15 @@ def receipt_owed(text: str, lane: str, day: str) -> Owed:
     return "newest-clean" if newest.clean else "newest-unhealthy"
 
 
+def newest_verb_cell(text: str, lane: str, day: str) -> str | None:
+    """The ``verb_diff`` cell of the day's newest parity receipt (``not-run`` when it has none); None without a receipt."""
+    newest = newest_receipt(text, lane, day)
+    if newest is None:
+        return None
+    found = re.search(r"\| verb_diff=([^ |]+) \|", text.splitlines()[newest.position])
+    return found.group(1) if found else "not-run"
+
+
 def receipt_day(now: datetime, settings: ModelParityReceiptSettings) -> str | None:
     """The UTC day a run at ``now`` owes a receipt for, or None before the not-before time."""
     now = now.astimezone(UTC)

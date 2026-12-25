@@ -10,7 +10,7 @@
 # dev-merge-tag-only ruling (2026-10-29T01:50:26Z) forbids.
 #
 # This is the pure half of the mechanism. The callers' pin sites are declared
-# once, below, as contract data (receipt_gate_pin_policy); no repository name,
+# once, below (public ones) or in a setting (private ones), as data (receipt_gate_pin_policy); no repository name,
 # path or pin is written in code (ruling 2026-10-29T01:06:13Z). Given the source
 # repository's dev tags (each with the git blob id of the gate file at that
 # tag) and every caller's pin-site files, it returns one plan per caller: nothing
@@ -68,6 +68,8 @@ event_bus:
 
 runtime_dispatch:
   external_trigger: "node_receipt_gate_pin_advance_effect calls this handler in process when the source repository's dev-merge tag event arrives; it declares empty event_bus topics and a typed local invocation."
+  callers:
+    - path: src/omnimarket/nodes/node_receipt_gate_pin_advance_effect/handlers/handler_receipt_gate_pin_advance_effect.py
 
 descriptor:
   node_archetype: compute
@@ -88,6 +90,13 @@ receipt_gate_pin_policy:
   workflow_path: ".github/workflows/receipt-gate.yml"
   ticket: "OMN-20134"
   branch_prefix: "pin-advance/receipt-gate"
+  # The repository whose newest dev-merge tag each caller's verifier-tag moves to,
+  # in the same commit as its gate pin (OMN-28193). A verifier behind a current
+  # gate opens no pull request.
+  verifier_repository: "OmniNode-ai/omnimarket"
+  # A caller in a private repository is named in no file here: it is read from the
+  # setting node_receipt_gate_pin_advance_compute.private_callers, with the shape
+  # of a row below, and the effect says so when the setting is absent.
   callers:
     - repository: "OmniNode-ai/omnibase_infra"
       base_branch: "dev"
@@ -108,6 +117,13 @@ receipt_gate_pin_policy:
         - path: "tests/ci/receipt_gate_pin.py"
           pattern: '^RECEIPT_GATE_PIN_SHA = "(?P<ref>[0-9a-f]{40})"$'
           ref_form: "sha"
+      verifier_pin_sites:
+        - path: ".github/workflows/call-repo-evidence-gate.yml"
+          pattern: '^\s*verifier-tag: (?P<ref>dev-\d{14}-[0-9a-f]{12})$'
+          ref_form: "tag"
+        - path: "tests/ci/test_repo_evidence_verifier_tag_reads_delivers_omn27846.py"
+          pattern: '^_VERIFIER_TAG = "(?P<ref>dev-\d{14}-[0-9a-f]{12})"$'
+          ref_form: "tag"
     - repository: "OmniNode-ai/omnibase_spi"
       base_branch: "dev"
       pin_sites:
@@ -117,6 +133,10 @@ receipt_gate_pin_policy:
       test_constants:
         - path: "tests/ci/receipt_gate_pin.py"
           pattern: '^RECEIPT_GATE_PIN_TAG = "(?P<ref>dev-\d{14}-[0-9a-f]{12})"$'
+          ref_form: "tag"
+      verifier_pin_sites:
+        - path: ".github/workflows/call-repo-evidence-gate.yml"
+          pattern: '^\s*verifier-tag: (?P<ref>dev-\d{14}-[0-9a-f]{12})$'
           ref_form: "tag"
     - repository: "OmniNode-ai/omniclaude"
       base_branch: "dev"
@@ -128,6 +148,10 @@ receipt_gate_pin_policy:
         - path: "tests/ci/receipt_gate_pin.py"
           pattern: '^RECEIPT_GATE_PIN_TAG = "(?P<ref>dev-\d{14}-[0-9a-f]{12})"$'
           ref_form: "tag"
+      verifier_pin_sites:
+        - path: ".github/workflows/call-repo-evidence-gate.yml"
+          pattern: '^\s*verifier-tag: (?P<ref>dev-\d{14}-[0-9a-f]{12})$'
+          ref_form: "tag"
     - repository: "OmniNode-ai/omniintelligence"
       base_branch: "dev"
       pin_sites:
@@ -138,6 +162,10 @@ receipt_gate_pin_policy:
         - path: "tests/ci/receipt_gate_pin.py"
           pattern: '^RECEIPT_GATE_PIN_TAG = "(?P<ref>dev-\d{14}-[0-9a-f]{12})"$'
           ref_form: "tag"
+      verifier_pin_sites:
+        - path: ".github/workflows/call-repo-evidence-gate.yml"
+          pattern: '^\s*verifier-tag: (?P<ref>dev-\d{14}-[0-9a-f]{12})$'
+          ref_form: "tag"
     - repository: "OmniNode-ai/omnimemory"
       base_branch: "dev"
       pin_sites:
@@ -147,6 +175,13 @@ receipt_gate_pin_policy:
       test_constants:
         - path: "tests/ci/receipt_gate_pin.py"
           pattern: '^RECEIPT_GATE_PIN_TAG = "(?P<ref>dev-\d{14}-[0-9a-f]{12})"$'
+          ref_form: "tag"
+      verifier_pin_sites:
+        - path: ".github/workflows/call-repo-evidence-gate.yml"
+          pattern: '^\s*verifier-tag: (?P<ref>dev-\d{14}-[0-9a-f]{12})$'
+          ref_form: "tag"
+        - path: "tests/ci/receipt_gate_pin.py"
+          pattern: '^VERIFIER_TAG = "(?P<ref>dev-\d{14}-[0-9a-f]{12})"$'
           ref_form: "tag"
     - repository: "OmniNode-ai/omnimarket"
       base_branch: "dev"
@@ -160,6 +195,10 @@ receipt_gate_pin_policy:
           ref_form: "tag"
         - path: "tests/ci/fixtures/omn20558_workflow_action_refs.json"
           pattern: '"OmniNode-ai/omnibase_core/\.github/workflows/receipt-gate\.yml", "(?P<ref>dev-\d{14}-[0-9a-f]{12})"'
+          ref_form: "tag"
+      verifier_pin_sites:
+        - path: ".github/workflows/call-repo-evidence-gate.yml"
+          pattern: '^\s*verifier-tag: (?P<ref>dev-\d{14}-[0-9a-f]{12})$'
           ref_form: "tag"
   excluded:
     - repository: "OmniNode-ai/omnidash"

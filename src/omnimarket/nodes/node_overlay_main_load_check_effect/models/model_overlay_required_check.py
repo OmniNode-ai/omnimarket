@@ -23,6 +23,15 @@ class ModelOverlayRequirement(BaseModel):
     uncovered_settings: tuple[str, ...] = ()
 
 
+class ModelGainedOverlayRead(BaseModel):
+    """A consumer node reads another node's overlay at the head and did not at the base (OMN-28242)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    node: str
+    reads: str
+
+
 class ModelOverlayRequiredCommand(BaseModel):
     """The nodes to judge against the overlays tree, and the pull request body that may name a merged overlays pull request."""
 
@@ -31,6 +40,8 @@ class ModelOverlayRequiredCommand(BaseModel):
     repo_root: str = Field(min_length=1)
     overlays_root: str = Field(min_length=1)
     nodes: tuple[str, ...]
+    # OMN-28242: the other nodes' documents a consumer node starts reading in this change.
+    gained_reads: tuple[ModelGainedOverlayRead, ...] = ()
     pr_body: str = ""
     overlays_checkout: str | None = None
     # A host's snapshot of the settings store (<root>/<overlay id>/overlay.yaml with a stamp); unset when the runner holds none.

@@ -152,6 +152,15 @@ class ModelGroup7Naming(_Frozen):
     label: str
 
 
+class ModelScheduledSelfHosted(_Frozen):
+    """A scheduled job of a public repository whose runner is not shown to be GitHub-hosted (OMN-22949)."""
+
+    repository: str
+    workflow: str
+    job: str
+    detail: str
+
+
 class ModelWorkflowRoutingScanResult(_Frozen):
     """The scan's whole reading: every scenario, the counts, and what was never read."""
 
@@ -170,3 +179,5 @@ class ModelWorkflowRoutingScanResult(_Frozen):
     group7_labels_declared: int = 0
     group7_public_count: int = 0
     group7_public: tuple[ModelGroup7Naming, ...] = ()
+    scheduled_public_self_hosted_count: int = 0
+    scheduled_public_self_hosted: tuple[ModelScheduledSelfHosted, ...] = ()

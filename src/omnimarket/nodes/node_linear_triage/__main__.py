@@ -27,6 +27,7 @@ import logging
 import sys
 from pathlib import Path
 
+from omnimarket.handlers.node_timeouts_reader import load_node_timeouts
 from omnimarket.nodes.node_linear_triage.handlers.handler_linear_triage import (
     HandlerLinearTriage,
 )
@@ -41,7 +42,7 @@ _log = logging.getLogger(__name__)
 async def _run_with_timeout(
     handler: HandlerLinearTriage,
     command: ModelLinearTriageStartCommand,
-    timeout: int,
+    timeout: float,
 ) -> ModelLinearTriageResult:
     """Run handler.handle with a wall-clock timeout.
 
@@ -49,10 +50,7 @@ async def _run_with_timeout(
     so we can await it directly inside ``asyncio.wait_for``.  The old
     ``run_in_executor`` indirection is no longer needed.
     """
-    return await asyncio.wait_for(
-        handler.handle(command),
-        timeout=float(timeout),
-    )
+    return await asyncio.wait_for(handler.handle(command), timeout=timeout)
 
 
 def main() -> None:
@@ -105,10 +103,10 @@ def main() -> None:
     )
     parser.add_argument(
         "--timeout",
-        type=int,
-        default=300,
+        type=float,
+        default=load_node_timeouts("node_linear_triage").get("run_timeout_seconds"),
         dest="timeout",
-        help="Maximum seconds to run before aborting (default: 300).",
+        help="Maximum seconds to run before aborting (default: %(default)s).",
     )
 
     args = parser.parse_args()
@@ -134,7 +132,7 @@ def main() -> None:
         result = asyncio.run(_run_with_timeout(handler, command, args.timeout))
     except TimeoutError:
         sys.stderr.write(
-            f"\nERROR: node_linear_triage timed out after {args.timeout}s. "
+            f"\nERROR: node_linear_triage timed out after {args.timeout:g}s. "
             "Increase --timeout or investigate slow API calls.\n"
         )
         sys.exit(2)

@@ -9,7 +9,8 @@ description: >
   Gather factory activity from local sources, check a draft against the facts, require M4,
   blocked and partial tickets and exact omission counts with the full list link, triage a
   reviewer's findings (an item the draft counts on its Not listed line is not a finding) and
-  record the window end as sent. Check also enforces the headline, counts, plain words, footer,
+  record the window end as sent, and decide the Slack recipient from the searches a run recorded (one
+  exact profile email, else a refusal that names the method). Check also enforces the headline, counts, plain words, footer,
   length, supported citations, no secrets or home paths, no overclaim and the friction gap.
 
 input_model: omnimarket.nodes.node_owner_summary_effect.models.model_owner_summary_request.ModelOwnerSummaryRequest

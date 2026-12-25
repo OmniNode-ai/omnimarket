@@ -76,7 +76,7 @@ def test_lint_step_is_not_continue_on_error() -> None:
 def test_gate_job_reads_arch_lint_job_result() -> None:
     """PR Arch Review Gate must key off the job result, not a step result."""
     gate_job = _load()["jobs"]["pr-arch-review-gate"]
-    run_step = gate_job["steps"][0]
+    run_step = next(s for s in gate_job["steps"] if s.get("id") != "draft-refusal")
     assert "needs.arch-lint.result" in run_step["run"], (
         "PR Arch Review Gate must read needs.arch-lint.result -- with "
         "continue-on-error on the comment step, that job-level result now "

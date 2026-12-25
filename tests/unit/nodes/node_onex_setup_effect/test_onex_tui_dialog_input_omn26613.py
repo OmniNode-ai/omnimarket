@@ -70,6 +70,8 @@ async def _swap_closed_by_esc(
     app: OnexTui, pilot: Pilot[Any], patch: pytest.MonkeyPatch
 ) -> None:
     """Start a swap to another tab, close the tab before the swap lands."""
+    await app.switch_tab("delegation")  # Esc closes this page, so main is on top then
+    await pilot.pause()
     gate = asyncio.Event()
     real = app.tab_screen
 
@@ -78,13 +80,18 @@ async def _swap_closed_by_esc(
         return await real(name)
 
     patch.setattr(app, "tab_screen", slow)
-    await pilot.press("tab")  # Config -> Model: the swap waits on its read
+    await pilot.press("tab")  # Delegation -> Dashboard: the swap waits on its read
     await pilot.pause()
-    await pilot.press("escape")  # the user closes the tab meanwhile
-    await pilot.pause()
+    await pilot.press("escape")  # the user closes the page meanwhile
+    # A key waits for the page being read, one second at most, so this read
+    # takes longer than that: Esc is taken first, then the swap lands.
+    assert await until(pilot, lambda: len(app.screen_stack) == 1), app.screen_stack
+    main = app.screen
     gate.set()
+    assert await until(pilot, lambda: app.screen is not main), app.screen_stack
     for _ in range(4):
         await pilot.pause()
+    assert app.screen_stack[0] is main
     patch.setattr(app, "tab_screen", real)
 
 

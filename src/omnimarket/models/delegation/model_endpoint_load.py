@@ -17,6 +17,10 @@ class ModelEndpointLoad(BaseModel):
     (unreachable, an error status, or no known counter in its scrape), and
     ``reason`` says which: an unreadable endpoint is never chosen on load while
     a readable one is available.
+
+    ``running`` is the count it is working on. A server with every slot taken and
+    nobody waiting yet reads ``waiting`` 0, the same as an idle one, so the pick
+    needs both (OMN-28167). ``None`` when the scrape carries no such counter.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -28,6 +32,11 @@ class ModelEndpointLoad(BaseModel):
         default=None,
         ge=0,
         description="Requests waiting on the server, or None when it was unreadable.",
+    )
+    running: int | None = Field(
+        default=None,
+        ge=0,
+        description="Requests the server is working on, or None when it does not say.",
     )
     reason: str = Field(
         default="",

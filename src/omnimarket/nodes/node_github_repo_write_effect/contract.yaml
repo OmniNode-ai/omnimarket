@@ -11,9 +11,9 @@
 # (metadata side_effect_class read_only, descriptor idempotent true); a write
 # needs a mode, a quota floor and guards a read never does.
 name: node_github_repo_write_effect
-contract_version: {major: 1, minor: 13, patch: 0}
+contract_version: {major: 1, minor: 15, patch: 0}
 node_type: EFFECT_GENERIC
-node_version: {major: 1, minor: 11, patch: 0}
+node_version: {major: 1, minor: 13, patch: 0}
 
 description: >
   EFFECT: the PR authoring writes a lane makes. One ModelRepoWriteRequest on
@@ -138,6 +138,24 @@ description: >
   either mode. A body that lacks a field the answer needs is refused, never
   defaulted. It keeps no idempotency record. Only the
   /orgs/{o}/actions/runner-groups/{id} endpoints are called.
+  runner_group_member_add moves one named runner into one runner group of the
+  organization that owns the request's repository, and is served only when an
+  overlay runner_group_moves entry names the organization, the group id and the
+  runner name. It reads the registrations for the runner's id (not_found when
+  none), reads the group's members, sends the PUT only when the runner is not
+  one (else replayed with runner_moved false) and reads the members back; a read
+  back without the runner is refused github_refused. It creates and deletes no
+  group and no runner. runner_group_member_list reads a group's members for a
+  runner_group_reads pair. Both refuse runner_not_allowed before any GitHub call
+  otherwise, in either mode, and keep no idempotency record.
+  For a repository whose base branch carries the manifest named by the overlay's
+  lab_parity key, pr_create and pr_edit publish a body that carries, as a visible line, every statement
+  that manifest requires for the changed files, appending the missing ones
+  (OMN-18257). Any other repository costs the one read that finds no manifest.
+  With no overlay or no lab_parity key nothing is read.
+  The repository's own gate stays the only verdict. A manifest that declares
+  surfaces and cannot be read is refused lab_parity_unreadable before any write;
+  a branch with no manifest or no surfaces requires nothing.
   A command carrying lease {kind, resource, fence, expires_at} is refused before
   any GitHub call unless the runtime's fence port answers ok: lease_fence_stale
   for a newer grant, lease_expired for no live grant or a lease expiring inside
@@ -210,13 +228,20 @@ operations:
     description: "Request ModelRepoWriteRequest with secret_name (no value), result ModelRepoWriteCompleted (secret_name, secret_key_id) or ModelRepoWriteFailed (org_secret_not_allowed, org_secret_source_unreadable, github_refused); replaces gh api --method PUT /orgs/{o}/actions/secrets/{name}. Sets one organization Actions secret. The secret must be an entry of the overlay's org_secret_sets allowlist, which declares its organization, name, visibility and the secret store reference its value is read under. The value is sealed with a libsodium sealed box to the organization's public key. GET /orgs/{o}/actions/secrets/public-key, GET /repos/{o}/{r} for each selected repository id, PUT /orgs/{o}/actions/secrets/{name}."
     transport: rest
   - name: runner_list
-    description: "Request ModelRepoWriteRequest (the organization is the repository's owner part), result ModelRepoWriteCompleted (runners: id, name, status, busy of every registered runner) or ModelRepoWriteFailed (runner_not_allowed when no runner_removals entry names the organization); replaces gh api --method GET /orgs/{o}/actions/runners. GET /orgs/{o}/actions/runners?per_page=100&page={p} page after page, for an organization the overlay names."
+    description: "Request ModelRepoWriteRequest (the organization is the repository's owner part), result ModelRepoWriteCompleted (runners: id, name, status, busy, labels of every registered runner) or ModelRepoWriteFailed (runner_not_allowed when no runner_removals entry names the organization); replaces gh api --method GET /orgs/{o}/actions/runners. GET /orgs/{o}/actions/runners?per_page=100&page={p} page after page, for an organization the overlay names."
     transport: rest
   - name: runner_remove
     description: "Request ModelRepoWriteRequest with runner_name (the pair of the repository's organization and the name must be a runner_removals entry), result ModelRepoWriteCompleted (runner_name, runner_removed) or ModelRepoWriteFailed (runner_not_allowed, runner_online when the runner is online or busy); replaces gh api --method DELETE /orgs/{o}/actions/runners/{id}. GET the registrations first, DELETE /orgs/{o}/actions/runners/{id} only for an offline, idle runner; a name not registered answers replayed with runner_removed false."
     transport: rest
   - name: runner_group_get
     description: "Request ModelRepoWriteRequest with runner_group_id (the organization is the repository's owner part; the pair must be a runner_group_reads entry), result ModelRepoWriteCompleted (runner_group: id, name, allows_public_repositories, restricted_to_workflows, selected_workflows, repositories) or ModelRepoWriteFailed (runner_not_allowed when no runner_group_reads entry names the pair, github_refused when the body lacks a field); replaces gh api --method GET /orgs/{o}/actions/runner-groups/{id}. GET /orgs/{o}/actions/runner-groups/{id} then GET /orgs/{o}/actions/runner-groups/{id}/repositories?per_page=100&page={p} page after page, for a pair the overlay names."
+    transport: rest
+
+  - name: runner_group_member_add
+    description: "Request ModelRepoWriteRequest with runner_group_id and runner_name (the organization is the repository's owner part; the triple must be a runner_group_moves entry), result ModelRepoWriteCompleted (runner_name, runner_moved, runner_group_members) or ModelRepoWriteFailed (runner_not_allowed, not_found, github_refused); replaces gh api --method PUT /orgs/{o}/actions/runner-groups/{id}/runners/{runner_id}. GET /orgs/{o}/actions/runners, GET /orgs/{o}/actions/runner-groups/{id}/runners, PUT /orgs/{o}/actions/runner-groups/{id}/runners/{runner_id} when not a member, then the members GET again."
+    transport: rest
+  - name: runner_group_member_list
+    description: "Request ModelRepoWriteRequest with runner_group_id (the pair must be a runner_group_reads entry), result ModelRepoWriteCompleted (runner_group_members: id, name, status, busy, labels) or ModelRepoWriteFailed (runner_not_allowed); replaces gh api --method GET /orgs/{o}/actions/runner-groups/{id}/runners. GET /orgs/{o}/actions/runner-groups/{id}/runners?per_page=100&page={p} page after page."
     transport: rest
 
 modes:
@@ -237,6 +262,13 @@ write_config:
   github_mode_by_owner:
     OmniNode-ai: enforce
   github_mode_by_repository: {}
+
+# OMN-18257: how many changed files GitHub lists on a comparison and on a pull
+# request. A list at the limit is cut short, so every uncovered surface is named.
+lab_parity:
+  compare_files: 300
+  pull_files: 3000
+  pull_file_pages: 30
 
 quota_floor:
   # The landing effect's rule (OMN-19826): quota is read only from response
@@ -286,12 +318,25 @@ github_identity:
       contents: read
       pull_requests: write
       checks: write
+  # Operations whose mutation was read accepted for the App, each with the
+  # reading. An operation joins app_proven only with its reading, and is listed
+  # in personal_operations otherwise; the contract test refuses one in neither
+  # (OMN-27927: the ready flip was refused for nine lanes on 2026-12-19 after the
+  # App took it with only a stubbed test).
+  app_proven:
+    pr_create: "five whys fivewhys-1215, 2026-12-19: lanes' PR creates answered after the 16:43Z roll"
+    pr_comment: "five whys fivewhys-1215, 2026-12-19: nine lanes' Lab comments posted after the 16:43Z roll"
+    pr_label: "five whys fivewhys-1215, 2026-12-19: label writes answered after the 16:43Z roll"
   personal_operations:
+    pr_ready: "Pull requests: Read and write (repository); the App's markPullRequestReadyForReview was refused on 2026-12-19"
+    pr_edit_draft: "Pull requests: Read and write (repository); the draft toggle is the same GraphQL pair as pr_ready"
     repo_variable_set: "Variables: Read and write (repository)"
     repo_variable_get: "Variables: Read-only (repository)"
     runner_list: "Self-hosted runners: Read-only (organization)"
     runner_remove: "Self-hosted runners: Read and write (organization)"
     runner_group_get: "Self-hosted runners: Read-only (organization)"
+    runner_group_member_add: "Self-hosted runners: Read and write (organization)"
+    runner_group_member_list: "Self-hosted runners: Read-only (organization)"
     org_secret_set: "Secrets: Read and write (organization)"
     commit_status_create: "Commit statuses: Read and write (repository)"
     required_context_apply: "Administration: Read and write (repository)"
@@ -383,3 +428,9 @@ metadata:
     - "effect"
     - "github"
     - "write"
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run starts a workflow_dispatch again. GitHub keeps no record of the key, and the node's own record ends with its process."

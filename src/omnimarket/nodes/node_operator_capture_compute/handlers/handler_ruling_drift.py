@@ -53,9 +53,11 @@ def _cells(rest: str) -> dict[str, str]:
 
 
 def prior_rulings_from_rows(
-    rows: tuple[str, ...] | list[str],
-) -> tuple[ModelPriorRuling, ...]:
-    """Every RULING row and every captured decision or preference, oldest first."""
+    rows: tuple[str, ...] | list[str] | None,
+) -> tuple[ModelPriorRuling, ...] | None:
+    """Every RULING row and every captured decision or preference, oldest first; unread stays unread."""
+    if rows is None:
+        return None
     prior: list[ModelPriorRuling] = []
     for row in rows:
         match = _ROW.match(row.rstrip("\n"))
@@ -88,6 +90,8 @@ class HandlerRulingDrift:
     """Name the earlier rulings a decision re-rules, newest first."""
 
     def handle(self, request: ModelRulingDriftRequest) -> ModelRulingDrift:
+        if request.prior is None:
+            return ModelRulingDrift(unread=True)
         item = request.item
         # Two vocabularies, because a model's subject is often abstract ("cloud work milestone
         # allocation") while the quote is concrete ("no cloud work in M4"): a prior ruling

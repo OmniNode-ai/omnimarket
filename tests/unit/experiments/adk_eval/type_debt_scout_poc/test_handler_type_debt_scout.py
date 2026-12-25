@@ -172,6 +172,7 @@ class TestRunTypeDebtScout:
             repo_name="unit-repo",
             base_url="http://llm.example.test:8000",
             model_id="fixture-model",
+            timeout_seconds=30.0,
         )
         findings = _sample_findings()
         fake_response = ModelLlmAdapterResponse(
@@ -206,6 +207,7 @@ class TestRunTypeDebtScout:
             repo_name="unit-repo",
             base_url="http://llm.example.test:8000",
             model_id="fixture-model",
+            timeout_seconds=30.0,
         )
         fake_response = ModelLlmAdapterResponse(
             generated_text="no json at all",
@@ -237,6 +239,7 @@ class TestEndpointIsADeploymentFact:
             repo_name="unit-repo",
             base_url="http://llm.example.test:8000",
             model_id="fixture-model",
+            timeout_seconds=30.0,
         )
         assert config.base_url == "http://llm.example.test:8000"
 
@@ -255,6 +258,7 @@ class TestModelIsADeploymentFact:
             repo_name="unit-repo",
             base_url="http://llm.example.test:8000",
             model_id="fixture-model",
+            timeout_seconds=30.0,
         )
         assert config.model_id == "fixture-model"
 
@@ -267,11 +271,15 @@ class TestModelIsADeploymentFact:
         base = [
             "--input", "in.jsonl", "--output", "out.json", "--metrics", "m.json",
             "--base-url", "http://llm.example.test:8000",
+            "--timeout-seconds", "30",
         ]  # fmt: skip
         with pytest.raises(SystemExit):
             _parse_args(base)
         args = _parse_args([*base, "--model-id", "fixture-model"])
         assert args.model_id == "fixture-model"
+        # The call bound is a deployment fact too: no argument, no run.
+        with pytest.raises(SystemExit):
+            _parse_args([*base[:-2], "--model-id", "fixture-model"])
 
     def test_the_registered_provider_name_names_no_model(self) -> None:
         import sys

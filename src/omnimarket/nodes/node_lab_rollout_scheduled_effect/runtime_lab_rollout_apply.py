@@ -4,7 +4,7 @@
 
 ``... runtime_lab_rollout_apply --overlay-clone PATH --ref REF --script PATH --namespace NS <image flags>`` archives
 the overlay source at ``REF`` from the clone into a fresh directory, runs the overlay's own apply script there with
-``--tier shared --namespace NS --namespaced-only`` and the four image flags the port appends, and removes the directory.
+``--tier TIER --namespace NS --namespaced-only`` (the shared tier unless the command names another) and the four image flags the port appends, and removes the directory.
 The apply script renders credential files into its tree and its work directory, so it never runs in the clone itself
 (a clone it ran in is left dirty and stops following its branch). It runs with the deploy kubeconfig in ``KUBECONFIG``,
 which the port sets. The exit is the apply script's own; an archive that fails exits 2 and applies nothing.
@@ -38,6 +38,7 @@ def apply(
     script: str,
     namespace: str,
     image_args: Sequence[str],
+    tier: str = "shared",
     environ: Mapping[str, str],
     scratch_root: Path | None = None,
     run: Run = _run,
@@ -75,7 +76,7 @@ def apply(
             "bash",
             str(tree / script),
             "--tier",
-            "shared",
+            tier,
             "--namespace",
             namespace,
             "--namespaced-only",
@@ -86,7 +87,7 @@ def apply(
         shutil.rmtree(root, ignore_errors=True)
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, run: Run = _run) -> int:
     parser = argparse.ArgumentParser(
         prog="omnimarket.nodes.node_lab_rollout_scheduled_effect.runtime_lab_rollout_apply",
         description=__doc__,
@@ -95,6 +96,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ref", required=True)
     parser.add_argument("--script", required=True)
     parser.add_argument("--namespace", required=True)
+    parser.add_argument("--tier", default="shared")
     parser.add_argument("--scratch-root", type=Path)
     args, image_args = parser.parse_known_args(argv)
     return apply(
@@ -103,8 +105,10 @@ def main(argv: list[str] | None = None) -> int:
         script=args.script,
         namespace=args.namespace,
         image_args=image_args,
+        tier=args.tier,
         environ=host_store_environment(),
         scratch_root=args.scratch_root,
+        run=run,
     )
 
 

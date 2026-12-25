@@ -64,6 +64,9 @@ runtime_dispatch:
     failure: onex.evt.omnimarket.integration-sweep-failed.v1
   default_timeout_ms: 30000
   max_timeout_ms: 300000
+  on_demand:
+    command: uv run onex node node_integration_sweep_orchestrator --input <request.json>
+    owner: OmniNode Platform Team
 
 event_bus:
   subscribe_topics:

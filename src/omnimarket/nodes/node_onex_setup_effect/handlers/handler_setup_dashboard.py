@@ -54,10 +54,28 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_plan import (
     ModelSetupPlan,
 )
 
+_PS = Path("/bin/ps")
+_PROC = Path("/proc")
+
+
+def _proc_stamp(pid: int) -> str | None:
+    """Start tick and command name from ``/proc``, for a Linux image without ``ps``."""
+    try:
+        raw = (_PROC / str(pid) / "stat").read_text(errors="replace")
+    except OSError:
+        return None
+    # "<pid> (<comm>) <state> ...": comm may hold spaces; starttime is field 22.
+    comm = raw[raw.find("(") + 1 : raw.rfind(")")]
+    fields = raw[raw.rfind(")") + 1 :].split()
+    return f"{fields[19]} {comm}" if len(fields) > 19 else None
+
 
 def _stamp(pid: int) -> str | None:
+    """Identify one process start, so a reused pid is never taken for ours."""
+    if not _PS.exists():
+        return _proc_stamp(pid)
     result = subprocess.run(
-        ["/bin/ps", "-p", str(pid), "-o", "lstart=", "-o", "comm="],
+        [str(_PS), "-p", str(pid), "-o", "lstart=", "-o", "comm="],
         capture_output=True,
         text=True,
         timeout=5,

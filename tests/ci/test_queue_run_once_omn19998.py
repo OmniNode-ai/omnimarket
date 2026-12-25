@@ -429,7 +429,8 @@ def test_required_js_gate_reports_and_refuses_route_failure(result):
     assert job["if"] == "always()"
     assert "needs.route.outputs.runs_on" in job["runs-on"]
     assert "|| '[\"ubuntu-latest\"]'" in job["runs-on"]
-    step = job["steps"][0]
+    # OMN-26815: the draft refusal runs ahead of the route check.
+    step = next(s for s in job["steps"] if s.get("id") != "draft-refusal")
     assert step["env"]["ROUTE_RESULT"] == "${{ needs.route.result }}"
     completed = subprocess.run(
         ["bash", "-euo", "pipefail", "-c", step["run"]],

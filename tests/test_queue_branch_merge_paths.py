@@ -124,8 +124,10 @@ def test_landing_effect_has_no_direct_merge_operation() -> None:
     ],
 )
 async def test_landing_effect_on_a_queue_branch_enqueues_or_refuses(
-    scenario: str, expect_mutation: bool
+    scenario: str, expect_mutation: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("ONEX_PR_LANDING_GITHUB_MODE", "enforce")
+    monkeypatch.setenv("ONEX_PR_LANDING_ARM_ACTION_MODE", "enforce")
     recorded = load_scenario(scenario)
     command = ModelPrLandingGithubRequest.model_validate(
         {

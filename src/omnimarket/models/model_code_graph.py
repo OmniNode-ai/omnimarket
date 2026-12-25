@@ -262,6 +262,31 @@ class ModelShadowPullRequest(BaseModel):
     head_sha: str = Field(min_length=1)
 
 
+class ModelContractReader(BaseModel):
+    """One line outside a contract's node that names the node or one of its topics."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    path: str
+    line: int = Field(ge=1)
+    #: The node name or the topic the line names.
+    names: str
+    #: The pull request whose tree the line was read from.
+    pull_request: int = Field(ge=1)
+
+
+class ModelContractOutsideReaders(BaseModel):
+    """The readers outside the node of one contract a pull request changes."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    contract: str
+    in_change: tuple[ModelContractReader, ...] = ()
+    in_other_pull_requests: tuple[ModelContractReader, ...] = ()
+    #: Other pull requests whose changes could not be read, as ``#<number>:<reason>``.
+    unread: tuple[str, ...] = ()
+
+
 class ModelShadowVerdict(BaseModel):
     """The check's verdict for one pull request, logged and never enforced."""
 
@@ -276,6 +301,10 @@ class ModelShadowVerdict(BaseModel):
     expired: tuple[str, ...] = ()
     #: Why the verdict is indeterminate; empty otherwise.
     reason: str = ""
+    #: A report only: it never changes the outcome.
+    outside_readers: tuple[ModelContractOutsideReaders, ...] = ()
+    #: Why this pull request's changed files could not be read for the report; empty otherwise.
+    readers_unread: str = ""
 
 
 class ModelShadowCommand(BaseModel):

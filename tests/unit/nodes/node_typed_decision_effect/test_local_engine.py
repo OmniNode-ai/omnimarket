@@ -715,3 +715,26 @@ def test_the_contract_declares_the_local_provider_label() -> None:
         _CONTRACT["delegation_event"]["local_provider"]
         != _CONTRACT["delegation_event"]["provider"]
     )
+
+
+@pytest.mark.unit
+def test_an_end_token_with_empty_text_is_not_read_as_the_answer() -> None:
+    """Qwen4 closes the reply with a token whose text is empty; the code before it answers."""
+    response = _vllm(_p(0.1, 0.9)).json()
+    content = response["choices"][0]["logprobs"]["content"]
+    content[0]["token"] = "B"
+    content.append({"token": "", "logprob": 0.0, "top_logprobs": []})
+    request = ModelTypedDecisionRequest(
+        correlation_id=uuid4(),
+        work_unit_repository=_REPO,
+        state={"fact": 1},
+        kind=EnumTypedDecisionKind.CHOICE,
+        instructions="Which one?",
+        criteria={"first": "one", "second": "two"},
+    )
+
+    decision = answer_payload(request, response)["answers"]["decision"]
+
+    assert decision["choice"] == "second"
+    assert decision["probabilities"]["second"] == pytest.approx(0.9)
+    assert sum(decision["probabilities"].values()) == pytest.approx(1.0)

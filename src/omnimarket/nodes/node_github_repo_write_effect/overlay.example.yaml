@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 # Synthetic values. A deployment's real overlay lives in the overlays repository.
+lab_parity:
+  manifest_path: example/parity-manifest.yaml
 pr_label:
   allowed_labels:
     - example:label
@@ -43,6 +45,11 @@ runner_group_reads:
   entries:
     - organization: example-org
       group_id: 7
+runner_group_moves:
+  entries:
+    - organization: example-org
+      group_id: 7
+      name: example-runner-1
 org_secret_sets:
   entries:
     - organization: example-org

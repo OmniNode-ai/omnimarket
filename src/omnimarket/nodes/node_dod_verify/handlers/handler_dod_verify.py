@@ -1084,7 +1084,12 @@ class HandlerDodVerify:
             contract_repo_path=state.contract_repo_path,
             started_at=state.started_at,
             completed_at=state.completed_at,
-            checks=state.checks,
+            # OMN-28224: ``test_commands`` is read from the state document the
+            # CLI prints; the event keeps the shape its consumers validate.
+            checks=[
+                c.model_copy(update={"test_commands": ()}) if c.test_commands else c
+                for c in state.checks
+            ],
             total_checks=state.total_checks,
             verified_count=state.verified_count,
             failed_count=state.failed_count,

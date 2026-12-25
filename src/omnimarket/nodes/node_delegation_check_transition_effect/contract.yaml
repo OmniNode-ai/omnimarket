@@ -18,7 +18,8 @@ description: >
   Scan the finished runs of every watched delegation check's workflow, find each green to red transition and each flap, and
   raise one regression event, one alarm and one fix lane request per new transition. Keep every dev-lane rebuild the deploy
   agent completes, so an event can name the builds between two runs. Thresholds, owners, the watched checks and the change
-  markers are the node's overlay.
+  markers are the node's overlay. A tick with no ledger route returns every watched check as unread with the missing
+  setting named and raises one alarm that the scan cannot run.
 
 handler:
   module: omnimarket.nodes.node_delegation_check_transition_effect.handlers.handler_delegation_check_regression
@@ -131,6 +132,7 @@ overlay:
 golden_path:
   - "A scan reads each watched check's finished runs through the SCM gateway"
   - "Each green to red transition not yet raised publishes one regression event, hands one alarm to the lab alarm delivery command and queues one fix lane unless a live CLAIM holds the check"
+  - "A tick with no ledger route returns every watched check as unread and raises one alarm that the scan cannot run"
   - "A red run the next run turned green inside one interval is a flap; the second flap in 24 hours raises a flap alarm"
 
 metadata:

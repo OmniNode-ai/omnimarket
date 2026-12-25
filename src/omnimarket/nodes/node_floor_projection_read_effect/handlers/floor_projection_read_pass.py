@@ -12,13 +12,13 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from pydantic import ValidationError
-
-from omnimarket.handlers.floor_projection import ProtocolSnapshotSource
+from omnimarket.handlers.floor_projection import (
+    ProtocolSnapshotSource,
+    fold_publications,
+)
 from omnimarket.models.floor_projection import (
     ModelFloorProjectionBundle,
     ModelFloorProjectionEntry,
-    ModelFloorProjectionEnvelope,
     ModelFloorProjectionReadOverlay,
 )
 
@@ -53,19 +53,9 @@ class FloorProjectionReadPass:
                     reason=f"{spec.topic} cannot be read ({type(exc).__name__})",
                 )
                 continue
-            newest: ModelFloorProjectionEnvelope | None = None
-            skipped = 0
-            for raw in publications:
-                try:
-                    envelope = ModelFloorProjectionEnvelope.model_validate_json(raw)
-                except (ValueError, ValidationError):
-                    skipped += 1
-                    continue
-                if envelope.projection_id != projection_id:
-                    skipped += 1
-                    continue
-                if newest is None or envelope.as_of >= newest.as_of:
-                    newest = envelope
+            folded = fold_publications(publications, projection_id)
+            newest = folded.envelope
+            skipped = folded.skipped
             self.skipped[projection_id] = skipped
             if newest is None:
                 entries[projection_id] = ModelFloorProjectionEntry(
@@ -73,7 +63,9 @@ class FloorProjectionReadPass:
                     status="unread",
                     max_age_s=spec.max_age_s,
                     read_at=read_at,
-                    reason=f"{spec.topic} holds no valid publication of {projection_id}"
+                    reason=f"{spec.topic}: {folded.incomplete}"
+                    if folded.incomplete
+                    else f"{spec.topic} holds no valid publication of {projection_id}"
                     + (f" ({skipped} skipped)" if skipped else ""),
                 )
                 continue
