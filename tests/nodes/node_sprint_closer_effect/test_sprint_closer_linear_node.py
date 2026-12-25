@@ -230,7 +230,7 @@ def test_run_once_exits_nonzero_when_a_ticket_left_open_by_a_failed_close(
 ) -> None:
     monkeypatch.setattr(
         runtime_sprint_closer,
-        "live_sources_from_env",
+        "live_sources",
         lambda _home: FailingFirstTicketSources(),
     )
     rc = runtime_sprint_closer.main(["run-once", "--omni-home", str(tmp_path)])

@@ -19,7 +19,10 @@ import hashlib
 import json
 import time
 from collections.abc import Callable
+from importlib.resources import files
 from typing import TYPE_CHECKING, Any
+
+import yaml
 
 from omnimarket.nodes.node_superseded_run_sweep_effect.models import (
     ModelSupersededRunSweepStepRequest,
@@ -49,7 +52,11 @@ KIND_CANCEL = "superseded_run_cancel"
 KEY_MEMO = "superseded-sweep"
 KEY_RESULT = "superseded-sweep-result"
 KEY_PID = "superseded-sweep-pid"
-MIN_RUN_S = 5.0
+MIN_RUN_S: float = yaml.safe_load(
+    (
+        files("omnimarket.nodes.node_superseded_run_sweep_effect") / "contract.yaml"
+    ).read_text(encoding="utf-8")
+)["sweep_step_bounds"]["min_run_s"]
 
 
 class HandlerSupersededRunSweep:
