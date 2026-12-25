@@ -184,6 +184,9 @@ from omnimarket.tenant_credential_ref import is_tenant_credential_ref
 
 _TERMINAL_STATUSES = frozenset({"completed", "failed", "timeout"})
 
+# OMN-27775: how often a losing claim reads the store while the winner runs.
+_LOSING_CLAIM_POLL_SECONDS = 0.5
+
 # OMN-28148: set by handle() around one claimed delivery. The first takes a run
 # a stop interrupts and returns True when the next runtime now holds it; the
 # second is what an earlier runtime had done on the run this delivery took up.
@@ -2317,11 +2320,28 @@ class HandlerDelegateSkill:
                     return replayed.model_copy(update={"command_id": delivery_id})
                 return replayed
         if not outcome.won and resumed is None:
-            # OMN-27775: the winner owns this delivery and has not finished (or
-            # its terminal is unreadable). Dispatching here would run and bill
-            # the inference twice; publish nothing and let the winner's
-            # terminal, or the reaper's, answer the command.
-            return None
+            # OMN-27775: the winner owns this delivery and has not finished.
+            # Dispatching here would run and bill the inference twice, and
+            # returning would acknowledge the record: if the winner then hands
+            # the run back, nothing delivers it again. Keep the record until
+            # the winner answers (it publishes) or hands back (take it up).
+            if (
+                hand_backs is None
+                or context is None
+                or outcome.served_terminal is not None
+                # A winner that cannot hand back ends the run itself.
+                or not self._may_hand_back(hand_backs, request)
+            ):
+                return None
+            resumed = await _await_winner(
+                port,
+                hand_backs,
+                delivery_id,
+                request.correlation_id,
+                context.deadline_at,
+            )
+            if resumed is None:
+                return None
 
         hand_back_token = _current_hand_back.set(
             None
@@ -2370,6 +2390,38 @@ def _refused_reuse(
         attempts_count=0,
         command_id=delivery_id,
     )
+
+
+async def _await_winner(
+    port: ProtocolDelegationIdempotencyPort,
+    hand_backs: ProtocolDelegationHandBackPort,
+    delivery_id: UUID,
+    correlation_id: UUID,
+    deadline_at: datetime,
+) -> ModelDelegationHandBack | None:
+    """Wait on the winner of a claim this delivery lost (OMN-27775).
+
+    Returns the winner's hand-back when this delivery takes the run up, and
+    ``None`` once an answer is held or the run's deadline has passed (the
+    reaper closes it then). A cancellation escapes, so a waiting record stays
+    unacknowledged and is delivered again.
+    """
+
+    while datetime.now(UTC) < deadline_at:
+        await asyncio.sleep(_LOSING_CLAIM_POLL_SECONDS)
+        # The claim row exists, so this only reads what the winner left.
+        outcome = port.claim(delivery_id=delivery_id, correlation_id=correlation_id)
+        if outcome.served_terminal is not None:
+            return None
+        if hand_backs.hand_backs(
+            delivery_id=delivery_id, correlation_id=correlation_id
+        ):
+            taken = hand_backs.take_back(
+                delivery_id=delivery_id, correlation_id=correlation_id
+            )
+            if taken is not None:
+                return taken
+    return None
 
 
 def _hand_back_of(
