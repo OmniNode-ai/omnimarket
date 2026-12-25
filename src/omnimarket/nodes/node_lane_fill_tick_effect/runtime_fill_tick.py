@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
@@ -53,6 +54,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     reader_from_config,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
+    AlreadyMet,
     ModelLaneQueueBounds,
     ModelLaneQueueLaunch,
     ModelLaneQueuePlan,
@@ -64,6 +66,8 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
     LaneQueueInputError,
     LedgerRowBatch,
     ModelLaneRows,
+    already_met_reader,
+    empty_endings_reader,
     lane_rows,
     load_queue_config,
     placement_settings,
@@ -303,6 +307,29 @@ def lane_planner(
     return plan
 
 
+def read_first_reader(
+    config: Mapping[str, Any], env: Mapping[str, str], now: Callable[[], datetime]
+) -> AlreadyMet | None:
+    """The queue's read-first reading as this pass takes it (OMN-28209).
+
+    This pass's own config is rooted at its state directory, which holds no clone and no interpreter. The reading alone is
+    rooted at ``OMNI_HOME``, the folder that holds the clones, and runs the lab command under the running interpreter.
+    """
+    registry_root = env.get("OMNI_HOME", "").strip()
+    if not registry_root:
+        sys.stderr.write("lane-queue READ-FIRST-OFF: OMNI_HOME is not set\n")
+        return None
+    declared = load_queue_config(registry_root)["read_first"]
+    _declared_interpreter, *words = shlex.split(str(declared["command"]))
+    command = shlex.join([sys.executable, *words])
+    return already_met_reader(
+        {**config, "read_first": {**declared, "command": command}},
+        env,
+        now,
+        registry_root,
+    )
+
+
 def lane_launcher(
     config: Mapping[str, Any],
     queue: HandlerFloorFillWorkQueue,
@@ -327,6 +354,10 @@ def lane_launcher(
             on_refused=report.closing(batch.refused()),
             fill=fill,
             limit=limit,
+            already_met=read_first_reader(config, env, now) if plan.take else None,
+            empty_endings=empty_endings_reader(config, env, now, queue)
+            if plan.take
+            else None,
         )
 
     return launch
