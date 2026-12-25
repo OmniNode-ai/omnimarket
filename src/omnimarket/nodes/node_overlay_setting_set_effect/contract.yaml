@@ -975,6 +975,15 @@ settable_settings:
     path: excluded_ticket_ids
     document_model: "omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer:ModelSprintCloserExclusions"
     first_document: {}
+  # OMN-28343: the bar a judgement trial is read against. The set value replaces the record whole, and the model needs all
+  # its keys, so a record that lacks one is refused. No file and no code holds a value.
+  - overlay_id: judgement_trial_bar
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.eval_classify.model_judgement_trial_bar:ModelJudgementTrialBar"
+    first_document: {}
+    whole_document: true
   # OMN-26461: the goal's ticket rule roots, the tickets and epics whose pull requests the landing goal admits. A set of the list is
   # validated against the whole overlay document, so a non-ticket string or a wrong type is refused with nothing written. The row holds no
   # secret: the list is OMN-<n> ticket ids.
