@@ -13,6 +13,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.models.model_node_trigger import ModelNodeStartReading
 from omnimarket.nodes.node_lab_proof_judge_compute.models.enum_runs_by import EnumRunsBy
 from omnimarket.nodes.node_lab_proof_judge_compute.models.enum_surface_kind import (
     EnumSurfaceKind,
@@ -69,6 +70,10 @@ class ModelNodeContractDocument(BaseModel):
     named_topics: frozenset[str] = Field(
         default=frozenset(),
         description="The node's command topics that a publisher, schedule, unit or workflow step outside it names.",
+    )
+    start: ModelNodeStartReading = Field(
+        default_factory=ModelNodeStartReading,
+        description="What was read of the start the contract declares (OMN-28363).",
     )
 
 
