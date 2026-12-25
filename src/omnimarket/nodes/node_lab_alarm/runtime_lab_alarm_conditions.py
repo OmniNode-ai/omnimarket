@@ -87,6 +87,11 @@ from omnimarket.nodes.node_lab_alarm.adapters.runtime_adapters import (
     FileRunRecords,
     SshDevImageSource,
     SshHygieneLastRunSource,
+    lane_client_kwargs,
+)
+from omnimarket.nodes.node_lab_alarm.adapters.topic_consumer_adapters import (
+    InMemoryTopicConsumers,
+    KafkaTopicConsumers,
 )
 from omnimarket.nodes.node_lab_alarm.handlers.alarm_route import (
     HandlerAlarmSeverityRoute,
@@ -99,6 +104,18 @@ from omnimarket.nodes.node_lab_alarm.handlers.handler_container_restarts import 
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_container_restarts import (
     load_topics as container_restarts_load_topics,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_consumer_live import (
+    HandlerDelegationConsumerLive,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_consumer_live import (
+    events_for as delegation_consumer_live_events_for,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_consumer_live import (
+    load_settings as delegation_consumer_live_load_settings,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_consumer_live import (
+    load_topics as delegation_consumer_live_load_topics,
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_failed_jobs import (
     HandlerFailedJobs,
@@ -210,6 +227,10 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_container_restarts i
     EnumContainerRestartsOutcome,
     ModelContainerRestartsCommand,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_consumer_live import (
+    EnumDelegationConsumerLiveOutcome,
+    ModelDelegationConsumerLiveCommand,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_failed_jobs import (
     EnumFailedJobsOutcome,
     ModelFailedJobsCommand,
@@ -292,6 +313,7 @@ from omnimarket.nodes.node_lab_alarm.protocols import (
     ProtocolRouteLadderReader,
     ProtocolRunnerReader,
     ProtocolServedModelReader,
+    ProtocolTopicConsumerReader,
     RunRecordUnwritableError,
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.overlay import (
@@ -1077,6 +1099,80 @@ def run_node_unreachable(
     return _NODE_UNREACHABLE_EXIT[result.outcome]
 
 
+def _delegation_consumer_client_config(
+    overlay: ModelLabAlarmOverlay, timeout_seconds: float
+) -> Callable[[], Mapping[str, str]]:
+    """The admin config: the overlay's address under runtime_admin, else the lane's declared broker and login."""
+
+    def build() -> Mapping[str, str]:
+        if overlay.bus.bootstrap_servers is not None:
+            return {"bootstrap.servers": overlay.bus.bootstrap_servers}
+        kwargs = lane_client_kwargs(overlay.bus.lane, int(timeout_seconds * 1000))
+        keys = {
+            "bootstrap_servers": "bootstrap.servers",
+            "security_protocol": "security.protocol",
+            "sasl_mechanism": "sasl.mechanism",
+            "sasl_plain_username": "sasl.username",
+            "sasl_plain_password": "sasl.password",
+        }
+        return {new: kwargs[old] for old, new in keys.items() if kwargs.get(old)}
+
+    return build
+
+
+def run_delegation_consumer_live(
+    verb: str,
+    *,
+    overlay: ModelLabAlarmOverlay,
+    handler: HandlerDelegationConsumerLive | None = None,
+    out: Callable[[str], object] = sys.stdout.write,
+) -> int:
+    """One delegation-consumer-live tick; a verb ending -probe delivers nothing."""
+    if handler is None:
+        settings = delegation_consumer_live_load_settings()
+        reader: ProtocolTopicConsumerReader = (
+            InMemoryTopicConsumers((), listed=0, unreadable="no broker in memory")
+            if overlay.bus.backend == "inmemory"
+            else KafkaTopicConsumers(
+                _delegation_consumer_client_config(overlay, settings.timeout_seconds),
+                timeout_seconds=settings.timeout_seconds,
+            )
+        )
+        handler = HandlerDelegationConsumerLive(
+            settings=settings, reader=reader, delivery=_delivery_for(overlay)
+        )
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    result = handler.handle(
+        ModelDelegationConsumerLiveCommand(
+            correlation_id=f"lab-alarm-delegation-consumer-live-{now}",
+            write=not verb.endswith("-probe"),
+        )
+    )
+    for topic, body in delegation_consumer_live_events_for(
+        result, delegation_consumer_live_load_topics()
+    ):
+        out(f"EVENT topic={topic} correlation_id={body['correlation_id']}\n")
+    out(
+        f"DELEGATION-CONSUMER-LIVE outcome={result.outcome.value} alarms={len(result.alarms)} "
+        f"reasons={','.join(result.reasons) or 'none'}\n"
+    )
+    out(f"EVIDENCE {result.evidence}\n")
+    for alarm in result.alarms:
+        out(f"ALARM {alarm}\n")
+    for entry in result.delivery:
+        out(f"DELIVERY {entry}\n")
+    if "delivery-failed" in result.failure or "delivery-unavailable" in result.failure:
+        return _DELEGATION_CONSUMER_EXIT[EnumDelegationConsumerLiveOutcome.ALARM]
+    return _DELEGATION_CONSUMER_EXIT[result.outcome]
+
+
+_DELEGATION_CONSUMER_EXIT = {
+    EnumDelegationConsumerLiveOutcome.OK: 0,
+    EnumDelegationConsumerLiveOutcome.ALARM: 2,
+    EnumDelegationConsumerLiveOutcome.INDETERMINATE: 3,
+}
+
+
 def _inmemory_handoff_refusal_ports(
     overlay: ModelLabAlarmOverlay,
     settings: ModelHandoffRefusalUnansweredSettings,
@@ -1640,6 +1736,8 @@ CONDITION_VERBS: tuple[str, ...] = (
     "k3s-datastore-probe",
     "node-unreachable",
     "node-unreachable-probe",
+    "delegation-consumer-live",
+    "delegation-consumer-live-probe",
     "handoff-refusal-unanswered",
     "handoff-refusal-unanswered-probe",
     "house-route-drift",
@@ -1704,6 +1802,10 @@ def add_condition_parsers(
         sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
             fault="none"
         )
+    for verb in ("delegation-consumer-live", "delegation-consumer-live-probe"):
+        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
+            fault="none"
+        )
     for verb in ("node-unreachable", "node-unreachable-probe"):
         sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
             fault="none"
@@ -1757,6 +1859,12 @@ def run_condition_verb(
         return run_failed_jobs(verb, overlay=overlay)
     if base == "k3s-datastore":
         return run_k3s_datastore(verb, overlay=overlay)
+    if base == "delegation-consumer-live":
+        return journal_exit(
+            verb,
+            run_delegation_consumer_live(verb, overlay=overlay),
+            overlay=overlay,
+        )
     if base == "node-unreachable":
         return run_node_unreachable(verb, overlay=overlay)
     if base == "handoff-refusal-unanswered":
@@ -1782,6 +1890,7 @@ def run_condition_verb(
 JOURNALED_EXIT_VERBS: tuple[str, ...] = (
     "dev-tag-heartbeat",
     "delegation-chain-canary",
+    "delegation-consumer-live",
     "work-ledger-projection-stale",
 )
 

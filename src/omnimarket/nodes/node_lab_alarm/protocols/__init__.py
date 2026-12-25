@@ -16,6 +16,9 @@ from omnimarket.models.model_repo_write_io import ModelRepoWriteRunner
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_chain_canary import (
     ModelCanaryRun,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_consumer_live import (
+    ModelTopicConsumers,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_effects_held import (
     ModelEffectsGroupReading,
     ModelEscalationBrief,
@@ -98,6 +101,16 @@ class ProtocolGrowthStreakStore(Protocol):
 class ProtocolRunRecordStore(Protocol):
     def append(self, record: Mapping[str, Any]) -> None:
         """Add one finished run to the record the floor reads, or raise RunRecordUnwritableError."""
+
+
+class TopicConsumersUnreadableError(Exception):
+    """The broker's consumer groups could not be read whole."""
+
+
+class ProtocolTopicConsumerReader(Protocol):
+    def read(self, topic: str, owner: str) -> ModelTopicConsumers:
+        """How many groups are listed, and the owner's groups on the topic with their members, or raise TopicConsumersUnreadableError."""
+        ...
 
 
 class EffectsGroupReadError(Exception):
@@ -496,6 +509,7 @@ __all__ = [
     "ProtocolRunnerReader",
     "ProtocolSampleStore",
     "ProtocolServedModelReader",
+    "ProtocolTopicConsumerReader",
     "ProtocolUnitStateSource",
     "QueuedJobsUnreadableError",
     "ReceiptAbsentError",
@@ -508,5 +522,6 @@ __all__ = [
     "RunnersUnreadableError",
     "ServedModelsUnreadableError",
     "ShaUnresolvedError",
+    "TopicConsumersUnreadableError",
     "UnitStateUnreadableError",
 ]
