@@ -9,9 +9,11 @@ recorded runs; none comes from a model. Ticket ids and error texts are made up.
 from __future__ import annotations
 
 from collections.abc import Callable
+from importlib.resources import files
 from typing import NamedTuple
 
 import pytest
+import yaml
 
 from omnimarket.nodes.node_closer_run_verdict_compute.handlers.handler_closer_run_verdict import (
     CloserRunVerdict,
@@ -227,3 +229,13 @@ PLANTED = {
 @pytest.mark.parametrize("name", list(PLANTED))
 def test_planted_wrong_decision_is_refused(name: str) -> None:
     assert _wrong_cases(PLANTED[name])
+
+
+def test_the_answer_goes_out_on_the_declared_topic() -> None:
+    package = files("omnimarket.nodes.node_closer_run_verdict_compute")
+    contract = yaml.safe_load((package / "contract.yaml").read_text(encoding="utf-8"))
+    topic = "onex.evt.omnimarket.closer-run-verdict-completed.v1"
+    assert contract["terminal_event"] == topic
+    assert contract["event_bus"]["publish_topics"] == [
+        "onex.evt.omnimarket.closer-run-verdict-completed.v1"
+    ]
