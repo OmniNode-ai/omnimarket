@@ -1749,3 +1749,21 @@ def test_converge_stale_index_lock_in_a_clone_an_open_claim_names_is_kept(
     assert outcome.status is EnumDirtyConvergeStatus.SKIPPED, outcome
     assert "other-lane" in outcome.reason
     assert lock.exists()
+
+
+def test_converge_stale_index_lock_evidence_check_collects_only_this_directory() -> (
+    None
+):
+    """The evidence check is killed at 300 s and collecting all of tests/ ran past it."""
+    repo_root = Path(__file__).resolve().parents[3]
+    test_dir = Path(__file__).resolve().parent.relative_to(repo_root)
+    contract_path = repo_root / "contracts" / "OMN-20495.yaml"
+    with open(contract_path) as f:
+        contract = yaml.safe_load(f)
+    checks = [
+        c["check_value"]
+        for dod in contract["dod_evidence"]
+        for c in dod.get("checks", [])
+        if c["check_type"] == "test_passes"
+    ]
+    assert checks == [f"uv run pytest {test_dir} -k converge_stale_index_lock -q"]

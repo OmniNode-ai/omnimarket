@@ -33,7 +33,7 @@ dod_evidence:
     binds_ac: [AC6]
     checks:
       - check_type: test_passes
-        check_value: uv run pytest tests -k converge_stale_index_lock -q
+        check_value: uv run pytest tests/unit/clone_dirty_converge -k converge_stale_index_lock -q
         cwd: .
   - id: dod-omn20495-deploy-head-content
     description: >-
