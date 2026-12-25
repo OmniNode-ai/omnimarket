@@ -21,6 +21,7 @@ import binascii
 import fcntl
 import json
 import os
+import re
 import shlex
 import tempfile
 import time
@@ -40,9 +41,12 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.failure_lines i
     failure_summary,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
+    ModelCronJobPin,
     ModelDeploymentReadiness,
+    ModelFailedRollAlarm,
     ModelLabBranchPin,
     ModelLabBranchWorkload,
+    ModelPinAlarm,
     ModelRolloutCheck,
     ModelRolloutStatusRow,
 )
@@ -370,6 +374,173 @@ class WorkloadReader:
         return tuple(found)
 
 
+_NODE_MODULE = re.compile(r"omnimarket\.nodes\.(node_[a-z0-9_]+)")
+
+
+class CronJobPinReader:
+    """Every image each CronJob of one namespace pins, init containers included, with the nodes its command names
+    (OMN-28116)."""
+
+    def __init__(self, ctx: LabRolloutContext) -> None:
+        self._ctx = ctx
+
+    def read_pins(self, namespace: str) -> tuple[ModelCronJobPin, ...]:
+        out = self._ctx.run_with_kubeconfig(
+            "read_kubeconfig",
+            (
+                "kubectl",
+                "--namespace",
+                namespace,
+                "get",
+                "cronjobs",
+                "--output",
+                "json",
+            ),
+        )
+        pins: dict[ModelCronJobPin, None] = {}
+        for item in json.loads(out).get("items", []):
+            name = str(item.get("metadata", {}).get("name", ""))
+            job = item.get("spec", {}).get("jobTemplate", {}).get("spec", {})
+            pod = job.get("template", {}).get("spec", {})
+            for container in (
+                *pod.get("initContainers", []),
+                *pod.get("containers", []),
+            ):
+                reference, _, digest = str(container.get("image", "")).partition("@")
+                image, _, tag = reference.rpartition(":")
+                if not image or "/" in tag:
+                    # No tag: a digest alone still names the image, so its CronJob is not skipped.
+                    image, tag = reference, digest
+                if image and tag:
+                    run = [*container.get("command", []), *container.get("args", [])]
+                    nodes = _NODE_MODULE.findall(" ".join(str(part) for part in run))
+                    pin = ModelCronJobPin(
+                        namespace=namespace,
+                        cronjob=name,
+                        image=image,
+                        tag=tag,
+                        nodes=tuple(sorted(set(nodes))),
+                    )
+                    pins[pin] = None
+        return tuple(pins)
+
+
+class FactoryImageReader:
+    """The factory image of one build, only when the registry lists it and the deploy credential can place it.
+
+    The apply's ``--factory-image`` writes CronJobs in namespaces outside the lane, and it fails the whole run when its
+    credential may not. So the right is asked first: without it the image is not passed and the lane rolls as before.
+    """
+
+    def __init__(
+        self,
+        ctx: LabRolloutContext,
+        tags: ImageTagReader,
+        *,
+        repository_name: str,
+        apply_namespaces: tuple[str, ...],
+    ) -> None:
+        self._ctx = ctx
+        self._tags = tags
+        self._name = repository_name
+        self._namespaces = apply_namespaces
+
+    def _reference(self) -> str:
+        """The factory image reference without a tag: its own setting, else beside the runtime image."""
+        declared = self._ctx.optional("image_factory")
+        if declared:
+            return declared
+        parent, sep, _ = self._ctx.value("image_runtime").rpartition("/")
+        return f"{parent}{sep}{self._name}"
+
+    def _may(self, verb: str, namespace: str) -> bool:
+        try:
+            out = self._ctx.run_with_kubeconfig(
+                "deploy_kubeconfig",
+                (
+                    "kubectl",
+                    "auth",
+                    "can-i",
+                    verb,
+                    "cronjobs.batch",
+                    "--namespace",
+                    namespace,
+                ),
+            )
+        except LabRolloutCommandError:
+            return False
+        return out.strip() == "yes"
+
+    def resolve(self, tag: str) -> tuple[str | None, str]:
+        reference = self._reference()
+        repository = repository_of(reference)
+        try:
+            listed = tag in self._tags.read_repository_tags(repository)
+        except LabRolloutCommandError:
+            listed = False
+        if not listed:
+            return None, f"the registry lists no factory image {repository}:{tag}"
+        denied = [
+            namespace
+            for namespace in self._namespaces
+            if not all(self._may(verb, namespace) for verb in ("list", "patch"))
+        ]
+        if denied:
+            return None, (
+                f"the deploy credential may not patch CronJobs in {', '.join(denied)},"
+                f" so factory image {tag} was not passed"
+            )
+        return f"{reference}:{tag}", f"factory image {tag} passed to the apply"
+
+
+class FileFailedRollAlarm:
+    """The failed-roll alarm as one JSON file; a missing or malformed file records none."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    def read(self) -> ModelFailedRollAlarm:
+        try:
+            return ModelFailedRollAlarm.model_validate_json(
+                self._path.read_text(encoding="utf-8")
+            )
+        except (OSError, ValueError):
+            return ModelFailedRollAlarm()
+
+    def write(self, alarm: ModelFailedRollAlarm | None) -> None:
+        if alarm is None:
+            self._path.unlink(missing_ok=True)
+            return
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        staged = self._path.with_name(self._path.name + ".tmp")
+        staged.write_text(alarm.model_dump_json(), encoding="utf-8")
+        staged.replace(self._path)
+
+
+class FilePinAlarm:
+    """The last old-pin alarm as one JSON file; a missing or malformed file records none."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    def read(self) -> ModelPinAlarm | None:
+        try:
+            return ModelPinAlarm.model_validate_json(
+                self._path.read_text(encoding="utf-8")
+            )
+        except (OSError, ValueError):
+            return None
+
+    def write(self, alarm: ModelPinAlarm | None) -> None:
+        if alarm is None:
+            self._path.unlink(missing_ok=True)
+            return
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        staged = self._path.with_name(self._path.name + ".tmp")
+        staged.write_text(alarm.model_dump_json(), encoding="utf-8")
+        staged.replace(self._path)
+
+
 class DeclaredApplier:
     """Runs the declared apply command with the four images; no in-place verb."""
 
@@ -385,6 +556,7 @@ class DeclaredApplier:
         self._before: dict[str, Counter[str]] = {}
         self._applied: dict[str, str] = {}
         self._followed: list[ModelRuntimeContainer] = []
+        self._factory: str | None = None
 
     def _resolve(self, logical: str, tag: str) -> str:
         """``tag`` when the image's repository lists it; otherwise the roll is refused naming the repository."""
@@ -411,20 +583,25 @@ class DeclaredApplier:
         """Run the declared apply command with one tag per declared image (a branch deploy and its rollback)."""
         self._run(dict(tags))
 
-    def _run(self, tags: dict[str, str]) -> None:
+    def _run(self, tags: dict[str, str], factory_image: str | None = None) -> None:
         command = tuple(shlex.split(self._ctx.value("apply_command")))
         argv = list(command)
         for flag, logical in IMAGE_FLAGS:
             argv += [flag, f"{self._ctx.value(logical)}:{tags[logical]}"]
+        if factory_image is not None:
+            argv += ["--factory-image", factory_image]
         self._ctx.run_with_kubeconfig("deploy_kubeconfig", tuple(argv))
 
-    def apply(self, roll: ModelRoll) -> None:
+    def apply(self, roll: ModelRoll, factory_image: str | None = None) -> None:
         self._followed = []
+        self._factory = None
         self._before = self._running(roll.namespace)
         self._applied = {
             logical: self._resolve(logical, roll.to_tag) for _, logical in IMAGE_FLAGS
         }
-        self._run(self._applied)
+        self._run(self._applied, factory_image)
+        # Kept only once the apply succeeded: a rollback after a failed apply must not depend on the step that failed.
+        self._factory = factory_image
         self._follow(roll)
 
     def _set_image(
@@ -497,7 +674,7 @@ class DeclaredApplier:
         targets = self._rollback_tags(roll)
         followed, self._followed = self._followed, []
         try:
-            self._run(targets)
+            self._run(targets, self._factory)
         finally:
             for found in followed:
                 self._set_image(roll.namespace, found, found.tag)
@@ -681,10 +858,14 @@ class DeclaredStatusWriter:
 
 __all__: list[str] = [
     "IMAGE_FLAGS",
+    "CronJobPinReader",
     "DeclaredApplier",
     "DeclaredCheck",
     "DeclaredStatusWriter",
+    "FactoryImageReader",
     "FileBranchPin",
+    "FileFailedRollAlarm",
+    "FilePinAlarm",
     "FileRollHold",
     "ImageTagReader",
     "LabRolloutBundleMissingError",

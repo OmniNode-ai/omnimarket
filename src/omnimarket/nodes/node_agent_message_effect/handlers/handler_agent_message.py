@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: MIT
 """Effect handler: send and read agent messages on the one declared topic.
 
-The topic, the reader's group prefix and the read window come from this node's contract; no topic string is
-spelled here. ``send`` validates the message, then hands one event to the emit effect (the durable spool,
-drained to the declared broker); an invalid message is refused with a typed result and nothing reaches the
-emitter. ``read`` takes a fresh consumer group, scans the topic from the earliest offset for one bounded
-window and returns the typed messages for the recipient, oldest first.
+The topic and the read budget come from this node's contract; no topic string is spelled here. ``send``
+validates the message, then hands one event to the emit effect (the durable spool, drained to the declared
+broker); an invalid message is refused with a typed result and nothing reaches the emitter. ``read`` takes the
+topic from its oldest record to the end offsets it had when the read began and returns the typed messages for
+the recipient, oldest first. A read that does not reach those offsets within the budget is refused: it never
+answers with part of the topic.
 """
 
 from __future__ import annotations
@@ -17,10 +18,8 @@ import json
 from collections.abc import Callable
 from importlib import resources
 from typing import Any
-from uuid import uuid4
 
 import yaml
-from omnibase_infra.event_bus.models.model_event_message import ModelEventMessage
 from pydantic import ValidationError
 
 from omnimarket.enums.enum_agent_message_operation import EnumAgentMessageOperation
@@ -43,6 +42,7 @@ from omnimarket.models.agent_message.model_agent_message_result import (
 from omnimarket.nodes.node_agent_message_effect.handlers.agent_message_verifier import (
     AgentMessageVerificationError,
     AgentMessageVerifier,
+    PerReadSenderMemo,
     classify_validation_error,
     validation_detail,
 )
@@ -53,6 +53,7 @@ from omnimarket.nodes.node_agent_message_effect.protocols import (
     ProtocolAgentSigningKeys,
 )
 from omnimarket.nodes.node_event_emit_effect import ModelEmitRequest
+from omnimarket.protocols.protocol_bus_record_reader import BusReadUnavailableError
 
 EVENT_TYPE = "agent.message"
 _WIRE_FIELDS = (
@@ -70,7 +71,6 @@ _WIRE_FIELDS = (
 )
 SCHEMA_VERSION = 1
 RECIPIENT_ALL = "all"
-_QUIET_GAP_SECONDS = 1.0
 
 
 def _principal_name(principal: str) -> str:
@@ -146,22 +146,18 @@ class HandlerAgentMessage:
         registry: ProtocolAgentSenderRegistry | None = None,
         signing_keys: ProtocolAgentSigningKeys | None = None,
         login_principal: Callable[[], str | None] | None = None,
-        read_window_seconds: float | None = None,
-        quiet_gap_seconds: float = _QUIET_GAP_SECONDS,
+        read_budget_seconds: float | None = None,
     ) -> None:
         contract = load_contract()
         self._topic: str = contract["event_bus"]["publish_topics"][0]
         subscription = contract["caller_subscription"]
         if subscription["topics"] != [self._topic]:
             raise ValueError("agent message contract: read and publish topics differ")
-        self._group_prefix: str = subscription["group_id_prefix"]
-        self._auto_offset_reset: str = subscription["auto_offset_reset"]
-        self._window = float(
-            read_window_seconds
-            if read_window_seconds is not None
-            else subscription["read_window_seconds"]
+        self._read_budget = float(
+            read_budget_seconds
+            if read_budget_seconds is not None
+            else subscription["read_budget_seconds"]
         )
-        self._quiet_gap = quiet_gap_seconds
         self._emitter = emitter
         self._bus = bus
         self._bus_factory = bus_factory
@@ -335,7 +331,6 @@ class HandlerAgentMessage:
 
     async def _read(self, request: ModelAgentMessageRequest) -> ModelAgentMessageResult:
         operation = EnumAgentMessageOperation.READ
-        owned = False
         try:
             bus = self._bus
             if bus is None:
@@ -347,7 +342,6 @@ class HandlerAgentMessage:
 
                     factory = create_bus
                 bus = factory()
-                owned = True
         except NodeBrokerResolutionError as exc:
             return self._refuse(
                 operation, EnumAgentMessageRefusal.BROKER_NOT_DECLARED, str(exc)
@@ -364,10 +358,6 @@ class HandlerAgentMessage:
                 EnumAgentMessageRefusal.READ_FAILED,
                 f"{type(exc).__name__}: {str(exc).splitlines()[0] if str(exc) else ''}",
             )
-        finally:
-            close = getattr(bus, "close", None) if owned else None
-            if close is not None:
-                await close()
         try:
             return await self._select(request, records)
         except Exception as exc:  # effect boundary: an unreadable registry fails the read, never a partial answer
@@ -381,7 +371,7 @@ class HandlerAgentMessage:
         self, request: ModelAgentMessageRequest, records: list[bytes]
     ) -> ModelAgentMessageResult:
         """Decode every record, keep those for the recipient, and return only the ones whose sender verifies."""
-        verifier = AgentMessageVerifier(self._resolve_directory())
+        verifier = AgentMessageVerifier(PerReadSenderMemo(self._resolve_directory()))
         matched: dict[str, ModelAgentMessage] = {}
         rejections: list[ModelAgentMessageRejection] = []
         skipped = 0
@@ -429,40 +419,17 @@ class HandlerAgentMessage:
         )
 
     async def _scan(self, bus: ProtocolAgentMessageBus) -> list[bytes]:
-        """Every record on the topic that arrives in one bounded window, from a fresh consumer group."""
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + self._window
-        queue: asyncio.Queue[bytes] = asyncio.Queue()
-
-        async def on_message(message: ModelEventMessage) -> None:
-            queue.put_nowait(bytes(message.value))
-
-        records: list[bytes] = []
-        stop = await asyncio.wait_for(
-            bus.subscribe(
-                self._topic,
-                on_message=on_message,
-                group_id=f"{self._group_prefix}-{uuid4().hex}",
-                auto_offset_reset=self._auto_offset_reset,
-            ),
-            timeout=self._window,
-        )
+        """Every record the topic held when the read began, or ``BusReadUnavailableError`` saying it did not finish."""
         try:
-            # Until the first record the whole window is allowed (a fresh group joins slowly); after it, a quiet gap ends the scan.
-            while True:
-                remaining = deadline - loop.time()
-                if remaining <= 0:
-                    break
-                wait = min(self._quiet_gap, remaining) if records else remaining
-                try:
-                    records.append(await asyncio.wait_for(queue.get(), timeout=wait))
-                except TimeoutError:
-                    break
-        finally:
-            await stop()
-        while not queue.empty():
-            records.append(queue.get_nowait())
-        return records
+            async with asyncio.timeout(self._read_budget):
+                return await bus.read_to_end(self._topic)
+        except TimeoutError as exc:
+            raise BusReadUnavailableError(
+                f"the read did not finish: {self._topic} was not read to its end offset "
+                f"within {self._read_budget:g}s"
+            ) from exc
+        except BusReadUnavailableError as exc:
+            raise BusReadUnavailableError(f"the read did not finish: {exc}") from exc
 
 
 __all__: list[str] = [

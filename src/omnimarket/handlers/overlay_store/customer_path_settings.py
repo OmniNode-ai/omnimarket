@@ -21,6 +21,7 @@ from pydantic import BaseModel, ValidationError
 from omnimarket.handlers.overlay_store.overlay_errors import (
     NodeOverlayError,
     NodeOverlayNotFoundError,
+    NodeOverlayStoreUnansweredError,
 )
 
 if TYPE_CHECKING:
@@ -50,8 +51,9 @@ def document_from_store(store: ProtocolOverlayStore, overlay_id: str) -> object 
     except (
         Exception
     ) as exc:  # any backend failure is one fact: the store did not answer
-        raise NodeOverlayError(
-            f"{overlay_id}: the settings store did not answer ({type(exc).__name__})"
+        raise NodeOverlayStoreUnansweredError(
+            f"{overlay_id}: the settings store did not answer ({type(exc).__name__})",
+            overlay_id=overlay_id,
         ) from None
     if record is None:
         return None
@@ -64,7 +66,7 @@ def document_from_store(store: ProtocolOverlayStore, overlay_id: str) -> object 
 
 
 def declared_store_from_inputs(
-    overlay_id: str, environ: Mapping[str, str]
+    overlay_id: str, environ: Mapping[str, str] | None = None
 ) -> ProtocolOverlayStore | None:
     """The store the process's own inputs declare, or ``None`` when they declare none; no bootstrap file is read."""
     from omnimarket.handlers.overlay_store.declared_source import (
@@ -72,13 +74,16 @@ def declared_store_from_inputs(
     )
 
     try:
-        return resolve_declared_overlay_store(environ, bootstrap_overlay=False)
+        return resolve_declared_overlay_store(
+            os.environ if environ is None else environ, bootstrap_overlay=False
+        )
     except (
         Exception
     ) as exc:  # any wiring failure is one fact: the declared store did not answer
-        raise NodeOverlayError(
+        raise NodeOverlayStoreUnansweredError(
             f"{overlay_id}: the declared settings store did not answer; it could not be built "
-            f"({type(exc).__name__})"
+            f"({type(exc).__name__})",
+            overlay_id=overlay_id,
         ) from None
 
 
@@ -107,7 +112,8 @@ def load_store_setting[ModelT: BaseModel](
             return default
         raise NodeOverlayNotFoundError(
             missing_message
-            or f"{overlay_id}: the settings store holds no record of it and the node has no contract default"
+            or f"{overlay_id}: the settings store holds no record of it and the node has no contract default",
+            overlay_id=overlay_id,
         )
     try:
         return model.model_validate(raw)

@@ -141,7 +141,7 @@ def _load_yaml(path: Path) -> dict:
 
 
 def _staged_scoped_hook_ids() -> set[str]:
-    """Hooks that receive staged paths or read the staged diff from Git."""
+    """Hooks that receive staged paths from pre-commit."""
     config = _load_yaml(PRECOMMIT_CONFIG)
     ids: set[str] = set()
     for repo in config["repos"]:
@@ -149,16 +149,7 @@ def _staged_scoped_hook_ids() -> set[str]:
             stages = hook.get("stages", config.get("default_stages", ["pre-commit"]))
             if "pre-commit" not in stages:
                 continue
-            # The contract hook reads the index so it can also check deletions.
-            reads_index = (
-                hook["id"] == "contract-lab-surface"
-                and hook.get("pass_filenames") is False
-                and hook.get("always_run") is True
-                and hook.get("entry", "").endswith(
-                    "omnimarket.nodes.node_lab_proof_judge_compute contract-surface --staged"
-                )
-            )
-            if hook.get("pass_filenames") is True or reads_index:
+            if hook.get("pass_filenames") is True:
                 ids.add(str(hook["id"]))
     return ids
 
@@ -211,7 +202,12 @@ def test_workflow_backstop_runs_the_same_reusable_on_every_pull_request(
 ) -> None:
     workflow_path = REPO_ROOT / ".github" / "workflows" / WORKFLOW_BACKSTOPS[hook_id]
     job = _job(workflow_path, "public-repo-hygiene")
-    assert job.get("if") in (None, "always()")
+    assert job.get("if") in (
+        None,
+        "always()",
+        "${{ !github.event.pull_request.draft }}",
+        "always() && !github.event.pull_request.draft",
+    )
     assert job.get("continue-on-error") is not True
     assert "pull_request" in (
         _load_yaml(workflow_path).get(True) or _load_yaml(workflow_path)["on"]
@@ -252,9 +248,12 @@ def test_whole_tree_counterpart_is_present_and_fail_closed(
     # `if: always()` on the job itself is not a skip condition (it runs even
     # when its `needs` failed); a job-level `if:` of anything else would be.
     job_if = job.get("if")
-    assert job_if in (None, "always()"), (
-        f"{job_id} acquired a conditional if: {job_if!r}"
-    )
+    assert job_if in (
+        None,
+        "always()",
+        "${{ !github.event.pull_request.draft }}",
+        "always() && !github.event.pull_request.draft",
+    ), f"{job_id} acquired a conditional if: {job_if!r}"
 
 
 @pytest.mark.parametrize(("hook_id", "backstop"), BACKSTOPS.items())

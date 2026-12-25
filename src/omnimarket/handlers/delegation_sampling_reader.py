@@ -19,6 +19,7 @@ from collections.abc import Mapping
 
 from omnimarket.handlers.node_overlay_reader import (
     DECLARED_STORE,
+    NodeOverlayError,
     NodeOverlayNotFoundError,
     OverlayStoreChoice,
     load_structured_overlay,
@@ -33,6 +34,39 @@ from omnimarket.models.model_delegation_code_budget import (
 from omnimarket.nodes.node_delegation_code_budget_compute.handlers.handler_delegation_code_budget import (
     HandlerDelegationCodeBudget,
 )
+
+#: The values an entry scoped to one model may not name: they shape the call, are
+#: resolved for the task class before a model is chosen, and would be ignored.
+_CLASS_ONLY_VALUES: tuple[str, ...] = ("temperature", "max_tokens")
+
+
+def model_scoped_sampling_key(task_class: str, model_id: str) -> str:
+    """The ``class_sampling`` key of a task class's values for one served model."""
+    return f"{task_class}@{model_id}"
+
+
+def _overlay(
+    environ: Mapping[str, str] | None, *, store: OverlayStoreChoice, files: bool
+) -> ModelCodeBudgetOverlay | None:
+    try:
+        return load_structured_overlay(
+            CODE_BUDGET_OVERLAY_ID,
+            ModelCodeBudgetOverlay,
+            environ,
+            store=store,
+            files=files,
+        )
+    except NodeOverlayNotFoundError:
+        return None
+
+
+def _named(overlay: ModelCodeBudgetOverlay, key: str) -> ModelClassSampling | None:
+    result = HandlerDelegationCodeBudget().handle(
+        ModelCodeBudgetRequest(operation="sampling", task_class=key, overlay=overlay)
+    )
+    if result.refusal is EnumCodeBudgetRefusal.UNNAMED_SAMPLING_CLASS:
+        return None
+    return result.sampling
 
 
 def read_sampling_settings(
@@ -50,26 +84,50 @@ def read_sampling_settings(
     present but unreadable or invalid raises
     :class:`~omnimarket.handlers.node_overlay_reader.NodeOverlayError`, never a default.
     """
-    try:
-        overlay = load_structured_overlay(
-            CODE_BUDGET_OVERLAY_ID,
-            ModelCodeBudgetOverlay,
-            environ,
-            store=store,
-            files=files,
-        )
-    except NodeOverlayNotFoundError:
-        return None
-    result = HandlerDelegationCodeBudget().handle(
-        ModelCodeBudgetRequest(
-            operation="sampling",
-            task_class=task_class,
-            overlay=overlay,
-        )
-    )
-    if result.refusal is EnumCodeBudgetRefusal.UNNAMED_SAMPLING_CLASS:
-        return None
-    return result.sampling
+    overlay = _overlay(environ, store=store, files=files)
+    return None if overlay is None else _named(overlay, task_class)
 
 
-__all__ = ["read_sampling_settings"]
+def read_model_sampling_settings(
+    task_class: str,
+    model_id: str,
+    environ: Mapping[str, str] | None = None,
+    *,
+    class_wide: bool,
+    store: OverlayStoreChoice = DECLARED_STORE,
+    files: bool = True,
+) -> ModelClassSampling | None:
+    """The settings of one call: the entry scoped to its model, over the class entry.
+
+    A ``class_sampling`` entry keyed by the task class alone reaches every backend
+    of the class, a remote provider included, so a value one model's server takes
+    (a thinking switch or bound) is keyed ``<task_class>@<model_id>`` and reaches
+    that model only (OMN-28277). ``class_wide=False`` leaves the class entry out,
+    for a caller that applies no class entry. A model entry that names a value of
+    the call rather than of the request raises
+    :class:`~omnimarket.handlers.node_overlay_reader.NodeOverlayError`.
+    """
+    overlay = _overlay(environ, store=store, files=files)
+    if overlay is None:
+        return None
+    key = model_scoped_sampling_key(task_class, model_id)
+    scoped = _named(overlay, key)
+    wide = _named(overlay, task_class) if class_wide else None
+    if scoped is None:
+        return wide
+    refused = [n for n in _CLASS_ONLY_VALUES if getattr(scoped, n) is not None]
+    if refused:
+        raise NodeOverlayError(
+            f"class_sampling.{key} names {', '.join(refused)}, which only a task "
+            "class entry may name"
+        )
+    if wide is None:
+        return scoped
+    return wide.model_copy(update=scoped.model_dump(exclude_none=True))
+
+
+__all__ = [
+    "model_scoped_sampling_key",
+    "read_model_sampling_settings",
+    "read_sampling_settings",
+]

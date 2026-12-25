@@ -121,3 +121,20 @@ def test_every_unit_that_declares_the_override_refuses_a_worktree_project(
         with pytest.raises(UnitRootRefusedError) as refused:
             handler.project_for(request, unit)
         assert refused.value.paths == (str(project),), name
+
+
+def test_error_a_branch_install_checkout_is_refused_with_the_path_named(
+    tmp_path: Path,
+) -> None:
+    """A per-ticket branch install goes when its ticket merges: a host retention unit ran from one and failed on every fire (OMN-22290)."""
+    project = (
+        tmp_path / "omni" / ".onex_state" / "branch-installs" / "OMN-1" / "omnimarket"
+    )
+    revision = _checkout(project)
+    result = HandlerRegistryUnits(Recorder()).handle(
+        _request(tmp_path, project, expected_revision=revision)
+    )
+    assert result.status == "failure"
+    assert str(project) in result.stderr
+    assert "branch-installs" in result.stderr
+    assert not (tmp_path / "home" / ".config" / "systemd" / "user").exists()

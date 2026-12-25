@@ -38,30 +38,49 @@ class ModelOverlayHomeSettings(BaseModel):
     pins_file: str = Field(min_length=1)
 
 
-class ModelRuntimeRevisionSource(BaseModel):
-    """Where the running runtime says which omnimarket revision it was built from.
-
-    The runtime's build provenance file names that revision. The read asks the runtime host for
-    the file over ssh (the container found by its compose labels), takes the revision at
-    ``ref_path``, and exports omnimarket's source tree at exactly that revision from the clone
-    named by ``clone_env``. The overlays are then judged through that tree, so the reading is
-    about the code the runtime runs and not about whichever interpreter the unit holds.
-    """
+class _ModelProvenanceSource(BaseModel):
+    """What both revision reads need: the provenance file, the revision in it and the clone."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    ssh_host_env: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
-    compose_project: str = Field(pattern=r"^[A-Za-z0-9_.-]+$")
-    service: str = Field(pattern=r"^[A-Za-z0-9_.-]+$")
     provenance_path: str = Field(pattern=r"^/[A-Za-z0-9_./-]+$")
     #: Keys from the top of the provenance document to the revision string.
     ref_path: tuple[str, ...] = Field(min_length=1)
     #: The variable naming the omnimarket clone the revision's tree is exported from.
     clone_env: str = Field(min_length=1)
-    #: The ssh read's bound.
+    #: The provenance read's bound.
     read_timeout_seconds: int = Field(ge=1)
     #: Each git call's bound (revision check and tree export).
     git_timeout_seconds: int = Field(ge=1)
+
+
+class ModelRuntimeRevisionSource(_ModelProvenanceSource):
+    """A Compose runtime says which omnimarket revision it was built from.
+
+    The runtime's build provenance file names that revision. The read asks the runtime host for
+    the file over ssh (the container found by its compose labels), takes the revision at
+    ``ref_path``, and exports omnimarket's source tree at exactly that revision from the clone
+    named by ``clone_env``. Each pinned file is then judged through that tree, so the reading is
+    about the code the runtime runs and not about whichever interpreter the unit holds.
+    """
+
+    ssh_host_env: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    compose_project: str = Field(pattern=r"^[A-Za-z0-9_.-]+$")
+    service: str = Field(pattern=r"^[A-Za-z0-9_.-]+$")
+
+
+class ModelKubernetesRevisionSource(_ModelProvenanceSource):
+    """A Kubernetes runtime says which omnimarket revision it was built from.
+
+    The same provenance file and revision as the Compose source, read with
+    ``<kubectl_command> -n <namespace> exec deploy/<deployment> -- cat <provenance_path>``.
+    ``kubectl_command`` is the argv that reaches the cluster (a wrapper, or ssh to a host that
+    runs kubectl); its login needs ``create`` on ``pods/exec`` in the namespace.
+    """
+
+    kubectl_command: tuple[str, ...] = Field(min_length=1)
+    namespace: str = Field(pattern=r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
+    deployment: str = Field(pattern=r"^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$")
 
 
 class ModelRuntimeSettings(BaseModel):
@@ -77,7 +96,9 @@ class ModelRuntimeSettings(BaseModel):
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")
     python_env: str = Field(min_length=1)
     timeout_seconds: int = Field(ge=1)
-    revision_source: ModelRuntimeRevisionSource | None = None
+    revision_source: (
+        ModelRuntimeRevisionSource | ModelKubernetesRevisionSource | None
+    ) = None
 
 
 class ModelOverlayDriftStore(BaseModel):
@@ -220,6 +241,7 @@ def load_overlay(environ: Mapping[str, str] | None = None) -> ModelOverlayDriftO
 
 __all__ = [
     "NODE_NAME",
+    "ModelKubernetesRevisionSource",
     "ModelOverlayDriftEmission",
     "ModelOverlayDriftOverlay",
     "ModelOverlayDriftPublish",

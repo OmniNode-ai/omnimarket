@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import uuid
 from collections.abc import Callable, Mapping
@@ -39,6 +40,31 @@ from omnimarket.protocols.protocol_ledger_rows_reader import (
 #: actor, so the window is a week: a refusal older than that finds no CLAIM and stays open for the operator.
 LANE_ROWS_READER = "bus-binding-guard-lane-rows"
 LANE_ROWS_WINDOW_HOURS = 168
+
+_ROW_START = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z \| ")
+# A whole pipe cell holding a request id; a row's words that only mention req= are not one.
+_REQ_CELL = re.compile(r"(?<=\|)([ \t]*)req=[0-9a-fA-F-]{36}(?=[ \t]*(?:\||\r?\n|$))")
+
+
+def recell_request(rows: str, request_id: uuid.UUID) -> str | None:
+    """``rows`` with each row line carrying this request's ``req=`` cell and no earlier one (OMN-27505).
+
+    The ledger host refuses (exit 65) a row without the whole cell of the id it was sent under. An old cell is
+    replaced where it stands and a row without one gets it at the end; continuation lines are left as they are.
+    None when ``rows`` holds no row line.
+    """
+    cell = f"req={request_id}"
+    out: list[str] = []
+    found = False
+    for line in rows.splitlines(keepends=True):
+        if _ROW_START.match(line):
+            found = True
+            line, replaced = _REQ_CELL.subn(lambda match: match[1] + cell, line)
+            if not replaced:
+                text = line.rstrip("\r\n")
+                line = f"{text} | {cell}{line[len(text) :]}"
+        out.append(line)
+    return "".join(out) if found else None
 
 
 def settlement_policy() -> dict[str, str]:
@@ -118,11 +144,15 @@ class _LocalGuardPorts:
 
     def append(self, rows: str) -> bool:
         body = self._bodies.get(rows, {})
+        request_id = uuid.uuid4()
+        stamped = recell_request(rows, request_id)
+        if stamped is None:
+            return False
         try:
             request = ModelWorkLedgerAppendRequest(
-                request_id=uuid.uuid4(),
+                request_id=request_id,
                 ledger_id=str(body.get("ledger_id") or "rolling-work-ledger"),
-                rows=rows,
+                rows=stamped,
                 requested_by_lane=str(body.get("requested_by_lane") or "unknown"),
                 requesting_host=str(body.get("requesting_host") or "unknown"),
                 requested_at=datetime.now(tz=UTC),

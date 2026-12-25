@@ -22,6 +22,7 @@ from omnimarket.nodes.node_dod_verify.models.model_dod_verify_start_command impo
 from omnimarket.nodes.node_dod_verify.models.model_dod_verify_state import (
     EnumDodVerifyStatus,
     EnumEvidenceCheckStatus,
+    ModelDodVerifyState,
     ModelEvidenceCheckResult,
 )
 
@@ -244,3 +245,93 @@ def test_completion_reader_accepts_both_wire_versions() -> None:
             == 71
         )
         assert handler.make_completed_event(upgraded).merged_pr_number == 71
+
+
+_MERGE_SHA = "a" * 40
+_MERGE_REPO = "OmniNode-ai/omnimarket"
+
+
+class _MergeVerifier:
+    """Answers the on-merge start command with a state the case controls."""
+
+    def __init__(self, **overrides: object) -> None:
+        self._overrides = overrides
+
+    def handle(self, payload: ModelDodVerifyStartCommand) -> ModelDodVerifyState:
+        from omnimarket.enums.enum_dod_contract_source import EnumDodContractSource
+
+        now = datetime.now(tz=UTC)
+        fields: dict[str, object] = {
+            "correlation_id": payload.correlation_id,
+            "ticket_id": payload.ticket_id,
+            "status": EnumDodVerifyStatus.VERIFIED,
+            "contract_source": EnumDodContractSource.PRODUCT_REPOSITORY,
+            "contract_repository": _MERGE_REPO,
+            "contract_commit_sha": _MERGE_SHA,
+            "started_at": now,
+            "completed_at": now,
+        }
+        fields.update(self._overrides)
+        return ModelDodVerifyState.model_validate(fields)
+
+
+def _merged_pr_number(event_id: str | None = None, **overrides: object) -> int | None:
+    from omnimarket.events.github import ModelPrMergedEvent, pr_merged_event_id
+    from omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify_on_merge import (
+        HandlerDodVerifyOnMerge,
+    )
+
+    merged = ModelPrMergedEvent(
+        event_id=event_id or str(pr_merged_event_id(_MERGE_REPO, 71, _MERGE_SHA)),
+        repo=_MERGE_REPO,
+        branch="dev",
+        pr_number=71,
+        ticket="OMN-28177",
+        merged_at="2021-01-01T00:00:00Z",
+    )
+    state = HandlerDodVerifyOnMerge(verifier=_MergeVerifier(**overrides)).handle(merged)
+    assert state is not None
+    return state.merged_pr_number
+
+
+@pytest.mark.unit
+def test_fresh_verification_of_the_merge_commit_carries_the_merge_number() -> None:
+    assert _merged_pr_number() == 71
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        pytest.param({"contract_commit_sha": "b" * 40}, id="stale-checkout"),
+        pytest.param({"contract_commit_sha": None}, id="no-revision"),
+        pytest.param({"contract_repository": "OmniNode-ai/other"}, id="other-repo"),
+        pytest.param({"contract_source": None}, id="no-product-subject"),
+        pytest.param({"status": EnumDodVerifyStatus.FAILED}, id="not-verified"),
+        pytest.param({"dry_run": True}, id="dry-run"),
+        pytest.param({"correlation_id": uuid4()}, id="another-run"),
+        pytest.param(
+            {
+                "started_at": datetime(2020, 1, 1, tzinfo=UTC),
+                "completed_at": datetime(2020, 1, 1, tzinfo=UTC),
+            },
+            id="cached-earlier-result",
+        ),
+    ],
+)
+def test_merge_number_is_withheld_without_exact_fresh_provenance(
+    overrides: dict[str, object],
+) -> None:
+    assert _merged_pr_number(**overrides) is None
+    # A number the result already carried is dropped, never passed through.
+    assert _merged_pr_number(merged_pr_number=9, **overrides) is None
+
+
+@pytest.mark.unit
+def test_unrelated_merge_event_supplies_no_merge_number() -> None:
+    from omnimarket.events.github import pr_merged_event_id
+
+    assert _merged_pr_number(str(uuid4())) is None
+    assert (
+        _merged_pr_number(str(pr_merged_event_id(_MERGE_REPO, 72, _MERGE_SHA))) is None
+    )

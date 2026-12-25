@@ -14,8 +14,9 @@ overlay, and prints the result model as one JSON object on stdout:
 ``retention``          the instant the proof's log may be removed.
 ``record-substitute``  write one substitute receipt (a node's own run on a lab host, bound to a head).
 ``contract-surface``   read the contract of each node directory the given paths (or ``--changed-since REF``) touch and refuse a
-                       node whose contract leaves open where the lab can see it run (OMN-28118). Needs no deployment overlay;
-                       the hook uses ``--staged`` to read the index even when pre-commit supplies every file.
+                       node whose contract leaves open where the lab can see it run, or whose command topic has no publisher,
+                       schedule, unit or workflow step naming it and no ``caller_owed`` block (OMN-28118). Needs no
+                       deployment overlay. The hook uses ``--staged`` to read only the index.
 
 Exit codes: 0 answered; 1 contract-surface refused a node; 3 a deployment fact is missing (INDETERMINATE: ... on stderr).
 """
@@ -33,6 +34,7 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ValidationError
 
+from omnimarket.handlers.adapter_command_topic_callers import named_topics
 from omnimarket.handlers.adapter_lab_proof_receipt_store import (
     DirectoryReceiptStore,
 )
@@ -43,6 +45,7 @@ from omnimarket.nodes.node_lab_proof_judge_compute.handlers.handler_changed_path
 )
 from omnimarket.nodes.node_lab_proof_judge_compute.handlers.handler_contract_surface import (
     HandlerContractSurface,
+    command_topics,
 )
 from omnimarket.nodes.node_lab_proof_judge_compute.handlers.handler_focused_tests import (
     HandlerFocusedTests,
@@ -141,6 +144,8 @@ def _git(*args: str) -> str:
             ["git", *args], capture_output=True, check=True
         ).stdout.decode("utf-8")
     except subprocess.CalledProcessError as exc:
+        if args[0] == "grep" and exc.returncode == 1 and not exc.stderr:
+            return ""
         raise ValueError(f"cannot read contract surface from git {args[0]}") from exc
 
 
@@ -148,25 +153,49 @@ def _nodes(paths: Sequence[str]) -> set[str]:
     return {m.group("node") for p in paths if (m := _NODE_PATH.match(p))}
 
 
+def _merge_authored() -> set[str] | None:
+    """Staged paths that differ from the branch being merged in; ``None`` outside a merge."""
+    probe = subprocess.run(
+        ["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"],
+        capture_output=True,
+        check=False,
+    )
+    if probe.returncode != 0:
+        return None
+    names = _git("diff", "--cached", "--name-only", "--no-renames", "-z", "MERGE_HEAD")
+    return set(names.split("\0"))
+
+
+def _staged_nodes(paths: Sequence[str]) -> set[str]:
+    """Limit a hook batch to staged paths, including deletions pre-commit omits.
+
+    A merge commit stages every change of the merged branch against ``HEAD``. A path
+    identical to ``MERGE_HEAD`` was not authored here and is not judged.
+    """
+    fields = _git("diff", "--cached", "--name-status", "--no-renames", "-z").split("\0")
+    if fields.pop():
+        raise ValueError("incomplete staged diff")
+    batch = set(paths)
+    authored = _merge_authored()
+    return _nodes(
+        [
+            path
+            for status, path in zip(fields[::2], fields[1::2], strict=True)
+            if (status == "D" or not batch or path in batch)
+            and (authored is None or path in authored)
+        ]
+    )
+
+
 def _surface_nodes(args: argparse.Namespace) -> set[str]:
     if args.staged:
-        if args.paths:
-            raise ValueError("--staged takes its paths from the index")
-        return _nodes(
-            _git("diff", "--cached", "--name-only", "--no-renames", "-z").split("\0")
-        )
-    paths = list(args.paths)
+        return _staged_nodes(args.paths)
+    nodes = _nodes(args.paths)
     if args.changed_since:
-        paths.extend(
-            _git(
-                "diff",
-                "--name-only",
-                "--no-renames",
-                "-z",
-                f"{args.changed_since}...HEAD",
-            ).split("\0")
-        )
-    return _nodes(paths)
+        ref = f"{args.changed_since}...HEAD"
+        changed = _git("diff", "--name-only", "--no-renames", "-z", ref)
+        nodes.update(_nodes(changed.split("\0")))
+    return nodes
 
 
 def _tracked_contract(path: Path, *, staged: bool) -> str | None:
@@ -197,19 +226,24 @@ def _contract_text(
 
 def _contract_surface(args: argparse.Namespace, files: ProtocolSessionFiles) -> int:
     """Check the contracts of nodes touched by the selected changes."""
-    contracts = []
+    documents = {}
     for node in sorted(_surface_nodes(args)):
         text = _contract_text(node, files, args)
         if text is not None:
-            contracts.append(
-                ModelNodeContractDocument(
-                    node=node, document=yaml.safe_load(text) or {}
-                )
-            )
+            documents[node] = yaml.safe_load(text) or {}
+    named = named_topics(
+        {n: command_topics(d) for n, d in documents.items()},
+        git=_git if args.staged or args.changed_since else None,
+        staged=args.staged,
+    )
+    contracts = [
+        ModelNodeContractDocument(node=n, document=d, named_topics=named[n])
+        for n, d in documents.items()
+    ]
     handler = HandlerContractSurface()
     result = handler.handle(ModelContractSurfaceRequest(contracts=tuple(contracts)))
     for v in result.verdicts:
-        if v.kind is EnumSurfaceKind.UNDETERMINED:
+        if v.kind in (EnumSurfaceKind.UNDETERMINED, EnumSurfaceKind.UNCALLED):
             sys.stderr.write(f"REFUSED {v.node}: {v.detail}\n")
     return 0 if result.ok else 1
 

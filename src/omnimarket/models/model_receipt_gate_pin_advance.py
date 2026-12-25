@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 DEV_TAG_PATTERN = r"^dev-(?P<stamp>\d{14})-(?P<sha12>[0-9a-f]{12})$"
 _SHA40 = r"^[0-9a-f]{40}$"
@@ -69,6 +69,10 @@ class ModelPinCaller(BaseModel):
     base_branch: str = Field(min_length=1)
     pin_sites: tuple[ModelPinSite, ...] = Field(min_length=1)
     test_constants: tuple[ModelPinSite, ...] = ()
+    verifier_pin_sites: tuple[ModelPinSite, ...] = Field(
+        default=(),
+        description="Where the caller names its verifier-tag: the workflow input and any test constant.",
+    )
 
 
 class ModelPinExclusion(BaseModel):
@@ -91,6 +95,23 @@ class ModelReceiptGatePinPolicy(BaseModel):
     branch_prefix: str = Field(pattern=r"^[A-Za-z0-9._/-]+$")
     callers: tuple[ModelPinCaller, ...] = Field(min_length=1)
     excluded: tuple[ModelPinExclusion, ...] = ()
+    verifier_repository: str | None = Field(
+        default=None,
+        pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+        description="The repository whose newest dev-merge tag a verifier-tag moves to.",
+    )
+
+    @model_validator(mode="after")
+    def _callers_are_whole(self) -> ModelReceiptGatePinPolicy:
+        repositories = [c.repository for c in self.callers]
+        twice = sorted({r for r in repositories if repositories.count(r) > 1})
+        if twice:
+            raise ValueError(f"caller declared twice: {', '.join(twice)}")
+        if self.verifier_repository is None and any(
+            c.verifier_pin_sites for c in self.callers
+        ):
+            raise ValueError("verifier_pin_sites need a verifier_repository")
+        return self
 
 
 class ModelCoreDevTag(BaseModel):
@@ -124,6 +145,15 @@ class ModelReceiptGatePinAdvanceRequest(BaseModel):
     policy: ModelReceiptGatePinPolicy
     core_tags: tuple[ModelCoreDevTag, ...] = Field(min_length=1)
     callers: tuple[ModelCallerSnapshot, ...]
+    newest_verifier_tag: str | None = Field(default=None, pattern=DEV_TAG_PATTERN)
+
+    @model_validator(mode="after")
+    def _verifier_tag_is_given(self) -> ModelReceiptGatePinAdvanceRequest:
+        if self.newest_verifier_tag is None and any(
+            c.verifier_pin_sites for c in self.policy.callers
+        ):
+            raise ValueError("newest_verifier_tag is required by a verifier pin site")
+        return self
 
 
 class ModelFileEdit(BaseModel):

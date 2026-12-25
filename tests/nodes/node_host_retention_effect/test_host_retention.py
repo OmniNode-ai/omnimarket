@@ -22,6 +22,7 @@ from omnimarket.nodes.node_host_retention_effect.handlers.handler_host_retention
     load_bounds,
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports import (
+    _REMOVE_SCRIPT,
     DockerCiHostRemove,
     DockerCiHostState,
     DockerContainerMounts,
@@ -497,7 +498,7 @@ def test_the_container_remove_adapter_runs_exactly_one_rm_as_the_runner_user_and
             "ci-runner-1",
             "sh",
             "-c",
-            'rm -rf -- "$HOME/$1"',
+            _REMOVE_SCRIPT,
             "sh",
             f"{CONTAINER_WORK}/big; echo pwned",
         ]

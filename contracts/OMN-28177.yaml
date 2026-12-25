@@ -13,6 +13,7 @@ interfaces_touched:
 # AC4 requires independently observed dev events after both releases.
 delivers:
 - AC1
+- AC2
 - AC3
 requirements:
 - id: req-omn28177-merge-provenance
@@ -52,6 +53,16 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_create_ticket/test_ticket_read_chain.py -k assignee -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn28177-ac2
+  description: 'AC2: The verifier carries the merged pull request number only on a fresh verification bound to the matching merge event, repository and full revision.
+    A stale checkout, unrelated event or cached earlier result cannot supply that provenance'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_golden_chain_dod_verify.py -k merge -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn28177-ac3
   description: 'AC3: The strict completion reader accepts the new provenance and the original payload with absent optional fields. Ordinary verification cannot gain

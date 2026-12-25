@@ -8,7 +8,7 @@ summary: >-
   and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
   stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
   submit-command criteria are the manifest change's, not this one's.
-delivers: ["AC8"]
+delivers: ["AC23"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -46,6 +46,41 @@ requirements:
     acceptance:
       - id: "AC8"
         statement: "AC8: when a ticket has no fix-site line, the fill backfill derives the site from a repository path named in the ticket text, then a commit citing the ticket, then a named node package, then a unique file name, reading only files that exist at the base branch, and parks it needs-site otherwise -- falsifier: uv run pytest tests/nodes/node_lane_fill_tick_effect/test_floor_backfill_derives_site_omn28116.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac12"
+    statement: "the scheduled lab rollout names old CronJob pins and passes the proven build's factory image"
+    acceptance:
+      - id: "AC12"
+        statement: "AC12: the scheduled lab rollout reads every CronJob image in the four factory namespaces (lab-mac-jobs, lab-landing, lab-checks, lab-factory), raises one ledger alarm naming each pin older than 24 hours, and passes the factory image built for the proven dev build to the declared apply, so a merged change needs no person to set an image -- falsifier: uv run pytest tests/nodes/node_lab_rollout_scheduled_effect -q -k follower_pin fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac15"
+    statement: "a placement host that takes no lane while lines wait raises its own alarm"
+    acceptance:
+      - id: "AC15"
+        statement: "AC15: a lab fill pass raises one delivered alarm naming the host when a placement host has neither taken nor held a lane of the queue for 30 minutes while lines waited and the count was under the floor, and raises it again only after that host took a lane; lanes other dispatchers send past a refusal (the install probe, a host drift lane) do not count -- falsifier: uv run pytest tests/nodes/node_lane_fill_tick_effect/test_host_takes_no_lane_omn28116.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac16"
+    statement: "the scheduled lab rollout names the oldest merged change each CronJob image lacks to a node it runs, with its age"
+    acceptance:
+      - id: "AC16"
+        statement: "AC16: the scheduled lab rollout reads the source commit of each watched CronJob image and raises one ledger alarm naming the CronJob, the oldest merged change to a node it runs that the image lacks and that change's age in hours, once the age passes a declared setting, so \"merged N hours ago, not running\" is read without a person -- falsifier: uv run pytest tests/nodes/node_lab_rollout_scheduled_effect -q -k merged_not_running fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac17"
+    statement: "a rollout that follows another one reads CronJob pins only where its own settings say so"
+    acceptance:
+      - id: "AC17"
+        statement: "AC17: the scheduled stability rollout reads CronJob pins only in namespaces its own settings name, so its run is not failed by namespaces its login cannot read -- falsifier: uv run pytest tests/nodes/node_lab_rollout_scheduled_effect/test_stability_pin_namespaces.py -q, failing at the merge base"
+  - id: "req-omn28116-ac18"
+    statement: "a fill pass tells its parent lane, once per line and reason, which lines it left waiting or closed"
+    acceptance:
+      - id: "AC18"
+        statement: "AC18: every fill pass that leaves a P0 line unplaced for longer than one pass, closes a line that no job will send again (refused, queue-ended or given up after its sends), or places nothing with room and lines waiting appends one ledger MSG to the pass's parent lane naming each such line, its age and its reason, once per line and reason, with the seconds the pass spent before its first placement -- falsifier: uv run pytest tests/nodes/node_lane_fill_tick_effect/test_fill_tick_waiting_report_omn28116.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac20"
+    statement: "one no-host or host-fault answer does not stop a fill pass"
+    acceptance:
+      - id: "AC20"
+        statement: "AC20: one placement that finds no host or a host fault does not stop the fill pass: the pass goes on to its next lines and stops only after three such answers in a row -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_no_host_run_omn28116.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac23"
+    statement: "the fill pass's ledger snapshot read reads only the lines the snapshot writes"
+    acceptance:
+      - id: "AC23"
+        statement: "AC23: the fill pass's ledger snapshot read takes under the time the placement settings give it -- falsifier: uv run pytest tests/nodes/node_work_ledger_host_mirror_effect/test_snapshot_read_time_omn28116.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -129,4 +164,86 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_floor_backfill_derives_site_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac12-follower-pin"
+    description: >-
+      Old CronJob pins in the four namespaces raise one STATUS row naming each, the apply carries the factory image of the
+      recorded proven build when the registry lists it, and passes none with the reason in the row when it does not. All
+      fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC12"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect -q --no-cov -p no:randomly -k follower_pin"
+        cwd: "."
+  - id: "dod-omn28116-ac15-host-takes-no-lane"
+    description: >-
+      A host refused for every line while another took lanes is alarmed once after 30 minutes. Lanes sent past the refusal do
+      not count, a held lane does, a lane taken ends the alarm, and nothing is alarmed while no line waits or the lab is at
+      its floor.
+    source: manual
+    binds_ac: ["AC15"]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_host_takes_no_lane_omn28116.py -q --no-cov -p no:randomly"
+  - id: "dod-omn28116-ac16-merged-not-running"
+    description: >-
+      The image revision label and the tag commit are read from a recorded registry sample, the history from a real git
+      repository; a late change raises one STATUS row naming the CronJob, node, commit and age, an unreadable CronJob is
+      named unread and the age limit is overridden from the store. All fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC16"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect -q --no-cov -p no:randomly -k merged_not_running"
+        cwd: "."
+  - id: "dod-omn28116-ac17-stability-pin-namespaces"
+    description: >-
+      A rollout that follows another one and names no pin namespace asks for no CronJob and ends completed; one that
+      names a namespace reads that one, and still fails when its login cannot read it. The first rollout still reads the
+      four factory namespaces. The first case fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC17"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_stability_pin_namespaces.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac18-waiting-report"
+    description: >-
+      The pass appends one MSG through the declared append command naming waiting P0 lines, closed lines and, when it
+      placed nothing, every waiting line, once per line and reason; a failed append is named in the result and sent by
+      the next pass. Four of the six tests fail at the merge base; the two that expect no MSG already held there.
+    source: "manual"
+    binds_ac: ["AC18"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_fill_tick_waiting_report_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac20-no-host-run"
+    description: >-
+      One no-host or host-fault answer leaves the pass placing its next lines, the contract's count of them in a row stops it,
+      a placed line starts the count again, a line's own refusal does not, and released lines spend no attempt. All five
+      cases fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC20"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_no_host_run_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac23-snapshot-read-time"
+    description: >-
+      The prepare step's tick over a stand-in read command with the measured shape (1223 rows, 670 bytes a row, the read
+      node's byte bound) reads it in two calls and stays under the time the test gives it; a resumed tick adds no row
+      twice; lines that cannot serve are read as typed rows. At the merge base it takes 7 reads and goes over.
+    source: "manual"
+    binds_ac: ["AC23"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_work_ledger_host_mirror_effect/test_snapshot_read_time_omn28116.py -q --no-cov -p no:randomly"
         cwd: "."

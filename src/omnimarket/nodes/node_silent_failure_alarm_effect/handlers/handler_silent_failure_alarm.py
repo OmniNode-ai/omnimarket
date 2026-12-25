@@ -26,7 +26,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 from collections import Counter
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
@@ -49,7 +48,6 @@ from omnimarket.models.silent_failure_alarm import (
     ModelJobExitAlarmRequest,
     ModelJobExitEpisode,
     ModelJobExitReading,
-    ModelJobExitStreak,
     ModelLaneRefusal,
     ModelPlacementRun,
     ModelPlacementShareRequest,
@@ -91,8 +89,13 @@ from .alarm_io import (
     BusAlarmLedger,
     count_healthy_tick,
     lab_wide_sends,
+    log_tails,
     one_line,
     read_controller,
+    read_deliveries,
+    read_job_state,
+    write_deliveries,
+    write_job_state,
 )
 from .alarm_io import (
     covered_hosts as _covered_hosts,
@@ -115,7 +118,16 @@ from .closer_record_reader import (
     receipt_record_at,
 )
 from .command_drainer_watch import CommandDrainerWatchProbe
+from .decision_pin import DECISION_PIN, pin_row, pin_summary, read_decision_pin
 from .drainer_watch import DrainerWatchProbe
+from .failed_delivery import FAILED_DELIVERY, DeliveryReader, raise_failed_deliveries
+from .host_conditions import (
+    DAILY_BACKUP,
+    FAILED_UNITS,
+    decide_daily_backup,
+    decide_failed_units,
+    read_failed_units,
+)
 from .install_failure_io import read_failures, read_state, write_state
 from .job_exit_brief import LANDING_RULING_TS, LEDGER_WINDOW_HOURS, UNCHECKED
 from .lab_fill_lane_reading import LabFillRunRow, parse_lanes, settle_run
@@ -147,7 +159,7 @@ RESULTS = "throughput-results"
 CONTROLLER_MERGES = "controller-merges"
 HOUR = timedelta(hours=1)
 # Alarms that read the whole lab: every host decides the same one, so one declared host sends it (OMN-24562).
-LAB_WIDE = frozenset({QUIET, RESULTS, SETTINGS_WAIT})
+LAB_WIDE = frozenset({QUIET, RESULTS, SETTINGS_WAIT, DAILY_BACKUP, FAILED_DELIVERY})
 DRAINER = "drainer-dead"
 JOB_EXIT = "job-exit"
 INSTALL_FAILURE = "install-failure"
@@ -158,7 +170,6 @@ _JOB_EXIT = re.compile(r"^\s*last exit code\s*=\s*(-?\d+)\s*$", re.MULTILINE)
 _JOB_INTERVAL = re.compile(r"^\s*run interval\s*=\s*(\d+) seconds\s*$", re.MULTILINE)
 _JOB_STDOUT = re.compile(r"^\s*stdout path\s*=\s*(\S.*?)\s*$", re.MULTILINE)
 _JOB_STDERR = re.compile(r"^\s*stderr path\s*=\s*(\S.*?)\s*$", re.MULTILINE)
-_LOG_TAIL_LINES = 60
 _HOST_CELL = re.compile(r"^h\d+$")
 # A host timer (host-drift) writes drift-pass rows that name its host. It runs no session, so it
 # sends no hook event; its rows are not lanes and prove nothing about capture (OMN-22778). A
@@ -192,32 +203,6 @@ def _minutes(now: datetime, at: datetime | None) -> str:
     return "absent" if at is None else f"{(now - at).total_seconds() / 60:.0f}m"
 
 
-def _log_tails(episode: ModelJobExitEpisode, uid: int) -> str:
-    """The last lines of the job's stdout and stderr logs, quoted for a lane on another host."""
-    parts: list[str] = []
-    for name, raw in (("stdout", episode.stdout_path), ("stderr", episode.stderr_path)):
-        if not raw:
-            continue
-        path = Path(raw)
-        try:
-            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError as exc:
-            parts.append(
-                f"{name} ({path}) could not be read: {one_line(exc, 'unreadable')}\n"
-            )
-            continue
-        tail = "\n".join(lines[-_LOG_TAIL_LINES:])
-        parts.append(
-            f"{name} ({path}), last {_LOG_TAIL_LINES} lines:\n\n```text\n{tail}\n```\n"
-        )
-    if not parts:
-        return (
-            f"launchd names no stdout or stderr path; read `launchctl print "
-            f"gui/{uid}/{episode.label}` for the job's paths.\n"
-        )
-    return "\n".join(parts)
-
-
 # Gates the controller holds a PR on because the PR itself has to change; lower-case substrings of a deferral's detail.
 _PR_ROUTE_GATES = ("criteria_drift", "needs-proof", "needs proof")
 
@@ -239,10 +224,12 @@ class HandlerSilentFailureAlarm:
         ledger: ProtocolAlarmLedger | None = None,
         policy_source: PostPolicySource | None = None,
         writer_wait: WriterWait | None = None,
+        delivery_reader: DeliveryReader | None = None,
     ) -> None:
         options = options or ModelSilentFailureAlarmOptions.from_environment()
         self._options = options
         self._writer_wait = writer_wait
+        self._delivery_reader = delivery_reader
         # The post policy is read from the settings store; the options hold only its bootstrap default (OMN-24562).
         self._policy_source = policy_source or PostPolicySource(options.post_policy)
         self._ledger: ProtocolAlarmLedger = ledger or BusAlarmLedger()
@@ -314,7 +301,9 @@ class HandlerSilentFailureAlarm:
             newest_row_hosts,
             resolved_episodes,
         ) = self._read_ledger(text, now)
-        pending, delivered_log, opened, delivery_problem = self._read_deliveries()
+        pending, delivered_log, opened, delivery_problem = read_deliveries(
+            self._options.delivery_state_file
+        )
         host_stamps = self._read_host_lane_stamps(text, now)
         host_claims = self._read_host_lane_stamps(text, now, kinds=("CLAIM",))
 
@@ -439,6 +428,30 @@ class HandlerSilentFailureAlarm:
                 f"silent_failure_alarm: the settings store's queue could not be read: {settings.problem}"
             )
 
+        failed_units = f"{FAILED_UNITS}-{options.host_id or 'unnamed'}"
+        units, units_problem = read_failed_units(
+            options.failed_units_command, options.hook_events_timeout_seconds
+        )
+        if units_problem:
+            warnings.append(
+                f"silent_failure_alarm: failed units could not be read: {units_problem}"
+            )
+        units_alarm = decide_failed_units(
+            options.host_id or "unnamed",
+            units,
+            options.alarm_class_tickets.get(FAILED_UNITS),
+        )
+        backup_alarm = (
+            decide_daily_backup(
+                text,
+                self._window_hours(),
+                options.alarm_class_tickets.get(DAILY_BACKUP),
+            )
+            if options.watch_daily_backup
+            else None
+        )
+        pin_alarm = read_decision_pin(options, warnings)
+
         alarms: list[str] = []
         rows: list[str] = []
         friction = "not-needed"
@@ -451,6 +464,11 @@ class HandlerSilentFailureAlarm:
             DRAINER: drainer_state,
             CLOSER: closer.state,
             SETTINGS_WAIT: settings.state,
+            failed_units: units_alarm.state,
+            DAILY_BACKUP: "UNCONFIGURED"
+            if backup_alarm is None
+            else backup_alarm.state,
+            DECISION_PIN: pin_alarm.state,
         }
         raising = (
             (
@@ -503,6 +521,21 @@ class HandlerSilentFailureAlarm:
                 settings.alert_text,
                 "settings_store_wait",
             ),
+            (
+                failed_units,
+                units_alarm.alarm,
+                units_alarm.friction_cells,
+                units_alarm.alert_text,
+                "failed_units",
+            ),
+            (
+                DAILY_BACKUP,
+                backup_alarm is not None and backup_alarm.alarm,
+                "" if backup_alarm is None else backup_alarm.friction_cells,
+                "" if backup_alarm is None else backup_alarm.alert_text,
+                "daily_backup",
+            ),
+            pin_row(pin_alarm),
         )
         alarm_hosts = {QUIET: set(quiet.quiet_hosts), DRAINER: {self._drainer_host()}}
         # A condition that ended is resolved only when its own decision reads it healthy; an
@@ -516,6 +549,9 @@ class HandlerSilentFailureAlarm:
             DRAINER: drainer_state == "LIVE",
             CLOSER: closer.state == "LIVE",
             SETTINGS_WAIT: settings.state == "ANSWERING",
+            failed_units: units_alarm.state == "LIVE",
+            DAILY_BACKUP: backup_alarm is not None and backup_alarm.state == "BACKED",
+            DECISION_PIN: pin_alarm.state == "CURRENT",
         }
         open_notes: list[str] = []
         resolved: list[str] = []
@@ -560,6 +596,10 @@ class HandlerSilentFailureAlarm:
                     appended, detail = self._ledger.append(row)
                     if appended:
                         del opened[name]
+                        self._say_recovered(
+                            name, category, current, minutes, delivered_log, warnings
+                        )
+                        pending.pop(name, None)
                     else:
                         warnings.append(
                             f"silent_failure_alarm: {name} resolved row append failed: {detail}"
@@ -609,6 +649,9 @@ class HandlerSilentFailureAlarm:
                 DRAINER: "DEAD",
                 CLOSER: "STALE",
                 SETTINGS_WAIT: settings.state,
+                failed_units: units_alarm.state,
+                DAILY_BACKUP: verdicts[DAILY_BACKUP],
+                DECISION_PIN: pin_alarm.state,
             }[name]
             row = f"{_stamp(now)} | {cells}"
             alarms.append(name)
@@ -650,6 +693,23 @@ class HandlerSilentFailureAlarm:
                         "recorded_at": _stamp(now),
                         "attempts": 1,
                     }
+        verdicts[FAILED_DELIVERY] = raise_failed_deliveries(
+            now,
+            request.apply,
+            sends_lab_wide,
+            options=options,
+            reader=self._delivery_reader,
+            ledger=self._ledger,
+            deliver=self._deliver,
+            say_recovered=self._say_recovered,
+            opened=opened,
+            pending=pending,
+            delivered_log=delivered_log,
+            alarms=alarms,
+            rows=rows,
+            raised_now=raised_now,
+            warnings=warnings,
+        )
         retried = (
             self._retry_pending(now, pending, delivered_log, raised_now, warnings)
             if request.apply
@@ -660,7 +720,7 @@ class HandlerSilentFailureAlarm:
             warnings.append(
                 f"silent_failure_alarm: job table could not be read: {job_problem}"
             )
-        previous, state_problem = self._read_job_state()
+        previous, state_problem = read_job_state(self._options.job_state_file)
         if state_problem:
             warnings.append(
                 f"silent_failure_alarm: job-exit state could not be read: {state_problem}"
@@ -693,7 +753,9 @@ class HandlerSilentFailureAlarm:
         job_streaks = {item.label: item for item in jobs.streaks}
         if request.apply and not unconfigured:
             # The episodes the fold opened are recorded before any bus read or dispatch can kill the tick.
-            state_problem = self._write_job_state(tuple(job_streaks.values()))
+            state_problem = write_job_state(
+                self._options.job_state_file, tuple(job_streaks.values())
+            )
             if state_problem:
                 warnings.append(
                     f"silent_failure_alarm: job-exit state could not be written: {state_problem}"
@@ -830,13 +892,17 @@ class HandlerSilentFailureAlarm:
                         f"silent_failure_alarm: job-exit alert not delivered: {detail}"
                     )
             if not unconfigured:
-                state_problem = self._write_job_state(tuple(job_streaks.values()))
+                state_problem = write_job_state(
+                    self._options.job_state_file, tuple(job_streaks.values())
+                )
                 if state_problem:
                     warnings.append(
                         "silent_failure_alarm: job-exit state could not be written: "
                         f"{state_problem}"
                     )
-            delivery_problem = self._write_deliveries(pending, delivered_log, opened)
+            delivery_problem = write_deliveries(
+                self._options.delivery_state_file, pending, delivered_log, opened
+            )
             if delivery_problem:
                 warnings.append(
                     f"silent_failure_alarm: delivery state could not be written: {delivery_problem}"
@@ -894,6 +960,7 @@ class HandlerSilentFailureAlarm:
             f"drainer={verdicts[DRAINER]} drainer_repair={drainer_repair} "
             f"closer_staleness={verdicts[CLOSER]} closer_age={closer.age_seconds if closer.age_seconds is not None else 'none'} "
             f"settings_wait={verdicts[SETTINGS_WAIT]} "
+            f"delivery_results={verdicts[FAILED_DELIVERY]} "
             f"trend_age={_minutes(now, trend_at)} "
             f"job_exit={job_state} failing={','.join(jobs.failing) or 'none'} "
             f"episodes_opened={len(jobs.opened)} pushed={len(jobs.push)} "
@@ -903,6 +970,13 @@ class HandlerSilentFailureAlarm:
             f"resolved={','.join(resolved) or 'none'} friction={friction} "
             f"retried={','.join(retried) or 'none'} "
             f"undelivered={','.join(sorted(pending)) or 'none'}"
+            + (
+                f" failed_units={units_alarm.state}"
+                if options.failed_units_command
+                else ""
+            )
+            + ("" if backup_alarm is None else f" daily_backup={backup_alarm.state}")
+            + pin_summary(options, pin_alarm)
         )
         return ModelSilentFailureAlarmResult(
             request_id=request.request_id,
@@ -1085,6 +1159,34 @@ class HandlerSilentFailureAlarm:
             )
         return tuple(readings), True, False, ""
 
+    def _say_recovered(
+        self,
+        name: str,
+        category: str,
+        entry: dict[str, object],
+        minutes: int,
+        delivered_log: dict[str, dict[str, object]],
+        warnings: list[str],
+    ) -> None:
+        """One message when a condition that was posted ends (OMN-26619).
+
+        An episode whose alert never reached the channel, or one another host posted, sends nothing.
+        """
+        sent = delivered_log.get(name)
+        if sent is None or str(sent.get("at") or "") < str(entry.get("started") or ""):
+            return
+        host = self._options.host_id or "unnamed"
+        delivered, detail, _ = self._deliver(
+            f"{category}_alarm",
+            f"RECOVERED {name} (read by {host}): the condition ended after {minutes} minutes",
+        )
+        if delivered:
+            del delivered_log[name]
+        else:
+            warnings.append(
+                f"silent_failure_alarm: {name} recovery message not delivered: {detail}"
+            )
+
     def _retry_pending(
         self,
         now: datetime,
@@ -1130,100 +1232,6 @@ class HandlerSilentFailureAlarm:
                 f"silent_failure_alarm: {name} alert still undelivered: {detail}"
             )
         return tuple(retried)
-
-    def _read_deliveries(
-        self,
-    ) -> tuple[
-        dict[str, dict[str, object]],
-        dict[str, dict[str, object]],
-        dict[str, dict[str, object]],
-        str,
-    ]:
-        """(pending alerts, delivery receipts, open alarms, why the file could not be read)."""
-        try:
-            data = json.loads(
-                self._options.delivery_state_file.read_text(encoding="utf-8")
-            )
-            pending, delivered = data["pending"], data["delivered"]
-            opened = data.get("open", {})
-            if not all(isinstance(item, dict) for item in (pending, delivered, opened)):
-                raise ValueError("pending, delivered and open must be objects")
-            return dict(pending), dict(delivered), dict(opened), ""
-        except FileNotFoundError:
-            return {}, {}, {}, ""
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            return {}, {}, {}, one_line(exc, "invalid delivery state")
-
-    def _write_deliveries(
-        self,
-        pending: dict[str, dict[str, object]],
-        delivered: dict[str, dict[str, object]],
-        opened: dict[str, dict[str, object]],
-    ) -> str:
-        path = self._options.delivery_state_file
-        temporary: Path | None = None
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=path.parent,
-                prefix=f".{path.name}.",
-                delete=False,
-            ) as handle:
-                temporary = Path(handle.name)
-                json.dump(
-                    {"pending": pending, "delivered": delivered, "open": opened},
-                    handle,
-                    sort_keys=True,
-                )
-                handle.write("\n")
-            temporary.replace(path)
-        except OSError as exc:
-            return one_line(exc, "delivery state write failed")
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
-        return ""
-
-    def _read_job_state(self) -> tuple[tuple[ModelJobExitStreak, ...], str]:
-        try:
-            data = json.loads(self._options.job_state_file.read_text(encoding="utf-8"))
-            if not isinstance(data, dict) or not isinstance(data.get("streaks"), list):
-                raise ValueError("expected an object with a streaks list")
-            return tuple(
-                ModelJobExitStreak.model_validate(item) for item in data["streaks"]
-            ), ""
-        except FileNotFoundError:
-            return (), ""
-        except (OSError, ValueError) as exc:
-            return (), one_line(exc, "invalid job-exit state")
-
-    def _write_job_state(self, streaks: tuple[ModelJobExitStreak, ...]) -> str:
-        path = self._options.job_state_file
-        temporary: Path | None = None
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=path.parent,
-                prefix=f".{path.name}.",
-                delete=False,
-            ) as handle:
-                temporary = Path(handle.name)
-                json.dump(
-                    {"streaks": [item.model_dump(mode="json") for item in streaks]},
-                    handle,
-                )
-                handle.write("\n")
-            temporary.replace(path)
-        except OSError as exc:
-            return one_line(exc, "job-exit state write failed")
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
-        return ""
 
     def _unconfigured_row(self, now: datetime, waiting: int, apply: bool) -> str | None:
         """The alarm's own FRICTION row for an unset dispatch_command: one a day, never one per job (OMN-18603)."""
@@ -1277,7 +1285,7 @@ class HandlerSilentFailureAlarm:
                 f"Label: {episode.label}\n"
                 f"Cause: {episode.cause}\n"
                 f"streak: {episode.streak}\nlast exit: {episode.last_exit}\n\n"
-                f"{_log_tails(episode, options.uid)}\n"
+                f"{log_tails(episode, options.uid)}\n"
                 f"{task}; "
                 f"cite episode={episode.episode} in your CLAIM. A cause that lives only on the "
                 f"operator host (a credential, a login, a missing file) is reported in your final "
@@ -1432,8 +1440,8 @@ class HandlerSilentFailureAlarm:
                         ModelLaneRefusal(run_key=lane[1], lane=name, status=status)
                     )
             elif row.row_type == "FRICTION" and row.token("lane") == LANE:
-                kind = row.token("class")
-                if kind == JOB_EXIT:
+                kind = row.token("class") or ""
+                if kind in (JOB_EXIT, FAILED_DELIVERY):
                     continue
                 family = (
                     kind
@@ -1446,7 +1454,10 @@ class HandlerSilentFailureAlarm:
                         DRAINER,
                         CLOSER,
                         SETTINGS_WAIT,
+                        DAILY_BACKUP,
+                        DECISION_PIN,
                     )
+                    or kind.startswith(f"{FAILED_UNITS}-")
                     else PLACEMENT
                 )
                 raised[family] = max(raised.get(family, stamp), stamp)

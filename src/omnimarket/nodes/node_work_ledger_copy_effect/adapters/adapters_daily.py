@@ -552,6 +552,10 @@ class DailyReporter:
 
     def freshness_row(self, result: ModelFreshnessResult, now: datetime) -> str:
         detail = re.sub(r"\s*\|\s*|\s+", " ", result.detail).strip()[:240]
+        per_store = ",".join(
+            f"{s.store}:{s.outcome.value}:{s.newest_verified or 'none'}"
+            for s in result.stores
+        )
         return " | ".join(
             [
                 now.strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -564,6 +568,7 @@ class DailyReporter:
                 f"outcome={result.outcome.value}",
                 f"alert={'raised' if result.alert else 'none'}",
                 f"age_s={result.age_seconds if result.age_seconds is not None else 'none'}",
+                *([f"stores={per_store}"] if per_store else []),
                 detail,
             ]
         )

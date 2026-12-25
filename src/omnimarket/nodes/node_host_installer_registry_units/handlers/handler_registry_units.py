@@ -42,6 +42,7 @@ from omnimarket.handlers.rules_unit_roots import (
     UnitRootPinnedError,
     UnitRootRefusedError,
     pinned_plugin_cache_version,
+    under_branch_installs,
     under_worktrees,
 )
 from omnimarket.handlers.scm.scm_branch_checkout import (
@@ -553,7 +554,12 @@ class HandlerRegistryUnits:
                 f"project_path {request.project_path!r} is not an absolute path"
             )
         # OMN-26549: a unit that runs a worktree dies when the worktree is removed (uv exits 2 on every fire).
-        if under_worktrees(str(project)):
+        # A branch install with no declared expiry goes the same way. The installer's own --branch checkout carries
+        # one, which the host reconcile honours (OMN-22171), so it is not refused.
+        if under_worktrees(str(project)) or (
+            under_branch_installs(str(project))
+            and not request.branch_install_expires_at
+        ):
             raise UnitRootRefusedError(request.unit, [str(project)])
         # A lane's tree outside omni_worktrees (a remote lane's run directory) is removed the same way: the
         # silent-failure alarm unit on a lab host died on 2026-11-16 from one, so git is asked, not the path.
@@ -2055,9 +2061,15 @@ class HandlerRegistryUnits:
                     sha.update(hashlib.sha256(path.read_bytes()).digest())
                 digest = sha.hexdigest()
                 schedule = unit["schedule"]
-                ledger = request.ledger_path or str(
-                    Path(request.registry_root) / "docs/tracking/ROLLING_WORK_LEDGER.md"
-                )
+                # OMN-28309: only a payload whose arguments name {ledger} is handed the file.
+                ledger_environment: dict[str, str] = {}
+                ledger = ""
+                if any("{ledger}" in str(arg) for arg in payload.arguments):
+                    ledger = request.ledger_path or str(
+                        Path(request.registry_root)
+                        / "docs/tracking/ROLLING_WORK_LEDGER.md"
+                    )
+                    ledger_environment = {"ONEX_LEDGER_PATH": ledger}
                 arguments = [
                     str(arg).format(state=str(state), ledger=ledger)
                     for arg in payload.arguments
@@ -2081,7 +2093,7 @@ class HandlerRegistryUnits:
                             "OMNI_HOME": request.registry_root,
                             "USER": user,
                             "LOGNAME": user,
-                            "ONEX_LEDGER_PATH": ledger,
+                            **ledger_environment,
                             "ONEX_STATE_DIR": str(
                                 Path(request.registry_root) / ".onex_state"
                             ),

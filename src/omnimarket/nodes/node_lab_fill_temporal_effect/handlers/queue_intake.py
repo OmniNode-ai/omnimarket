@@ -12,14 +12,23 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import subprocess
 from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
-from itertools import takewhile
+from fnmatch import fnmatchcase
+from itertools import dropwhile, takewhile
 from pathlib import Path
 from typing import Any, NamedTuple
 
+import yaml
+from pydantic import BaseModel, ConfigDict, Field
+
+from omnimarket.handlers.rules_frozen_repo import frozen_destination
 from omnimarket.models.model_brief_prerequisites import (
     ModelBriefPrerequisitesRequest,
+)
+from omnimarket.models.model_repo_commit_checks import (
+    ModelRepoCommitChecksRequest,
 )
 from omnimarket.models.model_umbrella_ticket import (
     ModelUmbrellaTicketRequest,
@@ -27,7 +36,13 @@ from omnimarket.models.model_umbrella_ticket import (
 from omnimarket.nodes.node_brief_prerequisites_compute.container.container_brief_prerequisites_compute import (
     create_handler_brief_prerequisites,
 )
+from omnimarket.nodes.node_dod_verify.services.ac_delivered_by import (
+    contract_delivers,
+)
 from omnimarket.nodes.node_floor_simple_effect.handlers.sources import read_admissions
+from omnimarket.nodes.node_repo_commit_checks_compute.container.container_repo_commit_checks_compute import (
+    create_handler_repo_commit_checks,
+)
 from omnimarket.nodes.node_umbrella_ticket_compute.container.container_umbrella_ticket_compute import (
     create_handler_umbrella_ticket,
 )
@@ -63,10 +78,31 @@ KeptOut = Callable[[str], str]
 OpenChanges = Callable[[str, str], Sequence[str]]
 WATCHER_STATE_ENV = "ONEX_PR_WATCHER_STATE"
 _NAMES_CHANGE = re.compile(r"(?:continues|supersedes|cites)-pr=([\w.-]+#\d+)")
+#: A brief that repairs a live fault in code whose move has not landed names the ticket that moves it.
+_PATCH_ONLY = re.compile(r"(?<![\w-])patch-only=(\S*)")
+_TICKET = re.compile(r"OMN-\d+")
 #: Newest partial reading TERMINAL time of a ticket (None when it has none or its newest reading ended done).
 PartialAt = Callable[[str], str | None]
+#: ``(repo, base, path)`` to the file's text at ``origin/<base>`` of the canonical clone, or None when it cannot be read.
+BaseFileReader = Callable[[str, str, str], str | None]
+#: The file by which a repository declares that src-freeze closes it to new code files.
+SRC_FREEZE_DECLARATION = "config/migration/destinations.yaml"
+#: A test file as a falsifier command names it, its ``::`` selector and leading ``./`` left off.
+_TEST_FILE = re.compile(
+    r"(?<![\w./-])(?:\./)?((?:[\w.-]+/)*tests/(?:[\w.-]+/)*[\w.-]+\.py)\b"
+)
 #: Time of the latest dev image roll.
 RollAt = Callable[[], str | None]
+
+
+class ModelFrozenRepo(BaseModel):
+    """A repository that takes no new work, as the queue's settings record it: where the work goes and what stays there."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    destination: str = Field(min_length=1)
+    #: Paths a line may still change there; one ending in ``/`` covers everything under it.
+    stays: tuple[str, ...] = ()
 
 
 def _unfenced(brief: str) -> str:
@@ -207,6 +243,9 @@ def intake_problems(
     repo: str = "",
     open_changes: OpenChanges | None = None,
     dev_read_prefix: str = "",
+    live_criteria: Collection[str] = (),
+    frozen_repos: Mapping[str, ModelFrozenRepo] | None = None,
+    base_file: BaseFileReader | None = None,
 ) -> tuple[str, ...]:
     """Every refusal of the runner's own checks that the line's cells show."""
     problems: list[str] = []
@@ -240,8 +279,14 @@ def intake_problems(
             f"the pr cell {pr} is a change the landing controller keeps out, and the runner refuses a worker on it: {why}; "
             "fix: name a change the controller admits, or put `-` in the pr cell"
         )
-    problems.extend(_criteria_fit_refusals(ticket, brief))
+    problems.extend(_criteria_fit_refusals(ticket, brief, live_criteria))
     problems.extend(_docker_dev_read_refusals(brief, dev_read_prefix))
+    if pr == "-":
+        problems.extend(_frozen_repo_refusals(repo, brief, frozen_repos or {}))
+    if base_file is not None and repo:
+        problems.extend(
+            _src_frozen_refusals(ticket, repo, brief, frozen_repos or {}, base_file)
+        )
     if pr == "-" and open_changes is not None and repo:
         named = set(_NAMES_CHANGE.findall(_unfenced(brief)))
         problems.extend(
@@ -252,6 +297,81 @@ def intake_problems(
             if ref not in named
         )
     return tuple(problems)
+
+
+#: The sentence the block of a code line's commit checks opens with; a brief that carries it takes no second block.
+REPO_CHECKS_SENTENCE = "these checks refuse at commit, read them before writing"
+#: ``(repo, base)`` to the text of that base branch's ``.pre-commit-config.yaml``, or None when it cannot be read.
+ConfigReader = Callable[[str, str], str | None]
+#: ``name#123`` in a config comment, spaced so the launch text never reads it as a pull request the line cites.
+_COMMENT_REF = re.compile(r"(?<=[\w.-])#(?=\d)")
+
+
+def base_file_reader(clone_root: Path, timeout_seconds: int) -> BaseFileReader:
+    """Read one file of a repository at ``origin/<base>`` of its canonical clone, never its working tree."""
+
+    def read(repo: str, base: str, path: str) -> str | None:
+        clone = clone_root / repo.split("/")[-1]
+        try:
+            shown = subprocess.run(
+                ["git", "-C", str(clone), "show", f"origin/{base}:{path}"],
+                capture_output=True,
+                text=True,
+                timeout=timeout_seconds,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+            return None
+        return shown.stdout if shown.returncode == 0 else None
+
+    return read
+
+
+def base_config_reader(clone_root: Path, timeout_seconds: int) -> ConfigReader:
+    """Read a repository's pre-commit config at ``origin/<base>`` of its canonical clone."""
+    read = base_file_reader(clone_root, timeout_seconds)
+    return lambda repo, base: read(repo, base, ".pre-commit-config.yaml")
+
+
+def repo_checks_block(brief: str, read_config: ConfigReader) -> str:
+    """The block a code line's stored brief gains: each commit-stage ratchet covering a declared site, or why unread.
+
+    Empty for a read-only line, a line that declares no site, a brief that already carries the block and a config with
+    no covering ratchet. It refuses nothing. The comments are fenced, so no intake rule reads them as the line's words,
+    and each is a quoted line, so a premise check that skips quotes but not fences reads no ticket id in them.
+    """
+    if is_read_only(brief) or REPO_CHECKS_SENTENCE in brief:
+        return ""
+    declared: dict[tuple[str, str], list[str]] = {}
+    for found in _SITE_LINE.finditer(_own_lines(brief)):
+        declared.setdefault((found["repo"], found["base"]), []).append(found["path"])
+    handler = create_handler_repo_commit_checks()
+    said: list[str] = []
+    for (repo, base), paths in declared.items():
+        text = read_config(repo, base)
+        result = (
+            None
+            if text is None
+            else handler.handle(
+                ModelRepoCommitChecksRequest(
+                    config_text=text, paths=tuple(dict.fromkeys(paths))
+                )
+            )
+        )
+        if result is None or result.unreadable:
+            why = result.unreadable if result else "no clone or no such file"
+            said.append(
+                f"The commit checks could not be read from {repo}@{base} .pre-commit-config.yaml: {why}."
+            )
+            continue
+        for check in result.checks:
+            said.append(
+                f"- {check.hook_id} ({', '.join(f'{repo}@{base}:{p}' for p in check.paths)})"
+            )
+            said.extend(f"  > {_COMMENT_REF.sub(' #', line)}" for line in check.comment)
+    if not said:
+        return ""
+    return "\n".join([f"{REPO_CHECKS_SENTENCE}:", "```text", *said, "```"])
 
 
 #: The line a brief carries so the lane knows when the state it claims was measured.
@@ -318,6 +438,31 @@ _PYTEST_COMMAND = re.compile(r"\bpytest\b([^,;`]*)")
 _K_FILTER = re.compile(r"(?:^|\s)-k(?=[\s=\w'\"])")
 _TESTS_ROOTS = frozenset({"tests", "tests/", "./tests", "./tests/"})
 _NARROWER_PATH = re.compile(r"^(?:\./)?tests/.|\.py\b|::")
+#: The first words of a falsifier a lane can run in its checkout; any other first word is prose or a live read.
+_CHECKOUT_COMMANDS = frozenset(
+    {
+        "actionlint",
+        "bash",
+        "cd",
+        "env",
+        "git",
+        "grep",
+        "mypy",
+        "npm",
+        "npx",
+        "pre-commit",
+        "pytest",
+        "python",
+        "python3",
+        "rg",
+        "ruff",
+        "sh",
+        "shellcheck",
+        "test",
+        "uv",
+    }
+)
+_ENV_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
 _ROW_CELLS = ("lane", "ticket", "repo", "host", "pr", "brief", "model")
 _PUBLIC_EXEMPT = ("fix-site:", "creates:", "Evidence", ">")
 
@@ -364,6 +509,96 @@ def _site_refusals(
         + "; fix: carry a `fix-site: <repo>@<base>:<path>` or `creates: <repo>@<base>:<path>` line naming a file "
         "that exists at the base, or `kind: analysis` for a read-only lane"
     ]
+
+
+def _frozen_repo_refusals(
+    repo: str, brief: str, frozen_repos: Mapping[str, ModelFrozenRepo]
+) -> list[str]:
+    """REPO-FROZEN for a code line whose repository takes no new work, unless every site it declares there stays there."""
+    if is_read_only(brief):
+        return []
+    own = _own_lines(brief)
+    destination = frozen_destination(
+        _PATCH_ONLY.sub("", own),
+        repo,
+        {k: v.destination for k, v in frozen_repos.items()},
+    )
+    patch = _PATCH_ONLY.search(own)
+    if destination is None or (patch and _TICKET.fullmatch(patch[1].rstrip(".,;"))):
+        return []
+    short = repo.split("/")[-1]
+    sites = [m["path"] for m in _SITE_LINE.finditer(own) if m["repo"] == short]
+    stays = frozen_repos[short].stays
+    if sites and all(
+        any(fnmatchcase(site, p + "*" if p.endswith("/") else p) for p in stays)
+        for site in sites
+    ):
+        return []
+    return [
+        f"REPO-FROZEN: {short} takes no new work and {', '.join(sites) or 'the line'} is not on its list of what stays "
+        f"there; fix: build it at {destination} and name that repository and site, or, for a live fault in code that has "
+        "not moved yet, carry `patch-only=OMN-<n>` naming the ticket that moves it and make the file no larger"
+    ]
+
+
+def _src_frozen_refusals(
+    ticket: str,
+    repo: str,
+    brief: str,
+    frozen_repos: Mapping[str, ModelFrozenRepo],
+    base_file: BaseFileReader,
+) -> list[str]:
+    """SRC-FROZEN-TEST for a test file a quoted falsifier names that a src-frozen repository lacks at its base.
+
+    A file that exists at the base is an edit and passes. A repository whose declaration cannot be read refuses nothing.
+    """
+    if is_read_only(brief):
+        return []
+    named = dict.fromkeys(
+        path
+        for criterion in _quoted(ticket, brief)
+        for path in _TEST_FILE.findall(criterion.partition("falsifier:")[2])
+    )
+    if not named:
+        return []
+    short = repo.split("/")[-1]
+    base = next(
+        (
+            m["base"]
+            for m in _SITE_LINE.finditer(_own_lines(brief))
+            if m["repo"] == short
+        ),
+        "HEAD",
+    )
+    declared = base_file(short, base, SRC_FREEZE_DECLARATION)
+    if declared is None:
+        return []
+    new = [path for path in named if base_file(short, base, path) is None]
+    if not new:
+        return []
+    destinations = yaml.safe_load(declared)
+    fallback = destinations["unlisted"]["destination"]
+    out: list[str] = []
+    for path in new:
+        covering = [
+            (len(prefix), item["destination"])
+            for item in destinations["items"]
+            for prefix in item["prefixes"]
+            if path.startswith(prefix)
+        ]
+        destination = (
+            frozen_repos[short].destination
+            if short in frozen_repos
+            else max(covering)[1]
+            if covering
+            else fallback
+        )
+        out.append(
+            f"SRC-FROZEN-TEST: a falsifier names {path}, which {short} lacks at origin/{base}, and src-freeze refuses "
+            f"a new code file there; fix: build it at {destination} and name that repository and its test file, or "
+            "change the criterion to a test file that exists at the base"
+        )
+    return out
 
 
 def _quoted(ticket: str, brief: str) -> list[str]:
@@ -429,15 +664,143 @@ def delivers_line(brief: str) -> str:
     return f"proves: {', '.join(wanted)}"
 
 
+#: The labels the pull request's head declares, written into a stored brief by the load and by nothing else: it keeps
+#: them out of the one-lane refusal when the plan step parses the line again (OMN-26961).
+_HEAD_DELIVERS_LINE = re.compile(r"(?m)^head-delivers:[ \t]*(.*)$")
+#: Any line a submitted brief writes under that key; the load drops each, so a line cannot exempt itself.
+_HEAD_DELIVERS_WRITTEN = re.compile(r"(?m)^[ \t]*head-delivers:.*(?:\n|$)")
+#: The two ways a brief says its pr cell is not continued.
+_NOT_CONTINUED = re.compile(r"(?:cites|supersedes)-pr=([\w.-]+#\d+)")
+
+
+class HeadDelivers(NamedTuple):
+    """The ``delivers`` list of the contract a pull request's head changes, or why it was not read."""
+
+    labels: tuple[str, ...]
+    unread: str = ""
+
+
+#: ``(repo#n, ticket)`` to the head's delivers list.
+HeadDeliversReader = Callable[[str, str], HeadDelivers]
+
+
+def head_delivers_reader(
+    environ: Mapping[str, str], clone_root: Path, timeout_seconds: int
+) -> HeadDeliversReader:
+    """Read ``delivers`` of ``contracts/<ticket>.yaml`` from the local clone at the PR watcher's head sha."""
+    path = environ.get(WATCHER_STATE_ENV, "").strip()
+    try:
+        state = json.loads(Path(path).read_text()) if path else {}
+        prs = dict(state.get("prs") or {})
+    except (OSError, ValueError, AttributeError, TypeError):
+        prs = {}
+
+    def git(clone: Path, *args: str) -> str | None:
+        try:
+            done = subprocess.run(
+                ["git", "-C", str(clone), *args],
+                capture_output=True,
+                text=True,
+                timeout=timeout_seconds,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+            return None
+        return done.stdout.strip() if done.returncode == 0 else None
+
+    def read(pr: str, ticket: str) -> HeadDelivers:
+        facts = (prs.get(pr) or {}).get("facts") or {}
+        head, base = str(facts.get("head_sha") or ""), str(facts.get("base") or "")
+        if not head or not base:
+            return HeadDelivers((), f"the PR watcher snapshot holds no head of {pr}")
+        clone = clone_root / pr.partition("#")[0]
+        contract = f"contracts/{ticket}.yaml"
+        fork = git(clone, "merge-base", f"origin/{base}", head)
+        changed = (
+            None
+            if fork is None
+            else git(clone, "diff", "--name-only", fork, head, "--", contract)
+        )
+        if changed is None:
+            return HeadDelivers(
+                (), f"head {head} of {pr} cannot be read in the local clone"
+            )
+        if not changed:
+            return HeadDelivers((), f"head {head} of {pr} changes no {contract}")
+        shown = git(clone, "show", f"{head}:{contract}")
+        try:
+            data = None if shown is None else yaml.safe_load(shown)
+        except yaml.YAMLError:
+            data = None
+        named = contract_delivers(data) if isinstance(data, Mapping) else ()
+        labels = tuple(dict.fromkeys(label.upper() for label in named))
+        if not labels or not all(_LABEL.fullmatch(label) for label in labels):
+            return HeadDelivers(
+                (), f"{contract} at head {head} of {pr} has no delivers list to read"
+            )
+        return HeadDelivers(labels)
+
+    return read
+
+
+def continues_change(pr: str, brief: str) -> bool:
+    """Whether the launch text continues the pr cell: it names one the brief neither cites nor supersedes."""
+    if not _PR_CELL.fullmatch(pr):
+        return False
+    own = _unfenced(brief)
+    return pr in _CONTINUES.findall(own) or pr not in _NOT_CONTINUED.findall(own)
+
+
+def head_delivers_of(brief: str) -> tuple[str, ...]:
+    """The labels the load recorded from the pull request's head; empty when it read none."""
+    return tuple(
+        label
+        for found in _HEAD_DELIVERS_LINE.finditer(brief)
+        for label in _LABEL.findall(found[1])
+    )
+
+
+def without_head_delivers(brief: str) -> str:
+    return _HEAD_DELIVERS_WRITTEN.sub("", brief)
+
+
+def with_head_delivers(brief: str, labels: Sequence[str]) -> str:
+    """The brief with its ``proves:`` lines replaced by the head's list."""
+    kept = _PROVES_LINE.sub("", brief).rstrip("\n")
+    cell = ", ".join(labels)
+    return f"{kept}\nproves: {cell}\nhead-delivers: {cell}"
+
+
 def open_labels(ticket: str, brief: str) -> tuple[str, ...]:
     """The unticked labels of the ticket's criteria as the brief quotes them."""
     return tuple(label for label, _ in _labelled(_quoted(ticket, brief)))
 
 
+def labels_one_lane_cannot_show(criteria: Mapping[str, str]) -> tuple[str, ...]:
+    """The labels of ``criteria`` (label to the criterion as the ticket writes it) that CRITERIA-FIT refuses in a code
+    line's ``proves:``."""
+    out: list[str] = []
+    for label, line in criteria.items():
+        item = _norm(line).lstrip("> ")
+        found = _QUOTE_LABEL.match(item)
+        if _outruns_lane(item[found.end() :].strip() if found else item):
+            out.append(label)
+    return tuple(out)
+
+
 def _outruns_lane(criterion: str) -> bool:
-    """An ``integrated:`` criterion, or a falsifier running the whole tests tree behind only a ``-k`` filter."""
+    """Whether one lane cannot show the criterion.
+
+    It is ``integrated:``, its falsifier starts with no command a lane can run in its checkout, or it runs the whole
+    tests tree behind only a ``-k`` filter. A criterion with no ``falsifier:`` is not judged by its first word.
+    """
     if criterion.lower().startswith("integrated:"):
         return True
+    _, marker, falsifier = criterion.rpartition("falsifier:")
+    if marker:
+        words = dropwhile(_ENV_ASSIGNMENT.match, falsifier.split())
+        if next(words, "").strip("`'\",;") not in _CHECKOUT_COMMANDS:
+            return True
     for command in _PYTEST_COMMAND.findall(criterion.partition("falsifier:")[2]):
         words = command.split()
         if (
@@ -447,6 +810,10 @@ def _outruns_lane(criterion: str) -> bool:
         ):
             return True
     return False
+
+
+#: The same rule for the producers that derive lines, so they claim only what the door would accept.
+outruns_lane = _outruns_lane
 
 
 def _unprovable_refusals(ticket: str, brief: str) -> list[str]:
@@ -459,7 +826,12 @@ def _unprovable_refusals(ticket: str, brief: str) -> list[str]:
         if (found := _QUOTE_LABEL.match(item))
     }
     named = delivers_of(brief)
-    stuck = [label for label in named if _outruns_lane(quoted.get(label, ""))]
+    claimed = head_delivers_of(brief)
+    stuck = [
+        label
+        for label in named
+        if label not in claimed and _outruns_lane(quoted.get(label, ""))
+    ]
     if not stuck:
         return []
     fix = (
@@ -473,18 +845,24 @@ def _unprovable_refusals(ticket: str, brief: str) -> list[str]:
         )
     return [
         f"CRITERIA-FIT {ticket} `proves:` names {', '.join(stuck)}, which one lane cannot show: an `integrated:` "
-        f"criterion, or a falsifier running pytest over the whole tests tree behind only a -k filter; fix: {fix}"
+        "criterion, a falsifier that starts with no command a lane can run in its checkout, or one running pytest "
+        f"over the whole tests tree behind only a -k filter; fix: {fix}"
     ]
+
+
+def _is_five_whys_repair(brief: str) -> bool:
+    """A code line on a new pull request whose own words cite a five whys report."""
+    own = _own_lines(brief)
+    return bool(
+        _KIND_CODE.search(own)
+        and _OWN_PR_NEW.search(own)
+        and _FIVE_WHYS_REPORT.search(own)
+    )
 
 
 def _five_whys_refusals(ticket: str, brief: str) -> list[str]:
     """A five whys repair on a new pull request appends the criterion it proves; ``proves:`` alone is refused."""
-    own = _own_lines(brief)
-    if not (
-        _KIND_CODE.search(own)
-        and _OWN_PR_NEW.search(own)
-        and _FIVE_WHYS_REPORT.search(own)
-    ) or _APPENDS.search(own):
+    if not _is_five_whys_repair(brief) or _APPENDS.search(_own_lines(brief)):
         return []
     return [
         f"CRITERIA-FIT {ticket} takes a repair from a five whys report on a new pull request, and the line carries "
@@ -494,7 +872,41 @@ def _five_whys_refusals(ticket: str, brief: str) -> list[str]:
     ]
 
 
-def _criteria_fit_refusals(ticket: str, brief: str) -> list[str]:
+def _lines_to_put(ticket: str, brief: str, live_criteria: Collection[str]) -> str:
+    """The exact lines that answer a CRITERIA-FIT refusal; empty when no criterion label of the ticket is known.
+
+    The appended label is above every label of the live criteria and the quote. ``proves:`` names the quoted, unticked
+    labels one lane can show, and is never offered to a five whys repair, which has to append.
+    """
+    quoted = _quoted(ticket, brief)
+    known = [*live_criteria, *quoted]
+    if not any(_QUOTE_LABEL.match(_norm(item)) for item in known):
+        return ""
+    label = _next_label(known)
+    text = (
+        f"; lines to put in the brief, replacing any `proves:` line: `appends-criterion: {label}` with the first "
+        f"step `{APPEND_VERB} {ticket} --label {label} --line-file <f>`"
+    )
+    provable = dict.fromkeys(name for name, showable in _labelled(quoted) if showable)
+    if provable and not _is_five_whys_repair(brief):
+        text += (
+            f", or `proves: {', '.join(provable)}` cut to the labels this change proves"
+        )
+    return text
+
+
+def _criteria_fit_refusals(
+    ticket: str, brief: str, live_criteria: Collection[str]
+) -> list[str]:
+    """Each CRITERIA-FIT refusal, ending in the lines to put in the brief."""
+    refusals = _fit_refusals(ticket, brief)
+    if not refusals:
+        return []
+    lines = _lines_to_put(ticket, brief, live_criteria)
+    return [refusal + lines for refusal in refusals]
+
+
+def _fit_refusals(ticket: str, brief: str) -> list[str]:
     """The placement door's CRITERIA-FIT: a code line proves a label of its own quote or orders the step appending one."""
     if is_read_only(brief):
         return []
@@ -504,9 +916,10 @@ def _criteria_fit_refusals(ticket: str, brief: str) -> list[str]:
         return []
     quote = [m[1] for q in _quoted(ticket, brief) if (m := _QUOTE_LABEL.match(q))]
     named = _proved(brief)
+    known = {*quote, *head_delivers_of(brief)}
     if not named:
         why = "it carries no `proves:` line and no `appends-criterion:` line with the verb named"
-    elif stray := [label for label in dict.fromkeys(named) if label not in quote]:
+    elif stray := [label for label in dict.fromkeys(named) if label not in known]:
         why = f"`proves:` names {', '.join(stray)}, not a label of the quote ({', '.join(quote) or 'none'})"
     else:
         return _five_whys_refusals(ticket, brief)
@@ -546,6 +959,41 @@ def _text_refusals(
                 "fix: inline the content into the brief"
             )
     return out
+
+
+def public_lab_refusals(
+    brief: str, repo: str, public_repos: Collection[str], base_file: BaseFileReader
+) -> tuple[str, ...]:
+    """What a public repository's line may not carry at queue-load (OMN-27340): a lab host name outside the exempt
+    lines, or a lab node no public repository's base branch holds, anywhere but a quote line (a ``creates:`` line adds it)."""
+    if repo not in public_repos:
+        return ()
+
+    def on_base(node: str) -> bool:
+        return any(
+            base_file(name, base, f"src/{name}/nodes/{node}/contract.yaml") is not None
+            for name in public_repos
+            for base in (SITE_BASE, "main")
+        )
+
+    out: list[str] = []
+    for number, line in enumerate(brief.splitlines(), 1):
+        text = line.strip()
+        if text.startswith(">"):
+            continue
+        for name in dict.fromkeys(found[0] for found in _LAB_NAME.finditer(text)):
+            if name.startswith("node_lab_"):
+                if not on_base(name):
+                    out.append(
+                        f"PUBLIC-LAB: line {number} adds a lab node ({name}) to a public repository; "
+                        "fix: put the node in a private repository or give it a name outside the lab pattern"
+                    )
+            elif not text.startswith(_PUBLIC_EXEMPT):
+                out.append(
+                    f"PUBLIC-LAB: line {number} names a lab host ({name}) in a public repository; "
+                    "fix: write `a lab host`, or say it in an Evidence or quote line"
+                )
+    return tuple(out)
 
 
 def _parked_within_window(parked: Mapping[str, str], key: str, now: str) -> bool:
@@ -666,6 +1114,7 @@ def row_verdict(
             environ=environ,
             repo=repo,
             open_changes=open_changes,
+            live_criteria=live_criteria,
         ),
         *_site_refusals(brief, base_tree),
         *_criteria_refusals(ticket, brief, live_criteria),
@@ -811,7 +1260,9 @@ def declare_or_park(
     parked: Mapping[str, str],
     now: str,
 ) -> tuple[str | None, str | None]:
-    """``(line, park_key)``: the line for the brief, or None with the park key to record once; ``(None, None)`` if parked."""
+    """``(line, park_key)``: the line for the brief, or None with the park key to record once; ``(None, None)`` if parked or refused."""
+    if decision.kind == "refuse":
+        return None, None
     if decision.kind != "park":
         return decision.line, None
     key = park_key(ticket, pr, brief)
@@ -823,12 +1274,13 @@ def declare_or_park(
 PARK_REASON_TICKET_CLOSED = "ticket-closed"
 PARK_REASON_NO_LABELLED_CRITERIA = "no-labelled-criteria"
 PARK_REASON_DELIVERS_NONE = "contract-delivers-none"
+SCOPE_UNDECLARED = "SCOPE-UNDECLARED"
 _CLOSED_STATES = frozenset({"done", "duplicate"})
 _TICKED = re.compile(r"^[-*][ \t]*\[[xX]\]")
 
 
 class ProvesDecision(NamedTuple):
-    """How a producer declares the criteria of a continuing-pull-request row: a ``proves:`` line, or the park."""
+    """How a producer declares the criteria of a continuing-pull-request row: a ``proves:`` line, the park, or the refusal."""
 
     kind: str
     line: str
@@ -859,6 +1311,24 @@ def _next_label(criteria: Collection[str]) -> str:
     return f"AC{max(used, default=0) + 1}"
 
 
+def _scope_refusal(
+    pr: str, ticket: str, live: Sequence[str], live_criteria: Collection[str]
+) -> str:
+    """Why a row that declares no criterion is refused, with the exact cell to add."""
+    if cell := ", ".join(dict.fromkeys(live)):
+        fix = f"add the line `proves: {cell}`, cut to the labels this change proves"
+    else:
+        added = _next_label(live_criteria)
+        fix = (
+            f"run `{APPEND_VERB} {ticket} --label {added} --line-file <f>` for the criterion this change proves, "
+            f"then add the line `proves: {added}`"
+        )
+    return (
+        f"{SCOPE_UNDECLARED} {pr} on {ticket}: neither `delivers:` of contracts/{ticket}.yaml nor its title names an "
+        f"open criterion one lane can show; fix: before the line is loaded, {fix}"
+    )
+
+
 def _park_draft(pr: str, ticket: str, reason: str, contract: Mapping[str, Any]) -> str:
     """The park row: the draft of the ticket a minter writes, from the contract's own title and requirements."""
     reqs = contract.get("requirements") or []
@@ -884,10 +1354,11 @@ def declare_row_proves(
     pr_title: str,
     contract: Mapping[str, Any] | None,
 ) -> ProvesDecision:
-    """The criteria a continuing-pull-request row proves: delivered labels, a title label, bind-first, or a typed park.
+    """The criteria a continuing-pull-request row proves: its contract's delivered labels, else a label its title names.
 
-    A label one lane cannot show is never named, because the door refuses it on a code line; a ticket with none left
-    is bind-first on a criterion the lane appends.
+    The scope is set here, before the CLAIM, because the pre-pull-request check refuses a lane that changes it. With
+    neither, the row is refused with the ``proves:`` cell to add. A label one lane cannot show is never named, because
+    the door refuses it on a code line.
     """
     del ticket_title
     data: Mapping[str, Any] = contract or {}
@@ -914,22 +1385,7 @@ def declare_row_proves(
         return ProvesDecision(
             "proves", f"proves: {' '.join(chosen)}", "", tuple(chosen)
         )
-    bind = tuple(dict.fromkeys(live))
-    if bind:
-        step = (
-            f"First step: narrow `delivers:` in contracts/{ticket}.yaml to the labels the diff proves; "
-            f"end blocked naming {ticket} if it proves none."
-        )
-        return ProvesDecision(
-            "bind-first", f"proves: {' '.join(bind)}\n{step}", "", bind
-        )
-    added = _next_label(live_criteria)
-    step = (
-        f"First step: `{APPEND_VERB} {ticket} --label {added} --line-file <f>` for the criterion the diff proves, "
-        f"then name it in `delivers:` of contracts/{ticket}.yaml; end blocked naming {ticket} if it proves none.\n"
-        f"appends-criterion: {added}"
-    )
-    return ProvesDecision("bind-first", step, "")
+    return ProvesDecision("refuse", "", _scope_refusal(pr, ticket, live, live_criteria))
 
 
 ROW_WRITE = "write"
@@ -977,6 +1433,7 @@ def build_producer_row(
     environ: Mapping[str, str] | None = None,
     last_partial_at: PartialAt | None = None,
     latest_roll_at: RollAt | None = None,
+    base: str = SITE_BASE,
 ) -> ProducerRow:
     """The one call a fill producer makes per row: declare the site, quote the live criteria, name what it proves, ask the door.
 
@@ -984,7 +1441,13 @@ def build_producer_row(
     door still refuses is ``refused`` with every reason; only ``write`` rows go to the queue.
     """
     site = declare_row_site(
-        ticket_title, ticket_text, pr_files, repo, tree_for, baseline=baseline
+        ticket_title,
+        ticket_text,
+        pr_files,
+        repo,
+        tree_for,
+        baseline=baseline,
+        base=base,
     )
     line, key = declare_or_park(ticket, pr, body, site, parked=parked, now=now)
     if line is None:
@@ -995,6 +1458,8 @@ def build_producer_row(
         proves = declare_row_proves(
             pr, ticket, ticket_title, ticket_state, live_criteria, pr_title, contract
         )
+        if proves.kind == "refuse":
+            return ProducerRow(ROW_REFUSED, "", (proves.reason,))
         pline, pkey = declare_or_park(ticket, pr, body, proves, parked=parked, now=now)
         if pline is None:
             status = ROW_PARK if pkey else ROW_PARKED

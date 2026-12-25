@@ -16,6 +16,9 @@ class EnumRolloutVerdict(StrEnum):
     ROLLED = "rolled"
     ROLLED_BACK = "rolled_back"
     FAILED = "failed"
+    STALE_PINS = "stale_pins"
+    ALARM_RESOLVED = "alarm_resolved"
+    MERGED_NOT_RUNNING = "merged_not_running"
 
 
 class ModelRolloutCheck(BaseModel):

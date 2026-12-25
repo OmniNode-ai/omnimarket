@@ -1,0 +1,161 @@
+{
+ "source": "PR watcher ci block, read 2026-12-23T00:37:02Z; job 158062069793 cancelled at its 40 minute limit in run 51177012861",
+ "cites": {
+  "repo": "private plugin repository",
+  "pr": 2738,
+  "head_sha": "839f9d88ecaa963aca980b076ed20a8127100503",
+  "run_id": "51177012861"
+ },
+ "red": [
+  "validate-plugin"
+ ],
+ "runs": [
+  [
+   "Canonical File Shape (OMN-20304)",
+   "completed",
+   "success",
+   "2026-12-22T21:43:12Z"
+  ],
+  [
+   "Change class (OMN-21270)",
+   "completed",
+   "success",
+   "2026-12-22T21:41:18Z"
+  ],
+  [
+   "Direct Model Call Gate",
+   "completed",
+   "success",
+   "2026-12-22T21:48:22Z"
+  ],
+  [
+   "Secret scan and hygiene gate on what the change adds (OMN-21270)",
+   "completed",
+   "success",
+   "2026-12-22T21:42:40Z"
+  ],
+  [
+   "Shape-Gate Independence (OMN-20298)",
+   "completed",
+   "success",
+   "2026-12-22T21:41:14Z"
+  ],
+  [
+   "hardcoded-parameters (OMN-28042)",
+   "completed",
+   "success",
+   "2026-12-22T21:42:31Z"
+  ],
+  [
+   "hook-push-rehearsal / rehearse",
+   "completed",
+   "success",
+   "2026-12-22T21:42:21Z"
+  ],
+  [
+   "plugin-refusals (OMN-23358)",
+   "completed",
+   "success",
+   "2026-12-22T21:41:53Z"
+  ],
+  [
+   "plugin-serial-tests (OMN-27730)",
+   "completed",
+   "cancelled",
+   "2026-12-22T23:40:44Z"
+  ],
+  [
+   "private-repo-runner-placement / private-repo-runner-placement",
+   "completed",
+   "success",
+   "2026-12-22T21:42:53Z"
+  ],
+  [
+   "prove-install (OMN-24038)",
+   "completed",
+   "success",
+   "2026-12-22T21:50:02Z"
+  ],
+  [
+   "repo-evidence / dod-verify",
+   "completed",
+   "success",
+   "2026-12-22T21:44:32Z"
+  ],
+  [
+   "repo-evidence / verify",
+   "completed",
+   "success",
+   "2026-12-22T21:42:45Z"
+  ],
+  [
+   "validate-plugin",
+   "completed",
+   "failure",
+   "2026-12-23T00:12:59Z"
+  ],
+  [
+   "validator-tests (1/10)",
+   "completed",
+   "success",
+   "2026-12-22T21:58:30Z"
+  ],
+  [
+   "validator-tests (10/10)",
+   "completed",
+   "success",
+   "2026-12-22T21:59:45Z"
+  ],
+  [
+   "validator-tests (2/10)",
+   "completed",
+   "success",
+   "2026-12-22T22:06:12Z"
+  ],
+  [
+   "validator-tests (3/10)",
+   "completed",
+   "success",
+   "2026-12-22T22:06:35Z"
+  ],
+  [
+   "validator-tests (4/10)",
+   "completed",
+   "success",
+   "2026-12-22T21:52:58Z"
+  ],
+  [
+   "validator-tests (5/10)",
+   "completed",
+   "success",
+   "2026-12-22T21:56:35Z"
+  ],
+  [
+   "validator-tests (6/10)",
+   "completed",
+   "success",
+   "2026-12-22T22:11:51Z"
+  ],
+  [
+   "validator-tests (7/10)",
+   "completed",
+   "success",
+   "2026-12-22T22:14:52Z"
+  ],
+  [
+   "validator-tests (8/10)",
+   "completed",
+   "success",
+   "2026-12-22T22:11:43Z"
+  ],
+  [
+   "validator-tests (9/10)",
+   "completed",
+   "success",
+   "2026-12-22T21:59:25Z"
+  ]
+ ],
+ "cancelled": [
+  "plugin-serial-tests (OMN-27730)"
+ ]
+}

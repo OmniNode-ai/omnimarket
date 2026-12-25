@@ -157,6 +157,7 @@ def create_handler_work_ledger_daily_freshness(
 ) -> HandlerWorkLedgerDailyFreshness:
     return HandlerWorkLedgerDailyFreshness(
         store=StoreHost(overlay),
+        stores=None if overlay.stores is None else KubeStoreDumps(overlay.stores),
         reporter=DailyReporter(overlay),
         max_age=timedelta(hours=overlay.freshness_max_age_hours),
     )

@@ -19,6 +19,7 @@ from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.inmemory_adapters i
     InMemoryAlarmChannel,
     InMemoryAlarmLedger,
     InMemoryDeliveryState,
+    InMemoryFiveWhysStarter,
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.policy_gated_channel import (
     PolicyGatedChannel,
@@ -27,14 +28,23 @@ from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.runtime_adapters im
     BusLedger,
     BusLedgerReader,
     ChannelFromSlackApi,
+    CommandFiveWhysStarter,
     FileDeliveryState,
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_deliver import (
     HandlerLabAlarmDeliver,
 )
-from omnimarket.nodes.node_lab_alarm_deliver_effect.overlay import ModelDeliveryOverlay
+from omnimarket.nodes.node_lab_alarm_deliver_effect.overlay import (
+    ModelDeliveryOverlay,
+    ModelPlacementOutageSettings,
+)
+from omnimarket.nodes.node_lab_alarm_deliver_effect.placement_outage import (
+    PlacementOutageEpisodes,
+)
 from omnimarket.nodes.node_lab_alarm_deliver_effect.protocols import (
     ProtocolAlarmChannel,
+    ProtocolDeliveryStateStore,
+    ProtocolFiveWhysStarter,
 )
 from omnimarket.nodes.node_work_ledger_reader_effect.adapters import (
     InMemoryEventSink,
@@ -61,6 +71,9 @@ def _inmemory(
         ledger=InMemoryAlarmLedger(),
         state=InMemoryDeliveryState(),
         clock=clock,
+        placement_outage=_placement_outage(
+            overlay, InMemoryDeliveryState(), lambda _: InMemoryFiveWhysStarter()
+        ),
     )
 
 
@@ -100,6 +113,12 @@ def _log_reading(decision: ModelPostDecision, text: str) -> None:
     )
 
 
+def _state_path(overlay: ModelDeliveryOverlay) -> Path:
+    return resolve_state_path(
+        overlay.state_path, purpose="node_lab_alarm_deliver_effect state"
+    )
+
+
 def _runtime(
     overlay: ModelDeliveryOverlay, clock: Callable[[], datetime]
 ) -> HandlerLabAlarmDeliver:
@@ -117,13 +136,38 @@ def _runtime(
             overlay.ledger.timeout_seconds,
             socket.gethostname().split(".", 1)[0],
         ),
-        state=FileDeliveryState(
-            resolve_state_path(
-                overlay.state_path, purpose="node_lab_alarm_deliver_effect state"
-            )
-        ),
+        state=FileDeliveryState(_state_path(overlay)),
         clock=clock,
         ledger_reader=_ledger_reader(overlay),
+        placement_outage=_placement_outage(
+            overlay,
+            # Its own file: the delivery rewrites its state file with its own keys only.
+            FileDeliveryState(
+                _state_path(overlay).with_name("placement-outage-state.json")
+            ),
+            lambda settings: CommandFiveWhysStarter(
+                settings.five_whys_command,
+                _state_path(overlay).parent / "five-whys",
+                settings.five_whys_timeout_seconds,
+            ),
+        ),
+    )
+
+
+def _placement_outage(
+    overlay: ModelDeliveryOverlay,
+    state: ProtocolDeliveryStateStore,
+    five_whys: Callable[[ModelPlacementOutageSettings], ProtocolFiveWhysStarter],
+) -> PlacementOutageEpisodes | None:
+    """The placement outage step over the backend's ports; None when the overlay declares no outage."""
+    settings = overlay.placement_outage
+    if settings is None:
+        return None
+    return PlacementOutageEpisodes(
+        settings=settings,
+        request_namespace=overlay.ledger.request_namespace,
+        five_whys=five_whys(settings),
+        state=state,
     )
 
 

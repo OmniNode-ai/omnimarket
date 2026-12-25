@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+
+# Bounds of the shared handler modules that belong to no one node (RULING 2026-12-21T12:03:22Z, OMN-28228):
+# a value lives here; the code holds no default of its own.
+schedule_gate:
+  refused_declaration_retry_seconds: 60.0
+# The projection reader's connection pool: its size, how long one read holds a connection (above the command
+# timeout), how long past that the rollback may take, and how long a read waits for a free connection (OMN-28235).
+projection_connection_pool:
+  pool_max_size: 4
+  held_limit_seconds: 20.0
+  rollback_limit_seconds: 2.0
+  queue_limit_seconds: 30.0
+# The process a model call is copied from (OMN-26620): how long a call waits for it to load, how long its first copy
+# may take, how often a waiting call looks again, and the name that copy looks up.
+model_process:
+  load_seconds: 60.0
+  copy_seconds: 10.0
+  settle_poll_seconds: 0.02
+  lookup_host: localhost
+# Threads that read the admit-bars document from sync code.
+admit_bars_overlay:
+  read_workers: 1

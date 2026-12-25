@@ -39,6 +39,9 @@ class CopyStepError(Exception):
 
 
 class ProtocolStoreDumps(Protocol):
+    def declared_stores(self) -> tuple[str, ...]:
+        """The stores this run must copy."""
+
     """The settings store and key store seams. Every failure is a ``CopyStepError`` that carries no store value."""
 
     def holder_node(self, store: str) -> str: ...
@@ -170,6 +173,14 @@ class ProtocolDailyReplicator(Protocol):
 class ProtocolDailyVerifiedStore(Protocol):
     def newest_verified(self) -> str | None:
         """The run id of the newest copy that was restored and matched its manifest, or None."""
+
+
+class ProtocolStoreVerifiedMarkers(Protocol):
+    def declared_stores(self) -> tuple[str, ...]:
+        """The stores a verified copy is required of."""
+
+    def newest_verified(self, store: str) -> str | None:
+        """The run id of the newest verified copy of one store, or None; ``CopyStepError`` if unreadable."""
 
 
 class ProtocolDailyFreshnessReporter(Protocol):

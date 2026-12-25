@@ -10,14 +10,21 @@ reads it. These tests run with no integration markdown file anywhere.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import io
 import json
+from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from omnimarket.handlers.floor_projection import InMemorySnapshotSource
+from omnimarket.handlers.floor_projection import (
+    InMemorySnapshotSource,
+    integration_rows,
+)
+from omnimarket.models.model_bus_record import ModelBusRecord
 from omnimarket.nodes.node_lab_fill_effect.handlers.handler_lab_fill_select import (
     HandlerLabFillSelect,
 )
@@ -245,3 +252,68 @@ def test_an_unwritten_projection_names_the_source_in_the_missing_line(
         f"MISSING integration-rows age=absent bound={BOUND_S}"
     )
     assert runner.calls == []
+
+
+class _EndReader:
+    """What a read by position to the topic's end answers: a tombstone arrives as an empty value."""
+
+    def __init__(self, records: list[ModelBusRecord], delay_s: float = 0.0) -> None:
+        self.records = records
+        self.delay_s = delay_s
+
+    async def read_to_end(self, topic: str) -> tuple[ModelBusRecord, ...]:
+        assert topic == TOPIC
+        await asyncio.sleep(self.delay_s)
+        return tuple(self.records)
+
+
+def _record(offset: int, key: str, value: bytes) -> ModelBusRecord:
+    return ModelBusRecord(
+        topic=TOPIC, partition=0, offset=offset, key=key.encode(), value=value
+    )
+
+
+def _bus_read(
+    monkeypatch: pytest.MonkeyPatch, reader: _EndReader, *, window_s: float = 5.0
+) -> Sequence[bytes]:
+    """The production read, its bus one that cannot be subscribed to: a group join would raise."""
+
+    @contextlib.asynccontextmanager
+    async def open_bus(**_: object) -> AsyncIterator[object]:
+        yield object()
+
+    monkeypatch.setattr(integration_rows, "open_lane_bus", open_bus)
+    monkeypatch.setattr(
+        integration_rows, "bind_bus_record_reader", lambda _: reader, raising=False
+    )
+    return integration_rows.read_integration_publications(
+        topic=TOPIC,
+        bus_lane="dev",
+        kafka_bootstrap=None,
+        root=None,
+        window_s=window_s,
+    )
+
+
+def test_the_bus_read_takes_a_tombstone_as_a_delete_and_joins_no_group(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OMN-19998: a tombstone on the compacted topic left a group read rewound at one offset, holding no row."""
+    reader = _EndReader(
+        [
+            _record(0, "omnimarket#1", _publication(1, title="OMN-1: first")),
+            _record(1, "omnimarket#2", _publication(2)),
+            _record(2, "omnimarket#2", b""),
+            _record(3, "omnimarket#1", _publication(1, title="OMN-1: again")),
+            _record(4, "omnimarket#3", b""),
+        ]
+    )
+    held = _bus_read(monkeypatch, reader)
+    assert [json.loads(raw)["row"]["title"] for raw in held] == ["OMN-1: again"]
+
+
+def test_the_bus_read_stops_at_its_declared_bound(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with pytest.raises(TimeoutError):
+        _bus_read(monkeypatch, _EndReader([], delay_s=5.0), window_s=0.05)

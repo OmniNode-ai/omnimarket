@@ -36,6 +36,9 @@ _SHA = re.compile(r"\b(?=[0-9a-f]*\d)[0-9a-f]{7,64}\b")
 _PR_NUMBER = re.compile(r"#\d+")
 _BRACKETED = re.compile(r"\[[^\[\]]*\]")
 _DIGITS = re.compile(r"\d+")
+# What names one ticket's refusal and not its cause (OMN-28193).
+_ITEM_ID = re.compile(r"\bdod[-_][\w.-]*\w", re.IGNORECASE)
+_TICKET_ID = re.compile(r"\bomn-?\d+", re.IGNORECASE)
 _SPACE = re.compile(r"\s+")
 
 
@@ -59,6 +62,17 @@ def normalize_annotation(text: str) -> str:
     out = _BRACKETED.sub("[<ids>]", out)
     out = _DIGITS.sub("<n>", out)
     return _SPACE.sub(" ", out).strip()[:SIGNATURE_TEXT_LIMIT]
+
+
+def normalize_advisory_cause(text: str) -> str:
+    """``normalize_annotation`` with ticket ids, evidence item ids and ``#n`` removed.
+
+    For grouping reds by cause across tickets. ``normalize_signature`` keeps its
+    keys and does not use this.
+    """
+    for pattern in (_ITEM_ID, _TICKET_ID, _PR_NUMBER):
+        text = pattern.sub("", text)
+    return normalize_annotation(text)
 
 
 def normalize_signature(check: str, text: str | None) -> str:
@@ -143,6 +157,7 @@ __all__: list[str] = [
     "annotation_query",
     "cause_key",
     "first_failure_annotations",
+    "normalize_advisory_cause",
     "normalize_annotation",
     "normalize_signature",
 ]

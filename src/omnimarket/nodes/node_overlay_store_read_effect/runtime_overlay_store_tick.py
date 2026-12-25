@@ -193,6 +193,7 @@ async def _publish_fleet_projection(
                 producer=f"{NODE}:{host}",
                 payload=dict(fleet_record),
             ),
+            size_warning_share=overlay.size_warning_share,
         )
 
 
