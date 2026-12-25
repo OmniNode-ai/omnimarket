@@ -37,8 +37,8 @@ from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_reque
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_quality_gate_intent import (
     HandlerQualityGateIntent,
 )
-from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent import (
-    HandlerRoutingIntent,
+from omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider import (
+    RoutingIntentDecider,
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("stub_provider_quota_reader")]
@@ -128,7 +128,7 @@ def _drive(
     )
     routing_intents = workflow.handle_delegation_request(request)
     assert isinstance(routing_intents[0], ModelRoutingIntent)
-    decision = HandlerRoutingIntent().handle(routing_intents[0])
+    decision = RoutingIntentDecider().decide(routing_intents[0])
     inference_intents = workflow.handle_routing_decision(decision)
     intent = inference_intents[0]
     assert isinstance(intent, ModelInferenceIntent)

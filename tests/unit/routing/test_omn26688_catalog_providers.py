@@ -71,6 +71,10 @@ from omnimarket.inference.local_byok_credential_adapter import (
     registered_local_byok_providers,
 )
 from omnimarket.nodes.node_model_setup_effect.handlers import handler_model_setup
+from tests.unit.nodes.node_onex_setup_effect import tui_parts
+
+#: A name replaced in cli_tui is replaced in every file of the onex TUI (OMN-26620 AC203).
+monkeypatch = tui_parts.monkeypatch
 
 pytestmark = pytest.mark.unit
 

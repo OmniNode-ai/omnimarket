@@ -47,6 +47,10 @@ from omnimarket.handlers.handler_packaged_contract_loader import (
     load_packaged_contract_section,
 )
 from omnimarket.inference.secret_store_resolver import resolve_api_key
+from omnimarket.models.repo_health_intake.model_repo_health_intake import (
+    EnumRepoHealthStage,
+    ModelRepoHealthRefusal,
+)
 from omnimarket.nodes.contract_topics import contract_secret_ref
 from omnimarket.nodes.node_repo_health_repair_effect.models.model_repair_command import (
     ModelRepoHealthRepairCommand,
@@ -341,7 +345,7 @@ class HandlerRepoHealthRepairEffect:
 
     async def handle(
         self, command: ModelRepoHealthRepairCommand
-    ) -> ModelRepoHealthRepairEmittedEvent:
+    ) -> ModelRepoHealthRepairEmittedEvent | ModelRepoHealthRefusal:
         """Emit (or idempotently reference) a durable Linear repair task.
 
         Args:
@@ -349,8 +353,33 @@ class HandlerRepoHealthRepairEffect:
 
         Returns:
             ``ModelRepoHealthRepairEmittedEvent`` with the content_key and
-            ticket ref (or None in dry_run mode).
+            ticket ref (or None in dry_run mode); or a
+            ``ModelRepoHealthRefusal`` naming the required fields the command
+            did not carry.
         """
+        missing = tuple(
+            name
+            for name, value in (
+                ("correlation_id", command.correlation_id),
+                ("classification", command.classification),
+            )
+            if value is None
+        )
+        if missing or command.classification is None or command.correlation_id is None:
+            logger.info(
+                "repo-health-repair-effect: refused command (correlation_id=%s): "
+                "missing %s",
+                command.correlation_id,
+                ", ".join(missing),
+            )
+            return ModelRepoHealthRefusal(
+                stage=EnumRepoHealthStage.REPAIR,
+                correlation_id=command.correlation_id,
+                missing_fields=missing,
+                reason=(
+                    f"repair command is missing required field(s): {', '.join(missing)}"
+                ),
+            )
         cls = command.classification
         content_key = _derive_content_key(cls.failing_command, cls.matched_paths)
 

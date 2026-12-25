@@ -9,8 +9,12 @@ projection's own ``as_of`` (the time the pass stood by its readings), and decide
 
 from __future__ import annotations
 
+from importlib import resources
+
+import yaml
 from pydantic import JsonValue
 
+from omnimarket.handlers.floor_projection import max_record_bytes, split_envelope
 from omnimarket.models.floor_projection import (
     ModelFloorProjectionEnvelope,
     ModelFloorProjectionPublishResult,
@@ -21,8 +25,21 @@ from omnimarket.nodes.node_floor_owner_map_publish_effect.handlers import (
 )
 
 
+def _headroom_bytes() -> int:
+    text = (
+        resources.files("omnimarket.nodes.node_integration_reading_publish_effect")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    return int(yaml.safe_load(text)["runtime"]["envelope_headroom_bytes"])
+
+
 class IntegrationReadingPublishPass:
-    """One publication of the projection it is handed, through the injected publisher."""
+    """One publication of the projection it is handed, through the injected publisher.
+
+    A projection over the bus's request limit goes out as parts (OMN-26167); the limit is the bus config's and the
+    headroom under it is the contract's.
+    """
 
     def __init__(
         self,
@@ -47,9 +64,12 @@ class IntegrationReadingPublishPass:
             producer=self._producer,
             payload=payload,
         )
-        await self._publisher.publish(envelope)
+        parts = split_envelope(envelope, max_record_bytes(_headroom_bytes()))
+        for part in parts:
+            await self._publisher.publish(part)
         if self._event_publisher is not None:
-            await self._event_publisher.publish(envelope)
+            for part in parts:
+                await self._event_publisher.publish(part)
         return ModelFloorProjectionPublishResult(
             published=True,
             projection_id=request.projection_id,

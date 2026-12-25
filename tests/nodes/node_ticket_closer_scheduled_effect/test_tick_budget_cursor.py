@@ -23,6 +23,9 @@ from omnimarket.models.ticket_closer import (
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.handler_ticket_closer_scheduled import (
     HandlerTicketCloserScheduled,
 )
+from tests.nodes.node_dod_closeout_sweep_compute.clear_guard_facts import (
+    CLEAR_GUARD_FACTS,
+)
 from tests.nodes.node_ticket_closer_scheduled_effect.test_golden_chain_ticket_closer import (
     T0,
     Writer,
@@ -45,7 +48,10 @@ class _Source:
     def __init__(self, count: int) -> None:
         self.found = [
             ModelCloserCandidate(
-                ticket_id=f"OMN-{n}", criteria=("AC1",), all_prs_merged=True
+                guard_facts=CLEAR_GUARD_FACTS,
+                ticket_id=f"OMN-{n}",
+                criteria=("AC1",),
+                all_prs_merged=True,
             )
             for n in range(1, count + 1)
         ]

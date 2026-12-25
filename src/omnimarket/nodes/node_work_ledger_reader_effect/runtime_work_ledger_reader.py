@@ -140,6 +140,13 @@ def _inbox_as_rows(
     )
 
 
+def reader_sender(reader: str, lane: str | None) -> str:
+    """The name a reader run gives the ledger-query requests it makes (OMN-27953): the reader, and
+    the lane that runs it when there is one, so the lane that asks every minute is read too."""
+    lane = (lane or "").strip()
+    return f"reader:{reader}@{lane}" if lane else f"reader:{reader}"
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -153,13 +160,23 @@ def main(
         "--query", required=True, choices=[q.value for q in EnumReaderQuery]
     )
     parser.add_argument("--lane")
-    parser.add_argument("--ticket")
+    parser.add_argument(
+        "--ticket",
+        help="an open-rulings read: its ticket; a rows read: keep the rows naming this ticket",
+    )
     parser.add_argument("--parity", action="store_true")
     parser.add_argument("--window-hours", type=int)
     parser.add_argument(
         "--limit",
         type=int,
-        help="an inbox read only: list at most this many entries, as one page",
+        help=(
+            "an inbox read: list at most this many entries, as one page; "
+            "a window-digest read: the rows each section prints"
+        ),
+    )
+    parser.add_argument(
+        "--repo",
+        help="a repo-rows read only: the repository whose rows, with the window's pause rows, are read",
     )
     parser.add_argument(
         "--as-rows",
@@ -209,7 +226,8 @@ def main(
         type=Path,
         help=(
             "write every row of the answer to this file and print only the row count and the path; "
-            "without it, an answer past the contract's stdout bound exits 69"
+            "without it, an answer past the contract's stdout bound exits 69. A rows read of "
+            "--window-hours taken this way is read in parts (the contract's rows_window_parts)"
         ),
     )
     args = parser.parse_args(argv)
@@ -219,7 +237,11 @@ def main(
     overlay = load_declared_overlay(env)
     handler = HandlerWorkLedgerReader(
         overlay,
-        point_read if point_read is not None else build_point_read(overlay.route, env),
+        point_read
+        if point_read is not None
+        else build_point_read(
+            overlay.route, env, sender=reader_sender(args.reader, env.get("ONEX_LANE"))
+        ),
         build_sink(overlay, env),
     )
     result = handler.handle(
@@ -237,6 +259,11 @@ def main(
             kinds=tuple(args.kind),
             lanes=tuple(args.row_lane),
             term=args.term,
+            repo=args.repo,
+            # a long answer is taken to a file; its window is read in parts (OMN-24239)
+            in_parts=args.out is not None
+            and args.query == EnumReaderQuery.ROWS.value
+            and args.window_hours is not None,
         )
     )
     answered = result.status in (EnumReaderStatus.OK, EnumReaderStatus.STALE)

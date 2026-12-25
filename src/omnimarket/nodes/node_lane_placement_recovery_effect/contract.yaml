@@ -17,7 +17,8 @@ description: 'A remote lane that has not been placed never reads ''placing'' for
   placement_wait_result returns the placement read as one typed outcome (placed, placing, refused or crashed)
   and prints it as a PLACEMENT_RESULT JSON line, so still placing is not read as an error.
   HandlerPlacementWait.handle(ModelPlacementWaitRequest) returns ModelPlacementWaitResult; node.py calls it
-  in process with the supplied runtime ports, so the contract routes none of them; its handler_routing carries only the pure open_pr_overlap check.
+  in process with the supplied runtime ports, so the contract declares no handler_routing.
+  The pure open_pr_overlap check is bound under standalone_handlers and is not routed.
   The placement recovery operations (placement_wait, placement_wait_result, until_placed, end_unplaced, without_queued_no_host,
   requeue_lost_placements, placement_refusals, execute_observed, codex_placement_facts, codex_tick_facts) are called in process through node.py.'
 input_model:
@@ -31,13 +32,12 @@ handler:
   class: HandlerClaudeAccountLimit
   input_model: omnimarket.nodes.node_lane_placement_recovery_effect.models.model_claude_account_limit.ModelClaudeAccountLimitRequest
   output_model: omnimarket.nodes.node_lane_placement_recovery_effect.models.model_claude_account_limit.ModelClaudeAccountLimitResult
-handler_routing:
-  routing_strategy: operation_match
-  handlers:
-  - operation: open_pr_overlap
-    handler:
-      name: HandlerOpenPrOverlap
-      module: omnimarket.nodes.node_lane_placement_recovery_effect.handlers.handler_open_pr_check
+# Called in process through open_pr_check, so it is bound here for the file-shape gate and not routed at boot.
+standalone_handlers:
+- operation: open_pr_overlap
+  handler:
+    name: HandlerOpenPrOverlap
+    module: omnimarket.nodes.node_lane_placement_recovery_effect.handlers.handler_open_pr_check
 runtime_dispatch:
   external_trigger: Direct Python invocation by the host placement caller with supplied runtime ports.
   on_demand:

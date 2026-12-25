@@ -3,13 +3,16 @@
 """Linear writes run behind this effect; callers receive typed terminals.
 
 Like the SCM effect, replay records are bounded and in-process. A timeout is
-an unknown outcome: read before retrying across a worker restart. Concurrent
-redeliveries are serialized so they cannot both pass the replay check.
+an unknown outcome: read before retrying across a worker restart. Writes are
+serialized so concurrent redeliveries cannot both pass the replay check. Reads
+and searches change nothing and take no lock, so they answer while a write runs:
+a Done write's verifier reads its own ticket through this handler (OMN-25856).
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -54,6 +57,15 @@ _RECORD_LIMIT = 1024
 # traceback before its exception line (OMN-25667).
 _CAUSE_LIMIT = 4500
 _LOG = logging.getLogger(__name__)
+# Operations that change nothing in Linear: no write lock and no replay record.
+_READ_OPERATIONS = frozenset(
+    {
+        EnumTicketOperation.READ,
+        EnumTicketOperation.READ_BATCH,
+        EnumTicketOperation.LIST_OPEN,
+        EnumTicketOperation.SEARCH,
+    }
+)
 
 
 def _handler(lane: str) -> HandlerCreateTicket:
@@ -154,17 +166,9 @@ class HandlerLinearTicketWriteEffect:
             request.operation.value,
             request.idempotency_key,
         )
-        cacheable = (
-            request.operation
-            not in (
-                EnumTicketOperation.READ,
-                EnumTicketOperation.READ_BATCH,
-                EnumTicketOperation.LIST_OPEN,
-            )
-            and not request.dry_run
-            and request.draft is None
-        )
-        async with self._lock:
+        read_only = request.operation in _READ_OPERATIONS
+        cacheable = not read_only and not request.dry_run and request.draft is None
+        async with contextlib.nullcontext() if read_only else self._lock:
             if cacheable and key in self._done:
                 previous, cached = self._done[key]
                 if previous != fingerprint:

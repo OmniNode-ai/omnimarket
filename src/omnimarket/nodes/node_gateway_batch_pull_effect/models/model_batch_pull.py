@@ -1,17 +1,13 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Models of the batch pull door: one verified pull, its answer, and the session event that binds a machine to a tenant."""
+"""Models of the batch pull door: one verified pull and its answer."""
 
 from __future__ import annotations
-
-from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.models.model_gateway_tenant import ModelVerifiedClaims
-
-# The gateway attach request bounds a machine's name (its edge_instance_id) at the same length.
-MAX_RUNTIME_ID_CHARS = 255
+from omnimarket.models.model_runtime_session_event import MAX_RUNTIME_ID_CHARS
 
 
 class ModelBatchPullRequest(BaseModel):
@@ -35,21 +31,7 @@ class ModelBatchPullResponse(BaseModel):
     body: dict[str, object] | None = None
 
 
-class ModelRuntimeSessionEvent(BaseModel):
-    """The fields of a gateway session event that say which tenant a machine attached for."""
-
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
-    event_type: str
-    session_id: str
-    tenant_id: str
-    edge_instance_id: str
-    emitted_at: datetime
-
-
 __all__ = [
-    "MAX_RUNTIME_ID_CHARS",
     "ModelBatchPullRequest",
     "ModelBatchPullResponse",
-    "ModelRuntimeSessionEvent",
 ]

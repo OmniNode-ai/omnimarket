@@ -671,7 +671,7 @@ def _run_main(argv: list[str]) -> tuple[int, str]:
     return code, out.getvalue() + err.getvalue()
 
 
-def test_relocate_controls_reads_the_journal_under_omni_home_and_not_the_calling_shells(
+def test_relocate_controls_reads_the_journal_under_the_registry_root_and_not_the_calling_shells(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """OMN-23087: a hand run from a shell whose OMNI_HOME is another tree found none of the four control chains, because

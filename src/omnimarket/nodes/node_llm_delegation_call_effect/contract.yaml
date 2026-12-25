@@ -7,7 +7,7 @@
 
 # === REQUIRED ROOT FIELDS ===
 name: "node_llm_delegation_call_effect"
-contract_version: {major: 0, minor: 1, patch: 0}
+contract_version: {major: 0, minor: 2, patch: 0}
 node_version: {major: 0, minor: 1, patch: 0}
 uuid: "a3f7c821-9e4d-4b82-bc01-d5e6f2a38c14"
 node_type: effect
@@ -149,6 +149,32 @@ service_configuration:
   is_persistent_service: false
   requires_external_dependencies: true
 
+# OMN-28107: which of a user's machines this runtime is. Empty on a hosted runtime. A user's machine stores the name it
+# attaches with and the full chat completions URL of its own model endpoint, and then answers requests addressed to it.
+overlay:
+  node: node_llm_delegation_call_effect
+  required: false
+  defaults:
+    own_machine_runtime_id: ""
+    own_machine_endpoint_url: ""
+    # OMN-28167: slots of a shared self-hosted model server that factory (house-tenant) requests never name, so a
+    # customer's request finds one free. 0 limits nothing, which is what a customer's own machine wants.
+    customer_reserved_slots: 0
+
+# OMN-28109: CPU and memory of the containers of a workload that answers with this node on a user's machine (the lab
+# customer runtime). node_runtime_resources_render_compute writes these into the manifest; the settings store's
+# runtime_resources record overrides them per environment. Measured: 103m and 142Mi on the attach-only pod 75 s after
+# ready (2026-12-21); 191Mi peak resident in a lab-host run with one answered request (2026-12-22).
+runtime_resources:
+  containers:
+    prepare:
+      requests: {cpu: 10m, memory: 64Mi}
+      limits: {cpu: 100m, memory: 128Mi}
+    customer-runtime:
+      requests: {cpu: 110m, memory: 200Mi}
+      limits: {cpu: 500m, memory: 400Mi}
+      need: {memory: 191Mi}
+
 # Handlers receive these through the container, built from the lane overlay's
 # binding of each protocol and from nothing else (OMN-21595). The overlay's
 # ProtocolOverlayDocument binding carries two named documents: "codex_harness"
@@ -161,9 +187,19 @@ handler_dependencies:
   - omnimarket.protocols.protocol_process_environment.ProtocolProcessEnvironment
   - omnimarket.protocols.protocol_overlay_document.ProtocolOverlayDocument
 
+# OMN-28167: the limit on each read of a self-hosted server's /props and /slots, and how long the stored reserve and a
+# server's slot count are kept before they are read again.
+customer_slot_reserve:
+  slot_read_timeout_seconds: 2.0
+  setting_cache_seconds: 60
+  slot_count_cache_seconds: 300
+  no_slot_count_cache_seconds: 60
+
 # Transport default; a "transport" overlay document overrides runtime_profile.
+# report_every_seconds is the shortest time between two reports of an answer read while it is written (OMN-26620).
 transport:
   runtime_profile: main
+  report_every_seconds: 0.1
 
 config_dependencies:
   - key: "INFERENCE_PROTOCOL_CONFIG_PATH"
@@ -336,6 +372,12 @@ runtime_dispatch:
   callers:
     - path: src/omnimarket/nodes/node_delegate_skill_orchestrator/ports/port_local_delegation_dispatch.py
 
+# No file in this repository sends delegation-target-execute yet: its callers come in through the runtime (see
+# externally_produced_topics below). The ticket and criterion here keep this node as the way to start a coding harness.
+caller_owed:
+  ticket: OMN-21289
+  criterion: AC1
+
 externally_consumed_topics:
   - "onex.evt.omnimarket.delegation-target-completed.v1"
   # OMN-20910: the review cost record. The projection that subscribes to it is a
@@ -391,7 +433,7 @@ handler_routing:
         name: "ModelInferenceIntent"
         module: "omnibase_core.models.delegation.wire"
       handler:
-        name: "HandlerInferenceIntent"
+        name: "HandlerTenantInferenceIntent"
         module: "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_inference_intent"
       description: "Handle ModelInferenceIntent from delegation orchestrator; publish ModelInferenceResponseData to inference-response.v1 (OMN-12294). event_model type-scopes the dispatcher + validates the payload before handle()."
     - operation: "execute_harness_delegation"
@@ -558,6 +600,33 @@ provider_quota_reset:
     name: "HandlerProviderQuotaReset"
     module: "omnimarket.handlers.handler_provider_quota_reset"
 
+# OMN-28180: what the read-only file tools never give a model. Letter case is ignored. A name is a glob on the
+# file's own name; a folder is one or two parts, refused wherever it stands in the path. readable_names are the
+# templates people commit, which a name glob would otherwise refuse. Read by handlers/read_only_file_tools.py.
+file_tools:
+  secret_names:
+    - ".env"
+    - ".env.*"
+    - "*.env"
+    - ".envrc"
+    - "*.pem"
+    - "*.key"
+    - "*.p12"
+    - "*.pfx"
+    - "id_rsa*"
+    - "id_ed25519*"
+    - "id_ecdsa*"
+    - ".netrc"
+    - ".npmrc"
+    - ".pypirc"
+    - ".pgpass"
+    - ".git-credentials"
+    - "credentials"
+    - "credentials.json"
+    - "*.tfvars"
+  readable_names: [".env.example", ".env.sample", ".env.template"]
+  secret_folders: [".ssh", ".aws", ".gnupg", ".kube", ".docker", ".onex", ".omninode", ".git", ".config/gcloud"]
+
 # Credential probe (OMN-21626): one Claude Code call that proves the credential in the host's environment.
 # The credential is CLAUDE_CODE_OAUTH_TOKEN, exported by the caller on the host whose pool holds it; it is
 # never a field of the request or the receipt. The probe handler is reached only by its command line on the host and
@@ -598,3 +667,9 @@ harness_lab_agent_local_rung:
   handler:
     name: "HandlerLabAgentLocalRung"
     module: "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_lab_agent_local_rung"
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run calls the model provider again and pays again: an inference request has no claim on its attempt id, and dropping the second answer does not return the charge."

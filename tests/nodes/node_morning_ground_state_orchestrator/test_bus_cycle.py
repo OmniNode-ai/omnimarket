@@ -61,6 +61,8 @@ from omnimarket.nodes.node_morning_ground_state_orchestrator.models import (
 
 from .helpers import NODE, OVERLAY_FILE, PHASES, request
 
+pytestmark = pytest.mark.usefixtures("lab_admit_limits")
+
 PACKAGE = f"omnimarket.nodes.{NODE}"
 SCHEMAS = cast(
     dict[str, dict[str, object]],

@@ -35,6 +35,67 @@ class ModelNumericGroundingFailurePolicy(ModelIdentifierGroundingFailurePolicy):
     )
 
 
+class ModelCountedItemsPolicy(BaseModel):
+    """When a count the answer states is proven by a list in the input."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    min_items: int = Field(..., ge=2)
+    max_items: int = Field(..., ge=2)
+    noun_window_words: int = Field(
+        ..., ge=1, description="Words after the number searched for the counted noun."
+    )
+    introducer_pattern: str = Field(
+        ..., min_length=1, description="Python re pattern that opens a list of a noun."
+    )
+    min_series_items: int = Field(
+        ..., ge=2, description="Fewest items a series written in prose may prove."
+    )
+    phrase_break_pattern: str = Field(
+        ...,
+        min_length=1,
+        description="Python re pattern for a word that ends the counted noun phrase.",
+    )
+    clause_pattern: str = Field(
+        ...,
+        min_length=1,
+        description="Python re pattern that marks a list item as a clause.",
+    )
+    partial_list_pattern: str = Field(
+        ...,
+        min_length=1,
+        description="Python re pattern for a lead that announces examples only.",
+    )
+    open_tail_pattern: str = Field(
+        ...,
+        min_length=1,
+        description="Python re pattern for a last item that leaves the list open.",
+    )
+    request_forbids_patterns: tuple[str, ...] = Field(
+        ...,
+        min_length=1,
+        description="Python re patterns for a request that forbids a derived number.",
+    )
+
+    @field_validator(
+        "introducer_pattern",
+        "phrase_break_pattern",
+        "clause_pattern",
+        "partial_list_pattern",
+        "open_tail_pattern",
+    )
+    @classmethod
+    def _pattern_compiles(cls, pattern: str) -> str:
+        return _compiles(pattern)
+
+    @field_validator("request_forbids_patterns")
+    @classmethod
+    def _patterns_compile(cls, patterns: tuple[str, ...]) -> tuple[str, ...]:
+        for pattern in patterns:
+            _compiles(pattern)
+        return patterns
+
+
 class ModelNumericGroundingPolicy(BaseModel):
     """The contract-declared number-grounding policy."""
 
@@ -81,6 +142,7 @@ class ModelNumericGroundingPolicy(BaseModel):
             "a hyphen-joined modifier."
         ),
     )
+    counted_items: ModelCountedItemsPolicy
     unverified_markers: tuple[str, ...] = Field(default=())
     unverified_window: int = Field(default=40, ge=0)
     failure_policy: ModelNumericGroundingFailurePolicy = Field(
@@ -210,6 +272,7 @@ class ModelNameResolutionVerdict(BaseModel):
 
 __all__: list[str] = [
     "EnumNameResolutionBand",
+    "ModelCountedItemsPolicy",
     "ModelNameResolutionFailurePolicy",
     "ModelNameResolutionPolicy",
     "ModelNameResolutionVerdict",

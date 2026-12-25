@@ -17,6 +17,15 @@ refused with ``UnknownQueueError`` (exit 64) before any child starts. With none 
 primary included: dev does not carry workflow 1) is left out and named in the start line; a checkout carrying none is
 refused. ``--probe`` checks that the checkout carries a declared module and names what would be served, without a
 connection.
+
+A child that stays unconfigured for longer than ``worker.unconfigured_alarm_after_s`` raises one alarm row
+(``HandlerTemporalUnconfiguredWorker``), and one recovery row once a child has stayed up for
+``worker.unconfigured_served_after_s``. The age is read at each exit 78, so the row lands within one retry of the bound.
+
+A child holds the code of the minute it started. The revision of the checkout is recorded at start and read again every
+``worker.revision_poll_s``; when it has moved in a file a served worker module imports
+(``HandlerTemporalWorkerRevision``), the children are ended and this process exits ``EXIT_REVISION_ADVANCED``, so the
+restart policy starts them on the new code. A running activity is not waited for.
 """
 
 from __future__ import annotations
@@ -26,19 +35,42 @@ import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+from omnimarket.nodes.node_temporal_health_alarm_effect.handlers.handler_temporal_unconfigured_worker import (
+    HandlerTemporalUnconfiguredWorker,
+)
+from omnimarket.nodes.node_temporal_health_alarm_effect.handlers.handler_temporal_worker_revision import (
+    HandlerTemporalWorkerRevision,
+)
+from omnimarket.nodes.node_temporal_health_alarm_effect.models.model_temporal_unconfigured_worker import (
+    ModelTemporalUnconfiguredWorkerRequest,
+)
+from omnimarket.nodes.node_temporal_health_alarm_effect.models.model_temporal_worker_revision import (
+    ModelTemporalWorkerRevisionRequest,
+)
+from omnimarket.nodes.node_temporal_health_alarm_effect.runtime_temporal_health_alarm import (
+    ledger_appender,
+    load_settings,
+)
 
 CONTRACT = Path(__file__).with_name("contract.yaml")
 EXIT_UNKNOWN_QUEUE = 64
 """The exit when a requested queue is not declared (sysexits EX_USAGE); no child has started."""
 EXIT_UNCONFIGURED = 78
 """A worker's exit when its setting is not declared on this host (sysexits EX_CONFIG, as the lab fill tick uses it)."""
+EXIT_REVISION_ADVANCED = 75
+"""The exit when the served code moved, so the restart policy loads it (sysexits EX_TEMPFAIL)."""
 
 
 class UnknownQueueError(ValueError):
@@ -85,6 +117,10 @@ def worker_settings() -> dict[str, Any]:
         "address",
         "namespace",
         "unconfigured_retry_s",
+        "unconfigured_alarm_after_s",
+        "unconfigured_served_after_s",
+        "revision_poll_s",
+        "revision_git_timeout_s",
     ):
         if not str(settings.get(key, "")).strip():
             raise ValueError(f"the worker block of {CONTRACT.name} lacks {key}")
@@ -206,6 +242,80 @@ def _module_of(command: list[str]) -> str:
     return command[command.index("-m") + 1] if "-m" in command else command[0]
 
 
+Reporter = Callable[[str, bool], bool]
+"""Takes a child's module and whether it is served; false asks to be told again (a row was not appended)."""
+
+
+def _report(report: Reporter | None, module: str, serving: bool) -> bool:
+    """Tell the alarm; a failure of the alarm is named and never ends the unit."""
+    if report is None:
+        return True
+    try:
+        return report(module, serving)
+    except Exception as error:  # the alarm informs; the queues keep their workers
+        sys.stdout.write(
+            json.dumps({"alarm_error": type(error).__name__, "module": module}) + "\n"
+        )
+        sys.stdout.flush()
+        return False
+
+
+def _say(line: dict[str, Any]) -> None:
+    sys.stdout.write(json.dumps(line) + "\n")
+    sys.stdout.flush()
+
+
+@dataclass(frozen=True)
+class RevisionWatch:
+    """The start record of the served checkout and how often to read it again."""
+
+    handler: HandlerTemporalWorkerRevision
+    request: ModelTemporalWorkerRevisionRequest
+    poll_s: float
+
+    @property
+    def loaded_files(self) -> frozenset[str]:
+        return self.request.loaded_files
+
+    def changed(self) -> list[str]:
+        """The imported files that moved since the start; an unreadable checkout names none."""
+        if not self.request.loaded_revision:
+            return []
+        result = self.handler.handle(self.request)
+        if result.error:
+            _say({"revision_unread": result.error})
+        return list(result.changed_files)
+
+
+def revision_watch(
+    handler: HandlerTemporalWorkerRevision,
+    project: Path,
+    modules: Sequence[str],
+    *,
+    poll_s: float,
+    git_timeout_s: float,
+) -> RevisionWatch:
+    """Record the revision the checkout serves and the files the modules import, before a child starts."""
+    request = ModelTemporalWorkerRevisionRequest(
+        project=project, modules=tuple(modules), git_timeout_s=git_timeout_s
+    )
+    start = handler.handle(request)
+    if start.error:
+        _say({"revision_unread": start.error})
+    else:
+        _say({"revision": start.revision, "watched_files": len(start.loaded_files)})
+    return RevisionWatch(
+        handler,
+        request.model_copy(
+            update={
+                "loaded_revision": start.revision,
+                "loaded_files": start.loaded_files,
+            }
+        ),
+        poll_s,
+    )
+
+
 def supervise(
     commands: list[list[str]],
     environ: dict[str, str],
@@ -213,20 +323,26 @@ def supervise(
     unconfigured_retry_s: float = 600.0,
     poll_interval: float = 1.0,
     grace: float = 15.0,
+    served_after_s: float = 120.0,
+    report: Reporter | None = None,
+    watch: RevisionWatch | None = None,
 ) -> int:
     """Run every command as a child until any one ends; end the rest and return that one's code (never 0).
 
     A worker is never meant to end, so a clean exit is a failure too: ``Restart=on-failure`` then starts the unit again.
     A child that ends with ``EXIT_UNCONFIGURED`` is named, left out and started again after ``unconfigured_retry_s``; the
     others keep running. With no child left running the unit ends with that code. A SIGTERM (the unit's stop) ends every
-    child and returns 0.
+    child and returns 0. With a ``watch``, a served file that moved ends every child and returns
+    ``EXIT_REVISION_ADVANCED``.
     """
     running = {
         index: subprocess.Popen(command, env=environ)
         for index, command in enumerate(commands)
     }
     retry_at: dict[int, float] = {}
+    served_due = {index: time.monotonic() + served_after_s for index in running}
     stopped: list[bool] = []
+    read_due = time.monotonic() + (watch.poll_s if watch else 0.0)
 
     def on_term(_signum: int, _frame: object) -> None:
         stopped.append(True)
@@ -241,6 +357,7 @@ def supervise(
                 if code != EXIT_UNCONFIGURED:
                     return code or 1
                 del running[index]
+                served_due.pop(index, None)
                 retry_at[index] = time.monotonic() + unconfigured_retry_s
                 sys.stdout.write(
                     json.dumps(
@@ -253,17 +370,65 @@ def supervise(
                     + "\n"
                 )
                 sys.stdout.flush()
+                _report(report, _module_of(commands[index]), False)
+            for index, due in list(served_due.items()):
+                if time.monotonic() < due or running[index].poll() is not None:
+                    continue
+                if _report(report, _module_of(commands[index]), True):
+                    del served_due[index]
+                else:
+                    served_due[index] = time.monotonic() + unconfigured_retry_s
             if not running:
                 return EXIT_UNCONFIGURED
+            if watch is not None and time.monotonic() >= read_due:
+                changed = watch.changed()
+                if changed:
+                    _say({"revision_advanced": True, "changed": changed})
+                    return EXIT_REVISION_ADVANCED
+                read_due = time.monotonic() + watch.poll_s
             for index, due in list(retry_at.items()):
                 if time.monotonic() >= due:
                     del retry_at[index]
                     running[index] = subprocess.Popen(commands[index], env=environ)
+                    served_due[index] = time.monotonic() + served_after_s
             time.sleep(poll_interval)
         return 0
     finally:
         signal.signal(signal.SIGTERM, previous)
         _end(list(running.values()), grace)
+
+
+def unconfigured_reporter(
+    settings: dict[str, Any], environ: dict[str, str], state_dir: Path
+) -> Reporter:
+    """The alarm over the node's ledger appender, with the row cells of the node's ``config`` block."""
+    config = load_settings(environ)
+    handler = HandlerTemporalUnconfiguredWorker(
+        alarm_after_s=float(settings["unconfigured_alarm_after_s"]),
+        row_lane=config.row_lane,
+        row_actor=config.row_actor,
+        row_ticket=config.row_ticket,
+        owner=config.alarm_owner,
+        append=ledger_appender(environ, config.row_lane),
+    )
+    host = environ.get("ONEX_HOST_NAME", "") or socket.gethostname()
+
+    def report(module: str, serving: bool) -> bool:
+        result = handler.handle(
+            ModelTemporalUnconfiguredWorkerRequest(
+                module=module,
+                serving=serving,
+                read_at=datetime.now(UTC),
+                host=host,
+                state_dir=state_dir,
+            )
+        )
+        if result.row_kind != "none":
+            sys.stdout.write(result.model_dump_json() + "\n")
+            sys.stdout.flush()
+        return result.outcome != "unappended"
+
+    return report
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -329,10 +494,28 @@ def main(argv: list[str] | None = None) -> int:
         json.dumps({"start": commands, "skipped": skipped, **subset}) + "\n"
     )
     sys.stdout.flush()
+    revisions = HandlerTemporalWorkerRevision()
+    watch = revision_watch(
+        revisions,
+        project,
+        served,
+        poll_s=float(settings["revision_poll_s"]),
+        git_timeout_s=float(settings["revision_git_timeout_s"]),
+    )
     return supervise(
         commands,
         environ,
+        watch=watch,
         unconfigured_retry_s=float(settings["unconfigured_retry_s"]),
+        served_after_s=float(settings["unconfigured_served_after_s"]),
+        report=unconfigured_reporter(
+            settings,
+            environ,
+            Path(
+                args.state_dir
+                or Path(args.registry_root or ".") / ".onex_state" / "temporal-worker"
+            ),
+        ),
     )
 
 

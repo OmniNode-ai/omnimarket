@@ -63,6 +63,7 @@ from tests.unit.nodes.node_pr_landing_github_effect.fake_transport import (
 )
 from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     FixedClassifier,
+    admit_goal,
     answer,
     only_request,
     passing_gate_facts,
@@ -148,6 +149,13 @@ async def test_a_green_mergeable_canary_pr_is_merged_not_left_unarmed() -> None:
     handler = _handler(EnumHeadCheckVerdict.GREEN)
 
     read = only_request(await handler.handle(model.model_validate(value)))
+    await admit_goal(
+        handler,
+        "OmniNode-ai/omnimarket",
+        value["pr_number"],
+        value["head_sha"],
+        at=datetime.fromisoformat(value["observed_at"]),
+    )
     pr_state = ModelGithubPrStateFact.model_validate(
         {
             "pr_node_id": scenario.command["pr_node_id"],

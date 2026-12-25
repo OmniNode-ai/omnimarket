@@ -3,8 +3,8 @@
 """Write ``linear-<UTC date>.json``: the signed-in subject's open Linear issues, typed once.
 
 The lab fill generator reads the file for the operator's open tickets and plans-today reads it as the
-identity sidecar. Until now only the compact ``.txt`` was written by code; the JSON was a prose step an
-agent could skip, and with it absent the tick's ``lab-fill-generator`` line read ``linear_snapshot
+identity sidecar. The compact ``linear-<date>.txt`` (read by plans-today and the factory floor) is written beside it from the same read;
+the JSON was once a prose step an agent could skip, and with it absent the tick's ``lab-fill-generator`` line read ``linear_snapshot
 unread`` and no ticket was generated. The read uses the ``LINEAR_API_KEY`` of the environment (never
 printed) through Linear's GraphQL endpoint, pages with the cursor until ``hasNextPage`` is false and
 refuses a page limit that would cut the list short. The result carries counts only.
@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import tempfile
 import time
 from collections.abc import Callable
@@ -538,12 +539,30 @@ def render(snapshot: ModelLinearSnapshot) -> str:
     return json.dumps(snapshot.model_dump(mode="json", by_alias=True), indent=1) + "\n"
 
 
+def render_text(snapshot: ModelLinearSnapshot) -> str:
+    """The compact form plans-today and the factory floor read: one line per issue,
+    ``OMN-1234 In Progress 2026-09-29T16:43:51.000Z priority=High`` (no ``priority=`` when the issue has none)."""
+    lines = []
+    for issue in snapshot.issues:
+        line = f"{issue.id} {' '.join(issue.status.split())} {issue.updated_at}"
+        if issue.priority:
+            line += f" priority={issue.priority}"
+        lines.append(line)
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
 def _write_atomic(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(text)
+        # mkstemp creates 0600, which only the writer's account reads; the lab fill pod reads the snapshot as another
+        # user through a read-only mount (OMN-28003). The file takes its directory's read bits, so it is never readable
+        # by an account the directory does not admit.
+        os.chmod(
+            tmp, stat.S_IRUSR | stat.S_IWUSR | (path.parent.stat().st_mode & 0o044)
+        )
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
@@ -694,6 +713,8 @@ class HandlerLinearSnapshot:
             rendered = render(snapshot)
             pending = publication.failure_marker(state, started, "publication pending")
             _write_atomic(out_dir / STATE_FILE, pending)
+            # The text form is written from the same read, before the JSON that readers of the pair check last.
+            _write_atomic(path.with_suffix(".txt"), render_text(snapshot))
             _write_atomic(path, rendered)
             if path.read_bytes() != rendered.encode():
                 return _failed(path, "snapshot payload confirmation failed")
@@ -775,6 +796,7 @@ class HandlerLinearSnapshot:
                 age_s=age,
             )
         if not path.exists():
+            _write_atomic(path.with_suffix(".txt"), render_text(base[1]))
             _write_atomic(path, render(base[1]))
         publication.record(
             _write_atomic,

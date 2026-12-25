@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""``python -m omnimarket.nodes.node_overlay_setting_set_effect``: set one declared key of one overlay in the store."""
+"""``python -m omnimarket.nodes.node_overlay_setting_set_effect``: set or remove one declared key of one overlay."""
 
 from __future__ import annotations
 
@@ -10,12 +10,13 @@ import json
 import os
 import sys
 from collections.abc import AsyncIterator, Callable
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
 from importlib import resources
 from pathlib import Path
 from typing import Any
 
 import yaml
+from omnibase_infra.errors import EventTopicAuthorizationError
 from pydantic import ValidationError
 
 from omnimarket.handlers.node_overlay_reader import (
@@ -24,14 +25,20 @@ from omnimarket.handlers.node_overlay_reader import (
 )
 from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspace_root
 from omnimarket.handlers.overlay_store.store_bus_snapshot import BusSnapshotOverlayStore
+from omnimarket.handlers.overlay_store.store_bus_to_end import (
+    OverlayStoreEndNotReachedError,
+)
 from omnimarket.models.overlay_store import (
     ModelOverlayStoreLoadOverlay,
     ModelOverlayWriteReply,
 )
 from omnimarket.nodes.node_overlay_setting_set_effect.handlers.handler_overlay_setting_set import (
     HandlerOverlaySettingSet,
+    LiveRecordStaleError,
     ProtocolPendingReply,
+    SettingBaseRevisionStaleError,
     SettingReplyTimeoutError,
+    SettingWriteConflictError,
     load_settable_settings,
 )
 from omnimarket.nodes.node_overlay_setting_set_effect.models.model_overlay_setting_set_request import (
@@ -44,6 +51,13 @@ from omnimarket.nodes.node_overlay_setting_set_effect.models.model_overlay_setti
 NODE = "node_overlay_setting_set_effect"
 # The setter writes the store the loader writes, so it takes the loader's bus declaration (its overlay).
 LOADER_NODE = "node_overlay_store_load_effect"
+
+# Why a set did not go through, by exit code (OMN-24028). The settings command says one sentence for each.
+EXIT_REFUSED = 65
+EXIT_STORE_UNREAD = 69
+EXIT_NO_ANSWER = 70
+EXIT_REVISION_MOVED = 75
+EXIT_NO_GRANT = 77
 
 
 def _contract() -> dict[str, Any]:
@@ -99,7 +113,8 @@ class _WriteBus:
 
     The handler reads the live record before it writes. A bus held open for the whole run made that read open a second
     lane bus beside it; opening at the first publish means the read has closed its own bus by then, so the command
-    holds one lane bus at a time. The reply listener rides this bus and is subscribed before the first publish.
+    holds one lane bus at a time. The reply listener rides this bus and is subscribed before the first publish. A set
+    that lost its revision reads the record again on this bus (``for_read``), because a process may bind one lane only.
     """
 
     def __init__(
@@ -114,6 +129,10 @@ class _WriteBus:
         self._replies = replies
         self._reply_topic = reply_topic
         self._bus: Any = None
+
+    def for_read(self) -> Any:
+        """The bus the live record is read on: this one once it is open, else one the read opens and closes itself."""
+        return self._open_bus() if self._bus is None else nullcontext(self._bus)
 
     async def _open(self) -> Any:
         bus = await self._stack.enter_async_context(self._open_bus())
@@ -158,26 +177,22 @@ async def _run(
             root=workspace_root(os.environ),
         )
 
-    reader = BusSnapshotOverlayStore(
-        open_bus=open_bus,
-        topic=contract["snapshot_read"]["topic"],
-        group_prefix=contract["config"]["group_prefix"],
-        window_s=read_window_s or float(contract["config"]["read_window_s"]),
-        idle_stop_s=float(contract["config"]["read_idle_stop_s"]),
-        max_window_s=float(contract["config"]["read_max_window_s"]),
-        tail_max_age_s=float(contract["config"]["read_tail_max_age_s"]),
-    )
     config = contract["config"]
     replies = _Replies()
     async with AsyncExitStack() as stack:
+        write_bus = _WriteBus(open_bus, stack, replies, contract["reply_read"]["topic"])
+        reader = BusSnapshotOverlayStore(
+            open_bus=write_bus.for_read,
+            topic=contract["snapshot_read"]["topic"],
+            group_prefix=contract["config"]["group_prefix"],
+            window_s=read_window_s or float(contract["config"]["read_window_s"]),
+            idle_stop_s=float(contract["config"]["read_idle_stop_s"]),
+            max_window_s=float(contract["config"]["read_max_window_s"]),
+            tail_max_age_s=float(contract["config"]["read_tail_max_age_s"]),
+        )
         handler = HandlerOverlaySettingSet(
             reader=reader,
-            bus=_WriteBus(
-                open_bus,
-                stack,
-                replies,
-                contract["reply_read"]["topic"],
-            ),
+            bus=write_bus,
             replies=replies,
             settings=load_settable_settings(contract),
             loaded_topic=contract["event_bus"]["publish_topics"][0],
@@ -191,6 +206,11 @@ async def _run(
         return await handler.handle(request)
 
 
+def _failed(exc: Exception, code: int) -> int:
+    sys.stderr.write(f"{NODE}: {type(exc).__name__}: {exc}\n")
+    return code
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog=NODE, description=__doc__)
     parser.add_argument("--overlay", required=True, help="the overlay id")
@@ -202,6 +222,9 @@ def main(argv: list[str] | None = None) -> int:
     value.add_argument("--value-json", help="the new value, as JSON")
     value.add_argument(
         "--value-file", type=Path, help="a file holding the new value as JSON"
+    )
+    value.add_argument(
+        "--remove", action="store_true", help="delete the key's stored value"
     )
     parser.add_argument("--kafka-bootstrap", default=None)
     parser.add_argument("--read-window-s", type=float, default=None)
@@ -221,17 +244,20 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     try:
-        text = (
-            args.value_json
-            if args.value_json is not None
-            else args.value_file.read_text(encoding="utf-8")
-        )
+        change: dict[str, Any] = {"remove": True}
+        if not args.remove:
+            text = (
+                args.value_json
+                if args.value_json is not None
+                else args.value_file.read_text(encoding="utf-8")
+            )
+            change = {"value": json.loads(text)}
         request = ModelOverlaySettingSetRequest(
             overlay_id=args.overlay,
             key=args.key,
-            value=json.loads(text),
             actor=args.actor,
             expected_revision=args.expect_revision,
+            **change,
         )
         # The loader's overlay is the bootstrap pointer to the store's bus: read from the file only.
         overlay = load_structured_overlay(
@@ -246,14 +272,24 @@ def main(argv: list[str] | None = None) -> int:
                 args.max_live_age_s,
             )
         )
+    except EventTopicAuthorizationError as exc:
+        return _failed(exc, EXIT_NO_GRANT)
     except SettingReplyTimeoutError as exc:
-        sys.stderr.write(f"{NODE}: {type(exc).__name__}: {exc}\n")
-        return 70
+        return _failed(exc, EXIT_NO_ANSWER)
+    except (SettingBaseRevisionStaleError, SettingWriteConflictError) as exc:
+        return _failed(exc, EXIT_REVISION_MOVED)
+    except (OverlayStoreEndNotReachedError, LiveRecordStaleError) as exc:
+        return _failed(exc, EXIT_STORE_UNREAD)
     except (NodeOverlayError, ValidationError, ValueError, OSError) as exc:
-        sys.stderr.write(f"{NODE}: {type(exc).__name__}: {exc}\n")
-        return 65
+        return _failed(exc, EXIT_REFUSED)
     sys.stdout.write(result.model_dump_json() + "\n")
     return 0
 
 
-__all__ = ["main"]
+__all__ = [
+    "EXIT_NO_ANSWER",
+    "EXIT_NO_GRANT",
+    "EXIT_REVISION_MOVED",
+    "EXIT_STORE_UNREAD",
+    "main",
+]

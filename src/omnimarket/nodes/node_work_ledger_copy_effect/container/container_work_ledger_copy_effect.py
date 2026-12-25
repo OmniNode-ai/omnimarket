@@ -8,8 +8,8 @@ from collections.abc import Mapping
 from datetime import timedelta
 
 from omnimarket.nodes.node_work_ledger_copy_effect.adapters.adapters_daily import (
-    ContainerDumper,
     DailyReporter,
+    DsnDumper,
     ReplicaHost,
     ScratchRestorer,
     StoreHost,
@@ -30,6 +30,9 @@ from omnimarket.nodes.node_work_ledger_copy_effect.adapters.adapters_snapshot im
     SqliteTableRebuilder,
     machine_host_name,
 )
+from omnimarket.nodes.node_work_ledger_copy_effect.adapters.adapters_store_snapshot import (
+    KubeStoreDumps,
+)
 from omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_copy import (
     HandlerWorkLedgerCopy,
 )
@@ -42,6 +45,9 @@ from omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_
 from omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_snapshot import (
     HandlerWorkLedgerRestoreDrill,
     HandlerWorkLedgerSnapshot,
+)
+from omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_store_snapshot import (
+    HandlerWorkLedgerStoreSnapshot,
 )
 from omnimarket.nodes.node_work_ledger_copy_effect.models import (
     ModelCopyOverlay,
@@ -119,11 +125,12 @@ def create_handler_work_ledger_restore_drill(
 
 def create_handler_work_ledger_daily(
     overlay: ModelDailyOverlay,
+    login: str,
 ) -> HandlerWorkLedgerDaily:
     return HandlerWorkLedgerDaily(
-        source_host=overlay.source.ssh_target,
+        source_host=overlay.source.host,
         store_host=overlay.store.ssh_target,
-        dumper=ContainerDumper(overlay),
+        dumper=DsnDumper(overlay, login),
         store=StoreHost(overlay),
         restorer=ScratchRestorer(overlay),
         reporter=DailyReporter(overlay),
@@ -134,11 +141,23 @@ def create_handler_work_ledger_daily(
     )
 
 
+def create_handler_work_ledger_store_snapshot(
+    overlay: ModelDailyOverlay,
+) -> HandlerWorkLedgerStoreSnapshot:
+    stores = overlay.stores
+    return HandlerWorkLedgerStoreSnapshot(
+        dumps=None if stores is None else KubeStoreDumps(stores),
+        reporter=DailyReporter(overlay),
+        min_free_bytes=0 if stores is None else stores.min_free_bytes,
+    )
+
+
 def create_handler_work_ledger_daily_freshness(
     overlay: ModelDailyOverlay,
 ) -> HandlerWorkLedgerDailyFreshness:
     return HandlerWorkLedgerDailyFreshness(
         store=StoreHost(overlay),
+        stores=None if overlay.stores is None else KubeStoreDumps(overlay.stores),
         reporter=DailyReporter(overlay),
         max_age=timedelta(hours=overlay.freshness_max_age_hours),
     )
@@ -150,4 +169,5 @@ __all__ = [
     "create_handler_work_ledger_daily_freshness",
     "create_handler_work_ledger_restore_drill",
     "create_handler_work_ledger_snapshot",
+    "create_handler_work_ledger_store_snapshot",
 ]

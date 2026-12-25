@@ -5,6 +5,10 @@
 ``... runtime_lab_rollout_check --smoke-script PATH NAMESPACE`` prints one ``ModelRolloutCheck`` as JSON. It runs with
 the deploy kubeconfig in ``KUBECONFIG`` (the check port sets it).
 
+With ``--overlay-clone CLONE --ref REF`` the smoke script is the one committed at ``REF``, read from the clone's objects
+into a file of this run's own. The clone's checked-out files are never read: a clone with local changes stops following
+its branch, and the check then runs an old script against a new build (OMN-28151).
+
 * ``signin_ok``: the sign-in server and onex-api finished their rollout, so their readiness probes (onex-api
   ``/health``) pass, and the smoke script's workflow submission with the lane's own API key reached 202.
 * ``answer_ok``: the runtime finished its rollout (``/ready``) and the delegation the smoke script submitted has its
@@ -21,6 +25,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -67,6 +72,54 @@ def answered(smoke_stdout: str) -> bool:
     return False
 
 
+def seed_complete(
+    namespace: str, rollout_timeout: str, run: Run, notes: list[str]
+) -> bool:
+    """Wait for the newest seed Job of this namespace to complete: the smoke signs in with the key that Job seeds.
+
+    The apply creates the seed Job and returns; a smoke submitted before it completes is refused for a key that is not
+    there yet. A namespace with no seed Job has nothing to wait for.
+    """
+    listing = run(
+        (
+            "kubectl",
+            "--namespace",
+            namespace,
+            "get",
+            "jobs",
+            "--sort-by=.metadata.creationTimestamp",
+            "--output",
+            "name",
+        ),
+        None,
+    )
+    if listing.returncode != 0:
+        notes.append(
+            f"the Jobs could not be listed: kubectl exited {listing.returncode}"
+        )
+        return False
+    seeds = [ln.strip() for ln in listing.stdout.splitlines() if "seed" in ln]
+    if not seeds:
+        return True
+    job = seeds[-1]
+    done = run(
+        (
+            "kubectl",
+            "--namespace",
+            namespace,
+            "wait",
+            "--for=condition=complete",
+            job,
+            f"--timeout={rollout_timeout}",
+        ),
+        None,
+    )
+    if done.returncode != 0:
+        notes.append(f"seed job {job} did not complete")
+        return False
+    return True
+
+
 def check(
     namespace: str, smoke_script: Path, rollout_timeout: str, run: Run = _run
 ) -> ModelRolloutCheck:
@@ -94,10 +147,17 @@ def check(
 
     signin_ready = rolled(SIGNIN_DEPLOYMENTS)
     answer_ready = rolled(ANSWER_DEPLOYMENTS)
-    smoke = run(("bash", str(smoke_script)), {"NAMESPACE": namespace})
-    submitted = smoke.returncode == 0
-    if not submitted:
-        notes.append(f"smoke exited {smoke.returncode}: {smoke.stderr.strip()[-200:]}")
+    seeded = seed_complete(namespace, rollout_timeout, run, notes)
+    if seeded:
+        smoke = run(("bash", str(smoke_script)), {"NAMESPACE": namespace})
+        submitted = smoke.returncode == 0
+        if not submitted:
+            notes.append(
+                f"smoke exited {smoke.returncode}: {smoke.stderr.strip()[-200:]}"
+            )
+    else:
+        smoke = subprocess.CompletedProcess([], 1, "", "")
+        submitted = False
     recorded = submitted and answered(smoke.stdout)
     if submitted and not recorded:
         notes.append("the submitted delegation has no delegation_events row")
@@ -108,16 +168,54 @@ def check(
     )
 
 
-def main(argv: list[str] | None = None) -> int:
+def check_at_ref(
+    namespace: str,
+    overlay_clone: Path,
+    ref: str,
+    smoke_script: Path,
+    rollout_timeout: str,
+    run: Run = _run,
+) -> ModelRolloutCheck:
+    """:func:`check` with the smoke script as committed at ``ref``; a script that cannot be read passes nothing."""
+    shown = run(
+        ("git", "-C", str(overlay_clone), "show", f"{ref}:{smoke_script}"), None
+    )
+    if shown.returncode != 0 or not shown.stdout.strip():
+        return ModelRolloutCheck(
+            signin_ok=False,
+            answer_ok=False,
+            detail=f"the smoke script {smoke_script} could not be read at {ref}: git exited {shown.returncode}",
+        )
+    with tempfile.TemporaryDirectory(prefix="lab-rollout-check-") as scratch:
+        script = Path(scratch) / smoke_script.name
+        script.write_text(shown.stdout, encoding="utf-8")
+        return check(namespace, script, rollout_timeout, run)
+
+
+def main(argv: list[str] | None = None, *, run: Run = _run) -> int:
     parser = argparse.ArgumentParser(
         prog="omnimarket.nodes.node_lab_rollout_scheduled_effect.runtime_lab_rollout_check",
         description=__doc__,
     )
     parser.add_argument("--smoke-script", required=True, type=Path)
+    parser.add_argument("--overlay-clone", type=Path)
+    parser.add_argument("--ref")
     parser.add_argument("--rollout-timeout", required=True)
     parser.add_argument("namespace")
     args = parser.parse_args(argv)
-    result = check(args.namespace, args.smoke_script, args.rollout_timeout)
+    if (args.overlay_clone is None) != (args.ref is None):
+        parser.error("--overlay-clone and --ref are given together or not at all")
+    if args.overlay_clone is None:
+        result = check(args.namespace, args.smoke_script, args.rollout_timeout, run)
+    else:
+        result = check_at_ref(
+            args.namespace,
+            args.overlay_clone,
+            args.ref,
+            args.smoke_script,
+            args.rollout_timeout,
+            run,
+        )
     sys.stdout.write(json.dumps(result.model_dump()) + "\n")
     return 0
 

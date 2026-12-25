@@ -91,7 +91,11 @@ class GithubPinRepository:
         )
         head = self._sha_of(ref, "object", f"{repository} {caller.base_branch}")
         files: dict[str, str] = {}
-        for site in (*caller.pin_sites, *caller.test_constants):
+        for site in (
+            *caller.pin_sites,
+            *caller.test_constants,
+            *caller.verifier_pin_sites,
+        ):
             if site.path in files:
                 continue
             response = self._send(

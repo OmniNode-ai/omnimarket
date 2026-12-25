@@ -14,8 +14,11 @@ check refuses to answer rather than guess. Exit 2: a usage error.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import sys
 from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +52,10 @@ EXIT_UNREAD = 3
 REGISTER_OVERLAY_ID = "declared_settings"
 
 ProtocolRegisterReader = Callable[[str], Mapping[str, Any]]
+# OMN-21261: the newest settings export of the register is trusted for this long. The export job runs every 6 hours and on
+# every merge to main, so a day leaves room for three missed runs; a future date is allowed only this much clock skew.
+REGISTER_EXPORT_MAX_AGE_SECONDS = 86400
+REGISTER_EXPORT_FUTURE_SKEW_SECONDS = 300
 
 
 class RegisterIndeterminateError(Exception):
@@ -60,6 +67,77 @@ def read_register_from_store(overlay_id: str) -> Mapping[str, Any]:
     return dict(read_overlay(overlay_id).document)
 
 
+def _register_sha256(document: Any) -> str:
+    """The digest the settings export job writes: canonical JSON of the document, sorted keys, no spaces."""
+    return hashlib.sha256(
+        json.dumps(document, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+
+def register_file_reader(
+    path: str, max_age_seconds: int, now: Callable[[], datetime] | None = None
+) -> ProtocolRegisterReader:
+    """A reader over the settings export file (OMN-21261): trusted only when whole, matching its digest, and fresh."""
+
+    def read(overlay_id: str) -> Mapping[str, Any]:
+        try:
+            text = read_text_file(path)
+        except OSError as exc:
+            raise RegisterIndeterminateError(
+                f"the register export {path} cannot be read: {exc}"
+            ) from exc
+        try:
+            body = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise RegisterIndeterminateError(
+                f"the register export {path} is not JSON: {exc}"
+            ) from exc
+        if not isinstance(body, dict):
+            raise RegisterIndeterminateError(
+                f"the register export {path} is not a JSON object"
+            )
+        if body.get("overlay_id") != overlay_id:
+            raise RegisterIndeterminateError(
+                f"the register export {path} holds overlay {body.get('overlay_id')!r}, not {overlay_id}"
+            )
+        document = body.get("document")
+        if not isinstance(document, dict) or not document:
+            raise RegisterIndeterminateError(
+                f"the register export {path} carries no register document"
+            )
+        if body.get("sha256") != _register_sha256(document):
+            raise RegisterIndeterminateError(
+                f"the register export {path} does not match its sha256: the file is altered or incomplete"
+            )
+        stamp = body.get("exported_at")
+        if not isinstance(stamp, str):
+            raise RegisterIndeterminateError(
+                f"the register export {path} has no exported_at"
+            )
+        try:
+            exported = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise RegisterIndeterminateError(
+                f"the register export {path} has no readable exported_at: {stamp!r}"
+            ) from exc
+        if exported.tzinfo is None:
+            raise RegisterIndeterminateError(
+                f"the register export {path} has an exported_at with no timezone: {stamp!r}"
+            )
+        age = ((now or (lambda: datetime.now(UTC)))() - exported).total_seconds()
+        if age < -REGISTER_EXPORT_FUTURE_SKEW_SECONDS:
+            raise RegisterIndeterminateError(
+                f"the register export {path} is dated {int(-age)} s in the future ({stamp})"
+            )
+        if age > max_age_seconds:
+            raise RegisterIndeterminateError(
+                f"the register export {path} is {int(age)} s old, older than the {max_age_seconds} s limit ({stamp})"
+            )
+        return document
+
+    return read
+
+
 def overlay_documents(
     roots: list[str], register_reader: ProtocolRegisterReader | None
 ) -> dict[str, Any]:
@@ -69,6 +147,8 @@ def overlay_documents(
         return documents
     try:
         register = register_reader(REGISTER_OVERLAY_ID)
+    except RegisterIndeterminateError:
+        raise
     except (
         Exception
     ) as exc:  # any failure to read the store is INDETERMINATE, never a pass
@@ -83,7 +163,7 @@ def overlay_documents(
 
 def _indeterminate(exc: RegisterIndeterminateError) -> int:
     sys.stderr.write(
-        f"undeclared-read-check: INDETERMINATE, the declared_settings register could not be read from the settings store: {exc}\n"
+        f"undeclared-read-check: INDETERMINATE, the declared_settings register could not be read: {exc}\n"
     )
     return EXIT_UNREAD
 
@@ -222,10 +302,36 @@ def main(
         action="store_true",
         help="read the declared_settings register through the settings store read node instead of an overlay file",
     )
+    parser.add_argument(
+        "--register-file",
+        default=None,
+        help="read the declared_settings register from the settings export file (OMN-21261) instead of an overlay file",
+    )
+    parser.add_argument(
+        "--register-max-age-seconds",
+        type=int,
+        default=REGISTER_EXPORT_MAX_AGE_SECONDS,
+        help="the oldest --register-file export trusted, by its exported_at",
+    )
     args = parser.parse_args(argv)
-    if args.register_from_store and register_reader is None:
+    if args.register_file is not None and not args.register_file.strip():
+        # OMN-21261: an empty path is a broken setting, never a reason to read the overlay file register instead.
+        return _indeterminate(
+            RegisterIndeterminateError(
+                "--register-file names no file, and an empty path never falls back to the overlay file register"
+            )
+        )
+    if args.register_file and args.register_from_store:
+        parser.error(
+            "--register-file and --register-from-store each name the register: give one"
+        )
+    if args.register_file:
+        register_reader = register_file_reader(
+            args.register_file, args.register_max_age_seconds
+        )
+    elif args.register_from_store and register_reader is None:
         register_reader = read_register_from_store
-    if not args.register_from_store:
+    elif not args.register_from_store:
         register_reader = None
     roots = [part for value in args.overlays_root for part in value.split(":") if part]
     if args.tree_ceiling:

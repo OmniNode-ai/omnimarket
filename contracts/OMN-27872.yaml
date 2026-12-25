@@ -1,0 +1,58 @@
+schema_version: 1.0.0
+ticket_id: OMN-27872
+title: onex scm pr-create names the opened pull request on a last line that output trimming cannot remove
+summary: After a completed pr-create (created or replayed), onex scm prints one short final stderr line, PR-OPENED <repo>#<number> <html_url>, so a lane that trims its output with tail and cut still reads the pull request number. Stdout stays the one JSON line. A failed or refused create, a dry run and every other verb print no such line.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers:
+- AC1
+- AC2
+requirements:
+- id: req-omn27872-pr-opened-line
+  statement: A completed pr-create prints a short final stderr line naming the pull request.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: after a completed pr-create (created or replayed) the command prints a final stderr line `PR-OPENED <repo>#<number> <html_url>` and no PR-OPENED line for a failed or refused create -- falsifier: uv run pytest tests/unit/handlers/scm/test_onex_scm_command.py -k pr_opened_line'
+  - id: AC2
+    statement: 'AC2: the PR-OPENED line is the last line of the combined output and survives `2>&1 | tail -5 | cut -c1-300`, while stdout stays exactly one JSON line that parses -- falsifier: uv run pytest tests/unit/handlers/scm/test_onex_scm_command.py -k pr_opened_survives_trim'
+evidence_requirements:
+- kind: tests
+  description: The PR-OPENED line tests run against the real CLI with the bus replaced by the in-memory fake.
+  command: uv run pytest tests/unit/handlers/scm/test_onex_scm_command.py -q --no-cov -k pr_opened
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27872-ac1
+  description: AC1 a completed or replayed pr-create prints PR-OPENED as the last stderr line; a failed create and other verbs print none. At the merge base stderr is empty, so these fail.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/handlers/scm/test_onex_scm_command.py -q --no-cov --tb=line -k pr_opened_line
+    cwd: .
+  - check_type: command
+    check_value: |-
+      bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/handlers/scm/scm_cli.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "PR-OPENED " > /dev/null'
+    cwd: .
+- id: dod-omn27872-ac2
+  description: AC2 the PR-OPENED line is the last line of the combined output after tail -5 and cut -c1-300, and stdout is one JSON line that parses.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/handlers/scm/test_onex_scm_command.py -q --no-cov --tb=line -k pr_opened_survives_trim
+    cwd: .
+- id: dod-omn27872-integration-proof
+  description: The pushed head, run on a lab host, passes the PR-OPENED line tests against the real CLI. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: |-
+      uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane pr-opened-line-omn27872 -- uv run --frozen pytest tests/unit/handlers/scm/test_onex_scm_command.py -q --no-cov -k pr_opened
+    cwd: .

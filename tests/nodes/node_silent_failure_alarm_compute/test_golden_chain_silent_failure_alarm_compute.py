@@ -337,7 +337,7 @@ def world(tmp_path):
         )
     )
     alerts = tmp_path / "alert.sh"
-    alerts.write_text("alert_channel_send() { echo 1234567890.123; }\n")
+    alerts.write_text("alert_channel_alarm() { echo 1234567890.123; }\n")
     return ModelSilentFailureAlarmOptions(
         registry_root=tmp_path,
         trend_file=trend,
@@ -464,8 +464,9 @@ def test_drainer_installer_receives_backlog_and_the_observed_state_root(
     )
     result = DrainerWatchProbe(options, run=run).repair()
     assert result.succeeded
-    assert calls[0][0] == ["bash", str(installer), "--dry-run"]
-    argv, kwargs = calls[1]
+    installs = [call for call in calls if call[0][0] == "bash"]
+    assert installs[0][0] == ["bash", str(installer), "--dry-run"]
+    argv, kwargs = installs[1]
     assert argv == ["bash", str(installer)]
     assert kwargs["env"]["ONEX_HOOK_EMIT_PRESERVE_BACKLOG"] == "1"
     assert kwargs["env"]["ONEX_STATE_DIR"] == str(options.state_dir)
@@ -732,6 +733,7 @@ def test_registry_installer_points_alarm_unit_at_the_clean_branch(
         marketplace_root=str(tmp_path / "market"),
         workspace_config_root=str(tmp_path / "overlay"),
         runtime_ssh_host="lab-user@runtime.example.test",
+        hook_events_psql="psql-under-test -d events",
         appender_root=str(tmp_path / "appender"),
         host_table_path=str(tmp_path / "hosts.yaml"),
         project_path=str(branch),

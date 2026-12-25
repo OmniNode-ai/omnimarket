@@ -50,7 +50,7 @@ def _host(
     options = world(root)
     lib = root / "alert.sh"
     lib.write_text(
-        'alert_channel_send() { printf "%s\\n" "$2" >> "$CHANNEL"; echo 1234567890.123; }\n'.replace(
+        'alert_channel_alarm() { printf "%s\\n" "$2" >> "$CHANNEL"; echo 1234567890.123; }\n'.replace(
             "$CHANNEL", str(channel)
         )
     )
@@ -296,6 +296,11 @@ def test_no_umbrella_ticket_declared_maps_hold_no_umbrella() -> None:
     assert ALARM_CLASS_TICKETS == {
         "controller-merges": "OMN-26950",
         "drainer-dead": "OMN-23976",
+        "failed-delivery": "OMN-26619",
+        "settings-store-wait": "OMN-24052",
+        "failed-units": "OMN-28152",
+        "daily-backup": "OMN-26619",
+        "decision-pin": "OMN-28075",
     }
     assert JOB_TICKETS == {"ai.omninode.landing-tick-orchestrator": "OMN-26609"}
     stamped = set(ALARM_CLASS_TICKETS.values()) | set(JOB_TICKETS.values())
@@ -323,3 +328,21 @@ def test_one_sender_host_id_defaults_to_this_hosts_name_when_the_config_has_none
     assert ModelSilentFailureAlarmOptions.from_environment().host_id == "studio-mac"
     config.write_text(json.dumps({"registry_root": str(tmp_path), "host_id": "x051"}))
     assert ModelSilentFailureAlarmOptions.from_environment().host_id == "x051"
+
+
+def test_one_sender_machine_names_resolve_through_table_aliases(tmp_path: Path) -> None:
+    """Units with no host_id carry a short machine name the table holds only as an alias; one still sends."""
+    channel = tmp_path / "channel.txt"
+    (tmp_path / "table").mkdir()
+    rows = sorted(world(tmp_path / "table").host_aliases)[:3]
+    assert len(rows) == 3
+    aliases = {row: f"machine-{index}" for index, row in enumerate(rows)}
+    summaries = []
+    for index, machine in enumerate(aliases.values()):
+        options = _host(
+            tmp_path, f"unit{index}", channel, host_id=machine, host_aliases=aliases
+        )
+        summaries.append(_fire(options, HOST_NOW + timedelta(minutes=index)).summary)
+    quiet = [p for p in _posts(channel) if "QUIET HOST" in p.upper()]
+    assert len(quiet) == 1, quiet
+    assert sum("quiet_host=not-sender" in s for s in summaries) == 2, summaries

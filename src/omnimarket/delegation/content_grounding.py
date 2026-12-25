@@ -8,7 +8,8 @@ OMN-19529. Two checks that compare a response with the input it was derived
 from, the way OMN-18297's identifier grounding does for citations:
 
 * ``numbers_grounded`` (prose classes): every number the answer states, in
-  digits or spelled out, must occur in the grounding source. The delegation
+  digits or spelled out, must occur in the grounding source, or be the length of
+  a list the source gives of the thing counted (``counted_items``). The delegation
   capability matrix of 2026-09-25 recorded the gate accepting "Nine classes"
   over a table of eight and an added derived count, each at 1.0.
 * ``names_resolve`` (code classes): every name the answer's Python reads must be
@@ -38,6 +39,7 @@ from omnimarket.delegation.identifier_grounding import (
     answer_segment,
     resolve_identifier_grounding_policy,
 )
+from omnimarket.handlers.counted_items import is_accounted_for
 from omnimarket.inference.delegation_config_provenance import resolve_path_config
 from omnimarket.inference.request_instruction import instruction_text, is_negated
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_claim_grounding import (
@@ -279,16 +281,6 @@ def _source_values(source: str, policy: ModelNumericGroundingPolicy) -> set[str]
     return values
 
 
-def _is_marked_unverified(
-    content: str, *, end: int, policy: ModelNumericGroundingPolicy
-) -> bool:
-    window = content[end : end + policy.unverified_window]
-    return any(
-        _compiled(marker, re.IGNORECASE).search(window)
-        for marker in policy.unverified_markers
-    )
-
-
 def _claim_text(content: str, policy: ModelNumericGroundingPolicy) -> str:
     """The answer with its declared non-claim spans blanked, offsets kept."""
     for pattern in policy.excluded_answer_spans:
@@ -333,7 +325,7 @@ def evaluate_numeric_grounding(
         checked += 1
         if value in grounded or value in seen:
             return
-        if _is_marked_unverified(answer, end=end, policy=policy):
+        if is_accounted_for(value, grounding_source, answer, end, policy):
             return
         seen.add(value)
         ungrounded.append(ModelUngroundedNumber(value=value, as_written=as_written))
@@ -365,8 +357,9 @@ _MARKUP_RE = re.compile(r"[*_`]+")
 
 
 def _term_re(term: str) -> re.Pattern[str]:
-    """A declared term as a word-start pattern; spaces match any whitespace run."""
-    body = r"\s+".join(re.escape(part) for part in term.split())
+    """A word-start pattern for a term; a trailing ``$`` also ends the word."""
+    body = r"\s+".join(map(re.escape, term.removesuffix("$").split()))
+    body += r"(?=s?(?![a-z0-9]))" * term.endswith("$")
     return _compiled(rf"(?<![a-z0-9]){body}", re.IGNORECASE)
 
 
@@ -415,31 +408,9 @@ def _anchors(clause: str, policy: ModelClaimGroundingPolicy) -> list[str]:
 def _asserts(text: str, terms: Iterable[str]) -> str | None:
     """The first declared term ``text`` uses, as the text wrote it."""
     for term in terms:
-        match = _term_re(term).search(text)
-        if match:
+        if match := _term_re(term).search(text):
             return text[match.start() : match.end()]
     return None
-
-
-def _source_units(source: str, policy: ModelClaimGroundingPolicy) -> list[str]:
-    """Keep rows independent, except within explicitly delimited reports."""
-    units: list[str] = []
-    report: list[str] | None = None
-    for line in source.splitlines():
-        if any(
-            _compiled(pattern).fullmatch(line)
-            for pattern in policy.source_section_start_patterns
-        ):
-            if report is not None:
-                units.append("\n".join(report))
-            report = [line]
-        elif report is not None:
-            report.append(line)
-        else:
-            units.append(line)
-    if report is not None:
-        units.append("\n".join(report))
-    return units
 
 
 def evaluate_claim_grounding(
@@ -451,16 +422,14 @@ def evaluate_claim_grounding(
     """Check every state the answer asserts about a thing against the source.
 
     OMN-19199. Identifier grounding proves a cited identifier exists in the
-    input; it cannot see what the answer says ABOUT it. Each clause of the
-    answer that uses a word from a declared state group ("deprioritized",
-    "completed", "blocked", ...) asserts that state. When the clause cites an
-    identifier that occurs in the source, the state must occur, in any wording
-    of its group, in the source units that hold that identifier. A unit is a
-    row unless the contract declares an explicit report boundary; then every
-    line until the next boundary belongs to that report. A clause with
-    no such identifier is not checked: a state word in free prose ("the app is
-    closed") is ordinary English, and refusing it costs more than it catches.
-    A state the response marks unverified is disclosed and not held against it.
+    input; it cannot see what the answer says ABOUT it. A clause that uses a
+    word of a declared state group asserts that state, and when it cites an
+    identifier of the source, the state must occur, in any wording of its group,
+    in the source units that hold that identifier. A unit is a row, or a whole
+    report where the contract declares its boundary. A source with no report
+    header that names one ticket id is that ticket's source as a whole
+    (OMN-20492). A clause with no such identifier is not checked, and a state the
+    response marks unverified is disclosed and not held against it.
 
     ``None`` -- a gate input with no source -- yields an unevaluated verdict,
     recorded by the caller as skipped, never as a pass.
@@ -472,7 +441,8 @@ def evaluate_claim_grounding(
         resolve_identifier_grounding_policy().answer_segment.stray_trace_terminator
     )
     answer = answer_segment(content, terminator=terminator)
-    source_units = _source_units(grounding_source, policy)
+    source_units = policy.source_units(grounding_source)
+    sole_ticket = policy.sole_ticket_id(grounding_source)
     checked = 0
     seen: set[tuple[str, str | None]] = set()
     ungrounded: list[ModelUngroundedClaim] = []
@@ -489,9 +459,8 @@ def evaluate_claim_grounding(
     for clause, anchors in _clause_stream():
         if not anchors:
             continue
-        scope = "\n".join(
-            unit for unit in source_units if any(a in unit for a in anchors)
-        )
+        held = [u for u in source_units if any(a in u for a in anchors)]
+        scope = grounding_source if sole_ticket in anchors else "\n".join(held)
         for group, terms in policy.state_groups.items():
             used = _asserts(clause, terms)
             if used is None:
@@ -507,14 +476,13 @@ def evaluate_claim_grounding(
                 for marker in policy.unverified_markers
             ):
                 continue
-            anchor = anchors[0]
-            key = (group, anchor)
+            key = (group, anchors[0])
             if key in seen:
                 continue
             seen.add(key)
             ungrounded.append(
                 ModelUngroundedClaim(
-                    group=group, term=used, anchor=anchor, clause=clause[:200]
+                    group=group, term=used, anchor=anchors[0], clause=clause[:200]
                 )
             )
 

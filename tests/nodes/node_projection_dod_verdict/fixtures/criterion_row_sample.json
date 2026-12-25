@@ -1,0 +1,24 @@
+[
+  {
+    "ticket_id": "OMN-28271",
+    "criterion_label": "AC1",
+    "verdict": "verified",
+    "evidence_id": "dod-1",
+    "correlation_id": "d4396b48-e783-4523-98b1-5f795b5f7b51",
+    "contract_revision": null,
+    "contract_commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "criteria_revision": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "completed_at": "2026-12-24T09:04:00Z"
+  },
+  {
+    "ticket_id": "OMN-28271",
+    "criterion_label": "AC2",
+    "verdict": "unproven",
+    "evidence_id": null,
+    "correlation_id": "d4396b48-e783-4523-98b1-5f795b5f7b51",
+    "contract_revision": null,
+    "contract_commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "criteria_revision": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "completed_at": "2026-12-24T09:04:00Z"
+  }
+]

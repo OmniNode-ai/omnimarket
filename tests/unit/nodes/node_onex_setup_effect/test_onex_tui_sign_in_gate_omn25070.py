@@ -15,6 +15,10 @@ Failure modes, listed before the code:
   G10 /login while signed in starts another sign-in
   G15 the pointer is missing, or not on the choice Enter takes
   G11 the raw `$ onex login` line is shown
+  G30 Esc in the first instant of a sign-in or a task: the window closes and the sign-in
+      runs on behind it, or onex stays busy until it is started again (OMN-26620)
+  G31 a command and its Enter arrive at the same moment: Enter acts first and starts a
+      sign-in (OMN-26620)
 """
 
 from __future__ import annotations
@@ -23,11 +27,13 @@ import asyncio
 import importlib.metadata
 import re
 from collections.abc import Callable
+from functools import partial
 from typing import Any, cast
 
 import pytest
 from click import ClickException
 from omnibase_core.cli.cli_commands import cli
+from textual import events
 from textual.pilot import Pilot
 from textual.widgets import Input, OptionList
 
@@ -308,19 +314,24 @@ async def test_g5_continue_without_signing_in_opens_onex_and_is_remembered(
 ) -> None:
     """OMN-27629 (ruling 2026-12-15): local work needs no account. The choice opens
     onex at once, runs no sign-in, and the next start does not ask again."""
+    # onex's own rule from the start: with the one the shared setup forces on, onex's
+    # look every three seconds puts the window back, and a slow computer sees that.
+    monkeypatch.setattr(cli_tui, "sign_in_required", sign_in_cli.sign_in_required)
     onex = _Onex(disk)
     app = _app(onex)
     async with app.run_test() as pilot:
         await pilot.pause()
         assert isinstance(app.screen, SignInScreen)
         await _choose(pilot, 1)
+        for _ in range(600):  # a busy computer closes it a little later
+            if not isinstance(app.screen, SignInScreen):
+                break
+            await pilot.pause(0.05)
         assert not isinstance(app.screen, SignInScreen)
         assert app.return_code is None
         assert not [c for c in onex.calls if c[:1] == ("login",)]
     assert sign_in_cli.local_only_chosen()
     assert not sign_in_cli.sign_in_required()
-    # The next start reads onex's own rule (the shared fixture forces it on).
-    monkeypatch.setattr(cli_tui, "sign_in_required", sign_in_cli.sign_in_required)
     again = _app(_Onex(disk))
     async with again.run_test() as pilot:
         await pilot.pause(0.3)
@@ -492,7 +503,10 @@ async def test_g19_a_sign_out_in_another_window_shows_the_sign_in(
         await app.workers.wait_for_complete()
         assert not app.gated()
         disk.email = None
-        await pilot.pause(1.0)
+        for _ in range(600):  # a busy computer looks a little later
+            if app.gated():
+                break
+            await pilot.pause(0.05)
         assert app.gated()
 
 
@@ -565,7 +579,7 @@ async def test_g22_a_busy_app_still_shows_the_choices(disk: _Disk) -> None:
     async with app.run_test(size=(100, 30)) as pilot:
         await app.workers.wait_for_complete()
         waiting = asyncio.Event()
-        app._start_task(waiting.wait())
+        app._start_task(waiting.wait)
         screen = SignInScreen(again=True)
         await app.push_screen(screen)
         await pilot.pause()
@@ -576,6 +590,108 @@ async def test_g22_a_busy_app_still_shows_the_choices(disk: _Disk) -> None:
         assert app.screen is not screen
         assert app.busy()
         waiting.set()
+
+
+async def _free(app: OnexTui, pilot: Pilot[int]) -> bool:
+    """Whether onex is free again within two seconds."""
+    for _ in range(200):
+        if not app.busy():
+            return True
+        await pilot.pause(0.01)
+    return False
+
+
+@pytest.mark.parametrize("way", ["cancel_task", "action_escape", "action_interrupt"])
+async def test_g30_a_task_stopped_in_its_first_instant_leaves_onex_free(
+    disk: _Disk, way: str
+) -> None:
+    disk.email = EMAIL
+    app = _app(_Onex(disk))
+    async with app.run_test(size=(100, 30)) as pilot:
+        await app.workers.wait_for_complete()
+        app._start_task(partial(asyncio.sleep, 0))  # one that ends by itself, before it
+        assert await _free(app, pilot)
+        app._start_task(asyncio.Event().wait)
+        getattr(app, way)()
+        assert await _free(app, pilot)
+        assert not app.screen.query_one("#activity").display
+        assert "cancelled after" in _log_text(app)
+
+
+async def test_g30_a_stop_that_comes_late_never_hits_the_next_task(
+    disk: _Disk,
+) -> None:
+    disk.email = EMAIL
+    app = _app(_Onex(disk))
+    async with app.run_test(size=(100, 30)) as pilot:
+        await app.workers.wait_for_complete()
+        app._start_task(partial(asyncio.sleep, 0))
+        app.cancel_task()
+        for _ in range(100):
+            if app.busy():
+                await asyncio.sleep(0)
+        assert not app.busy()
+        waiting = asyncio.Event()
+        app._start_task(waiting.wait)
+        await pilot.pause(0.1)
+        assert app.busy()
+        waiting.set()
+
+
+@pytest.mark.parametrize("first", ["esc", "sign-in"])
+async def test_g30_esc_as_the_window_opens_leaves_no_sign_in_behind_it(
+    disk: _Disk, monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    """Esc and the start of the sign-in in the same instant, in either order."""
+    disk.email = EMAIL
+    onex = _Onex(disk)
+    onex.hang = True
+    app = _app(onex)
+    monkeypatch.setattr(SignInScreen, "call_after_refresh", lambda *_: True)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await app.workers.wait_for_complete()
+        screen = SignInScreen(again=True)
+        await app.push_screen(screen)
+        both = [screen.action_cancel, screen._begin]
+        for step in both if first == "esc" else reversed(both):
+            step()
+        await pilot.pause(0.05)
+        assert await _free(app, pilot)
+        if first == "esc":
+            assert app.screen is not screen
+            assert onex.calls == []
+        else:
+            assert app.screen is screen
+            assert screen.query_one("#gate-choices").display
+
+
+async def test_g30_enter_and_esc_typed_at_once_leave_the_choices(disk: _Disk) -> None:
+    onex = _Onex(disk)
+    onex.hang = True
+    app = _app(onex)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause(0.3)
+        for key in ("enter", "escape"):
+            app.post_message(events.Key(key, None))
+        await pilot.pause(0.05)
+        assert await _free(app, pilot)
+        assert app.screen.query_one("#gate-choices").display
+
+
+async def test_g31_quit_and_its_enter_typed_at_once_leave_onex(disk: _Disk) -> None:
+    onex = _Onex(disk)
+    onex.hang = True
+    app = _app(onex)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause(0.3)
+        for key in ("q", "u", "i", "t", "enter"):
+            app.post_message(events.Key(key, key if len(key) == 1 else None))
+        for _ in range(500):
+            if app.return_code is not None or onex.calls:
+                break
+            await asyncio.sleep(0.02)
+        assert onex.calls == []
+        assert app.return_code == 0
 
 
 # B1 a dashboard that opened is reported as failed; B3 a failure hides the address
@@ -737,7 +853,9 @@ async def test_a1_a_sign_out_never_says_delegating(
     app = _app(onex)
     async with app.run_test(size=(140, 44)) as pilot:
         await app.workers.wait_for_complete()
-        app._start_task(app._run_sign_in(command), verb=app._sign_in_verb(command))
+        app._start_task(
+            partial(app._run_sign_in, command), verb=app._sign_in_verb(command)
+        )
         await pilot.pause(0.3)
         line = str(app.screen_stack[0].query_one("#activity").render())
         assert says in line
@@ -746,22 +864,24 @@ async def test_a1_a_sign_out_never_says_delegating(
         # Amended 2026-12-06 (key audit 2, review): esc cancel, as everywhere.
         assert ("esc cancel" in line) is (command == "login")
         assert (re.search(r"\d+s", line) is not None) is (command == "login")
-        for word in ("Delegating", "Your task", "best model"):
+        for word in ("Starting", "Your task", "best model"):
             assert word not in line
 
 
-async def test_a1_control_a_task_still_says_delegating(disk: _Disk) -> None:
+async def test_a1_control_a_task_still_says_starting(disk: _Disk) -> None:
+    """Amended 2026-12-23 (OMN-26620 AC197): a task shows its real step, and the first
+    one is "Starting"; the made-up words, "Delegating" among them, are gone."""
     disk.email = EMAIL
     app = _app(_Onex(disk))
     async with app.run_test(size=(140, 44)) as pilot:
         await app.workers.wait_for_complete()
-        app._start_task(asyncio.Event().wait(), verb=app._sign_in_verb("logout"))
+        app._start_task(asyncio.Event().wait, verb=app._sign_in_verb("logout"))
         app.cancel_task()
         await pilot.pause(0.3)
-        app._start_task(asyncio.Event().wait())
+        app._start_task(asyncio.Event().wait)
         await pilot.pause(0.3)
         line = str(app.screen_stack[0].query_one("#activity").render())
-        assert "Delegating" in line
+        assert "Starting" in line
         assert "Your task" in line
 
 
@@ -783,6 +903,23 @@ def test_g28_the_name_is_not_drawn_once_every_screen_is_gone() -> None:
     app = OnexTui()
     assert not app.screen_stack
     app._draw_who()
+
+
+async def test_g29_a_task_that_runs_while_onex_quits_leaves_no_error(
+    disk: _Disk,
+) -> None:
+    """G29: its clocks ticked once more while the screens closed, and onex ended with an
+    error on the terminal."""
+    disk.email = EMAIL
+    onex = _Onex(disk)
+    onex.hang = True
+    app = _app(onex)
+    async with app.run_test(size=(140, 44)) as pilot:
+        await app.workers.wait_for_complete()
+        await app._sign_in_command("logout")
+        await pilot.pause()
+    app._render_status()  # what the clocks call
+    app._render_activity()
 
 
 # -- The beta and the 0.0.2 release open the reference sign-in screen --

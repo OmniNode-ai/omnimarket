@@ -1,0 +1,13 @@
+{
+  "source": "tick numbers, kinds and outcomes as OMN-27687 AC1 records them; the pull requests, heads and details are synthetic, because the controller's decision log is not in this repository. escalate_operator has no row in the window.",
+  "rows": [
+    {"tick": 16465, "kind": "parent_msg", "outcome": "written"},
+    {"tick": 16466, "kind": "parent_msg", "outcome": "written"},
+    {"tick": 16480, "kind": "escalation_gate_reported", "outcome": "reported"},
+    {"tick": 16509, "kind": "escalation_lane_requested", "outcome": "reported"},
+    {"tick": 16525, "kind": "escalation_lane_requested", "outcome": "reported"},
+    {"tick": 16629, "kind": "parent_msg", "outcome": "failed"},
+    {"tick": 16632, "kind": "parent_msg", "outcome": "failed"},
+    {"tick": 16729, "kind": "escalation_gate_reported", "outcome": "reported"}
+  ]
+}

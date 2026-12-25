@@ -3,6 +3,8 @@ ticket_id: OMN-22925
 title: The daily line of plan section 11 is computed by a node at 05:30 Eastern and reaches the floor and the morning brief
 summary: A pure compute node renders the daily line from the floor record's piece 1 reading, the state of join J1 and the count of claims with no TERMINAL; a source that was not read renders UNKNOWN for its part. A scheduled run (a systemd user timer at 05:30 America/New_York) reads the sources, publishes the line beside the floor record and writes one ledger STATUS row.
 is_seam_ticket: false
+delivers:
+- AC3
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -53,6 +55,14 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_daily_line_compute/test_schedule.py -q
+- id: dod-omn22925-ac3-runtime-schedule
+  description: The runtime-tick schedule tests pass on the branch (the scheduled node starts one run a day from 05:30 Eastern within the grace window, in standard and daylight time, and logs its outcome); on the merge base's source they fail.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_daily_line_compute/test_schedule.py -q -k schedule_runtime --no-cov
 - id: dod-omn22925-review-fixes
   description: The daily line review-fix tests pass on the branch; on the dev source all three fail.
   source: manual

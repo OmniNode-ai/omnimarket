@@ -16,6 +16,7 @@ import os
 import re
 import shlex
 import socket
+import ssl
 import struct
 import subprocess
 import time
@@ -26,6 +27,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from omnimarket.handlers.lab_rollout_decision import parse_build_tag
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_effects_held import (
     ModelEffectsGroupReading,
     ModelEscalationBrief,
@@ -37,6 +39,7 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_onex_dev_image_stale
 from omnimarket.nodes.node_lab_alarm.overlay import (
     ModelEscalationSettings,
     ModelHygieneHost,
+    ModelLabRolloutRecordSettings,
 )
 from omnimarket.nodes.node_lab_alarm.protocols import (
     DevImageSourceUnreadableError,
@@ -102,14 +105,17 @@ class FileLedgerNewest:
 
 
 class HttpHeartbeatSource:
-    """The deploy agent's heartbeat document: one GET of the full URL, read as a JSON object.
+    """One GET of the full URL, read as a JSON object: the deploy agent's heartbeat, or a registry's tag list.
 
     Anything but an HTTP 200 carrying a JSON object is unread, never an empty document.
     """
 
-    def __init__(self, url: str, timeout_seconds: float) -> None:
+    def __init__(
+        self, url: str, timeout_seconds: float, *, source: str = "agent"
+    ) -> None:
         self._url = url
         self._timeout = timeout_seconds
+        self._source = source
 
     def read(self) -> Mapping[str, Any]:
         if not self._url.startswith("http://"):
@@ -122,7 +128,7 @@ class HttpHeartbeatSource:
             ):
                 if response.status != 200:
                     raise HeartbeatUnreadableError(
-                        f"the agent answered HTTP {response.status}"
+                        f"the {self._source} answered HTTP {response.status}"
                     )
                 payload = json.loads(response.read())
         except (
@@ -132,12 +138,177 @@ class HttpHeartbeatSource:
             http.client.HTTPException,
         ) as exc:
             raise HeartbeatUnreadableError(
-                f"no answer from the agent ({type(exc).__name__})"
+                f"no answer from the {self._source} ({type(exc).__name__})"
             ) from exc
         except ValueError as exc:
-            raise HeartbeatUnreadableError("the agent's answer is not JSON") from exc
+            raise HeartbeatUnreadableError(
+                f"the {self._source}'s answer is not JSON"
+            ) from exc
         if not isinstance(payload, dict):
-            raise HeartbeatUnreadableError("the agent's answer is not a JSON object")
+            raise HeartbeatUnreadableError(
+                f"the {self._source}'s answer is not a JSON object"
+            )
+        return payload
+
+
+class LabRolloutHeartbeatSource:
+    """The heartbeat read from the records the lab dev build and rollout write (OMN-23937).
+
+    The build's record is the image's tags in the lab registry; the rollout's is the image tag of each
+    declared dev Deployment with replicas. A Deployment reads behind when the registry holds a later
+    tag than the one it runs, and its lag is counted from the first such tag, so that frequent builds
+    cannot keep a stuck lane young. Anything unread raises, never an empty or current document.
+    """
+
+    def __init__(
+        self,
+        settings: ModelLabRolloutRecordSettings,
+        *,
+        behind_after_seconds: float,
+        timeout_seconds: float,
+        clock: Callable[[], datetime],
+    ) -> None:
+        self._settings = settings
+        self._bound = behind_after_seconds
+        self._timeout = timeout_seconds
+        self._clock = clock
+
+    def read(self) -> Mapping[str, Any]:
+        built = self._built_tags()
+        running = self._running_tags()
+        now = self._clock()
+        newest_tag = max(built)[1]
+        worst_lag, worst_tag, behind = 0.0, "", False
+        for tag, stamp in running:
+            untaken = [time for time, _ in built if time > stamp]
+            if not untaken:
+                continue
+            lag = (now - min(untaken)).total_seconds()
+            if not behind or lag > worst_lag:
+                worst_lag, worst_tag, behind = lag, tag, True
+        return {
+            "heartbeat": {
+                self._settings.source_repository: {
+                    "observed_at": now.isoformat(),
+                    "reading": "behind" if behind else "current",
+                    "alarm": behind and worst_lag > self._bound,
+                    "newest_tag": newest_tag,
+                    "running_ref": worst_tag if behind else newest_tag,
+                    "lag_seconds": int(worst_lag),
+                    "alarm_after_seconds": int(self._bound),
+                }
+            }
+        }
+
+    def _built_tags(self) -> list[tuple[datetime, str]]:
+        """The build's record: every ranked tag of the image, with its build time."""
+        base = self._settings.registry_url.rstrip("/")
+        listed = HttpHeartbeatSource(
+            f"{base}/v2/{self._settings.image_repository}/tags/list",
+            self._timeout,
+            source="lab registry",
+        ).read()
+        tags = listed.get("tags")
+        if not isinstance(tags, list):
+            tags = []
+        built = [
+            (parsed[0], tag)
+            for tag in tags
+            if (parsed := parse_build_tag(str(tag))) is not None
+        ]
+        if not built:
+            raise HeartbeatUnreadableError("the lab registry lists no build tag")
+        return built
+
+    def _running_tags(self) -> list[tuple[str, datetime]]:
+        """The rollout's record: the tag each declared Deployment with replicas runs."""
+        document = self._deployments()
+        wanted = set(self._settings.deployments)
+        running: list[tuple[str, datetime]] = []
+        try:
+            items = {item["metadata"]["name"]: item for item in document["items"]}
+            absent = sorted(wanted - set(items))
+            if absent:
+                raise HeartbeatUnreadableError(
+                    f"no Deployment named {', '.join(absent)} is listed"
+                )
+            for name in sorted(wanted):
+                spec = items[name]["spec"]
+                if spec.get("replicas", 1) == 0:
+                    continue
+                tags = [
+                    image.rsplit(":", 1)[1]
+                    for container in spec["template"]["spec"]["containers"]
+                    if (image := container["image"])
+                    .rsplit(":", 1)[0]
+                    .endswith(f"/{self._settings.image_repository}")
+                ]
+                if not tags:
+                    raise HeartbeatUnreadableError(
+                        f"Deployment {name} runs no {self._settings.image_repository} image"
+                    )
+                for tag in tags:
+                    parsed = parse_build_tag(tag)
+                    if parsed is None:
+                        raise HeartbeatUnreadableError(
+                            f"Deployment {name} runs {tag}, which is not a build tag"
+                        )
+                    running.append((tag, parsed[0]))
+        except (KeyError, TypeError, AttributeError, IndexError) as exc:
+            raise HeartbeatUnreadableError(
+                "the Deployment list is not in its declared shape"
+            ) from exc
+        if not running:
+            raise HeartbeatUnreadableError(
+                "every declared Deployment has zero replicas"
+            )
+        return running
+
+    def _deployments(self) -> Mapping[str, Any]:
+        command = self._settings.workloads_command
+        api = self._settings.cluster_api
+        try:
+            if command is not None:
+                done = subprocess.run(
+                    list(command),
+                    capture_output=True,
+                    timeout=self._timeout,
+                    check=False,
+                )
+                if done.returncode:
+                    raise HeartbeatUnreadableError(
+                        f"the workloads command exited {done.returncode}"
+                    )
+                payload = json.loads(done.stdout)
+            else:
+                assert api is not None  # the overlay declares exactly one reader
+                token = Path(api.token_path).read_text(encoding="utf-8").strip()
+                request = urllib.request.Request(
+                    f"{api.url.rstrip('/')}/apis/apps/v1/namespaces/{api.namespace}/deployments",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+                context = (
+                    ssl.create_default_context(cafile=api.ca_path)
+                    if request.type == "https"
+                    else None
+                )
+                with (
+                    urllib.request.urlopen(  # no-contract-check: adapter boundary; the cluster API url is injected by the overlay
+                        request, timeout=self._timeout, context=context
+                    ) as response
+                ):
+                    payload = json.loads(response.read())
+        except (
+            OSError,
+            ValueError,
+            subprocess.SubprocessError,
+            http.client.HTTPException,
+        ) as exc:
+            raise HeartbeatUnreadableError(
+                f"the dev Deployments could not be read ({type(exc).__name__})"
+            ) from exc
+        if not isinstance(payload, dict):
+            raise HeartbeatUnreadableError("the Deployment list is not a JSON object")
         return payload
 
 
@@ -916,6 +1087,7 @@ __all__ = [
     "HttpManifest",
     "KafkaEffectsGroups",
     "KafkaLag",
+    "LabRolloutHeartbeatSource",
     "SshDevImageSource",
     "SshHygieneLastRunSource",
     "SshUserUnitStateSource",

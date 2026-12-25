@@ -211,7 +211,7 @@ class TestLaneWiringFailsClosed:
         assert mechanism == "SCRAM-SHA-256"
 
     def test_stability_lane_resolves_to_its_own_declared_plaintext_listener(
-        self,
+        self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The two lanes differ in BOTH address and transport.
 
@@ -221,6 +221,10 @@ class TestLaneWiringFailsClosed:
         from tests.delegation_golden.runner import resolve_lane_bus
 
         dev_bootstrap, dev_protocol, _ = resolve_lane_bus("dev")
+        # OMN-28158: this lane is given its address; its transport is still the overlay's.
+        monkeypatch.setenv("ONEX_E2E_KAFKA_BOOTSTRAP", "broker.example:9094")
+        monkeypatch.setenv("ONEX_E2E_POSTGRES_HOST", "db.example")
+        monkeypatch.setenv("ONEX_E2E_POSTGRES_PORT", "5433")
         stability_bootstrap, stability_protocol, mechanism = resolve_lane_bus(
             "stability-test"
         )

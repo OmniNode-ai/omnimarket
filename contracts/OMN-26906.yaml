@@ -17,6 +17,8 @@ requirements:
     statement: 'AC2: a receipt whose revision contains the merge lets the ticket close, and one whose revision does not still holds -- falsifier: uv run pytest tests/nodes/node_ticket_closer_scheduled_effect/test_omn_26906_runtime_receipts.py -k ac2 -q --no-cov'
   - id: AC3
     statement: 'AC3: after the change reaches dev, one closer run closes at least one ticket -- falsifier: every closer run in the hour after the roll reads flipped=0'
+  - id: AC4
+    statement: 'AC4: every GitHub call through the runtime transports appends one usage row without token or query string, written owner-only -- falsifier: uv run pytest tests/test_github_usage_log_omn26906.py -q --no-cov'
 evidence_requirements:
 - kind: tests
   description: The closer's candidate source and receipt reader tests.
@@ -94,3 +96,54 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_by_pr_sources.py tests/nodes/node_sprint_closer_effect/test_sprint_closer_eligibility.py -q --no-cov
     cwd: .
+- id: dod-omn26906-gh-usage-rows
+  description: Every GitHub call through omnimarket.github_api, the landing transport and the repo gateway appends one usage row (no token, no query string) to the gh-usage log, written owner-only; the tests fail with the hooks removed.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_github_usage_log_omn26906.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  - check_type: command
+    check_value: grep -n "0o600" src/omnimarket/handlers/github_usage_log.py
+    cwd: .
+- id: dod-omn26906-gh-usage-rows-integration-proof
+  description: 'The pushed head ran the gh-usage row tests on a lab host through the lab work runner and exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.'
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26906-usage --kind test --timeout 3000 -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_github_usage_log_omn26906.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26906-gh-usage-recorded-wrapper
+  description: The usage row is written by one wrapper around the caller's own opener (recorded), reading method, path and GraphQL label from the request, so github_api.py and the landing transport carry no per-call logging code and both stay at or under their canonical-file-shape baseline; a refused call writes status 0 and re-raises.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_github_usage_log_omn26906.py -k recorded -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26906-ac4-retired
+  description: AC4 (every GitHub call through the runtime transports appends one usage row) is not a criterion of the live OMN-26906 ticket, which carries AC1 to AC3; the two items that bound it keep running their own checks and this item binds no criterion the ticket carries.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_github_usage_log_omn26906.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  supersedes_ac_binding:
+  - item: dod-omn26906-gh-usage-rows
+    label: AC4
+    reason_kind: no_longer_applicable
+    reason: AC4 is absent from the live OMN-26906 ticket (read 2026-12-20T14:10:15Z), which carries AC1 to AC3; the item keeps running its own checks
+    retired_by: q-auto8232-1408
+    retired_at: '2026-12-20T14:45:00Z'
+  - item: dod-omn26906-gh-usage-recorded-wrapper
+    label: AC4
+    reason_kind: no_longer_applicable
+    reason: AC4 is absent from the live OMN-26906 ticket (read 2026-12-20T14:10:15Z), which carries AC1 to AC3; the item keeps running its own checks
+    retired_by: q-auto8232-1408
+    retired_at: '2026-12-20T14:45:00Z'

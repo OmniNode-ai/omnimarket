@@ -62,6 +62,7 @@ from uuid import NAMESPACE_DNS, UUID, uuid4, uuid5
 
 import pytest
 import yaml
+from omnibase_core.container import ModelONEXContainer
 from omnibase_core.models.delegation.wire import (
     ModelInferenceResponseData,
 )
@@ -87,6 +88,7 @@ from omnibase_infra.runtime.contract_terminal_events import (
 )
 from omnibase_infra.runtime.message_dispatch_engine import MessageDispatchEngine
 
+from omnimarket.models.model_usage_call_event import ModelUsageCallEvent
 from omnimarket.nodes.node_delegation_orchestrator.enums import EnumDelegationState
 from omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_workflow import (
     _DECLARED_TRANSITIONS,
@@ -535,6 +537,8 @@ async def test_a_gate_leg_failure_terminalizes_and_reports_the_served_tokens() -
     events = await handler.handle(
         _boundary_terminal(correlation_id, origin_topic=_GATE_REQUEST_TOPIC)
     )
+    # OMN-27474 r6 G5: a run's usage calls ride beside its terminal, on their own topic.
+    events = [e for e in events if not isinstance(e, ModelUsageCallEvent)]
 
     assert len(events) == 1
     terminal = events[0]
@@ -657,6 +661,8 @@ async def test_a_redelivered_leg_terminal_emits_exactly_one_terminal(
         _boundary_terminal(correlation_id, origin_topic=origin_topic)
     )
 
+    # OMN-27474 r6 G5: a run's usage calls ride beside its terminal, on their own topic.
+    first = [e for e in first if not isinstance(e, ModelUsageCallEvent)]
     assert len(first) == 1
     assert second == [], (
         "the workflow is already FAILED; a redelivered boundary terminal must "
@@ -860,6 +866,7 @@ async def _run_one_record(
         engine,
         event_bus=bus,
         environment="local",
+        container=ModelONEXContainer(),
     )
     engine.freeze()
 
@@ -952,6 +959,8 @@ async def test_a_real_gate_raise_closes_the_workflow_end_to_end(
     assert terminal.origin_topic == _GATE_REQUEST_TOPIC
 
     events = await handler.handle(terminal)
+    # OMN-27474 r6 G5: a run's usage calls ride beside its terminal, on their own topic.
+    events = [e for e in events if not isinstance(e, ModelUsageCallEvent)]
 
     assert len(events) == 1
     assert type(events[0]).__name__ == "ModelDelegationFailed"

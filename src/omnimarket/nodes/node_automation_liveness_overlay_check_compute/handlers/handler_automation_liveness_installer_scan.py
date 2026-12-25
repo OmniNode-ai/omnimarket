@@ -80,6 +80,15 @@ _LOAD_OR_LINK = re.compile(
         ]
     )
 )
+# A daemon reload on its own is the tail of a removal as much as of an install; it is read as the
+# tail of a removal only where the code also stops, disables or deletes a unit and writes no file.
+_DAEMON_RELOAD = re.compile(r"daemon-reload")
+_UNIT_REMOVAL = re.compile(
+    r"\bsystem" + r"ctl\s+(?:--user\s+|--system\s+)?(?:stop|disable)\b"
+    r"""|["']system"""
+    + r"""ctl["']\s*,\s*(?:["']--(?:user|system)["']\s*,\s*)?["'](?:stop|disable)["']"""
+    r"|\brm\s+-|\.unlink\("
+)
 _FILE_WRITE = re.compile(
     r"\bcp\s|\binstall\s+-|\btee\b|\bmv\s|write_"
     + r"text|write_"
@@ -132,7 +141,10 @@ def _names_a_unit_directory(code: str) -> bool:
 _ASSIGNMENT = re.compile(
     r"^\s*(?:export\s+|local\s+)?(?P<name>[A-Za-z_][\w.]*)\s*(?::[^=]+)?=(?!=)"
 )
-_FOR_LOOP = re.compile(r"^\s*for\s+(?P<name>[A-Za-z_]\w*)\s+in\s+(?P<source>.+)")
+# A loop may unpack each item (``for path, body in ...``): every target takes what the loop reads.
+_FOR_LOOP = re.compile(
+    r"^\s*for\s+(?P<names>[A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s+in\s+(?P<source>.+)"
+)
 _OPENERS = "([{"
 _CLOSERS = ")]}"
 
@@ -167,12 +179,21 @@ def _unit_path_names(statements: list[str]) -> set[str]:
     while changed:
         changed = False
         for statement in statements:
-            match = _ASSIGNMENT.match(statement) or _FOR_LOOP.match(statement)
-            if match is None or match.group("name") in held:
+            if assigned := _ASSIGNMENT.match(statement):
+                names = {assigned.group("name")}
+                body = statement[assigned.end() :]
+            elif loop := _FOR_LOOP.match(statement):
+                names = {name.strip() for name in loop.group("names").split(",")}
+                # A tuple or list written in the loop header is read from that line on. Any other
+                # source is not: a call over a unit path would mark every name downstream of it.
+                literal = loop.group("source").startswith(("(", "["))
+                body = statement[loop.start("source") if literal else loop.end() :]
+            else:
                 continue
-            body = statement[match.end() :]
+            if names <= held:
+                continue
             if _names_a_unit_directory(body) or _mentions(body, held):
-                held.add(match.group("name"))
+                held |= names
                 changed = True
     return held
 
@@ -194,6 +215,24 @@ _SYSTEMCTL_ARGUMENT_LIST = re.compile(
 )
 
 
+def _only_retires_units(name: str, code: str, loads: list[str]) -> bool:
+    """True when the only unit action is removal: a stop, disable or delete, then a daemon reload.
+
+    The reload must be the only load or link the code has, a removal must be there, and no
+    statement may write a file; a handler that retires a unit installs nothing, so no overlay
+    line is true for it. A handler that also writes anything is read as the installer it may be.
+    """
+    if not all(_DAEMON_RELOAD.search(load) for load in loads):
+        return False
+    if not _UNIT_REMOVAL.search(code):
+        return False
+    shell = PurePosixPath(name).suffix in _SHELL_SUFFIXES
+    return not any(
+        _FILE_WRITE.search(statement) or (shell and _SHELL_REDIRECT.search(statement))
+        for statement in _statements(code)
+    )
+
+
 def _writes_units(name: str, text: str) -> bool:
     """True when the code installs a unit: a load or link, or a write whose target is a unit path.
 
@@ -205,7 +244,8 @@ def _writes_units(name: str, text: str) -> bool:
     """
     code = "\n".join(line for line in text.splitlines() if not _is_comment(line))
     code = _PATH_COMPONENT_JOIN.sub("/", code)
-    if _LOAD_OR_LINK.search(code):
+    loads = [found.group(0) for found in _LOAD_OR_LINK.finditer(code)]
+    if loads and not _only_retires_units(name, code, loads):
         return True
     if not _names_a_unit_directory(code):
         return False
