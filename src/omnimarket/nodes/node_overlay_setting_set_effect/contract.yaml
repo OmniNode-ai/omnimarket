@@ -76,6 +76,14 @@ broker_acl_grants:
 # the refresh keeps (keys from the document's root joined by "/"); ``document_model`` is the model the whole document
 # must satisfy with the value set. A declared setting holds no secret: its values ride in the audit row.
 settable_settings:
+  # OMN-28167: the power limit of each GPU of a lab host, by host and card name. The net unit installer writes it into the
+  # boot unit that applies the limits; no file of record holds it.
+  - overlay_id: gpu_power_limits
+    loader_asserted: false
+    key: hosts
+    path: hosts
+    document_model: "omnimarket.nodes.node_host_installer_net_units.models.model_gpu_power_limits:ModelGpuPowerLimitsOverlay"
+    first_document: {}
   # OMN-17427: the Concord bridge's settings (namespace, images, delivery and reconnect times, backup). The node's contract
   # holds the defaults; the document holds only what differs from them.
   - overlay_id: node_concord_bridge_effect
@@ -775,6 +783,14 @@ settable_settings:
     key: hosts
     path: hosts
     document_model: "omnimarket.models.model_omnidash_host:ModelOmnidashHostOverlay"
+    first_document: {}
+  # OMN-28278: how long PR polish waits for the answers to its repair requests. It has no default in the repository: without the
+  # record no request is sent and the run says so. A first set creates the record.
+  - overlay_id: node_pr_polish
+    loader_asserted: false
+    key: delegation_answer_wait_seconds
+    path: delegation_answer_wait_seconds
+    document_model: "omnimarket.nodes.node_pr_polish.models.model_repair_request:ModelPrPolishSettings"
     first_document: {}
   # OMN-28078: the address of the projection API that serves pull request state, read by the reading's piece 9 and by `onex pr-state`.
   # Both read it from the store first, so the address moves with one set and no file edit. A first set creates the record. A declared
