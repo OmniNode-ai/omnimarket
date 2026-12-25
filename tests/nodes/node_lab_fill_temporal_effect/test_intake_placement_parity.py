@@ -192,6 +192,7 @@ def _install(root: Path, body: str) -> Path:
 def _replay_body(cases: list[dict[str, Any]]) -> str:
     return (
         "import json, re, sys\n"
+        "from typing import Any\n"
         f"CASES = json.loads({json.dumps(json.dumps(cases))})\n"
         f"{inspect.getsource(_normalise)}\n"
         "got = _normalise(json.load(sys.stdin))\n"
@@ -476,7 +477,9 @@ def test_intake_placement_parity_owed_path_settles_no_unknown_line(
     )()
     result = type("Result", (), {"lines": (line,), "nothing_owed": (), "unread": ()})()
     monkeypatch.setattr(fill, "merged_deliveries", lambda *_a, **_k: ())
-    monkeypatch.setattr(fill, "command_ticket_reader", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        fill, "command_ticket_reader", lambda *_a, **_k: lambda _ticket: None
+    )
     monkeypatch.setattr(fill, "owed_criteria_lines", lambda *_a, **_k: result)
     fill.queue_owed_criteria(
         door.config,
