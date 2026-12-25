@@ -3,8 +3,7 @@ ticket_id: OMN-24239
 title: Each open host drift item past its limit gets one owned fix lane
 summary: A new effect node reads the host drift checker's open items, renders each as the FRICTION row the alarm owner responder reads, and starts one lane per cause that no live lane covers, through the remote-lane runner. The runner path, the bounds, the actor and the paths are the node's overlay; the unit that runs it is declared in the registry units installer, so the dispatch command is no longer set by hand.
 delivers:
-- AC32
-- AC27
+- AC35
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -45,6 +44,16 @@ requirements:
   acceptance:
   - id: AC32
     statement: 'AC32: isolated: with --out, a rows window longer than a part is read as consecutive parts and a failed part answers unreadable -- falsifier: uv run pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_rows_parts_omn24239.py -q fails at the merge base and passes on the change'
+- id: req-omn24239-no-flagged-env-delivery
+  statement: The secret store node declares no env file delivery that writes a file the host drift settings-file check flags.
+  acceptance:
+  - id: AC23
+    statement: 'AC23: the secret store node declares no env file delivery that writes a file the host drift settings-file check flags -- falsifier: uv run pytest tests/unit/nodes/node_secret_store_effect/test_seam_deploy_agent_dev_signing_key.py fails when such a delivery is declared'
+- id: req-omn24239-pinned-tree-check-receipt
+  statement: The pinned tree check run reports, for each branch-installed unit, whether its change has merged, without re-rendering it.
+  acceptance:
+  - id: AC35
+    statement: 'AC35: isolated: the pinned tree tick run with --check names in its receipt each branch installed unit and whether its change has merged, and re-renders nothing -- falsifier: uv run --frozen pytest tests/test_host_reconcile_pinned_trees.py -k check_receipt_names_unit_and_merged -q --no-cov -n 0 fails when the receipt row carries no merged value or check mode re-renders'
 evidence_requirements:
 - kind: tests
   description: The tests of the owner dispatch node and of its installer unit pass.
@@ -54,6 +63,14 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+- id: dod-omn24239-ac23
+  description: The seam check reads the node's contract and refuses a delivery into a flagged file or the retired delivery id, with two failing controls. Red at the merge base, where the contract still declares the delivery.
+  source: manual
+  binds_ac:
+  - AC23
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_secret_store_effect/test_seam_deploy_agent_dev_signing_key.py -q --no-cov -p no:randomly
 - id: dod-omn24239-ac27
   description: Two credential refs with four stored names become one file at mode 0600 whose content the forwarder's loader shape reads back; the receipt holds names and digests; one absent name, an unusable setting or an undeclared binding writes no file. Red at the merge base, where the operation does not exist.
   source: manual
@@ -250,4 +267,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_rows_parts_omn24239.py -q --no-cov -n 0 -p no:cacheprovider
+    cwd: .
+- id: dod-omn24239-pinned-tree-check-receipt
+  description: The tick run with --check on a merged and on an unmerged branch install names the unit and the merged value in its receipt and starts no re-render. Both cases fail when the receipt row's merged value is removed.
+  source: manual
+  binds_ac:
+  - AC35
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/test_host_reconcile_pinned_trees.py -k check_receipt_names_unit_and_merged -q --no-cov -n 0 -p no:cacheprovider
     cwd: .

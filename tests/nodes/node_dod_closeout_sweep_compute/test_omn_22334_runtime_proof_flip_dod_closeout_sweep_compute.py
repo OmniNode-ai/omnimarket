@@ -25,6 +25,9 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.handler_dod_close
     BLOCK_MERGED_NOT_PROVEN_RUNNING,
     HandlerDodCloseoutSweep,
 )
+from tests.nodes.node_dod_closeout_sweep_compute.clear_guard_facts import (
+    with_clear_facts,
+)
 
 DATE = "2026-11-03"
 FLIPPABLE: dict[str, Any] = {
@@ -84,7 +87,9 @@ def _proof(repo: dict[str, str], revision: str, **extra: Any) -> dict[str, Any]:
 
 def flip(**overrides: Any) -> Any:
     request = ModelDodCloseoutDecisionRequest.model_validate(
-        {"kind": "flip_decision", "date": DATE, **FLIPPABLE, **overrides}
+        with_clear_facts(
+            {"kind": "flip_decision", "date": DATE, **FLIPPABLE, **overrides}
+        )
     )
     return HandlerDodCloseoutSweep().handle(request)
 

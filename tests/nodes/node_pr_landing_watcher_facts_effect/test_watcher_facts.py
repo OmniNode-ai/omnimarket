@@ -295,9 +295,14 @@ def test_contract_declares_the_overlay_topics() -> None:
     overlay = yaml.safe_load(
         (NODE / "watcher_facts.overlay.file.example.yaml").read_text(encoding="utf-8")
     )
+    env_overlay = yaml.safe_load(
+        (NODE / "watcher_facts.overlay.example.yaml").read_text(encoding="utf-8")
+    )
     assert contract["event_bus"]["publish_topics"] == [
         overlay["written_topic"],
         overlay["failed_topic"],
+        # OMN-20866: named by the overlay of a lane that publishes on the bus.
+        env_overlay["goal_judged_topic"],
     ]
     assert contract["runtime_dispatch"]["terminal_events"] == {
         "success": overlay["written_topic"],

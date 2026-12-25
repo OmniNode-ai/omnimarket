@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Delegation Model Compare Effect (OMN-27910)
+#
+# One scheduled comparison: the delegation quality set (ten short tasks, one per task class, in inputs/quality_set.yaml) is sent to
+# every named backend once, each run pinned to it with `onex delegate --backend-id`. The runs go over the shared bus to the deployed
+# dev lane, so the lane's own consumer answers them and its projection writer records them; the node reads no answer text and writes
+# no row of its own. A model that routing would never pick still gets real work, and the per-backend results read
+# (node_delegation_backend_results_effect) shows what each did. The lane is fixed to dev in the request model; no other lane is accepted.
+name: node_delegation_model_compare_effect
+contract_name: node_delegation_model_compare_effect
+node_name: node_delegation_model_compare_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: []
+
+description: >
+  Sends each quality-set task, pinned, to each named backend and prints one line per backend: runs, accepted by the quality gate,
+  rejected, answered by another backend, and printed no receipt. A run the gate rejects is a result; a run that printed no receipt
+  makes the command exit 1, so a model that cannot be reached shows as a failed scheduled run.
+
+handler:
+  module: omnimarket.nodes.node_delegation_model_compare_effect.handlers.runner_model_compare
+  class: ModelCompareRunner
+  input_model: omnimarket.nodes.node_delegation_model_compare_effect.models.model_model_compare.ModelModelCompareRequest
+  output_model: omnimarket.nodes.node_delegation_model_compare_effect.models.model_model_compare.ModelModelCompareResult
+
+descriptor:
+  node_archetype: effect
+  purity: impure
+  runtime_profiles: []
+  idempotent: false
+  timeout_ms: 1800000
+  side_effects:
+    - sends delegation requests over the dev lane's bus, one per backend and task, each pinned to its backend
+
+input_model:
+  name: ModelModelCompareRequest
+  module: omnimarket.nodes.node_delegation_model_compare_effect.models.model_model_compare
+  description: The backend ids, an optional task subset, the delegate command and the dev-lane transport flags.
+output_model:
+  name: ModelModelCompareResult
+  module: omnimarket.nodes.node_delegation_model_compare_effect.models.model_model_compare
+  description: Every run, one summary per backend and the rendered table.
+
+runtime_dispatch:
+  external_trigger: >-
+    python -m omnimarket.nodes.node_delegation_model_compare_effect run --backend-id <id> [--backend-id <id> ...], from the
+    lab-checks CronJob that runs it every two hours.
+  on_demand:
+    command: python -m omnimarket.nodes.node_delegation_model_compare_effect run --backend-id <id>
+    owner: OmniNode Platform Team
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+# Bounds (OMN-28228); the code holds no default of its own.
+run_bounds:
+  timeout_seconds: 300
+
+metadata:
+  ticket: OMN-27910
+  transport_type: inmemory

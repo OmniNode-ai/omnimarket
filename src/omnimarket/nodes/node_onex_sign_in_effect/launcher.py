@@ -246,6 +246,16 @@ def main(argv: Sequence[str] | None = None) -> None:
     except EnvironmentFlagError as exc:
         click.echo(str(exc), err=True)
         sys.exit(2)
+    if "delegate" in args[:2] and "--help" not in args:
+        from omnimarket.handlers import task_context
+
+        task_context.connect()  # what the onex TUI gives with a task (AC201)
+    if args[:1] == ["delegate"] and "--help" not in args:
+        # Loading onex takes seconds; the code of the model call loads beside it (OMN-26620 AC198).
+        from omnimarket.handlers import model_process, run_progress
+
+        run_progress.connect()
+        model_process.load_ahead()
     group = _core_cli()
     args = meant(args, group)
     page = help_page(args, group)

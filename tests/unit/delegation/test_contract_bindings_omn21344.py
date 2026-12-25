@@ -1,4 +1,4 @@
-"""OMN-21344 contract bindings: AC2 stays bound and the AC3 bindings are retired."""
+"""OMN-21344 contract bindings: AC1 and AC2 stay bound, the AC3 ones are retired."""
 
 from pathlib import Path
 
@@ -12,9 +12,10 @@ def _items() -> dict[str, dict]:
     return {item["id"]: item for item in data["dod_evidence"]}
 
 
-def test_ac2_is_delivered_and_bound() -> None:
+def test_ac1_and_ac2_are_delivered_and_bound() -> None:
     data = yaml.safe_load(_CONTRACT.read_text())
-    assert data["delivers"] == ["AC2"]
+    assert data["delivers"] == ["AC1", "AC2"]
+    assert _items()["dod-omn21344-ac1-overlay-600s"]["binds_ac"] == ["AC1"]
     item = _items()["dod-omn21344-ac2-terminal-budget-source"]
     assert item["binds_ac"] == ["AC2"]
 

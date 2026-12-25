@@ -10,7 +10,7 @@ on:
     # on a draft->ready flip. `ready_for_review` is added so undrafting a PR
     # re-evaluates the draft-state admission gate on the current head without
     # requiring a new push — see coverage-sweep-gate's `if:` below.
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   merge_group:
 
 # OMN-19618: one group per pull request, with a newer PR run cancelling the one
@@ -117,6 +117,7 @@ jobs:
   # silent-retirement shape the "Event Chain Gate" entry already documents
   # there.
   route:
+    if: ${{ !github.event.pull_request.draft }}
     name: Runner Route (OMN-18031)
     uses: OmniNode-ai/omnimarket/.github/workflows/route-runner-reusable.yml@dev-20261016123308-0a385ce46cdf
     with:
@@ -131,6 +132,7 @@ jobs:
   # (job "Shape-Gate Independence (OMN-20298)" below) finds the preflight job
   # by that word in its key; a key without it would hide this job from the guard.
   repo-evidence-preflight:
+    if: ${{ !github.event.pull_request.draft }}
     name: Repo Evidence Dependency
     runs-on: ubuntu-latest
     permissions:
@@ -293,7 +295,8 @@ jobs:
   # for no benefit — its verdict is only ever read by the poller.
   docs-only-marker:
     needs: [repo-evidence-preflight, zone-filter]
-    if: always() && github.event_name != 'merge_group' && needs.zone-filter.outputs.docs_only == 'true'
+    if: >-
+      always() && github.event_name != 'merge_group' && needs.zone-filter.outputs.docs_only == 'true' && !github.event.pull_request.draft
     name: Docs-Only Marker (OMN-16662)
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -436,7 +439,7 @@ jobs:
   # tests/ci/test_lint_split_omn24562.py refuses a step that falls out of every group.
   lint-group-1:
     needs: repo-evidence-preflight
-    if: always()
+    if: always() && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -543,7 +546,7 @@ jobs:
 
   lint-group-2:
     needs: repo-evidence-preflight
-    if: always()
+    if: always() && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -809,7 +812,7 @@ jobs:
 
   lint-group-3:
     needs: repo-evidence-preflight
-    if: always()
+    if: always() && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -906,7 +909,7 @@ jobs:
 
   lint-group-4:
     needs: repo-evidence-preflight
-    if: always()
+    if: always() && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -1023,10 +1026,35 @@ jobs:
       # SYNC with pre-commit hook 'landing-stall-model'.
       - name: Landing stall model and verdict (OMN-21880)
         run: uv run pytest tests/formal/test_landing_stall_model.py -q -n 0 -p no:randomly --no-cov
+      # OMN-27106: a new node in the wrong shape cannot merge and the list of old breaks only gets shorter. The
+      # tests are the positive control (a planted break of each kind is refused); the check judges the tree against
+      # the committed lists and against the merge base's copies, so no list gains an entry.
+      # SYNC with pre-commit hook 'node-shape-ratchet'.
+      - name: Node shape ratchet positive control (OMN-27106)
+        run: uv run pytest tests/ci/test_node_purity_baseline_only_shrinks.py -q -n 0 -p no:randomly --no-cov
+      - name: Node shape ratchet (OMN-27106)
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          MQ_BASE: ${{ github.event.merge_group.base_sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          base="${PR_BASE:-${MQ_BASE:-${PUSH_BEFORE:-}}}"
+          args=(--root .)
+          if [ -n "$base" ] && git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            base=$(git merge-base "$base" HEAD)
+            mkdir -p "$RUNNER_TEMP/node-shape-base"
+            for list in .onex_ratchets/node_shape_*_ratchet.yaml; do
+              if git cat-file -e "${base}:${list}" 2>/dev/null; then
+                git show "${base}:${list}" > "$RUNNER_TEMP/node-shape-base/$(basename "$list")"
+              fi
+            done
+            args+=(--base-list-dir "$RUNNER_TEMP/node-shape-base")
+          fi
+          uv run python -m omnimarket.nodes.node_shape_ratchet_effect.runtime_shape_ratchet check "${args[@]}"
 
   lint-group-5:
     needs: repo-evidence-preflight
-    if: always()
+    if: always() && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -1133,7 +1161,7 @@ jobs:
 
   lint-group-6:
     needs: repo-evidence-preflight
-    if: always()
+    if: always() && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -1469,6 +1497,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # OMN-26815: a required context may not be skipped, so this job runs on a
+      # draft and stops here (tests/ci/test_draft_runs_nothing_omn26815.py).
+      - name: Refuse a draft
+        id: draft-refusal
+        if: github.event.pull_request.draft
+        run: |
+          echo "::error::This pull request is a draft. Mark it ready for review to run the tests."
+          exit 1
+
       - name: Every lint group passed
         env:
           LINT_GROUP_1: ${{ needs.lint-group-1.result }}
@@ -1537,7 +1574,8 @@ jobs:
     needs: [repo-evidence-preflight, zone-filter, dev-tree-pass-probe]
     # OMN-26446: a dev push runs the Tests shards when no queue run recorded its tree. The
     # docs-only skip does not apply to a dev push: the shards are the only proof it has.
-    if: always() && needs.repo-evidence-preflight.result == 'success' && (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.dev-tree-pass-probe.outputs.run_tests == 'true') || (needs.zone-filter.outputs.docs_only != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/dev')))
+    if: >-
+      always() && needs.repo-evidence-preflight.result == 'success' && (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.dev-tree-pass-probe.outputs.run_tests == 'true') || (needs.zone-filter.outputs.docs_only != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/dev'))) && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     outputs:
       is_full_suite: ${{ steps.detect.outputs.is_full_suite }}
@@ -1718,7 +1756,8 @@ jobs:
     # OMN-26446: detect-changes now needs dev-tree-pass-probe, which is skipped on a pull
     # request. A skipped ancestor skips this job under the implicit success(), so no shard
     # ran and Coverage Sweep Gate found no artifacts. Name the two results this job needs.
-    if: always() && needs.repo-evidence-preflight.result == 'success' && needs.detect-changes.result == 'success'
+    if: >-
+      always() && needs.repo-evidence-preflight.result == 'success' && needs.detect-changes.result == 'success' && !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     # OMN-18405: no timeout-minutes meant a stuck shard fell back to GitHub's
     # implicit 360m job default. Measured p95 across 524 successful shards
@@ -2117,7 +2156,8 @@ jobs:
   # ============================================================================
   merge-test-durations:
     needs: [detect-changes, test]
-    if: always() && needs.detect-changes.outputs.is_full_suite == 'true' && needs.test.result == 'success'
+    if: >-
+      always() && needs.detect-changes.outputs.is_full_suite == 'true' && needs.test.result == 'success' && !github.event.pull_request.draft
     name: Merge test durations
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -2174,7 +2214,7 @@ jobs:
   skip-count-ratchet:
     name: "Skip Count Ratchet (OMN-18776)"
     needs: [detect-changes, test]
-    if: always()
+    if: always() && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -2589,7 +2629,7 @@ jobs:
 
   topic-naming-lint:
     needs: repo-evidence-preflight
-    if: always()
+    if: always() && !github.event.pull_request.draft
     name: Topic Naming Lint
     runs-on: ubuntu-latest
     steps:
@@ -2633,7 +2673,7 @@ jobs:
   # ============================================================================
   topic-enum-drift:
     needs: repo-evidence-preflight
-    if: always()
+    if: always() && !github.event.pull_request.draft
     name: Topic Enum Drift Check
     runs-on: ubuntu-latest
     steps:
@@ -2663,7 +2703,7 @@ jobs:
   # ============================================================================
   topic-drift-check:
     needs: repo-evidence-preflight
-    if: always()
+    if: always() && !github.event.pull_request.draft
     name: Topic Drift Check
     runs-on: ubuntu-latest
     steps:
@@ -2697,6 +2737,7 @@ jobs:
   # `merge-reason-code-gate` and with the CI Summary strict success-only gate.
   # ============================================================================
   merge-reason-code-gate:
+    if: ${{ !github.event.pull_request.draft }}
     name: Merge Reason-Code Gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -2717,6 +2758,7 @@ jobs:
   # (scripts/ci/ci_summary_gate.py STRICT_GATE_JOBS). SYNC with the pre-commit
   # hook `check-shape-gate-independence`.
   shape-gate-independence:
+    if: ${{ !github.event.pull_request.draft }}
     name: Shape-Gate Independence (OMN-20298)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -2742,6 +2784,7 @@ jobs:
   # SYNC with pre-commit hook `check-direct-model-call`: same module and same
   # omnibase_core commit as that hook.
   direct-model-call-gate:
+    if: ${{ !github.event.pull_request.draft }}
     name: Direct Model Call Gate (OMN-20287)
     runs-on: ubuntu-latest
     # Seven whole-repository scans of about two minutes each (four planted refusals, two
@@ -2832,6 +2875,7 @@ jobs:
   # refuses a rise against .onex_ratchets/effect_bypass_ceiling.yaml, and a baseline above the merge
   # base's copy. SYNC with pre-commit hook `effect-bypass-ratchet`: same module, same baseline.
   effect-bypass-ratchet:
+    if: ${{ !github.event.pull_request.draft }}
     name: Effect Bypass Ratchet (OMN-24432)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -2880,6 +2924,7 @@ jobs:
   # baseline path that no longer reads one, and a baseline above the merge base's copy. SYNC with pre-commit hook
   # `overlay-root-read-ratchet`: same module, same baseline.
   overlay-root-read-ratchet:
+    if: ${{ !github.event.pull_request.draft }}
     name: Overlay Root Read Ratchet (OMN-27463)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -2928,6 +2973,7 @@ jobs:
   # on the committed list, a listed file that no longer does, and a list above the merge base's copy. SYNC with pre-commit hook
   # `local-file-bus-read-scan`: same module, same list.
   local-file-bus-read-scan:
+    if: ${{ !github.event.pull_request.draft }}
     name: Local File Bus Read Scan (OMN-26316)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -2984,6 +3030,7 @@ jobs:
   # trusting a truncated one, but the fallback is the safety net, not the plan.
   # SYNC with the pre-commit hook `check-release-identity`.
   release-identity-gate:
+    if: ${{ !github.event.pull_request.draft }}
     name: Release Identity Gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -3048,6 +3095,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      # OMN-26815: a required context may not be skipped, so this job runs on a
+      # draft and stops here (tests/ci/test_draft_runs_nothing_omn26815.py).
+      - name: Refuse a draft
+        id: draft-refusal
+        if: github.event.pull_request.draft
+        run: |
+          echo "::error::This pull request is a draft. Mark it ready for review to run the tests."
+          exit 1
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
           # OMN-18868: full history AND tags, both load bearing. The gate
@@ -3140,7 +3196,7 @@ jobs:
     # OMN-27589: the lab rollout decision refuses a namespace on an older build than the newest registry tag
     # (known-bad) and admits one on the current build (known-good). CI Summary fails on any red job here.
     needs: repo-evidence-preflight
-    if: always()
+    if: always() && !github.event.pull_request.draft
     name: Lab Rollout Samples (OMN-27589)
     runs-on: ubuntu-latest
     steps:
@@ -3156,7 +3212,7 @@ jobs:
 
   event-registry-drift:
     needs: repo-evidence-preflight
-    if: always()
+    if: always() && !github.event.pull_request.draft
     name: Event Registry Drift
     runs-on: ubuntu-latest
     steps:
@@ -3197,6 +3253,15 @@ jobs:
     name: Runtime Sweep
     runs-on: ubuntu-latest
     steps:
+      # OMN-26815: a required context may not be skipped, so this job runs on a
+      # draft and stops here (tests/ci/test_draft_runs_nothing_omn26815.py).
+      - name: Refuse a draft
+        id: draft-refusal
+        if: github.event.pull_request.draft
+        run: |
+          echo "::error::This pull request is a draft. Mark it ready for review to run the tests."
+          exit 1
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - name: Clone omnibase_core
         run: git clone --depth=1 --branch "$(awk -v p=omnibase-core '$0=="name = \""p"\""{f=1;next} f&&/^version = /{v=$3;gsub(/"/,"",v);next} f&&/^source = /{t="";if(match($0,/[?&]tag=[^&#"]+/))t=substr($0,RSTART+5,RLENGTH-5);if(t=="")t="v" v;print t;exit}' uv.lock)" https://github.com/OmniNode-ai/omnibase_core.git ../omnibase_core
@@ -3224,7 +3289,7 @@ jobs:
   # ============================================================================
   compliance-sweep:
     needs: repo-evidence-preflight
-    if: always()
+    if: always() && !github.event.pull_request.draft
     name: Compliance Sweep
     runs-on: ubuntu-latest
     steps:
@@ -3260,7 +3325,7 @@ jobs:
   # ============================================================================
   core-only-install:
     needs: repo-evidence-preflight
-    if: always()
+    if: always() && !github.event.pull_request.draft
     name: Core-Only Install Gate
     runs-on: ubuntu-latest
     steps:
@@ -3312,6 +3377,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      # OMN-26815: a required context may not be skipped, so this job runs on a
+      # draft and stops here (tests/ci/test_draft_runs_nothing_omn26815.py).
+      - name: Refuse a draft
+        id: draft-refusal
+        if: github.event.pull_request.draft
+        run: |
+          echo "::error::This pull request is a draft. Mark it ready for review to run the tests."
+          exit 1
+
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
         with:
           persist-credentials: false
@@ -3353,6 +3427,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      # OMN-26815: a required context may not be skipped, so this job runs on a
+      # draft and stops here (tests/ci/test_draft_runs_nothing_omn26815.py).
+      - name: Refuse a draft
+        id: draft-refusal
+        if: github.event.pull_request.draft
+        run: |
+          echo "::error::This pull request is a draft. Mark it ready for review to run the tests."
+          exit 1
+
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
         with:
           persist-credentials: false
@@ -3388,7 +3471,7 @@ jobs:
   # ============================================================================
   customer-clean-install:
     needs: repo-evidence-preflight
-    if: always()
+    if: always() && !github.event.pull_request.draft
     name: Customer Clean-Install Delegate Gate
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -3436,7 +3519,7 @@ jobs:
   # ============================================================================
   sibling-release-compat:
     needs: repo-evidence-preflight
-    if: always()
+    if: always() && !github.event.pull_request.draft
     name: Sibling Release Compatibility Gate (OMN-20381)
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -4063,7 +4146,7 @@ jobs:
   # ============================================================================
   uv-lock-pin-reachability:
     needs: repo-evidence-preflight
-    if: always()
+    if: always() && !github.event.pull_request.draft
     name: uv.lock Pin Reachability
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -4105,6 +4188,15 @@ jobs:
     name: Dependency Health Gate
     runs-on: ubuntu-latest
     steps:
+      # OMN-26815: a required context may not be skipped, so this job runs on a
+      # draft and stops here (tests/ci/test_draft_runs_nothing_omn26815.py).
+      - name: Refuse a draft
+        id: draft-refusal
+        if: github.event.pull_request.draft
+        run: |
+          echo "::error::This pull request is a draft. Mark it ready for review to run the tests."
+          exit 1
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - name: Set up Python 3.12
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
@@ -4126,6 +4218,7 @@ jobs:
             --delta-mode
 
   dep-health-findings-baseline-oneway:
+    if: ${{ !github.event.pull_request.draft }}
     name: Dependency Findings Baseline One-way (OMN-19677)
     uses: OmniNode-ai/omniclaude/.github/workflows/anti-growth-baseline-reusable.yml@dev-20261023162355-3e657bae8f91
     with:
@@ -4133,6 +4226,7 @@ jobs:
       parser: json-list:findings
 
   dep-health-allowlist-oneway:
+    if: ${{ !github.event.pull_request.draft }}
     name: Dependency Topic Allowlist One-way (OMN-19677)
     uses: OmniNode-ai/omniclaude/.github/workflows/anti-growth-baseline-reusable.yml@dev-20261023162355-3e657bae8f91
     with:
@@ -4140,6 +4234,7 @@ jobs:
       parser: yaml-list:allowlist
 
   state-coverage-baseline-oneway:
+    if: ${{ !github.event.pull_request.draft }}
     name: State Coverage Baseline One-way (OMN-19677)
     uses: OmniNode-ai/omniclaude/.github/workflows/anti-growth-baseline-reusable.yml@dev-20261023162355-3e657bae8f91
     with:
@@ -4229,7 +4324,7 @@ jobs:
   # ============================================================================
   contract-sweep-gate:
     needs: repo-evidence-preflight
-    if: always()
+    if: always() && !github.event.pull_request.draft
     name: Contract Sweep Gate
     runs-on: ubuntu-latest
     steps:
@@ -4267,7 +4362,7 @@ jobs:
   # ============================================================================
   aislop-sweep:
     needs: repo-evidence-preflight
-    if: always()
+    if: always() && !github.event.pull_request.draft
     name: Aislop Sweep (strict, PR diff)
     runs-on: ubuntu-latest
     steps:
@@ -4338,7 +4433,8 @@ jobs:
   # ============================================================================
   coverage-sweep-gate:
     needs: [repo-evidence-preflight, zone-filter, detect-changes, test]
-    if: always() && (github.event_name != 'pull_request' || github.base_ref != 'dev' || !github.event.pull_request.draft) && (github.event_name == 'merge_group' || needs.zone-filter.outputs.docs_only != 'true') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
+    if: >-
+      always() && (github.event_name != 'pull_request' || github.base_ref != 'dev' || !github.event.pull_request.draft) && (github.event_name == 'merge_group' || needs.zone-filter.outputs.docs_only != 'true') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev') && !github.event.pull_request.draft
     name: Coverage Sweep Gate
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -4408,7 +4504,7 @@ jobs:
   # ============================================================================
   workflow-module-refs:
     needs: repo-evidence-preflight
-    if: always()
+    if: always() && !github.event.pull_request.draft
     name: Workflow Module Resolution
     runs-on: ubuntu-latest
     steps:
@@ -4422,7 +4518,7 @@ jobs:
 
   sprint-closer-temporal-wired:
     needs: repo-evidence-preflight
-    if: always()
+    if: always() && !github.event.pull_request.draft
     name: Sprint Closer Temporal Wiring
     runs-on: ubuntu-latest
     steps:
@@ -4442,6 +4538,7 @@ jobs:
           PYTHONPATH=src python -m omnimarket.validation.checker_node_ticket_closer_frozen --base "origin/${{ github.base_ref || 'dev' }}"
 
   no-noncanonical-lifecycle-classes:
+    if: ${{ !github.event.pull_request.draft }}
     name: no-noncanonical-lifecycle-classes
     # OMN-14350: non-canonical lifecycle-class ratchet. Unconditional (no needs/if)
     # so it never skips; wired into the required "CI Summary" via needs: + a strict
@@ -4496,6 +4593,7 @@ jobs:
   # conclusion fails "CI Summary" closed as well as a failing one.
   # ============================================================================
   event-chain-gate:
+    if: ${{ !github.event.pull_request.draft }}
     name: Event Chain Gate
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -4518,7 +4616,7 @@ jobs:
           echo "In-memory bus only: no broker, no database."
           echo "A chain that dies into the quarantine sink FAILS here."
           echo "================================================================"
-          uv run pytest tests/chains/ -v --tb=short
+          uv run pytest tests/chains/ src/omnimarket/nodes/*/tests/test_chain_scenarios.py -v --tb=short
 
   # ============================================================================
   # CUSTOMER PATH BOUNDARY (OMN-18012)
@@ -4573,6 +4671,15 @@ jobs:
       }}
     timeout-minutes: 30
     steps:
+      # OMN-26815: a required context may not be skipped, so this job runs on a
+      # draft and stops here (tests/ci/test_draft_runs_nothing_omn26815.py).
+      - name: Refuse a draft
+        id: draft-refusal
+        if: github.event.pull_request.draft
+        run: |
+          echo "::error::This pull request is a draft. Mark it ready for review to run the tests."
+          exit 1
+
       - name: Checkout code
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
       - id: pins
@@ -4749,6 +4856,15 @@ jobs:
     runs-on: ${{ fromJSON(needs.route.outputs.runs_on || '["ubuntu-latest"]') }}
     timeout-minutes: 20
     steps:
+      # OMN-26815: a required context may not be skipped, so this job runs on a
+      # draft and stops here (tests/ci/test_draft_runs_nothing_omn26815.py).
+      - name: Refuse a draft
+        id: draft-refusal
+        if: github.event.pull_request.draft
+        run: |
+          echo "::error::This pull request is a draft. Mark it ready for review to run the tests."
+          exit 1
+
       - name: Require runner route success
         env:
           ROUTE_RESULT: ${{ needs.route.result }}
@@ -4801,6 +4917,7 @@ jobs:
   # failure all block) -- see the strict block in the ci-summary job.
   # ============================================================================
   contract-topic-graph:
+    if: ${{ !github.event.pull_request.draft }}
     name: contract-topic-graph
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -4914,6 +5031,7 @@ jobs:
   # falsify against. DO NOT inline a pattern here.
   # ============================================================================
   pr-hold-check:
+    if: ${{ !github.event.pull_request.draft }}
     name: Merge Hold Gate (OMN-15483)
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -4964,6 +5082,7 @@ jobs:
   # required context. What strict registration would add is `skipped` -> FAILURE
   # and `absent` -> PENDING, and those belong with the collapse.
   merge-hold-gate:
+    if: ${{ !github.event.pull_request.draft }}
     permissions:
       contents: read
       pull-requests: read
@@ -4987,12 +5106,13 @@ jobs:
   # reusable's inner job name, so a skipped or absent conclusion fails CI Summary.
   # Unconditional: no `if:`, no `needs:`.
   hardcoded-model-config:
+    if: ${{ !github.event.pull_request.draft }}
     permissions:
       contents: read
     uses: ./.github/workflows/hardcoded-model-config-reusable.yml
     with:
-      # OMN-28020: the commit of the core dev tag the hook rev below names.
-      core_ref: c0b38edbe005433ded0e31522e18d9cb3d87f278
+      # OMN-28228: the commit of the core dev tag the hook rev names.
+      core_ref: 204a6183e6b58546d45b19399ec970c098ba7adb
 
   # Canonical-file-shape ratchet (OMN-20304). Operator ruling 2026-10-01: no
   # new scripts, plugins or exceptions in any repository. Refuses a new code
@@ -5004,6 +5124,7 @@ jobs:
   # Unconditional: no `if:`, no `needs:`. The positive-control step plants a
   # bad sample on every run and fails unless the ratchet refuses it.
   canonical-file-shape:
+    if: ${{ !github.event.pull_request.draft }}
     name: Canonical File Shape (OMN-20304)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -5091,7 +5212,8 @@ jobs:
     name: Overlay Main Load (OMN-23963)
     # A pull request from a fork holds no secrets and cannot read the private overlays repository; its job is skipped, not green-washed
     # (a skipped job is not a failure to the CI Summary sweep, and the maintainers' own branch run of the same head reads the overlays).
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    if: >-
+      ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -5210,7 +5332,8 @@ jobs:
   # through its default-deny sweep. The planted-read tests run first so a check that cannot refuse is red here.
   undeclared-read-check:
     name: Undeclared Read Check (OMN-26424)
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    if: >-
+      ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -5342,6 +5465,7 @@ jobs:
   # Same core release as the pre-commit hook. Unconditional: no needs/if;
   # registered in ci_summary_gate.py STRICT_GATE_JOBS.
   public-runner-placement:
+    if: ${{ !github.event.pull_request.draft }}
     name: Public Runner Placement (OMN-19998)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -5432,6 +5556,7 @@ jobs:
   # OMN-19998: the guard has both refusal and passing-pin controls, including
   # the actual lane-launch and controller-brief callers. Required by CI Summary.
   internal-release-path-guard:
+    if: ${{ !github.event.pull_request.draft }}
     name: Internal Release Path Guard (OMN-19998)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -5455,6 +5580,7 @@ jobs:
   # `byok-customer-chooses-model` pre-commit hook. Unconditional (no `if:`, no
   # `needs:`); registered in ci_summary_gate.py STRICT_GATE_JOBS.
   byok-customer-chooses-model:
+    if: ${{ !github.event.pull_request.draft }}
     name: BYOK Customer Chooses Model (OMN-20844)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -5486,6 +5612,7 @@ jobs:
   # STRICT CI Summary gate (ci_summary_rules.json STRICT_GATE_JOBS), unconditional
   # (no needs/if:). SYNC with pre-commit hook `bus-model-seam-check`.
   bus-model-seam-gate:
+    if: ${{ !github.event.pull_request.draft }}
     name: Bus Model Seam Gate (OMN-23995)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -5520,6 +5647,7 @@ jobs:
   # source commit passes and a malformed dev tag covers nothing.
   # When red, the dev merge tagger stopped; check .github/workflows/dev-merge-tag.yml.
   release-staleness:
+    if: ${{ !github.event.pull_request.draft }}
     name: Release Staleness (OMN-18010)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -5717,6 +5845,15 @@ jobs:
     # The timeout is a backstop above the internal poll deadline.
     timeout-minutes: 100
     steps:
+      # OMN-26815: a required context may not be skipped, so this job runs on a
+      # draft and stops here (tests/ci/test_draft_runs_nothing_omn26815.py).
+      - name: Refuse a draft
+        id: draft-refusal
+        if: github.event.pull_request.draft
+        run: |
+          echo "::error::This pull request is a draft. Mark it ready for review to run the tests."
+          exit 1
+
       - name: Checkout (gate script)
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
         with:
@@ -5781,6 +5918,11 @@ jobs:
           # commit that never carries other workflows' check-runs.
           HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'merge_group' && github.event.merge_group.head_sha || github.sha }}
           ACTOR: ${{ github.actor }}
+          # OMN-26815: on the run that marking ready starts, a skip or a failure
+          # the draft run left on this head is no verdict on it. Empty otherwise.
+          PR_READY_SINCE: >-
+            ${{ github.event.action == 'ready_for_review' &&
+            github.event.pull_request.updated_at || '' }}
           # OMN-18963: external producers have different push branch filters.
           REF_NAME: ${{ github.ref_name }}
           # Bounded poll window (minutes) — kept under the run-cancel window so
@@ -5842,7 +5984,7 @@ jobs:
             # costs one poll cycle, not a false green.
             gh api --paginate \
                 "repos/${GH_REPO}/commits/${HEAD_SHA}/check-runs?filter=latest&per_page=100" \
-                --jq '.check_runs[]' | jq -s '.' > check_runs.json || echo "[]" > check_runs.json
+                --jq '.check_runs[]' | jq -s --arg ready "${PR_READY_SINCE:-}" 'map(select($ready == "" or .conclusion == "success" or (.completed_at // $ready) >= $ready))' > check_runs.json || echo "[]" > check_runs.json
             # OMN-17427: every workflow run on this head, read ONLY to hold a
             # non-green external context PENDING while its producer is running
             # again. A failed fetch leaves the file absent, which holds nothing.

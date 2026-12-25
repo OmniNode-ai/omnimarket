@@ -30,12 +30,16 @@ import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from omnimarket.nodes.node_work_ledger_host_mirror_effect.handlers.adapter_bus_read import (
+    row_digest,
+)
 from omnimarket.nodes.node_work_ledger_host_mirror_effect.models.model_pinned_rulings_mirror import (
     EnumPinnedRulingsStatus,
     ModelPinnedRulingsRequest,
     ModelPinnedRulingsResult,
 )
 from omnimarket.nodes.node_work_ledger_host_mirror_effect.models.model_work_ledger_host_mirror import (
+    MIN_REREAD_SECONDS,
     EnumHostMirrorStatus,
     ModelHostMirrorRequest,
     ModelHostMirrorResult,
@@ -48,7 +52,7 @@ from omnimarket.nodes.node_work_ledger_host_mirror_effect.protocols import (
 )
 
 # A re-ask with less than this left would only be cut off: an answered read takes a few seconds.
-_MIN_REREAD_SECONDS = 10.0
+_MIN_REREAD_SECONDS = MIN_REREAD_SECONDS
 
 
 def _atomic_write(path: Path, text: str) -> None:
@@ -138,7 +142,12 @@ class HandlerWorkLedgerHostMirror:
             page_reads = 0
             record_newest = page.record_newest_row_ts or record_newest
             fresh = sorted(
-                (row for row in page.rows if row.row_id not in seen),
+                (
+                    row
+                    for row in page.rows
+                    # A row the snapshot read took as a line alone is held by its digest.
+                    if row.row_id not in seen and row_digest(row.raw_row) not in seen
+                ),
                 key=lambda row: row.row_ts,
             )
             # Each page is appended and recorded before the next is read, so a tick the run limit ends

@@ -25,7 +25,9 @@ class ModelHistoryRow(BaseModel):
     row_lane: str | None
     tickets: tuple[str, ...]
     raw_row: str
-    legacy_ordinal: int = Field(..., ge=1)
+    legacy_ordinal: int = Field(
+        ..., description="File order; 0 and below for the rows before the grammar."
+    )
     file_key: str = Field(..., description="The split's file name, or 'live'.")
     first_line: int = Field(..., ge=1)
     log_only: bool = Field(

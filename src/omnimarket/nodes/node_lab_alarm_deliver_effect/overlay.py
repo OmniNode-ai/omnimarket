@@ -139,6 +139,11 @@ class ModelDeliveryOverlay(BaseModel):
     #: Per-condition routes to an owner: one push notice and one MSG row addressed to the owner lane.
     #: Absent means no condition is routed, so an overlay written before the key existed still loads.
     owner_routes: dict[str, ModelOwnerRoute] = Field(default_factory=dict)
+    #: An episode still in ALARM this many minutes after its last post is posted and routed to its owner again,
+    #: naming how long it has been open. The value is the settings store's; absent means no episode repeats, so a
+    #: document written before the key existed still loads. A build older than the key refuses a document that
+    #: carries it, so it is written only after every reader of the document runs a build that knows it.
+    repeat_interval_minutes: int | None = Field(default=None, ge=1)
     #: Where the episodes (active subjects, last ledger row, rows still to write) are kept between ticks.
     state_path: str = Field(min_length=1)
     #: The post policy (OMN-24562): which messages post, once per condition, reminded and resolved. Absent means

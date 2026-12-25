@@ -443,7 +443,7 @@ class _Rows(SelectTable):
             self.cursor_coordinate = Coordinate(row, column)
 
 
-def _cut_middle(name: Text, room: int) -> Text:
+def cut_middle(name: Text, room: int) -> Text:
     """``name`` in ``room`` cells with "…" in the middle: the start names the
     model and the end its server, so two servers' copies stay apart."""
     plain = name.plain
@@ -838,7 +838,7 @@ class ModelTable(Widget):
                 cells[column] = Text("\n").join(_fold(line, room) for line in lines)
             else:
                 cells[column] = Text("\n").join(
-                    _cut_middle(line, room) if line.cell_len > room else line
+                    cut_middle(line, room) if line.cell_len > room else line
                     for line in lines
                 )
 

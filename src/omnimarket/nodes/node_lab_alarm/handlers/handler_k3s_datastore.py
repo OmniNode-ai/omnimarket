@@ -46,7 +46,9 @@ CONTRACT = resources.files("omnimarket.nodes.node_lab_alarm") / "contract.yaml"
 
 CONDITION = "k3s_datastore"
 
-_DETAIL_LIMIT = 300
+_DETAIL_LIMIT: int = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))[
+    "k3s_datastore_bounds"
+]["detail_limit"]
 _PASS = re.compile(r"COMPACT compacted from (\d+) to (\d+)")
 #: One committed batch. The pass line above is logged only when a whole pass ends, which a catch-up takes long over.
 _BATCH = re.compile(

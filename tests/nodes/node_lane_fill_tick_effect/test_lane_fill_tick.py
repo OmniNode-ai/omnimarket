@@ -9,8 +9,10 @@ fakes, so the contract's real ``lane_queue`` block, the plan and launch steps an
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Barrier, BrokenBarrierError
 from typing import Any
 
 import pytest
@@ -27,13 +29,16 @@ from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_w
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
     InMemoryFloorStateStore,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect import runtime_lane_queue_fill
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
+    ModelLaneQueueLimits,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     SETTINGS_KEY,
     LaneQueueInputError,
     ModelLaneRows,
 )
-from omnimarket.nodes.node_lane_fill_tick_effect import runtime_fill_tick
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick import (
     EnumLaneFillRefusal,
     ModelLaneFillTickRequest,
@@ -145,13 +150,13 @@ class _Lab:
 
 def _one_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
     """Which leased line takes a free slot depends on thread timing; one worker places them in queue order."""
-    real = runtime_fill_tick.load_queue_config
 
-    def one_worker(root: str) -> dict[str, Any]:
-        config = real(root)
-        return {**config, "bounds": {**config["bounds"], "max_parallel": 1}}
+    def one_worker(
+        overlay_id: str, environ: Mapping[str, str], store: Any = None
+    ) -> ModelLaneQueueLimits:
+        return ModelLaneQueueLimits(max_parallel=1)
 
-    monkeypatch.setattr(runtime_fill_tick, "load_queue_config", one_worker)
+    monkeypatch.setattr(runtime_lane_queue_fill, "read_queue_limits", one_worker)
 
 
 def test_one_queued_lane_is_sent_end_to_end_and_settled(
@@ -424,13 +429,12 @@ def test_a_pass_past_its_last_start_time_leases_nothing_and_says_why(
 def test_a_pass_places_no_more_than_the_waves_it_can_still_start(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    real = runtime_fill_tick.load_queue_config
+    def two_at_once(
+        overlay_id: str, environ: Mapping[str, str], store: Any = None
+    ) -> ModelLaneQueueLimits:
+        return ModelLaneQueueLimits(max_parallel=2)
 
-    def two_at_once(root: str) -> dict[str, Any]:
-        config = real(root)
-        return {**config, "bounds": {**config["bounds"], "max_parallel": 2}}
-
-    monkeypatch.setattr(runtime_fill_tick, "load_queue_config", two_at_once)
+    monkeypatch.setattr(runtime_lane_queue_fill, "read_queue_limits", two_at_once)
     lab = _Lab(tmp_path, settings=_settings(), running=0)
     assert _budgeted(lab, 250, tmp_path) == 0
     assert len(lab.sent) == 2
@@ -466,14 +470,50 @@ def test_a_refused_line_frees_its_place_until_the_room_is_full_or_the_queue_is_e
     lab.queue.enqueue_documents(lane_queue.read_lines(more))
     lab.refuse = {f"q-{n}" for n in range(1, 6)}
     assert lab.run() == 0
-    assert lab.sent[-1] == "q-6"
+    assert "q-6" in lab.sent
     assert (lab.kept()["room"], lab.kept()["placed"]) == (1, 1)
 
 
-def test_a_pass_that_leases_past_its_room_never_places_past_it(tmp_path: Path) -> None:
-    lab = _Lab(tmp_path, settings=_settings(), running=28)
+def test_a_pass_that_leases_past_its_room_never_places_past_the_ceiling(
+    tmp_path: Path,
+) -> None:
+    lab = _Lab(tmp_path, settings=_settings(ceiling=30), running=28)
     assert lab.run() == 0
     assert (lab.kept()["leased"], lab.kept()["placed"], len(lab.sent)) == (3, 2, 2)
+
+
+@pytest.mark.parametrize(
+    ("ceiling", "side_by_side"),
+    [(40, 3), (31, 2)],
+    ids=["ceiling-above-the-floor", "ceiling-binds"],
+)
+def test_lines_are_tried_side_by_side_up_to_the_ceilings_room(
+    tmp_path: Path, ceiling: int, side_by_side: int
+) -> None:
+    """2026-12-24T04:00Z: a room of 4 put 4 placements in flight, refused lines held them, and 9 of 97 leased lines were tried."""
+    together = Barrier(side_by_side)
+    met: list[str] = []
+
+    class _Together(_Lab):
+        def _make_placer(
+            self, settings: lane_queue.ModelLaneQueueSettings, /
+        ) -> Placer:
+            def place(line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
+                self.sent.append(line.lane)
+                # Returns only when this many placements are in flight at once; a narrower pass breaks the barrier.
+                try:
+                    together.wait(timeout=2)
+                    met.append(line.lane)
+                except BrokenBarrierError:
+                    pass
+                return 2, f"REFUSED SITE-UNDECLARED the line for {line.lane}"
+
+            return place
+
+    # One lane under the floor of 30.
+    lab = _Together(tmp_path, settings=_settings(ceiling=ceiling), running=29)
+    assert lab.run() == 0
+    assert len(met) >= side_by_side
 
 
 def test_an_unreadable_start_stamp_refuses_before_any_line_is_leased(

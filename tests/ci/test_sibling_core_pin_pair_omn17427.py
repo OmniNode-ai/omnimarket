@@ -101,6 +101,10 @@ INFRA_CORE_TAGS: tuple[tuple[str, str], ...] = (
     ("daeca78e01ac", "dev-20261219161842-18a7f14ef3f6"),
     # 6f6169c605df: omnibase_infra dev 20261222013442 (OMN-28020) locks core c0b38edbe005, which reads a help entry value as a reference to the help string.
     ("6f6169c605df", "dev-20261221092308-c0b38edbe005"),
+    # 18ad09860e08: omnibase_infra dev 20261224180037 (OMN-28271) vendors the per-criterion verdict migration; core is unchanged.
+    ("18ad09860e08", "dev-20261221092308-c0b38edbe005"),
+    # f9ad345e92bd: omnibase_infra dev 20261224212633 (OMN-26056) vendors usage_by_model_day 0006; core pin unchanged.
+    ("f9ad345e92bd", "dev-20261221092308-c0b38edbe005"),
 )
 
 _GIT_SOURCE = re.compile(
@@ -170,8 +174,8 @@ def test_the_core_pin_is_the_one_the_infra_pin_names() -> None:
 
 
 def test_omnimarket_pins_the_newest_recorded_infra_and_core_pair() -> None:
-    """The lock moves with the newest recorded row: infra 6f6169c605df and core c0b38edbe005."""
+    """The lock moves with the newest recorded row: infra f9ad345e92bd and core c0b38edbe005."""
     infra_tag, infra_sha = _locked_dev_tag("omnibase-infra")
     core_tag, _ = _locked_dev_tag("omnibase-core")
     assert (infra_sha[:12], core_tag) == INFRA_CORE_TAGS[-1]
-    assert infra_tag == "dev-20261222013442-6f6169c605df"
+    assert infra_tag == "dev-20261224212633-f9ad345e92bd"

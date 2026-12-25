@@ -18,6 +18,7 @@ from typing import Any
 from omnimarket.models.closeout_scope_overlay import (
     ModelCloseoutScopeOverlay,
 )
+from omnimarket.models.closer_guard_facts import ModelCloserPrState
 
 _TICKET = re.compile(r"^OMN-\d+$")
 _SUBJECT_ID = re.compile(r"\bOMN-(\d+)\b")
@@ -114,3 +115,43 @@ def pr_rows(
             }
         )
     return rows
+
+
+def pr_states(
+    watcher_state: Mapping[str, Any] | None,
+    subjects_by_repo: Mapping[str, Sequence[str]],
+) -> tuple[ModelCloserPrState, ...] | None:
+    """Every pull request whose state these readings carry (OMN-28270).
+
+    A squash subject ending ``(#n)`` is a merge on that repository's default branch; the
+    watcher's record says open, closed or merged and, when it knows, when. None when the
+    watcher state was not read: a merge list alone cannot say a cited PR is not open.
+    """
+    if watcher_state is None:
+        return None
+    found: dict[tuple[str, int], ModelCloserPrState] = {}
+    for repo, subjects in subjects_by_repo.items():
+        for subject in subjects:
+            pr = _SUBJECT_PR.search(subject)
+            if pr:
+                found[(repo.rsplit("/", 1)[-1], int(pr[1]))] = ModelCloserPrState(
+                    repo=repo, number=int(pr[1]), state="merged"
+                )
+    for record in (watcher_state.get("prs") or {}).values():
+        facts = record.get("facts") if isinstance(record, Mapping) else None
+        if not isinstance(facts, Mapping):
+            continue
+        state = str(facts.get("state") or "").lower()
+        repo, number = str(facts.get("repo") or ""), facts.get("number")
+        if repo and type(number) is int and state in ("open", "closed", "merged"):
+            found[(repo.rsplit("/", 1)[-1], number)] = (
+                ModelCloserPrState.model_validate(
+                    {
+                        "repo": repo,
+                        "number": number,
+                        "state": state,
+                        "merged_at": str(facts.get("merged_at") or ""),
+                    }
+                )
+            )
+    return tuple(found.values())

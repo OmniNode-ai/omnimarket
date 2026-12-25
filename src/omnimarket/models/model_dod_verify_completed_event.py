@@ -17,6 +17,7 @@ from omnimarket.models.model_criteria_drift import (
     ModelCriteriaAmendment,
     ModelCriterionDrift,
 )
+from omnimarket.models.model_dod_criterion_result import ModelDodCriterionResult
 from omnimarket.models.model_dod_verify_state import (
     EnumDodVerifyStatus,
     ModelEvidenceCheckResult,
@@ -114,6 +115,10 @@ class ModelDodVerifyCompletedEvent(BaseModel):
         default=(), exclude_if=lambda value: not value
     )
     acceptance_unbound_criteria: tuple[str, ...] = Field(
+        default=(), exclude_if=lambda value: not value
+    )
+    # OMN-28271: one result per declared criterion; omitted when none is named.
+    criterion_results: tuple[ModelDodCriterionResult, ...] = Field(
         default=(), exclude_if=lambda value: not value
     )
     # OMN-20858: see the state.
