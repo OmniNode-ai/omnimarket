@@ -12,7 +12,7 @@
 #
 # With a tenant id (OMN-26476) the run binds the named user to that EXISTING tenant and creates no probe tenant: it reads the
 # tenant over the bus (the tenant_read_runtime block), sets the user attributes the sign-in client's mappers turn into the tenant
-# claims, signs in and reads the audience and the two tenant claims back out of the token (the tenant_binding block).
+# claims, signs in and reads the audience and the three tenant claims back out of the token (the tenant_binding block).
 name: node_dev_identity_provision_effect
 contract_name: node_dev_identity_provision_effect
 node_name: node_dev_identity_provision_effect
@@ -101,8 +101,10 @@ tenant_read_runtime:
   wait_seconds: 30
 
 # What bind mode sets and checks. audience, tenant_id_claim and tenant_slug_claim are what the runtime edge's identity resolver
-# (the inference-credentials route's overlay) checks on a bearer token; tenant_id_attribute and tenant_slug_attribute are the user
-# attributes the sign-in client's protocol mappers (node_dev_keycloak_client_effect) turn into those two claims. The audience is
+# (the inference-credentials route's overlay) checks on a bearer token. onex-api's signed-in reads also require principal_id and
+# answer 401 tenant_not_provisioned without it (OMN-27397): the value is the tenant's immutable principal, derived from the
+# tenant id as the real provision path derives it. The three *_attribute names are the user attributes the sign-in client's
+# protocol mappers (node_dev_keycloak_client_effect) turn into the three claims. The audience is
 # stamped by the sign-in client's audience mapper, not by a user attribute, so the run only reads it back and refuses a token
 # without it. required_provisioning_state is the state a tenant must be in to be bound. Seam tests hold these names against the
 # sign-in client overlay and the edge resolver.
@@ -110,8 +112,10 @@ tenant_binding:
   audience: onex-api
   tenant_id_attribute: tenant_id
   tenant_slug_attribute: tenant_slug
+  principal_id_attribute: principal_id
   tenant_id_claim: tenant_id
   tenant_slug_claim: tenant_slug
+  principal_id_claim: principal_id
   required_provisioning_state: active
 
 # User-only mode (OMN-25103): a run that carries user_only and read_role creates the one named user, grants it that realm role
@@ -124,6 +128,13 @@ user_only:
 overlay:
   node: node_dev_identity_provision_effect
   roots_env: ONEX_SKILL_OVERLAY_ROOTS
+
+lab_proof_surface:
+  runs_by: command
+  reason: "Run by hand through its own CLI (python -m) against the dev Keycloak; it subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head, then one bind run against the lab cluster Keycloak and one signed-in read with that user"
+    host_classes: [lab]
 
 dev_only:
   # The guard reads this block from this file, never from code: a run or probe whose command lane, overlay lane or

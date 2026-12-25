@@ -7,9 +7,9 @@ the contract's ``published_events`` names. It reads no environment, runs no proc
 has no clock: the CI read and the evidence writes are node_e2e_bridge_effect's, and every instant the
 decision compares comes from the events.
 
-* build loop completed: record the run, then read CI (no PR refs: nothing to wait for, start the
-  lifecycle at once).
-* CI read completed: all green starts the PR lifecycle; any red or unparseable ref stops; anything else
+* build loop completed: record the run, then read CI (no PR refs: write the evidence and stop).
+* CI read completed: all green starts the PR lifecycle, one command per repository naming only the
+  build's PRs; any red or unparseable ref stops; anything else
   is not green yet, so another read is requested after the poll interval until the deadline.
 * PR lifecycle completed: write the merge evidence and the receipts.
 
@@ -21,6 +21,7 @@ returns the same commands as a ``ModelHandlerOutput`` the runtime does publish.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
 from uuid import UUID, uuid5
 
@@ -43,6 +44,8 @@ _HANDLER_ID = "node_e2e_orchestrator.bridge"
 _ENVELOPE_NAMESPACE = UUID("6f0f3d1e-8f0a-5b6e-9c1d-2e2b7d6c4a10")
 _PHASES = ["build_completed", "ci_poll", "merge_sweep"]
 _STOPPING = {"red", "unparseable"}
+_PR_REF = re.compile(r"([^/\s#,]+/[^/\s#,]+)#([1-9]\d*)")
+_NOT_RUN_ID = re.compile(r"[^A-Za-z0-9._-]")
 
 E2eRequest = (
     ModelE2eBuildCompleted | ModelE2eCiReadCompleted | ModelE2ePrLifecycleCompleted
@@ -53,12 +56,26 @@ def _file(filename: str, data: dict[str, object]) -> ModelE2eEvidenceFile:
     return ModelE2eEvidenceFile(filename=filename, data=data)
 
 
-def _start(correlation_id: UUID, *, dry_run: bool) -> ModelE2ePrLifecycleStart:
-    return ModelE2ePrLifecycleStart(
-        correlation_id=correlation_id,
-        run_id=f"e2e-{correlation_id}",
-        dry_run=dry_run,
-    )
+def _starts(
+    correlation_id: UUID, pr_refs: tuple[str, ...], *, dry_run: bool
+) -> list[ModelE2ePrLifecycleStart]:
+    """One start per repository the refs name; a ref that names no single PR adds nothing."""
+    by_repo: dict[str, dict[int, None]] = {}
+    for ref in pr_refs:
+        match = _PR_REF.fullmatch(ref)
+        if match:
+            by_repo.setdefault(match[1], {})[int(match[2])] = None
+    return [
+        ModelE2ePrLifecycleStart(
+            correlation_id=correlation_id,
+            # The run id names the sweep's result directory, so each repository has its own.
+            run_id=f"e2e-{correlation_id}-{_NOT_RUN_ID.sub('-', repo)}"[:128],
+            repos=repo,
+            pr_numbers=tuple(numbers),
+            dry_run=dry_run,
+        )
+        for repo, numbers in by_repo.items()
+    ]
 
 
 class HandlerE2eOrchestrator:
@@ -106,15 +123,14 @@ class HandlerE2eOrchestrator:
                 },
             ),
         ]
-        out: list[BaseModel] = []
         if not pr_refs:
             files.append(_file("ci_checks.json", {"checks": [], "all_green": True}))
-            out.append(
+            return [
                 ModelE2eEvidenceWriteRequest(correlation_id=cid, files=tuple(files))
-            )
-            out.append(_start(cid, dry_run=event.dry_run))
-            return out
-        out.append(ModelE2eEvidenceWriteRequest(correlation_id=cid, files=tuple(files)))
+            ]
+        out: list[BaseModel] = [
+            ModelE2eEvidenceWriteRequest(correlation_id=cid, files=tuple(files))
+        ]
         deadline = (
             event.completed_at + timedelta(seconds=event.ci_poll_timeout_seconds)
             if event.completed_at
@@ -139,7 +155,7 @@ class HandlerE2eOrchestrator:
         if all(r.overall == "green" for r in done.readings):
             return [
                 _ci_evidence(cid, checks, all_green=True, status="green"),
-                _start(cid, dry_run=done.dry_run),
+                *_starts(cid, done.pr_refs, dry_run=done.dry_run),
             ]
         if any(r.overall in _STOPPING for r in done.readings):
             return [_ci_evidence(cid, checks, all_green=False, status="failed")]

@@ -78,6 +78,8 @@ class LabFillWatcherPr:
     head_read: bool
     ci_head_matches: bool
     ci_verdict: str
+    # Its author is the login the watcher's state names as the operator; False when the state names none.
+    by_operator: bool = False
 
 
 class ProtocolLabFillApprovedRows(Protocol):

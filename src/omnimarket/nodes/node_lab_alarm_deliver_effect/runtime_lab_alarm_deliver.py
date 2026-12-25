@@ -21,6 +21,9 @@ from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.inmemory_adapters i
     InMemoryDeliveryState,
     InMemoryFiveWhysStarter,
 )
+from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.owner_adapters import (
+    delivery_alarm_owners,
+)
 from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.policy_gated_channel import (
     PolicyGatedChannel,
 )
@@ -74,6 +77,7 @@ def _inmemory(
         placement_outage=_placement_outage(
             overlay, InMemoryDeliveryState(), lambda _: InMemoryFiveWhysStarter()
         ),
+        owners=delivery_alarm_owners(),
     )
 
 
@@ -136,6 +140,7 @@ def _runtime(
             overlay.ledger.timeout_seconds,
             socket.gethostname().split(".", 1)[0],
         ),
+        owners=delivery_alarm_owners(),
         state=FileDeliveryState(_state_path(overlay)),
         clock=clock,
         ledger_reader=_ledger_reader(overlay),

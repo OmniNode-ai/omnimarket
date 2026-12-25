@@ -38,6 +38,9 @@ descriptor:
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.delegation-recombine-requested.v1
+  # Called as a function in the caller's process; a command caller is owed below.
+  callers:
+    - path: src/omnimarket/nodes/node_delegated_code_edit_orchestrator/handlers/code_job.py
 terminal_event: onex.evt.omnimarket.delegation-recombine-completed.v1
 
 event_bus:
@@ -63,12 +66,26 @@ recombine_rules:
     Review findings use exact path and positive line identity. Resolve conflicting
     messages lexically so neither arrival order nor unit order chooses the winner.
 
+# OMN-28244: a code_generation request with declared_names joins the parts' definitions into each base module. The join
+# is refused, writing no module, when a declared name is missing, a part wrote a name another part owns, two parts wrote
+# different definitions of one unowned name, or an answer does not parse. A restatement equal to the base is ignored.
+code_join_rules:
+  refusals: [missing_name, foreign_name, conflicting_name, unparsable_answer]
 inputs:
   task_id: {type: str, required: true}
   task_class: {type: str, required: true}
   answers: {type: tuple, required: true}
+  declared_names: {type: tuple, required: false}
+  base_sources: {type: tuple, required: false}
 outputs:
   task_id: {type: str}
   task_class: {type: str}
   answer: {type: str}
   findings: {type: tuple}
+  status: {type: str, enum: [joined, refused]}
+  refusals: {type: tuple}
+  modules: {type: tuple}
+# OMN-28244 calls this node's work in one process; the command caller is owed (OMN-28118).
+caller_owed:
+  ticket: OMN-28258
+  criterion: AC3

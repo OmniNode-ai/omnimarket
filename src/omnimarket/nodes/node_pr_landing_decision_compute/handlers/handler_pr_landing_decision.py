@@ -46,7 +46,8 @@ drain T3 model-before-build prerequisite), in the order one tick applies them:
    head and at most ``max_stale_refreshes`` times per PR (then DEGRADED, no
    worker), blocked-outcome suppression by fingerprint (R8), one rerun per
    head (R5), plus one per member head/check/green external verdict,
-   the escalation ladder and parking (R1), the token (R6), pinned merge under a
+   the escalation ladder and parking (R1; two blocked results in a row at one head
+   and red set spend the ladder), the token (R6), pinned merge under a
    live lease (``PinMerge``), and dispatch in priority order (R4) under the
    worker pool, the per-repo cap, the load pause and the available engines
    (D5). No per-PR worker is dispatched for a member of a cause that holds a
@@ -76,6 +77,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import cache
+from typing import Final
 
 from omnimarket.handlers.cause_signature import (
     CAUSE_PREFIX,
@@ -361,13 +363,17 @@ def _accountable_owner(
     return t.facts.policy.exhaustion_owner
 
 
-def _escalate(t: _Tick, pr: str) -> None:
-    """One step up the R1 ladder; the third failure on one head parks the PR."""
+def _escalate(t: _Tick, pr: str, *, spend_ladder: bool = False) -> None:
+    """One step up the R1 ladder; the third failure on one head parks the PR.
+
+    ``spend_ladder`` takes every rung left, so the head parks now and its park names an owner.
+    """
     rec = t.record_of(pr)
-    ladder = rec.ladder_index + 1
+    rungs = len(t.facts.policy.engine_ladder)
+    ladder = max(rec.ladder_index + 1, rungs if spend_ladder else 0)
     update: dict[str, object] = {"ladder_index": ladder, "awaiting_head": None}
     subject = t.subject(pr)
-    if ladder >= len(t.facts.policy.engine_ladder) and subject is not None:
+    if ladder >= rungs and subject is not None:
         update["parked_head"] = subject.head_sha
         update["parked_fingerprint"] = t.fingerprint(pr)
         update["exhaustion_owner"] = _accountable_owner(t, rec.exhaustion_owner)
@@ -456,6 +462,14 @@ def _verify_fix(
     return EnumLandingOutcomeReason.NONE
 
 
+# A head with no blocked result behind it: what a park end and any other result write.
+_NO_BLOCKED: Final[dict[str, object]] = {
+    "blocked_head": None,
+    "blocked_red_checks": (),
+    "blocked_reason": "",
+}
+
+
 def _read_result(t: _Tick, result: ModelLandingWorkerResult) -> None:
     lease = next(
         (le for le in t.leases.values() if le.lease_id == result.lease_id), None
@@ -513,10 +527,8 @@ def _read_result(t: _Tick, result: ModelLandingWorkerResult) -> None:
         if reason is EnumLandingOutcomeReason.NONE:
             outcome = EnumLandingOutcome.FIX_SUBMITTED
     _record(t, pr, lease.lease_id, outcome, reason)
-    if reason is EnumLandingOutcomeReason.BARE_BLOCKED:
-        # a well-formed external_blocker names a ref and is suppressed by its fingerprint (R8);
-        # only a blocked result with no ref to watch needs the head held
-        _hold_blocked_head(t, lease, reason)
+    if reason is not EnumLandingOutcomeReason.BARE_BLOCKED:
+        t.put_record(pr, **_NO_BLOCKED)
     if outcome is EnumLandingOutcome.FIX_SUBMITTED:
         t.put_record(
             pr,
@@ -527,38 +539,43 @@ def _read_result(t: _Tick, result: ModelLandingWorkerResult) -> None:
         t.violations.append(
             ModelLandingViolation(pr=pr, lease_id=lease.lease_id, reason=reason)
         )
-        _escalate(t, pr)
+        if reason is EnumLandingOutcomeReason.BARE_BLOCKED:
+            _read_blocked(t, lease, reason)
+        else:
+            _escalate(t, pr)
 
 
-def _hold_blocked_head(
-    t: _Tick,
-    lease: ModelLandingLease,
-    reason: EnumLandingOutcomeReason,
+def _read_blocked(
+    t: _Tick, lease: ModelLandingLease, reason: EnumLandingOutcomeReason
 ) -> None:
-    """A worker ended blocked at its dispatch head: hold that head, naming why.
+    """A blocked result with no ref to watch (an ``external_blocker`` names one and has R8).
 
-    The hold keeps the red set the worker was sent with. A new worker is dispatched
-    only when the head moves or the red set changes (``_blocked_head_held``).
+    The first at a head climbs the ladder like any invalid result, so the next worker goes out.
+    The second in a row at the same head and red set spends the ladder: the head parks, the park
+    names its owner on every tick, and one hold row names the red checks and the reason.
     """
-    named = reason.value
+    pr, head = lease.pr, lease.dispatch_head
     red = tuple(sorted(lease.dispatch_red_checks))
+    rec = t.record_of(pr)
+    again = rec.blocked_head == head and rec.blocked_red_checks == red
     t.put_record(
-        lease.pr,
-        blocked_head=lease.dispatch_head,
-        blocked_red_checks=red,
-        blocked_reason=named,
+        pr, blocked_head=head, blocked_red_checks=red, blocked_reason=reason.value
     )
-    t.blocked_holds.append(
-        ModelLandingBlockedHold(
-            pr=lease.pr, head_sha=lease.dispatch_head, red_checks=red, reason=named
+    _escalate(t, pr, spend_ladder=again)
+    if again:
+        t.blocked_holds.append(
+            ModelLandingBlockedHold(
+                pr=pr, head_sha=head, red_checks=red, reason=reason.value
+            )
         )
-    )
 
 
-def _blocked_head_held(rec: ModelLandingPrRecord, p: ModelLandingPrFacts) -> bool:
-    """True while the head and its red set are those a blocked worker reported."""
-    return rec.blocked_head == p.head_sha and rec.blocked_red_checks == tuple(
-        sorted(p.red_checks)
+def _blocked_reds_changed(rec: ModelLandingPrRecord, p: ModelLandingPrFacts) -> bool:
+    """True when the head reads red on other checks than those its workers ended blocked on."""
+    return (
+        rec.blocked_head == p.head_sha
+        and p.ci is EnumLandingCi.RED
+        and rec.blocked_red_checks != tuple(sorted(p.red_checks))
     )
 
 
@@ -1443,6 +1460,7 @@ def _parked_pr(t: _Tick, p: ModelLandingPrFacts) -> bool:
         rec.parked_head is not None
         and rec.parked_head == p.head_sha
         and rec.parked_fingerprint == t.fingerprint(p.pr)
+        and not _blocked_reds_changed(rec, p)
     )
 
 
@@ -2326,7 +2344,11 @@ def _product_pr(t: _Tick, p: ModelLandingPrFacts) -> None:
     lease = t.leases.get(pr)
     parked = False
     if rec.parked_head is not None:
-        if rec.parked_head == p.head_sha and rec.parked_fingerprint == fp:
+        if (
+            rec.parked_head == p.head_sha
+            and rec.parked_fingerprint == fp
+            and not _blocked_reds_changed(rec, p)
+        ):
             parked = True
             _park_degraded(t, pr)
         elif lease is None:
@@ -2336,6 +2358,7 @@ def _product_pr(t: _Tick, p: ModelLandingPrFacts) -> None:
                 parked_fingerprint="",
                 ladder_index=0,
                 exhaustion_owner=None,
+                **_NO_BLOCKED,
             )
     if lease is not None:
         # PinMerge: under a live lease, merge only the verified head
@@ -2375,8 +2398,6 @@ def _product_pr(t: _Tick, p: ModelLandingPrFacts) -> None:
     suppressed = rec.outcome in BLOCKED_OUTCOMES and rec.blocker_fingerprint == fp
     if suppressed or parked:
         return
-    if needs_worker and _blocked_head_held(rec, p):
-        return  # a worker ended blocked at this head with this red set: no worker until either changes
     if needs_worker and _external_judgement_stands(t, p):
         return  # a worker judged an external blocker at this head and it still stands: no worker
     if (

@@ -2,7 +2,7 @@
 schema_version: "1.0.0"
 ticket_id: "OMN-26880"
 title: "onex-host-reconcile takes no registry lock in check mode, so a check on a read-only registry root returns its verdict"
-summary: "HandlerHostReconcileEffect.run() reads the lock holder with report_holder() in check mode and calls acquire() only for repair, with the tests in tests/test_host_reconcile_lock.py."
+summary: "HandlerHostReconcileEffect.run() reads the lock holder with report_holder() in check mode and calls acquire() only for repair, and a check writes a receipt only when one is requested, with the tests in tests/test_host_reconcile_lock.py."
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -41,6 +41,14 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/test_host_reconcile_lock.py -q -p no:randomly -k check_leaves_root_identical"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC2"]
+  - id: "dod-omn26880-check-writes-no-receipt"
+    description: "A check with no receipt requested leaves the registry root byte-identical, writes no default check receipt and names no receipt file in its verdict lines."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_host_reconcile_lock.py tests/test_host_reconcile_effect.py -q -p no:randomly -k 'check_leaves_root_identical or check_run_leaves_the_repair_receipt_intact'"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC2"]
   - id: "dod-omn26880-integration-proof-check-0555"

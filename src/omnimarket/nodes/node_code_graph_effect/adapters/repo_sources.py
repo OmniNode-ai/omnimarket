@@ -37,6 +37,16 @@ class InMemoryRepoSource:
             raise RepoSourceError(f"no-repository:{repo}@{ref}")
         return refs[ref][0]
 
+    def changed_paths(self, repo: str, base_ref: str, head_ref: str) -> frozenset[str]:
+        """The paths whose text differs between the two refs; a missing one raises."""
+        refs = self._repos.get(repo)
+        if refs is None or base_ref not in refs or head_ref not in refs:
+            raise RepoSourceError(f"no-repository:{repo}@{base_ref}...{head_ref}")
+        base, head = refs[base_ref][1], refs[head_ref][1]
+        return frozenset(
+            path for path in {*base, *head} if base.get(path) != head.get(path)
+        )
+
     def snapshot(
         self, repo: str, ref: str, wanted: Callable[[str], bool]
     ) -> ModelRepoSnapshot:
@@ -133,6 +143,23 @@ class GitRepoSource:
             self._git(clone, "rev-parse", "--verify", f"{ref}^{{commit}}")
             .decode()
             .strip()
+        )
+
+    def changed_paths(self, repo: str, base_ref: str, head_ref: str) -> frozenset[str]:
+        """The paths the head changes since its merge base with ``base_ref``."""
+        clone = self._root / repo
+        if not (clone / ".git").exists():
+            raise RepoNotClonedError(f"no-clone:{repo}")
+        names = self._git(
+            clone,
+            "diff",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            f"{base_ref}...{head_ref}",
+        )
+        return frozenset(
+            name.decode("utf-8", "replace") for name in names.split(b"\0") if name
         )
 
     def snapshot(

@@ -22,7 +22,6 @@ shelled-CLI tier remains. The former ``cli://`` subprocess backend was removed.
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 import logging
 import time
 from collections.abc import Callable, Iterator
@@ -30,11 +29,13 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from pathlib import Path
 from typing import Any, Final, Literal
-from urllib.parse import urlparse
 from uuid import uuid4
 
 import httpx
 from omnibase_core.container import ModelONEXContainer
+from omnibase_core.enums.enum_delegation_failure_class import (
+    EnumDelegationFailureClass as CoreDelegationFailureClass,
+)
 from omnibase_core.models.delegation.wire import (
     EnumCredentialSource,
     ModelDelegationContractEvidence,
@@ -49,7 +50,9 @@ from omnimarket.handlers.delegation_call_budget_reader import (
     require_call_budget_s,
     require_call_ceiling_s,
 )
-from omnimarket.handlers.network_bindings import network_host
+from omnimarket.handlers.delegation_thinking_control import (
+    REASONING_ONLY_TRUNCATION_ERROR_MESSAGE,
+)
 from omnimarket.handlers.routing.byok_model_discovery import (
     describe_discovery_refusal,
     discover_byok_model_sync,
@@ -96,6 +99,12 @@ from omnimarket.models.model_tenant_machine_model import OWN_MACHINE_ROUTE
 from omnimarket.nodes.contract_topics import (
     contract_publish_topics,
     contract_topic_of_payload,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.customer_reserved_slots import (
+    is_self_hosted_endpoint as _is_self_hosted_endpoint,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.customer_reserved_slots import (
+    with_reserved_slot,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
 from omnimarket.nodes.node_llm_delegation_call_effect.models.model_inference_call_budget import (
@@ -247,8 +256,8 @@ class ProviderRefusalError(RuntimeError):
     """A typed provider refusal about the account or the model (OMN-20157).
 
     Raised for a 402 or billing refusal (``PROVIDER_BILLING``) and a 404
-    model-not-found (``PROVIDER_MODEL_NOT_FOUND``). The message leads with the
-    class value, which the orchestrator's text classifier matches first, and
+    model-not-found (``PROVIDER_MODEL_NOT_FOUND``). The inference response carries
+    the class typed (OMN-20612); the message also leads with the class value and
     quotes the provider with credential shapes scrubbed.
     """
 
@@ -258,6 +267,20 @@ class ProviderRefusalError(RuntimeError):
         super().__init__(
             message if marker.lower() in message.lower() else f"{marker}: {message}"
         )
+
+
+def _wire_failure_class(exc: Exception) -> CoreDelegationFailureClass | None:
+    """The typed class of a provider refusal, as the inference response carries it.
+
+    OMN-20612. ``None`` for any other failure, and for a class the core enum does
+    not declare; the orchestrator then reads the message.
+    """
+    if not isinstance(exc, ProviderRefusalError):
+        return None
+    try:
+        return CoreDelegationFailureClass(exc.failure_class.value)
+    except ValueError:
+        return None
 
 
 class ProviderThrottledError(RuntimeError):
@@ -776,18 +799,6 @@ def _is_upstream_unavailable(exc: Exception) -> bool:
     )
 
 
-def _is_self_hosted_endpoint(endpoint_url: str) -> bool:
-    """Whether ``endpoint_url`` is a lab or local model server (OMN-20299)."""
-    host = (urlparse(endpoint_url).hostname or "").lower()
-    if host == network_host("loopback.name"):
-        return True
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    return address.is_private or address.is_loopback
-
-
 def _resolve_effective_timeout(intent: ModelInferenceIntent) -> float:
     """Return the seconds this provider call may occupy, clamped to the ceiling.
 
@@ -983,6 +994,7 @@ class HandlerInferenceIntent:
                 completion_tokens=completion_tokens,
                 total_tokens=total_tokens,
                 error_message=error_msg,
+                failure_class=_wire_failure_class(exc),
                 **_attempt_round_trip_fields(intent),
                 **_tenant_round_trip_fields(intent),
                 **_provenance_stamp_fields(intent, credential_source),
@@ -1191,6 +1203,13 @@ class HandlerInferenceIntent:
             params = {SELF_HOSTED_CORRELATION_QUERY_PARAM: correlation_id}
             headers[SELF_HOSTED_CORRELATION_HEADER] = correlation_id
 
+        payload = with_reserved_slot(
+            payload,
+            endpoint_url=base_url,
+            tenant_id=intent.tenant_id,
+            correlation_id=str(intent.correlation_id),
+        )
+
         ceiling_seconds = _ceiling_seconds_for(intent)
         timeout = _resolve_effective_timeout(intent)
         logger.info(
@@ -1345,8 +1364,11 @@ class HandlerInferenceIntent:
         # provider's ``choices[]``, and writing ``== "length"`` inline here is
         # exactly how the sibling came to have no truncation check at all.
         if is_truncated_by_output_budget(finish_reason):
+            answer = choice.get("message", {}).get("content")
             raise InferenceUsageError(
-                TRUNCATED_RESPONSE_ERROR_MESSAGE,
+                TRUNCATED_RESPONSE_ERROR_MESSAGE
+                if isinstance(answer, str) and answer.strip()
+                else REASONING_ONLY_TRUNCATION_ERROR_MESSAGE,
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 total_tokens=total_tokens,

@@ -102,6 +102,10 @@ class ModelRegressionSettings(_Frozen):
         default="delegation_check_regression", min_length=1
     )
     flap_condition: str = Field(default="delegation_check_flap", min_length=1)
+    #: The condition of the one alarm a scan with no ledger route raises.
+    scan_refused_condition: str = Field(
+        default="delegation_check_scan_refused", min_length=1
+    )
     #: An alarm must reach the lab alarm path inside this many seconds of the red run being readable.
     max_alarm_latency_seconds: int = Field(default=900, gt=0)
     #: The scan cadence; it must fit inside the alarm latency bound.

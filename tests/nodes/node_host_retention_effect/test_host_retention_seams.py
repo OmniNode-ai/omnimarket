@@ -236,7 +236,8 @@ def test_unit_files_seam_reads_units_and_drop_ins_only(tmp_path: Path) -> None:
 def test_pre_commit_seam_h101_style_mac_row_declares_the_store_the_tool_writes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path.resolve()))
+    home = tmp_path.resolve()
+    monkeypatch.setenv("HOME", str(home))
     overlay = ModelHostRetentionOverlay.model_validate(
         yaml.safe_load((NODE_DIR / "overlay.example.yaml").read_text())
     )
@@ -244,11 +245,11 @@ def test_pre_commit_seam_h101_style_mac_row_declares_the_store_the_tool_writes(
 
     assert validate_declarations(mac, load_bounds()) == []
     store = next(age for age in mac.age_classes if age.kind == "pre_commit_store")
-    assert Path(store.root).name == "pre-commit"
+    # The folders pre-commit and uv use when no environment variable moves them.
+    assert Path(store.root) == home / ".cache" / "pre-commit"
     assert store.index_db is not None
-    assert Path(store.index_db).name == "db.db"
-    assert Path(store.index_db).parent == Path(store.root)
-    assert [Path(cache.path).name for cache in mac.uv_caches] == ["uv"]
+    assert Path(store.index_db) == home / ".cache" / "pre-commit" / "db.db"
+    assert [Path(cache.path) for cache in mac.uv_caches] == [home / ".cache" / "uv"]
 
 
 def test_pre_commit_seam_the_index_schema_the_port_writes_matches_the_tool(

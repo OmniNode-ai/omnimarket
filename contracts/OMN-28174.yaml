@@ -2,7 +2,7 @@ schema_version: "1.0.0"
 ticket_id: OMN-28174
 title: "A daily disk check goes red by itself and a drill proves the disk alarms"
 summary: The watermark node gets a drill that makes three disk faults on a small volume and a timer of its own and asks whether each wrote its ledger row and reached the alert channel. An alarm is now posted to the channel when it begins and when it ends, a stopped upkeep timer, a unit that fails every run and a mounted volume no setting declares are faults, and one host writes a daily verdict over every host whose week stays red until seven days in a row were green.
-delivers: [AC1, AC2]
+delivers: [AC7]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -17,6 +17,21 @@ requirements:
     acceptance:
       - id: AC2
         statement: "AC2: a daily check over all four lab hosts reads each host's own reading file and is red when any volume passed its mark that day, when a host was not read, or when an upkeep unit had no good run -- falsifier: uv run pytest tests -k daily_disk_verdict fails when an unread host counts as good"
+  - id: req-omn28174-stopped-run
+    statement: A run the start timeout ends in the folder scan still counts in its day.
+    acceptance:
+      - id: AC4
+        statement: "AC4: a disk watermark run stopped by its start timeout during the folder scan has already noted its reading in the host's day file and judged the day before -- falsifier: uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_day_noted_before_scan.py fails when a scan that never returns leaves no reading in the day file"
+  - id: req-omn28174-stopped-run-alarm
+    statement: A run the start timeout ends in the folder scan has already raised a volume past its mark.
+    acceptance:
+      - id: AC6
+        statement: "AC6: a disk watermark run stopped by its start timeout during the folder scan has already raised the alarm of a volume past its page mark -- falsifier: uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_mark_alarm_before_scan.py -q fails when a scan that never returns leaves no alarm for a volume past its mark"
+  - id: req-omn28174-io-stall
+    statement: A lab host whose disk stalls is told to people, once, and a missing limit is told too.
+    acceptance:
+      - id: AC7
+        statement: "AC7: a lab host whose disk full stall stays above the limit the settings store names, for the time the settings store names, raises one alarm that is delivered to the alerts channel once per episode and names the host and the reading; a missing setting raises its own alarm and is never read as healthy -- falsifier: `uv run pytest tests -q -k io_stall_alarm` in omnimarket fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: tests
     description: The drill runs with the volume and the unit commands replaced and the real reading, alarm and state; no lab host, ledger or alert channel is touched.
@@ -41,6 +56,30 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_disk_watermark_effect -k daily_disk_verdict -q -n 0 --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn28174-day-before-scan
+    description: A scan that never returns leaves the reading in the day file and yesterday judged.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_disk_watermark_effect/test_day_noted_before_scan.py -q -n 0 --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn28174-alarm-before-scan
+    description: A scan that never returns leaves the ledger row and the channel post of a volume past its page mark.
+    source: manual
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_disk_watermark_effect/test_mark_alarm_before_scan.py -q -n 0 --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn28174-io-stall
+    description: A stalled host is posted once and recovered once through the lab alarm delivery, a missing setting posts its own alarm, and a recorded answer of the metrics server parses. The test file fails at the merge base.
+    source: manual
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_observability_install_effect/test_io_stall_alarm.py -q -n 0 --no-cov
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn28174-integration-proof
     description: The drill on the host named by DRILL_HOST passes, with its posts in the alert channel. It mounts a volume and posts, which a hosted runner cannot, so only the local Done gate runs it and it binds no criterion.

@@ -18,6 +18,9 @@ import logging
 
 from omnimarket.enums.enum_harness_rung_refusal import EnumHarnessRungRefusal
 from omnimarket.handlers.routing import routing_tiers_path as rtp
+from omnimarket.handlers.routing.harness_sign_in import (
+    missing_sign_in_detail,
+)
 from omnimarket.models.delegation.model_delegation_routing_overlay import (
     ModelDelegationRoutingOverlay,
 )
@@ -41,6 +44,7 @@ from omnimarket.protocols.protocol_harness_backend_call import (
     ProtocolHarnessCostSink,
     ProtocolHarnessRunner,
 )
+from omnimarket.protocols.protocol_harness_sign_in import ProtocolHarnessSignIn
 
 logger = logging.getLogger(__name__)
 
@@ -155,6 +159,38 @@ class HandlerHarnessBackendCall:
             return [], refused, "no harness rung of the chain admits this request"
         return admitted, refused, ""
 
+    async def _signed_in(
+        self,
+        rungs: list[tuple[str, ModelDelegationBackendConfig]],
+        refused: list[ModelHarnessRungRefusal],
+        detail: str,
+    ) -> tuple[
+        list[tuple[str, ModelDelegationBackendConfig]],
+        list[ModelHarnessRungRefusal],
+        str,
+    ]:
+        """Refuse, before anything is launched, each rung this process holds no sign-in for (OMN-28300)."""
+        if not isinstance(self._runner, ProtocolHarnessSignIn):
+            return rungs, refused, detail
+        held: list[tuple[str, ModelDelegationBackendConfig]] = []
+        missing: list[str] = []
+        for tier, backend in rungs:
+            reasons = await self._runner.missing_sign_in(backend)
+            if not reasons:
+                held.append((tier, backend))
+                continue
+            refused.append(
+                ModelHarnessRungRefusal(
+                    tier=tier,
+                    backend_id=backend.backend_id,
+                    refusals=(EnumHarnessRungRefusal.NOT_SIGNED_IN,),
+                )
+            )
+            missing.append(missing_sign_in_detail(backend.backend_id, reasons))
+        if not held and missing:
+            detail = "; ".join(missing)
+        return held, refused, detail
+
     async def handle(
         self, request: ModelHarnessBackendCallRequest
     ) -> ModelHarnessBackendCallResult:
@@ -164,6 +200,7 @@ class HandlerHarnessBackendCall:
             else rtp.load_delegation_routing_overlay()
         )
         rungs, refused, detail = self._rungs(request, overlay)
+        rungs, refused, detail = await self._signed_in(rungs, refused, detail)
         if not rungs:
             return ModelHarnessBackendCallResult(
                 request_id=request.request_id,
@@ -199,6 +236,7 @@ class HandlerHarnessBackendCall:
                 gate_kind=verdict.gate_kind if verdict is not None else None,
                 gate_reasons=verdict.reasons if verdict is not None else (),
                 caller_lane=request.caller_lane,
+                login_reasons=receipt.login_reasons,
             )
             attempts.append(record)
             try:

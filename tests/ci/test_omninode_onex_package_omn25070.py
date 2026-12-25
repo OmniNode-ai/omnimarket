@@ -151,7 +151,10 @@ def test_every_dependency_is_pinned_exactly() -> None:
     # cloud task type picked automatically ship as 0.0.7.
     # Amended 2026-12-19 (OMN-26044, operator): 0.0.7 is on PyPI pinning omnimarket
     # 0.4.356, which lacks the C14 local routing fix, so that fix ships as 0.0.8.
-    assert _project()["version"] == "0.0.8"
+    # Amended 2026-12-24 (OMN-26620, operator): 0.0.8 is on PyPI (2026-12-19) pinning
+    # omnimarket 0.4.357, which still sends a file with secrets to a model, so that fix
+    # (OMN-28180) and the first stages of the onex CLI and TUI work ship as 0.0.9.
+    assert _project()["version"] == "0.0.9"
     requirements = [Requirement(str(item)) for item in dependencies]
     assert {r.name for r in requirements} == PINNED_DISTRIBUTIONS | CAPPED_DISTRIBUTIONS
     for requirement in requirements:
@@ -702,6 +705,25 @@ def test_the_omnimarket_pin_carries_the_onex_007_code() -> None:
     assert Version(spec[0].version) >= ONEX_007_CODE_RELEASE, (
         f"omnimarket=={spec[0].version} predates the onex 0.0.7 code, "
         f"first released in {ONEX_007_CODE_RELEASE}"
+    )
+
+
+# Added 2026-12-24 (OMN-26620, onex 0.0.9): omnimarket#8535 (a secret file is never sent to a
+# model), #8526, #8699 and #8704 (the first stages of the onex CLI and TUI work) and #8808 (only
+# their owner can read the event files) are first released together in 0.4.361. onex 0.0.8 pins
+# 0.4.357, which has none of them. A constant, as for the fixes around it.
+ONEX_009_CODE_RELEASE = Version("0.4.361")
+
+
+@pytest.mark.unit
+def test_the_omnimarket_pin_carries_the_onex_009_code() -> None:
+    pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
+    spec = list(pins["omnimarket"].specifier)
+    assert len(spec) == 1, spec
+    assert spec[0].operator == "==", spec
+    assert Version(spec[0].version) >= ONEX_009_CODE_RELEASE, (
+        f"omnimarket=={spec[0].version} predates the onex 0.0.9 code, "
+        f"first released in {ONEX_009_CODE_RELEASE}"
     )
 
 
