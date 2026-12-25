@@ -107,10 +107,13 @@ class HandlerHarnessDelegation:
         event_bus: Any = None,
         dependencies: Mapping[str, object] | None = None,
         call: HandlerHarnessBackendCall | None = None,
+        in_process: bool = False,
     ) -> None:
         self._bus = event_bus
         self._dependencies = dependencies
         self._call = call
+        # OMN-28300: True when the caller's own process runs the harness, not the deployed runtime.
+        self._in_process = in_process
 
     @property
     def handler_type(self) -> Literal["NODE_HANDLER"]:
@@ -138,6 +141,7 @@ class HandlerHarnessDelegation:
                     settings=documents,
                     codex=HandlerCodexHarnessAttempt(dependencies=bound),
                     local_rung=HandlerLabAgentLocalRung(),
+                    in_process=self._in_process,
                 ),
                 gate=HandlerHarnessAnswerGate(),
                 cost_sink=HandlerHarnessCostPublisher(block["attempt_topic"]),

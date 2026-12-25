@@ -337,7 +337,8 @@ def repo_checks_block(brief: str, read_config: ConfigReader) -> str:
     """The block a code line's stored brief gains: each commit-stage ratchet covering a declared site, or why unread.
 
     Empty for a read-only line, a line that declares no site, a brief that already carries the block and a config with
-    no covering ratchet. It refuses nothing. The comments are fenced, so no intake rule reads them as the line's words.
+    no covering ratchet. It refuses nothing. The comments are fenced, so no intake rule reads them as the line's words,
+    and each is a quoted line, so a premise check that skips quotes but not fences reads no ticket id in them.
     """
     if is_read_only(brief) or REPO_CHECKS_SENTENCE in brief:
         return ""
@@ -367,7 +368,7 @@ def repo_checks_block(brief: str, read_config: ConfigReader) -> str:
             said.append(
                 f"- {check.hook_id} ({', '.join(f'{repo}@{base}:{p}' for p in check.paths)})"
             )
-            said.extend(f"  {_COMMENT_REF.sub(' #', line)}" for line in check.comment)
+            said.extend(f"  > {_COMMENT_REF.sub(' #', line)}" for line in check.comment)
     if not said:
         return ""
     return "\n".join([f"{REPO_CHECKS_SENTENCE}:", "```text", *said, "```"])
@@ -958,6 +959,41 @@ def _text_refusals(
                 "fix: inline the content into the brief"
             )
     return out
+
+
+def public_lab_refusals(
+    brief: str, repo: str, public_repos: Collection[str], base_file: BaseFileReader
+) -> tuple[str, ...]:
+    """What a public repository's line may not carry at queue-load (OMN-27340): a lab host name outside the exempt
+    lines, or a lab node no public repository's base branch holds, anywhere but a quote line (a ``creates:`` line adds it)."""
+    if repo not in public_repos:
+        return ()
+
+    def on_base(node: str) -> bool:
+        return any(
+            base_file(name, base, f"src/{name}/nodes/{node}/contract.yaml") is not None
+            for name in public_repos
+            for base in (SITE_BASE, "main")
+        )
+
+    out: list[str] = []
+    for number, line in enumerate(brief.splitlines(), 1):
+        text = line.strip()
+        if text.startswith(">"):
+            continue
+        for name in dict.fromkeys(found[0] for found in _LAB_NAME.finditer(text)):
+            if name.startswith("node_lab_"):
+                if not on_base(name):
+                    out.append(
+                        f"PUBLIC-LAB: line {number} adds a lab node ({name}) to a public repository; "
+                        "fix: put the node in a private repository or give it a name outside the lab pattern"
+                    )
+            elif not text.startswith(_PUBLIC_EXEMPT):
+                out.append(
+                    f"PUBLIC-LAB: line {number} names a lab host ({name}) in a public repository; "
+                    "fix: write `a lab host`, or say it in an Evidence or quote line"
+                )
+    return tuple(out)
 
 
 def _parked_within_window(parked: Mapping[str, str], key: str, now: str) -> bool:

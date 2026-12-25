@@ -86,6 +86,8 @@ class _Rows:
         window_hours: int,
         kinds: Sequence[str] = (),
         lanes: Sequence[str] = (),
+        ticket: str = "",
+        term: str = "",
     ) -> tuple[str, ...]:
         if self._fail:
             raise LedgerReadError(self._fail)

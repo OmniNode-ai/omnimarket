@@ -83,6 +83,9 @@ class ModelRegistryUnitsRequest(BaseModel):
     dev_readiness_host: str = Field(
         default="", pattern=r"^(?:[A-Za-z0-9][A-Za-z0-9_.-]*)?$"
     )
+    # The port dev answers /ready on, persisted beside dev_readiness_host (OMN-27963): no contract types it, and the tick
+    # exits 65 when it is unset. Empty defers to the installing shell's ONEX_DEV_READINESS_PORT.
+    dev_readiness_port: str = Field(default="", pattern=r"^(?:[1-9][0-9]{0,4})?$")
     # The lab_hosts row this install is for; names the declared overlays clone. Empty defers to
     # ledger_host_name, then to the installing shell's ONEX_LEDGER_HOST_NAME.
     host_name: str = Field(default="", pattern=r"^(?:[A-Za-z0-9][A-Za-z0-9_.-]*)?$")

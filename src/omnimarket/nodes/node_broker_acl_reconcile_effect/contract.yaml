@@ -24,6 +24,8 @@ broker_acl_reconcile:
     # The lane that calls node_branch_deploy_orchestrator's entry: lanes run under each host's own login and a
     # placeholder holds exactly one, so no single login is assigned.
     ONEX_ACL_BRANCH_DEPLOY_CALLER_PRINCIPAL: "User:unassigned-branch-deploy-caller"
+    # The agent machine's login that runs node_hermes_turn_capture_effect (OMN-28251); not assigned yet.
+    ONEX_ACL_HERMES_CAPTURE_PRINCIPAL: "User:unassigned-hermes-capture"
   # Reconcile may remove a live row no declaration holds only when its resource type is listed
   # here and its name starts with one of these prefixes; every other undeclared row is reported
   # and left alone.

@@ -171,10 +171,19 @@ def read_dod_verify(receipt_json: str) -> dict[str, Any]:
     if message:
         found = _ERROR_CODE.match(message)
         code = found.group(0) if found else "VERIFY_ERROR"
+    counts = (
+        "total_checks",
+        "verified_count",
+        "failed_count",
+        "non_probative_count",
+        "behavior_proving_count",
+    )
     return {
         "verify_status": verdict.get("status"),
         "error_code": code,
         "checks": verdict["checks"],
+        # The counters identify the verdict a reopened Done is compared against (OMN-28270).
+        **{name: verdict[name] for name in counts if name in verdict},
     }
 
 

@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-20612"
+title: "The provider billing class travels typed on the inference response and the orchestrator stops matching it in the message"
+summary: >-
+  This change delivers AC5: the inference effect sets the typed failure_class on the inference response, the
+  orchestrator reads it, and the substring match on provider_billing is deleted from handler_delegation_workflow.py.
+  AC1, AC2, AC3, AC4 and AC6 are not delivered here.
+delivers: ["AC5"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn20612-ac5-no-billing-substring:
+      - label: AC5
+        criterion_hash: "456e41fdd123f97ea8dc68d21fc55622df7ef2305d00ce1230702cc5f2fbd1c8"
+        proposed_by: lane=q-sprint-omn-20612
+requirements:
+  - id: "req-omn20612-billing-read-from-typed-field"
+    statement: "the orchestrator reads a billing refusal from the typed field, not from the message text"
+    acceptance:
+      - id: "AC5"
+        statement: "AC5: The substring match on provider_billing is deleted from handler_delegation_workflow.py -- falsifier: grep -n provider_billing over the orchestrator handler returns no match used for classification"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn20612-ac5-no-billing-substring"
+    description: >-
+      The handler source holds no provider_billing text, a message that names it is not classified billing, and the
+      effect's typed field still classifies a billing refusal whose message was rewritten. The second check is the
+      deploy-gate evidence: the change adds no topic, migration or image, and the billing tests of the effect and the
+      orchestrator run at the checkout on a hosted runner.
+    source: "manual"
+    binds_ac: ["AC5"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_omn20612_typed_provider_billing.py -q --no-cov -p no:randomly"
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_omn20612_typed_provider_billing.py tests/unit/delegation/test_omn18265_provider_error_in_200_body.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn20612-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the change's tests run through the lab work unit. It binds no acceptance
+      criterion; the Lab line carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-20612 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation/test_omn20612_typed_provider_billing.py -q --no-cov -p no:randomly"
+        cwd: "."

@@ -193,10 +193,10 @@ def test_a_refused_settings_read_is_retried_once_a_minute_and_then_runs(
     assert len(reads) == 3
 
 
-def test_one_second_ticks_scan_once_per_declared_scan_interval(
+def _count_scans(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """The shared runtime tick arrives every second; only one per scan interval reads the runs (OMN-28211)."""
+) -> tuple[int, list[datetime]]:
+    """An overlay the handler can run on, and the tick time of every scan that opens its ports."""
     overlay = tmp_path / "overlay.yaml"
     _write_overlay(overlay, tmp_path)
     monkeypatch.setenv(OVERLAY_FILE_ENV, str(overlay))
@@ -217,13 +217,23 @@ def test_one_second_ticks_scan_once_per_declared_scan_interval(
         )
 
     monkeypatch.setattr(handler_module, "open_ports", counted_ports)
+    return interval, scans
+
+
+def _tick(second: int) -> ModelRegressionScanRequest:
+    return ModelRegressionScanRequest(now=NOW + timedelta(seconds=second), write=False)
+
+
+def test_one_second_ticks_scan_once_per_declared_scan_interval(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, clock: Clock
+) -> None:
+    """The shared runtime tick arrives every second; only one per scan interval reads the runs (OMN-28211)."""
+    interval, scans = _count_scans(monkeypatch, tmp_path)
     handler = HandlerDelegationCheckRegression()
-    results = [
-        handler.handle(
-            ModelRegressionScanRequest(now=NOW + timedelta(seconds=s), write=False)
-        )
-        for s in range(interval * 2 + 1)
-    ]
+    results = []
+    for second in range(interval * 2 + 1):
+        results.append(handler.handle(_tick(second)))
+        clock.seconds += 1
     assert scans == [NOW + timedelta(seconds=interval * n) for n in range(3)]
     assert sum(1 for r in results if r is not None) == 3
 
@@ -261,3 +271,18 @@ def test_explicit_ports_are_used_as_given() -> None:
     result = handler.handle(ModelRegressionScanRequest(now=NOW, write=False))
     assert result is not None
     assert result.events == ()
+
+
+def test_a_replayed_tick_backlog_does_not_scan_faster_than_the_declared_interval(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, clock: Clock
+) -> None:
+    """A consumer behind on ticks reads hours of tick time in seconds; the runs are read once per real interval (OMN-28211)."""
+    interval, scans = _count_scans(monkeypatch, tmp_path)
+    handler = HandlerDelegationCheckRegression()
+    for second in range(interval * 20):
+        handler.handle(_tick(second))
+        clock.seconds += 0.001
+    assert scans == [NOW]
+    clock.seconds += interval
+    assert handler.handle(_tick(interval * 20)) is not None
+    assert scans == [NOW, NOW + timedelta(seconds=interval * 20)]

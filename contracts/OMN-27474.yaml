@@ -116,6 +116,16 @@ requirements:
       to it, so onex dashboard serves omnidash#572 to omnidash#578 -- falsifier:
       tests/projection/test_dashboard_bundle_pin_omn23212.py, whose pin test fails at the merge base, which pins
       v1.1.18.'
+- id: req-omn27474-install-serves-omnidash-1121
+  statement: An install's onex dashboard serves OmniDash v1.1.21, which carries the dashboard changes merged
+    since 1.1.20.
+  acceptance:
+  - id: AC46
+    statement: 'AC46 (install part): omnimarket pins OmniDash v1.1.21 with the sha256 computed from its published
+      asset (4cc7ddef7878543f09572541ee132ead34b8f551c446066b31dbf761ed77a15e), and the packaged parts reassemble
+      to it, so onex dashboard serves omnidash#580 and omnidash#582 to omnidash#589 -- falsifier:
+      tests/projection/test_dashboard_bundle_pin_omn23212.py, whose pin test fails at the merge base, which pins
+      v1.1.20.'
 evidence_requirements:
 - kind: tests
   description: The AC2, AC4 and AC7 pytests pass at the pushed head.
@@ -298,6 +308,17 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC44
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/projection/test_dashboard_bundle_pin_omn23212.py -q -p no:randomly
+    cwd: .
+- id: dod-omn27474-ac46-install-pins-omnidash-1121
+  description: 'AC46 (install part): the pin names OmniDash v1.1.21 with the sha256 computed from its published
+    asset, and the packaged parts verify through ensure_bundle. The pin test fails at the merge base, which pins
+    v1.1.20.'
+  source: manual
+  binds_ac:
+  - AC46
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/projection/test_dashboard_bundle_pin_omn23212.py -q -p no:randomly

@@ -46,6 +46,7 @@ It is also keyed on envelope id rather than correlation id.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import threading
@@ -104,11 +105,24 @@ class ModelDelegationClaimOutcome:
     loss and only once the original run has recorded one, which is why it is
     optional even when the claim was lost: a redelivery can arrive while the
     first attempt is still in flight, and the honest answer then is "somebody
-    else owns this and has not finished".
+    else owns this and has not finished". ``content_conflict`` marks a loss
+    where this delivery id first arrived with different content (OMN-27774).
     """
 
     won: bool
     served_terminal: dict[str, object] | None = None
+    content_conflict: bool = False
+
+
+def _stored_input_identity(raw: object) -> str | None:
+    """The input digest of a stored reap context, ``None`` when it names none."""
+    try:
+        context = ModelDelegationReapContext.model_validate_json(str(raw))
+    except ValueError:
+        return None
+    if context.request is None:
+        return None
+    return request_input_identity(context.request)
 
 
 @dataclass(frozen=True)
@@ -239,6 +253,39 @@ def _decode_terminal(raw: object) -> dict[str, object] | None:
     return decoded if isinstance(decoded, dict) else None
 
 
+# OMN-28298: one store call, or one check-then-claim pair, at a time in this
+# process. The event loop serialised them while they ran on it; off the loop
+# this lock does, so two commands on one correlation cannot both pass the check.
+_STORE_LOCK = threading.Lock()
+
+
+def _call_under_store_lock[T](call: Callable[[], T]) -> T:
+    with _STORE_LOCK:
+        return call()
+
+
+async def claim_store_call[T](call: Callable[[], T]) -> tuple[T, bool]:
+    """Run a blocking claim-store call off the event loop (OMN-28298).
+
+    A write that has started cannot be stopped, so a cancellation that arrives
+    meanwhile is held until the store answers, as it was while the call ran on
+    the loop. The flag says one arrived: a caller with more work to do cancels
+    its task again, and a caller about to answer returns its answer.
+    """
+
+    pending = asyncio.ensure_future(asyncio.to_thread(_call_under_store_lock, call))
+    cancelled = False
+    while not pending.done():
+        try:
+            await asyncio.wait({pending})
+        except asyncio.CancelledError:
+            cancelled = True
+            task = asyncio.current_task()
+            if task is not None:
+                task.uncancel()
+    return pending.result(), cancelled
+
+
 def _require_attested_write(
     database: ProtocolProjectionDatabaseSync,
 ) -> _ProtocolClaimDatabase:
@@ -342,12 +389,21 @@ class DelegationClaimPort:
     ) -> ModelDelegationClaimOutcome:
         mine = datetime.now(UTC).isoformat()
         if reap_context is not None:
-            self._insert_only(
+            offered = reap_context.model_dump_json()
+            stored = self._insert_only(
                 f"{REAP_CONTEXT_PREFIX}{delivery_id}",
                 str(correlation_id),
-                reap_context.model_dump_json(),
+                offered,
                 mine,
             )
+            # OMN-27774: the row keeps the FIRST delivery's request, so the
+            # returned value says whether this delivery asks for the same thing.
+            first = _stored_input_identity(
+                stored[0].get("terminal_json") if stored else None
+            )
+            second = _stored_input_identity(offered)
+            if first is not None and second is not None and first != second:
+                return ModelDelegationClaimOutcome(won=False, content_conflict=True)
         # OMN-27775: the verdict token is per attempt, not a bare instant. Two
         # in-flight deliveries that read the same clock tick would otherwise
         # both see their own value come back and both dispatch.
@@ -725,6 +781,7 @@ __all__ = [
     "ProtocolDelegationIdempotencyPort",
     "ProtocolDelegationReaperPort",
     "ProtocolDelegationRecoveryPort",
+    "claim_store_call",
     "claims_schema",
     "default_claim_db_path",
     "resolve_delegation_claim_store",
