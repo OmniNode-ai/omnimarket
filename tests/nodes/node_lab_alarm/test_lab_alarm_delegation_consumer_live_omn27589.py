@@ -269,3 +269,14 @@ def test_delegation_consumer_a_stable_group_of_another_topic_is_still_an_alarm()
         InMemoryTopicConsumers((_group("STABLE", 0, members=2),), listed=1)
     )
     assert result.outcome is EnumDelegationConsumerLiveOutcome.ALARM
+
+
+def test_delegation_consumer_every_declared_backend_has_its_own_reader() -> None:
+    """The overlay's backend picks the reader from a table, not a compare in code."""
+    from typing import get_args
+
+    from omnimarket.nodes.node_lab_alarm import runtime_lab_alarm_conditions as runtime
+    from omnimarket.nodes.node_lab_alarm.overlay import ModelAlarmBackend
+
+    declared = set(get_args(ModelAlarmBackend.model_fields["backend"].annotation))
+    assert set(runtime._DELEGATION_CONSUMER_READERS) == declared

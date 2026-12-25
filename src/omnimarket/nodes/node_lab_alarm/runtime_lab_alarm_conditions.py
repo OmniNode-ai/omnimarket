@@ -1120,6 +1120,30 @@ def _delegation_consumer_client_config(
     return build
 
 
+def _inmemory_topic_consumers(
+    overlay: ModelLabAlarmOverlay, timeout_seconds: float
+) -> ProtocolTopicConsumerReader:
+    return InMemoryTopicConsumers((), listed=0, unreadable="no broker in memory")
+
+
+def _kafka_topic_consumers(
+    overlay: ModelLabAlarmOverlay, timeout_seconds: float
+) -> ProtocolTopicConsumerReader:
+    return KafkaTopicConsumers(
+        _delegation_consumer_client_config(overlay, timeout_seconds),
+        timeout_seconds=timeout_seconds,
+    )
+
+
+_DELEGATION_CONSUMER_READERS: dict[
+    str, Callable[[ModelLabAlarmOverlay, float], ProtocolTopicConsumerReader]
+] = {
+    "inmemory": _inmemory_topic_consumers,
+    "runtime": _kafka_topic_consumers,
+    "runtime_admin": _kafka_topic_consumers,
+}
+
+
 def run_delegation_consumer_live(
     verb: str,
     *,
@@ -1130,13 +1154,8 @@ def run_delegation_consumer_live(
     """One delegation-consumer-live tick; a verb ending -probe delivers nothing."""
     if handler is None:
         settings = delegation_consumer_live_load_settings()
-        reader: ProtocolTopicConsumerReader = (
-            InMemoryTopicConsumers((), listed=0, unreadable="no broker in memory")
-            if overlay.bus.backend == "inmemory"
-            else KafkaTopicConsumers(
-                _delegation_consumer_client_config(overlay, settings.timeout_seconds),
-                timeout_seconds=settings.timeout_seconds,
-            )
+        reader = _DELEGATION_CONSUMER_READERS[overlay.bus.backend](
+            overlay, settings.timeout_seconds
         )
         handler = HandlerDelegationConsumerLive(
             settings=settings, reader=reader, delivery=_delivery_for(overlay)
