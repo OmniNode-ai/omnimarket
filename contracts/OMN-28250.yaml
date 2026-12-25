@@ -29,12 +29,6 @@ dod_evidence:
     source: "manual"
     binds_ac:
       - "AC4"
-    ac_bindings:
-      - label: "AC4"
-        criterion_hash: "e304783a5126f318ece2c7168d63c4087224d7824c0914a3ea5b41076f863cd7"
-        proposed_by: "capturelines-0255"
-        accepted_by: "q-cap-archive-0552"
-        accepted_at: "2026-12-24T09:00:30Z"
     checks:
       - check_type: "test_passes"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/test_golden_chain_topic_archive_effect.py -q --no-cov -p no:randomly --refuse-skips"
