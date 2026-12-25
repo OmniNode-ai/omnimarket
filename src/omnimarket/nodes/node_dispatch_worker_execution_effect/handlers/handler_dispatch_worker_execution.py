@@ -15,8 +15,10 @@ import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
+from uuid import uuid5
 
 import yaml
+from omnibase_core.models.delegation.wire import ModelDelegationRequest
 
 from omnimarket.nodes.node_dispatch_worker_execution_effect.models import (
     EnumDispatchWorkerExecutionStatus,
@@ -192,26 +194,27 @@ class HandlerDispatchWorkerExecution:
         command: ModelDispatchWorkerExecutionInput,
     ) -> ModelDispatchWorkerDelegationPayload:
         worker = spec.dispatch_worker
-        now = datetime.now(tz=UTC).isoformat()
-        payload: dict[str, object] = {
-            "task_type": "agent_dispatch",
-            "task_description": worker.validated_task_description,
-            "prompt": worker.validated_prompt_template,
-            "agent_spawn_args": dict(worker.proposed_agent_spawn_args),
-            "session_id": spec.session_id,
-            "ticket_id": spec.ticket_id,
-            "dispatch_id": spec.dispatch_id,
-            "correlation_id": str(command.correlation_id),
-            "correlation_chain": spec.correlation_chain,
-            "collision_fences": list(worker.collision_fence_embeds),
-            "source": "node_dispatch_worker_execution_effect",
-            "emitted_at": now,
-        }
+        # Callers share one command id across many workers, so each request has its own id.
+        request_id = uuid5(command.correlation_id, spec.dispatch_id)
+        request = ModelDelegationRequest(
+            prompt=worker.validated_prompt_template,
+            task_type="agent_delegation",
+            correlation_id=request_id,
+            source_session_id=spec.session_id,
+            context_pack=json.dumps(
+                {
+                    "ticket_id": spec.ticket_id,
+                    "dispatch_id": spec.dispatch_id,
+                    "collision_fences": list(worker.collision_fence_embeds),
+                }
+            ),
+            emitted_at=datetime.now(tz=UTC),
+        )
         return ModelDispatchWorkerDelegationPayload(
             event_type=_DELEGATION_EVENT_TYPE,
             topic=_TOPIC_DELEGATION_REQUEST,
-            payload=payload,
-            correlation_id=command.correlation_id,
+            payload=request.model_dump(mode="json"),
+            correlation_id=request_id,
         )
 
     @staticmethod

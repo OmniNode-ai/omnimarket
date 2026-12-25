@@ -67,8 +67,8 @@ def test_executes_loaded_spec_and_writes_receipt(tmp_path: Path) -> None:
     payload = result.delegation_payloads[0]
     assert payload.event_type == _DELEGATION_EVENT_TYPE
     assert payload.topic == _TOPIC_DELEGATION_REQUEST
-    assert payload.payload["task_type"] == "agent_dispatch"
-    assert payload.payload["ticket_id"] == "OMN-9874"
+    assert payload.payload["task_type"] == "agent_delegation"
+    assert json.loads(str(payload.payload["context_pack"]))["ticket_id"] == "OMN-9874"
     assert payload.payload["prompt"] == "Run the ticket pipeline for OMN-9874."
 
     outcome = result.outcomes[0]
@@ -214,8 +214,8 @@ async def test_delegation_payload_is_publishable(
         history = await event_bus.get_event_history(topic=_TOPIC_DELEGATION_REQUEST)
         assert len(history) == 1
         deserialized = json.loads(history[0].value)
-        assert deserialized["task_type"] == "agent_dispatch"
-        assert deserialized["correlation_chain"] == "sess-test.disp-001.OMN-9874"
+        assert deserialized["task_type"] == "agent_delegation"
+        assert json.loads(deserialized["context_pack"])["dispatch_id"] == "disp-001"
     finally:
         await event_bus.close()
 
