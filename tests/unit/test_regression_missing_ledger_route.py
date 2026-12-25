@@ -49,11 +49,31 @@ def _fresh_refusals() -> Iterator[None]:
     module.REFUSED_AT.clear()
 
 
+class _Clock:
+    """The handler's process clock, moved to each tick's time: the ticks here are minutes apart in real time too."""
+
+    def __init__(self) -> None:
+        self.seconds = 0.0
+
+    def monotonic(self) -> float:
+        return self.seconds
+
+
+CLOCK = _Clock()
+
+
+@pytest.fixture(autouse=True)
+def _clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    CLOCK.seconds = 0.0
+    monkeypatch.setattr(module, "time", CLOCK)
+
+
 def _settings(tmp_path: Path, route: dict[str, object]) -> ModelRegressionSettings:
     return settings(ledger_read=route, registry_root=tmp_path)
 
 
 def _tick(at: datetime) -> ModelRegressionScanRequest:
+    CLOCK.seconds = (at - NOW).total_seconds()
     return ModelRegressionScanRequest(now=at)
 
 

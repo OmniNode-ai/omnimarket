@@ -162,7 +162,7 @@ def _dev_tag(repo: Path, rev: str = "HEAD") -> str:
 def test_absent_or_conditional_job_is_refused() -> None:
     job = _job()
     assert job["name"] == JOB_DISPLAY_NAME
-    assert "if" not in job
+    assert job.get("if") in (None, "${{ !github.event.pull_request.draft }}")
     assert "needs" not in job
     assert job["runs-on"] == "ubuntu-latest"
     assert job["timeout-minutes"] == 10

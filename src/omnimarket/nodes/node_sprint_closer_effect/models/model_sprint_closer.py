@@ -8,6 +8,8 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.models.closer_guard_facts import ModelCloserVerdictCounts
+
 
 class EnumCheckStatus(StrEnum):
     PASS = "pass"
@@ -149,6 +151,29 @@ class ModelEligibility(BaseModel):
     refusal: EnumCloserRefusal | None = None
     evidence: tuple[str, ...] = ()
     missing: tuple[str, ...] = ()
+
+
+class ModelSprintCloserExclusions(BaseModel):
+    """The ``sprint_closer_exclusions`` overlay: the tickets the closer never sets Done.
+
+    The key is required: a deployment that excludes nothing says so with an empty list.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    excluded_ticket_ids: tuple[str, ...]
+
+
+class ModelCloseoutRuling(BaseModel):
+    """What the closeout decision node answered about one ticket the eligibility rule would close."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    may_close: bool
+    missing: tuple[str, ...] = ()
+    verdict: ModelCloserVerdictCounts | None = Field(
+        default=None, description="The verifier counters the answer rests on."
+    )
 
 
 class ModelTicketDecision(BaseModel):
