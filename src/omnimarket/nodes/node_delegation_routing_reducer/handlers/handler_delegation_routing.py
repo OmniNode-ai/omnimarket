@@ -71,8 +71,8 @@ from omnimarket.handlers.handler_capability_start import (
     resolve_capability_start,
 )
 from omnimarket.handlers.handler_size_band_measurement import measure_size_band
+from omnimarket.handlers.routing import claude_api_pin, pin_refusal
 from omnimarket.handlers.routing import endpoint_load_reader as load_reader
-from omnimarket.handlers.routing import pin_refusal
 from omnimarket.handlers.routing.backend_placement import (
     lead_models,
     lead_refs_in,
@@ -2922,8 +2922,9 @@ def delta(
     # every re-route as well, so a same-tier retry stays on the pin, and a
     # re-route past the pin's tier or with the pin excluded refuses below
     # instead of resolving another backend under the pin's name.
+    # OMN-27099: a declared Claude API backend is in no tier; its pin adds one.
     tiers = (
-        config.tiers
+        claude_api_pin.tiers_for_pin(config.tiers, request)
         if requested_backend_ref is not None
         else _tier_order_from_contract(config, entry)
     )
@@ -3242,7 +3243,7 @@ def delta(
             requested_backend_ref,
             request,
             report,
-            _get_config().tiers,
+            tiers,
             _load_bifrost_endpoints().get(requested_backend_ref),
             key_available=_backend_secret_available,
             quota_block=lambda b: pin_refusal.quota_block_of(b, quota_state),

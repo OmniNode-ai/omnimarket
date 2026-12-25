@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-27099
 title: "Delegation routes Fable, Opus and Sonnet through our Claude API keys with ordered-key failover"
 summary: "A request pinned to a Claude API backend tries its ordered store key names inside one request: a credit, billing or auth refusal moves to the next key, a 429 retries the same key once, each slot tried is named on the result, and all refused ends credentials_exhausted."
-delivers: [AC1, AC2, AC3]
+delivers: [AC10]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -16,6 +16,11 @@ requirements:
         statement: "AC2: when every key is refused the request ends credentials_exhausted with no retry loop, and a 429 retries the same key once before moving on -- falsifier: uv run pytest tests -q -k claude_api_credentials_exhausted fails at the merge base and passes on the change"
       - id: AC3
         statement: "AC3: (RULING 2026-12-16T01:53:28Z) a harness-claude pin run by onex delegate in process reaches the harness handler on the same machine, and a tier whose credential_order names pool runs on every Claude Code login the secret store's pool holds, in turn, each read by reference into the child's CLAUDE_CODE_OAUTH_TOKEN alone and the next one tried on a usage-limit refusal -- falsifier: uv run pytest tests/unit/delegation/test_claude_harness_pool_logins_omn27099.py tests/unit/delegation/test_harness_pin_in_process_omn27099.py fails at the merge base and passes on the change"
+  - id: req-omn27099-pin-routable
+    statement: The routing authority routes a caller pin on a declared Claude API backend, and nothing else selects that backend.
+    acceptance:
+      - id: AC10
+        statement: "AC10: isolated: a request that pins a declared Claude API backend routes to it, an unpinned request never selects it and a customer tenant pin is refused, falsifier uv run pytest tests/unit/delegation/test_claude_api_pin_routable_omn27099.py fails at the merge base and passes on the change."
 evidence_requirements:
   - kind: tests
     description: The ordered-key failover tests pass at the pushed head.
@@ -104,4 +109,12 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/delegation/test_harness_pin_in_process_omn27099.py -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn27099-claude-api-pin-routable
+    description: "AC10: a pin on a declared Claude API backend routes to it through the routing authority, an unpinned request never selects it, a customer tenant pin and a pin under the no-paid opt-out are refused. Fails at the merge base, where the pin is refused backend_not_in_routing_tiers."
+    source: manual
+    binds_ac: [AC10]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/delegation/test_claude_api_pin_routable_omn27099.py -q --no-cov -n 0
         cwd: .

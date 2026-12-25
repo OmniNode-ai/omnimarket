@@ -12,6 +12,9 @@ import os
 
 from omnibase_core.models.delegation.wire import EnumTierCostType
 
+from omnimarket.models.delegation.model_claude_api_pin_tier import (
+    ModelClaudeApiPinTier,
+)
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_tier import (
     ModelRoutingTier,
 )
@@ -46,7 +49,8 @@ def tier_is_paid(tier: ModelRoutingTier) -> bool:
     ``metered`` or ``budgeted``. The flat figure alone let a tier typed ``budgeted``
     with a ``0.0`` flat figure pass as free under the opt-out.
     """
-    if tier.cost_per_1k_tokens > 0:
+    # OMN-27099: a pinned Claude API backend bills, and declares no price here.
+    if isinstance(tier, ModelClaudeApiPinTier) or tier.cost_per_1k_tokens > 0:
         return True
     return tier.cost is not None and tier.cost.cost_type in PAID_COST_TYPES
 
