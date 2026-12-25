@@ -1494,6 +1494,14 @@ settable_settings:
     path: model
     document_model: "omnimarket.models.overlay_documents.model_own_model_check_overlay:ModelOwnModelCheckOverlay"
     first_document: {}
+  # OMN-27955: the most the customer-key readiness check may spend on the organisation's provider key in one calendar
+  # month. The check reads it before its model call and refuses while it is absent. Not a secret.
+  - overlay_id: c29_customer_byo_key_check
+    loader_asserted: false
+    key: monthly_spend_limit_usd
+    path: monthly_spend_limit_usd
+    document_model: "omnimarket.models.overlay_documents.model_c29_customer_byo_key_check_overlay:ModelC29CustomerByoKeyCheckOverlay"
+    first_document: {}
   - overlay_id: node_c28_check_trigger_effect
     loader_asserted: false
     key: compose_project
