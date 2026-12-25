@@ -20,6 +20,7 @@ import os
 import threading
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
+from functools import partial
 from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
@@ -120,6 +121,7 @@ def _store_snapshot_root() -> str:
 def read_stored[ModelT: BaseModel](
     overlay_id: str,
     model: type[ModelT],
+    from_store: Callable[..., ModelT],
     store: ProtocolOverlayStore | None = None,
     *,
     now: datetime | None = None,
@@ -129,13 +131,15 @@ def read_stored[ModelT: BaseModel](
 
     The store handed in, else the one the process declares, is the only source when there is one: a store that does
     not answer or holds no record is unread. With no store, the host's copy, refreshed within its keep-list bound.
+    ``from_store`` is the caller's ``load_store_setting``, bound to the record it reads, so each record's name stands
+    at its reader.
     """
     try:
         chosen = store
         if chosen is None:
             chosen = declared_store_from_inputs(overlay_id, environ)
         if chosen is not None:
-            return load_store_setting(overlay_id, model, store=chosen)
+            return from_store(store=chosen)
         return read_fresh_snapshot_overlay(
             overlay_id,
             model,
@@ -156,6 +160,7 @@ def read_exclusions(
     held = read_stored(
         EXCLUSION_SETTING_ID,
         ModelSprintCloserExclusions,
+        partial(load_store_setting, EXCLUSION_SETTING_ID, ModelSprintCloserExclusions),
         store,
         now=now,
         environ=environ,

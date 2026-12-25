@@ -12,12 +12,16 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from omnimarket.handlers.linear_snapshot_file import (
     SnapshotUnreadError,
     newest_snapshot,
+)
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
 )
 from omnimarket.models.closer_guard_facts import (
     ModelCloserChild,
@@ -127,7 +131,13 @@ def read_ticket_list(
 ) -> tuple[ModelLinearSnapshot, datetime]:
     """The newest list of ``folder`` and when it was written; raises :class:`SnapshotUnreadError` with the reason."""
     now = datetime.now(UTC) if now is None else now
-    settings = read_stored(SETTING_ID, ModelSprintCloserSettings, store, now=now)
+    settings = read_stored(
+        SETTING_ID,
+        ModelSprintCloserSettings,
+        partial(load_store_setting, SETTING_ID, ModelSprintCloserSettings),
+        store,
+        now=now,
+    )
     if settings is None:
         raise SnapshotUnreadError(
             f"the stored ticket_list_max_age_s ({SETTING_ID}) was not read"
