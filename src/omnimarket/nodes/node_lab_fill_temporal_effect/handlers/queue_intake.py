@@ -337,7 +337,8 @@ def repo_checks_block(brief: str, read_config: ConfigReader) -> str:
     """The block a code line's stored brief gains: each commit-stage ratchet covering a declared site, or why unread.
 
     Empty for a read-only line, a line that declares no site, a brief that already carries the block and a config with
-    no covering ratchet. It refuses nothing. The comments are fenced, so no intake rule reads them as the line's words.
+    no covering ratchet. It refuses nothing. The comments are fenced, so no intake rule reads them as the line's words,
+    and each is a quoted line, so a premise check that skips quotes but not fences reads no ticket id in them.
     """
     if is_read_only(brief) or REPO_CHECKS_SENTENCE in brief:
         return ""
@@ -367,7 +368,7 @@ def repo_checks_block(brief: str, read_config: ConfigReader) -> str:
             said.append(
                 f"- {check.hook_id} ({', '.join(f'{repo}@{base}:{p}' for p in check.paths)})"
             )
-            said.extend(f"  {_COMMENT_REF.sub(' #', line)}" for line in check.comment)
+            said.extend(f"  > {_COMMENT_REF.sub(' #', line)}" for line in check.comment)
     if not said:
         return ""
     return "\n".join([f"{REPO_CHECKS_SENTENCE}:", "```text", *said, "```"])
