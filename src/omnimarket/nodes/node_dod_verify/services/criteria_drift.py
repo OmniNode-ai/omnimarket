@@ -95,6 +95,7 @@ __all__ = [
     "ProtocolDodTicketCriteriaReader",
     "compare_criteria",
     "criteria_revision",
+    "doubled_labels",
     "evaluate_criteria",
     "extract_criteria_pins",
     "invalidate_drifted_results",
@@ -435,6 +436,15 @@ def _variants_by_label(description: str) -> dict[str, list[str]]:
         if text and canonical_ac_label(text) not in in_sections:
             add(text)
     return variants
+
+
+def doubled_labels(description: str) -> tuple[str, ...]:
+    """The labels ``description`` carries with more than one text: what ``compare_criteria`` refuses (OMN-28357)."""
+    return tuple(
+        label
+        for label, texts in _variants_by_label(description).items()
+        if len(texts) > 1
+    )
 
 
 def criteria_revision(description: str) -> str:

@@ -30,6 +30,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     ModelPickScreen,
     OnexTui,
 )
+from tests.unit.nodes.node_onex_setup_effect.dplus_support import screen_text
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
     _root,
     _Runner,
@@ -332,8 +333,8 @@ async def test_a_delegated_task_does_not_change_the_model_shown_as_first() -> No
     )
     runner = _Runner([], captured=answer)
     app = OnexTui(root=_root, runner=runner, load_status=_status)
-    # OMN-27629: the bar starts with Local now; at 80 columns the last run
-    # keeps only its cost, so the answering model is read at 100.
+    # Amended 2026-12-24 (OMN-26620 AC219): the task's own line names the model that
+    # answered, not the bottom line.
     async with app.run_test(size=(100, 24)) as pilot:
         await pilot.pause()
         await _type(pilot, "hello")
@@ -342,7 +343,8 @@ async def test_a_delegated_task_does_not_change_the_model_shown_as_first() -> No
             await pilot.pause()
         status = str(app.query_one("#status").render())
         assert "Qwen3.8-27B first" in status
-        assert "last run other-model" in status
+        assert "other-model" not in status
+        assert "✓ Done · other-model" in screen_text(app)
 
 
 # /config's providers and /model's remove (OMN-23413, operator 2026-11-13):

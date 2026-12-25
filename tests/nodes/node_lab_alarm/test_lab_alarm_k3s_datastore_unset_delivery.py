@@ -38,7 +38,9 @@ def _yaml(node: str, name: str) -> dict[str, object]:
 
 def _delivery_settings(*, interval: bool, route: bool) -> ModelDeliveryOverlay:
     raw = _yaml("node_lab_alarm_deliver_effect", "overlay.example.yaml")
-    routes = dict(raw["owner_routes"])  # type: ignore[call-overload]
+    declared_routes = raw["owner_routes"]
+    assert isinstance(declared_routes, dict)
+    routes = dict(declared_routes)
     if route:
         routes["k3s_datastore"] = routes["example_condition"]
     raw["owner_routes"] = routes

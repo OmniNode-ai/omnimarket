@@ -59,6 +59,10 @@ from omnimarket.nodes.node_lab_alarm.adapters.k3s_datastore_adapters import (
     InMemoryK3sDatastoreReader,
     SshK3sDatastoreReader,
 )
+from omnimarket.nodes.node_lab_alarm.adapters.node_kubelet_adapters import (
+    InMemoryNodeKubeletReader,
+    KubectlNodeKubeletReader,
+)
 from omnimarket.nodes.node_lab_alarm.adapters.receipt_adapters import (
     GatewayLabPassReceiptSource,
     HttpDeliveredShaSource,
@@ -177,6 +181,15 @@ from omnimarket.nodes.node_lab_alarm.handlers.handler_loaded_code_sha import (
 from omnimarket.nodes.node_lab_alarm.handlers.handler_loaded_code_sha import (
     load_topics as loaded_code_sha_load_topics,
 )
+from omnimarket.nodes.node_lab_alarm.handlers.handler_node_unreachable import (
+    HandlerNodeUnreachable,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_node_unreachable import (
+    events_for as node_unreachable_events_for,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_node_unreachable import (
+    load_topics as node_unreachable_load_topics,
+)
 from omnimarket.nodes.node_lab_alarm.handlers.handler_onex_dev_image_stale import (
     HandlerOnexDevImageStale,
 )
@@ -240,6 +253,10 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_loaded_code_sha impo
     EnumLoadedCodeShaOutcome,
     ModelLoadedCodeShaRequest,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_node_unreachable import (
+    EnumNodeUnreachableOutcome,
+    ModelNodeUnreachableCommand,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_onex_dev_image_stale import (
     EnumOnexDevImageStaleOutcome,
     ModelOnexDevImageStaleCommand,
@@ -260,6 +277,7 @@ from omnimarket.nodes.node_lab_alarm.overlay import (
     ModelLabAlarmOverlay,
     ModelLabPassReceiptSettings,
     ModelLaneCensusSettings,
+    ModelNodeUnreachableSettings,
     ModelOnexDevImageStaleSettings,
     ModelStaleIndeterminateSettings,
 )
@@ -271,6 +289,7 @@ from omnimarket.nodes.node_lab_alarm.protocols import (
     ProtocolHygieneLastRunSource,
     ProtocolJobReader,
     ProtocolK3sDatastoreReader,
+    ProtocolNodeKubeletReader,
     ProtocolQueuedJobReader,
     ProtocolRestartBoundSource,
     ProtocolRouteLadderReader,
@@ -674,6 +693,33 @@ def build_k3s_datastore_reader(
     return _K3S_DATASTORE_READERS[overlay.bus.backend](settings)
 
 
+def _inmemory_node_kubelet_reader(
+    settings: ModelNodeUnreachableSettings,
+) -> ProtocolNodeKubeletReader:
+    return InMemoryNodeKubeletReader()
+
+
+def _runtime_node_kubelet_reader(
+    settings: ModelNodeUnreachableSettings,
+) -> ProtocolNodeKubeletReader:
+    return KubectlNodeKubeletReader()
+
+
+_NODE_KUBELET_READERS: dict[
+    str, Callable[[ModelNodeUnreachableSettings], ProtocolNodeKubeletReader]
+] = {
+    "inmemory": _inmemory_node_kubelet_reader,
+    "runtime": _runtime_node_kubelet_reader,
+}
+
+
+def build_node_kubelet_reader(
+    overlay: ModelLabAlarmOverlay, settings: ModelNodeUnreachableSettings
+) -> ProtocolNodeKubeletReader:
+    """The reader of the overlay's backend: kubectl through the overlay's prefix, fixtures in memory."""
+    return _NODE_KUBELET_READERS[overlay.bus.backend](settings)
+
+
 def _inmemory_house_route_sources(
     settings: ModelHouseRouteDriftSettings,
 ) -> tuple[
@@ -772,6 +818,12 @@ _K3S_DATASTORE_EXIT: dict[EnumK3sDatastoreOutcome, int] = {
     EnumK3sDatastoreOutcome.OK: 0,
     EnumK3sDatastoreOutcome.ALARM: 2,
     EnumK3sDatastoreOutcome.INDETERMINATE: 3,
+}
+
+_NODE_UNREACHABLE_EXIT: dict[EnumNodeUnreachableOutcome, int] = {
+    EnumNodeUnreachableOutcome.OK: 0,
+    EnumNodeUnreachableOutcome.ALARM: 2,
+    EnumNodeUnreachableOutcome.INDETERMINATE: 3,
 }
 
 _LAB_PASS_RECEIPT_EXIT: dict[EnumLabPassReceiptOutcome, int] = {
@@ -1001,6 +1053,52 @@ def run_k3s_datastore(
     if "delivery-failed" in result.failure or "delivery-unavailable" in result.failure:
         return _K3S_DATASTORE_EXIT[EnumK3sDatastoreOutcome.ALARM]
     return _K3S_DATASTORE_EXIT[result.outcome]
+
+
+def run_node_unreachable(
+    verb: str,
+    *,
+    overlay: ModelLabAlarmOverlay,
+    handler: HandlerNodeUnreachable | None = None,
+    out: Callable[[str], object] = sys.stdout.write,
+) -> int:
+    """One node-unreachable tick."""
+    settings = overlay.node_unreachable
+    if settings is None:
+        sys.stderr.write(
+            "LAB-ALARM-REFUSED node_unreachable: the overlay has no node_unreachable block; "
+            "the other verbs do not need it\n"
+        )
+        return 1
+    if handler is None:
+        handler = HandlerNodeUnreachable(
+            settings=settings,
+            reader=build_node_kubelet_reader(overlay, settings),
+            delivery=_delivery_for(overlay),
+        )
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    result = handler.handle(
+        ModelNodeUnreachableCommand(
+            correlation_id=f"lab-alarm-node-unreachable-{now}",
+            write=not verb.endswith("-probe"),
+        )
+    )
+    for topic, body in node_unreachable_events_for(
+        result, node_unreachable_load_topics()
+    ):
+        out(f"EVENT topic={topic} correlation_id={body['correlation_id']}\n")
+    out(
+        f"NODE-UNREACHABLE outcome={result.outcome.value} alarms={len(result.alarms)} "
+        f"reasons={','.join(result.reasons) or 'none'}\n"
+    )
+    out(f"EVIDENCE {result.evidence}\n")
+    for alarm in result.alarms:
+        out(f"ALARM {alarm}\n")
+    for entry in result.delivery:
+        out(f"DELIVERY {entry}\n")
+    if "delivery-failed" in result.failure or "delivery-unavailable" in result.failure:
+        return _NODE_UNREACHABLE_EXIT[EnumNodeUnreachableOutcome.ALARM]
+    return _NODE_UNREACHABLE_EXIT[result.outcome]
 
 
 def _inmemory_handoff_refusal_ports(
@@ -1564,6 +1662,8 @@ CONDITION_VERBS: tuple[str, ...] = (
     "failed-jobs-probe",
     "k3s-datastore",
     "k3s-datastore-probe",
+    "node-unreachable",
+    "node-unreachable-probe",
     "handoff-refusal-unanswered",
     "handoff-refusal-unanswered-probe",
     "house-route-drift",
@@ -1628,6 +1728,10 @@ def add_condition_parsers(
         sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
             fault="none"
         )
+    for verb in ("node-unreachable", "node-unreachable-probe"):
+        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
+            fault="none"
+        )
     for verb in ("handoff-refusal-unanswered", "handoff-refusal-unanswered-probe"):
         sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
             fault="none"
@@ -1677,6 +1781,8 @@ def run_condition_verb(
         return run_failed_jobs(verb, overlay=overlay)
     if base == "k3s-datastore":
         return run_k3s_datastore(verb, overlay=overlay)
+    if base == "node-unreachable":
+        return run_node_unreachable(verb, overlay=overlay)
     if base == "handoff-refusal-unanswered":
         return run_handoff_refusal_unanswered(verb, overlay=overlay)
     if base == "house-route-drift":

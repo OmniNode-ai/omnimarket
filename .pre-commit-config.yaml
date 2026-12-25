@@ -355,13 +355,14 @@ repos:
   #
   # The canonical-file-shape hook runs the node_canonical_file_shape_check_compute entry
   # (hook id unchanged), pinned to an omnibase_core dev-merge tag. Its own block below.
+  # It runs at the commit stage, at the revision and rules of the CI job, so a new
+  # suppression comment is refused before the push.
   - repo: https://github.com/OmniNode-ai/omnibase_core
     rev: dev-20261102220633-94e1a6ca2a62
     hooks:
       - id: canonical-file-shape
         args: [--rules, file-shape]
         require_serial: true
-        stages: [manual]
   - repo: https://github.com/OmniNode-ai/omnibase_core
     rev: 031148215620031436cba30619bbae67c0bb38ad # pragma: allowlist secret
     hooks:
@@ -733,7 +734,7 @@ repos:
       - id: node-chain-scenarios
         name: Node chain scenario tests (OMN-28227)
         language: system
-        entry: bash -c 'env -u PYTHONPATH uv run --frozen pytest tests/chains/scenarios/test_generated_scenario_tests.py tests/chains/scenarios/test_node_scenario_coverage.py src/omnimarket/nodes/*/tests/test_chain_scenarios.py --deselect=src/omnimarket/nodes/node_work_ledger_emit_effect/tests/test_chain_scenarios.py -q -n 0 -p no:randomly --no-cov'
+        entry: bash -c 'env -u PYTHONPATH uv run --frozen pytest tests/chains/scenarios/test_generated_scenario_tests.py tests/chains/scenarios/test_node_scenario_coverage.py src/omnimarket/nodes/*/tests/test_chain_scenarios.py -q -n 0 -p no:randomly --no-cov'
         files: ^(\.github/workflows/ci\.yml|\.pre-commit-config\.yaml|src/omnimarket/(handlers/chain_scenarios/.*|nodes/.+/(contract\.yaml|chain_scenario_receipts\.json|tests/test_chain_scenarios\.py))|tests/chains/scenarios/(test_generated_scenario_tests\.py|test_node_scenario_coverage\.py|node_scenario_tests_not_run\.yaml))$
         pass_filenames: false
         stages: [pre-commit]
@@ -846,6 +847,7 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      # before-writing: a new test file goes into the durations record in the same commit; the hook prints the record command
       - id: test-duration-record-check
         name: Added test files are in the durations record (OMN-23560)
         language: system
@@ -1753,6 +1755,7 @@ repos:
       # profile or a publish topic with nothing consuming it and no lab_proof_surface is refused here, before the landing lab
       # proof spends a slot to refuse it. Scoped to the node directories the staged files touch, so no baseline exists.
       # SYNC with ci.yml step "Contract lab surface gate (changed nodes)".
+      # before-writing: every command topic of a node folder you touch needs a caller, also one that had none before your change; add the caller, or declare caller_owed with the criterion that will add it
       - id: contract-lab-surface
         name: Contract lab surface (OMN-28118)
         language: system
@@ -2163,6 +2166,7 @@ repos:
       # OMN-20032: a new or changed dod_evidence item must bind a criterion the contract
       # lists. Check-only against HEAD. SYNC with the ci.yml lint step
       # "dod_evidence items bind a listed criterion (OMN-20032)".
+      # before-writing: a new or changed dod_evidence item binds a criterion label the contract lists; an item scoped local_done_gate binds none, and an item whose checks are all commands may bind none; at least one new or changed item binds one and runs hosted
       - id: dod-evidence-binds-listed-criterion
         name: dod_evidence items bind a listed criterion (OMN-20032)
         language: system
@@ -2416,6 +2420,7 @@ repos:
         pass_filenames: false
         stages: [pre-push]
 
+      # before-writing: a change under src/, docker/ or deploy/, or to a Dockerfile, owes its ticket contract one dod_evidence item whose id holds integration-proof, scoped local_done_gate, with a command on a live surface that does not start with uv run; that item carries no binds_ac
       - id: ticket-contract-prerequisite
         name: Ticket contract at pushed head (OMN-20864)
         language: system
@@ -2778,6 +2783,19 @@ repos:
         pass_filenames: false
         stages: [manual]
 
+      # OMN-28278: a command topic that no contract reads is refused unless it is on the
+      # shrink-only list. Here it judges the planted cases and the listed entries only:
+      # without the other packages a new unread topic cannot be told from one they read,
+      # so that refusal comes from the `contract-topic-graph` job in ci.yml, which runs
+      # the same file with every package checked out.
+      - id: command-topic-without-reader
+        name: Command topics with no reader only shrink
+        language: system
+        entry: bash -c 'env -u PYTHONPATH -u CONTRACT_GRAPH_CHECKOUT_ROOT uv run --frozen pytest tests/validators/test_contract_topic_graph.py -q -k command_topic_without_reader --no-cov -p no:randomly'
+        files: ^(src/omnimarket/nodes/.*/contract\.yaml|tests/validators/(test_contract_topic_graph\.py|command_topics_without_reader(_ceiling)?\.yaml))$
+        pass_filenames: false
+        stages: [pre-commit]
+
       # OMN-13624 (WS-C SEA Phase 7.1): generated-node golden-chain gate.
       # Executes the two canonical self-extension loop proofs when generation
       # node source or the golden-chain test files themselves change.
@@ -2943,6 +2961,7 @@ repos:
 
       # OMN-27154: no new lab machinery or lab host name in this public repository.
       # Judges what the working tree adds against origin/dev; no network. CI: ci.yml 'Lab boundary gate (OMN-27154)'.
+      # before-writing: added lines name no private host, address, account, credential or repository, and code in a node folder reads settings from the injected settings store, never from the process environment
       - id: lab-boundary
         name: "Lab boundary: no private value in added lines (SYNC ci.yml)"
         entry: uv run python -m omnimarket.nodes.node_public_boundary_check_compute --base-ref origin/dev

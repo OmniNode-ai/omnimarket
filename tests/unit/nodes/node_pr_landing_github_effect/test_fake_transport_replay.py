@@ -39,6 +39,10 @@ from tests.unit.nodes.node_pr_landing_github_effect.fake_transport import (
     all_scenarios,
     load_scenario,
 )
+from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
+    passing_gate_facts,
+    pending_command,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -71,8 +75,13 @@ async def _replay(
 ]:
     transport = FakeGithubLandingTransport(scenario)
     assert isinstance(transport, ProtocolPrLandingGithubTransport)
-    handler = HandlerPrLandingGithubEffect(transport)
-    result = await handler.handle(_command(scenario))
+    command = _command(scenario)
+    handler = HandlerPrLandingGithubEffect(
+        transport,
+        gate_facts_factory=lambda _: passing_gate_facts(),
+        command_pending=pending_command(command),
+    )
+    result = await handler.handle(command)
     transport.assert_drained()
     return result, transport
 

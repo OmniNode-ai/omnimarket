@@ -346,6 +346,36 @@ class HandlerFloorFillWorkQueue:
             item, placer, STATE_REFUSED, reason=reason, document=self._digest(item)
         )
 
+    def retire(self, item: str, placer: str, reason: str) -> bool:
+        """End a waiting, held, delayed or refused ``item`` with ``reason``, without leasing it first.
+
+        ``lease`` rejects a held line and one waiting out a delay, so this is one conditional write on the row read:
+        False when a placer holds it live, it is done, or the row changed since the read."""
+        row, version = self._lease_row(item)
+        if row is not None and (
+            row.get("state") == STATE_DONE or self.live_holder(row) is not None
+        ):
+            return False
+        return self._write(
+            item,
+            version,
+            {
+                **_carried(row),
+                "holder": placer,
+                "state": STATE_REFUSED,
+                "reason": reason,
+                "document": self._digest(item),
+            },
+        )
+
+    def live_holder(self, row: Mapping[str, Any]) -> str | None:
+        """The placer whose lease on ``row`` has not lapsed, else None."""
+        if row.get("state") != STATE_LEASED:
+            return None
+        if datetime.fromisoformat(str(row["expires_at"])) <= self._now():
+            return None
+        return str(row.get("holder"))
+
     def reopen(self, item: str, reason: str, *, counted: bool = True) -> bool:
         """Put a placed ``item`` back on the queue: its lane never started. Adds one to its restarts, or, when
         ``counted`` is false (the host refused the start), one to its host_state_ends instead."""

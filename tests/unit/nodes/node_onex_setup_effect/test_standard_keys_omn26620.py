@@ -64,8 +64,6 @@ _HINTS = (
     "hint_add_models",
     "hint_delegation_on",
     "hint_delegation_off",
-    "hint_delegation_tasks_on",
-    "hint_delegation_tasks_off",
     "hint_dashboard_running",
     "hint_dashboard_stopped",
     "hint_dashboard_unknown",  # AC77

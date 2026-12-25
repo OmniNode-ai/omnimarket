@@ -89,3 +89,22 @@ def test_claim_grounding_red_of_another_row_does_not_ground() -> None:
 )
 def test_claim_grounding_word_starting_red_is_not_a_failed_claim(answer: str) -> None:
     assert _ungrounded(f"{_HEAD} ci=GREEN", answer) == []
+
+
+# Cut down from the recorded prompt of run 2e88ae49 to the one row the rule reads
+# for the run id. The repository, pull request, head and run are invented.
+_RECEIPT_2E88AE49_ROW = (
+    "- PR sample-repo#4101 head 0a1b2c3d4e5f60718293a4b5c6d7e8f901234567, base main, "
+    "ci=RED: validate-plugin and validator-tests (2/4), run 55500011122."
+)
+
+
+def test_claim_grounding_receipt_2e88ae49_red_row_grounds_failing_clause() -> None:
+    # The clause after the comma is the one the recorded gate message quoted; it
+    # named no identifier, so it takes the run id of the clause before it.
+    answer = (
+        "Run 55500011122 is red, "
+        "with validate-plugin and validator-tests (2/4) failing."
+    )
+
+    assert _ungrounded(_RECEIPT_2E88AE49_ROW, answer) == []

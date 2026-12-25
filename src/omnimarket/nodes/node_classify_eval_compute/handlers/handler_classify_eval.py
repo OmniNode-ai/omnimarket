@@ -36,8 +36,15 @@ from omnimarket.models.eval_classify.model_classify_overlay import (
     ModelClassifyEvalOverlay,
 )
 from omnimarket.models.eval_classify.model_classify_task import ModelClassifyEvalTask
+from omnimarket.models.eval_classify.model_judgement_trial_bar import (
+    ModelJudgementTrialBar,
+)
+from omnimarket.nodes.node_classify_eval_compute.handlers.judgement_score import (
+    score_judgements,
+)
 
 _OVERLAY_ID = "node_classify_eval_compute"
+_BAR_ID = "judgement_trial_bar"
 _CELL_SEPARATOR = " | "
 _HEADING = re.compile(r"^##\s+(.*)$")
 _NON_WORD = re.compile(r"[^a-z0-9]+")
@@ -51,7 +58,7 @@ _EVIDENCE_CELLS = ("gap:", "reading:", "reading owed:")
 
 
 class HandlerClassifyEval:
-    """One handler, two operations: ``build_set`` and ``score_answers``."""
+    """One handler, three operations: ``build_set``, ``score_answers`` and ``score_judgements``."""
 
     def __init__(self, overlay: ModelClassifyEvalOverlay | None = None) -> None:
         self._overlay = overlay
@@ -59,7 +66,31 @@ class HandlerClassifyEval:
     def handle(self, request: ModelClassifyEvalRequest) -> ModelClassifyEvalResult:
         if request.operation is EnumClassifyOperation.SCORE_ANSWERS:
             return self._score(request)
+        if request.operation is EnumClassifyOperation.SCORE_JUDGEMENTS:
+            return self._judge(request)
         return self._build(request)
+
+    # ---- score_judgements ------------------------------------------------------------------
+
+    def _judge(self, request: ModelClassifyEvalRequest) -> ModelClassifyEvalResult:
+        try:
+            bar = load_structured_overlay(
+                _BAR_ID, ModelJudgementTrialBar, declared_only=True
+            )
+        except NodeOverlayError as error:
+            return self._failure(
+                request, EnumClassifyEvalFailure.BAR_UNAVAILABLE, str(error)
+            )
+        problem = _judgement_input_problem(request)
+        if problem:
+            return self._failure(
+                request, EnumClassifyEvalFailure.INVALID_JUDGEMENT_INPUT, problem
+            )
+        return ModelClassifyEvalResult(
+            suite_id=request.suite_id,
+            operation=request.operation,
+            judgement=score_judgements(request, bar),
+        )
 
     # ---- build_set -------------------------------------------------------------------------
 
@@ -343,6 +374,25 @@ class HandlerClassifyEval:
             class_counts=class_counts,
             ambiguous_excluded=ambiguous_excluded,
         )
+
+
+def _judgement_input_problem(request: ModelClassifyEvalRequest) -> str:
+    """What makes the request unscorable, or an empty string."""
+    if request.arms is None or not request.rows:
+        return "score_judgements carries rows and arms"
+    row_ids = {row.id for row in request.rows}
+    if len(row_ids) != len(request.rows):
+        return "a row id is repeated"
+    backends = [arm.backend for arm in request.arms.backends]
+    if len(set(backends)) != len(backends):
+        return "a backend is named twice in the arms"
+    for pair in request.arms.pairs:
+        if pair.first == pair.second or not {pair.first, pair.second} <= set(backends):
+            return "a pair names two different backends of the arms"
+    for call in request.calls:
+        if call.row_id not in row_ids or call.arm not in backends:
+            return f"a call names row {call.row_id} or arm {call.arm}, which the request does not"
+    return ""
 
 
 def parse_class(reply: str) -> EnumIntegrationClass | None:

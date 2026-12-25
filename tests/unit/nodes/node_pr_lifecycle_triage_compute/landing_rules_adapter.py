@@ -39,6 +39,9 @@ from omnimarket.nodes.node_pr_lifecycle_triage_compute.handlers.handler_list_can
 from omnimarket.nodes.node_pr_lifecycle_triage_compute.handlers.handler_list_pending_required import (
     HandlerListPendingRequired,
 )
+from omnimarket.nodes.node_pr_lifecycle_triage_compute.handlers.handler_list_pending_required import (
+    pending_required_of as rule_pending_required_of,
+)
 from omnimarket.nodes.node_pr_lifecycle_triage_compute.handlers.handler_next_stale_step import (
     HandlerNextStaleStep,
 )
@@ -230,7 +233,12 @@ def stale_step(kind: str, mem: Mapping[str, Any] | None, head: str) -> str | Non
 
 
 def pending_required_of(
-    ci: Mapping[str, Any], head: str, required: Iterable[str] | None, *, now: str
+    ci: Mapping[str, Any],
+    head: str,
+    required: Iterable[str] | None,
+    *,
+    now: str,
+    bound_minutes: float | None = None,
 ) -> list[str]:
     request = ModelPendingRequiredFacts.model_validate(
         {
@@ -240,7 +248,15 @@ def pending_required_of(
             "now": now,
         }
     )
-    return list(HandlerListPendingRequired().handle(request).pending)
+    if bound_minutes is None:  # the contract's bound, through the handler
+        return list(HandlerListPendingRequired().handle(request).pending)
+    return rule_pending_required_of(
+        request.ci.model_dump(exclude_unset=True),
+        head,
+        request.required,
+        now=now,
+        bound_minutes=bound_minutes,
+    )
 
 
 def stale_memory_next(
