@@ -3,9 +3,10 @@
 """Choose the repair lines for handed-off changes the landing controller says nobody works (OMN-28126 AC8).
 
 The controller's notice is a ledger MSG with ``gate=UNWORKED``, and it makes no queue line. This reads those rows and
-answers which changes need one. The newest notice of a change decides. A reason outside the contract's list gives no
-line (a paused goal is one), nor does a draft or a change the watcher reads as held, a notice whose head has moved, a
-change with no failed check and no conflict, or a change and head the queue already names.
+answers which changes need one. The newest notice of a change decides. A waiting reason of the contract gives no line
+(a paused goal is one); every other reason, listed or not, gives one. No line is given either for a draft or a change the
+watcher reads as held, a notice whose head has moved, a change with no failed check and no conflict, or a change and head
+the queue already names.
 """
 
 from __future__ import annotations
@@ -61,7 +62,7 @@ class HandlerUnworkedRepairLine:
         repairs: list[ModelUnworkedRepair] = []
         for _, cells in _notices(request.notices, settings):
             ref, head, reason = cells["pr"], cells["head"], cells["reason"]
-            if reason not in settings.reasons:
+            if reason in settings.waiting_reasons:
                 skipped[f"reason-{reason}"] += 1
                 continue
             record = request.changes.get(ref) or {}

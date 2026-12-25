@@ -18,8 +18,8 @@ lifecycle: experimental
 runtime_profiles: []
 description: >-
   Reads the landing controller's UNWORKED notices and answers one repair line per change and head, naming the refusing
-  check, for the reasons this contract lists. A draft, a held change, a moved head and a change and head the queue
-  already names give no line.
+  check, for every reason but the contract's waiting reasons. A draft, a held change, a moved head and a change and head
+  the queue already names give no line.
 input_model:
   name: "ModelUnworkedRepairPlanRequest"
   module: "omnimarket.models.unworked_repair.model_unworked_repair"
@@ -41,11 +41,35 @@ handler_routing:
       handler:
         name: "HandlerUnworkedRepairLine"
         module: "omnimarket.nodes.node_unworked_repair_line_compute.handlers.handler_unworked_repair_line"
-# Which notices get a repair line. The other reasons the controller writes (a paused goal among them) get none.
+# Which notices get a repair line. A waiting reason gets no line; every other reason gets one, listed or not;
+# pool_full and repo_pool_full are waiting reasons because they only mean no worker slot is free yet.
 unworked_repair:
   notice_sender: landing-controller
   notice_gate: UNWORKED
-  reasons: [external_blocker, no_worker_can_fix, not_dispatched, conflicting]
+  waiting_reasons: [goal_paused, collaborator, draft, owned, held, pool_full, repo_pool_full]
+  repair_line_reasons:
+    - bus_owned
+    - cause_owned
+    - conflicting
+    - controller_action
+    - degraded
+    - dispatch_not_started
+    - escalation_exhausted
+    - external_blocker
+    - fix_settle
+    - fixer_hold
+    - gated
+    - head_cap
+    - lease_window
+    - liveness
+    - load_paused
+    - no_attempt
+    - no_engine
+    - no_result
+    - no_worker_can_fix
+    - not_dispatched
+    - not_evaluated
+    - worker_gated
   conflict_reason: conflicting
 event_bus:
   subscribe_topics: []

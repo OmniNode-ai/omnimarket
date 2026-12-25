@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
 
@@ -26,10 +26,21 @@ class ModelUnworkedRepairSettings(BaseModel):
     #: The lane whose MSG rows are notices, and the ``gate=`` cell a notice carries.
     notice_sender: str = Field(min_length=1)
     notice_gate: str = Field(min_length=1)
-    #: The notice reasons that get a repair line; every other reason gets none.
-    reasons: tuple[str, ...]
+    #: The notice reasons that get no repair line; every other reason gets one.
+    waiting_reasons: tuple[str, ...]
+    #: The notice reasons known to get a repair line; unlisted reasons get one too.
+    repair_line_reasons: tuple[str, ...]
     #: The notice reason that says the change conflicts with its base.
     conflict_reason: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _no_reason_in_both(self) -> ModelUnworkedRepairSettings:
+        overlap = set(self.waiting_reasons) & set(self.repair_line_reasons)
+        if overlap:
+            raise ValueError(
+                f"reason in both waiting_reasons and repair_line_reasons: {sorted(overlap)}"
+            )
+        return self
 
 
 class ModelUnworkedRepair(BaseModel):

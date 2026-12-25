@@ -92,15 +92,6 @@ def test_the_recorded_notice_gives_one_repair_naming_the_refusing_check() -> Non
 
 
 @pytest.mark.parametrize(
-    "reason",
-    ["external_blocker", "no_worker_can_fix", "not_dispatched", "conflicting"],
-)
-def test_each_listed_reason_gives_a_repair(reason: str) -> None:
-    notice = _notice(RECORDED_PR, RECORDED_HEAD, reason)
-    assert len(_plan((notice,), _record()).repairs) == 1
-
-
-@pytest.mark.parametrize(
     ("notice_reason", "changed", "skip"),
     [
         ("goal_paused", {}, "reason-goal_paused"),
@@ -117,6 +108,65 @@ def test_a_notice_that_gives_no_repair(
     plan = _plan((notice,), _record(**changed))
     assert plan.repairs == ()
     assert plan.skipped == {skip: 1}
+
+
+# AC11. Every no-worker reason the landing controller can write, spelled here because its repository is not this one:
+# its no-worker reason enum, and the "conflicting" it writes for a conflicted head.
+WAITING_REASONS = (
+    "goal_paused",
+    "collaborator",
+    "draft",
+    "owned",
+    "held",
+    "pool_full",
+    "repo_pool_full",
+)
+REPAIR_LINE_REASONS = (
+    "bus_owned",
+    "cause_owned",
+    "conflicting",
+    "controller_action",
+    "degraded",
+    "dispatch_not_started",
+    "escalation_exhausted",
+    "external_blocker",
+    "fix_settle",
+    "fixer_hold",
+    "gated",
+    "head_cap",
+    "lease_window",
+    "liveness",
+    "load_paused",
+    "no_attempt",
+    "no_engine",
+    "no_result",
+    "no_worker_can_fix",
+    "not_dispatched",
+    "not_evaluated",
+    "worker_gated",
+)
+
+
+@pytest.mark.parametrize("reason", [*REPAIR_LINE_REASONS, "a_reason_never_listed"])
+def test_a_reason_that_is_not_a_waiting_reason_gives_a_repair(reason: str) -> None:
+    notice = _notice(RECORDED_PR, RECORDED_HEAD, reason)
+    plan = _plan((notice,), _record())
+    assert [r.reason for r in plan.repairs] == [reason], plan.skipped
+
+
+@pytest.mark.parametrize("reason", WAITING_REASONS)
+def test_a_waiting_reason_gives_no_repair(reason: str) -> None:
+    plan = _plan((_notice(RECORDED_PR, RECORDED_HEAD, reason),), _record())
+    assert plan.repairs == ()
+    assert plan.skipped == {f"reason-{reason}": 1}
+
+
+def test_the_contract_declares_every_controller_reason_once() -> None:
+    section = load_packaged_contract_section(
+        "node_unworked_repair_line_compute", "unworked_repair"
+    )
+    assert sorted(section["waiting_reasons"]) == sorted(WAITING_REASONS)
+    assert sorted(section["repair_line_reasons"]) == sorted(REPAIR_LINE_REASONS)
 
 
 def test_the_newest_notice_of_a_change_decides() -> None:
