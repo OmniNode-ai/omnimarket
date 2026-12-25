@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28372
+title: "A merge commit is checked on the files that differ from both parents, not on every file it brings in"
+summary: >-
+  A compute node answers which files a commit must be checked on, from file lists the caller read with git. It gives
+  the recorded answer for five merges stored as file lists, and three planted wrong decisions are each refused. The
+  caller that takes its list from the node (AC3) and the lab reading of a real merge commit (AC4) stay open.
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28372-commit-check-scope
+    statement: A commit is checked on the files the written rule names.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a compute node in omnimarket answers which files a commit must be checked on: during a merge the files whose text differs from both parents, otherwise the staged files, and with nothing staged the changed and untracked files; it gives the recorded answer for the five merges above, stored as file lists"
+      - id: AC2
+        statement: "AC2: three planted wrong decisions, one that keeps every staged file, one that drops a file edited during the merge and one that ignores untracked files, are each refused by the same test"
+      - id: AC3
+        statement: "AC3: the commit check of the internal plugin takes its file list from that node and its own copy of the rule is deleted"
+      - id: AC4
+        statement: "AC4: integrated: on a lab host one real merge of the main branch into a lane's branch is committed through the commit check, and its record names only the files that differ from both parents"
+evidence_requirements:
+  - kind: tests
+    description: Run the node's tests.
+    command: uv run --frozen pytest tests/nodes/node_commit_check_scope_compute/test_commit_check_scope.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28372-recorded-merges
+    description: The node gives the recorded answer for the five merges and for the cases of each written rule.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_commit_check_scope_compute/test_commit_check_scope.py -q -k recorded
+        cwd: .
+  - id: dod-omn28372-planted-decisions
+    description: Each of the three planted wrong decisions is refused by the same cases.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_commit_check_scope_compute/test_commit_check_scope.py -q -k planted
+        cwd: .
+  - id: dod-omn28372-integration-proof
+    description: Run the node's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28372 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_commit_check_scope_compute -q --no-cov -n 0 -p no:randomly'
+        cwd: .

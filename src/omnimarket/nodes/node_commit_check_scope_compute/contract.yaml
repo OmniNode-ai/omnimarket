@@ -1,0 +1,114 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_commit_check_scope_compute
+contract_version: &id001
+  major: 1
+  minor: 0
+  patch: 0
+node_type: compute
+node_version: *id001
+description: Answer which files a commit must be checked on, from file lists the caller read with git.
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+  - operation: decide_commit_check_scope
+    handler:
+      name: CommitCheckScope
+      module: omnimarket.nodes.node_commit_check_scope_compute.handlers.handler_commit_check_scope
+    input_model: omnimarket.nodes.node_commit_check_scope_compute.models.model_commit_check_scope.ModelCommitCheckScopeRequest
+    output_model: omnimarket.nodes.node_commit_check_scope_compute.models.model_commit_check_scope.ModelCommitCheckScopeResult
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  side_effects: []
+  runtime_profiles:
+  - main
+inputs:
+  merge_parent:
+    type: string
+    required: true
+    nullable: true
+    description: The other parent's commit while a merge is open, else null.
+  staged:
+    type: list
+    required: true
+    items:
+      type: string
+    description: Files staged against HEAD.
+  differs_from_merge_parent:
+    type: list
+    required: true
+    items:
+      type: string
+    description: Staged files whose text also differs from the other parent.
+  changed:
+    type: list
+    required: true
+    items:
+      type: string
+    description: Files of the working tree that differ from HEAD.
+  untracked:
+    type: list
+    required: true
+    items:
+      type: string
+    description: Untracked files of the working tree.
+outputs:
+  files:
+    type: list
+    required: true
+    items:
+      type: string
+    description: The files to check, sorted, each once.
+  reason:
+    type: enum
+    required: true
+    enum:
+    - merge
+    - staged
+    - working_tree
+    - nothing
+    description: Which rule gave the list.
+event_bus:
+  subscribe_topics:
+  - onex.cmd.omnimarket.commit-check-scope-requested.v1
+  publish_topics:
+  - onex.evt.omnimarket.commit-check-scope-completed.v1
+terminal_event: onex.evt.omnimarket.commit-check-scope-completed.v1
+published_events:
+- event_type: ModelCommitCheckScopeResult
+  topic: onex.evt.omnimarket.commit-check-scope-completed.v1
+caller_owed:
+  ticket: OMN-28372
+  criterion: AC3
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.commit-check-scope-requested.v1
+  on_demand:
+    command: onex node node_commit_check_scope_compute --input <request.json> --output receipt
+    owner: OmniNode Platform Team
+externally_consumed_topics:
+- onex.evt.omnimarket.commit-check-scope-completed.v1
+broker_acl_grants:
+- principal: ${ONEX_ACL_RUNTIME_PRINCIPAL}
+  grants:
+  - resource_type: TOPIC
+    pattern: LITERAL
+    name: onex.cmd.omnimarket.commit-check-scope-requested.v1
+    operation: READ
+  - resource_type: TOPIC
+    pattern: LITERAL
+    name: onex.cmd.omnimarket.commit-check-scope-requested.v1
+    operation: DESCRIBE
+  - resource_type: TOPIC
+    pattern: LITERAL
+    name: onex.evt.omnimarket.commit-check-scope-completed.v1
+    operation: WRITE
+  - resource_type: TOPIC
+    pattern: LITERAL
+    name: onex.evt.omnimarket.commit-check-scope-completed.v1
+    operation: DESCRIBE
+metadata:
+  ticket: OMN-28372
+  transport_type: kafka
+lifecycle: experimental
