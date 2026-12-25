@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -18,6 +19,13 @@ from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
 from omnibase_infra.event_bus.models.model_event_message import ModelEventMessage
 
+from omnimarket.handlers import task_context
+from omnimarket.handlers.task_context import (
+    STAYS,
+    ChosenFile,
+    Exchange,
+    TaskContext,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.models import (
     ModelRuntimeDelegationDispatchConfig,
     ModelRuntimeDelegationDispatchTopics,
@@ -175,6 +183,69 @@ async def test_runtime_dispatch_port_publishes_message_type_not_topic_as_event_t
         f"envelope event_type must be the routing key, not the full topic string, "
         f"got: {env.get('event_type')!r}"
     )
+
+
+@pytest.mark.unit
+async def test_ac202_the_runtime_gets_the_chosen_files(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OMN-26620: the onex TUI says "With notes.md", and the runtime behind a message
+    server was sent the task alone."""
+    along = TaskContext(files=(ChosenFile("notes.md", "two apples"),))
+    monkeypatch.setattr(task_context, "given", lambda: along)
+    bus = _CapturingEventBus()
+    port = RuntimeDelegationDispatchPort(
+        event_bus=bus,
+        config=_runtime_dispatch_config(),
+    )
+    await port.dispatch(
+        prompt="Make it shorter",
+        task_type="document",
+        correlation_id=uuid4(),
+        max_tokens=512,
+        source_file_path=None,
+        source_session_id=None,
+        wait=False,
+        execution_timeout_seconds=240,
+        terminal_delivery_margin_seconds=60,
+        quality_contract_mode="replace_task_class",
+        acceptance_criteria=(),
+        tenant_id=None,
+    )
+    ((_, value),) = bus.published
+    sent = json.loads(value)["payload"]["prompt"]
+    assert sent == task_context.with_context("Make it shorter", along)
+
+
+@pytest.mark.unit
+async def test_ac201_a_follow_up_is_not_given_to_the_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OMN-26620: the runtime chooses the model itself, so what a model of the person's
+    own answered could go on to any provider."""
+    before = Exchange("What does add do?", "It adds two numbers.")
+    monkeypatch.setattr(task_context, "given", lambda: TaskContext(earlier=(before,)))
+    bus = _CapturingEventBus()
+    port = RuntimeDelegationDispatchPort(
+        event_bus=bus,
+        config=_runtime_dispatch_config(),
+    )
+    with pytest.raises(ValueError, match=STAYS):
+        await port.dispatch(
+            prompt="Make it shorter",
+            task_type="document",
+            correlation_id=uuid4(),
+            max_tokens=512,
+            source_file_path=None,
+            source_session_id=None,
+            wait=False,
+            execution_timeout_seconds=240,
+            terminal_delivery_margin_seconds=60,
+            quality_contract_mode="replace_task_class",
+            acceptance_criteria=(),
+            tenant_id=None,
+        )
+    assert not bus.published
 
 
 @pytest.mark.unit

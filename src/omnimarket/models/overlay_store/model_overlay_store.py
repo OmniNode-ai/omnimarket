@@ -25,6 +25,10 @@ from pydantic import (
     model_validator,
 )
 
+from omnimarket.models.floor_projection.model_publish_size import (
+    DEFAULT_SIZE_WARNING_SHARE,
+    SizeWarningShare,
+)
 from omnimarket.models.model_bus_record import ModelBusPosition
 
 OverlayId = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")]
@@ -295,6 +299,8 @@ class ModelOverlayStoreReadOverlay(_Frozen):
     fleet_record_relpath: str | None = None
     # The id this host's view of the fleet is published under as a floor projection (OMN-23391); unset publishes none.
     fleet_projection_id: OverlayId | None = None
+    # The share of the producer's request limit above which a publication warns (OMN-26167).
+    size_warning_share: SizeWarningShare = DEFAULT_SIZE_WARNING_SHARE
     # The declared bus lane the projection's snapshot topic is read from, when the projection runs in that
     # lane's runtime; the readings, the fleet and the fleet projection stay on the broker above.
     snapshot_bus_lane: str | None = Field(default=None, min_length=1)

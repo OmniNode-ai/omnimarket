@@ -16,7 +16,9 @@ description: >-
   queue, and the newest workflow task poll is under poll_stale_after_s (600 s) old. When any is false it appends one
   alarm row per episode, and when all three hold again it appends one recovery row. A row that cannot be appended is
   reported in the result and tried again on the next tick; nothing is raised. The unit's worker supervisor also raises one alarm row for a
-  worker unconfigured (exit 78) for more than one hour, and one recovery row when it is served.
+  worker unconfigured (exit 78) for more than one hour, and one recovery row when it is served. A declared schedule
+  whose two newest closed runs did not complete raises one alarm row naming it (reason run-not-completed), and one
+  recovery row when a run completes.
 input_model:
   name: ModelTemporalHealthAlarmRequest
   module: omnimarket.nodes.node_temporal_health_alarm_effect.models.model_temporal_health_alarm
@@ -48,6 +50,10 @@ secondary_handlers:
     handler:
       name: HandlerTemporalUnconfiguredWorker
       module: omnimarket.nodes.node_temporal_health_alarm_effect.handlers.handler_temporal_unconfigured_worker
+  worker_revision:
+    handler:
+      name: HandlerTemporalWorkerRevision
+      module: omnimarket.nodes.node_temporal_health_alarm_effect.handlers.handler_temporal_worker_revision
 event_bus:
   subscribe_topics: []
   publish_topics: []
@@ -88,6 +94,17 @@ config:
   namespace: default
   task_queue: run-engine
   cli_timeout_s: 20
+  # The schedule ids the node contracts declare; the closed runs of each are read on every tick. A test refuses a
+  # contract schedule_id that is missing here.
+  schedules:
+    - onex-prove-running-hourly
+    - sprint-closer-every-2h
+    - worktree-prune-every-6h
+    - onex-floor-fill
+    - merged-change-runner-read
+    - landing-controller-every-5m
+    - lab-fill-every-20m
+    - lane-queue-fill-every-10m
 # The self-hosted server and the workflow 1 worker on the lab host, each a long-running registry_module_tick unit of
 # node_host_installer_registry_units (temporal-server-systemd, temporal-worker-systemd): the timer starts the run at
 # load and starts it again within start_interval_s of any exit, a kill included. The server is one pinned release of
@@ -126,6 +143,10 @@ worker:
   # one recovery row (handler_temporal_unconfigured_worker).
   unconfigured_alarm_after_s: 3600
   unconfigured_served_after_s: 120
+  # The checkout's revision is read this often. When it moved in a file a served worker module imports, the unit ends and
+  # its restart policy starts every queue on the new code (handler_temporal_worker_revision).
+  revision_poll_s: 30
+  revision_git_timeout_s: 60
   also_serves:
     - name: merged-change-runner-read
       task_queue: onex-merged-change-runner-read

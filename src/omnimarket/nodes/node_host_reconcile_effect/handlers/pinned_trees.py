@@ -36,6 +36,8 @@ class PinnedTree:
     held: bool
     expires_at: datetime | None
     readable: bool
+    # False when the record names a unit whose scheduler file is gone: the unit was removed.
+    installed: bool = True
 
 
 Git = Callable[..., "subprocess.CompletedProcess[str]"]
@@ -116,6 +118,19 @@ def drift_line(
     )
 
 
+def _unit_installed(label: object, home: str | None) -> bool:
+    """Whether the recorded unit still has its systemd service or launchd agent file.
+
+    An install record outlives a removed unit, and a re-render would install and start it again.
+    A record that names no label, or a run with no home, is taken as installed.
+    """
+    if not isinstance(label, str) or not label or not home:
+        return True
+    return (Path(home) / ".config/systemd/user" / f"{label}.service").is_file() or (
+        Path(home) / "Library/LaunchAgents" / f"{label}.plist"
+    ).is_file()
+
+
 def _expiry(value: object) -> datetime | None:
     if not isinstance(value, str):
         return None
@@ -126,7 +141,7 @@ def _expiry(value: object) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
-def pinned_trees(root: Path) -> list[PinnedTree]:
+def pinned_trees(root: Path, home: str | None = None) -> list[PinnedTree]:
     """Every install record under ``<root>/.onex_state`` whose project is not the canonical clone."""
     trees: list[PinnedTree] = []
     for record in sorted((root / ".onex_state").glob("*/*.installed.json")):
@@ -146,6 +161,7 @@ def pinned_trees(root: Path) -> list[PinnedTree]:
                     held=bool(data.get("held")),
                     expires_at=_expiry(install.get("expires_at")),
                     readable=True,
+                    installed=_unit_installed(data.get("label"), home),
                 )
             )
         except (OSError, ValueError, KeyError, AttributeError, TypeError):
@@ -162,12 +178,14 @@ def decide(
     rendered: bool,
     merged: bool = False,
 ) -> str:
-    """The action for one tree: held, dirty and unexpired trees change nothing.
+    """The action for one tree: removed, held, dirty and unexpired units change nothing.
 
     The expiry protects only a branch that has not merged: a merged branch returns at once.
     """
     if not tree.readable:
         return "unreadable"
+    if not tree.installed:
+        return "not-installed"
     if tree.held:
         return "held"
     if not merged and tree.expires_at is not None and tree.expires_at > now:

@@ -4,7 +4,8 @@
 #
 # One pass of the job the orchestrator's launchd fill_tick.py ran every ten minutes: count the running lanes, send
 # queued lines until the count reaches the floor and never above the ceiling, print QUEUE-EMPTY when under the floor
-# with nothing to send. The queue is the lab fill's declared store (node_lab_fill_temporal_effect's lane queue), the
+# with nothing to send. Under the floor the pass also replaces the lanes that ended since the previous pass, up to the
+# ceiling (AC11). The queue is the lab fill's declared store (node_lab_fill_temporal_effect's lane queue), the
 # running count is the ledger's bus read, and a host is chosen by the remote-lane runner's own admission, so this node
 # keeps no host table and reads no scratch file. It composes the lane queue's plan and launch functions in one process.
 name: node_lane_fill_tick_effect
@@ -18,14 +19,17 @@ runtime_profiles: [effects]
 
 description: >
   Runs one lab fill-tick pass for the lab CronJob fill-tick. It reads the lanes running from the ledger over the bus,
-  takes room = min(floor, ceiling) less the running count, leases that many lines from the declared lane queue, places
+  takes, under the floor, room = the shortfall plus the lanes that ended since the previous pass and never above the
+  ceiling less the running count (none at or over the floor), leases lines from the declared lane queue, places
   each through the settings' runner and settles it, then prints one FILL line (and QUEUE-EMPTY when under the floor
   with nothing pending). A pass under the floor with nothing queued derives lines from the newest Linear snapshot through
   the queue backfill compute and stores those the queue's intake accepts; a count under the floor for two passes raises
   one alarm through the lab alarm delivery node, naming the count, the floor and each unread source; a placement host that takes
   no lane for host_idle.after_s while lines wait raises its own. With --dry-run it reads the settings, the lanes, the runner and the runner's secrets and prints
   FILL DRY-RUN with the room, leasing and placing nothing. An input it cannot read ends the pass with a typed refusal and exit 69 before any line is
-  leased; a floor above the ceiling, or a missing state or plans-today directory, ends it with exit 78.
+  leased; a floor above the ceiling, or a missing state or plans-today directory, ends it with exit 78. The pass starts no more placement
+  runners than the pod's memory holds, writes a STAGE line to stderr as each stage happens, and runs the floor step as its
+  own limited process, so a backfill out of memory or time is named UNREAD and the pass still ends with its FILL line.
 
 handler:
   module: omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_lane_fill_tick
@@ -42,7 +46,7 @@ descriptor:
   runtime_profiles: [effects]
   purity: impure
   idempotent: false
-  side_effects: [queue-lease, queue-enqueue, lane-placement, ledger-status-append, ledger-terminal-append, alarm-delivery, state-file-write]
+  side_effects: [queue-lease, queue-enqueue, lane-placement, ledger-status-append, ledger-terminal-append, ledger-msg-append, alarm-delivery, state-file-write]
   timeout_ms: 590000
 
 input_model:
@@ -90,9 +94,23 @@ pass_budget:
   margin_s: 30
   # 51 of the 99 lines leased from 2026-12-22T01:30Z to 03:20Z placed; the brief rules refused most of the others in seconds, and each
   # left its slot empty to the end of the pass. Two lines for each lane of room still left places empty when more than half were
-  # refused, so the factor is set above any queue length: a pass leases every waiting line, places no more than its room, and returns
-  # the rest with no attempt counted (OMN-28116 AC4).
+  # refused, so the factor is set above any queue length: a pass leases every waiting line, starts lines until its room (floor less
+  # running) is placed, and returns the rest with no attempt counted (OMN-28116 AC4). It tries them side by side up to the ceiling's
+  # room (ceiling less running, never more than max_parallel), so a wave may pass the floor and never the ceiling (OMN-19998).
   lease_factor: 1000
+
+# The pod's memory (OMN-28003 AC12). Each placement starts a runner that stays in the pod following its lane. Measured
+# 2026-12-24: a runner process held 238 to 262 MiB of private memory (one 354), and a pass placing up to 12 at once took the
+# pod to 2277 MiB of its 4Gi; earlier passes were OOMKilled. The floor step read on a lab host peaked at 265 MiB with a git
+# child of 232 MiB. A pass starts no more runners than (limit less working set less reserve_mib) / runner_mib.
+pass_memory:
+  runner_mib: 260
+  reserve_mib: 768
+  cgroup_dir: /sys/fs/cgroup
+
+# The floor step runs as its own process (AC12): this is its data limit, so a backfill that outgrows it fails alone.
+floor_process:
+  memory_limit_mib: 1024
 
 # The lanes' runs on the lab hosts (OMN-26673). The pass counts the live processes the hosts report, and writes the TERMINAL of a
 # claimed run that ended without one: the outcome the lane stated, else ``died`` with its signal, worktree and branch. The queue then
@@ -128,6 +146,10 @@ floor_backfill:
   shrink_only_baselines:
     - .onex_ratchets/canonical_file_shape_baseline.txt
   commit_log_limit: 3000
+  # AC8: the step ends inside the pass's deadline less its margin. A derivation with less than derive_min_s left is
+  # skipped, and one that is running stops store_reserve_s before the end, which is left for storing lines and the alarm.
+  derive_min_s: 30
+  store_reserve_s: 20
 
 # A placement host that takes no lane while lines wait (OMN-28116 AC15). On 2026-12-22 one host was refused for every line from
 # 20:00Z to 00:27Z while the others ran 11 to 21 lanes, so the floor alarm, raised once at 16:55Z, said nothing new. A host is
@@ -143,6 +165,29 @@ host_idle_decision:
   handler:
     module: omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_host_idle
     class: HandlerHostIdle
+
+# The waiting report (OMN-28116 AC18). After each pass the parent lane named by the stored settings' --parent flag gets one
+# ledger MSG naming the P0 lines waiting longer than p0_after_s (the 600 s schedule), the lines the pass closed, and, when it
+# had room and placed nothing, every waiting line; each line and reason once.
+waiting_report:
+  p0_after_s: 600
+waiting_report_decision:
+  handler:
+    module: omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_waiting_report
+    class: HandlerWaitingReport
+
+# Open red or conflicting pull requests as queue lines (OMN-28003 AC10). Every pass that runs the floor step stores a line
+# for each such pull request of ours that no live CLAIM and no waiting line holds, in the order of work: the first group of
+# words matched in the change's or its ticket's title goes first, then ticket priority. It keeps at most as many of its
+# lines waiting as the pass's floor (--min-lanes), so it adds no limit of its own.
+open_changes:
+  order_terms:
+    - [delegat, customer, onboard, pilot, beta]
+    - [rsd]
+open_change_decision:
+  handler:
+    module: omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_open_change_backfill
+    class: HandlerOpenChangeBackfill
 
 # The floor step's pure decision, built by the node's CLI: which lines the step derives and whether it alarms.
 floor_decision:

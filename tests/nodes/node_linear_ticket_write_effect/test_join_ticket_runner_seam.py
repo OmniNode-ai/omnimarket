@@ -85,6 +85,8 @@ REQUEST_KEYS: Final = frozenset(
         "ticket_id",
         "ticket_ids",
         "read_timeout_s",
+        "readback_attempts",
+        "readback_delay_s",
         "query",
         "assignee",
         "limit",

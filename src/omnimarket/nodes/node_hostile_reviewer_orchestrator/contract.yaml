@@ -154,8 +154,9 @@ metadata:
 runtime_dispatch:
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.hostile-reviewer-start.v1
+  # A person or a lane runs one review; no timer or host unit starts this node.
   on_demand:
-    command: onex run-node node_hostile_reviewer_orchestrator --input <start command JSON>, or one publish of the start command on the lane bus
+    command: uv run onex skill hostile_reviewer
     owner: OmniNode Platform Team
 
 # OMN-18013 -- explicit SINK declaration (contract topic graph closure).

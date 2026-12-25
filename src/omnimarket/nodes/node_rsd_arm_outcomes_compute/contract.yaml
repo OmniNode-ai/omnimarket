@@ -28,7 +28,8 @@ description: >-
   while any mature ticket has an unknown fact, or while more than max_unassigned_share of the tickets carry no arm cell. A source
   nobody read prints `unread`, never 0. It also prints one line per RSD version (the rsd= cell, control, 1.1 or 2) with tickets,
   jobs, ready pull requests, how many came back within the return window, merged pull requests and job minutes per merged pull
-  request, and a verdict on keeping version 2. A ticket whose CLAIM carries rsd=2 is in neither arm of the comparison.
+  request, the jobs that found their work already done (rsd-check=NO-CHANGE, or a line the check before sending ended) with their
+  job minutes, and a verdict on keeping version 2. A ticket whose CLAIM carries rsd=2 is in neither arm of the comparison.
 
 input_model:
   name: "ModelRsdArmOutcomesRequest"
@@ -68,6 +69,15 @@ scheduled_report:
   report_relpath: .onex_state/rsd-arm-outcomes/latest.txt
   # The PR watcher's state file; when the host holds none, merges print unread.
   watcher_state_relpath: .claude_scratch/pr-watcher/state.json
+  # The closed days of the daily read, under the unit's state directory (config.rsd_arm.history_cache_settle_days).
+  history_cache_dirname: history-cache
+# After a report is written, the tick appends one STATUS row (state=rsd-versions) with the version lines and verdict, so a host
+# that cannot read the report file reads them from the ledger (OMN-28205).
+ledger_append:
+  command_env: ONEX_LEDGER_BUS_APPEND_COMMAND
+  host_env: ONEX_HOST_NAME
+  lane: rsd-arm-outcomes
+  timeout_seconds: 60
 descriptor:
   node_archetype: compute
   purity: pure
@@ -117,6 +127,13 @@ config:
     # A whole day of the loader's read with fewer rows than this was not read, and no report is printed. The fewest
     # rows any UTC day held from 2026-10-07 to 2026-12-17 was 2,687 (the store, read a week at a time).
     history_min_rows_per_day: 500
+    # The daily read keeps each closed day of its range on the host (the tick's state directory) and asks the store only for the days
+    # after them: on 2026-12-23 the whole read was 923,464 rows, six to ten minutes over the bus against the unit's 600 s, and two runs
+    # ended on it. A day is closed once it ended this many days before the read, so a row the relay delivers late still lands in a read.
+    history_cache_settle_days: 2
+    # The store is asked for the days the cache lacks this many at a time, and each closed day is kept as soon as its part is read: a
+    # read that times out on one part (14:35Z on 2026-12-23, the first page of the whole range, 120 s) keeps the parts before it.
+    history_cache_part_days: 7
     min_tickets_per_arm: 20
     # A standing or umbrella ticket carries many unrelated lanes; it is excluded from every group and counted.
     standing_tickets: ["OMN-17427"]

@@ -8,6 +8,9 @@ from omnimarket.handlers.lazy_kafka_bus_provider import LazyKafkaBusProvider
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     load_store_setting,
 )
+from omnimarket.nodes.node_gateway_workflow_terminal_effect.container.container_gateway_workflow_terminal import (
+    build_gateway_workflow_terminal,
+)
 from omnimarket.nodes.node_gateway_workflow_terminal_effect.handlers.handler_gateway_workflow_terminal import (
     HandlerGatewayWorkflowTerminal,
 )
@@ -51,7 +54,7 @@ def build_ports_from_overlay() -> tuple[
 def build_handler_from_overlay() -> HandlerGatewayWorkflowTerminal:
     """A handler over the overlay's ports, for a caller that wants them built up front."""
     store, dead_letter = build_ports_from_overlay()
-    return HandlerGatewayWorkflowTerminal(store, dead_letter)
+    return build_gateway_workflow_terminal(store, dead_letter)
 
 
 __all__: list[str] = [

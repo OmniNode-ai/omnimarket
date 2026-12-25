@@ -139,10 +139,17 @@ class HandlerHostReconcileEffect:
             reconcile = _ReconcilePass(
                 command, self.evaluator, self.publisher, self.slack_topic
             )
-            result = reconcile.run()
+            result = (
+                reconcile.run_pinned_trees()
+                if command.scope == "pinned_trees"
+                else reconcile.run()
+            )
         finally:
             for restored_signum, handler in previous.items():
                 signal.signal(restored_signum, handler)
+        # A pinned tree pass is not a host reconcile run: it publishes no run-completed event.
+        if command.scope == "pinned_trees":
+            return result
         if result.exit_code:
             result = self._raise_failure(command, reconcile, result)
         try:
@@ -655,9 +662,10 @@ class _ReconcilePass:
     def receipt_path(self) -> str:
         if self.request.receipt:
             return self.request.receipt
-        # A check run must not overwrite the last repair receipt the wrapper reads.
-        suffix = ".check" if self.request.mode == "check" else ""
-        return str(self.root / f".onex-workspace-reconcile{suffix}.json")
+        # A check writes a receipt only when one is requested.
+        if self.request.mode == "check":
+            return ""
+        return str(self.root / ".onex-workspace-reconcile.json")
 
     def evaluate(
         self, facts: tuple[ModelSurfaceFact, ...]
@@ -668,7 +676,8 @@ class _ReconcilePass:
                 workspace_root=str(self.root),
                 scripts_dir=str(self.scripts),
                 rerun_command=f"python -m omnimarket.nodes.node_host_reconcile_effect --omni-home {self.root}",
-                receipt_path=self.receipt_path(),
+                # The evaluator always prints a receipt line, so say when there is none.
+                receipt_path=self.receipt_path() or "none requested",
                 facts=facts,
             )
         )
@@ -969,6 +978,29 @@ class _ReconcilePass:
 
         return ancestor(start, observed) and ancestor(observed, now)
 
+    def declared_branch_commit(self) -> str | None:
+        """Commit of the live declared branch install, or None.
+
+        The reader ships with omnibase_infra releases after 0.38.107, so it is imported here rather than at module
+        load: with an older release this node still imports, and judges the venv against the clone head.
+        """
+        reader = "omnibase_infra.handlers.venv_atomic_install.dispatch_branch_install"
+        try:
+            from omnibase_infra.handlers.venv_atomic_install.dispatch_branch_install import (
+                read_live,
+            )
+        except ModuleNotFoundError as exc:
+            if exc.name != reader:
+                raise
+            self.say(
+                f"venv:omnimarket: the installed omnibase_infra has no {reader}; judged against the clone head"
+            )
+            return None
+        declared, _ = read_live(
+            self.root, int(time.time()), self.request.step_timeout_s
+        )
+        return None if declared is None else declared.commit
+
     def venvs(self, governed: list[str]) -> Path | None:
         venv = Path(self.request.dispatch_venv or self.root / ".onex-dispatch-venv")
         sp = self.site_packages(venv)
@@ -1032,6 +1064,11 @@ class _ReconcilePass:
                     if self.passed_through(market, observed, head_at_start, head_now)
                     else head_now
                 )
+                # A live declared branch install is the venv tool's own pin target (OMN-27896), so it is this
+                # reconcile's target too. Expired, merged or unreadable declarations leave the clone head.
+                declared = self.declared_branch_commit()
+                if declared is not None:
+                    target = declared
                 self.movement("venv:omnimarket", before_commit, observed, target)
         if sp is not None:
             lock_fact = venv_build_lock_fact(
@@ -1266,9 +1303,12 @@ class _ReconcilePass:
         )
 
         path = self.receipt_path()
-        if self.command(
-            ["tee", path], owner=True, input_text=text, discard_stdout=True
-        ).returncode:
+        if (
+            path
+            and self.command(
+                ["tee", path], owner=True, input_text=text, discard_stdout=True
+            ).returncode
+        ):
             self.say(f"WARNING: could not write receipt to {path}")
         if decisions.stamp_floor:
             args = [
@@ -1306,7 +1346,8 @@ class _ReconcilePass:
                                 f"{s.surface}: {s.verdict} — {s.detail}"
                                 for s in failures
                             )
-                            + f"\nreceipt: {path}\nhost root: {self.root}",
+                            + (f"\nreceipt: {path}" if path else "")
+                            + f"\nhost root: {self.root}",
                         ]
                     )
                 elif self.env.get("SLACK_CHANNEL_ID"):
@@ -1321,7 +1362,9 @@ class _ReconcilePass:
                                 channel=self.env["SLACK_CHANNEL_ID"],
                                 text=(
                                     f"*OmniNode workspace reconcile FAILED* ({self.host})\n"
-                                    f"{message}\nreceipt: {path}\nhost root: {self.root}"
+                                    f"{message}\n"
+                                    + (f"receipt: {path}\n" if path else "")
+                                    + f"host root: {self.root}"
                                 ),
                                 idempotency_key=(
                                     f"host-reconcile|{self.host}|{self.request.correlation_id}"
@@ -1366,7 +1409,7 @@ class _ReconcilePass:
                 ["git", "-C", str(canonical), *args], input_text=input_text
             )
 
-        for tree in trees.pinned_trees(self.root):
+        for tree in trees.pinned_trees(self.root, self.env.get("HOME")):
             revision, behind, dirty = "", None, False
             facts = None
             head = self.command(["git", "-C", str(tree.project), "rev-parse", "HEAD"])
@@ -1429,6 +1472,34 @@ class _ReconcilePass:
             )
             if row.action != "rerendered":
                 self.say(trees.drift_line(tree, revision, facts, row.action))
+
+    def run_pinned_trees(self) -> ModelHostReconcileRunResult:
+        """The pinned tree pass alone, for a host whose scheduled reconciler runs another command.
+
+        It never takes the host lock, so it cannot make that reconciler skip its run; while a live
+        reconcile holds the lock it changes nothing (exit 4). The installer locks each unit itself.
+        """
+        code: Literal[0, 3, 4] = 0
+        try:
+            self.report_holder()
+            self.pinned_tree_pass()
+        except ReconcileStopError as exc:
+            self.say(exc.detail)
+            code = 4 if exc.code == 4 else 3
+        except (OSError, ValueError) as exc:
+            self.say(f"INDETERMINATE: {exc}")
+            code = 3
+        finally:
+            self.stop_child()
+        return ModelHostReconcileRunResult(
+            exit_code=code,
+            host=self.host,
+            correlation_id=self.request.correlation_id,
+            surfaces=(),
+            diagnostics=tuple(self.diagnostics),
+            floor_stamped=False,
+            pinned_trees=tuple(self.pinned),
+        )
 
     def run(self) -> ModelHostReconcileRunResult:
         try:

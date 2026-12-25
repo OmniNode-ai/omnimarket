@@ -43,7 +43,7 @@ sources:
     overlay: DELEGATION_ROUTING_TIERS_PATH pin, then the node_delegation_routing_reducer node overlay
     resolution_sites:
       - "src/omnimarket/handlers/routing/routing_tiers_path.py:resolve_path_config(ROUTING_TIERS_PATH_ENV_KEY)"
-      - "src/omnimarket/handlers/routing/routing_tiers_path.py:find_node_overlay(ROUTING_TIERS_OVERLAY_NODE)"
+      - "src/omnimarket/handlers/routing/routing_tiers_path.py:find_process_declared_overlay(ROUTING_TIERS_OVERLAY_NODE)"
     precedence:
       probe: routing_tiers_ladder
   - id: harness_routing_overlay
@@ -52,7 +52,7 @@ sources:
     packaged_defaults: []
     overlay: the delegation_routing document under the first ONEX_SKILL_OVERLAY_ROOTS root that holds one (the overlay store, OMN-23826), then DELEGATION_ROUTING_OVERLAY_PATH; neither resolves to the empty overlay, with no packaged file
     resolution_sites:
-      - "src/omnimarket/handlers/routing/routing_tiers_path.py:find_node_overlay(ROUTING_OVERLAY_STORE_ID)"
+      - "src/omnimarket/handlers/routing/routing_tiers_path.py:find_process_declared_overlay(ROUTING_OVERLAY_STORE_ID)"
       - "src/omnimarket/handlers/routing/routing_tiers_path.py:resolve_optional_path_config(DELEGATION_ROUTING_OVERLAY_PATH_ENV_KEY)"
     precedence:
       probe: harness_routing_overlay

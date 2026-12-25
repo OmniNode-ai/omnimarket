@@ -11,6 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.models.closer_guard_facts import ModelCloserGuardFacts
 from omnimarket.models.runtime_proof.model_runtime_proof_close import (
     ModelProofCloseRequest,
 )
@@ -113,6 +114,13 @@ class ModelCloserCandidate(BaseModel):
     runtime_proof: ModelProofCloseRequest | None = None
     prior_reversal: bool = False
     outcome_changed_since_reversal: bool = False
+    guard_facts: ModelCloserGuardFacts | None = Field(
+        default=None,
+        description=(
+            "What the source read for the refusals carried from the retired closer; "
+            "absent holds the ticket (OMN-28270)."
+        ),
+    )
 
 
 class ModelCloserVerifyReading(BaseModel):

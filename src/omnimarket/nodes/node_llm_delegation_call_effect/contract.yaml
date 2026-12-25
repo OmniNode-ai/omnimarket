@@ -157,6 +157,9 @@ overlay:
   defaults:
     own_machine_runtime_id: ""
     own_machine_endpoint_url: ""
+    # OMN-28167: slots of a shared self-hosted model server that factory (house-tenant) requests never name, so a
+    # customer's request finds one free. 0 limits nothing, which is what a customer's own machine wants.
+    customer_reserved_slots: 0
 
 # OMN-28109: CPU and memory of the containers of a workload that answers with this node on a user's machine (the lab
 # customer runtime). node_runtime_resources_render_compute writes these into the manifest; the settings store's
@@ -184,9 +187,19 @@ handler_dependencies:
   - omnimarket.protocols.protocol_process_environment.ProtocolProcessEnvironment
   - omnimarket.protocols.protocol_overlay_document.ProtocolOverlayDocument
 
+# OMN-28167: the limit on each read of a self-hosted server's /props and /slots, and how long the stored reserve and a
+# server's slot count are kept before they are read again.
+customer_slot_reserve:
+  slot_read_timeout_seconds: 2.0
+  setting_cache_seconds: 60
+  slot_count_cache_seconds: 300
+  no_slot_count_cache_seconds: 60
+
 # Transport default; a "transport" overlay document overrides runtime_profile.
+# report_every_seconds is the shortest time between two reports of an answer read while it is written (OMN-26620).
 transport:
   runtime_profile: main
+  report_every_seconds: 0.1
 
 config_dependencies:
   - key: "INFERENCE_PROTOCOL_CONFIG_PATH"
@@ -358,6 +371,12 @@ runtime_dispatch:
   # OMN-26043: the local dispatch port builds this handler in process for each rung of a delegation.
   callers:
     - path: src/omnimarket/nodes/node_delegate_skill_orchestrator/ports/port_local_delegation_dispatch.py
+
+# No file in this repository sends delegation-target-execute yet: its callers come in through the runtime (see
+# externally_produced_topics below). The ticket and criterion here keep this node as the way to start a coding harness.
+caller_owed:
+  ticket: OMN-21289
+  criterion: AC1
 
 externally_consumed_topics:
   - "onex.evt.omnimarket.delegation-target-completed.v1"
@@ -648,3 +667,9 @@ harness_lab_agent_local_rung:
   handler:
     name: "HandlerLabAgentLocalRung"
     module: "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_lab_agent_local_rung"
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run calls the model provider again and pays again: an inference request has no claim on its attempt id, and dropping the second answer does not return the charge."

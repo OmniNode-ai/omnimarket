@@ -3,7 +3,8 @@
 Failure modes, each found by the review of 2026-12-01:
   R1  a NaN, infinite or negative cost crashes the card when it is drawn.
   R2  a NaN or infinite saving crashes it; a loss is drawn as a gain in green.
-  R3  a run time that is not a number crashes the task, so the answer is lost.
+  R3  a run time that is not a number crashes the task, so the answer is lost,
+      or is drawn: the card shows the time waited (OMN-26620 AC180).
   R4  a bool is drawn as a token count, or one side alone as the total.
   R6  a number too large to be one (10**400, 1e307) crashes the arithmetic.
   R7  an answer's or run id's control characters reach the terminal.
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 
 import pytest
 from rich.console import Console
@@ -73,10 +75,11 @@ async def test_a_loss_is_shown_as_a_loss() -> None:
     assert [f[3] for f in card._facts() if f[2] == "-$0.5000"] == ["warning"]
 
 
-@pytest.mark.parametrize("value", _ODD, ids=repr)
-async def test_an_odd_time_is_left_out(value: object) -> None:
+@pytest.mark.parametrize("value", [*_ODD, *_HUGE], ids=repr)
+async def test_an_odd_time_is_never_drawn(value: object) -> None:
     """R3."""
-    assert "◷" not in await _card({"cost_usd": 0.0, "latency_ms": value})
+    shown = await _card({"cost_usd": 0.0, "latency_ms": value})
+    assert re.search(r"◷ \d{1,3}\.\d s", shown), shown
 
 
 @pytest.mark.parametrize(
@@ -106,20 +109,17 @@ async def test_a_model_name_sends_no_control_character(bad: str) -> None:
     assert "good" in shown
 
 
-@pytest.mark.parametrize(
-    "key", ["cost_usd", "cost_savings_usd", "latency_ms", "total_tokens"]
-)
+@pytest.mark.parametrize("key", ["cost_usd", "cost_savings_usd", "total_tokens"])
 @pytest.mark.parametrize("value", _HUGE, ids=["int", "e307", "e308"])
 async def test_a_number_too_large_to_be_one_is_left_out(key: str, value: float) -> None:
     """R6."""
     good = {
         "cost_usd": 0.001,
         "cost_savings_usd": 0.003,
-        "latency_ms": 900,
         "total_tokens": 285,
     }
     drawn = {"cost_usd": "$0.0010", "cost_savings_usd": "$0.0030"}
-    drawn |= {"latency_ms": "\u25f7 0.9 s", "total_tokens": "285"}
+    drawn |= {"total_tokens": "285"}
     assert drawn[key] in await _card(good)  # the good value is drawn
     assert drawn[key] not in await _card({**good, key: value})
 

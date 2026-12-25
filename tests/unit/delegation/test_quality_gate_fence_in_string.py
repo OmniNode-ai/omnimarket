@@ -93,3 +93,46 @@ def test_closing_fence_accepts_whitespace(
     assert result.passed, result.failure_reasons
     assert result.failure_reasons == ()
     assert result.skipped_checks == ()
+
+
+@pytest.mark.parametrize("tag", ["python", "py", ""])
+@pytest.mark.parametrize("outer", ["```", "````"])
+def test_fence_line_inside_triple_quoted_string_passes(tag: str, outer: str) -> None:
+    body = 'doc = """\n```python\ny = 1\n```\n"""\nprint(doc)\n'
+    answer = f"{outer}{tag}\n{body}{outer}"
+
+    assert _extract_fenced_code_blocks(answer) == [body]
+    assert _extract_fenced_code_blocks_with_lang(answer) == [(tag, body)]
+    result = _check(answer, "compiles_without_errors", "final_artifact_only")
+    assert result.passed, result.failure_reasons
+    assert result.skipped_checks == ()
+
+
+def test_fence_line_in_string_followed_by_a_second_block() -> None:
+    first = 'doc = """\n```\n"""\n'
+    second = "y = 2\n"
+    answer = f"```python\n{first}```\n\n```python\n{second}```"
+
+    assert _extract_fenced_code_blocks(answer) == [first, second]
+    result = _check(answer, "compiles_without_errors", "final_artifact_only")
+    assert result.passed, result.failure_reasons
+
+
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        "",
+        "\n\n```python\ny = 1\n```",
+        '\n\n```python\ndef f():\n    """Doc."""\n```',
+    ],
+)
+def test_unterminated_triple_quoted_string_still_fails(suffix: str) -> None:
+    answer = '```python\nx = """unterminated\n```' + suffix
+
+    result = _check(answer, "compiles_without_errors")
+
+    assert not result.passed
+    assert any(
+        "unterminated triple-quoted string literal" in reason
+        for reason in result.failure_reasons
+    )

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.handlers.delegation_thinking_control import apply_class_sampling
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.handlers.routing.measured_correct_ceiling import CODE_BUDGET_OVERLAY_ID
 from omnimarket.models.model_delegation_code_budget import ModelClassSampling
@@ -51,7 +52,7 @@ def test_golden_overlay_values_go_over_the_profile_options() -> None:
         thinking_token_budget=2048,
         top_p=0.8,
     )
-    options, prompt = port._apply_class_sampling(
+    options, prompt = apply_class_sampling(
         {"chat_template_kwargs": {"enable_thinking": False}},
         "/no_think\nhello",
         sampling,
@@ -66,7 +67,7 @@ def test_golden_overlay_values_go_over_the_profile_options() -> None:
 
 def test_existing_chat_template_key_is_kept_beside_enable_thinking() -> None:
     sampling = ModelClassSampling(enable_thinking=False)
-    options, prompt = port._apply_class_sampling(
+    options, prompt = apply_class_sampling(
         {"chat_template_kwargs": {"other": 1}}, "/no_think\nhello", sampling
     )
     assert options["chat_template_kwargs"] == {"other": 1, "enable_thinking": False}
@@ -76,14 +77,14 @@ def test_existing_chat_template_key_is_kept_beside_enable_thinking() -> None:
 def test_a_value_the_overlay_does_not_name_changes_nothing() -> None:
     sampling = ModelClassSampling(max_tokens=512)
     given = {"top_k": 20}
-    options, prompt = port._apply_class_sampling(given, "/no_think\nhello", sampling)
+    options, prompt = apply_class_sampling(given, "/no_think\nhello", sampling)
     assert options == {"top_k": 20}
     assert prompt == "/no_think\nhello"
 
 
 def test_the_input_options_are_not_mutated() -> None:
     given: dict[str, object] = {"chat_template_kwargs": {"enable_thinking": False}}
-    port._apply_class_sampling(
+    apply_class_sampling(
         given, "p", ModelClassSampling(enable_thinking=True, top_p=0.5)
     )
     assert given == {"chat_template_kwargs": {"enable_thinking": False}}

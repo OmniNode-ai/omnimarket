@@ -16,6 +16,7 @@ from omnimarket.nodes.node_host_drift_owner_dispatch_effect.adapters.inmemory_ad
     InMemoryDriftOpenItems,
     InMemoryLanePlacer,
     InMemoryLiveLanes,
+    NullSilentHosts,
 )
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.handlers.handler_host_drift_owner_dispatch import (
     HandlerHostDriftOwnerDispatch,
@@ -95,6 +96,7 @@ def rig(
         overlay=used,
         items=source,
         live=live,
+        silent=NullSilentHosts(),
         record=kept,
         briefs=briefs,
         runner=runner,

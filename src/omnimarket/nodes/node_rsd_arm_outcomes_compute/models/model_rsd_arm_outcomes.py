@@ -61,6 +61,10 @@ class ModelRsdArmOutcomesConfig(BaseModel):
     max_rsd_undelivered_share: float = Field(ge=0, le=1)
     history_margin_days: int = Field(ge=0)
     history_min_rows_per_day: int = Field(ge=1)
+    # A day of a --ledger-since read is kept on the host once it ended this many days before the read (adapters.history_cache).
+    history_cache_settle_days: int = Field(default=2, ge=1)
+    # The days the store is asked for at a time while it fills the cache: a read that ends on a part keeps the parts before it.
+    history_cache_part_days: int = Field(default=7, ge=1)
     min_tickets_per_arm: int = Field(ge=1)
     standing_tickets: tuple[str, ...] = ()
     rollout_tickets: tuple[str, ...] = ()
@@ -233,6 +237,14 @@ class ModelRsdVersionReport(BaseModel):
     merged_prs: int | None
     job_minutes: float
     minutes_per_merged_pr: float | None
+    #: jobs that ended rsd-check=NO-CHANGE plus lines the check before sending ended with no job
+    found_done: int
+    #: CLAIM to TERMINAL minutes of the NO-CHANGE jobs; an ended line sent no job and adds none
+    found_done_job_minutes: float
+    #: the rsd-handover= cells of the version's TERMINALs, one per job
+    handover_ready: int
+    handover_not_ready: int
+    handover_cannot_check: int
     line: str
 
 

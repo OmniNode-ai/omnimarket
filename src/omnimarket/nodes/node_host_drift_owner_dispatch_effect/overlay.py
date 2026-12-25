@@ -149,6 +149,22 @@ class ModelBriefEnvironment(_Frozen):
     settings: tuple[ModelStoreEnvSetting, ...] = Field(min_length=1)
 
 
+class ModelSilentHostSettings(_Frozen):
+    """The reading of host silence from the fleet record (OMN-27878): where it runs and what it reads.
+
+    Which hosts are required is the manifest's answer, never a list here: a host whose role is read-only or has
+    its own drift job switched off (a ``drift_units`` label in ``launchd_disabled``) is not required.
+    """
+
+    #: The hosts whose pass raises silent-host items; a pass on any other host does not read the record.
+    enabled_hosts: tuple[str, ...] = Field(min_length=1)
+    #: The checker's fleet record and the host drift manifest, relative to the registry root.
+    fleet_path: str = Field(min_length=1)
+    manifest_path: str = Field(min_length=1)
+    #: The labels of the drift job itself, as the manifest's ``launchd_disabled`` lists spell them.
+    drift_units: tuple[str, ...] = Field(min_length=1)
+
+
 class ModelDriftOwnerOverlay(_Frozen):
     #: ``inmemory`` records instead of reading files, the ledger and starting lanes; ``runtime`` does all three.
     backend: Literal["inmemory", "runtime"]
@@ -177,6 +193,8 @@ class ModelDriftOwnerOverlay(_Frozen):
     #: and a pass that ran into it was killed with no record saved (exit 143 on 2026-12-18, OMN-24239): a lane whose
     #: brief cannot be checked inside what is left waits for the next pass.
     pass_budget_seconds: float = Field(default=480, gt=0)
+    #: Absent: the pass reads no fleet record (the deployed overlay adds it in its own change).
+    silent_hosts: ModelSilentHostSettings | None = None
 
 
 def load_overlay(environ: Mapping[str, str] | None = None) -> ModelDriftOwnerOverlay:
@@ -193,6 +211,7 @@ __all__ = [
     "ModelDriftOwnerOverlay",
     "ModelLaneFollowUp",
     "ModelLiveLanesSettings",
+    "ModelSilentHostSettings",
     "ModelStoreEnvSetting",
     "load_overlay",
 ]

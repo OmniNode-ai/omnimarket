@@ -43,6 +43,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.failure_lines i
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     ModelCronJobPin,
     ModelDeploymentReadiness,
+    ModelFailedRollAlarm,
     ModelLabBranchPin,
     ModelLabBranchWorkload,
     ModelPinAlarm,
@@ -492,6 +493,30 @@ class FactoryImageReader:
         return f"{reference}:{tag}", f"factory image {tag} passed to the apply"
 
 
+class FileFailedRollAlarm:
+    """The failed-roll alarm as one JSON file; a missing or malformed file records none."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    def read(self) -> ModelFailedRollAlarm:
+        try:
+            return ModelFailedRollAlarm.model_validate_json(
+                self._path.read_text(encoding="utf-8")
+            )
+        except (OSError, ValueError):
+            return ModelFailedRollAlarm()
+
+    def write(self, alarm: ModelFailedRollAlarm | None) -> None:
+        if alarm is None:
+            self._path.unlink(missing_ok=True)
+            return
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        staged = self._path.with_name(self._path.name + ".tmp")
+        staged.write_text(alarm.model_dump_json(), encoding="utf-8")
+        staged.replace(self._path)
+
+
 class FilePinAlarm:
     """The last old-pin alarm as one JSON file; a missing or malformed file records none."""
 
@@ -839,6 +864,7 @@ __all__: list[str] = [
     "DeclaredStatusWriter",
     "FactoryImageReader",
     "FileBranchPin",
+    "FileFailedRollAlarm",
     "FilePinAlarm",
     "FileRollHold",
     "ImageTagReader",

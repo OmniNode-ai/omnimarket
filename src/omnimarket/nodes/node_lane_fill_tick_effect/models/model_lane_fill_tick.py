@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -20,6 +21,7 @@ __all__ = [
     "ModelLaneFillTickRequest",
     "ModelLaneFillTickResult",
     "ModelPassBudget",
+    "ModelPreviousPass",
 ]
 
 
@@ -73,6 +75,17 @@ class ModelPassBudget(BaseModel):
         return self.deadline_s - self.placement_s - self.margin_s
 
 
+class ModelPreviousPass(BaseModel):
+    """The last pass that could place, kept in the queue's store: what the next one counts ended lanes from."""
+
+    model_config = _FROZEN
+
+    #: When that pass read the lane rows; a lane that ended later ended since it.
+    read_at: datetime
+    #: The lanes whose missing TERMINAL that pass wrote: it counted them, so their rows do not count again.
+    settled: tuple[str, ...] = ()
+
+
 class ModelLaneFillTickRequest(BaseModel):
     """One pass: the floor and ceiling on running lanes and how long the pass may run."""
 
@@ -104,6 +117,8 @@ class ModelLaneFillTickResult(BaseModel):
     ceiling: int = Field(ge=0)
     running: int = Field(ge=0)
     room: int = Field(ge=0)
+    #: The lanes that ended since the previous pass; under the floor the room holds them beside the shortfall.
+    ended: int = Field(default=0, ge=0)
     leased: int = Field(ge=0)
     placed: int = Field(ge=0)
     pending: int = Field(ge=0)
@@ -123,6 +138,9 @@ class ModelLaneFillTickResult(BaseModel):
     p0_unplaced: tuple[str, ...] = ()
     #: What the floor step did; None on a pass that did not run it.
     floor: ModelFloorBackfillResult | None = None
+    #: The lines this pass named to the parent lane in its one MSG, and why that MSG could not be sent.
+    waiting_report: tuple[str, ...] = ()
+    waiting_report_failed: str = ""
 
     def tick_line(self) -> str:
         """The one line the pass prints; a refusal reads ``REFUSED <kind>: <detail>`` first."""
@@ -130,14 +148,23 @@ class ModelLaneFillTickResult(BaseModel):
         floor = (
             "".join(f"\n{each}" for each in self.floor.lines()) if self.floor else ""
         )
+        report = (
+            f"\nWAITING-REPORT {','.join(self.waiting_report)}"
+            if self.waiting_report
+            else ""
+        )
+        if self.waiting_report_failed:
+            report += f"\nWAITING-REPORT-FAILED {self.waiting_report_failed}"
         if self.refusal is not None:
-            return f"FILL REFUSED {self.refusal.kind.value}: {self.refusal.detail}{floor}{left}"
+            return f"FILL REFUSED {self.refusal.kind.value}: {self.refusal.detail}{floor}{left}{report}"
         label = "FILL DRY-RUN" if self.dry_run else "FILL"
         line = (
             f"{label} running={self.running} floor={self.min_lanes} ceiling={self.ceiling} "
             f"room={self.room} leased={self.leased} placed={self.placed} pending={self.pending}"
         )
         line += f" live={self.live}"
+        if self.ended:
+            line += f" ended={self.ended}"
         if self.placed_lanes:
             line += " lanes=" + ",".join(self.placed_lanes)
         if self.unread_hosts:
@@ -148,4 +175,4 @@ class ModelLaneFillTickResult(BaseModel):
             line += "\nQUEUE-EMPTY under the floor with nothing queued to send"
         if self.shortfall:
             line += f"\nSHORTFALL {self.shortfall}"
-        return line + floor + left
+        return line + floor + left + report

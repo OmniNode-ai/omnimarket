@@ -1,5 +1,6 @@
 schema_version: 1.0.0
 ticket_id: OMN-22989
+delivers: ["AC1"]
 title: The automation liveness overlay check node returns the findings of the private copy it replaces, cell by cell, on a recorded input
 summary: The node already reads and checks the overlay. This change records what the private copy printed on 19 planted registry trees, one per finding kind and source class, and runs the node over the same trees, comparing the exit code, each finding's kind, subject and detail and each summary count. A planted divergence in the recorded side and in the node side must be named. One case is a declared divergence, the node's wildcard rule, asserted as exactly one finding the node does not raise.
 is_seam_ticket: false
@@ -38,6 +39,14 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest src/omnimarket/nodes/node_automation_liveness_overlay_check_compute -q --no-cov -k planted_undeclared_unit
+- id: dod-omn22989-ac1-loop-target
+  description: A systemd unit staged and written through a loop target is reported as an undeclared installer, and a loop over a brief file path is not; the selection does not exist at the merge base.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest src/omnimarket/nodes/node_automation_liveness_overlay_check_compute -q --no-cov -k unit_written_through_a_loop_target
 - id: dod-omn22989-integration-proof
   description: Run the node tests on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
   source: manual

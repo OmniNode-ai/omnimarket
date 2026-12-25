@@ -6,7 +6,7 @@ The runtime builds the rollout handler with no settings and no ports, so inside 
 never rolls; nothing else called ``create_handler``. This module is that caller. The unit starts it through the host
 store reader (the unit's ``store_environment``), which puts every settings-store key the node contract declares into
 this process's environment, so no value sits in a file on the host. It runs commands with the host's own tools, runs
-one due tick, writes ``last-run.json`` under ``--state-dir`` and exits 0 when the run completed (a roll, or nothing
+one due tick, marks ``--state-dir`` as the scheduled rollout's, writes ``last-run.json`` under ``--state-dir`` and exits 0 when the run completed (a roll, or nothing
 to roll), 1 when it failed and 3 when the settings are not bound. ``--probe`` reads the settings and runs nothing.
 """
 
@@ -24,8 +24,12 @@ from pathlib import Path
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.handlers.host_store_environment import host_store_environment
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_alert_channel import (
+    AlertChannelSender,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
     FileBranchPin,
+    FileFailedRollAlarm,
     FilePinAlarm,
     FileRollHold,
     ModelCommandResult,
@@ -37,6 +41,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_proven_
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.container.container_lab_rollout_scheduled import (
     create_handler,
+    load_lab_alarm_channel_settings,
     load_lab_rollout_keys,
 )
 
@@ -49,6 +54,9 @@ ROLL_LOCK_FILE = "roll.lock"
 BRANCH_PIN_FILE = "branch-pin.json"
 #: The build this namespace last passed its check on, which another namespace's update may follow (OMN-28156).
 PROVEN_BUILD_FILE = "proven-build.json"
+#: Every scheduled tick writes this into the state directory it uses. A branch deploy or release refuses a directory
+#: without it, because the roll lock and the branch pin in another directory are ones the scheduled rollout never reads.
+SCHEDULED_MARK_FILE = "scheduled-rollout-mark.json"
 #: Set by the unit of a namespace that follows another one: the name of that unit's state directory, beside this one.
 FOLLOWS_ENV = "LAB_ROLLOUT_FOLLOWS"
 
@@ -119,7 +127,10 @@ def run_once(
     if state_dir is None:
         sys.stderr.write("--state-dir is required for a run\n")
         return EXIT_UNREADABLE
+    # Before the lock, so a tick that finds a deploy holding it, or one with unbound settings, still marks.
+    _write(state_dir, SCHEDULED_MARK_FILE, {"marked_at": now.isoformat()})
     followed = environ.get(FOLLOWS_ENV, "").strip()
+    alert_library, alert_timeout_s = load_lab_alarm_channel_settings()
     handler = create_handler(
         reader=StoreSettingsReader(values),
         runner=SubprocessCommandPort(
@@ -133,6 +144,16 @@ def run_once(
         proven=FileProvenBuild(state_dir / PROVEN_BUILD_FILE),
         registry_root=registry_root,
         lag_alarm=FilePinAlarm(state_dir / "merged-lag-alarm.json"),
+        runtime_lag_alarm=FilePinAlarm(state_dir / "runtime-lag-alarm.json"),
+        alarm_state=FileFailedRollAlarm(state_dir / "failed-roll-alarm.json"),
+        alarm_send=AlertChannelSender(
+            {k: v for k, v in environ.items() if k not in set(keys.values())},
+            registry_root=registry_root,
+            log=state_dir / "alert-delivery-failures.log",
+            library=alert_library,
+            timeout_s=alert_timeout_s,
+        ),
+        alarm_gate_file=state_dir / "alarm-post-gate.json",
         follows=(
             FileProvenBuild(state_dir.parent / followed / PROVEN_BUILD_FILE)
             if followed
@@ -156,7 +177,7 @@ def run_once(
         reading["outcome"] = "completed"
         reading["detail"] = "no roll; a branch deploy holds the roll lock"
         reading["exit_code"] = EXIT_COMPLETED
-        _write(state_dir, reading)
+        _write(state_dir, "last-run.json", reading)
         sys.stdout.write(json.dumps(reading) + "\n")
         return EXIT_COMPLETED
     if event is None:
@@ -167,16 +188,16 @@ def run_once(
         reading["outcome"] = event.outcome
         reading["detail"] = event.detail
     reading["exit_code"] = code
-    _write(state_dir, reading)
+    _write(state_dir, "last-run.json", reading)
     sys.stdout.write(json.dumps(reading) + "\n")
     return code
 
 
-def _write(state_dir: Path, reading: Mapping[str, object]) -> None:
+def _write(state_dir: Path, name: str, reading: Mapping[str, object]) -> None:
     state_dir.mkdir(parents=True, exist_ok=True)
-    held = state_dir / "last-run.json.tmp"
+    held = state_dir / f"{name}.tmp"
     held.write_text(json.dumps(reading), encoding="utf-8")
-    held.replace(state_dir / "last-run.json")
+    held.replace(state_dir / name)
 
 
 def main(argv: list[str] | None = None) -> int:

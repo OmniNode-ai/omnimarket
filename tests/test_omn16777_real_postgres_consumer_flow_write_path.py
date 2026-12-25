@@ -1128,3 +1128,48 @@ async def test_the_gap_lookup_is_index_backed_and_never_a_sequential_scan() -> N
         "the gap lookup is not using the node_id index this node's 0005 "
         f"migration creates. Plan was:\n{plan}"
     )
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_a_window_with_no_consumer_deltas_writes_produce_rows_only() -> None:
+    """OMN-19812: no flow row is owed, the produce evidence still lands."""
+    async with _migrated_database() as conn:
+        writer = await _refusal_writer(conn)
+        node_id = str(uuid4())
+        bounds = {
+            "node_id": node_id,
+            "window_start": _T0.isoformat(),
+            "window_end": (_T0 + timedelta(seconds=30)).isoformat(),
+            "window_sequence": 1,
+        }
+        meta = MessageMeta(topic=_TOPIC, partition=0, offset=1, fallback_id="empty")
+
+        result = await writer._project_one_message(
+            _TOPIC,
+            {
+                "flow_window": {
+                    **bounds,
+                    "consumer_deltas": [],
+                    "produce_deltas": [
+                        {**bounds, "topic": _TOPIC, "messages_produced": 3}
+                    ],
+                }
+            },
+            meta,
+        )
+
+        assert result["rows_upserted"] == 0
+        assert result["projection_noop_reason"] == "skipped"
+        assert (
+            await conn.fetchval(
+                "SELECT count(*) FROM omninode_internal.consumer_flow_windows"
+            )
+            == 0
+        )
+        assert (
+            await conn.fetchval(
+                "SELECT messages_produced FROM omninode_internal.topic_produce_windows"
+            )
+            == 3
+        )

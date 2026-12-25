@@ -11,11 +11,13 @@ anyone but the requesting principal is refused before any Linear write.
 from __future__ import annotations
 
 import hashlib
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import NoReturn
 
 import pytest
 
+from omnimarket.models.model_ticket_io import ModelTicketStateTransition
 from omnimarket.nodes.node_create_ticket.handlers.handler_create_ticket import (
     HandlerCreateTicket,
     ModelCreateTicketRequest,
@@ -41,13 +43,17 @@ class _Tracker:
         self.updates: list[dict[str, str]] = []
         self.comments: list[str] = []
         self.closed = False
+        self.history: list[ModelTicketStateTransition] = []
+
+    def read_state_history(self, ticket_id: str) -> list[ModelTicketStateTransition]:
+        return list(self.history)
 
     def _issue(self, issue_id: str) -> SimpleNamespace:
         return SimpleNamespace(
             identifier=issue_id,
             title="T",
             description=self.description,
-            state="Backlog",
+            state="Done" if self.history else "Backlog",
             assignee=self.assignee,
             url="https://linear.app/x",
         )
@@ -59,6 +65,16 @@ class _Tracker:
         self, issue_id: str, updates: dict[str, str]
     ) -> SimpleNamespace:
         self.updates.append(updates)
+        if "stateId" in updates:
+            self.history.append(
+                ModelTicketStateTransition(
+                    from_state="Backlog",
+                    from_type="backlog",
+                    to_state="Done",
+                    to_type="completed",
+                    at=datetime(2026, 12, 24, tzinfo=UTC),
+                )
+            )
         if "description" in updates:
             self.description = updates["description"]
         return SimpleNamespace(**{**self._issue(issue_id).__dict__, "state": "Done"})
@@ -111,6 +127,9 @@ class _Handler(HandlerCreateTicket):
 
     def _get_tracker(self) -> _Client:
         return _Client(self._ticket_state)
+
+    def _get_history_reader(self) -> _Tracker:
+        return self._ticket_state
 
     def _get_chain_reader(self) -> NoReturn:
         raise RuntimeError("no live Linear read in a unit test")

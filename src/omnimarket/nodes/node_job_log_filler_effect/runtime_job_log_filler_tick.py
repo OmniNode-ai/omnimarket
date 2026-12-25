@@ -85,6 +85,7 @@ def evidence_for(result: ModelJobLogFillResult, now: datetime) -> dict[str, Any]
         "coverage": (held / result.considered) if result.considered else 1.0,
         "owned_first": result.owned_first,
         "error": result.error,
+        "scheduled_errors": list(result.scheduled_errors),
     }
 
 

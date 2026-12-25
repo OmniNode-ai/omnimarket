@@ -24,9 +24,15 @@ from pydantic import (
 )
 
 _Sha256Hex = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+# spliced into the dump's arguments and its count query, so nothing but plain identifiers
+_QualifiedTable = Annotated[
+    str, StringConstraints(pattern=r"^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$")
+]
 
 #: The stores the daily run must hold a copy of. Each is a required key of the overlay, so none can be left out.
 LAB_STORES: tuple[str, ...] = ("settings_store", "key_store_dev", "key_store_stability")
+#: The optional SQLite store; declared, it is held to the same rules as the three above.
+SQLITE_STORE = "temporal_store"
 
 
 class EnumStoreOutcome(StrEnum):
@@ -42,25 +48,44 @@ class EnumStoreOutcome(StrEnum):
 
 
 class ModelStoreDatabase(BaseModel):
-    """One database: the pod that runs it and, when it is not the pod's default, the database name."""
+    """One database: the pod that runs it and, when it is not the pod's default, the database name.
+
+    ``tables`` names the ``schema.table`` set that is the store, for a store that shares a database with other data;
+    empty means the whole database.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     pod: str = Field(pattern=r"^[a-z0-9][a-z0-9.-]*$")
     database: str | None = Field(default=None, pattern=r"^[a-z_][a-z0-9_-]*$")
+    tables: tuple[_QualifiedTable, ...] = ()
 
     @model_serializer(mode="wrap")
-    def _omit_unset_database(
-        self, handler: SerializerFunctionWrapHandler
-    ) -> dict[str, Any]:
+    def _omit_unset(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         data: dict[str, Any] = handler(self)
         if data.get("database") is None:
             data.pop("database", None)
+        if not data.get("tables"):
+            data.pop("tables", None)
         return data
 
 
+class ModelSqliteStore(BaseModel):
+    """One SQLite database file held by a pod, such as the workflow server's (OMN-18944)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    namespace: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
+    pod: str = Field(pattern=r"^[a-z0-9][a-z0-9.-]*$")
+    container: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9-]*$")
+    # the database file as the pod sees it
+    path: str = Field(
+        pattern=r"^(/[A-Za-z0-9_][A-Za-z0-9_.-]*|/\.[A-Za-z0-9_][A-Za-z0-9_.-]*)+$"
+    )
+
+
 class ModelDailyStoreDumps(BaseModel):
-    """Where the three stores run and where their dumps go. No key names a login."""
+    """Where the stores run and where their dumps go. No key names a login."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -79,6 +104,23 @@ class ModelDailyStoreDumps(BaseModel):
     settings_store: ModelStoreDatabase
     key_store_dev: ModelStoreDatabase
     key_store_stability: ModelStoreDatabase
+    # optional: absent, only the three Postgres stores are copied and judged
+    temporal_store: ModelSqliteStore | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_store(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if data.get("temporal_store") is None:
+            data.pop("temporal_store", None)
+        return data
+
+    def declared_stores(self) -> tuple[str, ...]:
+        """Every store the daily run copies and the freshness check judges."""
+        if self.temporal_store is None:
+            return LAB_STORES
+        return (*LAB_STORES, SQLITE_STORE)
 
     @field_validator("directory")
     @classmethod
@@ -135,9 +177,8 @@ class ModelStoreSnapshotResult(BaseModel):
 
     @property
     def ok(self) -> bool:
-        return tuple(s.store for s in self.stores) == LAB_STORES and all(
-            s.ok for s in self.stores
-        )
+        names = tuple(s.store for s in self.stores)
+        return names[: len(LAB_STORES)] == LAB_STORES and all(s.ok for s in self.stores)
 
     @property
     def alert(self) -> bool:
