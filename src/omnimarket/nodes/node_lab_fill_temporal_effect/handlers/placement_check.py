@@ -62,21 +62,30 @@ def _files(clone: Path, base: str, head: str, timeout: int) -> list[str] | None:
     return result.stdout.split("\0")[:-1]
 
 
+def _unread_umbrella(_ticket: str) -> bool:
+    raise PlacementCheckError("placement check unavailable: no ticket reader is bound")
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
 class HandlerPlacementCheck:
     def __init__(
         self,
         *,
-        argv: tuple[str, ...],
-        child_env: Mapping[str, str],
-        watcher_state: Path,
-        clone_root: Path,
-        git_timeout_seconds: int,
-        time_limit_seconds: int,
-        umbrella: Callable[[str], bool],
-        now: Callable[[], datetime],
+        argv: tuple[str, ...] = (),
+        child_env: Mapping[str, str] | None = None,
+        watcher_state: Path = Path(),
+        clone_root: Path = Path(),
+        git_timeout_seconds: int = 0,
+        time_limit_seconds: int = 0,
+        umbrella: Callable[[str], bool] = _unread_umbrella,
+        now: Callable[[], datetime] = _utc_now,
     ) -> None:
+        # The runtime builds a routed handler with no arguments; that one has no program to ask, so it stops the load.
         self.argv = argv
-        self.child_env = child_env
+        self.child_env = child_env or {}
         self.watcher_state = watcher_state
         self.clone_root = clone_root
         self.git_timeout_seconds = git_timeout_seconds
@@ -85,6 +94,10 @@ class HandlerPlacementCheck:
         self.now = now
 
     def handle(self, request: ModelPlacementCheckRequest) -> ModelPlacementCheckResult:
+        if not self.argv:
+            raise PlacementCheckError(
+                "placement check unavailable: no program is bound to this handler"
+            )
         state, tick = self._load_state()
         now_value = self.now()
         if now_value.tzinfo is None:

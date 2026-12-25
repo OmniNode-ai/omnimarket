@@ -33,6 +33,13 @@ from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_check import (
+    HandlerPlacementCheck,
+    PlacementCheckError,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_placement_check import (
+    ModelPlacementCheckRequest,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -382,6 +389,11 @@ def _stops(door: _Door, match: str) -> None:
     with pytest.raises(fill.PlacementCheckError, match=match):
         door.load("clean")
     _nothing_happened(door)
+
+
+def test_intake_placement_parity_stops_when_the_runtime_built_the_handler() -> None:
+    with pytest.raises(PlacementCheckError, match="no program is bound"):
+        HandlerPlacementCheck().handle(ModelPlacementCheckRequest(lines=()))
 
 
 def test_intake_placement_parity_stops_with_no_settings_row(door: _Door) -> None:
