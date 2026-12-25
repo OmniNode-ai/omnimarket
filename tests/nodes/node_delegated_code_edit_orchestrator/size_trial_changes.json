@@ -21,7 +21,7 @@
     },
     {
      "name": "LocalShellLabWorkExecutor.run",
-     "signature": "def run(self, request: ModelLabWorkUnitRequest, target_host: str) -> ModelLabWorkUnitReceipt:",
+     "signature": "def run(self, request: ModelLabWorkUnitRequest, host_name: str) -> ModelLabWorkUnitReceipt:",
      "requirement": "The existing method, unchanged except that it calls self._borrow_canonical_objects(bare, name, env) after the origin is ensured and before the cat-file check for the sha.",
      "node_kind": "effect",
      "path": "src/omnimarket/nodes/node_lab_work_unit_effect/protocols/local_shell_work_runner.py",
