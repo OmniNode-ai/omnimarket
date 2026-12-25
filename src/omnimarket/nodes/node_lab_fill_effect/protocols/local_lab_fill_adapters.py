@@ -424,7 +424,8 @@ class LocalLiveChecks:
         if kind in APPROVED_KINDS and facts.state_type in ("completed", "canceled"):
             return "done", f"state {facts.state_type}"
         try:
-            fenced = self._fences(ledger_path, pr)
+            # Only a pull request row has a fence of its own to leave out; a ticket row asks for them all.
+            fenced = self._fences(ledger_path, pr) if pr else self._fences(ledger_path)
         except LabFillPortError as exc:
             return "fences-unreadable", str(exc)[:200]
         if ticket in fenced:
