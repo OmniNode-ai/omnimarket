@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from omnimarket.handlers.bus_record_reader_inmemory import (
     InmemoryBusRecordReader,
@@ -23,6 +23,9 @@ from omnimarket.protocols.protocol_bus_record_reader import (
     ProtocolBusReadSession,
     ProtocolBusRecordReader,
 )
+
+if TYPE_CHECKING:
+    from omnimarket.handlers.bus_record_reader_kafka import KafkaBusRecordReader
 
 
 class UnreadableBusRecordReader:
@@ -83,7 +86,7 @@ def log_reader_of(event_bus: object) -> tuple[ProtocolBusRecordReader, str] | No
     return bind_bus_record_reader(event_bus), str(event_bus.config.bootstrap_servers)
 
 
-def log_reader_from_environment() -> ProtocolBusRecordReader:
+def log_reader_from_environment() -> KafkaBusRecordReader:
     """A reader by position of the broker this process's own environment names, for a runtime process that was handed no
     bus object. It joins no group and commits nothing."""
     from omnibase_infra.event_bus.kafka_transport import create_offset_consumer

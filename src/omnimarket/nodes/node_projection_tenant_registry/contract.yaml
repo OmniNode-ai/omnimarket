@@ -45,6 +45,15 @@ handler_routing:
 
 terminal_event: onex.evt.omnimarket.tenant-registry-projection-applied.v1
 
+# OMN-17446: when the writer starts, the mirror is filled from the compacted
+# topic. The consumer group resumes from its committed offset, so delivery alone
+# never refills a rebuilt or short mirror. Not required: a failed fill is logged
+# and delivery still starts.
+lifecycle_hooks:
+  on_start:
+    callable_ref: omnimarket.nodes.node_projection_tenant_registry.handlers.handler_runtime_writer.fill_mirror_on_start
+    required: false
+
 golden_path:
   - "node_tenant_provision_effect creates a tenant row and, in the SAME transaction, enqueues a TENANT_CREATED envelope into tenant_event_outbox"
   - "The outbox flusher publishes that envelope to the tenant lifecycle event topic"

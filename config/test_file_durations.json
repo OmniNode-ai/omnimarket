@@ -3636,6 +3636,7 @@
   "tests/test_omn17427_terminal_required_bar_projection.py": 0.19,
   "tests/test_omn17427_verdict_carries_request_tenant_to_writer.py": 5.06,
   "tests/test_omn17434_local_port_terminus.py": 8.46,
+  "tests/test_omn17446_mirror_fills_at_start.py": 3.66,
   "tests/test_omn17446_retention_gap_resolver_refusal_real_postgres.py": 0.29,
   "tests/test_omn17497_renderer_capability_owns_its_dlq.py": 0.03,
   "tests/test_omn17774_real_postgres_session_replay_snapshot_publish.py": 0.04,

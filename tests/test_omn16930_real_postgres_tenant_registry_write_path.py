@@ -43,6 +43,9 @@ from uuid import UUID, uuid4
 import asyncpg
 import pytest
 
+from omnimarket.nodes.node_projection_tenant_registry.handlers.handler_runtime_writer import (
+    TenantMirrorMissingRowProjection,
+)
 from omnimarket.nodes.node_projection_tenant_registry.handlers.handler_tenant_registry_projection import (
     HandlerTenantRegistryProjectionRunner,
     TenantIdentityRebindingError,
@@ -308,3 +311,30 @@ async def test_runner_delivered_shape_lands_a_row_end_to_end() -> None:
         assert row is not None
         assert row["tenant_uuid"] == _UUID
         assert row["status"] == "active"
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_the_start_fill_writes_a_missing_row_and_leaves_a_held_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OMN-17446: the start fill's projection against real column types."""
+    async with _mirror_schema() as (conn, _schema):
+        projection = TenantMirrorMissingRowProjection()
+        monkeypatch.setattr(projection, "_db", _SchemaScopedDb(conn))
+
+        assert await projection.project_event(_TOPIC, _envelope(), _meta())
+        assert not await projection.project_event(
+            _TOPIC, _envelope(status="suspended"), _meta()
+        )
+        with pytest.raises(TenantIdentityRebindingError):
+            await projection.project_event(
+                _TOPIC, _envelope(tenant_uuid=_OTHER_UUID), _meta()
+            )
+
+        row = await conn.fetchrow(
+            "SELECT tenant_uuid, status FROM tenant_registry_mirror "
+            "WHERE tenant_slug = $1",
+            _SLUG,
+        )
+        assert (row["tenant_uuid"], row["status"]) == (_UUID, "active")
