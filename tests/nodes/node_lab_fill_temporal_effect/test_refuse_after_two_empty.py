@@ -283,7 +283,9 @@ def test_refused_after_two_empty_no_candidate_read_for_a_ticket_with_one_empty_j
 def test_refused_after_two_empty_a_line_naming_no_labels_matches_on_the_ticket(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    run = _Run(monkeypatch, tmp_path, brief=_brief(proves=False))
+    # The earlier jobs named no labels either: a job that delivered one label of two would not count.
+    rows = _job("q-old1", 3, delivers="") + _job("q-old2", 2, delivers="")
+    run = _Run(monkeypatch, tmp_path, rows, brief=_brief(proves=False))
     assert run.placed == []
     assert len(run.rows) == 1
 
