@@ -30,9 +30,6 @@ from omnimarket.models.lab_alarm_delivery import (
 logger = logging.getLogger(__name__)
 
 CONDITION = "emit_events_set_aside"
-#: A request the broker did not take is tried again after this long, not on the next drain.
-RETRY_AFTER = timedelta(minutes=5)
-
 _read_cache: dict[Path, tuple[int, dict[str, int]]] = {}
 
 
@@ -105,6 +102,7 @@ def report_quarantine(
     topic: str,
     publish: Callable[..., None],
     now: datetime,
+    retry_after: timedelta,
 ) -> None:
     """Publish one delivery request when the set of alarming subjects differs from the last one the broker took."""
     current = quarantine_subjects(quarantine_dir, host)
@@ -112,7 +110,7 @@ def report_quarantine(
         state = json.loads(state_path.read_text(encoding="utf-8"))
         reported = {str(subject) for subject in state.get("subjects", [])}
         failed_at = state.get("failed_at")
-        if failed_at and now - datetime.fromisoformat(failed_at) < RETRY_AFTER:
+        if failed_at and now - datetime.fromisoformat(failed_at) < retry_after:
             return
     except (OSError, ValueError, TypeError, AttributeError):
         reported = set()
@@ -136,7 +134,7 @@ def report_quarantine(
         logger.warning(
             "The quarantine alarm was not published (%s); it is tried again in %s",
             type(exc).__name__,
-            RETRY_AFTER,
+            retry_after,
         )
         kept = {"subjects": sorted(reported), "failed_at": now.isoformat()}
     try:

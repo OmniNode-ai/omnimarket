@@ -5,7 +5,7 @@ schema_version: 1.0.0
 ticket_id: OMN-28236
 title: "onex agent-message relay-concord joins one Concord agent's inbox to the agent message topic"
 summary: "A peer on the agent message topic that is not on the host holding the Concord store had no way into a Concord workspace. relay-concord joins one Concord agent's inbox to the topic, once each way, under an hourly limit."
-delivers: [AC873201, AC2]
+delivers: [AC7]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -17,6 +17,11 @@ requirements:
         statement: "AC873201: the relay carries each message once across restarts, and an empty or unfinished read does not move the saved read position -- falsifier: tests/cli/test_agent_concord_relay.py fails at the merge base, where there is no relay"
       - id: AC2
         statement: "AC2: integrated: on a lab host at the pushed sha the relay cases pass through the lab work unit -- falsifier: onex lab-work run --bus-lane dev --kind test -- uv run pytest tests/cli/test_agent_concord_relay.py -q --no-cov exits non-zero on the lab host"
+  - id: req-emit-quarantine-alarm
+    statement: Records the emit spool sets aside are reported to the lab alarm delivery once per change in the set of subjects.
+    acceptance:
+      - id: AC7
+        statement: "AC7: records the emit spool sets aside raise one lab alarm request per host, topic and reason for each day with something new, send nothing while that set is unchanged, and send one OK when the quarantine empties -- falsifier: uv run pytest tests/unit/nodes/node_event_emit_effect/test_quarantine_report_omn28236.py -q fails at the merge base, where nothing reads the quarantine"
 evidence_requirements:
   - kind: tests
     description: The relay cases pass at the pushed head.
@@ -41,4 +46,24 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28236 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/cli/test_agent_concord_relay.py -q --no-cov
+        cwd: .
+  - id: dod-omn28236-emit-quarantine-alarm
+    description: "AC7: the node asks for one alarm per change in the quarantine's subjects and one OK when it empties. The cases fail at the merge base, where nothing reads the quarantine."
+    source: manual
+    binds_ac: [AC7]
+    ac_bindings:
+      - label: AC7
+        criterion_hash: "e191a501d6547413f17bed607567bee8f57b17ae0d189caacbbac102a8d669e5"
+        proposed_by: lane=landing-L70579
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/nodes/node_event_emit_effect/test_quarantine_report_omn28236.py -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
+  - id: dod-omn28236-emit-quarantine-integration-proof
+    description: "On a lab host, at the pushed sha, the quarantine alarm cases run through the lab work unit."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28236 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_event_emit_effect/test_quarantine_report_omn28236.py -q --no-cov
         cwd: .

@@ -52,7 +52,7 @@ import socket
 import threading
 import time
 from collections.abc import Callable, Coroutine, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import UUID, uuid4
@@ -974,6 +974,8 @@ class HandlerEventEmitEffect:
                     topic=lab_alarm_delivery_requested_topic(),
                     publish=adapter.publish,
                     now=datetime.now(UTC),
+                    # A refused request waits as long as an unreachable broker does.
+                    retry_after=timedelta(seconds=self._unreachable_backoff_seconds),
                 )
         self._write_size_alarm(spool)
 

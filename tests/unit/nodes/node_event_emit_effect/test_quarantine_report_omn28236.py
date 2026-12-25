@@ -21,7 +21,6 @@ from omnimarket.nodes.node_event_emit_effect.models.model_emit_request import (
     ModelEmitRequest,
 )
 from omnimarket.nodes.node_event_emit_effect.spool.quarantine_report import (
-    RETRY_AFTER,
     report_quarantine,
 )
 from omnimarket.nodes.node_event_emit_effect.spool.spool_outbox import (
@@ -36,6 +35,7 @@ pytestmark = pytest.mark.unit
 
 ALARM_TOPIC = "onex.cmd.omnimarket.lab-alarm-delivery-requested.v1"
 NOW = datetime(2026, 12, 24, 3, 0, tzinfo=UTC)
+RETRY_AFTER = timedelta(seconds=30)
 
 
 class _Publisher:
@@ -82,6 +82,7 @@ def _report(spool: Path, publisher: _Publisher, now: datetime = NOW) -> None:
         topic=ALARM_TOPIC,
         publish=publisher,
         now=now,
+        retry_after=RETRY_AFTER,
     )
 
 
