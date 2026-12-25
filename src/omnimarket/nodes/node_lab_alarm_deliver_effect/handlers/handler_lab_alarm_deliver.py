@@ -35,6 +35,7 @@ from omnimarket.handlers.alarm_owner_ask import (
     AlarmOwners,
     still_open,
 )
+from omnimarket.handlers.bus_binding.outbox import CLASH_MARK
 from omnimarket.models.lab_alarm_delivery import (
     EnumDeliveryCondition,
     EnumDeliveryOutcome,
@@ -564,7 +565,7 @@ class HandlerLabAlarmDeliver:
             settings=settings,
         )
         try:
-            answer = self._ledger.append(request_id=request_id, row=row)
+            answer = self._append_row(request_id=request_id, row=row)
         except LedgerAppendError as exc:
             return (
                 EnumDeliveryStep.FAILED,
@@ -577,6 +578,19 @@ class HandlerLabAlarmDeliver:
             else EnumDeliveryStep.DELIVERED
         )
         return step, request_id, ""
+
+    def _append_row(self, *, request_id: str, row: str) -> str:
+        """Append, answering ``duplicate`` when the host already holds a row under this id.
+
+        Each id names one episode's row, so a clash means that row is on the ledger under an earlier rendering:
+        an earlier send whose receipt was lost. Resending can never be accepted. Every other refusal is raised.
+        """
+        try:
+            return self._ledger.append(request_id=request_id, row=row)
+        except LedgerAppendError as exc:
+            if CLASH_MARK not in str(exc):
+                raise
+            return "duplicate"
 
     def _deliver_owner(
         self, key: str, entry: dict[str, str]
@@ -637,7 +651,7 @@ class HandlerLabAlarmDeliver:
             request_id=request_id,
         )
         try:
-            answer = self._ledger.append(request_id=request_id, row=row)
+            answer = self._append_row(request_id=request_id, row=row)
         except LedgerAppendError as exc:
             failures.append(f"ledger: {str(exc)[:_FAILURE_LIMIT]}")
             return EnumDeliveryStep.FAILED, request_id, "; ".join(failures)

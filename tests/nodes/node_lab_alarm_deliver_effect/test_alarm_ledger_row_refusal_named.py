@@ -96,6 +96,61 @@ def test_alarm_ledger_row_refusal_named_friction_and_owner_rows_land_on_a_later_
     assert "owner_pending" not in state.state
 
 
+class _RefusingLedger:
+    def __init__(self, refusal: str) -> None:
+        self.refusal = refusal
+
+    def append(self, *, request_id: str, row: str) -> str:
+        raise LedgerAppendError(self.refusal.format(request_id=request_id))
+
+
+@pytest.mark.parametrize(
+    ("refusal", "step", "kept"),
+    [
+        (
+            "ledger refused: request id {request_id} already belongs to different rows or principal",
+            EnumDeliveryStep.DUPLICATE,
+            0,
+        ),
+        (
+            "ledger refused: row 1 (FRICTION) must carry ticket=",
+            EnumDeliveryStep.FAILED,
+            1,
+        ),
+    ],
+)
+def test_alarm_ledger_row_refusal_named_clash_settles_and_others_stay_pending(
+    refusal: str, step: EnumDeliveryStep, kept: int
+) -> None:
+    """A row the host holds under an earlier stamp is settled; any other refusal is kept and named."""
+    state = InMemoryDeliveryState()
+    handler = HandlerLabAlarmDeliver(
+        overlay=ModelDeliveryOverlay.model_validate(
+            yaml.safe_load((_NODE / "overlay.example.yaml").read_text("utf-8"))
+        ),
+        channel=InMemoryAlarmChannel(),
+        ledger=_RefusingLedger(refusal),
+        state=state,
+        clock=lambda: _START,
+    )
+    [delivery] = handler.handle(
+        ModelLabAlarmDeliveryRequest(
+            correlation_id="c-1",
+            condition="consumer_group_lag",
+            outcome=EnumDeliveryCondition.ALARM,
+            alarms=(
+                ModelLabAlarm(
+                    condition="consumer_group_lag", subject="group-a", detail="lag"
+                ),
+            ),
+        )
+    ).deliveries
+
+    assert delivery.ledger is step
+    assert len(state.state["ledger_pending"]) == kept
+    assert ("must carry ticket=" in delivery.line()) is bool(kept)
+
+
 def test_alarm_ledger_row_refusal_named_on_the_delivery_line() -> None:
     delivery = ModelAlarmDelivery(
         key="failed_jobs:ns/job",
