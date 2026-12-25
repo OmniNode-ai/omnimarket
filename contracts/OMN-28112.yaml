@@ -35,12 +35,13 @@ dod_evidence:
         check_value: uv run pytest tests/test_unit_failure_alarm.py -q
         cwd: .
   - id: dod-omn28112-deploy-head-content
-    description: Deploy-gate evidence, read from the head commit. The delivery contract declares how a unit's end is named.
+    description: Deploy-gate evidence. The delivery contract grants the host login WRITE and DESCRIBE on the request topic.
     source: manual
+    execution_scope: hosted_and_local
     binds_ac: [AC5]
     checks:
-      - check_type: command
-        check_value: "git show HEAD:src/omnimarket/nodes/node_lab_alarm_deliver_effect/contract.yaml | grep -q 'finding_condition: lab_unit_finding'"
+      - check_type: test_passes
+        check_value: uv run pytest tests/test_unit_failure_alarm.py -q -k contract_grants
         cwd: .
   - id: dod-omn28112-integration-proof
     description: Run the command's and the delivery's tests at the pushed revision on a lab worker. It binds no criterion.
