@@ -18,7 +18,7 @@ from typing import Any, cast
 import pytest
 
 from omnimarket.handlers.overlay_store import declared_source
-from omnimarket.nodes.node_linear_snapshot_effect.models.model_linear_snapshot import (
+from omnimarket.models.model_linear_snapshot import (
     ModelLinearSnapshot,
     ModelSnapshotAttachment,
     ModelSnapshotIssue,

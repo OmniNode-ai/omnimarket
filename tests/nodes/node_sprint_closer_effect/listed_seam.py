@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 
-from omnimarket.nodes.node_linear_snapshot_effect.models.model_linear_snapshot import (
+from omnimarket.models.model_linear_snapshot import (
     ModelLinearSnapshot,
     ModelSnapshotAttachment,
     ModelSnapshotIssue,

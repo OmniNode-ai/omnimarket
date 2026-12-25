@@ -43,6 +43,9 @@ from omnimarket.models.model_dod_verify_state import (
     EnumEvidenceCheckStatus,
     EnumEvidenceUnverifiableCause,
 )
+from omnimarket.models.model_linear_snapshot import (
+    ModelLinearSnapshot,
+)
 from omnimarket.models.model_ticket_io import ModelCreateTicketResult
 from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_by_pr_rules import (
@@ -55,9 +58,6 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_sources
 )
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_scope_overlay import (
     load_scope_overlay,
-)
-from omnimarket.nodes.node_linear_snapshot_effect.models.model_linear_snapshot import (
-    ModelLinearSnapshot,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_closeout import (
     CloseoutDecision,
