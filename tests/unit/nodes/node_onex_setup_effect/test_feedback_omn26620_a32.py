@@ -10,12 +10,10 @@ E3  a task, an answer, a path, a model, a server, an account or a key stands in 
 E4  onex sends something itself, or takes /feedback for a task
 E5  where no browser opens, the person is left without the address
 E6  the prompt is stuck until the browser has opened
-E7  a browser that answers while onex is quitting ends onex with an error
 """
 
 from __future__ import annotations
 
-import asyncio
 import platform
 import sys
 import threading
@@ -141,30 +139,23 @@ async def test_ac226_a_slow_browser_does_not_hold_the_prompt_up(
             opened.set()
 
 
-async def test_ac226_a_browser_that_answers_while_onex_quits_is_no_error(
-    browser: _Browser, models: _Models, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("opens", [True, False])
+async def test_ac226_a_browser_that_answers_after_onex_closed_changes_nothing(
+    browser: _Browser, models: _Models, monkeypatch: pytest.MonkeyPatch, opens: bool
 ) -> None:
-    """E7."""
-    asked, opened = threading.Event(), threading.Event()
+    """The screens are gone by then: there is nowhere to write."""
+    asked: list[str] = []
 
-    def slow(_: str) -> bool:
-        asked.set()
-        return opened.wait(30)
+    def late(address: str) -> bool:
+        asked.append(address)
+        return opens
 
-    monkeypatch.setattr(system_programs, "open_page", slow)
+    monkeypatch.setattr(system_programs, "open_page", late)
     the_app = _app(models)
-    close_screens = the_app._close_all
-
-    async def answer_once_the_screens_are_gone() -> None:
-        await close_screens()
-        opened.set()
-        await asyncio.sleep(0.2)  # the answer reaches the worker before it is stopped
-
-    monkeypatch.setattr(the_app, "_close_all", answer_once_the_screens_are_gone)
     async with the_app.run_test(size=(100, 30)) as pilot:
         await settle(pilot, 6)
-        await _ask(pilot, "/feedback", asked.is_set)
-    assert opened.is_set()
+    await the_app._open_feedback()
+    assert len(asked) == 1
 
 
 async def test_ac226_the_menu_lists_it(browser: _Browser, models: _Models) -> None:

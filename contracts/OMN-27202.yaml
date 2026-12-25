@@ -6,9 +6,7 @@ title: "Scenario R2 golden chain names the unreadable result and the unanswered 
 summary: >-
   Adds golden chain cases to node_delegation_scenario_r2_effect for a delegate receipt that cannot be read, a
   delegation that does not answer and a model list that cannot be read, and runs the chain once on the committed
-  settings overlay. The R2 handler is unchanged. The change also stops /feedback in node_onex_setup_effect from
-  writing to a closed screen while onex quits, which failed the required TUI Pilot check. AC1 is not delivered by
-  this change.
+  settings overlay. The R2 handler is unchanged. AC1 is not delivered by this change.
 delivers: [AC2]
 is_seam_ticket: false
 interface_change: false

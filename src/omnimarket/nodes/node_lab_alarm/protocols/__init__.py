@@ -16,6 +16,10 @@ from omnimarket.models.model_repo_write_io import ModelRepoWriteRunner
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_chain_canary import (
     ModelCanaryRun,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_queue_wait import (
+    ModelDelegationPickupPage,
+    ModelDelegationReceiptReading,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_effects_held import (
     ModelEffectsGroupReading,
     ModelEscalationBrief,
@@ -98,6 +102,24 @@ class ProtocolGrowthStreakStore(Protocol):
 class ProtocolRunRecordStore(Protocol):
     def append(self, record: Mapping[str, Any]) -> None:
         """Add one finished run to the record the floor reads, or raise RunRecordUnwritableError."""
+
+
+class DelegationReceiptsUnreadableError(Exception):
+    """The delegation runs directory could not be listed; the message names it and the cause's type."""
+
+
+class ProtocolDelegationReceiptSource(Protocol):
+    def recent(self, since: float) -> Sequence[ModelDelegationReceiptReading]:
+        """The receipts modified at or after ``since`` (epoch seconds), or raise DelegationReceiptsUnreadableError."""
+
+
+class DelegationPickupUnreadableError(Exception):
+    """The delegation runs of the window could not be read; the message names only the kind of failure."""
+
+
+class ProtocolDelegationPickupSource(Protocol):
+    def read(self, since: datetime) -> ModelDelegationPickupPage:
+        """The newest delegation runs of every machine, back to ``since`` where one page reaches, or raise."""
 
 
 class EffectsGroupReadError(Exception):
