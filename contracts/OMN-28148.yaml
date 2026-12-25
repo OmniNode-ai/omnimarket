@@ -35,6 +35,18 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_hand_back_omn28148.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn28148-overlapped-replacement"
+    description: >-
+      The second copy receives the command while the first still runs it, and the first stops afterwards. The losing
+      claim keeps the record until the winner answers or hands back, so the run ends once with one answer. One of
+      the three cases ends with no answer without the wait.
+    source: "manual"
+    binds_ac: ["AC7"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_delegate_skill_orchestrator/test_losing_claim_waits_omn27775.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn28148-hand-back-needs-a-redelivering-bus"
     description: >-
       On a bus without the module that delivers a cancelled delivery again, an interrupted run keeps the typed

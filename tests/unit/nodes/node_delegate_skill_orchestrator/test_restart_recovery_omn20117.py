@@ -189,7 +189,10 @@ async def test_restart_withheld_completion_expires_with_one_typed_restart_failur
     reaper = HandlerDelegationReaper(
         port=port,
         config=ModelDelegationReaperConfig(
-            grace_seconds=60, max_reaps_per_tick=25, scan_interval_seconds=1
+            losing_claim_poll_seconds=0.5,
+            grace_seconds=60,
+            max_reaps_per_tick=25,
+            scan_interval_seconds=1,
         ),
     )
     assert await reaper.handle(_tick(ctx.deadline_at - timedelta(seconds=1))) is None

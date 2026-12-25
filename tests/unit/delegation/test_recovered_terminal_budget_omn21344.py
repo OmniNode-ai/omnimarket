@@ -134,7 +134,10 @@ async def test_a_reaped_run_records_its_limit_and_the_overlay_source(
     reaper = HandlerDelegationReaper(
         port=port,
         config=ModelDelegationReaperConfig(
-            grace_seconds=60, max_reaps_per_tick=5, scan_interval_seconds=1
+            losing_claim_poll_seconds=0.5,
+            grace_seconds=60,
+            max_reaps_per_tick=5,
+            scan_interval_seconds=1,
         ),
     )
     now = context.deadline_at + timedelta(seconds=1)

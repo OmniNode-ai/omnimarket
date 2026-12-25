@@ -19,6 +19,7 @@ import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any, Literal, Protocol, TypedDict
 from uuid import UUID
 
@@ -145,16 +146,19 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_delegation_t
     terminal_from_record,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_handler_execution_budget import (
+    load_delegation_reaper_config,
     process_delegation_reaper_config,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_prompt_size_bound import (
     load_prompt_size_bound,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_delegation_claim import (
+    ModelDelegationClaimOutcome,
     ProtocolDelegationCorrelationGuardPort,
     ProtocolDelegationHandBackPort,
     ProtocolDelegationIdempotencyPort,
     bus_redelivers_cancelled_delivery,
+    claim_store_call,
     failed_delivery_redelivers,
     request_input_identity,
 )
@@ -2108,6 +2112,11 @@ class HandlerDelegateSkill:
                 terminal_failure_cause=(
                     EnumDelegationTerminalFailureCause.RUNTIME_SHUTDOWN
                 ),
+                # OMN-18925: a run stopped after routing names what it ran on.
+                model_name=str(
+                    (progress.in_flight_attempt or {}).get("model_id") or ""
+                ),
+                provider=progress.in_flight_endpoint_ref or "",
                 queue_wait_ms=queue_wait_ms,
                 execution_duration_ms=_elapsed_ms(picked_up_monotonic),
                 budget_evidence=budget_evidence,
@@ -2257,28 +2266,35 @@ class HandlerDelegateSkill:
         # command that holds it with different content is refused before any
         # dispatch, so no earlier completion on the shared correlation can
         # answer this one. A true replay carries the same input and runs.
-        if isinstance(port, ProtocolDelegationCorrelationGuardPort):
-            other = port.conflicting_delivery(
+        context = _request_reap_context(request)
+
+        def check_and_claim() -> UUID | ModelDelegationClaimOutcome:
+            # OMN-28298: one step under the store lock, so two commands on one
+            # correlation cannot both pass the check before either claims.
+            if isinstance(port, ProtocolDelegationCorrelationGuardPort):
+                other = port.conflicting_delivery(
+                    delivery_id=delivery_id,
+                    correlation_id=request.correlation_id,
+                    input_identity=request_input_identity(request),
+                )
+                if other is not None:
+                    return other
+            return port.claim(
                 delivery_id=delivery_id,
                 correlation_id=request.correlation_id,
-                input_identity=request_input_identity(request),
+                reap_context=context,
             )
-            if other is not None:
-                return _refused_reuse(
-                    request,
-                    delivery_id,
-                    "correlation_reused_by_different_command: "
-                    f"command_id={other} holds this correlation with "
-                    "different content, so no rung was run; issue the "
-                    "command on a new correlation_id",
-                )
 
-        context = _request_reap_context(request)
-        outcome = port.claim(
-            delivery_id=delivery_id,
-            correlation_id=request.correlation_id,
-            reap_context=context,
-        )
+        outcome, cancelled = await claim_store_call(check_and_claim)
+        if isinstance(outcome, UUID):
+            return _refused_reuse(
+                request,
+                delivery_id,
+                "correlation_reused_by_different_command: "
+                f"command_id={outcome} holds this correlation with "
+                "different content, so no rung was run; issue the "
+                "command on a new correlation_id",
+            )
         # OMN-27774: the delivery id is the replay key, so it must not answer
         # different content. The first command keeps its terminal slot.
         if outcome.content_conflict:
@@ -2291,18 +2307,18 @@ class HandlerDelegateSkill:
             )
         hand_backs = port if isinstance(port, ProtocolDelegationHandBackPort) else None
         resumed: ModelDelegationHandBack | None = None
-        if (
-            not outcome.won
-            and hand_backs is not None
-            and hand_backs.hand_backs(
-                delivery_id=delivery_id, correlation_id=request.correlation_id
-            )
-        ):
+        if not outcome.won and hand_backs is not None:
             # OMN-28148: a stopping runtime handed this run back. Exactly one
             # delivery takes it up.
-            resumed = hand_backs.take_back(
-                delivery_id=delivery_id, correlation_id=request.correlation_id
+            resumed, take_cancelled = await claim_store_call(
+                partial(
+                    _take_handed_back,
+                    hand_backs,
+                    delivery_id,
+                    request.correlation_id,
+                )
             )
+            cancelled = cancelled or take_cancelled
             if resumed is not None and outcome.served_terminal is not None:
                 # The answer arrived while the run waited for this runtime and
                 # was published then; a replay here would be a second answer.
@@ -2317,11 +2333,32 @@ class HandlerDelegateSkill:
                     return replayed.model_copy(update={"command_id": delivery_id})
                 return replayed
         if not outcome.won and resumed is None:
-            # OMN-27775: the winner owns this delivery and has not finished (or
-            # its terminal is unreadable). Dispatching here would run and bill
-            # the inference twice; publish nothing and let the winner's
-            # terminal, or the reaper's, answer the command.
-            return None
+            # OMN-27775: the winner owns this delivery and has not finished.
+            # Dispatching here would run and bill the inference twice, and
+            # returning would acknowledge the record: if the winner then hands
+            # the run back, nothing delivers it again. Keep the record until
+            # the winner answers (it publishes) or hands back (take it up).
+            if (
+                hand_backs is None
+                or context is None
+                or outcome.served_terminal is not None
+                # A winner that cannot hand back ends the run itself.
+                or not self._may_hand_back(hand_backs, request)
+            ):
+                return None
+            if cancelled:
+                # The stop landed during a store call: leave the record
+                # unacknowledged, so it is delivered again.
+                raise asyncio.CancelledError
+            resumed, cancelled = await _await_winner(
+                port,
+                hand_backs,
+                delivery_id,
+                request.correlation_id,
+                context.deadline_at,
+            )
+            if resumed is None:
+                return None
 
         hand_back_token = _current_hand_back.set(
             None
@@ -2332,16 +2369,23 @@ class HandlerDelegateSkill:
         )
         resumed_token = _current_resumed_run.set(resumed)
         try:
+            if cancelled:
+                # The shutdown landed during a store call: deliver it to the
+                # dispatch, which hands the run back or answers the command with
+                # its shutdown terminal (OMN-20117).
+                current = asyncio.current_task()
+                if current is not None:
+                    current.cancel()
             terminal = await self._dispatch_and_build_terminal(request)
         finally:
             _current_resumed_run.reset(resumed_token)
             _current_hand_back.reset(hand_back_token)
-        terminal_outcome = port.record_terminal(
-            delivery_id=delivery_id,
-            terminal={
-                "cls": type(terminal).__name__,
-                "data": terminal.model_dump(mode="json"),
-            },
+        record: dict[str, object] = {
+            "cls": type(terminal).__name__,
+            "data": terminal.model_dump(mode="json"),
+        }
+        terminal_outcome, _ = await claim_store_call(
+            partial(port.record_terminal, delivery_id=delivery_id, terminal=record)
         )
         if not terminal_outcome.won:
             # The reaper (or another worker) already holds this command's one
@@ -2370,6 +2414,57 @@ def _refused_reuse(
         attempts_count=0,
         command_id=delivery_id,
     )
+
+
+def _take_handed_back(
+    hand_backs: ProtocolDelegationHandBackPort,
+    delivery_id: UUID,
+    correlation_id: UUID,
+) -> ModelDelegationHandBack | None:
+    """Take up a handed-back run, or ``None`` when there is none to take."""
+    if not hand_backs.hand_backs(
+        delivery_id=delivery_id, correlation_id=correlation_id
+    ):
+        return None
+    return hand_backs.take_back(delivery_id=delivery_id, correlation_id=correlation_id)
+
+
+async def _await_winner(
+    port: ProtocolDelegationIdempotencyPort,
+    hand_backs: ProtocolDelegationHandBackPort,
+    delivery_id: UUID,
+    correlation_id: UUID,
+    deadline_at: datetime,
+) -> tuple[ModelDelegationHandBack | None, bool]:
+    """Wait on the winner of a claim this delivery lost (OMN-27775).
+
+    Returns the winner's hand-back when this delivery takes the run up, and
+    ``None`` once an answer is held or the run's deadline has passed (the
+    reaper closes it then). A cancellation escapes, so a waiting record stays
+    unacknowledged and is delivered again. The flag says a cancellation
+    arrived while the run was being taken up: the caller hands it on to the
+    dispatch, because a hand-back already taken is not delivered twice.
+    """
+
+    poll_seconds = load_delegation_reaper_config().losing_claim_poll_seconds
+    while datetime.now(UTC) < deadline_at:
+        await asyncio.sleep(poll_seconds)
+        # The claim row exists, so this only reads what the winner left.
+        outcome, cancelled = await claim_store_call(
+            partial(port.claim, delivery_id=delivery_id, correlation_id=correlation_id)
+        )
+        if cancelled:
+            raise asyncio.CancelledError
+        if outcome.served_terminal is not None:
+            return None, False
+        taken, cancelled = await claim_store_call(
+            partial(_take_handed_back, hand_backs, delivery_id, correlation_id)
+        )
+        if taken is not None:
+            return taken, cancelled
+        if cancelled:
+            raise asyncio.CancelledError
+    return None, False
 
 
 def _hand_back_of(

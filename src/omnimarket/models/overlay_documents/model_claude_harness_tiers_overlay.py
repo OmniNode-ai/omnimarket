@@ -8,6 +8,8 @@ under the name the delegation_adapters agent entry declares in ``secret_env``, o
 Code login the secret store holds in its pool folder, each read by reference at run time and tried in turn. No key,
 key name or login label lives here.
 No tier has a default: a tier with no row is refused by the harness, by the name of the row.
+A row may also declare who is signed in (OMN-28300): ``runtime_signed_in: false`` says the deployed runtime holds no
+sign-in for the tier, and ``signed_in_hosts`` names the hosts (short host names) that do. Neither is set in code.
 """
 
 from __future__ import annotations
@@ -26,6 +28,8 @@ class ModelClaudeHarnessTier(BaseModel):
 
     credential_order: list[ClaudeCredential] = Field(min_length=1)
     effort: str | None = Field(default=None, min_length=1)
+    runtime_signed_in: bool | None = None
+    signed_in_hosts: list[str] = Field(default_factory=list)
 
 
 class ModelClaudeHarnessTiersOverlay(BaseModel):

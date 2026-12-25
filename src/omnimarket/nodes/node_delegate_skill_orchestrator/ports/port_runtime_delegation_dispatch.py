@@ -44,13 +44,21 @@ from omnimarket.models.delegation.wire.model_named_test_run_request import (
 from omnimarket.models.delegation.wire.model_probe_faults import ModelProbeFaults
 from omnimarket.models.delegation.wire.model_probe_ladder import ModelProbeLadder
 from omnimarket.nodes.node_delegate_skill_orchestrator.dispatch_progress import (
+    current_dispatch_progress,
     dispatch_stage,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.models import (
     ModelRuntimeDelegationDispatchConfig,
 )
+from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_delegation_dispatch_progress import (
+    ModelDelegationDispatchProgress,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_harness_delegation_dispatch import (
     HarnessDelegationDispatch,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_routing_evidence import (
+    routed_model_read,
+    with_routed_model,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.protocol_delegation_event_bus import (
     ProtocolDelegationEventBus,
@@ -70,6 +78,7 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.run_steps_from_terminal i
 from omnimarket.nodes.node_delegate_skill_orchestrator.run_steps_from_terminal import (
     text_or_none as _text,
 )
+from omnimarket.protocols.protocol_local_harness import ProtocolLocalHarness
 from omnimarket.tenant_credential_ref import is_tenant_credential_ref
 
 logger = logging.getLogger(__name__)
@@ -100,9 +109,11 @@ class RuntimeDelegationDispatchPort:
         failed_topic: str | None = None,
         response_topic: str | None = None,
         harness_overlay: ModelDelegationRoutingOverlay | None = None,
+        local_harness: ProtocolLocalHarness | None = None,
     ) -> None:
         self._event_bus = event_bus
         self._harness_overlay = harness_overlay
+        self._local_harness = local_harness
         runtime_config = config or load_runtime_delegation_dispatch_config()
         completed_override = completed_topic or response_topic
         if command_topic or completed_override or failed_topic:
@@ -276,69 +287,85 @@ class RuntimeDelegationDispatchPort:
                 "quality_gate_passed": False,
             }
 
-        try:
-            with dispatch_stage("subscribe"):
-                unsubscribe, queue = await self._subscribe_for_result(correlation_id)
-        except TimeoutError as exc:
-            return {
-                "status": "timeout",
-                "error_message": f"delegation timed out at stage=subscribe: {exc}",
-            }
-        timeout_stage = "publish"
-        try:
-            with dispatch_stage("publish"):
-                await self._publish_request(request)
-            timeout_seconds = float(self._config.wait_timeout_seconds)
-            timeout_stage = "terminal_wait"
-            with dispatch_stage("terminal_wait"):
-                terminal = await asyncio.wait_for(queue.get(), timeout=timeout_seconds)
-        except TimeoutError as exc:
+        # OMN-18925: a terminal that never arrives names no model, so the run's
+        # routing decision is read into the dispatch progress while it waits.
+        progress = current_dispatch_progress.get() or ModelDelegationDispatchProgress()
+        async with routed_model_read(
+            self._event_bus,
+            topic=self._config.topics.routing_decision,
+            correlation_id=correlation_id,
+            progress=progress,
+        ):
+            try:
+                with dispatch_stage("subscribe"):
+                    unsubscribe, queue = await self._subscribe_for_result(
+                        correlation_id
+                    )
+            except TimeoutError as exc:
+                return {
+                    "status": "timeout",
+                    "error_message": f"delegation timed out at stage=subscribe: {exc}",
+                }
+            timeout_stage = "publish"
+            try:
+                with dispatch_stage("publish"):
+                    await self._publish_request(request)
+                timeout_seconds = float(self._config.wait_timeout_seconds)
+                timeout_stage = "terminal_wait"
+                with dispatch_stage("terminal_wait"):
+                    terminal = await asyncio.wait_for(
+                        queue.get(), timeout=timeout_seconds
+                    )
+            except TimeoutError as exc:
+                await self._publish_run_steps(
+                    correlation_id=correlation_id,
+                    task_type=task_type,
+                    tenant_id=tenant_id,
+                    started_at=run_started_at,
+                    started=run_started,
+                    status="timeout",
+                    payload=None,
+                )
+                ending: dict[str, object] = {
+                    "status": "timeout",
+                    "correlation_id": str(correlation_id),
+                    "error_message": (
+                        f"timed out after {self._config.wait_timeout_seconds}s "
+                        "at stage=terminal_wait waiting for delegation result"
+                        if timeout_stage == "terminal_wait"
+                        else f"delegation timed out at stage=publish: {exc}"
+                    ),
+                }
+                # OMN-18925: a run routed before the wait ended names that model.
+                return with_routed_model(ending, progress)
+            finally:
+                with dispatch_stage("terminal_cleanup"):
+                    await _unsubscribe(unsubscribe)
+
             await self._publish_run_steps(
                 correlation_id=correlation_id,
                 task_type=task_type,
                 tenant_id=tenant_id,
                 started_at=run_started_at,
                 started=run_started,
-                status="timeout",
-                payload=None,
+                status=terminal.status,
+                payload=terminal.payload,
             )
-            return {
-                "status": "timeout",
-                "error_message": (
-                    f"timed out after {self._config.wait_timeout_seconds}s "
-                    "at stage=terminal_wait waiting for delegation result"
-                    if timeout_stage == "terminal_wait"
-                    else f"delegation timed out at stage=publish: {exc}"
-                ),
+            result: dict[str, object] = {
+                "status": terminal.status,
+                "correlation_id": str(correlation_id),
             }
-        finally:
-            with dispatch_stage("terminal_cleanup"):
-                await _unsubscribe(unsubscribe)
-
-        await self._publish_run_steps(
-            correlation_id=correlation_id,
-            task_type=task_type,
-            tenant_id=tenant_id,
-            started_at=run_started_at,
-            started=run_started,
-            status=terminal.status,
-            payload=terminal.payload,
-        )
-        result: dict[str, object] = {
-            "status": terminal.status,
-            "correlation_id": str(correlation_id),
-        }
-        if terminal.error_message:
-            result["error_message"] = terminal.error_message
-        if terminal.payload:
-            result.update(_flatten_terminal_payload(terminal.payload))
-        if not result.get("secret_ref"):
-            # OMN-19996: the bus terminal has no secret_ref field; the key a
-            # customer-key rung ran on is stamped on its escalation_history row.
-            ref = _last_attempt_secret_ref(result.get("escalation_history"))
-            if ref is not None:
-                result["secret_ref"] = ref
-        return result
+            if terminal.error_message:
+                result["error_message"] = terminal.error_message
+            if terminal.payload:
+                result.update(_flatten_terminal_payload(terminal.payload))
+            if not result.get("secret_ref"):
+                # OMN-19996: the bus terminal has no secret_ref field; the key a
+                # customer-key rung ran on is stamped on its escalation_history row.
+                ref = _last_attempt_secret_ref(result.get("escalation_history"))
+                if ref is not None:
+                    result["secret_ref"] = ref
+            return result
 
     def _harness_dispatch(self) -> HarnessDelegationDispatch | None:
         topics = self._config.topics
@@ -350,7 +377,10 @@ class RuntimeDelegationDispatchPort:
             else rtp.load_delegation_routing_overlay()
         )
         return HarnessDelegationDispatch(
-            event_bus=self._event_bus, config=self._config, overlay=overlay
+            event_bus=self._event_bus,
+            config=self._config,
+            overlay=overlay,
+            local_harness=self._local_harness,
         )
 
     async def _publish_run_steps(

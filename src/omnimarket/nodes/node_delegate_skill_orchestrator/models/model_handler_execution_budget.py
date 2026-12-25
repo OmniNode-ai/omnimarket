@@ -120,6 +120,8 @@ class ModelDelegationReaperConfig(BaseModel):
     grace_seconds: int = Field(strict=True, ge=1)
     max_reaps_per_tick: int = Field(strict=True, ge=1)
     scan_interval_seconds: int = Field(strict=True, ge=1)
+    # OMN-27775: pause between two reads of a claim another delivery holds.
+    losing_claim_poll_seconds: float = Field(gt=0)
 
 
 def load_delegation_reaper_config(

@@ -75,7 +75,10 @@ def _setup(correlation_id=None, database=None):
     # A one second scan interval keeps the throttle out of the way of tests that
     # drive the clock by whole seconds; the throttle has its own test below.
     config = ModelDelegationReaperConfig(
-        grace_seconds=60, max_reaps_per_tick=25, scan_interval_seconds=1
+        losing_claim_poll_seconds=0.5,
+        grace_seconds=60,
+        max_reaps_per_tick=25,
+        scan_interval_seconds=1,
     )
     return (
         db,
@@ -483,7 +486,10 @@ async def test_stalled_handler_is_reaped_at_execution_budget_plus_grace(monkeypa
     reaper = HandlerDelegationReaper(
         port=port,
         config=ModelDelegationReaperConfig(
-            grace_seconds=60, max_reaps_per_tick=25, scan_interval_seconds=1
+            losing_claim_poll_seconds=0.5,
+            grace_seconds=60,
+            max_reaps_per_tick=25,
+            scan_interval_seconds=1,
         ),
     )
     started = asyncio.Event()
@@ -604,7 +610,10 @@ async def test_scan_is_throttled_to_the_contract_interval(monkeypatch, caplog):
     reaper = HandlerDelegationReaper(
         port=port,
         config=ModelDelegationReaperConfig(
-            grace_seconds=60, max_reaps_per_tick=25, scan_interval_seconds=15
+            losing_claim_poll_seconds=0.5,
+            grace_seconds=60,
+            max_reaps_per_tick=25,
+            scan_interval_seconds=15,
         ),
     )
     start = ctx.deadline_at - timedelta(minutes=5)

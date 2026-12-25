@@ -270,6 +270,14 @@ settable_settings:
     path: lane_miss_fill_max
     document_model: "omnimarket.nodes.node_github_repo_gateway_effect.models.model_job_log_cache:ModelJobLogCachePolicy"
     first_document: {}
+  # OMN-23032: the workflows whose failed scheduled and default-branch runs the job-log filler fills ahead. Each row is a
+  # ModelScheduledWorkflow (repo, workflow, default_branch, max_runs). No first document: a stored record replaces the
+  # overlay file whole, so the first record is the whole file, loaded by `onex settings seed --overlay node_job_log_filler_effect`.
+  - overlay_id: node_job_log_filler_effect
+    loader_asserted: false
+    key: scheduled_workflows
+    path: scheduled_workflows
+    document_model: "omnimarket.nodes.node_job_log_filler_effect.models.model_job_log_filler:ModelJobLogFillerOverlay"
   # OMN-23936: the repository whose scheduled chain canary the delegation-chain-canary alarm reads. The canary moved to another
   # repository and the alarm kept reading the switched-off copy; the first record is set as the whole ``document``.
   - overlay_id: node_lab_alarm
@@ -694,6 +702,14 @@ settable_settings:
     path: work_sources/integration_ledger
     document_model: "omnimarket.models.overlay_documents.model_lab_fill_work_sources_settings_overlay:ModelLabFillSettingsOverlay"
     first_document: {schema_version: 1, work_sources: {}}
+  # OMN-19998: whose assigned tickets the lab fill may work, in the form the ticket read answers an assignee. Unset, every assigned
+  # ticket is refused as another principal's.
+  - overlay_id: node_lab_fill_effect
+    loader_asserted: false
+    key: operator_id
+    path: operator_id
+    document_model: "omnimarket.models.overlay_documents.model_lab_fill_work_sources_settings_overlay:ModelLabFillSettingsOverlay"
+    first_document: {schema_version: 1, work_sources: {}}
   # OMN-27500: the units the unit tree installer installs (host, clone, ref, install path, record path, sync and smoke commands). The
   # installer reads this list from the store; a row added here (the central test harness unit) is the next install's unit. A first
   # set creates the record with the root variable name the installer's overlay carries. A declared setting holds no secret.
@@ -1110,6 +1126,12 @@ settable_settings:
     key: hosts.{name}.cap
     path: hosts/[name={name}]/cap
     document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  # OMN-28320: the repository copies a lab host holds, the whole list of one host's row. An entry names repo, ref and path; one
+  # with a missing or unknown field is refused with nothing written. The list is replaced as a whole.
+  - overlay_id: lab_hosts
+    key: hosts.{name}.clones
+    path: hosts/[name={name}]/clones
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
   # OMN-27654: where a host's serve environment puts its temp and cache folders (TMPDIR; XDG_CACHE_HOME with UV_CACHE_DIR under it). The
   # serve unit installer reads both from the host row, so they are set through the store and never by a hand edit of the unit.
   - overlay_id: lab_hosts
@@ -1495,6 +1517,11 @@ settable_settings:
   - overlay_id: declared_settings
     key: declared_repo_variables
     path: declared_repo_variables
+    document_model: "omnimarket.models.overlay_documents.model_registry_documents:ModelDeclaredSettingsOverlay"
+  # OMN-26424: the same register's build-argument list, which the undeclared-read check also reads, under the same line rule.
+  - overlay_id: declared_settings
+    key: declared_build_args
+    path: declared_build_args
     document_model: "omnimarket.models.overlay_documents.model_registry_documents:ModelDeclaredSettingsOverlay"
 config:
   # The live record the set builds on must have been loaded within this many seconds: the loader asserts every overlay
