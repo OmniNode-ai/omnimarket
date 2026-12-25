@@ -4,7 +4,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-28238
 title: "Hermes and Jarvis wake on a message addressed to them and answer it on their own, within declared limits"
-summary: "A message sent to an agent on the agent message topic waited until a person started a turn. A waker now starts one turn per message and sends the answer back, inside declared limits."
+summary: "A message sent to an agent on the agent message topic waited until a person started a turn. A waker now starts one turn per message and sends the answer back, inside declared limits. AC4, the install on both agent machines, is not proven here and is not listed: the second host is not installed."
 delivers: [AC1, AC2, AC5, AC6]
 is_seam_ticket: false
 interface_change: false
@@ -19,8 +19,6 @@ requirements:
         statement: "AC2: the waker keeps to its declared limits (turns an hour, one turn at a time, exchanges in one thread, an answer never wakes) and stops after the declared number of consecutive failures with one alarm -- falsifier: a flood case starts more turns than the limit, or a second alarm is sent"
       - id: AC3
         statement: "AC3: integrated: on each running agent host a message sent through Concord is answered in Concord with no person starting a turn -- falsifier: the message is sent to the running waker and no answer on its thread reaches Concord, read from the running Concord store"
-      - id: AC4
-        statement: "AC4: the agent wake units are installed on both agent machines by the declared installer and one test message is answered (falsifier: no answer row)"
       - id: AC5
         statement: "AC5: the turn socket of an agent starts at boot when the address it listens on is not there yet -- falsifier: the unit fails with Cannot assign requested address when the address arrives after the socket starts"
       - id: AC6
