@@ -2191,7 +2191,8 @@ omnibase-spi = { git = "https://github.com/OmniNode-ai/omnibase_spi.git", tag = 
 # OMN-26992: omnimemory moves to dev-20261214164137-dcb24b4d17f6 (omnimemory OMN-27462), the omnimemory dev tag that locks the core tag above (dev-20261213081718-8dc4baccc994).
 # OMN-27474: omnimemory moves to dev-20261220124953-e5760e8df0f5, the omnimemory dev tag that locks the core tag above (dev-20261219161842-18a7f14ef3f6).
 # OMN-28020: omnimemory moves to dev-20261222023742-59b18477be54, which locks the same core tag.
-omninode-memory = { git = "https://github.com/OmniNode-ai/omnimemory.git", tag = "dev-20261222023742-59b18477be54" }
+# OMN-28274: omnimemory moves to dev-20261224163734-2226417de017, whose error sanitizer also removes an address with a password when no path follows the host; it locks the same core tag.
+omninode-memory = { git = "https://github.com/OmniNode-ai/omnimemory.git", tag = "dev-20261224163734-2226417de017" }
 # OMN-13878: omnibase-core now resolves from PyPI (its git-source override was
 # removed). The version-range overrides below already target the released
 # artifacts: core>=0.46.7,<0.47.0.
