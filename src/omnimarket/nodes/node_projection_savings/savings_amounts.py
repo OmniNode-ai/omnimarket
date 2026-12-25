@@ -14,6 +14,7 @@ saving is taken from the rounded pair.
 from __future__ import annotations
 
 from decimal import ROUND_HALF_UP, Decimal
+from typing import Protocol
 
 _COLUMN_SCALE = Decimal("0.000001")
 
@@ -25,3 +26,21 @@ def stored_savings_amounts(
     local = local_cost_usd.quantize(_COLUMN_SCALE, rounding=ROUND_HALF_UP)
     cloud = cloud_cost_usd.quantize(_COLUMN_SCALE, rounding=ROUND_HALF_UP)
     return local, cloud, cloud - local
+
+
+class ProtocolSavingsCosts(Protocol):
+    """Anything that carries the two costs a savings row is made from."""
+
+    @property
+    def local_cost_usd(self) -> Decimal: ...
+
+    @property
+    def cloud_cost_usd(self) -> Decimal: ...
+
+
+def stored_savings_columns(costs: ProtocolSavingsCosts) -> dict[str, Decimal]:
+    """The three money columns of the row ``costs`` builds, keyed by name."""
+    local, cloud, savings = stored_savings_amounts(
+        costs.local_cost_usd, costs.cloud_cost_usd
+    )
+    return {"local_cost_usd": local, "cloud_cost_usd": cloud, "savings_usd": savings}

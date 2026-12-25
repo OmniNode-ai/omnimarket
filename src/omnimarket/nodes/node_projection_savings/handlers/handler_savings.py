@@ -22,6 +22,7 @@ from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection 
     ModelTaskDelegatedSavingsSource,
 )
 from omnimarket.models.model_projection_request import ModelProjectionRequest
+from omnimarket.nodes.node_projection_savings import savings_amounts
 from omnimarket.nodes.node_projection_savings.dlq_routing import DlqRouting
 from omnimarket.nodes.node_projection_savings.handlers.handler_compaction_savings import (
     HandlerCompactionSavings,
@@ -31,9 +32,6 @@ from omnimarket.nodes.node_projection_savings.handlers.handler_savings_run_ident
     HandlerSavingsRunIdentityFold,
     ModelSavingsRunIdentity,
     ModelSavingsRunIdentityFoldRequest,
-)
-from omnimarket.nodes.node_projection_savings.savings_amounts import (
-    stored_savings_amounts,
 )
 from omnimarket.pricing import DEFAULT_BASELINE_MODEL, build_premium_counterfactual
 from omnimarket.projection.discovery import load_projection_exposures_from_contract
@@ -952,11 +950,6 @@ class SavingsProjectionRunner(BaseProjectionRunner):
         # ``current_setting('app.tenant_id', true)``, so both halves must come
         # from one resolver -- which is what OMN-15919 made the adapter refuse
         # to do on the caller's behalf.
-        # OMN-27474: the one write point of this runner, so every source's
-        # amounts are stored at the columns' scale (see savings_amounts).
-        local_cost_usd, cloud_cost_usd, savings_usd = stored_savings_amounts(
-            local_cost_usd, cloud_cost_usd
-        )
         rows = await self.db_for(self._table_estimates, operation="write").execute(
             f"""
             INSERT INTO {self._table_estimates} (
@@ -1010,9 +1003,9 @@ class SavingsProjectionRunner(BaseProjectionRunner):
             session_id,
             model_local,
             model_cloud_baseline,
-            local_cost_usd,
-            cloud_cost_usd,
-            savings_usd,
+            # OMN-27474: the runner's one write point, so every source's amounts
+            # are stored at the columns' scale and the saving is taken from them.
+            *savings_amounts.stored_savings_amounts(local_cost_usd, cloud_cost_usd),
             repo_name,
             machine_id,
             task_type,

@@ -24,6 +24,7 @@ from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection 
     ModelDelegateSkillTerminalProjection,
     ModelTaskDelegatedSavingsSource,
 )
+from omnimarket.nodes.node_projection_savings import savings_amounts
 from omnimarket.nodes.node_projection_savings.handlers.handler_savings import (
     SAVINGS_METHOD_VALUES,
     USAGE_SOURCE_VALUES,
@@ -34,9 +35,6 @@ from omnimarket.nodes.node_projection_savings.handlers.handler_savings_run_ident
     HandlerSavingsRunIdentityFold,
     ModelSavingsRunIdentity,
     ModelSavingsRunIdentityFoldRequest,
-)
-from omnimarket.nodes.node_projection_savings.savings_amounts import (
-    stored_savings_amounts,
 )
 from omnimarket.pricing import DEFAULT_BASELINE_MODEL, build_premium_counterfactual
 from omnimarket.projection.protocol_database import DatabaseAdapter
@@ -275,17 +273,12 @@ class HandlerProjectionSavings:
         """UPSERT a single savings estimate event."""
         now = datetime.now(tz=UTC).isoformat()
         event_timestamp = event.event_timestamp.astimezone(UTC).isoformat()
-        local_cost_usd, cloud_cost_usd, savings_usd = stored_savings_amounts(
-            event.local_cost_usd, event.cloud_cost_usd
-        )
         row: dict[str, object] = {
             "event_timestamp": event_timestamp,
             "session_id": event.session_id,
             "model_local": event.model_local,
             "model_cloud_baseline": event.model_cloud_baseline,
-            "local_cost_usd": local_cost_usd,
-            "cloud_cost_usd": cloud_cost_usd,
-            "savings_usd": savings_usd,
+            **savings_amounts.stored_savings_columns(event),
             "repo_name": event.repo_name,
             "machine_id": event.machine_id,
             "created_at": now,
@@ -338,17 +331,12 @@ class HandlerProjectionSavings:
     ) -> ModelProjectionResult:
         """UPSERT savings_estimates from a typed delegate-skill terminal event."""
         now = datetime.now(tz=UTC).isoformat()
-        local_cost_usd, cloud_cost_usd, savings_usd = stored_savings_amounts(
-            projection.local_cost_usd, projection.cloud_cost_usd
-        )
         row: dict[str, object] = {
             "event_timestamp": projection.event_timestamp.astimezone(UTC).isoformat(),
             "session_id": str(projection.session_id),
             "model_local": projection.model_local,
             "model_cloud_baseline": projection.model_cloud_baseline,
-            "local_cost_usd": local_cost_usd,
-            "cloud_cost_usd": cloud_cost_usd,
-            "savings_usd": savings_usd,
+            **savings_amounts.stored_savings_columns(projection),
             "repo_name": projection.repo_name,
             "machine_id": (
                 str(projection.machine_id)

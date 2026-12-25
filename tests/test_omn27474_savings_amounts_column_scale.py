@@ -97,19 +97,21 @@ class _RecordingAdapter:
 
 
 @pytest.mark.unit
-async def test_writer_binds_amounts_the_table_accepts() -> None:
+async def test_writer_binds_amounts_the_table_accepts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     payload = _canonical_payload(FIRST) | {
         "cumulative_attempt_cost": _TIE_COST,
         "final_attempt_cost": _TIE_COST,
     }
     runner = SavingsProjectionRunner()
     adapter = _RecordingAdapter()
-    runner._db = adapter  # type: ignore[assignment]
+    monkeypatch.setattr(runner, "_db", adapter)
 
     async def _house_tenant(_data: dict[str, object]) -> str:
         return str(HOUSE_TENANT_UUID)
 
-    runner._resolve_row_tenant = _house_tenant  # type: ignore[assignment]
+    monkeypatch.setattr(runner, "_resolve_row_tenant", _house_tenant)
 
     assert await runner.project_event(
         CANONICAL_TOPIC,
@@ -150,7 +152,9 @@ class _RecordingConsumer:
 
 
 @pytest.mark.unit
-async def test_refused_row_is_set_aside_and_the_next_event_projects() -> None:
+async def test_refused_row_is_set_aside_and_the_next_event_projects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     published: list[tuple[str, bytes]] = []
 
     async def _publish(topic: str, value: bytes) -> None:
@@ -159,13 +163,13 @@ async def test_refused_row_is_set_aside_and_the_next_event_projects() -> None:
     runner = SavingsProjectionRunner(publish_fn=_publish)
     adapter = _RefusesFirstRow()
     consumer = _RecordingConsumer()
-    runner._db = adapter  # type: ignore[assignment]
-    runner._consumer = consumer  # type: ignore[assignment]
+    monkeypatch.setattr(runner, "_db", adapter)
+    monkeypatch.setattr(runner, "_consumer", consumer)
 
     async def _house_tenant(_data: dict[str, object]) -> str:
         return str(HOUSE_TENANT_UUID)
 
-    runner._resolve_row_tenant = _house_tenant  # type: ignore[assignment]
+    monkeypatch.setattr(runner, "_resolve_row_tenant", _house_tenant)
     value = json.dumps(_canonical_payload(FIRST)).encode("utf-8")
 
     for offset in (0, 1):
@@ -217,7 +221,7 @@ def test_estimated_event_handler_stores_amounts_at_column_scale(
     )
     db = _UpsertRecorder()
 
-    HandlerProjectionSavings().project(event, db)  # type: ignore[arg-type]
+    HandlerProjectionSavings().project(event, db)
 
     (row,) = db.rows
     assert row["local_cost_usd"] == Decimal("0.000013")
