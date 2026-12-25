@@ -20,6 +20,7 @@ from omnimarket.models.evidence_pipeline.wire.model_evidence_validation_result i
 from omnimarket.models.evidence_pipeline.wire.model_occ_pr_reference import (
     ModelOccPrReference,
 )
+from omnimarket.models.model_projection_request import ModelProjectionRequest
 from omnimarket.nodes.evidence_pipeline_native import (
     TypedEvidenceEvent,
     coerce_evidence_event,
@@ -46,11 +47,12 @@ class HandlerDeploymentEvidenceReducer:
                 "handle() requires a Mapping payload carrying the projection "
                 "database in input_data['_db']"
             )
-        payload = dict(input_data)
-        db_raw = payload.pop("_db", None)
+        db_raw = input_data.get("_db")
         if not isinstance(db_raw, DatabaseAdapter):
             raise TypeError("handle() requires a DatabaseAdapter in input_data['_db']")
-        event = coerce_evidence_event(payload)
+        event = coerce_evidence_event(
+            ModelProjectionRequest.from_injected(input_data).record_payload()
+        )
         return self.project(event, db_raw).model_dump(mode="json")
 
     def project(

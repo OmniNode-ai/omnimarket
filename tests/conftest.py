@@ -264,6 +264,27 @@ def lab_admit_limits(
 
 
 @pytest.fixture(autouse=True)
+def _no_live_model_servers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test asks a real model server for its window or token count (OMN-23885).
+
+    The process's reader answers like a server that states nothing, so only the
+    settings declaration bounds a member. A test of the reading builds its own reader.
+    """
+    from omnimarket.handlers.routing import served_window_reader
+
+    def _states_nothing(*_args: object) -> object:
+        raise ValueError("tests read no live model server")
+
+    monkeypatch.setattr(
+        served_window_reader,
+        "_DEFAULT_READER",
+        served_window_reader.ServedWindowReader(
+            get_json=_states_nothing, post_json=_states_nothing
+        ),
+    )
+
+
+@pytest.fixture(autouse=True)
 def _no_live_exception_runner(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test starts a real repair lane through the host's configured exception runner (OMN-27505)."""
     monkeypatch.delenv("ONEX_EXCEPTION_RUNNER", raising=False)
