@@ -131,6 +131,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
     anthropic_messages,
     transport,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.claude_credit_guard import (
+    ClaudeCreditGuard,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.credential_failover import (
     run_across_credentials,
 )
@@ -682,6 +685,10 @@ class HandlerLlmDelegationCall:
     HTTP call and emits exactly one terminal event.
     """
 
+    def __init__(self, *, credit_guard: ClaudeCreditGuard | None = None) -> None:
+        # OMN-27099: every call on the operator's own Claude keys passes this guard.
+        self._credit_guard = credit_guard or ClaudeCreditGuard()
+
     def _observe_quota(
         self,
         request: ModelLlmDelegationCallRequest,
@@ -859,6 +866,8 @@ class HandlerLlmDelegationCall:
         request: ModelLlmDelegationCallRequest,
         endpoint_url: str,
         event_publisher: Any,
+        *,
+        must_be_counted: bool = False,
     ) -> ModelLlmDelegationCallResult:
         """Execute the call, resolving a customer route's model from its key.
 
@@ -897,12 +906,14 @@ class HandlerLlmDelegationCall:
             return run_across_credentials(
                 request,
                 lambda slot_request: self._execute_call_attempts(
-                    slot_request, endpoint_url, event_publisher
+                    slot_request, endpoint_url, event_publisher, must_be_counted=True
                 ),
             )
         byok = self._customer_byok_row(request, endpoint_url)
         if byok is None:
-            return self._execute_call_once(request, endpoint_url, event_publisher)
+            return self._execute_call_once(
+                request, endpoint_url, event_publisher, must_be_counted=must_be_counted
+            )
         if byok.customer_chooses_model:
             # OMN-20844: the customer chooses this provider's model. A credential
             # with none is refused rather than given a catalogue pick, and a
@@ -927,7 +938,9 @@ class HandlerLlmDelegationCall:
                     EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND,
                     model_not_chosen_message(byok.provider),
                 )
-            return self._execute_call_once(request, endpoint_url, event_publisher)
+            return self._execute_call_once(
+                request, endpoint_url, event_publisher, must_be_counted=must_be_counted
+            )
         if request.model_id == BYOK_MODEL_UNRESOLVED:
             resolved = self._resolve_byok_model(request, byok, exclude=())
             if isinstance(resolved, ModelLlmDelegationCallResult):
@@ -1126,6 +1139,21 @@ class HandlerLlmDelegationCall:
         )
 
     def _execute_call_once(
+        self,
+        request: ModelLlmDelegationCallRequest,
+        endpoint_url: str,
+        event_publisher: Any,
+        *,
+        must_be_counted: bool = False,
+    ) -> ModelLlmDelegationCallResult:
+        """One provider call, behind the spend limit of the operator's Claude keys (OMN-27099)."""
+        return self._credit_guard.run(
+            request,
+            lambda: self._send_call_once(request, endpoint_url, event_publisher),
+            must_be_counted=must_be_counted,
+        )
+
+    def _send_call_once(
         self,
         request: ModelLlmDelegationCallRequest,
         endpoint_url: str,

@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 _EXPORTS: dict[str, str] = {
     "HandlerAgentSession": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_agent_session",
     "HandlerAntigravityArguments": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_delegation_target",
+    "HandlerClaudeApiBackendCall": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_claude_api_backend_call",
     "HandlerClaudeCodeArguments": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_delegation_target",
     "HandlerClaudeCredentialProbe": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_claude_credential_probe",
     "HandlerClaudeGlmArguments": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_delegation_target",
@@ -64,6 +65,9 @@ if TYPE_CHECKING:
     )
     from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_agent_session import (
         HandlerAgentSession as HandlerAgentSession,
+    )
+    from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_claude_api_backend_call import (
+        HandlerClaudeApiBackendCall as HandlerClaudeApiBackendCall,
     )
     from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_claude_credential_probe import (
         HandlerClaudeCredentialProbe as HandlerClaudeCredentialProbe,
@@ -164,6 +168,7 @@ def __dir__() -> list[str]:
 __all__ = [
     "HandlerAgentSession",
     "HandlerAntigravityArguments",
+    "HandlerClaudeApiBackendCall",
     "HandlerClaudeCodeArguments",
     "HandlerClaudeCredentialProbe",
     "HandlerClaudeGlmArguments",

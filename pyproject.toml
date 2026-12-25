@@ -2646,8 +2646,8 @@ module = ["asyncpg", "asyncpg.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-# psycopg2 ships no stubs; scoped to the gate store backend so the existing ignore comments elsewhere stay used.
-module = ["omnimarket.nodes.node_gate_store_effect.handlers.*", "tests.nodes.node_gate_store_effect.*"]
+# psycopg2 ships no stubs; scoped to the gate store backend and the Claude credit counter so the existing ignore comments elsewhere stay used.
+module = ["omnimarket.nodes.node_gate_store_effect.handlers.*", "tests.nodes.node_gate_store_effect.*", "omnimarket.handlers.container.container_claude_credit"]
 disable_error_code = ["import-untyped"]
 
 [[tool.mypy.overrides]]

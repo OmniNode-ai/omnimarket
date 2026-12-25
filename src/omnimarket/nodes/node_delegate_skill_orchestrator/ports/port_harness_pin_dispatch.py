@@ -17,11 +17,19 @@ run's routing decision is read around it, and an ending with no terminal names t
 from __future__ import annotations
 
 import functools
+import logging
+import math
+import time
 from collections.abc import Callable, Mapping
 from typing import Any, cast
 from uuid import UUID
 
 from omnimarket.handlers.routing import routing_tiers_path as rtp
+from omnimarket.handlers.routing.claude_api_credits import (
+    CreditsReader,
+    claude_backend_first,
+    load_claude_api_credits,
+)
 from omnimarket.models.delegation.model_delegation_routing_overlay import (
     ModelDelegationRoutingOverlay,
 )
@@ -46,6 +54,8 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.protocol_delegation
     ProtocolDelegationEventBus,
 )
 
+logger = logging.getLogger(__name__)
+
 
 def _with_signature_of(
     template: Callable[..., Any], target: Callable[..., Any]
@@ -68,10 +78,12 @@ class HarnessPinDispatchPort:
         inner: Any,
         event_bus: ProtocolDelegationEventBus,
         harness_overlay: ModelDelegationRoutingOverlay | None = None,
+        credits: CreditsReader = load_claude_api_credits,
     ) -> None:
         self._inner = inner
         self._event_bus = event_bus
         self._harness_overlay = harness_overlay
+        self._credits = credits
         self._routing_topic = (
             load_runtime_delegation_dispatch_config().topics.routing_decision
         )
@@ -83,16 +95,54 @@ class HarnessPinDispatchPort:
     def inner(self) -> Any:
         return self._inner
 
+    def _overlay(self) -> ModelDelegationRoutingOverlay:
+        return (
+            self._harness_overlay
+            if self._harness_overlay is not None
+            else rtp.load_delegation_routing_overlay()
+        )
+
     def _harness(self) -> HarnessDelegationDispatch:
         return HarnessDelegationDispatch(
             event_bus=self._event_bus,
             config=load_runtime_delegation_dispatch_config(),
-            overlay=(
-                self._harness_overlay
-                if self._harness_overlay is not None
-                else rtp.load_delegation_routing_overlay()
-            ),
+            overlay=self._overlay(),
         )
+
+    async def _claude_first(self, kwargs: dict[str, Any]) -> dict[str, object] | None:
+        """The accepted answer of the Claude backend this class of work is sent to first (OMN-27099).
+
+        None when the setting names no backend for the request, or when the backend refused
+        (its accounts' limit is reached, the counter is not reachable) or its answer was
+        not accepted: the ordinary route then runs with the time that is left.
+        """
+        backend_id = claude_backend_first(kwargs, self._overlay(), self._credits)
+        if backend_id is None:
+            return None
+        started = time.monotonic()
+        answer = await self._harness().dispatch(
+            prompt=kwargs["prompt"],
+            task_type=kwargs["task_type"],
+            correlation_id=kwargs["correlation_id"],
+            wait=True,
+            execution_timeout_seconds=kwargs["execution_timeout_seconds"],
+            tenant_id=kwargs["tenant_id"],
+            backend_id=backend_id,
+            attribution=kwargs.get("attribution"),
+        )
+        if answer.get("status") == "completed" and answer.get("quality_gate_passed"):
+            return answer
+        logger.warning(
+            "claude backend %s gave no accepted answer for %s (%s); the ordinary route runs",
+            backend_id,
+            kwargs["correlation_id"],
+            answer.get("error_message"),
+        )
+        spent = math.ceil(time.monotonic() - started)
+        kwargs["execution_timeout_seconds"] = max(
+            1, kwargs["execution_timeout_seconds"] - spent
+        )
+        return None
 
     async def _dispatch(self, **kwargs: Any) -> dict[str, object]:
         backend_id: str | None = kwargs.get("backend_id")
@@ -114,6 +164,10 @@ class HarnessPinDispatchPort:
                 backend_id=backend_id,
                 attribution=attribution,
             )
+        if backend_id is None:
+            answered = await self._claude_first(kwargs)
+            if answered is not None:
+                return answered
         if not kwargs.get("wait"):
             return cast("dict[str, object]", await self._inner.dispatch(**kwargs))
         # OMN-18925: the injected port waits for the terminal alone, so the run's

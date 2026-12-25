@@ -140,13 +140,19 @@ def run_across_credentials(
             "error_message": (
                 f"credentials_exhausted: every credential of {request.provider} "
                 f"was refused or absent ({summary}); add credit or a key, then "
-                "run again"
+                f"run again{_last_reason(last)}"
             ),
             "credential_refusal": None,
             "credential_slot": None,
             "credential_slots_tried": tuple(tried),
         }
     )
+
+
+def _last_reason(last: ModelLlmDelegationCallResult | None) -> str:
+    """The last slot's own refusal, when the spend limit refused it (OMN-27099)."""
+    message = (last.error_message if last is not None else None) or ""
+    return f"; {message}" if message.startswith("claude_credit_") else ""
 
 
 def _empty(request: ModelLlmDelegationCallRequest) -> ModelLlmDelegationCallResult:

@@ -208,6 +208,16 @@ def declares_harness(overlay: ModelDelegationRoutingOverlay, backend_id: str) ->
     return backend is not None and backend.kind is EnumDelegationBackendKind.HARNESS
 
 
+def declares_claude_api(
+    overlay: ModelDelegationRoutingOverlay, backend_id: str
+) -> bool:
+    """True when the routing overlay declares ``backend_id`` a Claude API backend (OMN-27099)."""
+    return (
+        overlay.claude_api is not None
+        and overlay.claude_api.backend(backend_id) is not None
+    )
+
+
 class HarnessDelegationDispatch:
     """Publishes one harness-execute command and awaits the handler's result."""
 
@@ -233,8 +243,11 @@ class HarnessDelegationDispatch:
         self._local_harness = local_harness
 
     def admits(self, backend_id: str | None) -> bool:
-        """True when the overlay declares ``backend_id`` as a harness backend."""
-        return backend_id is not None and declares_harness(self._overlay, backend_id)
+        """True when the overlay declares ``backend_id`` as a harness or a Claude API backend (OMN-27099)."""
+        return backend_id is not None and (
+            declares_harness(self._overlay, backend_id)
+            or declares_claude_api(self._overlay, backend_id)
+        )
 
     async def _settle_by_sign_in(
         self, request: ModelHarnessBackendCallRequest, backend_id: str
@@ -394,6 +407,7 @@ class HarnessDelegationDispatch:
 
 __all__ = [
     "HarnessDelegationDispatch",
+    "declares_claude_api",
     "declares_harness",
     "harness_call_request",
     "terminal_from_result",
