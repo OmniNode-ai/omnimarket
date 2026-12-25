@@ -34,6 +34,8 @@ dod_evidence:
       - label: AC1
         criterion_hash: "701da7ae06326f93dcf637addb3d5028a66e9006f3eed19de161a45fd8790d1f"
         proposed_by: "lane=q-laterows-2118"
+        accepted_by: "landing-L70825"
+        accepted_at: "2026-12-25T20:43:03Z"
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_work_ledger_host_mirror_effect/test_omn28310_late_row.py -q
