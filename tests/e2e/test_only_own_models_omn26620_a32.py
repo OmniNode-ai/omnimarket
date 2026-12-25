@@ -75,7 +75,7 @@ def _switch(machine: _Machine, before: str, after: str) -> None:
 def test_ac220_after_the_switch_no_provider_gets_a_task(
     machine: _Machine, model: Callable[..., _Model]
 ) -> None:
-    """Y5, Y11."""
+    """Y5."""
     own, theirs = model(OWN), model(THEIRS)
     machine.add(own)
     _add_provider(machine, theirs)
@@ -92,7 +92,15 @@ def test_ac220_after_the_switch_no_provider_gets_a_task(
     assert not theirs.asked
     assert own.asked
 
-    own.asked.clear()
+
+def test_ac220_pressed_again_the_switch_lets_the_provider_back(
+    machine: _Machine, model: Callable[..., _Model]
+) -> None:
+    """Y11."""
+    own, theirs = model(OWN), model(THEIRS)
+    machine.add(own)
+    _add_provider(machine, theirs)
+    _switch(machine, "Use only my models", "Allow cloud models again")
     _switch(machine, "Allow cloud models again", "Use only my models")
     code, _, _ = machine.delegate()
     assert (code, len(theirs.asked), len(own.asked)) == (0, 1, 0)
