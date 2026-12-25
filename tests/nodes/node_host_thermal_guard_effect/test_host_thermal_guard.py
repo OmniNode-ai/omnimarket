@@ -25,6 +25,7 @@ from omnimarket.nodes.node_host_thermal_guard_effect.adapters import (
     FileHoldStore,
     InMemoryLaneCutter,
     InMemorySensors,
+    InMemoryThermalAlarm,
 )
 from omnimarket.nodes.node_host_thermal_guard_effect.handlers import (
     HandlerHostThermalGuard,
@@ -168,6 +169,7 @@ def test_a_hold_writes_the_hold_file_and_leaves_the_run_folder_mode_as_it_is(
         FileEpisodeStore(guard_dir, overlay.episode_file),
         __import__(f"{NODE}.adapters", fromlist=["x"]).InMemoryLedgerAppender(),
         InMemoryLaneCutter(),
+        InMemoryThermalAlarm(),
     )
     result = handler.handle(ModelHostThermalGuardRequest(host="lab-a", overlay=overlay))
     assert result.action == "hold"
