@@ -171,7 +171,8 @@ def _compute_contract(spec: ModelCodegenSpec, contract_yaml: str) -> str:
 
 def _compute_metadata(spec: ModelCodegenSpec) -> str:
     package_dir = f"node_{package_stem(spec.node_name)}"
-    words = package_stem(spec.node_name).replace("_", " ").title()
+    stem = package_stem(spec.node_name).removesuffix("_compute")
+    words = stem.replace("_", " ").title()
     return _yaml(
         {
             "name": package_dir,
@@ -233,13 +234,28 @@ def render_contract(spec: ModelCodegenSpec, contract_yaml: str) -> str:
     return header + yaml.safe_dump(merged, default_flow_style=False, sort_keys=False)
 
 
-def _wrapped_models_import(spec: ModelCodegenSpec, source_text: str) -> str:
-    """One name per line with a trailing comma, a form the formatter keeps whatever the names' length."""
+def _formatted_handler(spec: ModelCodegenSpec, source_text: str) -> str:
+    """The program's long lines, one name per line with a trailing comma: a form the formatter keeps at any length."""
     stem = package_stem(spec.node_name)
     request, result = model_names(spec)
-    line = f"from ..models.model_{stem} import {request}, {result}\n"
-    wrapped = f"from ..models.model_{stem} import (\n    {request},\n    {result},\n)\n"
-    return source_text.replace(line, wrapped, 1)
+    method = spec.handler_method
+    wrapped = (
+        (
+            f"from ..models.model_{stem} import {request}, {result}\n",
+            f"from ..models.model_{stem} import (\n    {request},\n    {result},\n)\n",
+        ),
+        (
+            f"    def {method}(self, request: {request}) -> {result}:\n",
+            f"    def {method}(\n        self,\n        request: {request},\n    ) -> {result}:\n",
+        ),
+        (
+            f"def decide(request: {request}) -> {result}:\n",
+            f"def decide(\n    request: {request},\n) -> {result}:\n",
+        ),
+    )
+    for line, broken in wrapped:
+        source_text = source_text.replace(line, broken, 1)
+    return source_text
 
 
 def _topic_test(spec: ModelCodegenSpec) -> str:
@@ -256,20 +272,20 @@ def _topic_test(spec: ModelCodegenSpec) -> str:
         "import yaml\n"
         "\n"
         f"from omnimarket.nodes.node_{stem}.handlers import (\n"
-        f"    handler_{stem},\n"
+        f"    handler_{stem} as handler_module,\n"
         ")\n"
         "\n"
-        "_TOPIC = (\n"
-        f'    "{spec.terminal_topic}"\n'
-        ")\n"
+        "_TOPICS = [\n"
+        f'    "{spec.terminal_topic}",\n'
+        "]\n"
         "\n"
         "\n"
         "def test_contract_names_the_published_topic() -> None:\n"
-        f"    path = Path(handler_{stem}.__file__).parents[1]\n"
+        "    path = Path(handler_module.__file__).parents[1]\n"
         '    text = (path / "contract.yaml").read_text(encoding="utf-8")\n'
         "    contract = yaml.safe_load(text)\n"
-        '    assert contract["event_bus"]["publish_topics"] == [_TOPIC]\n'
-        '    assert contract["terminal_event"] == _TOPIC\n'
+        '    assert contract["event_bus"]["publish_topics"] == _TOPICS\n'
+        '    assert contract["terminal_event"] == _TOPICS[0]\n'
         '    assert list(contract["outputs"]) == [\n'
         f"{outputs}"
         "    ]\n"
@@ -310,7 +326,7 @@ def render_package(
             f"{_SPDX}"
             f'"""Handler of {package_dir}."""\n'
             "\n"
-            f"{_wrapped_models_import(spec, source_text)}"
+            f"{_formatted_handler(spec, source_text)}"
         )
         models_init = f'{_SPDX}"""Models."""\n'
         models = f'{_SPDX}"""Models of {package_dir}."""\n\n{models_source}'
