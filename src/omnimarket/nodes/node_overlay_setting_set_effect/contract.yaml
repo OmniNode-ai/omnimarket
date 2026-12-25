@@ -569,6 +569,15 @@ settable_settings:
     document_model: "omnimarket.nodes.node_delegate_skill_orchestrator.models.model_handler_execution_budget:ModelDelegationReaperConfig"
     first_document: {}
     whole_document: true
+  # OMN-28148: the read cadence of a delivery that lost its claim. A record is the whole block and replaces the node
+  # contract's default at the next runtime start; with no record the contract's value holds.
+  - overlay_id: delegation_losing_claim
+    loader_asserted: false
+    key: cadence
+    path: cadence
+    document_model: "omnimarket.nodes.node_delegate_skill_orchestrator.models.model_handler_execution_budget:ModelDelegationLosingClaimConfig"
+    first_document: {}
+    whole_document: true
   # OMN-27465: a site's per-class delegation execution budget. With no record, or no entry for a class, the task class
   # contract holds. A changed entry is read by the next budget resolution.
   - overlay_id: delegation_budgets
