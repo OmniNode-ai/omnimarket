@@ -16,6 +16,7 @@ from omnimarket.nodes.node_host_thermal_guard_effect.adapters import (
     InMemoryLaneCutter,
     InMemoryLedgerAppender,
     InMemorySensors,
+    InMemoryThermalAlarm,
 )
 from omnimarket.nodes.node_host_thermal_guard_effect.handlers import (
     HandlerHostThermalGuard,
@@ -58,6 +59,8 @@ class Rig:
         self.appender: ProtocolLedgerAppender = self.ledger
         self.cutter = InMemoryLaneCutter()
         self.reading = ModelThermalReading("", 40.0, ())
+        self.alarm = InMemoryThermalAlarm()
+        self.sensors_on_card: tuple | None = ()
 
     def run(
         self,
@@ -75,11 +78,12 @@ class Rig:
         else:
             reading = ModelThermalReading("", hottest, ())
         handler = HandlerHostThermalGuard(
-            InMemorySensors(reading),
+            InMemorySensors(reading, on_card=self.sensors_on_card),
             self.holds,
             self.episodes,
             self.appender,
             self.cutter,
+            self.alarm,
             lambda: self.now,
         )
         return handler.handle(
