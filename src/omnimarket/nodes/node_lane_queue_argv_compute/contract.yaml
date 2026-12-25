@@ -92,5 +92,9 @@
   ],
   "runtime_profiles": [
     "main"
-  ]
+  ],
+  "caller_owed": {
+    "ticket": "OMN-21414",
+    "criterion": "AC5"
+  }
 }
