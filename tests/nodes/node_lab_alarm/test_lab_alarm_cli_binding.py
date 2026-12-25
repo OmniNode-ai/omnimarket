@@ -46,6 +46,7 @@ _OPERATIONS = {
     "node_unreachable",
     "handoff_refusal_unanswered",
     "house_route_drift",
+    "workflow_silent",
     "idle_runner_waiting_job",
 }
 _BOOT_INJECTABLE = {"event_bus", "container", "ownership_query"}

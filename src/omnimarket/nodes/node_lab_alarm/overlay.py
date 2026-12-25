@@ -199,6 +199,7 @@ SCHEDULABLE_VERBS = (
     "stale-indeterminate",
     "alarm-digest",
     "hygiene-last-run-stale",
+    "workflow-silent",
 )
 
 
@@ -565,6 +566,34 @@ class ModelDelegationChainCanarySettings(BaseModel):
     persistence: ModelConditionPersistence
 
 
+class ModelWatchedWorkflow(BaseModel):
+    """One workflow the workflow-silent condition expects to succeed inside a bound."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: ``owner/name`` of the repository.
+    repository: str = Field(min_length=1)
+    #: The workflow file.
+    workflow: str = Field(min_length=1)
+    branch: str = Field(min_length=1)
+    #: The triggering events whose runs count.
+    events: tuple[str, ...] = Field(min_length=1)
+    #: How long the workflow may go without a successful run.
+    max_age_seconds: float = Field(gt=0)
+    #: Completed runs read per event, newest first.
+    per_page: int = Field(ge=1)
+    timeout_seconds: float = Field(gt=0)
+
+
+class ModelWorkflowSilentSettings(BaseModel):
+    """The workflow-silent condition (OMN-21895): the watched workflows and the persistence bound."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    workflows: tuple[ModelWatchedWorkflow, ...] = Field(min_length=1)
+    persistence: ModelConditionPersistence
+
+
 class ModelWorkLedgerProjectionStaleSettings(BaseModel):
     """The work-ledger projection condition (OMN-24400): the ledger file against the projection's newest row."""
 
@@ -701,6 +730,8 @@ class ModelLabAlarmOverlay(BaseModel):
     k3s_datastore: ModelK3sDatastoreSettings | None = None
     #: Read by the node-unreachable verbs alone; absent, the other verbs run and these refuse it themselves.
     node_unreachable: ModelNodeUnreachableSettings | None = None
+    #: Read by the workflow-silent verbs alone; absent, the other verbs run and these refuse it themselves.
+    workflow_silent: ModelWorkflowSilentSettings | None = None
     #: Read by the house-route-drift verbs alone; absent, the other verbs run and these refuse it themselves.
     house_route_drift: ModelHouseRouteDriftSettings | None = None
     #: Read by the idle-runner-waiting-job verbs alone; absent, the other verbs run and these refuse it themselves.
@@ -784,6 +815,8 @@ __all__ = [
     "ModelStaleIndeterminateSettings",
     "ModelVerdictRecordSettings",
     "ModelWatchedCondition",
+    "ModelWatchedWorkflow",
     "ModelWorkLedgerProjectionStaleSettings",
+    "ModelWorkflowSilentSettings",
     "load_overlay",
 ]

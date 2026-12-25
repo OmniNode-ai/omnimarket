@@ -105,3 +105,10 @@ dod_evidence:
     cwd: .
   binds_ac:
   - AC6
+- id: dod-omn21895-workflow-silent
+  description: A watched workflow with no successful run inside its overlay bound is one lab alarm, and an unreadable run list is INDETERMINATE. Binds no criterion, since the schedule half of the appended criterion is not delivered.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_workflow_silent_omn21895.py -q
+    cwd: ${OMNI_HOME}/omnimarket

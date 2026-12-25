@@ -315,6 +315,22 @@ condition_schedules:
         scheduler: systemd-user
         venv: examplepkg/.venv
         environment: {}
+  workflow-silent:
+    unit_name: example-lab-alarm-workflow-silent
+    launchd_label: example.lab-alarm-workflow-silent
+    state_directory: .onex_state/lab-alarm
+    interval_seconds: 900
+    timeout_seconds: 120
+    hosts:
+      - name: example-mac
+        scheduler: launchd
+        venv: examplepkg/.venv
+        environment:
+          EXAMPLE_SETTING: $OMNI_HOME/example
+      - name: example-linux
+        scheduler: systemd-user
+        venv: examplepkg/.venv
+        environment: {}
   delegation-chain-canary:
     unit_name: example-lab-alarm-delegation-chain-canary
     launchd_label: example.lab-alarm-delegation-chain-canary
@@ -544,3 +560,17 @@ condition_schedules:
         scheduler: systemd-user
         venv: examplepkg/.venv
         environment: {}
+# The workflow-silent condition (OMN-21895). Needed by the workflow-silent verbs only. Each listed workflow must have a
+# successful run of one of its events inside max_age_seconds.
+workflow_silent:
+  workflows:
+    - repository: example-org/example-repo
+      workflow: example-train.yml
+      branch: main
+      events: [repository_dispatch, workflow_dispatch]
+      max_age_seconds: 86400
+      per_page: 20
+      timeout_seconds: 45
+  persistence:
+    persist_runs: 1
+    streak_path: .onex_state/lab-alarm/workflow-silent-streaks.json

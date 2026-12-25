@@ -122,6 +122,11 @@ description: >
   successful read; OK when every Ready kubelet answered; INDETERMINATE when a read was not made (no permission, the API
   server down, no node list), never healthy.
 
+  The workflow-silent condition (HandlerWorkflowSilent, verb workflow-silent, OMN-21895) reads the completed runs of each
+  workflow the overlay lists through the GitHub gateway node. It is ALARM for each workflow with no successful run of its
+  admitted events inside its max_age_seconds, one subject per workflow, cleared by its next good read; OK when every one has
+  succeeded inside its bound; INDETERMINATE when a run list cannot be read and nothing else alarms.
+
   The idle-runner-waiting-job condition (HandlerIdleRunnerWaitingJob, verb idle-runner-waiting-job, OMN-28201) reads the
   organization's runners once (the write node's runner_list) and each overlay repository's queued jobs once (the gateway
   node's workflow_runs and run_jobs, capped by the overlay, oldest runs first). It is ALARM when a job asking for one of
@@ -216,6 +221,10 @@ cli_handlers:
     handler:
       name: HandlerNodeUnreachable
       module: omnimarket.nodes.node_lab_alarm.handlers.handler_node_unreachable
+  - operation: workflow_silent
+    handler:
+      name: HandlerWorkflowSilent
+      module: omnimarket.nodes.node_lab_alarm.handlers.handler_workflow_silent
   - operation: house_route_drift
     handler:
       name: HandlerHouseRouteDrift
@@ -341,6 +350,10 @@ topics:
   node_unreachable_run_started: onex.evt.omnimarket.lab-alarm-node-unreachable-started.v1
   node_unreachable_run_completed: onex.evt.omnimarket.lab-alarm-node-unreachable-completed.v1
   node_unreachable_run_failed: onex.evt.omnimarket.lab-alarm-node-unreachable-failed.v1
+  workflow_silent_requested: onex.cmd.omnimarket.lab-alarm-workflow-silent-requested.v1
+  workflow_silent_run_started: onex.evt.omnimarket.lab-alarm-workflow-silent-started.v1
+  workflow_silent_run_completed: onex.evt.omnimarket.lab-alarm-workflow-silent-completed.v1
+  workflow_silent_run_failed: onex.evt.omnimarket.lab-alarm-workflow-silent-failed.v1
   house_route_drift_requested: onex.cmd.omnimarket.lab-alarm-house-route-drift-requested.v1
   house_route_drift_run_started: onex.evt.omnimarket.lab-alarm-house-route-drift-started.v1
   house_route_drift_run_completed: onex.evt.omnimarket.lab-alarm-house-route-drift-completed.v1
@@ -383,6 +396,9 @@ externally_consumed_topics:
   - onex.evt.omnimarket.lab-alarm-node-unreachable-started.v1
   - onex.evt.omnimarket.lab-alarm-node-unreachable-completed.v1
   - onex.evt.omnimarket.lab-alarm-node-unreachable-failed.v1
+  - onex.evt.omnimarket.lab-alarm-workflow-silent-started.v1
+  - onex.evt.omnimarket.lab-alarm-workflow-silent-completed.v1
+  - onex.evt.omnimarket.lab-alarm-workflow-silent-failed.v1
   - onex.evt.omnimarket.lab-alarm-house-route-drift-started.v1
   - onex.evt.omnimarket.lab-alarm-house-route-drift-completed.v1
   - onex.evt.omnimarket.lab-alarm-house-route-drift-failed.v1
@@ -501,6 +517,8 @@ alarm_sources:
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_k3s_datastore.py:47}
   - {condition: node_unreachable, severity: page, review_name: "none (a Ready lab node whose kubelet the API server cannot reach)", basis: default, posts_via: router, operation: node_unreachable,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_node_unreachable.py:43}
+  - {condition: workflow_silent, severity: digest, review_name: "none (a watched workflow with no successful run inside its bound)", basis: default, posts_via: router, operation: workflow_silent,
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_workflow_silent.py:44}
   - {condition: idle_runner_waiting_job, severity: fix-cause, review_name: none (CI runners of one label idle while jobs of another wait past the bound), basis: default, posts_via: router, operation: idle_runner_waiting_job,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_idle_runner_waiting_job.py:45,
      cause: "idle runners of one label cannot take another label's jobs (15 merge queue runners idle, 196 runs queued, 2026-12-23T00:55Z); move capacity or relabel"}

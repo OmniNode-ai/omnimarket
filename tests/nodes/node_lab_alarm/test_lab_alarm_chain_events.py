@@ -328,6 +328,7 @@ def test_the_example_overlay_loads_and_a_missing_or_extra_key_is_refused() -> No
                 "k3s_datastore",
                 "node_unreachable",
                 "house_route_drift",
+                "workflow_silent",
                 "idle_runner_waiting_job",
                 "handoff_refusal_unanswered",
                 "hygiene_last_run_stale",

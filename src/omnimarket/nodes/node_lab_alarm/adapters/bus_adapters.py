@@ -48,6 +48,7 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_chain_can
 )
 from omnimarket.nodes.node_lab_alarm.overlay import (
     ModelDelegationChainCanarySettings,
+    ModelWatchedWorkflow,
     ModelWorkLedgerProjectionStaleSettings,
 )
 from omnimarket.nodes.node_lab_alarm.protocols import (
@@ -69,7 +70,7 @@ class GatewayCanaryRunSource:
 
     def __init__(
         self,
-        settings: ModelDelegationChainCanarySettings,
+        settings: ModelDelegationChainCanarySettings | ModelWatchedWorkflow,
         client: ProtocolGatewayReader | None = None,
     ) -> None:
         self._settings = settings
