@@ -59,6 +59,11 @@ requirements:
     acceptance:
       - id: "AC25"
         statement: "AC25: isolated: the net unit installer writes a packaged service's drop-in only into that service's drop-in directory, reloads systemd, restarts no running service and starts it only when it is enabled and down -- falsifier: uv run pytest tests/nodes/node_host_installer_net_units/test_host_net_units_service_dropin_omn28167.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28167-append-keeps-up"
+    statement: "The work record's append serve stores rows faster than the lab writes them."
+    acceptance:
+      - id: "AC26"
+        statement: "AC26: isolated: an append starts no process for its row events, reads the stored request ids once and then only the rows committed since, keeps one database connection for the next append, and still stores each request once, whichever host stored it before -- falsifier: uv run pytest tests/unit/work_ledger_bus/test_append_speed_omn28167.py tests/unit/work_ledger_bus/test_append_held_connection_omn20275.py fails at the merge base"
   - id: "req-omn28167-ledger-alarm-live-age"
     statement: "The work ledger alarm judges the live source and is never silent about it."
     acceptance:
@@ -183,6 +188,17 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_host_installer_net_units/test_host_net_units_service_dropin_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-append-keeps-up"
+    description: >-
+      The appender runs in the serve's process; the stored request ids are read once and then only for new rows, a row
+      another host stored is found, a renumbered row falls back to the search; a second append logs in no second time,
+      a step that lands nothing frees the lock, and a dropped connection is opened again without a double row.
+    source: "manual"
+    binds_ac: ["AC26"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/work_ledger_bus/test_append_speed_omn28167.py tests/unit/work_ledger_bus/test_append_held_connection_omn20275.py tests/unit/work_ledger_bus/test_database_serve_pair.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28167-ledger-alarm-live-age"
     description: >-

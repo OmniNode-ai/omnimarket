@@ -8,8 +8,9 @@ summary: >-
   views already existed in an older column shape. A lexical predecessor, 0009b, drops them while 0010 is not recorded
   as applied. A second predecessor, 0000z of node_projection_delegation_inference_response, keeps 0001 from re-adding
   its singleton check over a table already re-keyed per tenant. The ticket's own AC1 and AC2 concern the projection writers' database binding and are not proved here, so this
-  change delivers neither; AC3 below is this change's own and restates no part of AC1 or AC2.
-delivers: ["AC3"]
+  change delivers neither; AC3 below is this change's own and restates no part of AC1 or AC2. A later change adds AC4:
+  on cloud dev the savings writer, once started, stopped on one delegation event whose row the amounts check refused.
+delivers: ["AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -20,6 +21,13 @@ requirements:
     acceptance:
       - id: "AC3"
         statement: "AC3: the delegation dashboard views apply over an older view shape and the inference-response table replays 0001 over its tenant-rekeyed shape, on a scratch Postgres, and each new test fails without its predecessor migration -- falsifier: uv run pytest tests/nodes/test_delegation_dashboard_views_stale_shape_omn27064.py tests/nodes/test_inference_response_rekeyed_replay_omn27064.py -q"
+  - id: "req-omn27064-one-refused-row-does-not-stop-the-writer"
+    statement: >-
+      The savings writer stores amounts the table rule accepts, and a row the database refuses never stops the events
+      after it.
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: a savings row whose costs carry more than six decimals is stored under the table amounts rule, and a row the database check refuses goes to the writer dead-letter topic with the constraint named and the next event is projected -- falsifier: uv run pytest -q tests/test_omn27474_savings_amounts_column_scale.py tests/test_projection_error_classification_omn13634.py"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -59,4 +67,15 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27064 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/test_delegation_dashboard_views_stale_shape_omn27064.py tests/nodes/test_inference_response_rekeyed_replay_omn27064.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27064-refused-row-set-aside"
+    description: >-
+      A cost finer than six decimals is stored by both savings writers under the amounts check, a refused row is
+      dead-lettered with its source offset and the next event projects, and a check violation classifies as POISON.
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/test_omn27474_savings_amounts_column_scale.py tests/test_projection_error_classification_omn13634.py -q --no-cov"
         cwd: "."
