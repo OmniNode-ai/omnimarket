@@ -102,8 +102,13 @@ def test_each_stage_is_written_before_a_pass_that_dies_in_the_backfill(
     assert stages == [
         "lanes-read",
         "placement-start",
+        "line",
+        "line",
+        "line",
         "placement-done",
         "backfill-start",
+        # The rows are flushed in a ``finally``, so this step is written as the pass dies (OMN-28006).
+        "report",
     ]
     assert "placement-done leased=3 placed=3" in err
 

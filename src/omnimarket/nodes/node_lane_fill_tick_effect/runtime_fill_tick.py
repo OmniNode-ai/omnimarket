@@ -25,7 +25,8 @@ import argparse
 import json
 import shlex
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, cast
@@ -211,6 +212,23 @@ def _write_last_run(
     scratch.replace(target)
 
 
+@contextmanager
+def _report_step(
+    stage: Callable[[str], None], clock: Callable[[], datetime], step: str
+) -> Iterator[list[str]]:
+    """One ``STAGE report`` line for a step after the floor step; the body may replace the result it names."""
+    said = ["ok"]
+    began = clock()
+    try:
+        yield said
+    except BaseException as exc:
+        said[0] = f"error:{type(exc).__name__}"
+        raise
+    finally:
+        took = (clock() - began).total_seconds()
+        stage(f"report step={step} result={said[0]} took_s={took:.1f}")
+
+
 def lane_reader(
     config: Mapping[str, Any], queue: HandlerFloorFillWorkQueue, env: Mapping[str, str]
 ) -> ProtocolLaneRowsReader:
@@ -338,8 +356,12 @@ def lane_launcher(
     last_start: datetime,
     report: WaitingReport,
     batch: LedgerRowBatch,
+    stage: Callable[[str], None],
 ) -> ProtocolLaneLauncher:
     bounds = ModelLaneQueueBounds.model_validate(config["bounds"])
+
+    def line_done(lane: str, outcome: str, seconds: float) -> None:
+        stage(f"line lane={lane} result={outcome} took_s={seconds:.1f}")
 
     def launch(
         plan: ModelLaneQueuePlan, place: Placer, fill: int, limit: int, /
@@ -358,6 +380,7 @@ def lane_launcher(
             empty_endings=empty_endings_reader(config, env, now, queue)
             if plan.take
             else None,
+            on_line=line_done,
         )
 
     return launch
@@ -607,6 +630,7 @@ def main(
             *given,
         )
     memory = pass_memory_settings()
+    stage = stage_writer(memory, clock)
     try:
         if store is None:
             from omnimarket.nodes.node_floor_fill_orchestrator.runtime_floor_fill_work_queue import (
@@ -662,7 +686,9 @@ def main(
                 )
             ),
             plan=lane_planner(config, queue, env, clock, placer_id, report, batch),
-            launch=lane_launcher(config, queue, env, clock, last_start, report, batch),
+            launch=lane_launcher(
+                config, queue, env, clock, last_start, report, batch, stage
+            ),
             now=clock(),
             lookback_seconds=ModelLaneQueueBounds.model_validate(
                 config["bounds"]
@@ -693,7 +719,7 @@ def main(
             read_p0=lambda: p0_waiting(queue),
             read_previous=lambda: previous_pass(queue),
             keep_previous=lambda mark: keep_pass(queue, mark),
-            stage=stage_writer(memory, clock),
+            stage=stage,
             runner_fit=lambda: runners_that_fit(memory),
             stored_min_lanes=config["lane_bounds"]["min_lanes"],
             stored_max_lanes=config["lane_bounds"]["max_lanes"],
@@ -702,7 +728,9 @@ def main(
             result = handler.handle(request)
         finally:
             # After the placements, so no row holds back a start; written also when the pass fails part way.
-            batch.flush()
+            with _report_step(stage, clock, "ledger-rows") as said:
+                if lost := batch.flush():
+                    said[0] = f"lost:{lost}"
     except (ValueError, OSError, RuntimeError, NodeOverlayError) as exc:
         result = _refusal_result(
             args.min_lanes,
@@ -711,8 +739,12 @@ def main(
         )
     # After the pass, refused ones included: the parent lane hears which lines it left waiting or closed.
     if report is not None:
-        result = report(result)
-    return finish(result, state_dir)
+        with _report_step(stage, clock, "waiting-report") as said:
+            result = report(result)
+            if result.waiting_report_failed:
+                said[0] = "failed"
+    with _report_step(stage, clock, "last-run"):
+        return finish(result, state_dir)
 
 
 if __name__ == "__main__":

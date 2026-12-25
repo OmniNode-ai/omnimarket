@@ -1052,6 +1052,7 @@ def launch_tick(
     limit: int | None = None,
     already_met: AlreadyMet | None = None,
     empty_endings: EmptyEndings | None = None,
+    on_line: Callable[[str, str, float], None] | None = None,
 ) -> ModelLaneQueueLaunch:
     """Place the leased lines and settle each, until ``start_by``: no placement starts after it, and its line goes back
     uncounted. Lines start until ``fill`` are placed (every leased one when it is None), so a run may lease more lines than its
@@ -1060,7 +1061,8 @@ def launch_tick(
     so more lines are tried side by side and the run may pass ``fill`` by the lines already in flight, never ``limit``. A worker that finishes a line takes the next leased one, so a refused line costs only its own attempt. Once
     ``bounds.max_stop_answers_in_a_row`` placements in a row find no host, or that this host cannot place, the lines not
     yet started go back; a placed line starts the count again. A host-pinned line that finds no host asked one host
-    only, so it is not counted."""
+    only, so it is not counted. ``on_line`` is told each leased line's lane, outcome and seconds spent on it, the wait for a
+    free slot not counted."""
     if bounds.max_parallel is None:
         raise LaneQueueError(
             "max_parallel was not read from the settings store: nothing is placed"
@@ -1073,20 +1075,33 @@ def launch_tick(
     target = plan.leased if fill is None else fill
     room = _Room(target, target if limit is None else limit)
 
+    def told(lane: str, outcome: str, began: datetime | None) -> None:
+        if on_line is not None and began is not None:
+            on_line(lane, outcome, (now() - began).total_seconds())
+
+    def clocked() -> datetime | None:
+        return None if on_line is None else now()
+
     def one(lane: str) -> ModelLaneQueuePlacement:
         if not room.take():
+            began = clocked()
             queue.release(lane, plan.placer, RUN_FULL, counted=False)
+            told(lane, "release", began)
             return ModelLaneQueuePlacement(
                 lane=lane, outcome="release", reason=RUN_FULL
             )
         held = False
+        outcome = "error"
+        began = clocked()
         try:
             settled = tried(lane)
+            outcome = settled.outcome
             # A placement that gave no answer may have started its lane, so its slot stays taken.
-            held = settled.outcome in ("placed", "unsettled")
+            held = outcome in ("placed", "unsettled")
             return settled
         finally:
             room.settle(placed=held)
+            told(lane, outcome, began)
 
     def count(verdict: ModelPlacementVerdict, host: str) -> None:
         nonlocal stop_answers

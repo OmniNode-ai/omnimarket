@@ -8,7 +8,7 @@ summary: >-
   queue's placement settings, the running lanes over the ledger bus, this host's runner and the runner's secrets, prints
   FILL DRY-RUN with the room a real pass would take, and leases and places nothing. The pod's image, environment and Secret
   references are the lab cluster manifests' change; the proof on the lab cluster and the first real pass are later obligations.
-delivers: ["AC4"]
+delivers: ["AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -18,6 +18,11 @@ requirements:
     acceptance:
       - id: "AC4"
         statement: "AC4: a --dry-run pass of the fill-tick node reads the placement settings, the running lanes, the runner and the runner's secrets, prints FILL DRY-RUN with the room, and leases and places nothing -- falsifier: uv run pytest tests/nodes/node_lane_fill_tick_effect -q -k dry_run"
+  - id: "req-omn28006-stage-timing"
+    statement: "the cost of a pass can be read from its log"
+    acceptance:
+      - id: "AC5"
+        statement: "AC5: one fill-tick pass writes a timed STAGE line for each leased queue line and for each report step after backfill, naming its duration and its result, and what is placed does not change -- falsifier: uv run pytest tests/nodes/node_lane_fill_tick_effect -q -k stage_timing"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -35,6 +40,17 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov -p no:randomly -k dry_run"
+        cwd: "."
+  - id: "dod-omn28006-ac5-stage-timing"
+    description: >-
+      The pass through main with the queue's store, the ledger read and the runner faked: one timed STAGE line per leased
+      line and per report step, a refused pass included, and the same lines placed. At the merge base none is written.
+    source: "manual"
+    binds_ac: ["AC5"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov -p no:randomly -k stage_timing"
         cwd: "."
   - id: "dod-omn28006-integration-proof"
     description: >-
