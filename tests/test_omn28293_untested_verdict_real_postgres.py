@@ -99,3 +99,19 @@ async def test_skill_terminal_row_reads_by_whether_a_test_ran(tested: bool) -> N
         assert row["quality_gate_passed"] is None
         assert row["actual_score"] is None
         assert row["content_verdict"] == "undetermined"
+
+
+@pytest.mark.integration
+async def test_first_write_of_an_untested_terminal_is_undetermined() -> None:
+    cid = str(uuid4())
+    async with _provisioned_runner(_base_dsn()) as (runner, admin_conn, _schema):
+        assert await runner.project_event(
+            runner._topic_delegate_skill_completed,
+            _skill_terminal(cid, tested=False),
+            MessageMeta(partition=0, offset=0, fallback_id=cid),
+        )
+        row = await admin_conn.fetchrow(_SELECT, cid)
+    assert row is not None
+    assert row["quality_gate_passed"] is None
+    assert row["actual_score"] is None
+    assert row["content_verdict"] == "undetermined"
