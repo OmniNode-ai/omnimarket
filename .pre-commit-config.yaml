@@ -689,6 +689,7 @@ repos:
         additional_dependencies: ['omninode-intelligence==0.25.7', 'tiktoken>=0.7.0']
         entry: python -m omniintelligence.review_pairing.cli_review validate-rules --rules-file
         files: ^\.onex/review/standing_rules\.yaml$
+        require_serial: true
         stages: [pre-commit]
 
       # OMN-10580: Leaked-literals gate — blocks hardcoded LAN IPs, personal
