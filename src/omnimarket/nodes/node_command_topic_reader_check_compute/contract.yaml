@@ -1,0 +1,64 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract — node_command_topic_reader_check_compute (OMN-28278)
+---
+name: node_command_topic_reader_check_compute
+lifecycle: experimental
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: compute
+node_version: {major: 1, minor: 0, patch: 0}
+
+description: >
+  Pure check over contract graph facts: per command topic, which contracts send
+  it, which mark it as read elsewhere and which read it. Answers one finding per
+  command topic that no contract reads, with its senders. No I/O.
+
+lab_proof_surface:
+  runs_by: command
+  reason: "The contract topic graph tests call the handler in process; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's planted cases and the whole-graph comparison at the change's exact head on a lab host"
+    host_classes: [lab]
+
+handler:
+  module: omnimarket.nodes.node_command_topic_reader_check_compute.handlers.handler_command_topic_reader_check
+  class: HandlerCommandTopicReaderCheck
+  input_model: omnimarket.models.command_topic_reader_check.model_command_topic_reader_check_request.ModelCommandTopicReaderCheckRequest
+  output_model: omnimarket.models.command_topic_reader_check.model_command_topic_reader_check_result.ModelCommandTopicReaderCheckResult
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: check_command_topic_readers
+      handler:
+        name: HandlerCommandTopicReaderCheck
+        module: omnimarket.nodes.node_command_topic_reader_check_compute.handlers.handler_command_topic_reader_check
+      input_model: omnimarket.models.command_topic_reader_check.model_command_topic_reader_check_request.ModelCommandTopicReaderCheckRequest
+      output_model: omnimarket.models.command_topic_reader_check.model_command_topic_reader_check_result.ModelCommandTopicReaderCheckResult
+
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 500
+  runtime_profiles: []
+
+# Called in process by the contract topic graph tests; no bus topic reaches it, so
+# it declares the typed local invocation and no topic or runtime profile.
+runtime_dispatch:
+  addressable: false
+  invocation_mode: local
+  reason: Pure check; the contract topic graph tests call the handler in process and no bus topic reaches it.
+  external_trigger: The contract topic graph tests hand the graph facts to the handler.
+  on_demand:
+    command: uv run pytest tests/validators/test_contract_topic_graph.py -k command_topic_without_reader, whose whole-graph test calls this handler in process
+    owner: OmniNode Platform Team
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+runtime_profiles: []
+
+metadata:
+  transport_type: local

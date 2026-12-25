@@ -17,6 +17,9 @@ from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
+from omnimarket.handlers.container.container_overlay_dependencies import (
+    packaged_contract_value,
+)
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     document_from_store,
 )
@@ -28,6 +31,10 @@ from omnimarket.models.model_admit_bars import ModelAdmitBars, ModelAdmitBarsOve
 
 if TYPE_CHECKING:
     from omnibase_spi.protocols.storage import ProtocolOverlayStore
+
+_READ_WORKERS = int(
+    packaged_contract_value("omnimarket.handlers", "admit_bars_overlay", "read_workers")
+)
 
 OVERLAY_ID = "node_host_capability_compute"
 ADMIT_KEYS: tuple[str, ...] = tuple(
@@ -55,7 +62,7 @@ def _snapshot_document() -> object | None:
         live_store_document,
     )
 
-    with ThreadPoolExecutor(max_workers=1) as pool:
+    with ThreadPoolExecutor(max_workers=_READ_WORKERS) as pool:
         return pool.submit(live_store_document, OVERLAY_ID).result()
 
 

@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+# Contract defaults of the ADK evaluation spike (OMN-28228). Ruling 2026-12-21T12:03:22Z: a limit
+# or an interval lives only as a contract default; the code reads it here and holds none.
+# Rough wall-clock estimates of the dev time of each track (per the P8 contract), traced to the worker-dispatch
+# runtime the team lead observed: Track A about 60 min (scaffold, 2 retries, commit), Track B about 40 min
+# (infrastructure reuse, faster path).
+dev_time_minutes:
+  track_a: 60
+  track_b: 40
+type_debt_scout:
+  max_tokens: 4096
+  temperature: 0.1

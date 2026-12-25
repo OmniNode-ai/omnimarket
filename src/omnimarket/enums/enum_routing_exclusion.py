@@ -63,6 +63,9 @@ class EnumRoutingExclusionReason(StrEnum):
     """The prompt's token upper bound is above every member's input bound in the tier (``LOCAL_MEMBER_INPUT_BOUNDS``)."""
 
     # ---- candidate-level --------------------------------------------------
+    BACKEND_NOT_IN_ROUTING_TIERS = "backend_not_in_routing_tiers"
+    """A caller-pinned ``backend_id`` that no routing tier names."""
+
     BACKEND_REQUIRES_EXPLICIT_PIN = "backend_requires_explicit_pin"
     """The backend is declared for explicit caller-pin tests only."""
 

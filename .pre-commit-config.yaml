@@ -226,20 +226,23 @@ repos:
       - id: check-public-runner-placement
         args: [--repo, omnimarket, --visibility, public]
         require_serial: true
-  # OMN-26651, OMN-28038: the hard-coded model and parameter guard (check-hardcoded-model-config-compute)
-  # over the staged lines, ratcheted against config/hardcoded_model_config_baseline.yaml, which only
-  # shrinks. The rev is the omnibase_core commit the repository's lock names, whose judged families are
-  # M, E, E-LAN, T and N (model ids, inference endpoints, lab-subnet and private addresses, tier aliases,
-  # engine names) and the operational-literal families O, G, F, P, S, H and B (a timeout, retry or chunk
-  # number, a first-party URL, a filesystem location, a repository list, a ruling stamp bound as a value,
-  # a lab host list, a budget or cap constant). Rulings 2026-12-21T12:03:22Z: a limit, timeout, interval,
-  # threshold, URL, host, port or model name lives only as a contract default; code reads it and holds no
-  # default of its own. Every finding of those families that the repository held when it adopted them sits
-  # in the baseline, and a move into a contract default removes its entry. CI twin: job
-  # hardcoded-model-config in .github/workflows/ci.yml, whose core_ref is the commit this tag names; keep
-  # them equal (tests/ci/test_omn26651_hardcoded_model_config_wiring.py).
+  # OMN-26651, OMN-28038, OMN-28228: the hard-coded model and parameter guard
+  # (check-hardcoded-model-config-compute) over the staged lines, ratcheted against
+  # config/hardcoded_model_config_baseline.yaml, which only shrinks. The judged families are
+  # M, E, E-LAN, T and N (model ids, inference endpoints, lab-subnet and private addresses, tier
+  # aliases, engine names), the operational-literal families O, G, F, P, S, H and B (a limit,
+  # timeout, interval, threshold or port number, a first-party URL, a filesystem location, a
+  # repository list, a ruling stamp bound as a value, a lab host list, a budget or cap constant),
+  # A (a generic loopback, any-address or container-gateway host) and K (a pod resource quantity
+  # in a manifest). Rulings 2026-12-21T12:03:22Z: such a value lives only as a contract default;
+  # code reads it and holds no default of its own. Every finding the repository held when it
+  # adopted a rule sits in the baseline, and a move into a contract default removes its entry.
+  # The rev is newer than the repository's library lock: it carries the rules and the faster scan
+  # of the hook only. CI twin: job hardcoded-model-config in .github/workflows/ci.yml, whose
+  # core_ref is the commit this tag names; keep them equal
+  # (tests/ci/test_omn26651_hardcoded_model_config_wiring.py).
   - repo: https://github.com/OmniNode-ai/omnibase_core
-    rev: dev-20261221092308-c0b38edbe005
+    rev: dev-20261223200620-204a6183e6b5
     hooks:
       - id: check-hardcoded-model-config-compute
         require_serial: true
@@ -730,7 +733,7 @@ repos:
       - id: node-chain-scenarios
         name: Node chain scenario tests (OMN-28227)
         language: system
-        entry: bash -c 'env -u PYTHONPATH uv run --frozen pytest tests/chains/scenarios/test_generated_scenario_tests.py tests/chains/scenarios/test_node_scenario_coverage.py src/omnimarket/nodes/*/tests/test_chain_scenarios.py --deselect=src/omnimarket/nodes/node_work_ledger_emit_effect/tests/test_chain_scenarios.py -q -n 0 -p no:randomly --no-cov'
+        entry: bash -c 'env -u PYTHONPATH uv run --frozen pytest tests/chains/scenarios/test_generated_scenario_tests.py tests/chains/scenarios/test_node_scenario_coverage.py src/omnimarket/nodes/*/tests/test_chain_scenarios.py -q -n 0 -p no:randomly --no-cov'
         files: ^(\.github/workflows/ci\.yml|\.pre-commit-config\.yaml|src/omnimarket/(handlers/chain_scenarios/.*|nodes/.+/(contract\.yaml|chain_scenario_receipts\.json|tests/test_chain_scenarios\.py))|tests/chains/scenarios/(test_generated_scenario_tests\.py|test_node_scenario_coverage\.py|node_scenario_tests_not_run\.yaml))$
         pass_filenames: false
         stages: [pre-commit]
@@ -2774,6 +2777,19 @@ repos:
         files: ^src/omnimarket/(nodes/.*/contract\.yaml|validators/contract_topic_graph\.py)$
         pass_filenames: false
         stages: [manual]
+
+      # OMN-28278: a command topic that no contract reads is refused unless it is on the
+      # shrink-only list. Here it judges the planted cases and the listed entries only:
+      # without the other packages a new unread topic cannot be told from one they read,
+      # so that refusal comes from the `contract-topic-graph` job in ci.yml, which runs
+      # the same file with every package checked out.
+      - id: command-topic-without-reader
+        name: Command topics with no reader only shrink
+        language: system
+        entry: bash -c 'env -u PYTHONPATH -u CONTRACT_GRAPH_CHECKOUT_ROOT uv run --frozen pytest tests/validators/test_contract_topic_graph.py -q -k command_topic_without_reader --no-cov -p no:randomly'
+        files: ^(src/omnimarket/nodes/.*/contract\.yaml|tests/validators/(test_contract_topic_graph\.py|command_topics_without_reader(_ceiling)?\.yaml))$
+        pass_filenames: false
+        stages: [pre-commit]
 
       # OMN-13624 (WS-C SEA Phase 7.1): generated-node golden-chain gate.
       # Executes the two canonical self-extension loop proofs when generation
