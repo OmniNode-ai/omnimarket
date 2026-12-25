@@ -511,7 +511,7 @@ def _age_class(
     root = Path(age.root)
     out.begin(age.name)
     if not root.is_dir():
-        out.errors.append(f"{age.root}: absent")
+        out.absent.append(age.root)
         return
     cutoff = now - age.keep_days * _DAY
     held = _held_names(root, refs)
@@ -816,7 +816,7 @@ def _measure_excess(
     for mount in group.mounts:
         host_root = Path(mount.host_root_template.format(id=runner_id))
         if not host_root.is_dir():
-            out.errors.append(f"{host_root}: absent")
+            out.absent.append(str(host_root))
             continue
         limit = int(mount.keep_gib * _GIB)
         candidates = _disposable_entries(
@@ -953,7 +953,7 @@ def _runner_mount(
     container = group.container_template.format(id=runner_id)
     host_root = Path(mount.host_root_template.format(id=runner_id))
     if not host_root.is_dir():
-        out.errors.append(f"{host_root}: absent")
+        out.absent.append(str(host_root))
         return
     candidates = _disposable_entries(mount, host_root, bounds, out)
     budget = mount.keep_gib * _GIB
@@ -1085,7 +1085,7 @@ def _uv_cache(
 ) -> None:
     out.begin(UV_CACHE)
     if not Path(cache.path).is_dir():
-        out.errors.append(f"{cache.path}: absent")
+        out.absent.append(cache.path)
         return
     if cache.free_disk is not None:
         _uv_cache_free_disk(
@@ -1443,6 +1443,8 @@ class HandlerHostRetention:
         # A tick with an uv cache OSError, or a real run that found a free-disk cache under its placement bar and freed 0 bytes there,
         # failed: it is never read as ok (h105, 2026-11-30: exit 3, 0 bytes freed, class status ok, nothing alarmed).
         failed = out.uv_failed or (out.under_bar and out.freed.get(UV_CACHE, 0) == 0)
+        # OMN-25931: a real run that kept over-age entries because it had no archive root is not ok either.
+        unarchived = any(k.reason == "archive_unavailable" for k in out.kept)
         stalled = () if request.dry_run or out.items else out.stalled_classes()
         if stalled and not failed:
             # A class whose budget ended with nothing removed and entries kept is a typed refusal that names the
@@ -1457,13 +1459,14 @@ class HandlerHostRetention:
                 disk_before=before,
                 disk_after=_disk_readings(_declared_paths(row), ports),
                 errors=tuple(out.errors),
+                absent=tuple(dict.fromkeys(out.absent)),
                 error_details=tuple(out.error_details),
                 unreadable_process_count=unreadable,
             )
         return ModelHostRetentionResult(
             host=request.host_name,
             dry_run=request.dry_run,
-            status="failed" if failed else "ok",
+            status="failed" if failed or unarchived else "ok",
             items=tuple(sorted(out.items, key=lambda i: (i.class_name, i.path))),
             kept=tuple(out.kept),
             totals=totals,
@@ -1473,6 +1476,7 @@ class HandlerHostRetention:
             if request.dry_run
             else _disk_readings(_declared_paths(row), ports),
             errors=tuple(out.errors),
+            absent=tuple(dict.fromkeys(out.absent)),
             error_details=tuple(out.error_details),
             unreadable_process_count=unreadable,
         )

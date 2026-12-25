@@ -51,6 +51,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_lane_toolchain_provision_effect -q --no-cov --tb=line -m "not kafka"
     cwd: .
+- id: dod-omn22414-unzip-and-interpreter
+  description: AC2 unzip is declared as data for every host row, and no CI lint step runs a repository script with a bare python. Both tests fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lane_toolchain_provision_effect/test_lab_host_tools.py -q --no-cov --tb=line
+    cwd: .
 - id: dod-omn22414-ac3-lab-h101
   description: AC3 lab run, unbound because hosted CI cannot reach the lab. After the installer ran on h101 from the branch, onex --help exits 0 under the lane PATH; the lab-run receipt is in the PR.
   source: manual

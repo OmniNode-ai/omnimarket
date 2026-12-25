@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.nodes.node_plan_audit_compute.models.model_plan_code_facts import (
+    ModelPlanCodeFacts,
+)
+
 
 class ModelPlanAuditComputeRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -14,4 +18,11 @@ class ModelPlanAuditComputeRequest(BaseModel):
             "directory of plan files (each *.md/*.yaml/*.yml audited; other files "
             "reported as SKIPPED)"
         )
+    )
+    code_facts: ModelPlanCodeFacts | None = Field(
+        default=None,
+        description=(
+            "Graph facts at the plan's read commit and at the tip; when given, "
+            "cited symbols that changed or are gone are flagged"
+        ),
     )

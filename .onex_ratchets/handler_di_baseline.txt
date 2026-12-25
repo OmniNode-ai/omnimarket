@@ -25,13 +25,13 @@ src/omnimarket/handlers/context_compaction_bundle.py 3
 src/omnimarket/handlers/dashboard_start_faults.py 2
 src/omnimarket/handlers/delegation_call_budget_reader.py 2
 src/omnimarket/handlers/delegation_first_choice.py 1
-src/omnimarket/handlers/delegation_model_scope.py 4
+src/omnimarket/handlers/delegation_model_scope.py 3
 src/omnimarket/handlers/delegation_output_budget.py 2
 src/omnimarket/handlers/delegation_readiness_overlay.py 3
 src/omnimarket/handlers/delegation_readiness_probe.py 1
 src/omnimarket/handlers/delegation_routing_order_reader.py 3
 src/omnimarket/handlers/delegation_sampling_reader.py 2
-src/omnimarket/handlers/delegation_scenario_settings.py 5
+src/omnimarket/handlers/delegation_scenario_settings.py 4
 src/omnimarket/handlers/demo_probe_overlay.py 1
 src/omnimarket/handlers/dropped_work_audit_scheduled_tick.py 2
 src/omnimarket/handlers/envelope_example/asgi.py 1
@@ -70,7 +70,6 @@ src/omnimarket/handlers/model_catalog.py 1
 src/omnimarket/handlers/model_default_listing.py 1
 src/omnimarket/handlers/model_key_add.py 2
 src/omnimarket/handlers/model_key_snapshot.py 2
-src/omnimarket/handlers/model_provider_labels.py 1
 src/omnimarket/handlers/model_removal_undo.py 1
 src/omnimarket/handlers/models_add_flow.py 2
 src/omnimarket/handlers/models_first_command.py 2
@@ -646,7 +645,7 @@ src/omnimarket/nodes/node_dod_closeout_sweep_compute/runtime_dod_closeout_sweep.
 src/omnimarket/nodes/node_dod_criteria_check_effect/handlers/handler_dod_criteria_check.py 4
 src/omnimarket/nodes/node_dod_sweep_orchestrator/handlers/handler_dod_sweep_orchestrator.py 3
 src/omnimarket/nodes/node_dod_verify/handlers/dod_evidence_local_source.py 2
-src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py 9
+src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py 8
 src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_verify.py 3
 src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_verify_on_merge.py 3
 src/omnimarket/nodes/node_dod_verify/handlers/handler_occ_replay.py 5
@@ -764,11 +763,8 @@ src/omnimarket/nodes/node_gateway_batch_ingest_effect/asgi.py 3
 src/omnimarket/nodes/node_gateway_batch_ingest_effect/kafka_publisher.py 1
 src/omnimarket/nodes/node_gateway_batch_ingest_effect/overlay.py 1
 src/omnimarket/nodes/node_gateway_batch_pull_effect/overlay.py 1
-src/omnimarket/nodes/node_gateway_command_door_effect/asgi.py 2
-src/omnimarket/nodes/node_gateway_command_door_effect/delegation_step.py 2
-src/omnimarket/nodes/node_gateway_command_door_effect/overlay.py 1
 src/omnimarket/nodes/node_gateway_workflow_terminal_effect/handlers/handler_gateway_workflow_terminal.py 5
-src/omnimarket/nodes/node_gateway_workflow_terminal_effect/handlers/wiring_overlay.py 2
+src/omnimarket/nodes/node_gateway_workflow_terminal_effect/handlers/wiring_overlay.py 1
 src/omnimarket/nodes/node_gateway_workflow_terminal_effect/models/model_gateway_terminal_applied.py 1
 src/omnimarket/nodes/node_generate_node_effect/handlers/handler_generate_node.py 2
 src/omnimarket/nodes/node_generated_node_publish_effect/handlers/handler_generated_node_publish_effect.py 3
@@ -915,7 +911,6 @@ src/omnimarket/nodes/node_host_observability_install_effect/handlers/handler_obs
 src/omnimarket/nodes/node_host_observability_install_effect/handlers/publish_readback.py 1
 src/omnimarket/nodes/node_host_observability_install_effect/handlers/schedule.py 1
 src/omnimarket/nodes/node_host_observability_install_effect/node.py 3
-src/omnimarket/nodes/node_host_observability_install_effect/runtime_observability_install.py 1
 src/omnimarket/nodes/node_host_pool_alarm_effect/handler.py 6
 src/omnimarket/nodes/node_host_pool_alarm_effect/node.py 1
 src/omnimarket/nodes/node_host_power_effect/handlers/handler_host_power.py 2
@@ -964,7 +959,7 @@ src/omnimarket/nodes/node_host_thermal_observe_effect/handlers/handler_host_ther
 src/omnimarket/nodes/node_host_thermal_observe_effect/runtime_host_thermal_cli.py 1
 src/omnimarket/nodes/node_host_tree_install_effect/node.py 1
 src/omnimarket/nodes/node_hostile_reviewer_orchestrator/handlers/handler_delegation_review_inference.py 4
-src/omnimarket/nodes/node_hostile_reviewer_orchestrator/handlers/handler_hostile_reviewer_orchestrator.py 15
+src/omnimarket/nodes/node_hostile_reviewer_orchestrator/handlers/handler_hostile_reviewer_orchestrator.py 8
 src/omnimarket/nodes/node_hostile_reviewer_orchestrator/model_config_loader.py 1
 src/omnimarket/nodes/node_hourly_tick_decision_compute/handlers/handler_hourly_tick_scheduled_fire.py 2
 src/omnimarket/nodes/node_hourly_tick_effect/handlers/handler_hourly_tick.py 1
@@ -1424,8 +1419,7 @@ src/omnimarket/nodes/node_onex_setup_effect/cli_delegation.py 1
 src/omnimarket/nodes/node_onex_setup_effect/cli_plugins.py 1
 src/omnimarket/nodes/node_onex_setup_effect/cli_stack.py 1
 src/omnimarket/nodes/node_onex_setup_effect/cli_state_names.py 1
-src/omnimarket/nodes/node_onex_setup_effect/cli_tui.py 4
-src/omnimarket/nodes/node_onex_setup_effect/cli_usage.py 1
+src/omnimarket/nodes/node_onex_setup_effect/cli_tui.py 2
 src/omnimarket/nodes/node_onex_setup_effect/cli_workflow.py 1
 src/omnimarket/nodes/node_onex_setup_effect/handlers/handler_onex_command.py 4
 src/omnimarket/nodes/node_onex_setup_effect/handlers/handler_onex_setup.py 8
@@ -1555,7 +1549,6 @@ src/omnimarket/nodes/node_pr_landing_liveness_read_effect/__init__.py 1
 src/omnimarket/nodes/node_pr_landing_liveness_read_effect/handlers/handler_pr_landing_liveness_read.py 1
 src/omnimarket/nodes/node_pr_landing_orchestrator/handlers/handler_pr_landing_orchestrator.py 10
 src/omnimarket/nodes/node_pr_landing_orchestrator/orchestration/contract_config.py 1
-src/omnimarket/nodes/node_pr_landing_orchestrator/orchestration/gate_facts_reader.py 1
 src/omnimarket/nodes/node_pr_landing_orchestrator/orchestration/head_checks.py 1
 src/omnimarket/nodes/node_pr_landing_orchestrator/orchestration/ports.py 2
 src/omnimarket/nodes/node_pr_landing_snapshot_effect/__init__.py 1
@@ -1788,7 +1781,7 @@ src/omnimarket/nodes/node_reading_writer_effect/handlers/handler_relation_map_re
 src/omnimarket/nodes/node_reading_writer_effect/handlers/schedule.py 1
 src/omnimarket/nodes/node_recall_compute/handlers/handler_recall.py 3
 src/omnimarket/nodes/node_receipt_gate_pin_advance_effect/adapters/git_core_tag_source.py 1
-src/omnimarket/nodes/node_receipt_gate_pin_advance_effect/handlers/handler_receipt_gate_pin_advance_effect.py 9
+src/omnimarket/nodes/node_receipt_gate_pin_advance_effect/handlers/handler_receipt_gate_pin_advance_effect.py 8
 src/omnimarket/nodes/node_receipt_gate_pin_friction_ledger_effect/handlers/handler_pin_friction_ledger.py 4
 src/omnimarket/nodes/node_red_main_alarm_effect/handler.py 5
 src/omnimarket/nodes/node_red_main_alarm_effect/ports.py 2

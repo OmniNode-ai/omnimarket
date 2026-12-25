@@ -119,6 +119,29 @@ def _failures(document: str, namespace: str) -> tuple[int, list[_Failure]]:
     return len(items), failures
 
 
+def _missing_success(
+    document: str, subject: str, max_age_seconds: float, now: datetime
+) -> tuple[str, str]:
+    """What the run reads of one required CronJob, and why it alarms (empty when its success is recent enough)."""
+    if not document:
+        return f"{subject}: absent", "the CronJob does not exist"
+    try:
+        data = json.loads(document)
+        meta = data["metadata"]
+        status = data.get("status") or {}
+        last = status.get("lastSuccessfulTime")
+        since = _parse_time(str(last or meta.get("creationTimestamp") or ""))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise JobsUnreadableError(f"{subject}: the answer is not a CronJob") from None
+    if since is None:
+        raise JobsUnreadableError(f"{subject}: the CronJob carries no readable time")
+    said = f"last succeeded at {last}" if last else "has never succeeded"
+    reading = f"{subject}: {said}"
+    if (now - since).total_seconds() <= max_age_seconds:
+        return reading, ""
+    return reading, f"{said}; a success at least every {max_age_seconds:g}s is required"
+
+
 class HandlerFailedJobs:
     """Read every watched namespace's Jobs; a Failed Job inside the window alarms, an unreadable namespace dominates."""
 
@@ -164,6 +187,26 @@ class HandlerFailedJobs:
                 newest = breaches.get(subject)
                 if newest is None or failure.failed_at > newest.failed_at:
                     breaches[subject] = failure
+        missing: dict[str, str] = {}
+        for required in self._settings.required_successes:
+            subject = f"{required.namespace}/{required.cronjob}"
+            try:
+                reading, why = _missing_success(
+                    self._reader.read_cronjob(
+                        required.namespace,
+                        required.cronjob,
+                        self._settings.timeout_seconds,
+                    ),
+                    subject,
+                    required.max_age_seconds,
+                    now,
+                )
+            except JobsUnreadableError as exc:
+                unreadable.append(f"{subject} ({exc})")
+                continue
+            readings.append(reading)
+            if why:
+                missing[subject] = why
         evidence = f"jobs read: {'; '.join(readings) or 'none'}"
         if unreadable:
             return self._finish(
@@ -174,17 +217,22 @@ class HandlerFailedJobs:
                 tuple(f"unreadable:{line.partition(' (')[0]}" for line in unreadable),
                 f"{evidence}; UNREADABLE: {'; '.join(unreadable)}",
             )
-        if breaches:
-            alarms = tuple(
-                self._alarm_line(subject, failure, counts[subject])
-                for subject, failure in sorted(breaches.items())
-            )
+        if breaches or missing:
+            # One alarm per CronJob: a failed Job says more than the missing success it causes.
+            lines = {
+                subject: f"{subject}: {why[:_DETAIL_LIMIT]}"
+                for subject, why in missing.items()
+            }
+            lines |= {
+                subject: self._alarm_line(subject, failure, counts[subject])
+                for subject, failure in breaches.items()
+            }
             return self._finish(
                 request,
                 EnumFailedJobsOutcome.ALARM,
-                alarms,
+                tuple(lines[subject] for subject in sorted(lines)),
                 tuple(readings),
-                tuple(sorted(breaches)),
+                tuple(sorted(lines)),
                 evidence,
             )
         return self._finish(

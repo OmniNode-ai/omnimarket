@@ -26,6 +26,10 @@ class ModelGreenRequeueLive(BaseModel):
         default="",
         description="The first failed test id of the merge group that dropped this head; empty when unread.",
     )
+    queue_group_ahead: tuple[str, ...] = Field(
+        default=(),
+        description="The pull requests ahead of this one in the merge group that dropped it, keyed like the live reads; empty when unread.",
+    )
     base_blocked: dict[str, Any] | None = None
     queue_transient: dict[str, Any] | None = None
 
@@ -43,6 +47,17 @@ class ModelLandingGreenRequeueRequest(BaseModel):
     )
 
 
+class ModelGreenRequeueFixWorker(BaseModel):
+    """A head the merge queue dropped twice on the same first failed test: it goes to a fix worker."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    head: str
+    failed_test: str
+    removals: tuple[str, str] = Field(description="The two removal times, first first.")
+    brief: str = Field(description="The lines the fix worker's brief carries.")
+
+
 class ModelLandingGreenRequeueResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -51,3 +66,7 @@ class ModelLandingGreenRequeueResult(BaseModel):
     transient: dict[str, dict[str, Any]]
     transient_readmit: frozenset[str]
     rows: tuple[dict[str, Any], ...]
+    fix_worker: dict[str, ModelGreenRequeueFixWorker] = Field(
+        default_factory=dict,
+        description="Heads owed a fix worker: never re-admitted and never gated as a spent green head.",
+    )

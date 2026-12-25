@@ -218,6 +218,18 @@ def test_the_worker_spawn_step_replaces_the_controller_dispatch_and_rebuild_step
     assert "companion_rebuild" in step["role"]
 
 
+def test_the_contract_heal_step_replaces_the_controller_step_with_its_own_topic() -> (
+    None
+):
+    steps = [s for s in _workflow()["steps"] if s["id"] == "contract_heal"]
+    assert [s["node"] for s in steps] == ["node_pr_landing_heal_effect"]
+    contract = (NODES / "node_pr_landing_heal_effect" / "contract.yaml").read_text(
+        encoding="utf-8"
+    )
+    assert steps[0]["command_topic"] in contract
+    assert "contract_heals" in steps[0]["role"]
+
+
 QUEUE_STEPS = {
     "queue_plan": (
         "node_pr_landing_queue_plan_compute",
@@ -237,6 +249,22 @@ JUDGE_STEPS = {
     "hostile_report": (
         "node_landing_hostile_report_effect",
         "onex.cmd.omnimarket.landing-hostile-report-requested.v1",
+    ),
+}
+
+
+STRICT_UNIT_STEPS = {
+    "strict_slot": (
+        "node_pr_landing_strict_slot_effect",
+        "onex.cmd.omnimarket.pr-landing-strict-slot-requested.v1",
+    ),
+    "rerun_turn": (
+        "node_pr_landing_rerun_request_compute",
+        "onex.cmd.omnimarket.pr-landing-rerun-decision-requested.v1",
+    ),
+    "cascade_rerun": (
+        "node_pr_landing_cascade_rerun_plan_compute",
+        "onex.cmd.omnimarket.pr-landing-cascade-rerun-plan-requested.v1",
     ),
 }
 
@@ -300,6 +328,26 @@ def test_tick_state_step_replaces_the_controller_step_with_its_own_command_topic
     assert "replaces" in step["role"]
 
 
+def test_workflow_names_the_superseded_run_sweep_step_omn27690() -> None:
+    all_steps = _workflow()["steps"]
+    assert isinstance(all_steps, list)
+    steps = [s for s in all_steps if s["node"] == "node_superseded_run_sweep_effect"]
+    assert len(steps) == 1, "the landing workflow names no superseded-run sweep step"
+    contract = _load(NODES / "node_superseded_run_sweep_effect" / "contract.yaml")
+    dispatch = contract["runtime_dispatch"]
+    assert isinstance(dispatch, dict)
+    assert steps[0]["command_topic"] == dispatch["command_topic"]
+    assert not [
+        s for s in all_steps if s["node"] == "node_superseded_run_cancel_effect"
+    ], "the sweep step starts the cancel node; a second step would cancel twice"
+    started = steps[0]["starts"]
+    cancel = _load(NODES / str(started["node"]) / "contract.yaml")
+    cancel_dispatch = cancel["runtime_dispatch"]
+    assert isinstance(cancel_dispatch, dict)
+    assert started["command_topic"] == cancel_dispatch["command_topic"]
+    assert started["transport"] == "in_process"
+
+
 def test_the_lab_prover_step_replaces_the_controller_lab_step_with_its_own_topic() -> (
     None
 ):
@@ -327,3 +375,48 @@ def test_the_workflow_names_the_judge_touch_and_hostile_report_steps(
     assert steps[step_id]["node"] == node
     assert steps[step_id]["command_topic"] == topic
     assert topic in (NODES / node / "contract.yaml").read_text(encoding="utf-8")
+
+
+def test_the_strict_unit_nodes_are_workflow_steps_that_replace_a_controller_step() -> (
+    None
+):
+    """OMN-27678 AC2: a step absent from the workflow fails here, with the topic its own contract declares."""
+    steps = {s["id"]: s for s in _workflow()["steps"]}
+    for step_id, (node, topic) in STRICT_UNIT_STEPS.items():
+        assert step_id in steps, f"the workflow has no {step_id} step"
+        step = steps[step_id]
+        assert step["node"] == node
+        assert str(step["replaces"]).startswith("the landing controller script's")
+        assert step["command_topic"] == topic
+        declared = yaml.safe_load(
+            (NODES / node / "contract.yaml").read_text(encoding="utf-8")
+        )["runtime_dispatch"]["command_topic"]
+        assert declared == topic
+
+
+def test_the_criteria_hold_node_is_the_step_that_replaces_the_controller_criteria_hold() -> (
+    None
+):
+    """OMN-27677: the step is present, names its node and the command topic that node's own contract declares."""
+    rows = _workflow()["steps"]
+    assert isinstance(rows, list)
+    steps = {s["id"]: s for s in rows}
+    step = steps.get("criteria_hold")
+    assert step is not None, "the landing workflow has no criteria_hold step"
+    assert step["node"] == "node_pr_landing_criteria_hold_compute"
+    assert step["command_topic"] == (
+        "onex.cmd.omnimarket.pr-landing-criteria-hold-requested.v1"
+    )
+    assert "criteria_check" in steps, "the criteria hold has no read step before it"
+    assert list(steps).index("criteria_check") < list(steps).index("criteria_hold")
+
+
+def test_the_worker_release_node_is_the_step_that_replaces_the_controller_release_step() -> (
+    None
+):
+    """OMN-27682: the step exists and names the command topic the node's own contract declares."""
+    steps = {s["id"]: s for s in _workflow()["steps"]}
+    step = steps["worker_release"]
+    assert step["node"] == "node_pr_landing_worker_release_effect"
+    contract = _load(NODES / step["node"] / "contract.yaml")
+    assert step["command_topic"] == contract["runtime_dispatch"]["command_topic"]

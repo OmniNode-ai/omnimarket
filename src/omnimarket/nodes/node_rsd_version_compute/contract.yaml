@@ -42,8 +42,8 @@ config:
     v11: "1.1"
     v2: "2"
   v2_steps: |-
-    READ FIRST, before writing any file, run `"$OMNI_HOME/omnimarket/.venv/bin/python" -m omnimarket.nodes.node_rsd_read_first_effect --ticket <ticket> --labels <AC1,AC2> --criteria-file <file holding the quoted ticket-criteria lines> --worktree <worktree>`; on NOTHING-CHANGED post its readings and end done with rsd-check=NO-CHANGE and no pull request.
-    BEFORE HAND-OVER, after the push, run `"$OMNI_HOME/omnimarket/.venv/bin/python" -m omnimarket.nodes.node_rsd_handover_check_effect --ticket <ticket> --worktree <worktree> --base origin/<base>`; on NOT-READY fix the red, push and run it again; hand off only on READY.
+    READ FIRST, before writing any file, run `"$OMNI_HOME/omnimarket/.venv/bin/python" -m omnimarket.nodes.node_rsd_read_first_effect --ticket <ticket> --labels <AC1,AC2> --criteria-file <file holding the quoted ticket-criteria lines> --worktree <worktree>`; on NOTHING-CHANGED post its readings and end done with rsd-check=NO-CHANGE and no pull request. A passing falsifier is not proof: when the reason says a test ran its own stand-in, or your own run through the real component disproves a falsifier, add the stronger failing test and do the work, and never end done on it.
+    BEFORE HAND-OVER, after the push, run `"$OMNI_HOME/omnimarket/.venv/bin/python" -m omnimarket.nodes.node_rsd_handover_check_effect --ticket <ticket> --worktree <worktree> --base origin/<base>`; it takes one to nine minutes, so give the call its full ten. On NOT-READY fix every `red:` it names, push and run it again. On READY hand off. On CANNOT-CHECK hand off too: it says nothing about the change, and CI runs the rest. Write the verdict on your TERMINAL as rsd-handover=<READY|NOT-READY|CANNOT-CHECK>.
 event_bus:
   subscribe_topics: []
   publish_topics: []

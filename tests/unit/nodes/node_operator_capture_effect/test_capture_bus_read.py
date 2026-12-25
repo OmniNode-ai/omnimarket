@@ -118,7 +118,10 @@ def test_golden_the_drift_prior_comes_from_the_reader_port_with_no_ledger_file(
     result = HandlerCaptureProcess(_delegate, append, now=NOW, reader=reader).handle(
         ModelCaptureProcessRequest(store_dir=root)
     )
-    assert reader.calls == [(ledger_read.READER, ledger_read.WINDOW_HOURS, ())]
+    assert reader.calls == [
+        (ledger_read.READER, ledger_read.WINDOW_HOURS, ("RULING",)),
+        (ledger_read.READER, ledger_read.WINDOW_HOURS, ("STATUS",)),
+    ]
     assert result.rows_appended == 2
     assert "prior=2026-09-22T20:35:26Z" in rows[1]
 

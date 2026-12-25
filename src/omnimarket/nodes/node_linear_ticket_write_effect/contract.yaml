@@ -11,10 +11,11 @@ description: >
   unchanged. Drafts use a stable issue UUID and a checked contract readback.
   No guard or an undecidable guard refuses before Linear is called.
   Commands carry lane, run and idempotency identity as the SCM effect does.
-  Successful free-text writes replay in-process (1024 records); concurrent requests are
-  serialized; caller cancellation cannot release the replay lock while the
-  synchronous gateway still runs. After a worker restart or timeout read before retrying: replay
-  records do not survive restart. Read results are always fresh.
+  Successful free-text writes replay in-process (1024 records); concurrent writes are
+  serialized; reads and searches take no write lock in the handler; caller cancellation
+  cannot release the replay lock while the synchronous gateway still runs. After a worker restart or timeout read before retrying: replay
+  records do not survive restart. A read is live unless it passes max_age_s above zero; a
+  rate-limit refusal carries retry_at (OMN-27938).
 input_model:
   name: ModelTicketWriteRequest
   module: omnimarket.models.ticket_write_io
@@ -120,3 +121,9 @@ metadata:
   transport_type: kafka
   description: Guarded Linear ticket operations for workers over the event bus.
   tags: [effect, linear, ticket]
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run creates the ticket or comment again. The node's idempotency record ends with its process."

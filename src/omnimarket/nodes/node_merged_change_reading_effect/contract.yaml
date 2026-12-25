@@ -69,6 +69,8 @@ runtime:
   runners_overlay:
     overlay_id: merged_change_runners
     overlay_file_env: MERGED_CHANGE_RUNNERS_OVERLAY_PATH
+  # Where the dev deploy overlay names a kubectl reader (deploy_agent.kubectl_command), the build is read from the runtime
+  # pod's image tag against the clones of repo_refs, never by exec; otherwise from the provenance file over ssh.
   deployed_provenance:
     overlay_id: runtime_host_reads
     overlay_file_env: RUNTIME_HOST_READS_OVERLAY_PATH

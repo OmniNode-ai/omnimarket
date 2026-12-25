@@ -29,10 +29,16 @@ class FakeAgentMessageNode:
         self.reads = 0
         self.unverified = 0
         self.rejections: list[ModelAgentMessageRejection] = []
+        #: Senders whose sends the node would sign and a reader verify.
+        self.signing_senders: frozenset[str] = frozenset()
 
     def send(self, message: ModelAgentMessage) -> None:
         self.sends += 1
-        self.topic.append(message)
+        self.topic.append(
+            message.model_copy(update={"sender_verified": True})
+            if message.sender in self.signing_senders
+            else message
+        )
 
     def read(self, query: ModelAgentMessageQuery) -> ModelAgentMessageReadReport:
         self.reads += 1

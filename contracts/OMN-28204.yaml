@@ -4,10 +4,13 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28204"
 title: "RSD version 2 T3: before the hand-over a job runs the repository's own checks at the pushed commit"
 summary: >-
-  node_rsd_handover_check_effect refuses a dirty or unpushed worktree, runs the tests the repository's own CI selector
-  picks and the checks of contracts/<ticket>.yaml, and prints READY, NOT-READY with the failing item, or CANNOT-CHECK.
+  node_rsd_handover_check_effect refuses a dirty or unpushed worktree and runs, side by side within one time limit, the
+  part of CI that returned most changes; it prints READY, NOT-READY with the failing item, or CANNOT-CHECK. The merged
+  first form ran the whole CI selection in one process and passed 25 minutes on four of five changes.
   AC4 is a reading of a version 2 job on a lab host after the launch text calls the command.
-delivers: ["AC1", "AC2", "AC3"]
+  AC6 adds the must-fail control: an added evidence item that passes on the merge base is NOT-READY.
+  AC7 runs the criteria-drift judge against the live ticket, so the drift the hand-off refuses is named before the push.
+delivers: ["AC7"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -17,11 +20,17 @@ requirements:
       Before the hand-over a job runs the repository's own checks at the pushed commit.
     acceptance:
       - id: "AC1"
-        statement: "AC1: a command of node_rsd_handover_check_effect refuses a worktree whose HEAD is not pushed or not clean, and otherwise runs the tests the repository's own CI test selector picks for the files changed against the base -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect/test_handover_check.py -q -k selects` fails at the merge base and passes on the change"
+        statement: "AC1: a command of node_rsd_handover_check_effect refuses a worktree whose HEAD is not pushed or not clean, and otherwise runs, out of the tests the repository's own CI test selector picks, the ones its map runs for every change or for a changed path, the changed test files and the test files that name a changed file -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect/test_handover_check.py -q -k selects` fails at the merge base and passes on the change"
       - id: "AC2"
         statement: "AC2: it runs the checks of contracts/<ticket>.yaml, and a recorded contract fault answers NOT-READY naming the failing item before the hand-over -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect/test_handover_check.py -q -k recorded_contract_fault` fails at the merge base and passes on the change"
       - id: "AC3"
         statement: "AC3: a check that cannot run or passes the time limit (a setting with a contract default and a settings-store override) answers CANNOT-CHECK, never READY -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect/test_handover_check.py -q -k cannot_check` fails at the merge base and passes on the change"
+      - id: "AC5"
+        statement: "AC5: the hand-over check runs side by side, within one time limit from the settings, the part of CI that returned most changes (the listed hooks and commands only CI runs, the tests of the evidence the change adds, the tests of AC1), leaves slow test files to CI, counts no red that the base shows too, takes over what passed on the same tree, and the version 2 steps say that a CANNOT-CHECK does not stop the hand-over -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect/test_handover_check.py -q -k bounded_minutes` fails at the merge base and passes on the change"
+      - id: "AC6"
+        statement: "AC6: an evidence item the change adds whose tests pass on the merge base answers NOT-READY naming the item -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k passes_at_base`"
+      - id: "AC7"
+        statement: "AC7: a change whose contract would be refused for criteria drift at hand-off answers NOT-READY from the hand-over check before the push, naming the labels -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k criteria_drift_before_push`"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -54,6 +63,35 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_rsd_handover_check_effect/test_handover_check.py -q --no-cov -p no:randomly -k cannot_check"
+        cwd: "."
+  - id: "dod-omn28204-bounded-minutes"
+    description: >-
+      The listed hooks and commands, the change's own evidence and the chosen tests run side by side; a red the base
+      shows too is not counted, and a CANNOT-CHECK does not stop the hand-over.
+    source: "manual"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_rsd_handover_check_effect/test_handover_check.py -q --no-cov -p no:randomly -k bounded_minutes"
+        cwd: "."
+  - id: "dod-omn28204-passes-at-base"
+    description: >-
+      An added evidence item whose tests pass on the merge base answers NOT-READY naming each such item.
+    source: "manual"
+    binds_ac: ["AC6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_rsd_handover_check_effect -q --no-cov -p no:randomly -k passes_at_base"
+        cwd: "."
+  - id: "dod-omn28204-criteria-drift-before-push"
+    description: >-
+      A contract the hand-off would refuse for criteria drift answers NOT-READY naming the labels, also before the push;
+      an unread ticket answers CANNOT-CHECK.
+    source: "manual"
+    binds_ac: ["AC7"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_rsd_handover_check_effect -q --no-cov -p no:randomly -k criteria_drift_before_push"
         cwd: "."
   - id: "dod-omn28204-integration-proof"
     description: >-

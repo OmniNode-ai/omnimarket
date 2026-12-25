@@ -79,6 +79,24 @@ class ModelBriefPrepared(_Frozen):
     deferred: bool = False
 
 
+class ModelSilentHost(_Frozen):
+    """A required host the fleet record shows silent: its heartbeat is stale or was never received (OMN-27878)."""
+
+    host: str
+    role: str
+    #: The newest heartbeat's UTC stamp; empty when none was ever received.
+    last_heartbeat_at: str
+    #: The manifest's heartbeat bound, the age past which a heartbeat is stale.
+    stale_after_seconds: int
+
+
+class ModelSilentHostRead(_Frozen):
+    """The silent required hosts of one read of the fleet record; ``unread`` names why the record is no evidence."""
+
+    silent: tuple[ModelSilentHost, ...] = ()
+    unread: str = ""
+
+
 class ModelDriftLanePlaced(_Frozen):
     """One lane the pass placed (started) or would place (dry run), or failed to place."""
 
@@ -114,6 +132,8 @@ class ModelDriftOwnerResult(_Frozen):
     skipped: tuple[ModelCauseSkip, ...]
     refusals: tuple[ModelRowRefusal, ...]
     parked: tuple[ModelDriftParked, ...] = ()
+    #: Why this pass could not judge host silence from the fleet record; empty when it did or the reading is off.
+    silent_unread: str = ""
 
 
 __all__ = [
@@ -127,4 +147,6 @@ __all__ = [
     "ModelLaneEnd",
     "ModelLiveLanes",
     "ModelPlaceOutcome",
+    "ModelSilentHost",
+    "ModelSilentHostRead",
 ]

@@ -5,7 +5,7 @@ summary: >-
   node_rsd_arm_outcomes_compute prints one line per RSD version (control, 1.1, 2) from the rsd= cells of each job, a verdict on
   keeping version 2 under contract settings, and leaves version 2 tickets out of the January arm comparison. AC3 is read on a lab
   host after the merge.
-delivers: ["AC1", "AC2"]
+delivers: ["AC1", "AC2", "AC4", "AC5", "AC6"]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched:
@@ -18,6 +18,12 @@ requirements:
         statement: "AC1: node_rsd_arm_outcomes_compute prints one line per version (rsd=control, rsd=1.1, rsd=2) with ready pull requests, how many came back within a day, that share, merged pull requests and minutes per merged pull request, matches a hand count of one recorded day, and states no verdict below 40 ready pull requests per compared version -- falsifier: `uv run pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_version_lines.py -q` fails at the merge base and passes on the change"
       - id: "AC2"
         statement: "AC2: tickets whose CLAIM carries rsd=2 are left out of the January arm comparison, and the build tickets of version 2 are on the report's rollout list -- falsifier: `uv run pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_version_lines.py -q -k january` fails at the merge base and passes on the change"
+      - id: "AC4"
+        statement: "AC4: each version line of the daily report counts the jobs that found their work already done (rsd-check=NO-CHANGE, or a line ended by the check before sending) and their minutes -- falsifier: `uv run pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_version_lines.py -q -k work_already_done` fails at the merge base and passes on the change"
+      - id: "AC5"
+        statement: "AC5: each version line of the daily report counts the hand-over check's answers from the rsd-handover cell of its jobs' TERMINAL rows, READY, NOT-READY and CANNOT-CHECK apart, and a passing run of the daily unit's tick appends one STATUS ledger row that carries the version lines and the version verdict -- falsifier: `uv run pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_version_lines.py -q -k handover_answers` fails at the merge base and passes on the change"
+      - id: "AC6"
+        statement: "AC6: the output of node_standup_milestone_effect, which the morning brief prints, ends with the newest RSD version row of the ledger and its time, or says that none was written in the last 26 hours -- falsifier: `uv run pytest tests/nodes/node_standup_milestone_effect -q -k rsd_versions` fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -45,6 +51,37 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_version_lines.py -q -k january --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn28205-work-already-done"
+    description: >-
+      Each version line counts the NO-CHANGE jobs and the lines ended before sending, with their job minutes. These cases fail at
+      the merge base.
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_version_lines.py -q -k work_already_done --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28205-handover-answers"
+    description: >-
+      Each version line counts the three hand-over answers apart and a passing tick appends one STATUS row. These cases fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC5"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_version_lines.py -q -k handover_answers --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28205-rsd-versions-printed"
+    description: >-
+      The standup milestone lines end with the newest version row or say none was written in 26 hours. These cases fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC6"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_standup_milestone_effect -q -k rsd_versions --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn28205-deploy-head-content"
     description: >-
       Deploy-gate evidence: a pure report node changes and no topic, migration or image is added. Reads the checked-out head's handler.
@@ -52,6 +89,15 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "grep -F 'def _version_reports(' src/omnimarket/nodes/node_rsd_arm_outcomes_compute/handlers/handler_rsd_arm_outcomes.py"
+        cwd: "."
+  - id: "dod-omn28205-deploy-version-row"
+    description: >-
+      Deploy-gate evidence for the row the daily tick appends: reads the checked-out head's row module. No topic, migration or
+      image is added.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "grep -F 'def rsd_versions_row(' src/omnimarket/handlers/rsd_versions_row.py"
         cwd: "."
   - id: "dod-omn28205-integration-proof"
     description: >-

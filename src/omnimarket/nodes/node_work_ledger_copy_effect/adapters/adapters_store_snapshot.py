@@ -2,9 +2,13 @@
 # SPDX-License-Identifier: MIT
 """The real seams of the settings-store and key-store dumps (OMN-27588).
 
-Each database is a Postgres pod in the lab cluster. ``psql`` and ``pg_dump`` run inside that pod over its local
+Each of the three stores is a Postgres pod in the lab cluster. ``psql`` and ``pg_dump`` run inside that pod over its local
 socket, so no password is read, passed or written on any host. The dump streams from the pod through this process's
 pipe to the second lab host over ssh, and the restore drill runs in a throwaway pod that is always deleted.
+
+The workflow server's store is a SQLite file in its pod (OMN-18944). A program inside the pod takes the copy
+with SQLite's online backup, so the live file is only read, and states the copy's digest, size and row counts;
+the restore drill opens a scratch copy of the dump on the second host, checks it and counts it again.
 
 A store's rows and values never leave these pipes: no message built here carries a child's output or error text,
 only the step that failed and its exit code.
@@ -22,7 +26,9 @@ from omnimarket.nodes.node_work_ledger_copy_effect.adapters.adapters_real import
     run_command,
 )
 from omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_store_snapshot import (
+    SQLITE_STORE,
     ModelDailyStoreDumps,
+    ModelSqliteStore,
     ModelStoreManifest,
     ModelStoreTableCount,
 )
@@ -41,8 +47,15 @@ _COUNT_SQL = (
     "format('select count(*) as c from %I.%I', n.nspname, c.relname), false, true, '')))[1]::text "
     "from pg_class c join pg_namespace n on n.oid = c.relnamespace "
     "where c.relkind = 'r' and n.nspname not in ('pg_catalog', 'information_schema') "
-    "and n.nspname not like 'pg_toast%' order by n.nspname, c.relname;"
+    "and n.nspname not like 'pg_toast%'{only} order by n.nspname, c.relname;"
 )
+
+
+def _count_sql(tables: tuple[str, ...]) -> str:
+    """The count query over every user table, or over the named ``schema.table`` set only."""
+    names = ", ".join(f"'{name}'" for name in tables)
+    only = f" and n.nspname || '.' || c.relname in ({names})" if tables else ""
+    return _COUNT_SQL.replace("{only}", only)
 
 
 def _parse_counts(out: str) -> tuple[ModelStoreTableCount, ...]:
@@ -55,6 +68,54 @@ def _parse_counts(out: str) -> tuple[ModelStoreTableCount, ...]:
     return tuple(tables)
 
 
+#: Prints ``T|<table>|<row count>`` for every table of the open database ``db``.
+_SQLITE_COUNT = """
+for (name,) in db.execute("select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name").fetchall():
+    quoted = '"' + name.replace('"', '""') + '"'
+    print(f"T|{name}|{db.execute('select count(*) from ' + quoted).fetchone()[0]}", file=out)
+"""
+
+#: Runs inside the pod. The copy goes to stdout; its digest, size and counts go to stderr. The source is opened
+#: read only, so a missing file is an error and never a new empty database.
+_SQLITE_DUMP = (
+    """
+import hashlib, pathlib, shutil, sqlite3, sys, tempfile
+out = sys.stderr
+with tempfile.TemporaryDirectory() as work:
+    copy = pathlib.Path(work) / "copy.db"
+    live = sqlite3.connect(pathlib.Path(sys.argv[1]).as_uri() + "?mode=ro", uri=True, timeout=60)
+    db = sqlite3.connect(copy)
+    live.backup(db)
+    live.close()
+"""
+    + "".join(f"    {line}\n" for line in _SQLITE_COUNT.strip().splitlines())
+    + """    db.close()
+    with copy.open("rb") as held:
+        print(f"H|{hashlib.file_digest(held, 'sha256').hexdigest()}|{copy.stat().st_size}", file=out)
+    with copy.open("rb") as held:
+        shutil.copyfileobj(held, sys.stdout.buffer)
+"""
+)
+
+#: Runs on the second host: restore the dump to a scratch file beside it, check it, count it, remove it.
+_SQLITE_RESTORE = (
+    """
+import pathlib, shutil, sqlite3, sys, tempfile
+out = sys.stdout
+dump = pathlib.Path(sys.argv[1])
+with tempfile.TemporaryDirectory(dir=dump.parent) as work:
+    scratch = pathlib.Path(work) / "scratch.db"
+    shutil.copyfile(dump, scratch)
+    db = sqlite3.connect(scratch)
+    if db.execute("pragma integrity_check").fetchone()[0] != "ok":
+        sys.exit(3)
+"""
+    + "".join(f"    {line}\n" for line in _SQLITE_COUNT.strip().splitlines())
+    + """    db.close()
+"""
+)
+
+
 class KubeStoreDumps:
     """Dump, restore and compare reads for the stores the overlay names."""
 
@@ -64,11 +125,17 @@ class KubeStoreDumps:
         self._s = settings
         self._run = run
 
+    def declared_stores(self) -> tuple[str, ...]:
+        return self._s.declared_stores()
+
+    def _sqlite(self, store: str) -> ModelSqliteStore | None:
+        return self._s.temporal_store if store == SQLITE_STORE else None
+
     # -- command building -------------------------------------------------
-    def _kube(self, *args: str) -> str:
-        """One shell command that runs kubectl with ``args`` in the declared namespace."""
+    def _kube(self, *args: str, namespace: str | None = None) -> str:
+        """One shell command that runs kubectl with ``args``, in the Postgres stores' namespace unless named."""
         s = self._s
-        local = shlex.join([*s.kubectl_argv, "-n", s.namespace, *args])
+        local = shlex.join([*s.kubectl_argv, "-n", namespace or s.namespace, *args])
         if s.kubectl_ssh_target is None:
             return local
         return shlex.join([*_SSH, s.kubectl_ssh_target, local])
@@ -104,10 +171,18 @@ class KubeStoreDumps:
 
     # -- reads ------------------------------------------------------------
     def holder_node(self, store: str) -> str:
-        pod = self._s.database(store).pod
+        sqlite = self._sqlite(store)
+        pod = sqlite.pod if sqlite else self._s.database(store).pod
         done = self._shell(
             "holder",
-            self._kube("get", "pod", pod, "-o", "jsonpath={.spec.nodeName}"),
+            self._kube(
+                "get",
+                "pod",
+                pod,
+                "-o",
+                "jsonpath={.spec.nodeName}",
+                namespace=sqlite.namespace if sqlite else None,
+            ),
         )
         name = done.stdout.strip()
         if not name:
@@ -153,7 +228,75 @@ class KubeStoreDumps:
         return max(runs, default=None)
 
     # -- dump -------------------------------------------------------------
+    def _receive(self, run_dir: str) -> str:
+        """Shell that writes stdin to the run's dump file on the second host, for the owner alone."""
+        receive = shlex.quote(
+            f"umask 077; mkdir -p {shlex.quote(run_dir)} && cat > {shlex.quote(f'{run_dir}/{_DUMP}')}"
+        )
+        return f"{shlex.join(_SSH)} {shlex.quote(self._s.ssh_target)} {receive}"
+
+    def _dump_sqlite(
+        self, sqlite: ModelSqliteStore, store: str, run_id: str
+    ) -> ModelStoreManifest:
+        run_dir = self._run_dir(store, run_id)
+        container = ["-c", sqlite.container] if sqlite.container else []
+        take = self._kube(
+            "exec",
+            sqlite.pod,
+            *container,
+            "--",
+            "python3",
+            "-I",
+            "-c",
+            _SQLITE_DUMP,
+            sqlite.path,
+            namespace=sqlite.namespace,
+        )
+        script = "\n".join(
+            [
+                "set -euo pipefail",
+                'T="$(mktemp -d)"',
+                "trap 'rm -rf \"$T\"' EXIT",
+                f'{take} 2>"$T/facts" | {self._receive(run_dir)}',
+                'cat "$T/facts"',
+            ]
+        )
+        out = self._shell("dump", script, bash=True).stdout
+        sha, size = "", 0
+        for line in out.splitlines():
+            parts = line.split("|")
+            if parts[0] == "H" and len(parts) == 3:
+                sha, size = parts[1], int(parts[2] or 0)
+        try:
+            return ModelStoreManifest(
+                store=store,
+                run_id=run_id,
+                tables=_parse_counts(out),
+                dump_sha256=sha,
+                dump_bytes=size,
+            )
+        except ValueError as exc:
+            raise CopyStepError("dump", "the dump read no table or no bytes") from exc
+
+    def _restore_sqlite(
+        self, store: str, run_id: str
+    ) -> tuple[ModelStoreTableCount, ...]:
+        path = f"{self._run_dir(store, run_id)}/{_DUMP}"
+        out = self._on_target(
+            "restore",
+            shlex.join(["python3", "-I", "-c", _SQLITE_RESTORE, path]),
+        )
+        try:
+            return _parse_counts(out)
+        except ValueError as exc:
+            raise CopyStepError(
+                "restore-count", "a restored count could not be read"
+            ) from exc
+
     def dump(self, store: str, run_id: str) -> ModelStoreManifest:
+        sqlite = self._sqlite(store)
+        if sqlite:
+            return self._dump_sqlite(sqlite, store, run_id)
         pod = self._s.database(store).pod
         run_dir = self._run_dir(store, run_id)
         login = self._login(store)
@@ -161,14 +304,17 @@ class KubeStoreDumps:
             pod, login + 'exec psql -U "$U" -d "$D" -X -q -At -v ON_ERROR_STOP=1'
         )
         # the snapshot id arrives on stdin, so it is never spliced into a command line
+        tables = self._s.database(store).tables
+        # ``--strict-names``: a named table that is not there fails the dump
+        only = "".join(f" -t {name}" for name in tables)
+        only = f" --strict-names{only}" if tables else ""
         pg_dump = self._inside(
             pod,
-            login + 'read -r S; exec pg_dump -U "$U" -d "$D" -Fc -Z 6 --snapshot="$S"',
+            login
+            + 'read -r S; exec pg_dump -U "$U" -d "$D" -Fc -Z 6 --snapshot="$S"'
+            + only,
         )
-        receive = shlex.quote(
-            f"umask 077; mkdir -p {shlex.quote(run_dir)} && cat > {shlex.quote(f'{run_dir}/{_DUMP}')}"
-        )
-        send = f"{shlex.join(_SSH)} {shlex.quote(self._s.ssh_target)} {receive}"
+        send = self._receive(run_dir)
         script = "\n".join(
             [
                 "set -euo pipefail",
@@ -178,7 +324,7 @@ class KubeStoreDumps:
                 'echo "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;" >&"${P[1]}"',
                 'echo "SELECT pg_export_snapshot();" >&"${P[1]}"',
                 'IFS= read -r -u "${P[0]}" SNAP',
-                f'echo {shlex.quote(_COUNT_SQL)} >&"${{P[1]}}"',
+                f'echo {shlex.quote(_count_sql(tables))} >&"${{P[1]}}"',
                 'echo "SELECT \'END\';" >&"${P[1]}"',
                 'while IFS= read -r -u "${P[0]}" LINE; do [ "$LINE" = END ] && break; echo "$LINE"; done',
                 '[ "$LINE" = END ]',
@@ -227,6 +373,8 @@ class KubeStoreDumps:
 
     # -- restore drill ----------------------------------------------------
     def restore(self, store: str, run_id: str) -> tuple[ModelStoreTableCount, ...]:
+        if self._sqlite(store):
+            return self._restore_sqlite(store, run_id)
         s = self._s
         path = shlex.quote(f"{self._run_dir(store, run_id)}/{_DUMP}")
         name = f"store-drill-{store.replace('_', '-')}-{run_id.lower()}"
@@ -237,6 +385,13 @@ class KubeStoreDumps:
                         {
                             "name": name,
                             "image": s.drill_image,
+                            # ``--overrides`` replaces the whole container list, so a
+                            # ``kubectl run --env`` flag would be dropped with it
+                            "env": [
+                                {"name": "POSTGRES_HOST_AUTH_METHOD", "value": "trust"}
+                            ],
+                            # no password, so the restored copy answers inside the pod only
+                            "args": ["-c", "listen_addresses=127.0.0.1"],
                             "resources": {"limits": {"memory": s.drill_memory_limit}},
                         }
                     ]
@@ -249,7 +404,6 @@ class KubeStoreDumps:
             name,
             f"--image={s.drill_image}",
             "--restart=Never",
-            "--env=POSTGRES_HOST_AUTH_METHOD=trust",
             f"--overrides={overrides}",
         )
         # the image's init server listens on the socket only, so a TCP answer is the final server
@@ -258,7 +412,14 @@ class KubeStoreDumps:
             f"for i in $(seq 1 {s.timeout_seconds}); do {ready} >/dev/null 2>&1 && exit 0; "
             "sleep 1; done; exit 1"
         )
-        create = self._inside(name, "createdb -U postgres scratch", stdin=False)
+        tables = s.database(store).tables
+        # a dump of named tables carries no CREATE SCHEMA of its own
+        schemas = sorted({t.split(".", 1)[0] for t in tables} - {"public"})
+        make = "createdb -U postgres scratch" + "".join(
+            f" && psql -U postgres -d scratch -q -v ON_ERROR_STOP=1 -c 'create schema {schema}'"
+            for schema in schemas
+        )
+        create = self._inside(name, make, stdin=False)
         restore = self._inside(
             name,
             "exec pg_restore -U postgres -d scratch --no-owner --no-privileges --exit-on-error",
@@ -279,7 +440,7 @@ class KubeStoreDumps:
             "-v",
             "ON_ERROR_STOP=1",
             "-c",
-            _COUNT_SQL,
+            _count_sql(tables),
         )
         try:
             self._shell("restore-start", start)

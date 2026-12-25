@@ -80,3 +80,49 @@ def test_no_reader_backend_choice_a_planted_value_in_a_surface_file_is_found(
     target.write_text('ADDRESS = "192.0.2.9"\n', encoding="utf-8")
     findings = find_store_findings(tmp_path, surface=(relative,))
     assert [f.path for f in findings] == [relative]
+
+
+@pytest.mark.parametrize(
+    "planted",
+    [
+        "      max_load_per_core: 1.5",
+        '    {"max_cpu_psi": 60}',
+        "max_io_psi:40",
+        "    headroom_gb = 2",
+        "    place(max_swap_out_kb_s=100000)",
+        "    max_cpu_psi: float = 60.0",
+        "    max_io_psi: float = Field(default=40.0, gt=0, le=100)",
+        "ADMIT_MAX_CPU_PSI = 60.0",
+        "DEFAULT_HEADROOM_GB = 2.0",
+    ],
+)
+def test_no_reader_backend_choice_a_planted_limit_value_is_found(
+    tmp_path: Path, planted: str
+) -> None:
+    target = tmp_path / "nodes" / "node_x" / "handlers" / "planted.py"
+    target.parent.mkdir(parents=True)
+    target.write_text(f"\n{planted}\n", encoding="utf-8")
+    findings = find_store_findings(tmp_path, surface=())
+    assert [(f.path, f.line, f.kind) for f in findings] == [
+        ("nodes/node_x/handlers/planted.py", 2, "limit-value")
+    ]
+
+
+@pytest.mark.parametrize(
+    "clean",
+    [
+        "    mem_headroom_gb: float = Field(default=2, gt=0)",
+        "    max_cpu_psi: float = Field(gt=0, le=100)",
+        "    max_cpu_psi: float | None = Field(default=None, gt=0)",
+        "    max_load_per_core: float | None = None",
+        "    place(max_load_per_core=max_load_per_core)",
+        "    bar = bars.max_cpu_psi",
+        "    admit.max_cpu_psi:",
+        "    admit.max_cpu_psi: {type: float, unit: percent}",
+    ],
+)
+def test_no_reader_backend_choice_clean_limit_lines_pass(
+    tmp_path: Path, clean: str
+) -> None:
+    (tmp_path / "clean.yaml").write_text(clean + "\n", encoding="utf-8")
+    assert find_store_findings(tmp_path, surface=()) == []

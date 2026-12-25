@@ -7,12 +7,18 @@ from __future__ import annotations
 import re
 from datetime import date
 from enum import StrEnum
+from importlib.resources import files
 from typing import Literal
 from uuid import UUID
 
+import yaml
 from omnibase_core.models.ticket.model_ticket_contract import ModelTicketContract
 from omnibase_core.models.ticket.model_ticket_draft import ModelTicketDraft
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+
+_TICKET_IO_DEFAULTS = yaml.safe_load(
+    (files("omnimarket.models") / "contract.yaml").read_text(encoding="utf-8")
+)["ticket_io"]
 
 _TICKET_ID_RE = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
 _DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -54,6 +60,11 @@ MAX_SEARCH_LIMIT = 100
 DEFAULT_SEARCH_LIMIT = 20
 
 
+def _unset(value: object) -> bool:
+    """Left off the wire when unset: a caller built before the field forbids it."""
+    return value is None
+
+
 class ModelTicketBatchEntry(BaseModel):
     """One ticket's answer inside a read_batch result (OMN-27938).
 
@@ -69,7 +80,8 @@ class ModelTicketBatchEntry(BaseModel):
     title: str = ""
     ticket_url: str = ""
     unread_reason: str = Field(
-        default="", description="Exception type name or timeout when read is False."
+        default="",
+        description="Exception type name, timeout or rate_limited when read is False.",
     )
     chain_read: bool = Field(
         default=False,
@@ -81,13 +93,28 @@ class ModelTicketBatchEntry(BaseModel):
     )
     chain_unread_reason: str = Field(
         default="",
-        description="Exception type name when read is True and chain_read is False.",
+        description="Exception type name, timeout or rate_limited when read is True and chain_read is False.",
     )
     parent_id: str = Field(
         default="", description="The parent's identifier, empty when none."
     )
     project_id: str = Field(default="", description="Empty when in no project.")
     project_name: str = Field(default="", description="Empty when in no project.")
+    read_at: AwareDatetime | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="When the ticket was read from Linear; set when max_age_s was above zero.",
+    )
+    age_s: float | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="Seconds since read_at; set with read_at.",
+    )
+    retry_at: AwareDatetime | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="rate_limited: the UTC time Linear's allowance returns, when Linear named it.",
+    )
 
 
 class ModelTicketStateTransition(BaseModel):
@@ -102,6 +129,19 @@ class ModelTicketStateTransition(BaseModel):
     to_state: str
     to_type: str = Field(description="As from_type.")
     at: AwareDatetime
+    actor_id: str = Field(
+        default="",
+        description="Who made the move; empty when an integration did (OMN-28270).",
+    )
+
+
+class ModelTicketChild(BaseModel):
+    """One child of a ticket and the type of its state (OMN-28270)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_id: str = Field(min_length=1)
+    state_type: str = Field(description="Linear's state type, as on a transition.")
 
 
 class ModelTicketSearchEntry(BaseModel):
@@ -151,6 +191,18 @@ class ModelCreateTicketRequest(BaseModel):
         default_factory=list,
         description="Ticket identifiers to read in one request (read_batch).",
     )
+    readback_attempts: int = Field(
+        default=_TICKET_IO_DEFAULTS["readback_attempts"],
+        ge=1,
+        le=10,
+        description="transition to a completed state: reads of the new state and history before the write is unconfirmed (OMN-28270).",
+    )
+    readback_delay_s: float = Field(
+        default=_TICKET_IO_DEFAULTS["readback_delay_s"],
+        ge=0,
+        le=10,
+        description="transition to a completed state: seconds between those reads; Linear's history lags its state.",
+    )
     read_timeout_s: float = Field(
         default=30.0,
         gt=0,
@@ -158,6 +210,15 @@ class ModelCreateTicketRequest(BaseModel):
         description=(
             "read_batch: seconds one ticket's read may take; past it that ticket is "
             "marked unread and the others are unaffected."
+        ),
+    )
+    max_age_s: float = Field(
+        default=0.0,
+        ge=0,
+        allow_inf_nan=False,
+        description=(
+            "read and read_batch: above zero, a kept copy no older than this answers with no "
+            "Linear request, up to the settings store's ceiling; zero reads live (OMN-27938)."
         ),
     )
     body: str = Field(default="", description="Comment body (comment).")
@@ -400,6 +461,20 @@ class ModelCreateTicketResult(BaseModel):
     )
     project_id: str = Field(default="", description="read: empty when in no project.")
     project_name: str = Field(default="", description="read: empty when in no project.")
+    relations_read: bool = Field(
+        default=False,
+        description="read: True when every child and attachment was read (OMN-28270).",
+    )
+    children: list[ModelTicketChild] | None = Field(
+        default=None, description="read: None when not read, never empty for unread."
+    )
+    attachment_urls: list[str] | None = Field(
+        default=None, description="read: as children."
+    )
+    writer_id: str = Field(
+        default="",
+        description="read: the actor this node's own writes carry; empty when unread.",
+    )
     state_history_read: bool = Field(
         default=False,
         description="read: True when the ticket's whole state history was read (OMN-28010).",
@@ -414,6 +489,16 @@ class ModelCreateTicketResult(BaseModel):
     state_history_unread_reason: str = Field(
         default="",
         description="read: exception type name when the history was not read.",
+    )
+    read_at: AwareDatetime | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="read: when the ticket was read from Linear; set when max_age_s was above zero.",
+    )
+    age_s: float | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="read: seconds since read_at; set with read_at.",
     )
     comment_id: str = Field(default="", description="Created comment id (comment).")
     guard_path: str = Field(

@@ -99,6 +99,10 @@ schedule:
   timeout_seconds: 4200
   dispatch_venv: .onex-dispatch-venv
   state_directory: .onex_state/host-reconcile
+  # A scheduler this node does not install may run another reconcile command, with no pinned tree
+  # pass, so a merged branch install never returns there. The registry installer's unit of this name
+  # runs that pass alone (runtime_pinned_tree_tick), as the user whose units are pinned (OMN-22171).
+  pinned_trees_unit: pinned-tree-reconcile-systemd
   cadence:
     on_calendar: "*-*-* *:19:00"
     randomized_delay: 120s

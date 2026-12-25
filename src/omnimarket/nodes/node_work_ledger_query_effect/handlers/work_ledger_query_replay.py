@@ -292,6 +292,45 @@ def _hold_release_state(
     return bool(covered) and covered <= freed, frozenset(freed)
 
 
+def _hold_standing(
+    row: LedgerRow, releases: Sequence[LedgerRow], now: datetime
+) -> tuple[str, frozenset[str]]:
+    """The one in-force rule: ``released``, ``expired`` (a surface lease past until=) or ``active``."""
+    fully, freed = _hold_release_state(row, releases)
+    if fully:
+        return "released", freed
+    if row.token("surface") and _expired(row.token("until"), now):
+        return "expired", freed
+    return "active", freed
+
+
+def _releases_by_hold(rows: Sequence[LedgerRow]) -> dict[str | None, list[LedgerRow]]:
+    releases: dict[str | None, list[LedgerRow]] = {}
+    for row in rows:
+        if row.row_type == "RELEASE":
+            releases.setdefault(row.token("re"), []).append(row)
+    return releases
+
+
+def ids_in_force(
+    rows: Sequence[LedgerRow], *, types: Iterable[str], now: datetime
+) -> frozenset[tuple[str, str, bool]]:
+    """(id, row id, partly released) of each ``types`` row neither released nor expired. The caller
+    drops the stale ones, as the ``holds`` verb does: a partly released hold is never stale."""
+    wanted = frozenset(types)
+    releases = _releases_by_hold(rows)
+    standing = [
+        (identifier, row, _hold_standing(row, releases.get(identifier, ()), now))
+        for row in rows
+        if row.row_type in wanted and (identifier := row.token("id"))
+    ]
+    return frozenset(
+        (identifier, row.record.row_id, bool(freed))
+        for identifier, row, (state, freed) in standing
+        if state == "active"
+    )
+
+
 def _hold_view(row: LedgerRow, freed: frozenset[str]) -> ModelWorkLedgerHoldInForce:
     return ModelWorkLedgerHoldInForce(
         hold_id=row.token("id") or "",
@@ -321,10 +360,7 @@ def holds_in_force(
     The caller splits the stale ones off (``partition_stale_holds``).
     """
     held = [row for row in rows if row.row_type in _HOLD_TYPES]
-    releases: dict[str | None, list[LedgerRow]] = {}
-    for row in rows:
-        if row.row_type == "RELEASE":
-            releases.setdefault(row.token("re"), []).append(row)
+    releases = _releases_by_hold(rows)
     active: list[tuple[LedgerRow, frozenset[str]]] = []
     released = expired = legacy = 0
     for row in held:
@@ -332,10 +368,10 @@ def holds_in_force(
         if not identifier:
             legacy += 1
             continue
-        fully, freed = _hold_release_state(row, releases.get(identifier, ()))
-        if fully:
+        standing, freed = _hold_standing(row, releases.get(identifier, ()), now)
+        if standing == "released":
             released += 1
-        elif row.token("surface") and _expired(row.token("until"), now):
+        elif standing == "expired":
             expired += 1
         else:
             active.append((row, freed))

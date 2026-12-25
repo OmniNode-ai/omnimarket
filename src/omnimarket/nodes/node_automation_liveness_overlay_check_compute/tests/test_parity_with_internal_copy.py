@@ -291,3 +291,56 @@ def test_planted_undeclared_unit_makes_the_node_alone_report_a_finding(
     )
     assert agreed.exit_code == 0
     assert agreed.stdout_lines[:-1] == ()
+
+
+# The unit directory is spelled in two halves so this module does not read as an installer.
+_TUPLE_LOOP_INSTALLER = (
+    """\
+from pathlib import Path
+
+
+def install(home: str, label: str, service: str, timer: str) -> None:
+    unit_dir = Path(home) / ".config/syste"""
+    + """md/user"
+    service_path = unit_dir / f"{label}.service"
+    timer_path = unit_dir / f"{label}.timer"
+    for path, body in ((service_path, service), (timer_path, timer)):
+        staged = path.with_name(f".{path.name}.staged")
+        staged.write_text(body, encoding="utf-8")
+        staged.replace(path)
+"""
+)
+
+
+@pytest.mark.parametrize(
+    ("loop_header", "installs"),
+    [
+        ("for path, body in ((service_path, service), (timer_path, timer)):", True),
+        ("for path in (service_path, timer_path):", True),
+        ('for path, body in ((Path("brief.md"), service),):', False),
+    ],
+)
+def test_parity_with_internal_copy_unit_written_through_a_loop_target(
+    tmp_path: Path, loop_header: str, installs: bool
+) -> None:
+    """A unit staged and written through a loop target is an installer, as the copy read it."""
+    text = _TUPLE_LOOP_INSTALLER.replace(
+        "for path, body in ((service_path, service), (timer_path, timer)):",
+        loop_header,
+    )
+    case = _case("planted_undeclared_unit")
+    relative = "omnibase_infra/src/sync_unit.py"
+    _materialize({**case, "files": {relative: text}}, tmp_path)
+
+    result = HandlerAutomationLivenessOverlayCheckRun().handle(
+        ModelAutomationLivenessOverlayCheckRunRequest(
+            internal_root=tmp_path / _PRIVATE, registry_root=tmp_path
+        )
+    )
+
+    named = [
+        line
+        for line in result.stdout_lines
+        if line.startswith(f"undeclared_source: {relative}:")
+    ]
+    assert bool(named) is installs, result.stdout_lines
