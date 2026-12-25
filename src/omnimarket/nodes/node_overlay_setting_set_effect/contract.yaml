@@ -249,6 +249,19 @@ settable_settings:
     path: max_parallel
     document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits:ModelLaneQueueLimits"
     first_document: {}
+  # OMN-28209: when the lane queue fill sends no third job after empty endings. Off until the record holds both keys.
+  - overlay_id: lane_queue_empty_endings
+    loader_asserted: false
+    key: endings_in_a_row
+    path: endings_in_a_row
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_empty_endings:ModelEmptyEndingsSettings"
+    first_document: {}
+  - overlay_id: lane_queue_empty_endings
+    loader_asserted: false
+    key: lookback_seconds
+    path: lookback_seconds
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_empty_endings:ModelEmptyEndingsSettings"
+    first_document: {}
   # OMN-23477: how many on-demand job-log fills a lane may spend per window. The gateway reads the record on every
   # request; with no record its contract default holds.
   - overlay_id: github_job_logs
@@ -482,6 +495,15 @@ settable_settings:
     key: read_batch_max_concurrent_reads
     path: read_batch_max_concurrent_reads
     document_model: "omnimarket.models.overlay_documents.model_ticket_read_batch_overlay:ModelTicketReadBatchOverlay"
+    first_document: {}
+    whole_document: true
+  # OMN-28308: the most delegation calls a plans-today batch has in flight at once, set to no more than the free slots of
+  # the models that serve it. With no record the batch sends one call at a time.
+  - overlay_id: plans_today
+    loader_asserted: false
+    key: summary_in_flight
+    path: summary_in_flight
+    document_model: "omnimarket.models.overlay_documents.model_plans_today_overlay:ModelPlansTodayOverlay"
     first_document: {}
     whole_document: true
   # OMN-28193: the receipt-gate callers a public file must not name. The pin-advance effect adds them to the contract's
