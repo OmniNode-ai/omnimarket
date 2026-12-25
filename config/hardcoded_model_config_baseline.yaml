@@ -12780,9 +12780,6 @@ entries:
   - path: src/omnimarket/nodes/node_pr_lifecycle_triage_compute/handlers/handler_count_reviewer_runs_in_flight.py
     family: O
     content_sha1: 670ceb28c9e8923f3fd59cc56a3c2e520aca1dc1
-  - path: src/omnimarket/nodes/node_pr_lifecycle_triage_compute/handlers/handler_list_pending_required.py
-    family: O
-    content_sha1: 0efbd11705f8f2518586e9d663b37c21a3a7e309
   - path: src/omnimarket/nodes/node_pr_lifecycle_triage_compute/handlers/handler_next_stale_step.py
     family: O
     content_sha1: 18fd8cc06be73bd0550e358e69fd65355974d28a

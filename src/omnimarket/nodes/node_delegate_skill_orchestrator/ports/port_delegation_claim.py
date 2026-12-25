@@ -46,6 +46,7 @@ It is also keyed on envelope id rather than correlation id.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import threading
@@ -250,6 +251,39 @@ def _decode_terminal(raw: object) -> dict[str, object] | None:
     except (TypeError, ValueError):
         return None
     return decoded if isinstance(decoded, dict) else None
+
+
+# OMN-28298: one store call, or one check-then-claim pair, at a time in this
+# process. The event loop serialised them while they ran on it; off the loop
+# this lock does, so two commands on one correlation cannot both pass the check.
+_STORE_LOCK = threading.Lock()
+
+
+def _call_under_store_lock[T](call: Callable[[], T]) -> T:
+    with _STORE_LOCK:
+        return call()
+
+
+async def claim_store_call[T](call: Callable[[], T]) -> tuple[T, bool]:
+    """Run a blocking claim-store call off the event loop (OMN-28298).
+
+    A write that has started cannot be stopped, so a cancellation that arrives
+    meanwhile is held until the store answers, as it was while the call ran on
+    the loop. The flag says one arrived: a caller with more work to do cancels
+    its task again, and a caller about to answer returns its answer.
+    """
+
+    pending = asyncio.ensure_future(asyncio.to_thread(_call_under_store_lock, call))
+    cancelled = False
+    while not pending.done():
+        try:
+            await asyncio.wait({pending})
+        except asyncio.CancelledError:
+            cancelled = True
+            task = asyncio.current_task()
+            if task is not None:
+                task.uncancel()
+    return pending.result(), cancelled
 
 
 def _require_attested_write(
@@ -747,6 +781,7 @@ __all__ = [
     "ProtocolDelegationIdempotencyPort",
     "ProtocolDelegationReaperPort",
     "ProtocolDelegationRecoveryPort",
+    "claim_store_call",
     "claims_schema",
     "default_claim_db_path",
     "resolve_delegation_claim_store",

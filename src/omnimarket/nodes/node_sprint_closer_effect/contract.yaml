@@ -93,6 +93,9 @@ sprint_closer:
   actor: "sprint-closer-workflow (no model)"
   activity_timeout_seconds: 1200
   activity_max_attempts: 3
+  # Where the host keeps its copies of the settings store's records; the exclusion list is read from its copy there when
+  # the process declares no store. How old a copy may be is its stale_after_s in the host's keep list record.
+  store_snapshot_root: ~/.local/state/onex/overlay-store
 # The closer reads SEEN RUNNING from the floor_integration_rows snapshot topic on the bus (no ledger file, no host-declared reader).
 env_dependencies:
   ONEX_PR_WATCHER_STATE:
@@ -105,9 +108,11 @@ env_dependencies:
     required: false
     default: ""
     description: >-
-      Names the settings store, with that kind's own inputs. The store's sprint_closer_exclusions record
-      (excluded_ticket_ids, required, may be empty) is the one source of the exclusion list; no store, no record or no
-      answer is unread and holds every Done.
+      Names the settings store, with that kind's own inputs. The exclusion list is the store's
+      sprint_closer_exclusions record (excluded_ticket_ids, required, may be empty). A declared store is read directly,
+      and no record or no answer is unread. With none declared, the host's copy of the record under
+      sprint_closer.store_snapshot_root is read; no copy, a damaged copy, a copy the host's keep list gives no bound, or
+      one last refreshed longer ago than that bound is unread. An unread list holds every Done.
   DOD_VERIFY_CHECK_TIMEOUT_S:
     required: false
     default: "240"
