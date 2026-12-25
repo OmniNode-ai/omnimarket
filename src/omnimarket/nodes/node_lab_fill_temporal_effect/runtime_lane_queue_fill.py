@@ -360,8 +360,8 @@ class LedgerRowBatch:
         text = "\n".join(rows)
         return self._write(text, str(uuid5(NAMESPACE_URL, f"onex:lane-queue:{text}")))
 
-    def flush(self) -> None:
-        """Append every kept row. The ledger refuses a whole request for one bad row, so a refused batch is sent row by
+    def flush(self) -> int:
+        """Append every kept row and answer how many were lost. The ledger refuses a whole request for one bad row, so a refused batch is sent row by
         row; a row the ledger cannot take is named on stderr and never undoes the settled line."""
         chunks: list[list[str]] = []
         size = 0
@@ -371,15 +371,19 @@ class LedgerRowBatch:
                 size = 0
             chunks[-1].append(row)
             size += len(row) + 50
+        lost = 0
         for chunk in chunks:
             refused = self._append(chunk)
             if refused.startswith("append refused") and len(chunk) > 1:
                 for row in chunk:
                     if alone := self._append([row]):
+                        lost += 1
                         sys.stderr.write(f"lane-queue LEDGER-ROW-LOST {row}: {alone}\n")
             elif refused:
                 for row in chunk:
+                    lost += 1
                     sys.stderr.write(f"lane-queue LEDGER-ROW-LOST {row}: {refused}\n")
+        return lost
 
 
 def running_tickets(lanes: ModelLaneRows) -> frozenset[str]:
