@@ -23,10 +23,10 @@ discounted, at two per token.
 
 The size of prompt a local member may be offered comes from its server and from
 the settings, never from a table of server names (OMN-23885). The server states
-its window per place (``served_window_reader``); the member's
-``max_context_tokens`` is the settings store's declaration. The bound is the
-smaller of the declaration and the window less the backend's own output reserve,
-less a wrapper margin. A prompt whose upper bound is above that is still offered
+its window per place (``served_window_reader``). The bound is that window less
+the backend's own output reserve, less a wrapper margin; for a server that
+states none it is the member's ``max_context_tokens``, the settings store's
+declaration, less the margin. A prompt whose upper bound is above that is still offered
 when the server's own token count is within it. :func:`input_bound_members` applies
 this on every selection path: the reducer, the same-tier sibling probe,
 ``first_eligible_tier``, ``next_eligible_tier`` and ``backend_id_for_tier``. A
@@ -194,7 +194,9 @@ def input_skip_reason(
         if stated.unreadable_reason is not None:
             return f"{SERVER_UNREADABLE}: {stated.unreadable_reason}"
         if stated.window_per_place is not None:
-            bound = min(bound, stated.window_per_place - backend.max_tokens)
+            # The settings declaration is held against the characters-over-four
+            # estimate by selection; it is not a count of server tokens.
+            bound = stated.window_per_place - backend.max_tokens
     bound -= WRAPPER_MARGIN_TOKENS
     tokens = input_token_upper_bound(prompt) if upper_bound is None else upper_bound
     if tokens <= bound:
