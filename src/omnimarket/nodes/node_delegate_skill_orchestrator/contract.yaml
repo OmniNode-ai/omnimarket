@@ -383,6 +383,9 @@ delegation_runtime_dispatch:
     # harness handler of node_llm_delegation_call_effect, and answered on the completed topic.
     harness_command: onex.cmd.omnimarket.delegation-harness-execute.v1
     harness_completed: onex.evt.omnimarket.delegation-harness-completed.v1
+    # OMN-18925: node_delegation_orchestrator subscribes to this routing decision. The port
+    # reads it, joining no group, so a run that gets no terminal still names its routed model.
+    routing_decision: onex.evt.omnibase-infra.routing-decision.v1
   request_message_type: omnibase-infra.delegation-request
   source_tool: delegate-skill-runtime-port
   consumer_group_prefix: delegate-skill-runtime-port

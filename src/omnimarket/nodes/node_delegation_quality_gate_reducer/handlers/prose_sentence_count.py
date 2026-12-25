@@ -1,10 +1,73 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Sentence counting for a prompt's sentence ceiling."""
+"""A prompt's sentence ceiling and the sentence count held to it."""
 
 from __future__ import annotations
 
 import re
+
+SENTENCE_LIMIT_WORDS: dict[str, int] = {
+    word: value
+    for value, word in enumerate(
+        (
+            "one",
+            "two",
+            "three",
+            "four",
+            "five",
+            "six",
+            "seven",
+            "eight",
+            "nine",
+            "ten",
+            "eleven",
+            "twelve",
+        ),
+        start=1,
+    )
+}
+_SENTENCE_LIMIT_RE = re.compile(
+    r"\b(?:at\s+most|no\s+more\s+than)\s+(\d+|" + "|".join(SENTENCE_LIMIT_WORDS) + r")"
+    r"\s+sentences?\b",
+    re.IGNORECASE,
+)
+
+
+# OMN-28294: a count asked for as "in N sentences" or "exactly N sentences". It
+# is held as a ceiling. A count per item ("in one sentence each", "explain each
+# tier in one sentence") is not a total and is not read.
+_SENTENCE_COUNT_RE = re.compile(
+    r"\b(?:in\s+exactly|exactly|in)\s+(\d+|" + "|".join(SENTENCE_LIMIT_WORDS) + r")"
+    r"\s+sentences?\b(?!\s+(?:per|a|each|every|apiece)\b)",
+    re.IGNORECASE,
+)
+_PER_ITEM_RE = re.compile(r"\b(?:each|every)\b", re.IGNORECASE)
+_SENTENCE_END_RE = re.compile(r"[.!?]\s|\n")
+
+
+def _total_sentence_count(prompt: str) -> re.Match[str] | None:
+    """The first "in N" / "exactly N sentences" that counts the whole answer."""
+    for match in _SENTENCE_COUNT_RE.finditer(prompt):
+        lead = _SENTENCE_END_RE.split(prompt[: match.start()])[-1]
+        if _PER_ITEM_RE.search(lead) is None:
+            return match
+    return None
+
+
+def sentence_limit(prompt: str | None) -> int | None:
+    """The sentence count the prompt holds the answer to, if it states one.
+
+    An "at most N" or "no more than N" ceiling is read first; otherwise the first
+    "in N sentences" or "exactly N sentences".
+    """
+    if prompt is None:
+        return None
+    match = _SENTENCE_LIMIT_RE.search(prompt) or _total_sentence_count(prompt)
+    if match is None:
+        return None
+    raw = match.group(1).lower()
+    return int(raw) if raw.isdigit() else SENTENCE_LIMIT_WORDS[raw]
+
 
 _CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
 _LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+•]|\d+[.)])\s+")
