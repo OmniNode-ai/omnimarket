@@ -37,6 +37,13 @@ __all__ = ["machine", "model", "pytestmark"]
 OWN, THEIRS = "own-model", "their-model"
 
 
+def _tasks(own: _Model) -> int:
+    """How many tasks the person's own model got. The onex TUI also asks its server what it
+    is and what the model can do: these two questions hold no messages. A provider is asked
+    nothing of the kind, so there every request counts."""
+    return sum("messages" in asked for asked in own.asked)
+
+
 def _add_provider(machine: _Machine, one: _Model) -> None:
     """A provider with a key, at an address of its own, that is asked before all others."""
     words = ("openai_compatible", "--url", one.url, "--model", one.name)
@@ -80,7 +87,7 @@ def test_ac220_after_the_switch_no_provider_gets_a_task(
     machine.add(own)
     _add_provider(machine, theirs)
     code, _, _ = machine.delegate()
-    assert (code, len(theirs.asked), len(own.asked)) == (0, 1, 0), (
+    assert (code, len(theirs.asked), _tasks(own)) == (0, 1, 0), (
         "the provider is not tried first: this test proves nothing"
     )
 
@@ -90,7 +97,7 @@ def test_ac220_after_the_switch_no_provider_gets_a_task(
     assert code == 0
     assert document["result"]["model_name"] == OWN
     assert not theirs.asked
-    assert own.asked
+    assert _tasks(own)
 
 
 def test_ac220_pressed_again_the_switch_lets_the_provider_back(
@@ -103,7 +110,7 @@ def test_ac220_pressed_again_the_switch_lets_the_provider_back(
     _switch(machine, "Use only my models", "Allow cloud models again")
     _switch(machine, "Allow cloud models again", "Use only my models")
     code, _, _ = machine.delegate()
-    assert (code, len(theirs.asked), len(own.asked)) == (0, 1, 0)
+    assert (code, len(theirs.asked), _tasks(own)) == (0, 1, 0)
 
 
 def test_ac220_without_an_own_model_the_task_is_refused(

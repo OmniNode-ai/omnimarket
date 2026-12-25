@@ -43,6 +43,7 @@ import threading
 import time
 import tomllib
 from collections.abc import Callable, Iterator
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -247,10 +248,10 @@ def _until(happened: Callable[[], bool], seconds: float = 60.0) -> bool:
     return False
 
 
-def _in_the_middle(machine: Machine) -> bool:
+def _in_the_middle(machine: Machine, after: int = 200_000) -> bool:
     """The large part of the new version is on its way and not there yet."""
     sent = machine.index.sent[f"omnimarket-{NEW}-py3-none-any.whl"]
-    return 200_000 < sent < _LARGE
+    return after < sent < _LARGE
 
 
 @pytest.mark.parametrize("python", ["the same", "another"])
@@ -265,7 +266,9 @@ def test_ac228_a_stopped_update_leaves_the_onex_that_works(
     _publish(machine.index, NEW)
     machine.index.rate = SLOW
     update = machine.update()
-    assert _until(lambda: _in_the_middle(machine) or update.poll() is not None)
+    # The wait is explained after one second. A fast computer is in the middle before that.
+    late = partial(_in_the_middle, machine, after=3 * SLOW)
+    assert _until(lambda: late() or update.poll() is not None)
     assert update.poll() is None, update.communicate()[0]
     assert machine.onex() == f"onex {OLD}", "while the new one is on its way"
     if how == "ctrl+c":  # a terminal sends it to everything that runs in it

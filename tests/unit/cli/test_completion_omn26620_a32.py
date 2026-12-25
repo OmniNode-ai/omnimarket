@@ -45,6 +45,9 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers.front_door import help_p
 pytestmark = pytest.mark.unit
 
 SHELLS = ["zsh", "bash"]
+#: Where the tests run on Linux there is no zsh, so its cases stand among the proofs that
+#: need a real Mac.
+AT_A_PROMPT = [pytest.param("zsh", marks=pytest.mark.release_proof), "bash"]
 
 
 @pytest.fixture(autouse=True)
@@ -145,7 +148,10 @@ def _after_tab(shell: str, typed: str, folder: Path, text: str) -> tuple[str, st
     typed ``typed`` and pressed enter. ``onex`` is a function of that shell here."""
     program = shutil.which(shell, path="/bin:/usr/bin")
     if program is None:
-        pytest.skip(f"{shell} is not on this computer")
+        missing = f"{shell} is not on this computer"
+        if os.environ.get("ONEX_E2E_REQUIRE_COMPLETE") == "1":
+            pytest.fail(missing)
+        pytest.skip(missing)
     (folder / "onex-tab").write_text(text)
     (folder / "notes.txt").write_text("notes")
     start = folder / (".zshrc" if shell == "zsh" else "bashrc")
@@ -193,7 +199,7 @@ def _after_tab(shell: str, typed: str, folder: Path, text: str) -> tuple[str, st
         os.close(ours)
 
 
-@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("shell", AT_A_PROMPT)
 @pytest.mark.parametrize(
     ("typed", "given"),
     [
@@ -221,7 +227,7 @@ def test_ac225_a_person_presses_tab(
 ODD = """Don't use `touch hit` or $(touch hit), "$HOME" or \\ and [x]: 100% odd."""
 
 
-@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("shell", AT_A_PROMPT)
 def test_ac225_a_sentence_with_odd_letters_stays_a_sentence(
     shell: str, tmp_path: Path
 ) -> None:
