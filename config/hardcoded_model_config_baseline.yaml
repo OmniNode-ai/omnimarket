@@ -6503,16 +6503,7 @@ entries:
     content_sha1: 77eeefde5386099623bde1158ebc39eb335a4912
   - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
     family: O
-    content_sha1: 7ed6491d8cf91b8c6e20362456bc8ccf39646b37
-  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
-    family: O
-    content_sha1: 82d604e75f656c703840a9799437de3c2604ce90
-  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
-    family: O
     content_sha1: 90e24d01a0d21c83e9799f806bea7799e93d26a4
-  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
-    family: O
-    content_sha1: af362d184e57cad0172c8f31d188325731622fb0
   - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
     family: O
     content_sha1: ecf526ffb1a02419d993f4e11390f28e5edfafc1
