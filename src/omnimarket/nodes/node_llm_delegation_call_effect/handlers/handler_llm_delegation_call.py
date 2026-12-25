@@ -866,8 +866,6 @@ class HandlerLlmDelegationCall:
         request: ModelLlmDelegationCallRequest,
         endpoint_url: str,
         event_publisher: Any,
-        *,
-        must_be_counted: bool = False,
     ) -> ModelLlmDelegationCallResult:
         """Execute the call, resolving a customer route's model from its key.
 
@@ -903,17 +901,18 @@ class HandlerLlmDelegationCall:
         """
         if request.credential_refs:
             # OMN-27099: ordered keys for one backend, tried inside this request.
+            ordered = self._credit_guard.on_declared_accounts(request)
+            if isinstance(ordered, ModelLlmDelegationCallResult):
+                return ordered
             return run_across_credentials(
-                self._credit_guard.on_declared_accounts(request),
+                ordered,
                 lambda slot_request: self._execute_call_attempts(
-                    slot_request, endpoint_url, event_publisher, must_be_counted=True
+                    slot_request, endpoint_url, event_publisher
                 ),
             )
         byok = self._customer_byok_row(request, endpoint_url)
         if byok is None:
-            return self._execute_call_once(
-                request, endpoint_url, event_publisher, must_be_counted=must_be_counted
-            )
+            return self._execute_call_once(request, endpoint_url, event_publisher)
         if byok.customer_chooses_model:
             # OMN-20844: the customer chooses this provider's model. A credential
             # with none is refused rather than given a catalogue pick, and a
@@ -938,9 +937,7 @@ class HandlerLlmDelegationCall:
                     EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND,
                     model_not_chosen_message(byok.provider),
                 )
-            return self._execute_call_once(
-                request, endpoint_url, event_publisher, must_be_counted=must_be_counted
-            )
+            return self._execute_call_once(request, endpoint_url, event_publisher)
         if request.model_id == BYOK_MODEL_UNRESOLVED:
             resolved = self._resolve_byok_model(request, byok, exclude=())
             if isinstance(resolved, ModelLlmDelegationCallResult):
@@ -1143,14 +1140,11 @@ class HandlerLlmDelegationCall:
         request: ModelLlmDelegationCallRequest,
         endpoint_url: str,
         event_publisher: Any,
-        *,
-        must_be_counted: bool = False,
     ) -> ModelLlmDelegationCallResult:
         """One provider call, behind the spend limit of the operator's Claude keys (OMN-27099)."""
         return self._credit_guard.run(
             request,
             lambda: self._send_call_once(request, endpoint_url, event_publisher),
-            must_be_counted=must_be_counted,
         )
 
     def _send_call_once(

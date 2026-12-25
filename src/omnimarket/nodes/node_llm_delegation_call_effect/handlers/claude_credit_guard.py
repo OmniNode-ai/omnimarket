@@ -189,21 +189,23 @@ class ClaudeCreditGuard:
 
     def on_declared_accounts(
         self, request: ModelLlmDelegationCallRequest
-    ) -> ModelLlmDelegationCallRequest:
+    ) -> ModelLlmDelegationCallRequest | ModelLlmDelegationCallResult:
         """An ordered request on house Claude keys, on the setting's accounts in their order.
 
         The setting is the one list of the operator's keys, so a backend row that still names
-        other slots spends the same accounts. With no readable setting the request is left as
-        it is, and ``run`` refuses each of its keys with the reason.
+        other slots spends the same accounts. Such a request is the operator's by construction,
+        so with no readable setting it is refused and nothing is sent.
         """
         if not all(is_house_claude_ref(ref) for ref in request.credential_refs):
             return request
         try:
             keys = self._credits().ordered_keys()
-        except Exception:
-            return request
+        except NodeOverlayNotFoundError:
+            return self._unavailable(request, f"the {OVERLAY_ID} setting is not set")
+        except Exception as exc:
+            return self._unavailable(request, f"{OVERLAY_ID}: {type(exc).__name__}")
         if not keys:
-            return request
+            return self._unavailable(request, f"{OVERLAY_ID} names no account")
         return request.model_copy(
             update={
                 "credential_refs": tuple(k.key_ref for k in keys),
@@ -219,14 +221,8 @@ class ClaudeCreditGuard:
         self,
         request: ModelLlmDelegationCallRequest,
         post: Post,
-        *,
-        must_be_counted: bool = False,
     ) -> ModelLlmDelegationCallResult:
-        """``post()``'s result, or a refusal with nothing sent.
-
-        ``must_be_counted`` marks a call that is the operator's by construction, so a
-        missing setting refuses it too.
-        """
+        """``post()``'s result, or a refusal with nothing sent."""
         key_ref = request.secret_ref
         if not is_house_claude_ref(key_ref):
             return post()
@@ -234,9 +230,7 @@ class ClaudeCreditGuard:
             credits = self._credits()
             policy_version = credits.policy().version
         except NodeOverlayNotFoundError:
-            if not must_be_counted:
-                return post()
-            return self._unavailable(request, f"the {OVERLAY_ID} setting is not set")
+            return post()
         except Exception as exc:  # an unreadable limit is a refusal, never a pass
             return self._unavailable(request, f"{OVERLAY_ID}: {type(exc).__name__}")
         account = credits.account_of(key_ref)

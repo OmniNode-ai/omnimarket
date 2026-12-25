@@ -62,8 +62,11 @@ _OK = (200, None)
 
 @pytest.fixture(autouse=True)
 def _limit_admits(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The spend limit has its own tests; here every call is within it."""
-    monkeypatch.setattr(ClaudeCreditGuard, "run", lambda *args, **_: args[2]())
+    """The spend limit has its own tests; here every call is within it, on the request's keys."""
+    monkeypatch.setattr(ClaudeCreditGuard, "run", lambda *args: args[2]())
+    monkeypatch.setattr(
+        ClaudeCreditGuard, "on_declared_accounts", lambda *args: args[1]
+    )
 
 
 class Api:

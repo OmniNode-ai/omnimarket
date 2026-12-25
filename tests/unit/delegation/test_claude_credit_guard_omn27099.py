@@ -49,6 +49,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.claude_credit_guard import (
     ClaudeCreditGuard,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.credential_failover import (
+    slot_receipt_fields,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -199,7 +202,10 @@ def test_a_full_account_hands_the_call_to_the_next_account(bench: Bench) -> None
 
 def test_an_ordered_request_runs_on_the_settings_accounts(bench: Bench) -> None:
     """A backend row that names slots of before the setting spends the declared accounts."""
-    assert bench.call("llm.anthropic.old_1", "llm.anthropic.old_2").success
+    refs = ("llm.anthropic.old_1", "llm.anthropic.old_2")
+    result = bench.call(*refs)
+    assert result.success
+    assert slot_receipt_fields(refs, result)["credential_slot_ref"] == A1
     assert bench.sent == [A1]
     assert bench.held() == [("one", "settled")]
 
