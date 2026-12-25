@@ -96,6 +96,8 @@ def _detect_admitted(
         {
             "github.event_name": event,
             "github.ref": ref,
+            # OMN-26815: empty on a push, so the draft term never refuses one.
+            "github.event.pull_request.draft": "",
             "needs.repo-evidence-preflight.result": "success",
             "needs.zone-filter.outputs.docs_only": values.pop("docs_only", "false"),
             PROBE_RUN_TESTS: values.pop("run_tests", ""),

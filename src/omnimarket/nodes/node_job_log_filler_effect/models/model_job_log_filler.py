@@ -14,7 +14,11 @@ from enum import StrEnum
 from typing import Literal
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from omnimarket.models.model_contract_section_layering import (
+    lay_contract_section_under,
+)
 
 OVERLAY_ID = "node_job_log_filler_effect"
 OVERLAY_FILE_ENV = "ONEX_JOB_LOG_FILLER_OVERLAY"
@@ -38,7 +42,15 @@ class ModelScheduledWorkflow(BaseModel):
     workflow: str = Field(min_length=1, description="Workflow file name or id.")
     default_branch: str = Field(min_length=1)
     #: Newest failed runs listed per pass.
-    max_runs: int = Field(default=2, ge=1)
+    max_runs: int = Field(ge=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def contract_workflow_defaults(cls, data: object) -> object:
+        """A workflow that names no run count takes the node contract's ``workflow_defaults``."""
+        return lay_contract_section_under(
+            "node_job_log_filler_effect", "workflow_defaults", data
+        )
 
 
 class ModelJobLogFillerOverlay(BaseModel):

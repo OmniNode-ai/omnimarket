@@ -19,6 +19,7 @@ dependencies:
   - omnibase-infra>=0.38.3
   - pyyaml
   - temporalio>=1.35.0,<2.0.0
+  - omnibase-spi>=0.23.3
 authors: [OmniNode Team]
 license: MIT
 tags: [effect, temporal, lab-fill]
