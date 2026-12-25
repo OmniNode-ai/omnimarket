@@ -1615,6 +1615,110 @@ def _terminal_with_output_files(
     )
 
 
+#: The share of the time a claim has left that its dispatch may use (OMN-24903). The
+#: rest is for writing the ending, so the wait is a share of the claim's own
+#: deadline and not a second limit.
+_DISPATCH_SHARE_OF_CLAIM = 0.99
+#: Cancelled dispatches still cleaning up after their claim was ended (OMN-24903);
+#: held here so the event loop does not drop a task before its cleanup finishes.
+_ABANDONED_DISPATCHES: set[asyncio.Future[dict[str, object]]] = set()
+
+
+def _seconds_until(instant: datetime) -> float:
+    return (instant - datetime.now(UTC)).total_seconds()
+
+
+def _discard_abandoned_dispatch(task: asyncio.Future[dict[str, object]]) -> None:
+    """Drop an abandoned dispatch. Its answer is late and ends nothing."""
+    _ABANDONED_DISPATCHES.discard(task)
+    if not task.cancelled() and task.exception() is not None:
+        logger.warning(
+            "abandoned delegation dispatch raised during cleanup",
+            exc_info=task.exception(),
+        )
+
+
+async def _cancel_claimed_dispatch(
+    task: asyncio.Future[dict[str, object]], claim_deadline: datetime
+) -> None:
+    """Cancel a dispatch without letting its cleanup outlive the claim.
+
+    The cleanup gets half of the time the claim has left and the ending keeps the
+    other half, so no limit other than the claim's own deadline is involved.
+    """
+    task.cancel()
+    await asyncio.wait({task}, timeout=max(0.0, _seconds_until(claim_deadline) / 2))
+    if not task.done():
+        _ABANDONED_DISPATCHES.add(task)
+        task.add_done_callback(_discard_abandoned_dispatch)
+
+
+async def _await_dispatch(
+    dispatch_call: Awaitable[dict[str, object]],
+    *,
+    timeout: float,
+    claim_deadline: datetime | None,
+) -> dict[str, object]:
+    """``asyncio.wait_for`` that returns before a claimed delivery's deadline.
+
+    OMN-24903: ``wait_for`` waits for the cancelled dispatch to finish its
+    cleanup, so a cleanup that never returns held the handler past the claim's
+    deadline and no ending was recorded.
+    """
+    if claim_deadline is None:
+        return await asyncio.wait_for(dispatch_call, timeout=timeout)
+    task = asyncio.ensure_future(dispatch_call)
+    before_deadline = _seconds_until(claim_deadline) * _DISPATCH_SHARE_OF_CLAIM
+    try:
+        done, _ = await asyncio.wait(
+            {task}, timeout=max(0.0, min(timeout, before_deadline))
+        )
+        if not done:
+            await _cancel_claimed_dispatch(task, claim_deadline)
+            if not task.done() or task.cancelled():
+                raise TimeoutError
+        return task.result()
+    except asyncio.CancelledError:
+        if not task.done():
+            await _cancel_claimed_dispatch(task, claim_deadline)
+        raise
+
+
+def _exception_summary(exc: Exception) -> str:
+    """Name an exception without repeating the values a validation refused."""
+    if isinstance(exc, ValidationError):
+        detail = "; ".join(
+            str(error["msg"])
+            for error in exc.errors(include_input=False, include_url=False)
+        )
+    else:
+        detail = str(exc)
+    return f"{type(exc).__name__}: {detail}"
+
+
+def _attributed_terminal(
+    request: ModelDelegateSkillRequest,
+    terminal: ModelDelegateSkillCompleted | ModelDelegateSkillFailed,
+) -> ModelDelegateSkillCompleted | ModelDelegateSkillFailed:
+    """Stamp the request's attribution and delivering command onto a terminal."""
+    delivery = current_dispatch_envelope()
+    attribution: dict[str, object] = {
+        key: value
+        for key, value in (
+            ("ticket_id", _request_ticket_id(request)),
+            ("caller_lane", _request_caller_lane(request)),
+            ("session_id", _request_session_id(request)),
+            ("trace_id", request.trace_id),
+            ("span_id", request.span_id),
+            ("command_id", None if delivery is None else delivery.envelope_id),
+        )
+        if value is not None
+    }
+    if not attribution:
+        return terminal
+    return terminal.model_copy(update=attribution)
+
+
 class HandlerDelegateSkill:
     """Translate a typed delegation request to a runtime command via the port."""
 
@@ -1716,7 +1820,11 @@ class HandlerDelegateSkill:
         return harness if harness.admits(backend_id) else None
 
     async def _dispatch_and_build_terminal(
-        self, request: ModelDelegateSkillRequest
+        self,
+        request: ModelDelegateSkillRequest,
+        *,
+        progress: ModelDelegationDispatchProgress | None = None,
+        claim_deadline: datetime | None = None,
     ) -> ModelDelegateSkillCompleted | ModelDelegateSkillFailed:
         """Admit the request (OMN-18925), then dispatch it and build its terminal."""
         verdict = self._probe_admission.admit(request)
@@ -1740,12 +1848,20 @@ class HandlerDelegateSkill:
                 attempts_count=0,
             )
         if is_probe(request):
-            return await self._dispatch_and_build_terminal_admitted(request)
+            return await self._dispatch_and_build_terminal_admitted(
+                request, progress=progress, claim_deadline=claim_deadline
+            )
         with self._probe_admission.organic_flight():
-            return await self._dispatch_and_build_terminal_admitted(request)
+            return await self._dispatch_and_build_terminal_admitted(
+                request, progress=progress, claim_deadline=claim_deadline
+            )
 
     async def _dispatch_and_build_terminal_admitted(
-        self, request: ModelDelegateSkillRequest
+        self,
+        request: ModelDelegateSkillRequest,
+        *,
+        progress: ModelDelegationDispatchProgress | None,
+        claim_deadline: datetime | None,
     ) -> ModelDelegateSkillCompleted | ModelDelegateSkillFailed:
         """Dispatch, build the terminal, and stamp the request's attribution.
 
@@ -1768,29 +1884,20 @@ class HandlerDelegateSkill:
         terminal = await self._dispatch_and_build_untagged_terminal(
             request
             if declared is None
-            else _request_with_declared_outputs_contract(request, declared)
+            else _request_with_declared_outputs_contract(request, declared),
+            progress=progress,
+            claim_deadline=claim_deadline,
         )
         if declared is not None:
             terminal = _terminal_with_output_files(terminal, declared)
-        delivery = current_dispatch_envelope()
-        attribution: dict[str, object] = {
-            key: value
-            for key, value in (
-                ("ticket_id", _request_ticket_id(request)),
-                ("caller_lane", _request_caller_lane(request)),
-                ("session_id", _request_session_id(request)),
-                ("trace_id", request.trace_id),
-                ("span_id", request.span_id),
-                ("command_id", None if delivery is None else delivery.envelope_id),
-            )
-            if value is not None
-        }
-        if not attribution:
-            return terminal
-        return terminal.model_copy(update=attribution)
+        return _attributed_terminal(request, terminal)
 
     async def _dispatch_and_build_untagged_terminal(
-        self, request: ModelDelegateSkillRequest
+        self,
+        request: ModelDelegateSkillRequest,
+        *,
+        progress: ModelDelegationDispatchProgress | None,
+        claim_deadline: datetime | None,
     ) -> ModelDelegateSkillCompleted | ModelDelegateSkillFailed:
         """Dispatch the request and return the typed TERMINAL variant.
 
@@ -1969,7 +2076,8 @@ class HandlerDelegateSkill:
         # OMN-20557 / OMN-21752: the session model rides a context variable,
         # not a dispatch() keyword -- see session_model.py.
         session_token = bind_session_model(request, self._dispatch_port)
-        progress = ModelDelegationDispatchProgress()
+        if progress is None:
+            progress = ModelDelegationDispatchProgress()
         progress_token = current_dispatch_progress.set(progress)
         try:
             # OMN-15504: bound the AWAIT, not merely the code around it. The
@@ -1978,8 +2086,8 @@ class HandlerDelegateSkill:
             # here would never be evaluated once the port stopped resolving.
             # The port's terminal waiter owns its declared delivery margin, so
             # this outer cancellation point must include that same interval.
-            # asyncio.wait_for also CANCELS the dispatch on expiry rather than
-            # orphaning it, which matters because an abandoned dispatch keeps
+            # _await_dispatch CANCELS the dispatch on expiry, as wait_for does,
+            # rather than orphaning it, which matters because an abandoned dispatch keeps
             # the runtime port's correlation-scoped broker subscription open
             # and hands the same stall to the next record.
             harness = self._harness_route(request.backend_id)
@@ -2054,9 +2162,10 @@ class HandlerDelegateSkill:
                         request, queue_wait_ms, self._dispatch_port.dispatch
                     ),
                 )
-            result = await asyncio.wait_for(
+            result = await _await_dispatch(
                 dispatch_call,
                 timeout=remaining_execution_ms / 1000.0 + wait_allowance_seconds,
+                claim_deadline=claim_deadline,
             )
         except asyncio.CancelledError:
             progress.finalize_run_steps(
@@ -2174,7 +2283,12 @@ class HandlerDelegateSkill:
                 # stamp the resolved tenant so per-tenant failure visibility holds.
                 tenant_id=resolved_tenant_id,
                 provenance=request.provenance,
-                error_message=str(exc),
+                error_message=(
+                    str(exc)
+                    if claim_deadline is None
+                    else f"{exc} (stage reached: "
+                    f"{progress.failed_stage or progress.stage})"
+                ),
                 queue_wait_ms=queue_wait_ms,
                 execution_duration_ms=_elapsed_ms(picked_up_monotonic),
                 # OMN-15469: a dispatch exception is a failure terminal, so it
@@ -2191,6 +2305,7 @@ class HandlerDelegateSkill:
             if session_token is not None:
                 current_session_model.reset(session_token)
 
+        progress.dispatch_returned = True
         result = drop_saving_priced_elsewhere(
             result, request, session_token is not None
         )
@@ -2252,6 +2367,7 @@ class HandlerDelegateSkill:
                 reap_context=context,
             )
 
+        claim_deadline = None if context is None else context.deadline_at
         outcome, cancelled = await claim_store_call(check_and_claim)
         if isinstance(outcome, UUID):
             return _refused_reuse(
@@ -2294,7 +2410,39 @@ class HandlerDelegateSkill:
             current = asyncio.current_task()
             if current is not None:
                 current.cancel()
-        terminal = await self._dispatch_and_build_terminal(request)
+        # OMN-24903: this call owns the claim, so it ends it. A raise anywhere
+        # on the way to a terminal is that terminal; a dispatch that does not
+        # return is cut off inside _await_dispatch before the claim's deadline.
+        progress = ModelDelegationDispatchProgress()
+        try:
+            terminal = await self._dispatch_and_build_terminal(
+                request, progress=progress, claim_deadline=claim_deadline
+            )
+        except Exception as exc:
+            stage = (
+                "terminal_build"
+                if progress.dispatch_returned
+                else progress.failed_stage or progress.stage
+            )
+            logger.exception(
+                "delegation failed at stage=%s; ending its claim, correlation_id=%s",
+                stage,
+                request.correlation_id,
+            )
+            terminal = _attributed_terminal(
+                request,
+                ModelDelegateSkillFailed(
+                    status="failed",
+                    prompt_text=request.prompt,
+                    correlation_id=request.correlation_id,
+                    task_type=request.task_type,
+                    tenant_id=_request_tenant_id(request),
+                    provenance=request.provenance,
+                    error_message=(
+                        f"delegation failed at stage={stage}: {_exception_summary(exc)}"
+                    ),
+                ),
+            )
         record: dict[str, object] = {
             "cls": type(terminal).__name__,
             "data": terminal.model_dump(mode="json"),
