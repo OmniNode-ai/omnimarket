@@ -55,7 +55,8 @@ handler_routing:
 descriptor:
   node_archetype: effect
   purity: impure
-  idempotent: true
+  # The search reads labels the create does not set, and a failed search reads as none: a second ticket.
+  idempotent: false
   timeout_ms: 30000
   runtime_profiles:
     - effects
