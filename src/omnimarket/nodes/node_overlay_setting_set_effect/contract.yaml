@@ -497,6 +497,22 @@ settable_settings:
     document_model: "omnimarket.models.overlay_documents.model_ticket_write_admission_overlay:ModelTicketWriteAdmissionOverlay"
     first_document: {}
     whole_document: true
+  # OMN-28174: the disk full stall alarm of the lab hosts. Neither value is in code or a contract; while one is absent the
+  # scheduled host readback raises an alarm that says so.
+  - overlay_id: host_io_stall_alarm
+    loader_asserted: false
+    key: limit_percent
+    path: limit_percent
+    document_model: "omnimarket.models.overlay_documents.model_host_io_stall_alarm_overlay:ModelHostIoStallAlarmOverlay"
+    first_document: {}
+    whole_document: true
+  - overlay_id: host_io_stall_alarm
+    loader_asserted: false
+    key: hold_seconds
+    path: hold_seconds
+    document_model: "omnimarket.models.overlay_documents.model_host_io_stall_alarm_overlay:ModelHostIoStallAlarmOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-27938: how many tickets the ticket node's read_batch reads at once. With no record the node's contract value holds.
   - overlay_id: node_create_ticket
     loader_asserted: false
