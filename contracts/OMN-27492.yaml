@@ -2,11 +2,16 @@ schema_version: "1.0.0"
 ticket_id: OMN-27492
 title: "One quote-recall measurement per compaction, beside the native baseline"
 summary: node_compaction_loss_compute takes the injected restore text as a second input and publishes one compaction-restore-measured event per request. It reports the share of ledger-recorded quotes restored, or INCOMPLETE, or no candidates. No producer of its command exists yet.
-delivers: [AC1]
+delivers: [AC4]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: [events]
 requirements:
+  - id: req-omn27492-pack-test-real-time
+    statement: The compaction pack build tests do not depend on how fast the host delivers the in-memory reply.
+    acceptance:
+      - id: AC4
+        statement: "AC4: a compaction pack build test that expects a built package still gets one when the in-memory pack reply takes longer in real time than the reply budget its fake clock leaves -- falsifier: uv run pytest tests/nodes/node_context_compaction_orchestrator/test_compaction_pack_build_deadline.py -q -k slow_host_reply"
   - id: req-omn27492-restore-quote-recall
     statement: A compaction's restored context is scored for the quotes it brought back.
     acceptance:
@@ -28,6 +33,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/test_restore_measure_compaction.py -k restore_measure -q --no-cov
+        cwd: .
+  - id: dod-omn27492-pack-test-real-time
+    description: A pack reply slower in real time than the remaining reply budget still builds in the test transport.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_context_compaction_orchestrator/test_compaction_pack_build_deadline.py -q -k slow_host_reply --no-cov
         cwd: .
   - id: dod-omn27492-integration-proof
     description: The pushed head, run on a lab host, passes the restore measurement tests. A hosted runner cannot reach the lab, so only the local Done gate runs it and it binds no criterion.

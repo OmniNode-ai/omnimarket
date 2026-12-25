@@ -8,8 +8,13 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+import yaml
 from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory
 
+from omnimarket.config.settings import get_settings
+from omnimarket.nodes.node_dispatch_worker_execution_effect.handlers import (
+    handler_dispatch_worker_execution as handler_module,
+)
 from omnimarket.nodes.node_dispatch_worker_execution_effect.handlers.handler_dispatch_worker_execution import (
     _DELEGATION_EVENT_TYPE,
     _TOPIC_DELEGATION_REQUEST,
@@ -21,6 +26,15 @@ from omnimarket.nodes.node_dispatch_worker_execution_effect.models import (
     ModelDispatchWorkerExecutionInput,
     ModelDispatchWorkerSpecArtifact,
 )
+
+_LANE_TENANT = "6a0c1d33-1d0e-4a3f-9c2f-3b7d2f9a1c04"
+
+
+@pytest.fixture(autouse=True)
+def lane_tenant(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The lab lane's shape: no ONEX_TENANT_ID, one declared lane-chain tenant."""
+    monkeypatch.setattr(get_settings(), "onex_tenant_id", "")
+    monkeypatch.setenv("ONEX_LANE_CHAIN_TENANT_IDS", _LANE_TENANT)
 
 
 def _compiled(*, rejected_reason: str = "") -> ModelCompiledDispatchWorker:
@@ -67,8 +81,8 @@ def test_executes_loaded_spec_and_writes_receipt(tmp_path: Path) -> None:
     payload = result.delegation_payloads[0]
     assert payload.event_type == _DELEGATION_EVENT_TYPE
     assert payload.topic == _TOPIC_DELEGATION_REQUEST
-    assert payload.payload["task_type"] == "agent_dispatch"
-    assert payload.payload["ticket_id"] == "OMN-9874"
+    assert payload.payload["task_type"] == "agent_delegation"
+    assert json.loads(str(payload.payload["context_pack"]))["ticket_id"] == "OMN-9874"
     assert payload.payload["prompt"] == "Run the ticket pipeline for OMN-9874."
 
     outcome = result.outcomes[0]
@@ -214,8 +228,8 @@ async def test_delegation_payload_is_publishable(
         history = await event_bus.get_event_history(topic=_TOPIC_DELEGATION_REQUEST)
         assert len(history) == 1
         deserialized = json.loads(history[0].value)
-        assert deserialized["task_type"] == "agent_dispatch"
-        assert deserialized["correlation_chain"] == "sess-test.disp-001.OMN-9874"
+        assert deserialized["task_type"] == "agent_delegation"
+        assert json.loads(deserialized["context_pack"])["dispatch_id"] == "disp-001"
     finally:
         await event_bus.close()
 
@@ -254,3 +268,30 @@ def test_explicit_receipt_dir_overrides_state_dir(tmp_path: Path) -> None:
     receipt_path = Path(result.outcomes[0].receipt_path)
     assert receipt_path.is_relative_to(explicit_receipts)
     assert not (custom_state / "dispatch_execution").exists()
+
+
+@pytest.mark.unit
+def test_publishes_its_two_declared_topics(tmp_path: Path) -> None:
+    contract = yaml.safe_load(
+        (Path(handler_module.__file__).parents[1] / "contract.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    result = HandlerDispatchWorkerExecution().handle(
+        ModelDispatchWorkerExecutionInput(
+            correlation_id=uuid4(),
+            artifacts=(_artifact(),),
+            receipt_dir=str(tmp_path / "receipts"),
+        )
+    )
+
+    sent = {payload.topic for payload in result.delegation_payloads}
+    assert sent == {"onex.cmd.omnibase-infra.delegation-request.v1"}
+    # The runtime publishes the returned result on the contract's terminal event.
+    assert (
+        contract["terminal_event"]
+        == "onex.evt.omnimarket.dispatch-worker-execution-completed.v1"
+    )
+    assert set(contract["event_bus"]["publish_topics"]) == sent | {
+        contract["terminal_event"]
+    }
