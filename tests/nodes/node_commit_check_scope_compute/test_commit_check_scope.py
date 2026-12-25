@@ -14,7 +14,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+import yaml
 
+import omnimarket.nodes.node_commit_check_scope_compute as node_package
 from omnimarket.nodes.node_commit_check_scope_compute.handlers.handler_commit_check_scope import (
     CommitCheckScope,
 )
@@ -170,3 +172,12 @@ def _ignores_untracked_files(
 )
 def test_planted_wrong_decision_is_refused(planted: Decision) -> None:
     assert _refused(planted, _RECORDED + _RULE_CASES)
+
+
+def test_contract_publishes_the_completed_event() -> None:
+    contract = yaml.safe_load(
+        (Path(node_package.__file__).parent / "contract.yaml").read_text()
+    )
+    assert contract["event_bus"]["publish_topics"] == [
+        "onex.evt.omnimarket.commit-check-scope-completed.v1"
+    ]
