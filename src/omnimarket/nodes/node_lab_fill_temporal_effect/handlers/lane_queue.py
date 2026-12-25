@@ -161,6 +161,8 @@ class ModelLaneQueuePlan(BaseModel):
     #: The leased lines marked P0, and the P0 lines this plan did not lease.
     p0_taken: tuple[str, ...] = ()
     p0_unplaced: tuple[ModelLaneQueueUnplaced, ...] = ()
+    #: The STATUS rows of the lines this plan closed, which the launch step appends after its placements.
+    status_rows: tuple[str, ...] = ()
 
 
 class ModelLaneQueuePlacement(BaseModel):
@@ -198,7 +200,9 @@ class ModelLaneQueueBounds(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    max_parallel: int = Field(ge=1)
+    #: Placements run side by side. The contract holds no value: a step that places reads it from the settings store
+    #: (``ModelLaneQueueLimits``), and a launch with none refuses.
+    max_parallel: int | None = Field(default=None, ge=1)
     max_attempts: int = Field(ge=1)
     #: This many no-host or host-fault answers in a row, with no line placed between them, stop the run.
     max_stop_answers_in_a_row: int = Field(ge=1)
@@ -258,6 +262,11 @@ ALREADY_MET = "already-met"
 #: reader calls it after a reading that finds the line met and before it writes the line's row, and writes none when it
 #: answers False. A met answer means that row was written, so the line is closed only with its receipt (OMN-28209).
 AlreadyMet = Callable[[ModelLaneQueueLine, datetime, Callable[[], bool]], str | None]
+#: Asked before the already-met reading: why the line is refused after empty endings in a row, or None to go on. Given
+#: the last moment a placement may start, so no read is begun past it (OMN-28209).
+EmptyEndings = Callable[[ModelLaneQueueLine, datetime], str | None]
+#: The outcome of a line refused for them.
+REFUSED_EMPTY = "empty-endings"
 
 #: Told once for each line that ends refused: its lane, its ticket and the refusal's text.
 RefusedHook = Callable[[str, str, str], None]
@@ -606,7 +615,69 @@ def _not_taken(
         return said or f"not taken: another run holds its lease until {until}"
     if full:
         return f"not taken: no room left (room {room})"
-    return "not taken: another line of this run holds its ticket, or took its lease"
+    return "not taken: another lane or line holds its ticket, or took its lease"
+
+
+def _in_flight(
+    row: Mapping[str, Any],
+    placer: str,
+    now: datetime,
+    *,
+    claimed: bool,
+    settle: timedelta,
+    grace: timedelta,
+) -> bool:
+    """Whether another pass holds this line, or it was sent and its lane may still be on its way to a CLAIM."""
+    state = row.get("state")
+    if state == STATE_DONE:
+        placed = _age(dict(row), "placed_at", now)
+        return (
+            not claimed
+            and placed is not None
+            and placed <= grace
+            and not str(row.get("reason", "")).startswith(
+                (MERGED_REASON_PREFIX, ALREADY_MET_REASON_PREFIX)
+            )
+        )
+    if state == STATE_REFUSED:
+        return False
+    started = _age(dict(row), "started_at", now)
+    if started is not None and started < settle:
+        return True
+    until = row.get("expires_at")
+    return (
+        state == STATE_LEASED
+        and row.get("holder") != placer
+        and bool(until)
+        and datetime.fromisoformat(str(until)) > now
+    )
+
+
+def _tickets_in_flight(
+    queue: HandlerFloorFillWorkQueue,
+    rows: Mapping[str, Mapping[str, Any]],
+    placer: str,
+    claimed: Collection[str],
+    now: datetime,
+    *,
+    settle: timedelta,
+    grace: timedelta,
+) -> set[str]:
+    """The tickets of the lines in flight: a second line of one is never sent beside them."""
+    tickets: set[str] = set()
+    for lane, row in rows.items():
+        if not _in_flight(
+            row,
+            placer,
+            now,
+            claimed=lane in claimed,
+            settle=settle,
+            grace=grace,
+        ):
+            continue
+        with contextlib.suppress(LaneQueueError):
+            tickets.add(_line_of(queue, lane).ticket)
+    return tickets
 
 
 def plan_tick(
@@ -626,6 +697,7 @@ def plan_tick(
     no_host: Mapping[str, str] | None = None,
     host_state: Mapping[str, tuple[datetime, str]] | None = None,
     runner_refused: Mapping[str, tuple[datetime, int, str]] | None = None,
+    busy_tickets: Collection[str] = (),
 ) -> ModelLaneQueuePlan:
     """Lease this run's lines. ``claimed`` is every lane name that wrote a CLAIM inside the lookback.
 
@@ -639,9 +711,11 @@ def plan_tick(
     row (``no-host`` among them); a never-started line with one newer than its send is reopened at once and never spends a send: the hosts failed,
     not the line. From the ``bounds.max_host_state_ends``th in a row it waits ``bounds.host_state_delay_seconds`` first. ``gone_pr`` answers whether a pull request is merged or closed; a line continuing one that is never leased.
     ``runner_refused`` maps a lane to the stamp, exit code and words of its runner's refusal on the host: the line, already answered placed, gets the
-    verdict a refused placement gets.
+    verdict a refused placement gets. ``busy_tickets`` are the tickets a running lane holds: no line of one is leased,
+    nor a line of a ticket another pass holds or has sent and whose lane has not claimed yet.
     """
     crashed = crashed or {}
+    every_claim = set(claimed)
     why = why or {}
     notes = notes or {}
     claimed = set(claimed) - crashed.keys()
@@ -764,6 +838,10 @@ def plan_tick(
         rows[lane] = queue.row(lane) or {}
     take = list(queue.held_by(placer, rows))
     tickets = {_line_of(queue, lane).ticket for lane in take}
+    tickets |= set(busy_tickets) | _tickets_in_flight(
+        queue, rows, placer, every_claim, now, settle=settle, grace=grace
+    )
+    tickets -= {NO_TICKET, ""}
     already, unsettled, malformed = [], [], []
     pr_merged: list[str] = []
     pr_closed: list[str] = []
@@ -940,6 +1018,7 @@ def launch_tick(
     fill: int | None = None,
     limit: int | None = None,
     already_met: AlreadyMet | None = None,
+    empty_endings: EmptyEndings | None = None,
 ) -> ModelLaneQueueLaunch:
     """Place the leased lines and settle each, until ``start_by``: no placement starts after it, and its line goes back
     uncounted. Lines start until ``fill`` are placed (every leased one when it is None), so a run may lease more lines than its
@@ -949,6 +1028,10 @@ def launch_tick(
     ``bounds.max_stop_answers_in_a_row`` placements in a row find no host, or that this host cannot place, the lines not
     yet started go back; a placed line starts the count again. A host-pinned line that finds no host asked one host
     only, so it is not counted."""
+    if bounds.max_parallel is None:
+        raise LaneQueueError(
+            "max_parallel was not read from the settings store: nothing is placed"
+        )
     stopped = Event()
     stop_answers = 0
     counting = Lock()
@@ -1006,6 +1089,12 @@ def launch_tick(
             queue.release(lane, plan.placer, RUN_OUT_OF_TIME, counted=False)
             return said("release", RUN_OUT_OF_TIME)
         line = _line_of(queue, lane)
+        if empty_endings is not None and (why := empty_endings(line, start_by)):
+            if not queue.refuse(lane, plan.placer, why):
+                return said("lost-lease")
+            if on_refused:
+                on_refused(lane, line.ticket, why)
+            return said(REFUSED_EMPTY, why)
         if already_met is not None:
             met = already_met(line, start_by, lambda: queue.renew(lane, plan.placer))
             if met:
@@ -1044,8 +1133,10 @@ def launch_tick(
     with ThreadPoolExecutor(bounds.max_parallel) as pool:
         placements = tuple(pool.map(one, plan.take))
     placed = sum(1 for p in placements if p.outcome == "placed")
-    # A line that was already met waits for no placement.
-    waiting = plan.pending - sum(1 for p in placements if p.outcome == ALREADY_MET)
+    # A line that was already met, or refused after empty endings, waits for no placement.
+    waiting = plan.pending - sum(
+        1 for p in placements if p.outcome in (ALREADY_MET, REFUSED_EMPTY)
+    )
     stopped_by = (
         STOPPED_BY_HOST
         if stopped.is_set()

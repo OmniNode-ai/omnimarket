@@ -486,7 +486,7 @@ class TestReusableWorkflowContract:
     def test_the_job_is_unconditional(self) -> None:
         job = self._job()
         assert "needs" not in job
-        assert "if" not in job
+        assert job.get("if") in (None, "${{ !github.event.pull_request.draft }}")
 
     def test_all_four_verdicts_are_wired(self) -> None:
         """AC1 scan, AC5+AC3 self-proof, and the real evaluation all run."""
@@ -547,7 +547,7 @@ class TestOmnimarketIsItsOwnFirstCaller:
     def test_the_caller_is_unconditional(self) -> None:
         job = self._caller_job()
         assert "needs" not in job
-        assert "if" not in job
+        assert job.get("if") in (None, "${{ !github.event.pull_request.draft }}")
 
     def test_the_declared_context_matches_the_job_key_and_inner_job(self) -> None:
         """The AC5 seam: what the caller declares must be what CI produces.

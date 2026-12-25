@@ -60,6 +60,14 @@ class ModelClaimGroundingPolicy(BaseModel):
             "Lines before the first report remain independent source rows."
         ),
     )
+    ticket_id_pattern: str | None = Field(
+        default=None,
+        description=(
+            "Python re pattern matching a ticket id in the source. A source with "
+            "no section header that holds exactly one distinct match is checked "
+            "whole for a claim about that id. None keeps every row separate."
+        ),
+    )
     excluded_answer_spans: tuple[str, ...] = Field(default=())
     imperative_subject_patterns: tuple[str, ...] = Field(
         default=(),
@@ -76,7 +84,8 @@ class ModelClaimGroundingPolicy(BaseModel):
         min_length=1,
         description=(
             "Group name -> word-start terms. A clause that uses any term asserts "
-            "the group; the source supports it if any term of the group occurs."
+            "the group; the source supports it if any term of the group occurs. "
+            "A trailing $ makes a term end its word."
         ),
     )
     unverified_markers: tuple[str, ...] = Field(default=())
@@ -96,6 +105,13 @@ class ModelClaimGroundingPolicy(BaseModel):
         for pattern in patterns:
             re.compile(pattern)
         return patterns
+
+    @field_validator("ticket_id_pattern")
+    @classmethod
+    def _ticket_pattern_compiles(cls, pattern: str | None) -> str | None:
+        if pattern is not None:
+            re.compile(pattern)
+        return pattern
 
     @field_validator("imperative_subject_patterns")
     @classmethod
@@ -127,6 +143,38 @@ class ModelClaimGroundingPolicy(BaseModel):
                 if term != term.lower() or not term.strip():
                     raise ValueError(f"state term must be lowercase: {term!r}")
         return groups
+
+    def _opens_section(self, line: str) -> bool:
+        return any(
+            re.fullmatch(pattern, line)
+            for pattern in self.source_section_start_patterns
+        )
+
+    def source_units(self, source: str) -> list[str]:
+        """Keep rows independent, except within explicitly delimited reports."""
+        units: list[str] = []
+        report: list[str] | None = None
+        for line in source.splitlines():
+            if self._opens_section(line):
+                if report is not None:
+                    units.append("\n".join(report))
+                report = [line]
+            elif report is not None:
+                report.append(line)
+            else:
+                units.append(line)
+        if report is not None:
+            units.append("\n".join(report))
+        return units
+
+    def sole_ticket_id(self, source: str) -> str | None:
+        """The one ticket id a source with no section header names, else ``None``."""
+        if self.ticket_id_pattern is None or any(
+            self._opens_section(line) for line in source.splitlines()
+        ):
+            return None
+        found = re.findall(self.ticket_id_pattern, source)
+        return found[0] if len({ticket.upper() for ticket in found}) == 1 else None
 
 
 class ModelUngroundedClaim(BaseModel):

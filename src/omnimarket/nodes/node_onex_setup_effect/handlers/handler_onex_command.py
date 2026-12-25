@@ -32,10 +32,21 @@ from typing import Any, TextIO, cast
 
 import click
 
+from omnimarket.handlers.container.container_overlay_dependencies import (
+    packaged_contract_value,
+)
 from omnimarket.handlers.onex_launcher import onex_argv
 from omnimarket.handlers.run_progress import LISTENER, RunProgress, from_line
 from omnimarket.handlers.task_context import ON_STDIN, TaskContext
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
+
+_DRAIN_SECONDS = float(
+    packaged_contract_value(
+        "omnimarket.nodes.node_onex_setup_effect",
+        "tui_bounds",
+        "progress_drain_seconds",
+    )
+)
 
 # OMN-26611 (2026-12-13, option A): the reads the TUI starts while it starts
 # up stay separate onex runs, so a quit during start-up ends them (OMN-26620);
@@ -304,7 +315,7 @@ async def _listening(
         try:
             yield its
             # Its last lines; a program it left behind can hold the pipe open.
-            await asyncio.wait({ear}, timeout=0.5)
+            await asyncio.wait({ear}, timeout=_DRAIN_SECONDS)
         finally:
             ear.cancel()
             transport.close()

@@ -138,6 +138,11 @@ slice_move:
   attempts: 5
   reads_per_attempt: 10
   read_interval_seconds: 0.5
+# A unit that declares `card_memory` (OMN-28167) is checked against its GPU before a dry-run or an install. Both
+# queries answer one comma-separated line each, sizes in MiB.
+card:
+  cards_query: [nvidia-smi, "--query-gpu=index,uuid,memory.total", "--format=csv,noheader,nounits"]
+  processes_query: [nvidia-smi, "--query-compute-apps=pid,gpu_uuid,used_memory", "--format=csv,noheader,nounits"]
 sshd:
   binary: /usr/sbin/sshd
   services: [ssh.service, sshd.service]

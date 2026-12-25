@@ -509,6 +509,14 @@ db_io:
       migration: src/omnimarket/nodes/node_projection_dod_verdict/migrations/0000_create_dod_verify_runs.sql
       access: read_write
       role: dod_verify_runs_projection_table
+    # OMN-28271: one row per acceptance criterion per verification run, keyed
+    # on the run's three columns plus the criterion. No sequence of its own.
+    - name: dod_verify_criterion_verdicts
+      database_ref: application
+      schema: omninode_internal
+      migration: src/omnimarket/nodes/node_projection_dod_verdict/migrations/0005_create_dod_verify_criterion_verdicts.sql
+      access: read_write
+      role: dod_verify_criterion_verdicts_projection_table
     # OMN-18999 (surface 2 of 4 under OMN-18946): register this repository as
     # the CATALOG owner of the physical relation `prod_promotion_gate_decisions`
     # -- one durable row per prod-promotion-gate evaluation, keyed on the

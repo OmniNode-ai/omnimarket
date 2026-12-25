@@ -47,6 +47,12 @@ def _run_step(
     )
 
 
+def _guard_step() -> dict:
+    """The guard's own step; the draft refusal ahead of it is OMN-26815's."""
+    steps = _workflow("non-dev-base-guard.yml")["jobs"]["non-dev-base-guard"]["steps"]
+    return next(step for step in steps if step.get("id") != "draft-refusal")
+
+
 @pytest.mark.parametrize("base", ["feature/parent", "fix/parent"])
 def test_automated_arming_refuses_feature_base(tmp_path: Path, base: str) -> None:
     steps = _workflow("auto-merge.yml")["jobs"]["auto-merge"]["steps"]
@@ -106,9 +112,7 @@ def test_automated_arming_fails_closed_on_unreadable_base(
 def test_declared_stack_reads_live_auto_merge_state(
     tmp_path: Path, armed: str, expected: int
 ) -> None:
-    guard = _workflow("non-dev-base-guard.yml")["jobs"]["non-dev-base-guard"]["steps"][
-        0
-    ]
+    guard = _guard_step()
     result = _run_step(
         tmp_path,
         guard["run"],
@@ -132,9 +136,7 @@ def test_declared_stack_reads_live_auto_merge_state(
 def test_base_guard_preserves_existing_verdicts(
     tmp_path: Path, base: str, body: str, expected: int
 ) -> None:
-    guard = _workflow("non-dev-base-guard.yml")["jobs"]["non-dev-base-guard"]["steps"][
-        0
-    ]
+    guard = _guard_step()
     result = _run_step(
         tmp_path,
         guard["run"],
@@ -148,9 +150,7 @@ def test_base_guard_preserves_existing_verdicts(
 
 
 def test_declared_stack_refuses_failed_live_read(tmp_path: Path) -> None:
-    guard = _workflow("non-dev-base-guard.yml")["jobs"]["non-dev-base-guard"]["steps"][
-        0
-    ]
+    guard = _guard_step()
     result = _run_step(
         tmp_path,
         guard["run"],
