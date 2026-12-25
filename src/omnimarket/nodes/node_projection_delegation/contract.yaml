@@ -82,6 +82,15 @@ handler_routing:
         name: DelegationProjectionWriter
         module: omnimarket.nodes.node_projection_delegation.handlers.handler_runtime_writer
       handler_module: omnimarket.nodes.node_projection_delegation.handlers.handler_runtime_writer
+    # OMN-27474 AC5: the run's command carries the only copy of its prompt. The
+    # writer holds it in memory for the terminal and writes no row for it.
+    - topic: onex.cmd.omnibase-infra.delegation-request.v1
+      message_category: command
+      operation: delegation_projection_writer
+      handler:
+        name: DelegationProjectionWriter
+        module: omnimarket.nodes.node_projection_delegation.handlers.handler_runtime_writer
+      handler_module: omnimarket.nodes.node_projection_delegation.handlers.handler_runtime_writer
     - topic: onex.evt.omnibase-infra.quality-gate-result.v1
       message_category: event
       operation: delegation_projection_writer
@@ -162,6 +171,13 @@ terminal_event: onex.evt.omnimarket.projection-delegation-applied.v1
 # that marked it, and the runner drains it when the runtime closes the writer.
 aggregate_republish:
   coalesce_window_ms: 3000
+
+# The local SQLite store (SqliteDatabaseAdapter, the standalone CLI's projection
+# target). Every first open and row write is its own fsynced transaction, so on a
+# loaded disk eight writers arriving together wait past sqlite3's 5 s default and
+# lose their rows to "database is locked". A writer waits this long instead.
+local_store:
+  busy_timeout_ms: 30000
 
 # Golden path: delegation chain (terminal event -> delegation_events table)
 golden_path:
@@ -358,6 +374,8 @@ event_bus:
     - onex.evt.omnimarket.delegate-skill-failed.v1
     - onex.evt.omnibase-infra.delegation-completed.v1
     - onex.evt.omnibase-infra.delegation-failed.v1
+    # OMN-27474 AC5: held in memory for the terminal's prompt_text; no row.
+    - onex.cmd.omnibase-infra.delegation-request.v1
     # OMN-20164: acceptance emits only the deterministic quality-gate result.
     # Judge-verdict history remains readable in its existing table and exposure,
     # but there is no subscription to the retired gate event.
@@ -1277,11 +1295,19 @@ projection_api:
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
     grants:
+      # OMN-27474 AC5: the writer reads the run's command to hold its prompt for the terminal row.
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnibase-infra.delegation-request.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnibase-infra.delegation-request.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.snapshot.projection.delegation.quality-weekly.v1, operation: WRITE}  # onex-topic-allow: projection snapshot topics use onex.snapshot.* prefix by convention
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.snapshot.projection.delegation.quality-weekly.v1, operation: DESCRIBE}  # onex-topic-allow: projection snapshot topics use onex.snapshot.* prefix by convention
 
 metadata:
   transport_type: kafka
+  # OMN-27474 AC5: the run's command is consumed only to hold its prompt for the
+  # terminal; it never writes a delegation_events row, so it closes no golden
+  # chain here (node_golden_chain_sweep reachability reads this list).
+  golden_chain_non_closing_topics:
+    - onex.cmd.omnibase-infra.delegation-request.v1
   demo_path: true  # OMN-12777: demo-path topic coherence gate scope marker
   # Projection-API exposure topics declared here so the topic gate can verify
   # each widget topic has a producing node. These snapshot topics are written

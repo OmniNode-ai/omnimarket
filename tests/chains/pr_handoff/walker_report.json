@@ -64,6 +64,13 @@
       "from_state": "WAITING",
       "node": "node_pr_handoff_orchestrator",
       "to_state": "REFUSED",
+      "transition_name": "waiting_to_refused_on_evaluated_ci_red",
+      "trigger": "evaluated_ci_red"
+    },
+    {
+      "from_state": "WAITING",
+      "node": "node_pr_handoff_orchestrator",
+      "to_state": "REFUSED",
       "transition_name": "waiting_to_refused_on_evaluated_held",
       "trigger": "evaluated_held"
     },
@@ -343,6 +350,23 @@
     },
     {
       "kind": "error",
+      "path_id": "error:accepted>evaluated_ci_red",
+      "raw_path_count": 1,
+      "steps": [
+        [
+          "REQUESTED",
+          "accepted",
+          "WAITING"
+        ],
+        [
+          "WAITING",
+          "evaluated_ci_red",
+          "REFUSED"
+        ]
+      ]
+    },
+    {
+      "kind": "error",
       "path_id": "error:accepted>evaluated_scope-unread",
       "raw_path_count": 1,
       "steps": [
@@ -446,13 +470,13 @@
   ],
   "projection": "owner-component state changes, deduplicated",
   "raw_counts": {
-    "error": 18,
+    "error": 19,
     "golden": 2,
     "open": 0,
-    "paths": 20
+    "paths": 21
   },
   "schema_version": 1,
   "sync_triggers": [],
-  "walker_command": "uv run python -m omnibase_core.validation.validator_contract_walker src --json-out walker_full.json (omnibase-core 0.47.31, run on the Mac 2026-10-05)",
+  "walker_command": "uv run python -m omnibase_core.validation.validator_contract_walker src --json-out walker_full.json (omnibase-core 0.47.31, run on the Mac 2026-10-05); OMN-28126 added the evaluated_ci_red edge and path by hand from the contract, the full-report digest above is the 2026-10-05 run's",
   "workflow_owner": "node_pr_handoff_orchestrator"
 }

@@ -55,6 +55,7 @@ from omnimarket.models.delegation.wire.model_delegate_skill_response import (
     ModelDelegateSkillResponse,
     delegate_skill_succeeded,
 )
+from omnimarket.models.model_usage_call_event import ModelUsageCallEvent
 from omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_workflow import (
     TERMINAL_CONSTRUCTION_FAILED_REASON,
     HandlerDelegationWorkflow,
@@ -352,7 +353,11 @@ class TestTheGuardDoesNotFireOnAValidTerminal:
             }
         )
 
-        terminal = HandlerDelegationWorkflow(workflows={})._emit_terminal(healthy)[0]
+        terminal = next(
+            e
+            for e in HandlerDelegationWorkflow(workflows={})._emit_terminal(healthy)
+            if not isinstance(e, ModelUsageCallEvent)
+        )
 
         assert terminal.terminal_failure_reason != (TERMINAL_CONSTRUCTION_FAILED_REASON)
         assert len(terminal.rule_evaluations) == 1, (

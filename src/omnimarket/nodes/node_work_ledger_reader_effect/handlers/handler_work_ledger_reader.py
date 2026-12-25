@@ -34,6 +34,7 @@ from omnimarket.nodes.node_work_ledger_reader_effect.handlers.page_merge import 
     merge_pages,
 )
 from omnimarket.nodes.node_work_ledger_reader_effect.models import (
+    WINDOW_POINT_READS,
     EnumReaderEventKind,
     EnumReaderParity,
     EnumReaderQuery,
@@ -59,6 +60,27 @@ def load_topics(path: Path = CONTRACT) -> dict[str, str]:
     """Topics by role from the node's contract."""
     contract = yaml.safe_load(path.read_text(encoding="utf-8"))
     return dict(contract["topics"])
+
+
+def _join_slices(slices: list[ModelPointAnswer]) -> ModelPointAnswer:
+    """Slices of one window, oldest first, as one answer: a row on a shared edge is kept once; the
+    first slice that was not read is the answer."""
+    for part in slices:
+        if part.error is not None:
+            return part
+    seen: set[str] = set()
+    lines: list[str] = []
+    for part in slices:
+        lines.extend(line for line in part.lines if line not in seen)
+        seen.update(part.lines)
+    marks = [part.watermark for part in slices if part.watermark is not None]
+    return ModelPointAnswer(
+        lines=tuple(lines),
+        matched=len(lines),
+        # Each slice reports the newest projection inside it, so the newest of them is the window's: the older
+        # part of a long range carries projections of weeks ago and read as a stale store (OMN-28005).
+        watermark=max(marks) if len(marks) == len(slices) else None,
+    )
 
 
 # The query node's answer-bound refusal ("... against the bound of N bytes") and the bus session's
@@ -223,7 +245,35 @@ class HandlerWorkLedgerReader:
         MIN_SLICE, or the MAX_SLICE_READS-th read, ends as a typed refusal naming the window.
         """
         since, until = self._range(request, now)
+        if (
+            request.in_parts
+            and since is not None
+            and now - since > timedelta(hours=self._overlay.rows_part_hours)
+        ):
+            return self._read_parts(request, now, since)
         return self._read_slice(request, now, since, until, [0])
+
+    def _read_parts(
+        self, request: ModelReaderRequest, now: datetime, since: datetime
+    ) -> ModelPointAnswer:
+        """A rows window of the last window_hours as consecutive parts, so no one read carries the whole
+        window against the route's bound (OMN-24239). A part not read is asked again; one still not read
+        is the answer, so a window is never answered short."""
+        part = timedelta(hours=self._overlay.rows_part_hours)
+        attempts = self._overlay.rows_part_attempts
+        count = -((since - now) // part)
+        edges: list[datetime | None] = [since + part * i for i in range(count)]
+        answers: list[ModelPointAnswer] = []
+        for lower, upper in zip(edges, [*edges[1:], None], strict=True):
+            answer = self._read_slice(request, now, lower, upper, [0])
+            for _ in range(attempts - 1):
+                if answer.error is None:
+                    break
+                answer = self._read_slice(request, now, lower, upper, [0])
+            if answer.error is not None:
+                return answer
+            answers.append(answer)
+        return _join_slices(answers)
 
     def _read_slice(
         self,
@@ -248,24 +298,11 @@ class HandlerWorkLedgerReader:
         if end - start < 2 * MIN_SLICE or reads[0] >= MAX_SLICE_READS:
             return ModelPointAnswer(error=f"read-window-over-row-bound:{window}")
         mid = (start + (end - start) / 2).replace(microsecond=0)
-        halves = [
-            self._read_slice(request, now, start, mid, reads),
-            self._read_slice(request, now, mid, until, reads),
-        ]
-        for half in halves:
-            if half.error is not None:
-                return half
-        seen: set[str] = set()
-        lines: list[str] = []
-        for half in halves:
-            fresh = [line for line in half.lines if line not in seen]
-            seen.update(half.lines)
-            lines.extend(fresh)
-        marks = [h.watermark for h in halves if h.watermark is not None]
-        return ModelPointAnswer(
-            lines=tuple(lines),
-            matched=len(lines),
-            watermark=min(marks) if len(marks) == len(halves) else None,
+        return _join_slices(
+            [
+                self._read_slice(request, now, start, mid, reads),
+                self._read_slice(request, now, mid, until, reads),
+            ]
         )
 
     def _read_pages(
@@ -288,19 +325,34 @@ class HandlerWorkLedgerReader:
         page_size = self._overlay.page_size_by_query.get(
             request.query, self._overlay.page_size
         )
+        if request.limit is not None:
+            page_size = min(page_size, request.limit)
+        # One named lane is also sent as ``lane``: the query node narrows its store read by that field only, so a
+        # lane's week is read, not counted against the node's row bound with every other lane's (OMN-21959).
+        one_lane = (
+            request.lanes[0]
+            if request.query is EnumReaderQuery.ROWS and len(request.lanes) == 1
+            else None
+        )
         # A refused page is read again smaller and does not count against max_pages: the page budget counts answers.
         while len(pages) < max_pages:
             page = self._read.read(
                 ModelPointQuery(
                     query="rows" if is_rows else request.query.value,
+                    lane=request.lane
+                    if request.query is EnumReaderQuery.OPEN_CLAIMS
+                    else one_lane,
                     lanes=(request.lane,)
                     if request.query is EnumReaderQuery.INBOX and request.lane
                     else request.lanes,
+                    limit=request.limit,
                     ticket=request.ticket
-                    if request.query is EnumReaderQuery.OPEN_RULINGS
+                    if request.query
+                    in (EnumReaderQuery.OPEN_RULINGS, EnumReaderQuery.ROWS)
                     else None,
                     since=since,
                     until=until,
+                    repo=request.repo,
                     claims_since=(
                         now - timedelta(hours=request.window_hours)
                         if request.query is EnumReaderQuery.OPEN_CLAIMS
@@ -327,7 +379,8 @@ class HandlerWorkLedgerReader:
                 continue
             pages.append(page)
             cursor = page.next_cursor
-            if cursor is None:
+            # A limited read is one page (OMN-17427), even from a node that predates the limit and answers a cursor.
+            if cursor is None or request.limit is not None:
                 return merge_pages(request.query, pages)
         return ModelPointAnswer(error=f"open-set-longer-than-{max_pages}-pages")
 
@@ -359,6 +412,13 @@ class HandlerWorkLedgerReader:
         (a row-at read: the query node's window is inclusive at both ends)."""
         if request.query is EnumReaderQuery.ROW_AT:
             return request.at, request.at
+        if request.query is EnumReaderQuery.INBOX and request.window_hours is not None:
+            return now - timedelta(hours=request.window_hours), None
+        if request.query in WINDOW_POINT_READS:
+            if request.since is not None:
+                return request.since, None
+            assert request.window_hours is not None
+            return now - timedelta(hours=request.window_hours), None
         if request.query is not EnumReaderQuery.ROWS:
             return None, None
         if request.since is not None:
@@ -368,7 +428,10 @@ class HandlerWorkLedgerReader:
         return now - timedelta(hours=request.window_hours), None
 
     def _parity(self, now: datetime) -> EnumReaderParity:
-        """The window parity the query node computes from the daily parity receipts."""
+        """The window parity the query node computes from the daily parity receipts.
+
+        A closed UTC day with no receipt row reads not-exact (OMN-22728). Today has no
+        receipt yet, because a receipt is written for the previous day, so it does not."""
         settings = self._overlay.parity
         answer = self._read.read(
             ModelPointQuery(
@@ -380,6 +443,9 @@ class HandlerWorkLedgerReader:
         )
         if answer.error is not None or answer.parity is None:
             return EnumReaderParity.UNREAD
+        today = now.date().isoformat()
+        if any(day < today for day in answer.unreceipted_days):
+            return EnumReaderParity.NOT_EXACT
         return _PARITY.get(answer.parity, EnumReaderParity.UNREAD)
 
     def _finish(

@@ -37,9 +37,8 @@ from google.genai import types
 # Model resolved from env var; "gemini-flash-latest" is the experiment default.
 # Override via TRACK_A_GEMINI_MODEL env var before invoking the harness.
 # experiment-model-literal-ok: OMN-12743 — Track A is experiment-only (not demo-path)
-TRACK_A_GEMINI_MODEL: str = os.environ.get(
-    "TRACK_A_GEMINI_MODEL", "gemini-flash-latest"
-)
+TRACK_A_GEMINI_MODEL = os.environ.get("TRACK_A_GEMINI_MODEL", "gemini-flash-latest")
+_ATTEMPTS = int(os.environ["TRACK_A_GEMINI_RETRY_ATTEMPTS"])
 
 
 def run_mypy_and_parse(repo_path: str) -> list[dict[str, Any]]:
@@ -103,7 +102,7 @@ root_agent = Agent(
     name="type_debt_scout_adk",
     model=Gemini(
         model=TRACK_A_GEMINI_MODEL,
-        retry_options=types.HttpRetryOptions(attempts=3),
+        retry_options=types.HttpRetryOptions(attempts=_ATTEMPTS),
     ),
     instruction=_SYSTEM_PROMPT,
     tools=[run_mypy_and_parse],

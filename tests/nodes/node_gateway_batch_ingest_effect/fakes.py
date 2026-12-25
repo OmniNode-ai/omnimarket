@@ -7,15 +7,18 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import threading
 import time
-from collections.abc import Awaitable, Callable, MutableMapping
+from collections.abc import Awaitable, Callable, Iterator, MutableMapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Literal
 
 import jwt
 import yaml
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
 from omnimarket.nodes.node_gateway_batch_ingest_effect.asgi import (
     BatchIngestApp,
@@ -280,3 +283,88 @@ async def post(
 
 STAMPS_BYTES = 209  # message-id 82 + onex-tenant-id 58 + onex-tenant-slug 25 + onex-ingest-door 44, for slug "a"
 RECORD_OVERHEAD = 20
+
+
+# The sign-in issuer's side of an attach token: an RS256 key served as a key set over loopback HTTP, so the door's
+# own key fetch runs and nothing stands in for it.
+SIGN_IN_ISSUER = "https://sign-in.example.invalid/realms/dev"
+SIGN_IN_KID = "sign-in-test-key"
+_SIGN_IN_PRIVATE = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+@contextmanager
+def served_key_set() -> Iterator[str]:
+    """The URL of a key set that holds the sign-in issuer's public key."""
+    jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(_SIGN_IN_PRIVATE.public_key()))
+    payload = json.dumps({"keys": [{**jwk, "kid": SIGN_IN_KID, "use": "sig"}]}).encode()
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, format: str, *args: object) -> None:
+            """Keeps request lines out of the test output."""
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}/certs"
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
+
+
+def sign_in_claims_document(jwks_url: str, **changes: object) -> dict[str, Any]:
+    """The second verifier as a stored record declares it."""
+    return {
+        "verifier": "issuer-jwks",
+        "jwks_url": jwks_url,
+        "issuer": SIGN_IN_ISSUER,
+        "audience": "gateway-attach",
+        "algorithms": ["RS256"],
+        "tenant_id_claim": "tenant_id",
+        "tenant_slug_claim": "tenant_slug",
+        "jwks_cache_seconds": 300,
+        "leeway_seconds": 0,
+        "max_lifetime_seconds": 600,
+        **changes,
+    }
+
+
+def mint_attach(
+    *,
+    tenant_id: str = T1,
+    slug: str = "a",
+    key: rsa.RSAPrivateKey | None = None,
+    audience: str = "gateway-attach",
+    issuer: str = SIGN_IN_ISSUER,
+    iat_ago: int = 0,
+    lifetime: int = 300,
+) -> str:
+    """The attach token the sign-in service mints for a customer's machine."""
+    iat = int(time.time()) - iat_ago
+    payload = {
+        "iss": issuer,
+        "aud": audience,
+        "sub": "machine-1",
+        "iat": iat,
+        "exp": iat + lifetime,
+        "tenant_id": tenant_id,
+        "tenant_slug": slug,
+    }
+    return jwt.encode(
+        payload,
+        key or _SIGN_IN_PRIVATE,
+        algorithm="RS256",
+        headers={"kid": SIGN_IN_KID},
+    )
+
+
+def other_rsa_key() -> rsa.RSAPrivateKey:
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)

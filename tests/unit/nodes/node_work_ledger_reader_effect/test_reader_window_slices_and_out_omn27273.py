@@ -125,6 +125,29 @@ def _env(tmp_path: Path) -> dict[str, str]:
     return {"ONEX_LEDGER_READER_OVERLAY": str(moved)}
 
 
+class OldRowsProjectedLongAgo(TimeBoundedNode):
+    """Each window's watermark is its own newest projection, as the query node reports it."""
+
+    def read(self, query: ModelPointQuery) -> ModelPointAnswer:
+        answer = super().read(query)
+        if answer.error is not None or query.limit == 1:
+            return answer
+        newest = query.until or (T0 + timedelta(hours=8))
+        age = (T0 + timedelta(hours=8)) - newest
+        return answer.model_copy(update={"watermark": SEAM_NOW - age})
+
+
+def test_a_halved_read_is_as_fresh_as_its_newest_half_not_its_oldest() -> None:
+    """OMN-28005: rows of weeks ago carry projections of weeks ago; that is not a stale store."""
+    rows = _rows(8)
+    node = OldRowsProjectedLongAgo(rows, max_rows=4)
+    result = reader(node, clock=SEAM_NOW, page_size=64, max_pages=50).handle(
+        ModelReaderRequest(reader="rows", query=EnumReaderQuery.ROWS, since=T0)
+    )
+    assert result.status is EnumReaderStatus.OK, result.reason
+    assert result.lines == rows
+
+
 def test_ledger_read_halves_refused_window_node_slices_by_time() -> None:
     rows = _rows(8)
     node = TimeBoundedNode(rows, max_rows=4)

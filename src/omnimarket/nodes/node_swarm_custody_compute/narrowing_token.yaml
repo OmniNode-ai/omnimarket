@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# The swarm narrowing-token contract. A swarm has one root. Each agent has an id derived from
+# its parent. A parent hands a child a token that can only narrow what the parent holds.
+# Stopping the root stops the swarm (phase 4). The records are in
+# omnimarket.models.swarm_custody; node_swarm_custody_compute judges them.
+
+# A source that starts "new" has no existing record and must be supplied by the launcher or derived.
+existing_mechanisms:
+  claim: >-
+    The work-ledger CLAIM row a launcher or lane writes before it starts work: lane, principal,
+    scope, parent and the cost sentence "est ~N lane-hours".
+  acl: >-
+    The bus grant row ModelBrokerAclGrant (resource_type, pattern, name, operation), held by a
+    lane login principal.
+  grant: >-
+    A role bound to a machine principal (node_machine_grant_role_compute), and the until= bound a
+    ledger row can carry.
+
+records:
+  ModelSwarmRoot:
+    launcher: {source: "CLAIM principal= of the launching session", phase: 1}
+    purpose: {source: "CLAIM scope=", phase: 1}
+    tenant: {source: "new: the tenant the launcher runs under, supplied at launch", phase: 1}
+    budget_lane_hours: {source: "CLAIM cost sentence est ~N lane-hours", phase: 1}
+    expires_at: {source: "new for a swarm, in the form of a ledger row's until= bound", phase: 1}
+    scope: {source: "ACL grant rows of the launcher's principal, including those its grant roles carry; empty when none", phase: 1}
+    root_id: {source: "new: derived from tenant, launcher, purpose and expires_at", phase: 1}
+  ModelSwarmAgent:
+    name: {source: "CLAIM lane= of the agent", phase: 1}
+    parent_id: {source: "CLAIM parent= of the agent, resolved to the root id or the parent agent id", phase: 1}
+    agent_id: {source: "new: derive_agent_id(parent_id, name)", phase: 1}
+  ModelHandoffToken:
+    agent_id: {source: "the child's ModelSwarmAgent.agent_id", phase: 1}
+    parent_id: {source: "the child's ModelSwarmAgent.parent_id, the issuer", phase: 1}
+    scope: {source: "ACL grant rows, a subset of what the parent holds", phase: 1}
+    budget_lane_hours: {source: "the child's CLAIM cost sentence est ~N lane-hours", phase: 1}
+    expires_at: {source: "new: chosen by the parent, in the form of an until= bound", phase: 1}
+
+narrowing_rules:
+  - A root missing launcher, purpose, tenant, budget_lane_hours or expires_at is refused.
+  - >-
+    An agent is admitted only when its parent is the root or an admitted agent, and its id derives
+    from that parent and its name.
+  - >-
+    A parent holds the root's fields, or its own accepted token. A parent with no accepted token
+    can hand nothing on.
+  - >-
+    Each asked grant has the same resource type and operation as a held grant, and is either equal
+    to it or falls under its prefix. The literal name "*" is covered only by an identical grant.
+  - The budgets of the tokens under one parent sum to no more than that parent's budget.
+  - A token expires no later than what its parent holds, and is refused once expired.
+
+phases:
+  1: {adds: "the three records and the pure admission and narrowing judgement", state: built}
+  2: {adds: "building the records from CLAIM and ACL rows on the bus, and signing tokens with the agent signing key so a receipt chain can name the agent", state: not built}
+  3: {adds: "enforcement: a request from an agent without an accepted token is refused", state: not built}
+  4: {adds: "stopping the root revokes every token under it, read back on a running runtime", state: not built}
+
+limits: >-
+  Phase 1 authenticates no one: the judgement trusts the records it is given. It grants nothing on
+  the broker and stops nothing.

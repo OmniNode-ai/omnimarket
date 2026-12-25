@@ -26,6 +26,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
     outputs:
       version: ${{ steps.tag.outputs.tag }}
       tag_sha: ${{ steps.tag.outputs.tag_sha }}
@@ -126,14 +127,13 @@ jobs:
       # The URL must be the simple index ROOT — uv appends the package name
       # itself; the package-scoped form re-uploads as if no --check-url had
       # been passed (verified on uv 0.12.1, omnibase_core OMN-15603).
+      # Publishing uses PyPI trusted publishing (GitHub OIDC); no token is passed.
       - name: Publish to PyPI
         run: |
           uv publish \
+            --trusted-publishing always \
             --check-url https://pypi.org/simple/ \
-            --token "$UV_PUBLISH_TOKEN" \
             dist/*.whl dist/*.tar.gz
-        env:
-          UV_PUBLISH_TOKEN: ${{ secrets.PYPI_TOKEN }}
 
       - name: Generate checksums
         run: sha256sum dist/*.whl dist/*.tar.gz > dist/SHA256SUMS.txt

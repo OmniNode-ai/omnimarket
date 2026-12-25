@@ -162,7 +162,7 @@ def test_the_command_line_exits_four_on_a_failed_reading(
     paths = make_host(tmp_path)
     overlay = write_overlay(tmp_path, overlay_document(paths))
     broken = handler(tmp_path, InMemoryHostDiskPublisher(refuse=True))
-    monkeypatch.setattr(runtime, "HandlerLabDiskWatermark", lambda: broken)
+    monkeypatch.setattr(runtime, "HandlerLabDiskWatermark", lambda **_: broken)
     code = main(["run", "--host", "pool-a", "--overlay", str(overlay)])
     assert code == EXIT_READING_FAILED
     assert "READING-FAILED pool-a: publish_refused" in capsys.readouterr().err

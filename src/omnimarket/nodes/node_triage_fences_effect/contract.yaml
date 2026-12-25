@@ -43,6 +43,13 @@ handler:
   input_model: omnimarket.nodes.node_triage_fences_effect.models.model_triage_fences_request.ModelTriageFencesRequest
   output_model: omnimarket.nodes.node_triage_fences_effect.models.model_triage_fences_report.ModelTriageFencesResult
 
+lab_proof_surface:
+  runs_by: command
+  reason: "The lab fill's launch step and the triage lanes run its console script as a process; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host: the receipts, the fence list and the golden parity"
+    host_classes: [lab]
+
 runtime_dispatch:
   external_trigger: onex-triage-fences-node (console script), which loads the node overlay and constructs the handler in process.
   on_demand:

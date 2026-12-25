@@ -8,16 +8,11 @@ from enum import StrEnum
 
 
 class EnumPrLandingObservationKind(StrEnum):
-    """The closed set of facts the landing workflow reacts to.
+    """The reducer accepts only these facts.
 
-    A value outside this set is refused at the model boundary, never mapped to
-    a default: an observation the reducer cannot classify must not move a PR.
-
-    ``companion_conflicting`` and ``companion_closed`` are the companion facts
-    ``companion.verify`` reads (rows 17 and 18 of the revision). ``evaluation``
-    is not a fact about GitHub: it is OBSERVED's immediate evaluation (rows 4
-    to 8), which the orchestrator runs as its own reducer step carrying the
-    policy facts the evaluation reads, so each edge is one transition.
+    Companion verification supplies conflicting and closed observations.
+    The orchestrator evaluates OBSERVED in a separate reducer step (rows 4 to 8).
+    GATE_WITHHELD reports a refusal before a write at a known head.
     """
 
     PUSHED = "pushed"
@@ -33,6 +28,7 @@ class EnumPrLandingObservationKind(StrEnum):
     COMPANION_CLOSED = "companion_closed"
     HEAD_CHECKS = "head_checks"
     ARMED_CONFIRMED = "armed_confirmed"
+    GATE_WITHHELD = "gate_withheld"
     DISARMED = "disarmed"
     MERGED = "merged"
     CLOSED = "closed"

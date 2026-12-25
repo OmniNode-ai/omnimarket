@@ -1,0 +1,86 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_pr_landing_worker_release_effect
+contract_name: node_pr_landing_worker_release_effect
+node_name: node_pr_landing_worker_release_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  Release a landing worker lease with the five release writes (engine limit note, lease release, worktree removal, cost row,
+  cause TERMINAL relay) under one idempotent lease key, and discard a worker result file. State is read and written through the
+  store the container provides (ProtocolWorkerReleaseStore); no adapter over the settings store or database is built yet.
+
+handler:
+  module: omnimarket.nodes.node_pr_landing_worker_release_effect.handlers.handler_pr_landing_worker_release
+  class: HandlerPrLandingWorkerRelease
+  input_model: omnimarket.nodes.node_pr_landing_worker_release_effect.models.model_worker_release.ModelWorkerReleaseRequest
+
+# HandlerPrLandingWorkerRelease takes the container and resolves the store from it.
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: release
+      handler:
+        name: HandlerPrLandingWorkerRelease
+        module: omnimarket.nodes.node_pr_landing_worker_release_effect.handlers.handler_pr_landing_worker_release
+      input_model: omnimarket.nodes.node_pr_landing_worker_release_effect.models.model_worker_release.ModelWorkerReleaseRequest
+      output_model: omnimarket.nodes.node_pr_landing_worker_release_effect.models.model_worker_release.ModelWorkerReleaseResult
+    - operation: discard_result
+      handler:
+        name: HandlerPrLandingWorkerRelease
+        module: omnimarket.nodes.node_pr_landing_worker_release_effect.handlers.handler_pr_landing_worker_release
+      input_model: omnimarket.nodes.node_pr_landing_worker_release_effect.models.model_worker_release.ModelWorkerReleaseRequest
+      output_model: omnimarket.nodes.node_pr_landing_worker_release_effect.models.model_worker_release.ModelWorkerReleaseResult
+
+descriptor:
+  node_archetype: effect
+  runtime_profiles: [effects]
+  purity: impure
+  idempotent: true
+  side_effects: [bus-publish]
+  timeout_ms: 30000
+
+input_model:
+  name: ModelWorkerReleaseRequest
+  module: omnimarket.nodes.node_pr_landing_worker_release_effect.models.model_worker_release
+output_model:
+  name: ModelWorkerReleaseResult
+  module: omnimarket.nodes.node_pr_landing_worker_release_effect.models.model_worker_release
+
+terminal_event: onex.evt.omnimarket.pr-landing-worker-release-completed.v1
+
+# The trigger: the landing workflow's worker_release step.
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.pr-landing-worker-release-requested.v1
+  external_trigger: true
+  callers:
+    - path: src/omnimarket/contracts/landing_workflow/landing_workflow.v1.yaml
+
+topics:
+  worker_release_requested: onex.cmd.omnimarket.pr-landing-worker-release-requested.v1
+  worker_release_completed: onex.evt.omnimarket.pr-landing-worker-release-completed.v1
+
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.pr-landing-worker-release-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.pr-landing-worker-release-completed.v1
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.pr-landing-worker-release-completed.v1
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pr-landing-worker-release-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pr-landing-worker-release-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-worker-release-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-worker-release-completed.v1, operation: DESCRIBE}
+
+metadata:
+  ticket: OMN-27682
+  transport_type: inmemory

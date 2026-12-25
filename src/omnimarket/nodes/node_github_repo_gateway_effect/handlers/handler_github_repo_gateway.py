@@ -36,7 +36,9 @@ from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubHttpRequest,
     ModelGithubHttpResponse,
 )
+from omnimarket.handlers.github_usage_log import call_attribution
 from omnimarket.handlers.node_overlay_reader import (
+    NodeOverlayNotFoundError,
     find_node_overlay,
     load_structured_overlay,
 )
@@ -80,7 +82,7 @@ from omnimarket.nodes.node_github_repo_gateway_effect.read_operations import (
     read_job_log_tail,
 )
 from omnimarket.nodes.node_github_repo_gateway_effect.token_resolver import (
-    resolve_github_token_async,
+    resolve_read_credential_async,
 )
 from omnimarket.nodes.node_github_repo_gateway_effect.transport import (
     GitHubReadTransportProtocol,
@@ -95,10 +97,19 @@ _JOB_LOG_OPERATIONS = frozenset(
 
 
 def declared_cache_policy() -> ModelJobLogCachePolicy:
-    """The policy as the overlay or the contract declares it, with no root resolved."""
+    """The policy from the settings store, else an overlay file, else the contract.
+
+    No root is resolved. The store is read on every call, so a changed record is in
+    force without a restart. A declared store that does not answer refuses, and so
+    does an overlay file that was there and is gone by the time it is read.
+    """
     overlay_id = "github_job_logs"
-    if find_node_overlay(overlay_id) is not None:
+    had_file = find_node_overlay(overlay_id) is not None
+    try:
         return load_structured_overlay(overlay_id, ModelJobLogCachePolicy)
+    except NodeOverlayNotFoundError:
+        if had_file:
+            raise
     import yaml
 
     contract = Path(__file__).parents[1] / "contract.yaml"
@@ -327,7 +338,11 @@ class JobLogCacheTransport:
             and not self._miss_spent
         ):
             try:
-                self.miss_budget.spend()
+                self.miss_budget.spend(
+                    repo=self.request.repo,
+                    job_id=self.request.job_id,
+                    correlation_id=str(self.request.correlation_id),
+                )
             except MissFillBudgetSpentError:
                 raise GitHubTransportError(
                     f"{JOB_LOG_CACHE_MISS}: no GitHub call made; the lane miss-fill "
@@ -515,7 +530,8 @@ class HandlerGithubRepoGatewayEffect:
             and request.operation is not EnumGithubGatewayOperation.JOB_LOG_TAIL
         ):
             raise ValueError("fill_on_miss is supported only for job_log_tail")
-        policy = cache_policy()
+        # A settings-store read blocks, so it runs off the event loop.
+        policy = await asyncio.to_thread(cache_policy)
         assert policy.root is not None
         cache_only = request.cache_only
         if (
@@ -524,51 +540,67 @@ class HandlerGithubRepoGatewayEffect:
             and policy.lane_miss_fill_max == 0
         ):
             cache_only = True
+        # OMN-27927: the reader App's cached installation token, unless this
+        # operation needs a permission the App lacks (contract github_identity).
         transport = (
             None
             if cache_only
-            else RealGitHubReadTransport(await resolve_github_token_async())
+            else RealGitHubReadTransport(
+                (
+                    await resolve_read_credential_async(
+                        request.operation.value, request.repo
+                    )
+                ).token.get_secret_value()
+            )
         )
         result: GithubGatewayResult
-        if request.operation in _JOB_LOG_OPERATIONS:
-            # job_log_fill and an uncached job_log_tail share one path: a hit is served from
-            # the host-shared cache, and a miss downloads that one job's log (the transport
-            # above is None only for a cache_only tail, which refuses the miss instead).
-            miss_budget = (
-                MissFillBudget(
-                    policy.root,
-                    max_fills=policy.lane_miss_fill_max,
-                    window_seconds=policy.lane_miss_fill_window_seconds,
-                )
-                if request.fill_on_miss and policy.lane_miss_fill_max > 0
-                else None
-            )
-            cached_read = JobLogCacheTransport(
-                policy.root,
-                transport,
-                ttl_seconds=policy.ttl_seconds,
-                miss_budget=miss_budget,
-                lock_wait_seconds=policy.lock_wait_seconds,
-                download_deadline_seconds=policy.download_deadline_seconds,
-            ).handle
-            result = await asyncio.to_thread(cached_read, request)
-            if (
-                isinstance(result, ModelNotFoundResult)
-                and result.http_status == 404
-                and transport is not None
-            ):
-                jobs = await asyncio.to_thread(_run_jobs, transport, request)
-                failed_id = _sole_failed_job_id(jobs)
-                if failed_id is None:
-                    _refuse_run_id(jobs)
-                else:
-                    # A run id whose run has exactly one failed job reads that job.
-                    result = await asyncio.to_thread(
-                        cached_read, request.model_copy(update={"job_id": failed_id})
+        # OMN-26906: every GitHub call inside the block writes one usage row naming this
+        # operation and the request's correlation id (a to_thread worker inherits the context).
+        with call_attribution(
+            node="node_github_repo_gateway_effect",
+            operation=request.operation.value,
+            correlation_id=str(request.correlation_id),
+        ):
+            if request.operation in _JOB_LOG_OPERATIONS:
+                # job_log_fill and an uncached job_log_tail share one path: a hit is served from
+                # the host-shared cache, and a miss downloads that one job's log (the transport
+                # above is None only for a cache_only tail, which refuses the miss instead).
+                miss_budget = (
+                    MissFillBudget(
+                        policy.root,
+                        max_fills=policy.lane_miss_fill_max,
+                        window_seconds=policy.lane_miss_fill_window_seconds,
                     )
-        else:
-            assert transport is not None
-            result = await asyncio.to_thread(dispatch_typed, request, transport)
+                    if request.fill_on_miss and policy.lane_miss_fill_max > 0
+                    else None
+                )
+                cached_read = JobLogCacheTransport(
+                    policy.root,
+                    transport,
+                    ttl_seconds=policy.ttl_seconds,
+                    miss_budget=miss_budget,
+                    lock_wait_seconds=policy.lock_wait_seconds,
+                    download_deadline_seconds=policy.download_deadline_seconds,
+                ).handle
+                result = await asyncio.to_thread(cached_read, request)
+                if (
+                    isinstance(result, ModelNotFoundResult)
+                    and result.http_status == 404
+                    and transport is not None
+                ):
+                    jobs = await asyncio.to_thread(_run_jobs, transport, request)
+                    failed_id = _sole_failed_job_id(jobs)
+                    if failed_id is None:
+                        _refuse_run_id(jobs)
+                    else:
+                        # A run id whose run has exactly one failed job reads that job.
+                        result = await asyncio.to_thread(
+                            cached_read,
+                            request.model_copy(update={"job_id": failed_id}),
+                        )
+            else:
+                assert transport is not None
+                result = await asyncio.to_thread(dispatch_typed, request, transport)
 
         response = ModelGithubGatewayResponse(
             correlation_id=request.correlation_id,

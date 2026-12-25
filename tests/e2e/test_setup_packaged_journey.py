@@ -44,6 +44,8 @@ from urllib.parse import quote, urlsplit
 import httpx
 import pytest
 import yaml
+from packaging.specifiers import SpecifierSet
+from packaging.version import Version
 
 from omnimarket.nodes.node_local_dashboard_serve_effect.bundle import load_pin
 from omnimarket.nodes.node_local_dashboard_serve_effect.handlers import (
@@ -76,6 +78,7 @@ from omnimarket.nodes.node_release_candidate_verify_effect.models.model_release_
 from omnimarket.nodes.node_release_candidate_verify_effect.models.model_release_candidate_verify_result import (
     ModelReleaseCandidateFinding,
 )
+from tests.ci.test_omninode_onex_installer_reinstall_omn25070 import UV_ENVIRONMENT
 from tests.onex_cli import ONEX_ARGV
 
 pytestmark = pytest.mark.e2e
@@ -769,12 +772,14 @@ def test_customer_launchers_only(tmp_path: Path) -> None:
 # OMN-25070 AC1: the guide's install line builds nothing and never calls git.
 #
 # The line exactly as the install guide prints it on its /docs/install page.
-_AC1_GUIDE_LINE = "uv tool install --python 3.12 --no-build omninode-onex@latest"
+_AC1_GUIDE_LINE = "uv tool install --python 3.12 --no-build omninode-onex"
 # The published page the line is read from on the launch platforms; without it
 # the test falls back to _AC1_GUIDE_LINE, which a complete run refuses.
 _AC1_GUIDE_URL_ENV = "ONEX_TEST_GUIDE_URL"
 _AC1_GUIDE_PATTERN = re.compile(
-    r"uv tool install [^<>\"'\n\\]*--no-build[^<>\"'\n\\]*omninode-onex@latest"
+    # The package name, with or without "@latest" (OMN-21261 2026-12-20a: the
+    # page prints it without since 2026-12-13), and never a longer name or a pin.
+    r"uv tool install [^<>\"'\n\\]*--no-build[^<>\"'\n\\]*omninode-onex(?:@latest)?(?![\w.@=-])"
 )
 # A transitive dependency that nothing in the closure caps or pins (read on
 # omninode-onex 0.0.4: python-dateutil needs six, unbounded). If a release ever
@@ -818,6 +823,14 @@ def test_ac1_guide_line_is_read_from_the_page() -> None:
         _ac1_guide_line_in("<pre>uv tool install omninode-onex@latest</pre>")
     with pytest.raises(AssertionError):
         _ac1_guide_line_in(page.replace("--python 3.12", "--python 3.13", 1))
+    # The older "@latest" form is still one line, and a longer package name or a
+    # pinned version is not the guide's line at all.
+    latest = f"{_AC1_GUIDE_LINE}@latest"
+    assert _ac1_guide_line_in(f"<pre>{latest}</pre>") == latest
+    with pytest.raises(AssertionError):
+        _ac1_guide_line_in(f"<pre>{_AC1_GUIDE_LINE}-extra</pre>")
+    with pytest.raises(AssertionError):
+        _ac1_guide_line_in(f"<pre>{_AC1_GUIDE_LINE}==1.0</pre>")
 
 
 def _ac1_source_only_release(links: Path, name: str, sentinel: Path) -> None:
@@ -946,16 +959,15 @@ def test_no_git_install(tmp_path: Path) -> None:
         return done, home
 
     candidate_version = wheel.name.split("-")[1]
-    # The guide's line names omninode-onex@latest, and uv's "latest" is the
-    # newest release on PyPI or in --find-links alike, so a PyPI release newer
-    # than the candidate would be installed in its place. The tested line pins
-    # the candidate's version instead, and the files are compared with the
-    # candidate wheel below.
+    # The guide's line names omninode-onex, with or without @latest; either way
+    # uv installs the newest release on PyPI or in --find-links alike, so a PyPI
+    # release newer than the candidate would be installed in its place. The tested
+    # line pins the candidate's version instead, and the files are compared with
+    # the candidate wheel below.
     guide_line = _ac1_guide_line()
-    assert guide_line.endswith("omninode-onex@latest"), guide_line
-    tested_line = guide_line.replace(
-        "omninode-onex@latest", f"omninode-onex=={candidate_version}"
-    )
+    package = re.search(r"omninode-onex(?:@latest)?$", guide_line)
+    assert package, guide_line
+    tested_line = guide_line[: package.start()] + f"omninode-onex=={candidate_version}"
     guide, home = run_line(tested_line, "guide")
     assert not git_calls.exists(), git_calls.read_text()
     assert not built.exists(), "the guide's line built a source distribution"
@@ -1434,6 +1446,107 @@ def test_ac3_excused_clash_is_still_a_clash() -> None:
     assert _stale_clash_excuses(only_ours, pyproject, installed) != []
 
 
+_AC3_FIRST_PARTY = ("omnibase-", "omnimarket", "omninode-")
+_AC3_REQUIREMENT = re.compile(
+    r"([A-Za-z0-9][A-Za-z0-9._-]*)(==|<=|<)([A-Za-z0-9.+!*-]+)"
+)
+
+
+def _ac3_split_requirements(
+    requires: list[str],
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """The wheel's exact pins and its upper-bound caps; any other shape fails.
+
+    OMN-21261 2026-12-20b: since onex 0.0.6 the package caps three OpenTelemetry
+    distributions (`<1.46.0`) so pip and pipx resolve the newest onex. A cap is
+    taken as a constraint the install must meet, never as a pin; a first-party
+    distribution must still be pinned exactly.
+    """
+    pinned: list[tuple[str, str]] = []
+    capped: list[tuple[str, str]] = []
+    for requirement in requires:
+        spec = requirement.split(";")[0].replace(" ", "")
+        found = _AC3_REQUIREMENT.fullmatch(spec)
+        assert found, f"not an exact pin or an upper-bound cap: {requirement}"
+        name, operator, version = found.groups()
+        if operator == "==":
+            pinned.append((name, version))
+            continue
+        first_party = name.lower().replace("_", "-").startswith(_AC3_FIRST_PARTY)
+        assert not first_party, f"a first-party distribution is capped: {requirement}"
+        capped.append((name, operator + version))
+    return pinned, capped
+
+
+def _ac3_caps_unmet(prefix: Path, capped: list[tuple[str, str]]) -> list[str]:
+    """Each capped distribution installed under `prefix` whose version breaks its cap."""
+    unmet = []
+    for name, cap in capped:
+        normal = re.sub(r"[-_.]+", "_", name).lower()
+        infos = [
+            info
+            for info in prefix.rglob("*.dist-info")
+            if info.name.lower().startswith(f"{normal}-")
+        ]
+        if len(infos) != 1:
+            unmet.append(f"{name}: {len(infos)} installed copies")
+            continue
+        version = infos[0].name[len(normal) + 1 : -len(".dist-info")]
+        if Version(version) not in SpecifierSet(cap):
+            unmet.append(f"{name} {version} breaks {cap}")
+    return unmet
+
+
+def test_ac3_requirements_split_into_pins_and_caps() -> None:
+    """Today's list splits into 6 pins and 3 caps; the other shapes are refused."""
+    requires = [
+        "omnibase-core==0.47.93",
+        "omnibase-infra==0.38.105",
+        "omnibase-spi==0.23.16",
+        "omnimarket==0.4.357",
+        "omninode-memory==0.18.20",
+        "omninode-claude==0.28.1",
+        "opentelemetry-api<1.46.0",
+        "opentelemetry-sdk<1.46.0",
+        "opentelemetry-exporter-otlp-proto-http<1.46.0",
+    ]
+    pinned, capped = _ac3_split_requirements(requires)
+    assert len(pinned) == 6
+    assert ("omnimarket", "0.4.357") in pinned
+    assert capped == [
+        ("opentelemetry-api", "<1.46.0"),
+        ("opentelemetry-sdk", "<1.46.0"),
+        ("opentelemetry-exporter-otlp-proto-http", "<1.46.0"),
+    ]
+    for refused in (
+        "opentelemetry-api>=1.0",
+        "six",
+        "omnimarket<0.5",
+        "omninode_claude<1",
+    ):
+        with pytest.raises(AssertionError):
+            _ac3_split_requirements([refused])
+
+
+def test_ac3_caps_are_read_from_the_installed_versions(tmp_path: Path) -> None:
+    """A version under its cap passes; one at the cap, or a missing one, is named."""
+    site = tmp_path / "lib" / "site-packages"
+    (site / "opentelemetry_api-1.45.0.dist-info").mkdir(parents=True)
+    (site / "opentelemetry_sdk-1.46.0.dist-info").mkdir(parents=True)
+    unmet = _ac3_caps_unmet(
+        tmp_path,
+        [
+            ("opentelemetry-api", "<1.46.0"),
+            ("opentelemetry-sdk", "<1.46.0"),
+            ("opentelemetry-exporter-otlp-proto-http", "<1.46.0"),
+        ],
+    )
+    assert unmet == [
+        "opentelemetry-sdk 1.46.0 breaks <1.46.0",
+        "opentelemetry-exporter-otlp-proto-http: 0 installed copies",
+    ]
+
+
 @pytest.mark.release_proof
 def test_one_package_uv_and_pipx(tmp_path: Path) -> None:
     """AC3: uv and pipx each install omninode-onex under 3.12 with only onex on PATH.
@@ -1459,11 +1572,8 @@ def test_one_package_uv_and_pipx(tmp_path: Path) -> None:
     links.mkdir()
     for built in wheel.parent.glob("*.whl"):
         shutil.copy2(built, links / built.name)
-    pinned = [
-        re.split(r"==", r.split(";")[0].replace(" ", ""), maxsplit=1) for r in requires
-    ]
+    pinned, capped = _ac3_split_requirements(requires)
     assert pinned, requires
-    assert all(len(p) == 2 for p in pinned), requires
     for name, pin in pinned:
         normal = name.lower().replace("-", "_")
         if not list(links.glob(f"{normal}-{pin}-*.whl")):
@@ -1557,6 +1667,7 @@ def test_one_package_uv_and_pipx(tmp_path: Path) -> None:
     assert not built.exists(), "the uv line built a source distribution"
     prefix = home / ".local" / "share" / "uv" / "tools" / customer
     assert _ac3_judge(prefix, bin_dir / "onex", manifest, customer) == []
+    assert _ac3_caps_unmet(prefix, capped) == []
     assert _files_differing_from_wheel(prefix, wheel) == []
     ran = _run(
         [str(bin_dir / "onex"), "--version"],
@@ -1637,6 +1748,7 @@ def test_one_package_uv_and_pipx(tmp_path: Path) -> None:
         assert _ac3_judge(venv, pipx_home / "bin" / "onex", manifest, customer) == [], (
             backend
         )
+        assert _ac3_caps_unmet(venv, capped) == [], backend
         assert _files_differing_from_wheel(venv, wheel) == [], backend
 
     # Control: pipx through its uv backend without --python 3.12 fails.
@@ -1734,6 +1846,10 @@ def test_one_package_uv_and_pipx(tmp_path: Path) -> None:
 # own line edited; GITHUB_PATH ignored; an older, equal or failed install not
 # shown as the approved screen; uv's reason hidden; technical detail missing
 # from ~/.onex/install.log or missing from --verbose.
+#
+# Amended 2026-12-24 (OMN-26620 AC228): uv prepares the new onex in a folder of its
+# own, so the stand-in makes a whole environment where it is told to. The bar shows
+# what is done and no longer moves by the clock: the time beside it does.
 # --------------------------------------------------------------------------
 
 _A6_REQUEST_FILE = (
@@ -1767,10 +1883,10 @@ case "$1 $2" in
     "tool dir")
         if [ "$3" = "--bin" ]; then echo "$FAKE_BIN"; else echo "$FAKE_TOOLS"; fi
         ;;
-    "tool list") cat "$FAKE_STATE/list" 2>/dev/null ;;
+    "tool list") cat "$FAKE_TOOLS/omninode-onex/list" 2>/dev/null ;;
     "tool uninstall")
         echo "$*" >> "$FAKE_STATE/uninstalls"
-        rm -f "$FAKE_STATE/list" "$FAKE_BIN/onex"
+        rm -rf "$FAKE_TOOLS/omninode-onex" "$FAKE_BIN/onex"
         ;;
     "tool install")
         echo "$*" >> "$FAKE_STATE/installs"
@@ -1785,9 +1901,7 @@ case "$1 $2" in
         echo " + omnibase-core==0.47.90" >&2
         echo " + omnimarket==0.4.340" >&2
         echo " + omninode-onex==$version" >&2
-        printf 'omninode-onex v%s\n- onex\n' "$version" > "$FAKE_STATE/list"
-        sed "s/@V@/$version/" "$FAKE_STATE/onex.template" > "$FAKE_BIN/onex"
-        chmod 755 "$FAKE_BIN/onex"
+        "$FAKE_STATE/environment" "$version" "$UV_TOOL_DIR/omninode-onex" "$UV_TOOL_BIN_DIR" onex
         ;;
 esac
 """
@@ -1898,6 +2012,7 @@ class _A6Machine:
         self.index_json = index / "json"
         self.publish(latest)
         (self.state / "onex.template").write_text(_A6_FAKE_ONEX)
+        self.stub("environment", UV_ENVIRONMENT, self.state)
         if uv_on_path:
             self.stub("uv", _A6_FAKE_UV)
         package = root / "fakecore" / "omnibase_core"
@@ -1905,13 +2020,8 @@ class _A6Machine:
         (package / "__init__.py").write_text("")
         (package / "cli" / "__init__.py").write_text("")
         (package / "cli" / "cli_commands.py").write_text(_A6_FAKE_CORE)
-        python = root / "tool-envs" / "omninode-onex" / "bin" / "python"
-        python.parent.mkdir(parents=True)
-        python.write_text(
-            "#!/bin/sh\n"
-            f"PYTHONPATH='{root / 'fakecore'}' exec '{sys.executable}' \"$@\"\n"
-        )
-        python.chmod(0o755)
+        python = f"PYTHONPATH='{root / 'fakecore'}' exec '{sys.executable}' \"$@\"\n"
+        self.stub("python", f"#!/bin/sh\n{python}", self.state)
         self.env = {
             "HOME": str(self.home),
             "PATH": f"{self.stubs}:{tools}",
@@ -1936,8 +2046,12 @@ class _A6Machine:
         return path
 
     def preinstall(self, version: str) -> None:
-        (self.state / "list").write_text(f"omninode-onex v{version}\n- onex\n")
-        self.stub("onex", _A6_FAKE_ONEX.replace("@V@", version), self.bin)
+        place = Path(self.env["FAKE_TOOLS"]) / "omninode-onex"
+        subprocess.run(
+            [self.state / "environment", version, place, self.bin, "onex"],
+            env=self.env,
+            check=True,
+        )
 
     def installs(self) -> list[str]:
         path = self.state / "installs"
@@ -2073,26 +2187,28 @@ def test_installer_no_github_download(tmp_path: Path) -> None:
 
 
 def test_installer_bar_keeps_moving(tmp_path: Path) -> None:
-    """AC27: while uv is quiet for 12 s, the bar still moves at least every 5 s,
-    never goes backwards, and shows 100% only after the install has finished."""
+    """AC27: while uv is quiet for 12 s, the time beside the bar still goes on at least
+    every 5 s, the bar never goes backwards, and it shows 100% only after the install
+    has finished."""
     machine = _A6Machine(tmp_path)
     machine.env["FAKE_INSTALL_SLEEP"] = "12"
     code, raw, chunks = machine.run_in_terminal()
     assert code == 0, raw
-    seen: list[tuple[float, int]] = []
+    seen: list[tuple[float, tuple[int, str]]] = []
     for when, text in chunks:
-        for found in re.findall(
-            r"(\d{1,3})%", re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text)
+        for percent, waited in re.findall(
+            r"(\d{1,3})%(?:[^\r\n%]*?(\d+:\d\d))?",
+            re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text),
         ):
-            if not seen or seen[-1][1] != int(found):
-                seen.append((when, int(found)))
-    percents = [value for _, value in seen]
+            if not seen or seen[-1][1] != (int(percent), waited):
+                seen.append((when, (int(percent), waited)))
+    percents = [value for value, _ in itertools.groupby(done for _, (done, _) in seen)]
     assert percents == sorted(percents), percents
     assert percents[-1] == 100, percents
     assert percents.count(100) == 1, percents
     times = [when for when, _ in seen]
     gaps = [later - earlier for earlier, later in itertools.pairwise(times)]
-    assert max(gaps) <= 5.0, (gaps, percents)
+    assert max(gaps) <= 5.0, (gaps, seen)
     assert times[-1] - times[0] >= 12.0, (times, percents)
 
 
@@ -2433,6 +2549,7 @@ def test_installer_ctrl_c_changes_nothing(tmp_path: Path) -> None:
     script_file.write_text(machine.script)
     pid, master = pty.fork()
     if pid == 0:
+        signal.signal(signal.SIGINT, signal.SIG_DFL)  # a test run may ignore it
         fd = os.open(script_file, os.O_RDONLY)
         os.dup2(fd, 0)
         os.close(fd)

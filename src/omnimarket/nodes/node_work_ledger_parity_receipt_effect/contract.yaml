@@ -10,7 +10,7 @@ description: >-
   (OMN-20536). From the not-before time it runs the parity check of node_projection_work_ledger for the previous UTC day
   with --receipt and appends the one STATUS row it prints through an injected appender. A day whose newest receipt shows
   missing=0 and unexplained=0 is skipped; a day with no receipt, or whose newest receipt shows missing or unexplained above
-  0, gets a fresh one. Exit codes: 0 nothing owed or receipt appended, 1 failed or not configured. Every setting is in
+  0, gets a fresh one. It then appends the previous day's exact table-to-topic receipt once (OMN-23153), after the day's parity receipt exists. Exit codes: 0 nothing owed or receipt appended, 1 failed or not configured. Every setting is in
   overlay.example.yaml.
 input_model:
   name: ModelParityReceiptRequest
@@ -58,6 +58,9 @@ outputs:
 terminal_event: onex.evt.omnimarket.work-ledger-parity-receipt-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.work-ledger-parity-receipt-requested.v1
+  # The hourly host unit declared in the host installer's contract runs the node's tick module (OMN-26490).
+  host_unit:
+    unit: work-ledger-parity-receipt
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.work-ledger-parity-receipt-requested.v1

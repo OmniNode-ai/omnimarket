@@ -130,9 +130,8 @@ class HandlerLabHostDeclaredHostKeysInstall:
         added = 0
         present = 0
         try:
+            # A host's own row is installed too: a job that runs on a host may ssh that host by its declared names.
             for peer in peers:
-                if peer.name == destination.name:
-                    continue
                 patterns = _patterns_for(peer)
                 for key in peer.host_keys:
                     line = f"{patterns} {key}"

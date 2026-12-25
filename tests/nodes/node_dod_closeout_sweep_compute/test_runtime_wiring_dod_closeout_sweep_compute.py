@@ -33,6 +33,9 @@ from omnibase_infra.runtime.auto_wiring.models import ModelAutoWiringManifest
 from omnibase_infra.runtime.message_dispatch_engine import MessageDispatchEngine
 
 import omnimarket.nodes.node_dod_closeout_sweep_compute as node_package
+from tests.nodes.node_dod_closeout_sweep_compute.clear_guard_facts import (
+    with_clear_facts,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -68,7 +71,9 @@ class WiredBus:
     ) -> UUID:
         correlation_id = uuid4()
         envelope = ModelEventEnvelope[object](
-            payload=payload, correlation_id=correlation_id, event_type=EVENT_TYPE
+            payload=with_clear_facts(payload),
+            correlation_id=correlation_id,
+            event_type=EVENT_TYPE,
         )
         await self.bus.publish(topic, None, envelope.model_dump_json().encode(), None)
         return correlation_id

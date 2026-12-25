@@ -6,7 +6,6 @@ job_id: host_drift
 run_interval_seconds: 900
 grace_seconds: 300
 backend: in_memory
-result_timeout_seconds: 300
 max_parallel_units: 4
 lab_work:
   repo: example-owner/example-repo

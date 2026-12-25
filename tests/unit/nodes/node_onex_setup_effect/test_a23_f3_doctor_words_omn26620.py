@@ -90,7 +90,8 @@ def test_rows_needing_attention_come_before_passed_and_optional_last() -> None:
     names = [ln for ln in lines if ln.strip()]
     attention = [i for i, ln in enumerate(lines) if "! needs attention" in ln]
     passed = [i for i, ln in enumerate(lines) if "✓ ok" in ln]
-    apart = lines.index("Not needed to delegate:")
+    # Amended 2026-12-24 (OMN-26620 AC222): checks with nothing to say are one line at the end.
+    apart = next(i for i, ln in enumerate(lines) if "more checks are for" in ln)
     assert attention, names
     assert passed, names
     assert max(attention) < min(passed) < apart, lines
@@ -106,12 +107,11 @@ def test_the_identity_row_is_plain_words() -> None:
 
 
 # Item 5: "skipped" is said once, by the row's mark.
+# Amended 2026-12-24 (OMN-26620 AC222): a skipped check that delegation does not need has no row.
 def test_an_optional_row_does_not_say_skipped_twice() -> None:
     lines = render_doctor_page(REPORT, width=120, models=[d.model_entry("m1")])
-    kafka = next(ln for ln in lines if "Kafka" in ln)
-    assert "No Kafka address set." in kafka, kafka
-    assert "Skipped" not in kafka, kafka
-    assert kafka.lower().count("skipped") == 1, kafka
+    assert not [ln for ln in lines if "Kafka" in ln], lines
+    assert "skipped" not in "\n".join(lines).lower(), lines
 
 
 # Item 7: unreadable doctor output shows the plain message, not raw text or "exit N".

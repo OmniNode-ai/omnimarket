@@ -74,16 +74,22 @@ import datetime as dt
 import hashlib
 import logging
 import os
+import sys
 import threading
 import time
+import uuid
+from collections.abc import Mapping
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, overload
+from typing import Any, Protocol, overload
 
 import yaml
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.nodes.node_retention_cleanup.handlers.archive_root_setting import (
+    stored_archive_root,
+)
 from omnimarket.nodes.node_retention_cleanup.handlers.handler_cache_tree_retention import (
     NodeCacheTreeRetention,
     load_cache_tree_policy,
@@ -93,12 +99,16 @@ from omnimarket.nodes.node_retention_cleanup.handlers.handler_file_retention imp
     FileRetentionRequest,
     FileRetentionResult,
     NodeFileRetention,
+    default_host,
     load_file_policy,
 )
 from omnimarket.nodes.node_retention_cleanup.models.model_cache_tree_retention import (
     CacheTreeItemResult,
     CacheTreeRequest,
     CacheTreeResult,
+)
+from omnimarket.nodes.node_retention_cleanup.models.model_file_retention import (
+    FileRetentionItemResult,
 )
 from omnimarket.projection.tenant_isolation import (
     TENANT_GUC,
@@ -178,6 +188,15 @@ _monotonic = time.monotonic
 
 _SCHEDULE_CACHE_MAX = 8
 _schedule_cache: dict[tuple[Path, str], RetentionSchedule] = {}
+
+
+def terminal_event_topic(contract_path: Path = _CONTRACT_PATH) -> str:
+    """The topic the contract declares as the node's terminal event (an errored run's alarm rides on it)."""
+    raw = yaml.safe_load(contract_path.read_text()) or {}
+    topic = raw.get("terminal_event")
+    if not isinstance(topic, str) or not topic.strip():
+        raise ValueError("the contract declares no terminal event")
+    return topic
 
 
 def contract_schedule(contract_path: Path = _CONTRACT_PATH) -> RetentionSchedule:
@@ -439,6 +458,11 @@ class NodeRetentionCleanup:
         archive_root = request.file_archive_root or os.environ.get(
             policy.archive_root_env, ""
         )
+        if not request.file_archive_root:
+            archive_root = (
+                stored_archive_root(request.file_host or default_host(), policy)
+                or archive_root
+            )
         files = NodeFileRetention().handle(
             FileRetentionRequest(
                 entries=request.file_entries
@@ -815,3 +839,57 @@ class NodeRetentionCleanup:
         )
         cur.execute(query, [interval])
         return int(cur.rowcount or 0)
+
+
+class ProtocolAlarmPublisher(Protocol):
+    def publish(
+        self,
+        *,
+        topic: str,
+        event_type: str,
+        payload: Mapping[str, object],
+        event_id: str,
+        correlation_id: str | None = None,
+        partition_key: str | None = None,
+    ) -> bool: ...
+
+
+def failed_entries(result: RetentionCleanupResult) -> list[dict[str, str]]:
+    """Each file or cache-tree entry that failed or was kept as archive_unavailable, by name and status."""
+    items: list[FileRetentionItemResult | CacheTreeItemResult] = []
+    items.extend(result.files.items if result.files else [])
+    items.extend(result.cache_trees.items if result.cache_trees else [])
+    return [
+        {"name": item.name, "status": item.status}
+        for item in items
+        if item.status in {"error", "archive_unavailable"}
+    ]
+
+
+def raise_alarm(
+    result: RetentionCleanupResult, publisher: ProtocolAlarmPublisher
+) -> bool:
+    """Put an errored run on the contract's terminal event topic; a refused delivery is said on stderr, never swallowed."""
+    entries = failed_entries(result)
+    sys.stderr.write(
+        "FAILED retention cleanup: "
+        + (", ".join(f"{e['name']}={e['status']}" for e in entries) or result.message)
+        + "\n"
+    )
+    try:
+        delivered = publisher.publish(
+            topic=terminal_event_topic(),
+            event_type="retention_cleanup_failed",
+            payload={
+                "status": result.status.value,
+                "message": result.message,
+                "failed_entries": entries,
+            },
+            event_id=str(uuid.uuid4()),
+        )
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        sys.stderr.write(f"ALARM-UNDELIVERED {type(exc).__name__}: {exc}\n")
+        return False
+    if not delivered:
+        sys.stderr.write("ALARM-UNDELIVERED the bus refused the failure event\n")
+    return delivered

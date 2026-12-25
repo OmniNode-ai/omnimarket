@@ -14,6 +14,10 @@ import subprocess
 from pathlib import Path
 from typing import Final
 
+from omnimarket.nodes.node_prepush_snapshot_prune_effect.env_layout import (
+    ENVS_DIR,
+    env_lock,
+)
 from omnimarket.nodes.node_prepush_snapshot_prune_effect.models.model_prepush_snapshot_prune_request import (
     ModelPrepushSnapshotPruneRequest,
 )
@@ -38,7 +42,11 @@ class HandlerPrepushSnapshotPrune:
     ) -> ModelPrepushSnapshotPruneResult:
         cache_root, keep_entry = Path(request.cache_root), Path(request.keep_entry)
         entries = sorted(
-            (p for p in cache_root.iterdir() if p.is_dir() and not p.is_symlink()),
+            (
+                p
+                for p in cache_root.iterdir()
+                if p.is_dir() and not p.is_symlink() and p.name != ENVS_DIR
+            ),
             key=lambda p: p.stat().st_mtime,
             reverse=True,
         )
@@ -53,7 +61,19 @@ class HandlerPrepushSnapshotPrune:
                 capture_output=True,
                 check=False,
             )
+        _remove_unlinked_envs(cache_root)
         return ModelPrepushSnapshotPruneResult(removed=[str(p) for p in removed])
+
+
+def _remove_unlinked_envs(cache_root: Path) -> None:
+    """Remove each shared environment that no entry's ``venv`` links to."""
+    for env_dir in list((cache_root / ENVS_DIR).glob("*")):
+        if not env_dir.is_dir():
+            continue
+        with env_lock(env_dir):
+            links = cache_root.glob("*/venv")
+            if env_dir.resolve() not in {p.resolve() for p in links if p.is_symlink()}:
+                shutil.rmtree(env_dir, ignore_errors=True)
 
 
 def prune_cache(*, cache_root: Path, keep_entry: Path, root: Path) -> list[Path]:

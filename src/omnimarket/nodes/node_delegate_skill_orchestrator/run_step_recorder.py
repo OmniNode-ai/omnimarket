@@ -25,10 +25,9 @@ from pathlib import Path
 from typing import Protocol
 from uuid import UUID
 
-import yaml
-
 from omnimarket.enums.enum_run_step_kind import EnumRunStepKind
 from omnimarket.enums.enum_run_step_outcome import EnumRunStepOutcome
+from omnimarket.handlers.libyaml_loader import load_yaml_text
 from omnimarket.models.model_delegation_run_step import ModelDelegationRunStep
 from omnimarket.nodes.node_projection_run_trace.handlers.handler_projection_run_trace import (
     HandlerProjectionRunTrace,
@@ -72,7 +71,7 @@ def run_step_topic() -> str | None:
     """This node's declared step topic, read from its own contract."""
     contract = Path(__file__).resolve().parent / "contract.yaml"
     try:
-        raw = yaml.safe_load(contract.read_text(encoding="utf-8"))
+        raw = load_yaml_text(contract.read_text(encoding="utf-8"))
         return str(raw["runtime_dispatch"]["run_step_event"])
     except Exception:
         logger.warning("delegate-skill run-step topic unresolved from %s", contract)

@@ -18,7 +18,7 @@ Two test tiers:
     WIRING is proven in isolation from live routing config (mirrors
     ``test_retry_local_omn14234.py``'s ``retry_local_env`` fixture style).
   * ``TestSameTierBackendFallbackRealDispatchChain`` — drives the REAL
-    dispatch path (routing reducer's ``delta()`` via ``HandlerRoutingIntent``)
+    dispatch path (routing reducer's ``delta()`` via ``RoutingIntentDecider``)
     against the synthetic ``routing_tiers.yaml`` + ``task_class_contracts.v1.
     yaml``, task_type ``research``, proving the sibling selection + the
     "no cloud call until every local sibling is exhausted" bound end to end —
@@ -66,14 +66,14 @@ from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegatio
     BifrostBackendRef,
     _select_model_for_task,
 )
-from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent import (
-    HandlerRoutingIntent,
-)
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decision import (
     ModelRoutingDecision,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_tier_model import (
     ModelTierModel,
+)
+from omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider import (
+    RoutingIntentDecider,
 )
 from tests.constants import MODEL_LOCAL_201_SERVED_ID, MODEL_QWEN3_27B_MTP
 
@@ -614,13 +614,13 @@ class TestSameTierBackendFallbackRealDispatchChain:
         routing_tiers_with_local_sibling: None,
     ) -> None:
         workflow = HandlerDelegationWorkflow(workflows={})
-        routing_handler = HandlerRoutingIntent()
+        routing_handler = RoutingIntentDecider()
         request = _real_request()
         cid = request.correlation_id
 
         # Hop 1-2: orchestrator -> routing reducer -> initial decision.
         routing_intents = workflow.handle_delegation_request(request)
-        decision = routing_handler.handle(routing_intents[0])
+        decision = routing_handler.decide(routing_intents[0])
         assert decision.tier_name == "local"
         # OMN-14396 id-collision pin: research's task_model_overrides resolves
         # "Qwen3.6-35B-A3B" to local-heavy-reasoning (declares research),
@@ -647,7 +647,7 @@ class TestSameTierBackendFallbackRealDispatchChain:
 
         # Hop 4: re-resolve through the REAL routing reducer with the
         # exclusion applied -- proves delta() actually lands on the sibling.
-        sibling_decision = routing_handler.handle(retry_intents[0])
+        sibling_decision = routing_handler.decide(retry_intents[0])
         assert sibling_decision.tier_name == "local", (
             "the sibling resolution must stay on 'local', never jump to a "
             "cloud tier -- this is the live regression proof"
@@ -665,12 +665,12 @@ class TestSameTierBackendFallbackRealDispatchChain:
         """Bounded: only after EVERY local backend serving 'research' has
         failed does the workflow reach cheap_cloud."""
         workflow = HandlerDelegationWorkflow(workflows={})
-        routing_handler = HandlerRoutingIntent()
+        routing_handler = RoutingIntentDecider()
         request = _real_request()
         cid = request.correlation_id
 
         routing_intents = workflow.handle_delegation_request(request)
-        decision = routing_handler.handle(routing_intents[0])
+        decision = routing_handler.decide(routing_intents[0])
         assert decision.selected_backend_ref == "local-heavy-reasoning"
         workflow.handle_routing_decision(decision)
 
@@ -686,7 +686,7 @@ class TestSameTierBackendFallbackRealDispatchChain:
         )
         retry_1 = _routing_intents(events)[0]
         assert retry_1.min_tier_name == "local"
-        decision_2 = routing_handler.handle(retry_1)
+        decision_2 = routing_handler.decide(retry_1)
         assert decision_2.tier_name == "local"
         assert decision_2.selected_backend_ref == "local-fixture-sibling"
         workflow.handle_routing_decision(decision_2)
@@ -708,6 +708,6 @@ class TestSameTierBackendFallbackRealDispatchChain:
 
         # Prove the escalated decision actually resolves to a real cloud
         # endpoint (not stranded) -- the never-cut proof for this ladder leg.
-        cloud_decision = routing_handler.handle(final_routing[0])
+        cloud_decision = routing_handler.decide(final_routing[0])
         assert cloud_decision.tier_name == "cheap_cloud"
         assert cloud_decision.endpoint_url.startswith("https://")

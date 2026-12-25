@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Delegation Backend Results Effect (OMN-27910)
+#
+# One read of the delegation projection, grouped per backend id: runs, accepted by the quality gate, rejected, median latency and
+# tokens per second over a trailing window. The projection is read in one read only transaction on the remote database command
+# the node's setting names, over ssh; the database does the grouping, so no prompt, answer text or single run leaves it.
+name: node_delegation_backend_results_effect
+contract_name: node_delegation_backend_results_effect
+node_name: node_delegation_backend_results_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: []
+
+description: >
+  Prints, per backend id, how many delegation runs the projection holds for a window, how many the quality gate accepted and
+  rejected, the median latency of the runs a model answered and its tokens per second. A read that fails says why and is
+  never an empty table.
+
+handler:
+  module: omnimarket.nodes.node_delegation_backend_results_effect.handlers.reader_backend_results
+  class: DelegationBackendResultsReader
+  input_model: omnimarket.nodes.node_delegation_backend_results_effect.models.model_backend_results.ModelBackendResultsRequest
+  output_model: omnimarket.nodes.node_delegation_backend_results_effect.models.model_backend_results.ModelBackendResultsResult
+
+descriptor:
+  node_archetype: effect
+  purity: impure
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 120000
+  side_effects:
+    - reads the delegation events table of the projection database over ssh in a read only transaction
+
+input_model:
+  name: ModelBackendResultsRequest
+  module: omnimarket.nodes.node_delegation_backend_results_effect.models.model_backend_results
+  description: The trailing window in hours and the data sources counted.
+output_model:
+  name: ModelBackendResultsResult
+  module: omnimarket.nodes.node_delegation_backend_results_effect.models.model_backend_results
+  description: One row per backend and the rendered table, or the reason the projection was not read.
+
+runtime_dispatch:
+  external_trigger: python -m omnimarket.nodes.node_delegation_backend_results_effect run --hours 24
+  on_demand:
+    command: python -m omnimarket.nodes.node_delegation_backend_results_effect run --hours 24
+    owner: OmniNode Platform Team
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+# The one setting: ModelBackendResultsSettings in the settings store under this node's name, or a YAML document of the same shape
+# named by --settings-file. It names the remote shell launcher, the variable that holds its target and the remote database command; the node holds neither.
+settings:
+  overlay_id: node_delegation_backend_results_effect
+
+# Bounds (OMN-28228); the code holds no default of its own.
+read_bounds:
+  ssh_connect_timeout_seconds: 10
+  read_timeout_seconds: 90
+  window_hours: 24
+
+metadata:
+  ticket: OMN-27910
+  transport_type: inmemory

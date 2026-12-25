@@ -10,11 +10,18 @@ from uuid import uuid4
 import pytest
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
+from omnimarket.config.settings import get_settings
 from omnimarket.nodes.node_delegation_bus_probe_trigger_effect.handlers.handler_delegation_bus_probe_trigger import (
     HandlerDelegationBusProbeTrigger,
 )
 
 pytestmark = pytest.mark.unit
+
+
+@pytest.fixture(autouse=True)
+def lane_tenant(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "onex_tenant_id", "")
+    monkeypatch.setenv("ONEX_LANE_CHAIN_TENANT_IDS", str(uuid4()))
 
 
 def _tick(now: datetime) -> ModelRuntimeTick:

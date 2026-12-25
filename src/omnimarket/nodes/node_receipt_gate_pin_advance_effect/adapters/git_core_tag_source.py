@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import Final
 
@@ -21,12 +22,14 @@ from omnibase_core.validators.no_unguarded_git_subprocess import (
 
 from omnimarket.models.model_receipt_gate_pin_advance import (
     ModelCoreDevTag,
+    ModelReceiptGatePinPolicy,
 )
 from omnimarket.nodes.node_receipt_gate_pin_advance_effect.protocols import (
     PinAdvanceError,
 )
 
 _DEV_TAG: Final = re.compile(r"^dev-\d{14}-[0-9a-f]{12}$")
+_DEV_TAG_GLOB: Final = "refs/tags/dev-*"
 _OID: Final = re.compile(r"^[0-9a-f]{40}$")
 _GIT_TIMEOUT_S: Final = 120
 
@@ -66,7 +69,7 @@ class GitCloneCoreTagSource:
         listing = self._git(
             "for-each-ref",
             "--format=%(refname:strip=2) %(objectname) %(*objectname)",
-            "refs/tags/dev-*",
+            _DEV_TAG_GLOB,
         )
         commits: dict[str, str] = {}
         for line in listing.splitlines():
@@ -98,3 +101,32 @@ class GitCloneCoreTagSource:
                 f"{required_tag} holds no {self._workflow_path}; nothing to advance to"
             )
         return tuple(tags)
+
+
+class GitCloneNewestDevTagSource(GitCloneCoreTagSource):
+    """The newest dev-merge tag of a clone: the verifier a caller moves to."""
+
+    def __init__(self, clone: Path, *, fetch_tags: bool) -> None:
+        super().__init__(clone, "", fetch_tags=fetch_tags)
+
+    def newest_dev_tag(self) -> str:
+        if self._fetch_tags:
+            self._git("fetch", "--quiet", "--tags", "origin")
+        listing = self._git(
+            "for-each-ref", "--format=%(refname:strip=2)", _DEV_TAG_GLOB
+        )
+        tags = [line for line in listing.splitlines() if _DEV_TAG.match(line)]
+        if not tags:
+            raise PinAdvanceError(f"the clone at {self._clone} holds no dev-merge tag")
+        return max(tags)
+
+
+def newest_verifier_dev_tag(
+    policy: ModelReceiptGatePinPolicy,
+    clone_root: Callable[[], Path],
+    fetch_tags: bool,
+) -> str:
+    """The newest dev-merge tag of the policy's verifier repository."""
+    assert policy.verifier_repository is not None  # the policy validator
+    clone = clone_root() / policy.verifier_repository.split("/")[1]
+    return GitCloneNewestDevTagSource(clone, fetch_tags=fetch_tags).newest_dev_tag()

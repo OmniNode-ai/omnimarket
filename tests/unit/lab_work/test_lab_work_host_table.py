@@ -44,7 +44,6 @@ from omnimarket.nodes.node_lab_placement_compute.handlers import (
     load_placement_rules,
 )
 from omnimarket.nodes.node_lab_placement_compute.models import (
-    DEFAULT_MIN_FREE_BYTES,
     EnumPlacementDecision,
     EnumRefusalReason,
     ModelLabPoolPlaceRequest,
@@ -63,7 +62,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols import (
     HostReading,
 )
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("lab_admit_limits")]
 
 NOW = datetime(2026, 10, 29, 18, 0, 0, tzinfo=UTC)
 GB = 1024**3
@@ -144,7 +143,7 @@ def _place(
     kind: str = "test",
     weight: str | None = None,
     only_host: str | None = None,
-    min_free_bytes: int = DEFAULT_MIN_FREE_BYTES,
+    min_free_bytes: int = 4 * 1024**3,
     need_tools: tuple[str, ...] = (),
 ) -> ModelPlacement:
     return HandlerLabPoolPlace(judge=HandlerLabPlacement(rules), environ={}).handle(

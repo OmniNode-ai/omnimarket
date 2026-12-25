@@ -26,6 +26,13 @@ RUN_SAVINGS_INPUT_COLUMNS: Final[tuple[str, ...]] = (
     "routed_model",
     "cost_tier_name",
     "cost_tier_type",
+    # OMN-27474 AC36: a run on the customer's own key is priced by what the provider
+    # charged, which priced_spend names by the stored source (``metered`` on the
+    # tenant overlay tier, positive cost only). Without this column every such run
+    # read as unknown spend, whatever it cost (cloud dev 2026-12-21, run 5e953a84:
+    # cost_usd 0.00005373, savings_measurement unknown_spend). backend_id stays out:
+    # priced_spend's catalogue branch would then measure an unpriced zero as $0.
+    "cost_measurement_source",
 )
 
 __all__ = ["RUN_SAVINGS_INPUT_COLUMNS"]

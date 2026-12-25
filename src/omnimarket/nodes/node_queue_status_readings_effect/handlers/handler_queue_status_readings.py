@@ -22,6 +22,7 @@ from typing import Any, Literal
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.handlers.overlay_store.overlay_errors import (
+    SETTINGS_UNLOADABLE_ERRORS,
     NodeOverlayNotFoundError,
 )
 from omnimarket.handlers.schedule_gate import ScheduleGate
@@ -182,9 +183,10 @@ class HandlerQueueStatusReadings:
                 raise NodeOverlayNotFoundError(
                     f"{NODE_NAME}: the overlay is not a queue-status readings overlay"
                 )
-        except NodeOverlayNotFoundError as exc:
+        except SETTINGS_UNLOADABLE_ERRORS as exc:
             self._refusals.refuse(exc)
             return None
+        self._refusals.recovered()
         now = request.now.astimezone(UTC)
         if not self._gate.due(now):
             return None
