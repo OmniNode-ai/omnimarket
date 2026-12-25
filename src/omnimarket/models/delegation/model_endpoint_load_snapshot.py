@@ -33,6 +33,20 @@ class ModelEndpointLoadSnapshot(BaseModel):
             (load for load in self.loads if load.backend_ref == backend_ref), None
         )
 
+    def unanswering(self) -> frozenset[str]:
+        """The backends whose server gave no HTTP answer to the read."""
+        return frozenset(load.backend_ref for load in self.loads if not load.answering)
+
+    def explains(self, backend_ref: str, spread_members: frozenset[str]) -> bool:
+        """Whether these readings bear on the pick of ``backend_ref``.
+
+        It is a spread member, or it was read while another server gave no answer.
+        """
+        if backend_ref in spread_members:
+            return True
+        reading = self.load_of(backend_ref)
+        return reading is not None and reading.readable and bool(self.unanswering())
+
     def describe(self) -> str:
         """One line naming each reading, for the decision's rationale."""
         readings = ", ".join(

@@ -59,7 +59,9 @@ def _read(
     waiting: tuple[int, int] = (0, 0),
     tenant_id: str | None = None,
 ) -> ModelEndpointLoadSnapshot:
-    monkeypatch.setattr(spread_load_snapshot, "spread_load_targets", lambda: _TARGETS)
+    monkeypatch.setattr(
+        spread_load_snapshot, "spread_load_targets", lambda **_: _TARGETS
+    )
     monkeypatch.setattr(
         reserve,
         "load_own_machine_settings",
