@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-23552
+title: "An omnimarket node reads the lab delegation_events on Kubernetes as its overlay declares"
+summary: >-
+  node_delegation_health_read_effect runs a read-only psql query inside the workload its overlay
+  declares and hands the counts to node_delegation_health_compute. AC1 to AC4 are not delivered
+  here and stay open.
+delivers: [AC5]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: [events, topics]
+requirements:
+  - id: req-omn23552-kubernetes-read
+    statement: The lab delegation_events are read on Kubernetes as an overlay declares.
+    acceptance:
+      - id: AC5
+        statement: "AC5: isolated: an omnimarket node reads the lab delegation_events on Kubernetes as its overlay declares and gives the queue check its delegation numbers -- falsifier: uv run pytest tests/nodes/node_delegation_health_compute/test_kubernetes_read_omn23552.py -q fails at the merge base and passes on the change"
+evidence_requirements:
+  - kind: tests
+    description: Run the delegation-health node tests.
+    command: uv run --frozen pytest tests/nodes/node_delegation_health_compute -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn23552-kubernetes-read
+    description: The overlay-declared Kubernetes read reaches the delegation-health compute.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_delegation_health_compute/test_kubernetes_read_omn23552.py -q
+        cwd: .
+  - id: dod-omn23552-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head's read
+      handler opens a READ ONLY transaction.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_delegation_health_read_effect/handlers/handler_delegation_health_read.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'BEGIN READ ONLY' > /dev/null"
+        cwd: .

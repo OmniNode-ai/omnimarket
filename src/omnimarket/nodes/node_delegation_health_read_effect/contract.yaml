@@ -1,0 +1,77 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_delegation_health_read_effect
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: "1.0.0"
+description: >-
+  Reads delegation_events counts on Kubernetes with psql in a READ ONLY transaction inside the
+  workload the settings store's document declares, and returns them as the request node_delegation_health_compute
+  judges. A failed read is returned as read_failure, never as a count of zero.
+input_model:
+  name: ModelDelegationHealthReadCommand
+  module: omnimarket.nodes.node_delegation_health_read_effect.models.model_delegation_health_read
+output_model:
+  name: ModelDelegationHealthReadResult
+  module: omnimarket.nodes.node_delegation_health_read_effect.models.model_delegation_health_read
+handler:
+  module: omnimarket.nodes.node_delegation_health_read_effect.handlers.handler_delegation_health_read
+  class: HandlerDelegationHealthRead
+  input_model: omnimarket.nodes.node_delegation_health_read_effect.models.model_delegation_health_read.ModelDelegationHealthReadCommand
+  output_model: omnimarket.nodes.node_delegation_health_read_effect.models.model_delegation_health_read.ModelDelegationHealthReadResult
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_delegation_health_read_effect.handlers.handler_delegation_health_read:HandlerDelegationHealthRead
+  handlers:
+    - operation: read_delegation_health_counts
+      handler:
+        name: HandlerDelegationHealthRead
+        module: omnimarket.nodes.node_delegation_health_read_effect.handlers.handler_delegation_health_read
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: true
+  side_effects: [kubernetes-exec-read]
+  timeout_ms: 120000
+inputs:
+  correlation_id: {type: str, required: true, description: Correlation identifier for this read.}
+  lanes_running: {type: int, required: false, description: Lanes with a live CLAIM from the caller's ledger read.}
+outputs:
+  correlation_id: {type: str}
+  request: {type: object, description: The ModelDelegationHealthRequest the compute judges.}
+  db_now: {type: str}
+  newest_row: {type: str}
+terminal_event: onex.evt.omnimarket.delegation-health-counts-read.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.delegation-health-counts-read-requested.v1
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_delegation_health_read_effect
+    owner: OmniNode Platform Team
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.delegation-health-counts-read-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.delegation-health-counts-read.v1
+externally_consumed_topics:
+  - onex.evt.omnimarket.delegation-health-counts-read.v1
+# Settings live in the settings store (read through node_overlay_store_read_effect; set with node_overlay_setting_set_effect),
+# never in this contract or in code: kubectl_command, namespace, workload, database, db_user, quiet_minutes, timeout_seconds.
+# The queue check is the bus caller of the command topic; it is added where the delegation-health skill takes these numbers.
+caller_owed:
+  ticket: OMN-23552
+  criterion: AC3
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.delegation-health-counts-read-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.delegation-health-counts-read-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-health-counts-read.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-health-counts-read.v1, operation: DESCRIBE}
+metadata:
+  transport_type: inmemory
+  description: Delegation-health counts read over Kubernetes
+  author: OmniNode Team
+  created: "2026-12-25"
+  related_tickets: [OMN-23552]

@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# Synthetic values: the document node_overlay_setting_set_effect writes to the settings store as key read_target.
+kubectl_command: [ssh, -o, BatchMode=yes, cluster-host.example, kubectl]
+namespace: example-namespace
+workload: deploy/example-postgres
+database: example_database
+db_user: example_user
+quiet_minutes: 120
+timeout_seconds: 60
