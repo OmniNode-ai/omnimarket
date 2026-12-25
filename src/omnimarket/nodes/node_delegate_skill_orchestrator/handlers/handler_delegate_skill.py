@@ -1107,7 +1107,7 @@ QUEUE_BUDGET_EXHAUSTED = "queue_budget_exhausted"
 
 
 def _remaining_execution_ms(
-    execution_timeout_seconds: int, queue_wait_ms: int | None
+    execution_timeout_seconds: int, queue_wait_ms: int | None, spare_margin_ms: int
 ) -> int:
     """Return the execution window left once queue wait is deducted (OMN-22223).
 
@@ -1117,8 +1117,13 @@ def _remaining_execution_ms(
     the run no longer has. ``None`` (an unstamped request) deducts nothing --
     an unmeasured wait is not a zero wait. Zero or less means the queue spent
     the whole execution window.
+
+    ``spare_margin_ms`` is the part of the delivery margin that is not needed
+    to carry the terminal back. The caller is still waiting through it, so the
+    wait is taken from it first and only the rest from the run.
     """
-    return execution_timeout_seconds * 1000 - (queue_wait_ms or 0)
+    charged_ms = max(0, (queue_wait_ms or 0) - spare_margin_ms)
+    return execution_timeout_seconds * 1000 - charged_ms
 
 
 def _request_ticket_id(request: ModelDelegateSkillRequest) -> str | None:
@@ -1923,8 +1928,13 @@ class HandlerDelegateSkill:
             wait_allowance_seconds, execution_budget.terminal_delivery_margin_seconds
         )
         # OMN-22223 AC1: the budget is measured from publish, like the caller's.
+        # AC3: whatever the margin holds beyond the allowance above is time the
+        # caller still waits. It is zero unless a named limit has its own grace.
+        spare_margin_ms = (
+            execution_budget.terminal_delivery_margin_seconds - wait_allowance_seconds
+        ) * 1000
         remaining_execution_ms = _remaining_execution_ms(
-            execution_timeout_seconds, queue_wait_ms
+            execution_timeout_seconds, queue_wait_ms, spare_margin_ms
         )
         if remaining_execution_ms <= 0:
             return ModelDelegateSkillFailed(
@@ -1938,12 +1948,11 @@ class HandlerDelegateSkill:
                     f"{QUEUE_BUDGET_EXHAUSTED}: "
                     f"queue_wait_ms={queue_wait_ms}; "
                     f"execution_timeout_seconds={execution_timeout_seconds}; "
-                    f"task_type={request.task_type}; the request spent its "
-                    "execution window waiting to be picked up, so no rung was "
-                    "run; the queue ahead of it is longer than the window, so "
-                    "sending it again joins the same backlog and ends the same "
-                    "way: do not resend it, report this refusal as the "
-                    "route's answer (OMN-22223, OMN-20879)"
+                    f"task_type={request.task_type}; the service is full: this "
+                    f"request waited {(queue_wait_ms or 0) // 1000} s to be "
+                    "picked up, which used up its time, so no rung was run; a "
+                    "new try will wait about as long: do not resend it, report "
+                    "this refusal as the route's answer (OMN-22223, OMN-20879)"
                 ),
                 # Nothing was dispatched, which is what this cause (and a zero
                 # attempt count) already say; the leading token names why.
@@ -2103,14 +2112,21 @@ class HandlerDelegateSkill:
             # queue and then ran 3 s, and the remedies are opposite. When the
             # producer stamped nothing the clause is omitted entirely rather
             # than reported as zero -- the refusal states what was observed.
-            queue_clause = (
-                ""
-                if queue_wait_ms is None
-                else (
-                    f"; measured queue wait before pickup: {queue_wait_ms} ms "
-                    "(deducted from the budget, which is measured from publish)"
+            queue_clause = ""
+            if queue_wait_ms is not None:
+                from_margin_ms = min(queue_wait_ms, spare_margin_ms)
+                charged = (
+                    "deducted from the budget, which is measured from publish"
+                    if from_margin_ms == 0
+                    else (
+                        f"{from_margin_ms} ms taken from the delivery margin, "
+                        f"{queue_wait_ms - from_margin_ms} ms deducted from the run"
+                    )
                 )
-            )
+                queue_clause = (
+                    f"; measured queue wait before pickup: {queue_wait_ms} ms "
+                    f"({charged})"
+                )
             # OMN-17427: the terminal is built from what the dispatch already
             # learned, not from nothing. Cancelled at stage=inference, a run had
             # already been routed, had resolved its key and had made calls; C29
