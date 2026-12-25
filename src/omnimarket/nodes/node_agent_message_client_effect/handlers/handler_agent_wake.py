@@ -16,6 +16,9 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from importlib.resources import files
+
+import yaml
 
 from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_message import (
     ModelAgentMessage,
@@ -44,8 +47,13 @@ from omnimarket.nodes.node_agent_message_client_effect.runtime import (
     AgentMessageRuntime,
 )
 
-_READ_LIMIT = 1000
-_HOUR = timedelta(hours=1)
+_BOUNDS = yaml.safe_load(
+    (
+        files("omnimarket.nodes.node_agent_message_client_effect") / "contract.yaml"
+    ).read_text(encoding="utf-8")
+)["agent_wake_bounds"]
+_READ_LIMIT: int = _BOUNDS["read_limit"]
+_HOUR = timedelta(hours=_BOUNDS["rate_window_hours"])
 #: The header the Concord relay puts first on what it carries; it names whom the answer is for.
 _CONCORD_SENDER = re.compile(r"^\[concord from ([A-Za-z0-9._:-]+) id=")
 

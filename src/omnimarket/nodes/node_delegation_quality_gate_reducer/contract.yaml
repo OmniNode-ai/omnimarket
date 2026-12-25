@@ -439,7 +439,10 @@ claim_grounding:
     deprioritized: [deprioriti, demot, shelv, backlog, postpon, defer, paus, sidelin, low priority, lower priority]
     cancelled: [cancel, abandon, withdr, retire, dropped, scrapp, supersed]
     delayed: [delay, displac, slip, pushed back]
-    failed: [fail, kill, crash, broke, error, abort, reject, refus]
+    # OMN-21367: a source row writes a failure as ci=RED, a Red check or state
+    # red. A trailing $ ends the word, so "state redesign" asserts nothing, and a
+    # bare "red" is not a term.
+    failed: [fail, kill, crash, broke, error, abort, reject, refus, "ci=red$", "red check$", "state red$", "state=red$"]
   unverified_markers:
     - '\(\s*unverified\s*\)'
     - '\[\s*unverified\s*\]'
@@ -755,3 +758,8 @@ required_input_content:
         - '\b(?:name|include|identify|report|state|give)\b[^\n.]*\bupstream run[- ]ID\b'
       source_value_patterns:
         - '^\s*(?:[-*]\s*)?(?:\*\*)?Upstream run[- ]ID(?:\*\*)?\s*:\s*[`"\x27]?(?P<value>\d{9,12})\b'
+
+# OMN-19260: a failed record is delivered again. The reason names what removes the double.
+failed_delivery:
+  redeliver: true
+  reason: "A second run judges the same answer again and writes nothing outside: the orchestrator takes one gate result for the run's correlation id."

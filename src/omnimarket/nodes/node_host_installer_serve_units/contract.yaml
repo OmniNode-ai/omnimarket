@@ -36,8 +36,16 @@ handler_routing:
         name: HandlerServeUnits
         module: omnimarket.nodes.node_host_installer_serve_units.handlers.handler_serve_units
 terminal_event: onex.evt.omnimarket.host-serve-unit-completed.v1
+# Nothing publishes the command yet: a host runs the step with python -m. A serve older than its checkout stays
+# stale until someone runs it, so the caller is owed to the criterion that requires the restart.
+caller_owed:
+  ticket: OMN-28225
+  criterion: AC5
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.host-serve-unit-requested.v1
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_host_installer_serve_units
+    owner: OmniNode Platform Team
 event_bus:
   subscribe_topics: [onex.cmd.omnimarket.host-serve-unit-requested.v1]
   publish_topics: [onex.evt.omnimarket.host-serve-unit-completed.v1]

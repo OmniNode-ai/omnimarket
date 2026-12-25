@@ -30,6 +30,9 @@ from omnimarket.nodes.node_lab_fill_effect.handlers.handler_lab_fill_tick import
 from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_ledger_snapshot import (
     SNAPSHOT_NAME,
 )
+from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_open_claims import (
+    StateTableOwnerReader,
+)
 from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_ticket_read_command import (
     CommandTicketFactsReader,
 )
@@ -65,6 +68,7 @@ def test_the_scheduled_launch_step_places_the_planned_work(
     write_snapshot(tmp_path)
     lanes = FakeRunner()
     wired: list[Any] = []
+    owners: list[Any] = []
 
     def launch(**ports: Any) -> HandlerLabFillLaunch:
         wired.append(ports["checks"])
@@ -78,6 +82,7 @@ def test_the_scheduled_launch_step_places_the_planned_work(
         )
 
     def ticker(**ports: Any) -> HandlerLabFillTick:
+        owners.append(ports.pop("owners"))
         return HandlerLabFillTick(owners=_owners(), clock=FakeClock(), **ports)
 
     monkeypatch.setattr(runtime_lab_fill_tick, "HandlerLabFillLaunch", launch)
@@ -116,6 +121,8 @@ def test_the_scheduled_launch_step_places_the_planned_work(
     assert launched["placed"] == len(lanes.calls) > 0
     # The launch step's ticket check reads through the command its step environment declares.
     assert isinstance(wired[0]._facts, CommandTicketFactsReader)
+    # The ownership read adds every open claim of the state table to the pass's few hours of rows.
+    assert isinstance(owners[0], StateTableOwnerReader)
     # The lane and the ownership reads take the bus rows of this pass, never the host's ledger file.
     handed = [list(call[1].values()) for call in lanes.calls]
     assert all(any(v.endswith(SNAPSHOT_NAME) for v in values) for values in handed)

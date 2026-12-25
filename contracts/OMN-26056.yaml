@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-26056
+title: 'The usage writer is granted what it writes, apart from the fenced row-level security step'
+summary: 'The dashboard''s usage-by-model breakdown was empty because tenant_projection_writer''s SELECT, INSERT and UPDATE on the two usage tables were issued only by migration 0001, which the forward runners fence, so every write on a fenced database was refused. Migration 0006 issues those grants without touching row-level security. This pull request proves the writer stores a call with 0001 withheld; the vendored omnibase_infra copy, its application to a lane and the dashboard reading rows are later parts of the criterion.'
+delivers:
+  - AC3
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn26056-usage-rows-are-stored
+  statement: The usage writer stores a call on a database where the usage tables' 0001 migration is fenced.
+  acceptance:
+  - id: AC3
+    statement: 'AC3: integrated: the dashboard URL returns HTTP 200 and each page shows rows from its data sources, not empty tables -- falsifier: `curl -s -o /dev/null -w ''%{http_code}'' <url>` run from the Mac and on the lab host against the running service reads back a code other than 200, or a dashboard page shows zero rows while its source holds rows'
+evidence_requirements:
+- kind: tests
+  description: The grant tests pass at the pushed head; the real-Postgres case needs a configured INTEGRATION_POSTGRES_* database.
+  command: uv run pytest -q tests/test_omn26056_usage_writer_grant.py
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn26056-usage-writer-grant
+  description: 'AC3 (writer part only): a migration other than the fenced 0001 grants the writer SELECT, INSERT, UPDATE and the cursor sequence, and switches no row-level security; the test file fails at the merge base. It does not read a dashboard page.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/test_omn26056_usage_writer_grant.py
+    cwd: .
+- id: dod-omn26056-integration-proof-lab-postgres
+  description: 'The grant tests, the real-Postgres write as tenant_projection_writer included, run against a throwaway Postgres 16 server on a lab host at the pushed head; a skip fails the check.'
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: |-
+      env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26056 --kind test --host "${ONEX_PG_PROOF_HOST:?name a lab host that carries the PostgreSQL 16 server binaries}" -- uv run --frozen python -c '
+      import getpass, os, random, subprocess, sys, tempfile
+      d = tempfile.mkdtemp()
+      b = "/usr/lib/postgresql/16/bin/"
+      p = str(random.randint(41000, 41000 + 1999))
+      quiet = dict(check=True, stdout=subprocess.DEVNULL)
+      subprocess.run([b + "initdb", "-D", d + "/pg", "-U", "postgres", "-A", "trust"], **quiet)
+      opts = "-p " + p + " -c listen_addresses=127.0.0.1 -c unix_socket_directories="
+      subprocess.run([b + "pg_ctl", "-D", d + "/pg", "-o", opts, "-l", d + "/log", "-w", "start"], **quiet)
+      psql = ["psql", "-h", "127.0.0.1", "-p", p, "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-qAt"]
+      def q(*a):
+          return subprocess.run(psql + list(a), check=True, capture_output=True, text=True).stdout.strip()
+      try:
+          q("-c", "create database omnibase_infra")
+          env = dict(os.environ, INTEGRATION_POSTGRES_PASSWORD=getpass.getuser(), INTEGRATION_POSTGRES_HOST="127.0.0.1", INTEGRATION_POSTGRES_PORT=p)
+          cmd = [sys.executable, "-m", "pytest", "tests/test_omn26056_usage_writer_grant.py", "-q", "--no-cov", "-n", "0", "-p", "no:randomly", "-rs"]
+          r = subprocess.run(cmd, env=env, capture_output=True, text=True)
+          print(r.stdout)
+          print(r.stderr)
+          assert r.returncode == 0 and "3 passed" in r.stdout
+      finally:
+          subprocess.run([b + "pg_ctl", "-D", d + "/pg", "-m", "fast", "stop"], **quiet)
+      '
+    cwd: .

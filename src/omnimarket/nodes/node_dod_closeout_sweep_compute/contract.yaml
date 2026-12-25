@@ -211,3 +211,7 @@ metadata:
   author: OmniNode Team
   created: "2026-10-09"
   related_tickets: [OMN-20675, OMN-20521]
+
+# Bounds of the closer rules (OMN-28228): a ticket that cites more pull requests than this is not closed.
+closer_bounds:
+  max_cited_prs: 25
