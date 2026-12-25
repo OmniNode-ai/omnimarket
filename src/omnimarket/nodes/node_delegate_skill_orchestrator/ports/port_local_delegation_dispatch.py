@@ -5592,12 +5592,15 @@ class LocalDelegationDispatchPort:
                 None,
             )
         tried: set[str] = set(excluded_backend_refs)
+        # OMN-19215: a silent lab server is not taken by order; one read serves the walk.
+        load_state = read_spread_load_snapshot() if current_tier == "local" else None
         while True:
             sibling_ref = sibling_backend_available_in_tier(
                 current_tier,
                 task_type,
                 frozenset(tried) | quota_blocked_backend_refs(quota_state),
                 prompt=_ACTIVE_PROMPT.get(),
+                load_state=load_state,
             )
             if sibling_ref is None:
                 return None
@@ -5782,6 +5785,7 @@ class LocalDelegationDispatchPort:
             spread_key=spread_key,
             prompt=_ACTIVE_PROMPT.get(),
             **byok_kwargs,
+            load_state=(read_spread_load_snapshot() if next_tier == "local" else None),
         )
         if backend_id is None:
             stopped(f"{stop_prefix} selects no backend for the task class")

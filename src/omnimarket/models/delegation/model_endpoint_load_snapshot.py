@@ -33,6 +33,10 @@ class ModelEndpointLoadSnapshot(BaseModel):
             (load for load in self.loads if load.backend_ref == backend_ref), None
         )
 
+    def unanswering(self) -> frozenset[str]:
+        """The backends whose server gave no HTTP answer to the read."""
+        return frozenset(load.backend_ref for load in self.loads if not load.answering)
+
     def describe(self) -> str:
         """One line naming each reading, for the decision's rationale."""
         readings = ", ".join(

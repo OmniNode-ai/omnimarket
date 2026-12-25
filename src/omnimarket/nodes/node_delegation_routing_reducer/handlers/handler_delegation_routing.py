@@ -386,6 +386,67 @@ def _select_model_for_task(
     quota_state: ModelProviderQuotaSnapshot | None = None,
     load_state: ModelEndpointLoadSnapshot | None = None,
 ) -> ModelTierModel | None:
+    """:func:`_select_model_by_order`, never taking a silent server over a read one.
+
+    OMN-19215: when the pick is a backend ``load_state`` reads as not answering
+    and another eligible backend of this tier can be read, the selection runs
+    again without the silent ones. With none readable the pick is kept.
+    """
+
+    def select(
+        models: tuple[ModelTierModel, ...], excluded: frozenset[str]
+    ) -> ModelTierModel | None:
+        return _select_model_by_order(
+            models,
+            task_type,
+            estimated_tokens,
+            bifrost_backends,
+            contract_model_ref,
+            excluded,
+            contract_model_ref_is_explicit_override=(
+                contract_model_ref_is_explicit_override
+            ),
+            require_credential=require_credential,
+            spread_key=spread_key,
+            spread_peers=spread_peers,
+            spread_member_weights=spread_member_weights,
+            quota_state=quota_state,
+            load_state=load_state,
+        )
+
+    selected = select(tier_models, exclude_backend_refs)
+    if selected is None or load_state is None:
+        return selected
+    silent = load_state.unanswering()
+    if selected.backend_ref not in silent:
+        return selected
+    readable = tuple(
+        model
+        for model in tier_models
+        if (reading := load_state.load_of(model.backend_ref)) is not None
+        and reading.readable
+    )
+    if select(readable, exclude_backend_refs) is None:
+        return selected
+    return select(tier_models, exclude_backend_refs | silent) or selected
+
+
+def _select_model_by_order(
+    tier_models: tuple[ModelTierModel, ...],
+    task_type: str,
+    estimated_tokens: int,
+    bifrost_backends: dict[str, BifrostBackendRef],
+    contract_model_ref: str | None = None,
+    exclude_backend_refs: frozenset[str] = frozenset(),
+    *,
+    contract_model_ref_is_explicit_override: bool = False,
+    require_credential: bool = True,
+    spread_key: str | None = None,
+    spread_peers: dict[str, tuple[str, ...]] | None = None,
+    spread_member_weights: dict[str, float] | None = None,
+    quota_state: ModelProviderQuotaSnapshot | None = None,
+    load_state: ModelEndpointLoadSnapshot | None = None,
+) -> ModelTierModel | None:
     """Select a model from a tier, then spread it across its same-model peers.
 
     The first choice is :func:`_select_primary_model_for_task`'s, unchanged.
@@ -623,7 +684,7 @@ _config_binding: tuple[ModelDelegationConfig, tuple[object, ...]] | None = None
 # other way (a test assigning ``_config``) has no recorded groups and routes
 # with no spreading, which is the pre-AC4 behaviour.
 _config_spread_peers: (
-    tuple[ModelDelegationConfig, dict[str, tuple[str, ...]]] | None
+    tuple[ModelDelegationConfig, dict[str, tuple[str, ...]], bool] | None
 ) = None
 # The peers' declared weights, bound to the same config object.
 _config_spread_weights: tuple[ModelDelegationConfig, dict[str, float]] | None = None
@@ -686,7 +747,7 @@ def _get_config() -> ModelDelegationConfig:
             parse_placed_delegation_config(yaml_text, placed),
             routing_overlay.paid_rungs,
         )
-        _config_spread_peers = (_config, spread_groups(placed))
+        _config_spread_peers = (_config, spread_groups(placed), bool(placed))
         _config_spread_weights = (_config, spread_weights(placed))
         _config_binding = (_config, binding_key)
         # Endpoint references must come from the same binding as placements.
@@ -704,6 +765,12 @@ def _spread_peers_for(config: ModelDelegationConfig) -> dict[str, tuple[str, ...
     if recorded is None or recorded[0] is not config:
         return {}
     return recorded[1]
+
+
+def _has_placements(config: ModelDelegationConfig) -> bool:
+    """Whether :func:`_get_config` placed any backend into ``config``."""
+    recorded = _config_spread_peers
+    return recorded is not None and recorded[0] is config and recorded[2]
 
 
 def _spread_weights_for(config: ModelDelegationConfig) -> dict[str, float]:
@@ -2090,9 +2157,31 @@ def backend_id_for_tier(
 
 
 def spread_load_targets() -> dict[str, str]:
-    """Endpoints whose load a caller reads (OMN-26534); empty with no spread peer."""
+    """The endpoints of the spread groups (OMN-26534); empty with no spread peer."""
     return endpoint_load_targets(
         _spread_peers_for(_get_config()), _load_bifrost_endpoints()
+    )
+
+
+def routing_load_targets() -> dict[str, str]:
+    """Endpoints whose load a routing decision reads; empty with no placement.
+
+    The spread groups, and with any backend placed every local rung and entry,
+    so one taken by order can be skipped when its server is silent (OMN-19215).
+    """
+    config = _get_config()
+    ordered = (
+        tuple(
+            model.backend_ref
+            for tier in config.tiers
+            if tier.name in _LOCAL_TIERS
+            for model in tier.models
+        )
+        if _has_placements(config)
+        else ()
+    )
+    return endpoint_load_targets(
+        _spread_peers_for(config), _load_bifrost_endpoints(), ordered
     )
 
 
@@ -2175,6 +2264,7 @@ def sibling_backend_available_in_tier(
     task_type: str,
     exclude_backend_refs: frozenset[str],
     prompt: str,
+    load_state: ModelEndpointLoadSnapshot | None = None,
 ) -> str | None:
     """Return the ``backend_ref`` of an untried sibling backend in ``tier_name``.
 
@@ -2225,6 +2315,7 @@ def sibling_backend_available_in_tier(
         contract_model_ref_is_explicit_override=_is_explicit_task_model_override(
             task_type, contract
         ),
+        load_state=load_state,
     )
     if selected is None:
         return None
@@ -3085,7 +3176,9 @@ def delta(
                 and selected.id == contract_model_ref
             ):
                 rationale += f" Contract-override: model='{contract_model_ref}'."
-            if load_state is not None and selected.backend_ref in spread_members:
+            if load_state is not None and (
+                selected.backend_ref in spread_members or load_state.unanswering()
+            ):
                 rationale += f" Load-aware (OMN-26534), {load_state.describe()}."
             if requested_backend_ref is None and entry is not None:
                 policy_val = entry.get("cloud_routing_policy")

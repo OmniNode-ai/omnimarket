@@ -5,8 +5,8 @@
 
 The routing reducer's pick is a pure function of its inputs, so the load the
 pick reads is an input like the quota snapshot: this is the caller-side read,
-taken at decision time for every endpoint the routing declarations place in a
-spread group, and passed into ``delta`` / ``backend_id_for_tier`` as
+taken at decision time for every endpoint the routing declarations place in the
+ladder, and passed into ``delta`` / ``backend_id_for_tier`` as
 ``load_state``. No endpoint is named here; the group comes from the declared
 placements.
 """
@@ -24,6 +24,7 @@ from omnimarket.models.delegation.model_endpoint_load_snapshot import (
     ModelEndpointLoadSnapshot,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegation_routing import (
+    routing_load_targets,
     spread_load_targets,
 )
 
@@ -33,12 +34,12 @@ logger = logging.getLogger(__name__)
 def read_spread_load_snapshot(
     *, fetch: MetricsFetch | None = None
 ) -> ModelEndpointLoadSnapshot | None:
-    """The load of every spread-group endpoint now, or ``None`` with none declared.
+    """The load of every placed lab endpoint now, or ``None`` with none declared.
 
-    A deployment that declares no spread placement has one lab endpoint per rung
-    and nothing to choose between, so nothing is read and routing is unchanged.
+    A deployment that declares no placement has one lab endpoint per rung and
+    nothing to choose between, so nothing is read and routing is unchanged.
     """
-    targets = spread_load_targets()
+    targets = routing_load_targets()
     if not targets:
         return None
     snapshot = read_endpoint_load(targets, as_of=datetime.now(UTC), fetch=fetch)
