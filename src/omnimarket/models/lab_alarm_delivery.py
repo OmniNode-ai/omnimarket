@@ -153,6 +153,12 @@ class ModelAlarmDelivery(BaseModel):
     five_whys: EnumDeliveryStep = EnumDeliveryStep.NOT_DUE
     failure: str = ""
 
+    def line(self) -> str:
+        """The subject's line in a run log: both steps and, when one was refused, why, on one line."""
+        steps = f"{self.key} channel={self.channel.value} ledger={self.ledger.value}"
+        refusal = " ".join(self.failure.split())
+        return f"{steps} failure={refusal}" if refusal else steps
+
 
 class ModelLabAlarmDeliveryResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")

@@ -370,7 +370,7 @@ class HandlerLabAlarmDeliver:
             )
 
         for key, entry in owner_work.items():
-            step, request_id, failure = self._deliver_owner(key, entry, now)
+            step, request_id, failure = self._deliver_owner(key, entry)
             if step is EnumDeliveryStep.FAILED:
                 owner_pending[key] = entry
             else:
@@ -556,7 +556,9 @@ class HandlerLabAlarmDeliver:
             subject=entry["subject"],
             detail=entry["detail"],
             evidence=entry["evidence"],
-            stamp=now,
+            # The host refuses a request id resent with different rows, so every resend carries the
+            # first send's stamp: an append whose receipt was lost is answered duplicate.
+            stamp=raised,
             raised_at=entry["raised_at"],
             request_id=request_id,
             settings=settings,
@@ -577,7 +579,7 @@ class HandlerLabAlarmDeliver:
         return step, request_id, ""
 
     def _deliver_owner(
-        self, key: str, entry: dict[str, str], now: datetime
+        self, key: str, entry: dict[str, str]
     ) -> tuple[EnumDeliveryStep, str, str]:
         """The owner step: one push notice, then one MSG row, each retried until it lands."""
         settings = self._overlay.ledger
@@ -631,7 +633,7 @@ class HandlerLabAlarmDeliver:
             ticket=route.ticket if route is not None else settings.ticket,
             lane=settings.lane,
             text=text,
-            stamp=now,
+            stamp=_parse(entry["raised_at"]),
             request_id=request_id,
         )
         try:
