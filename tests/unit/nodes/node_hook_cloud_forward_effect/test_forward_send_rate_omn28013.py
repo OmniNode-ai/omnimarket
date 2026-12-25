@@ -5,6 +5,7 @@ unchanged, sends the records it parked as too large again, and takes every limit
 
 from __future__ import annotations
 
+import os
 import threading
 from pathlib import Path
 
@@ -20,6 +21,9 @@ from omnimarket.nodes.node_hook_cloud_forward_effect.adapters.adapter_forward_sp
     ClaimingSpool,
     ForwardSpool,
     OutboxClaims,
+)
+from omnimarket.nodes.node_hook_cloud_forward_effect.handlers.handler_hook_cloud_forward import (
+    HandlerHookCloudForward,
 )
 from tests.unit.nodes.node_hook_cloud_forward_effect.test_handler_hook_cloud_forward import (
     MAC,
@@ -162,3 +166,20 @@ def test_every_limit_is_named_by_the_settings_document() -> None:
     } <= set(bare.missing())
     assert bare.batch_size is None
     assert bare.max_batch_bytes is None
+
+
+def test_intake_flushes_once_not_once_per_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(os, "fsync", lambda _fd: calls.append("fsync"))
+    monkeypatch.setattr(os, "sync", lambda: calls.append("sync"))
+    values = [_event(MAC, NOW, content=f"c{i}") for i in range(50)]
+    spool = ForwardSpool(tmp_path)
+    HandlerHookCloudForward(spool).intake(
+        _read(values), "onex.evt.omniclaude.hook-event.v1", (MAC,)
+    )
+    assert [p.read_bytes() for p in spool.held()] == values
+    assert calls.count("sync") == 1
+    # The held records' one flush, the two directories and the offsets file.
+    assert calls.count("fsync") <= 3

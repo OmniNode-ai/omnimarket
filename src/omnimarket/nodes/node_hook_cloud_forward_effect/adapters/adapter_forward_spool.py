@@ -96,7 +96,11 @@ class ForwardSpool:
 
     def hold(self, partition: int, offset: int, value: bytes) -> Path:
         path = self.held_dir / f"{partition:04d}-{offset:020d}.json"
-        _write_atomic(path, value)
+        # No flush here: one per record cost 82 s for 3,000 records (OMN-28013). ``sync`` flushes them all,
+        # and the caller saves the offsets only after it.
+        tmp = path.with_name(f".{path.name}.tmp")
+        tmp.write_bytes(value)
+        tmp.replace(path)
         return path
 
     def held(self) -> list[Path]:
@@ -140,6 +144,8 @@ class ForwardSpool:
         return moved
 
     def sync(self) -> None:
+        """Put every held record on disk."""
+        os.sync()
         _fsync_dir(self.held_dir)
         _fsync_dir(self.outbox.directory)
 
