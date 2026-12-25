@@ -6503,16 +6503,7 @@ entries:
     content_sha1: 77eeefde5386099623bde1158ebc39eb335a4912
   - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
     family: O
-    content_sha1: 7ed6491d8cf91b8c6e20362456bc8ccf39646b37
-  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
-    family: O
-    content_sha1: 82d604e75f656c703840a9799437de3c2604ce90
-  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
-    family: O
     content_sha1: 90e24d01a0d21c83e9799f806bea7799e93d26a4
-  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
-    family: O
-    content_sha1: af362d184e57cad0172c8f31d188325731622fb0
   - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
     family: O
     content_sha1: ecf526ffb1a02419d993f4e11390f28e5edfafc1
@@ -14979,9 +14970,6 @@ entries:
   - path: src/omnimarket/nodes/node_triage_fences_effect/logic/triage_fences_state.py
     family: O
     content_sha1: 746a72a5e350198e362bfec7ee3362bdb2dcbdaf
-  - path: src/omnimarket/nodes/node_trigger_declaration_check_effect/handlers/handler_trigger_declaration_check.py
-    family: F
-    content_sha1: 14e7531fc6dadc35635e5a3343051f0fa0d861c4
   - path: src/omnimarket/nodes/node_trigger_declaration_check_effect/runtime_trigger_declaration_check.py
     family: F
     content_sha1: 14e7531fc6dadc35635e5a3343051f0fa0d861c4
@@ -15102,9 +15090,6 @@ entries:
   - path: src/omnimarket/nodes/node_work_ledger_append_effect/adapters/ledger_export.py
     family: O
     content_sha1: eef7bc5ff4897af60921826ef1bc9495f6c39c0d
-  - path: src/omnimarket/nodes/node_work_ledger_append_effect/adapters/row_event_journal.py
-    family: O
-    content_sha1: 1b932b4e6d9c8a28f7cf19df98ba5b424dd1143e
   - path: src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_append_effect.py
     family: O
     content_sha1: 607092f7aa7908f4ca78eed74b95df590b8777f8
