@@ -8,7 +8,7 @@ summary: >-
   and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
   stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
   submit-command criteria are the manifest change's, not this one's.
-delivers: ["AC23"]
+delivers: ["AC25"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -81,6 +81,11 @@ requirements:
     acceptance:
       - id: "AC23"
         statement: "AC23: the fill pass's ledger snapshot read takes under the time the placement settings give it -- falsifier: uv run pytest tests/nodes/node_work_ledger_host_mirror_effect/test_snapshot_read_time_omn28116.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac25"
+    statement: "a held queue line says why and until when, and the hold ends by itself"
+    acceptance:
+      - id: "AC25"
+        statement: "AC25: a line stored held carries the reason it is held and the time the hold ends: queue-load --held refuses without both, queue-read --reasons prints them, and once that time has passed the line is leased like any waiting line with no hand step -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_held_line_reason_until_omn28116.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -246,4 +251,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_work_ledger_host_mirror_effect/test_snapshot_read_time_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac25-held-line-reason-until"
+    description: >-
+      A load with --held and no reason or no future end stores nothing; a held line is read with its reason and end,
+      is not leased before the end and is leased after it; a line held with no end stored stays held and is named.
+      All eleven cases fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC25"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_held_line_reason_until_omn28116.py -q --no-cov -p no:randomly"
         cwd: "."

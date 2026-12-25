@@ -12,7 +12,8 @@ A key may carry a document (the work itself), written before the key is listed, 
 is completed by the next one. Every row change is a conditional write by the row's holder. A line is marked started
 before it is sent, and the mark outlives a lapsed lease, so a placer that takes the line over knows a send was attempted
 and can look for its lane first. ``release`` puts a line back (after a delay, with its reason), ``refuse`` ends it with
-its reason, and a held line is stored but not placeable until ``activate``.
+its reason, and a held line is stored but not placeable until ``activate``, or until the end of its hold has passed. A
+held row stored with no end stays held.
 
 A work item whose document carries ``priority: P0`` on a line of its own is pending before every item that does not;
 load order holds within each of the two.
@@ -144,9 +145,7 @@ class HandlerFloorFillWorkQueue:
         caller that asks several questions of one moment reads once.
         """
         read = self.rows() if rows is None else rows
-        waiting = [
-            item for item, row in read.items() if row.get("state") not in _CLOSED
-        ]
+        waiting = [item for item, row in read.items() if not self._waits_or_closed(row)]
         return tuple(sorted(waiting, key=lambda item: not self.is_p0(item)))
 
     def is_p0(self, item: str) -> bool:
@@ -180,8 +179,11 @@ class HandlerFloorFillWorkQueue:
         *,
         held: bool = False,
         not_before: datetime | None = None,
+        reason: str = "",
+        until: datetime | None = None,
     ) -> int:
-        """Load keys with their work; answers how many were new. ``held`` stores them without making them placeable.
+        """Load keys with their work; answers how many were new. ``held`` stores them without making them placeable,
+        with the ``reason`` and the ``until`` time of the hold; a key already held takes the new ones.
 
         ``not_before`` (a time with a UTC offset; a naive one raises ``NotBeforeError``) stores each new key as a
         released row that ``lease`` refuses until that time. A key that already holds a released row has its
@@ -189,16 +191,35 @@ class HandlerFloorFillWorkQueue:
         gate = None if not_before is None else _utc(not_before)
         if gate is not None and held:
             raise NotBeforeError("not_before-with-held: a held line waits for activate")
+        hold = {"state": STATE_HELD}
+        if reason:
+            hold["reason"] = reason
+        if until is not None:
+            hold["until"] = _utc(until).isoformat()
         for item, text in documents.items():
             if self.row(item) is None or not held:
                 self.put_document(item, text)
             if held:
-                self._store.compare_and_set(
-                    LEASE_PREFIX + item, 0, 1, json.dumps({"state": STATE_HELD})
-                )
+                self._hold(item, hold)
             elif gate is not None:
                 self._gate(item, gate)
         return self.enqueue(documents)
+
+    def _hold(self, item: str, hold: Mapping[str, str]) -> None:
+        """Write ``hold`` as the row when the row is new or already held."""
+        for _ in range(_MAX_ATTEMPTS):
+            row, version = self._lease_row(item)
+            if row is not None and row.get("state") != STATE_HELD:
+                return
+            if self._write(item, version, {**(row or {}), **hold}):
+                return
+        raise RuntimeError("queue-row-contended")
+
+    def _waits_or_closed(self, row: Mapping[str, Any]) -> bool:
+        """Whether the row's state keeps it from being placed: done, refused, or held with no end that has passed."""
+        if row.get("state") == STATE_HELD and (until := row.get("until")):
+            return datetime.fromisoformat(str(until)) > self._now()
+        return row.get("state") in _CLOSED
 
     def _gate(self, item: str, gate: datetime) -> None:
         """Write ``gate`` as the row's ``not_before`` when the row is new or released with an earlier one."""
@@ -245,7 +266,7 @@ class HandlerFloorFillWorkQueue:
         row, version = self._lease_row(item)
         now = self._now()
         if row is not None:
-            if row.get("state") in _CLOSED:
+            if self._waits_or_closed(row):
                 return False
             until = row.get("expires_at") or row.get("not_before")
             if until and datetime.fromisoformat(str(until)) > now:

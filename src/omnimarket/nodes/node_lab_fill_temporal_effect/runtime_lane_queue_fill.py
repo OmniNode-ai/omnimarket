@@ -5,7 +5,9 @@
 queue-plan      lease this run's lines (the plan step); its answer is the launch step's stdin
 queue-place     place each leased line with the remote-lane runner and settle it (the launch step)
 queue-load      load queue lines from a file, or ``-`` for stdin, each brief carrying a ``Read at: <ISO UTC>`` line, and store
-                the load time; ``--held`` stores them without making them placeable. A line the runner's brief check is sure
+                the load time; ``--held`` stores them without making them placeable, and needs ``--reason`` (why) and ``--until``
+                (ISO time with a UTC offset, in the future): once that time has passed the line is placeable with no
+                further step. A line the runner's brief check is sure
                 to refuse, or one with no Read at line, is refused here, named with its fix in the answer; the other lines are
                 stored, then exit 65. A brief with ``priority: P0`` on a line of its own goes before every line without it.
                 A line continuing a pull request takes its ``proves:`` labels from the ``delivers`` list of the contract
@@ -18,7 +20,7 @@ queue-activate  make held lines placeable (``--lane`` names them, a refused line
                 whose contract ``delivers`` list leaves a criterion of its ticket out, once per change (OMN-26961)
 queue-settings  store the operator's placement settings (JSON, from a file or ``-``); placing refuses without them
 queue-scope     ``--ticket``: print each open label of the ticket with the job that holds it, or NONE
-queue-read      print the count per state and, with ``--reasons``, the reason of every line that is waiting or refused
+queue-read      print the count per state and, with ``--reasons``, the reason of every line that is waiting, held or refused
 queue-retire-gone-prs
                 close each waiting line whose pull request merged (done) and refuse each whose request closed, the plan step's
                 own read; ``--dry-run`` names them and writes nothing, ``--state-file`` reads another PR watcher state
@@ -67,6 +69,7 @@ from omnimarket.models.lane_settlement import (
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     STATE_DONE,
+    STATE_HELD,
     STATE_REFUSED,
     HandlerFloorFillWorkQueue,
 )
@@ -1667,6 +1670,8 @@ def load_text(
     text: str,
     *,
     held: bool = False,
+    reason: str = "",
+    until: datetime | None = None,
     read_ticket: TicketReader | None = None,
 ) -> tuple[dict[str, Any], tuple[ModelLineRefusal, ...]]:
     """The one load of queue lines, ``queue-load``'s: the intake checks, the store, the refusal rows."""
@@ -1695,7 +1700,7 @@ def load_text(
     refused = (*refused, *doubled)
     lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
     lines = _with_repo_checks(lines, base_config_reader(*at_base))
-    added = queue.enqueue_documents(lines, held=held)
+    added = queue.enqueue_documents(lines, held=held, reason=reason, until=until)
     loaded = _stamp(now())
     for lane in lines:
         queue.put_document(LOADED_AT_PREFIX + lane, loaded)
@@ -1803,6 +1808,8 @@ def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
         parser.add_argument("--file", required=True)
     if verb == "queue-load":
         parser.add_argument("--held", action="store_true")
+        parser.add_argument("--reason", default="")
+        parser.add_argument("--until", default="")
     if verb == "queue-activate":
         parser.add_argument("--lane", action="append", default=[])
     if verb == "queue-scope":
@@ -1820,6 +1827,31 @@ def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
 
 def _file_text(path: str) -> str:
     return sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
+
+
+def _hold_end(held: bool, reason: str, until: str, now: datetime) -> datetime | None:
+    """The end of the hold ``queue-load`` was asked for, or None for a load with no ``--held``."""
+    if not held:
+        if reason or until:
+            raise LaneQueueError("--reason and --until go with --held")
+        return None
+    if not reason:
+        raise LaneQueueError("--held needs --reason: why the lines are held")
+    try:
+        end = datetime.fromisoformat(until)
+    except ValueError:
+        end = None
+    if end is None or end.utcoffset() is None or end <= now:
+        raise LaneQueueError(
+            f"--held needs --until: a future ISO time with a UTC offset, not {until!r}"
+        )
+    return end
+
+
+def _reason_line(row: Mapping[str, Any]) -> str:
+    """One row as ``queue-read --reasons`` prints it."""
+    said = f"{row.get('state')}: {row.get('reason') or 'no reason stored'}"
+    return f"{said} (until {row['until']})" if row.get("until") else said
 
 
 def _place(
@@ -1935,8 +1967,17 @@ def _answer(
         finally:
             batch.flush()
     if args.verb == "queue-load":
+        reason = args.reason.strip()
+        hold_end = _hold_end(args.held, reason, args.until, now())
         loaded_answer, refused = load_text(
-            config, queue, env, now, _file_text(args.file), held=args.held
+            config,
+            queue,
+            env,
+            now,
+            _file_text(args.file),
+            held=args.held,
+            reason=reason,
+            until=hold_end,
         )
         if refused:
             raise LoadRefusedError(json.dumps(loaded_answer), refused)
@@ -1995,9 +2036,9 @@ def _answer(
     answer: dict[str, object] = {"counts": queue.counts()}
     if args.reasons:
         answer["reasons"] = {
-            lane: f"{row.get('state')}: {row['reason']}"
+            lane: _reason_line(row)
             for lane, row in queue.rows().items()
-            if row.get("reason")
+            if row.get("reason") or row.get("state") == STATE_HELD
         }
     return json.dumps(answer)
 
