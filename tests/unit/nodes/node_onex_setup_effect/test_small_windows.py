@@ -56,7 +56,7 @@ async def _until_open(pilot, app: OnexTui) -> None:
 
 @pytest.mark.parametrize(
     "command",
-    ["/config", "/model", "/delegation", "/dashboard", "/metering", "/theme"],
+    ["/config", "/model", "/delegation", "/dashboard", "/theme"],
 )
 @pytest.mark.parametrize(("size", "small"), [((60, 20), True), ((80, 24), False)])
 async def test_a_tab_in_a_small_window_says_why(

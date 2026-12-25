@@ -4,9 +4,10 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28295"
 title: "The independent judge is told to check every rule the request states"
 summary: >-
-  This change delivers AC3: the judge prompt of every text class but review (its own prompt is unchanged) tells the judge to check every rule the request states, word counts
-  and exclusions included. AC1 and AC2 are not delivered here: the judge still accepts run 68478c20 in some calls.
-  Nothing is armed.
+  This change delivers AC3: the judge prompt of every text class but review and summarization tells the judge to check
+  every rule the request states, word counts and exclusions included, and a program counts the words of delimited texts
+  for it. Review keeps its own prompt; summarization keeps the answer gate contract's prompt, which measured better.
+  AC1 and AC2 are not delivered here: the judge still accepts run 68478c20 in some calls. Nothing is armed.
 delivers: ["AC3"]
 is_seam_ticket: false
 interface_change: false
@@ -17,6 +18,10 @@ context:
       - label: AC3
         criterion_hash: "de086e180e97a76fafb30b7c54f9794b749aa3ba684be9e3f97745f39247cfec"
         proposed_by: lane=q-judge28295-2328
+    dod-omn28295-measured-counts:
+      - label: AC3
+        criterion_hash: "de086e180e97a76fafb30b7c54f9794b749aa3ba684be9e3f97745f39247cfec"
+        proposed_by: lane=q-judge28295-0138
 requirements:
   - id: "req-omn28295-judge-checks-stated-rules"
     statement: "the prompt sent to the independent judge tells it to check every rule the request states"
@@ -40,6 +45,18 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/nodes/node_delegation_answer_gate_compute/test_omn28295_judge_prompt_checks_stated_rules.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28295-measured-counts"
+    description: >-
+      The judge prompt carries a program's word count of each delimited text of the request, a request without one keeps
+      its prompt, and summarization keeps the answer gate contract's prompt. The change adds no topic, migration or
+      image, and the test runs at the checkout on a hosted runner.
+    source: "manual"
+    binds_ac: ["AC3"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_delegation_answer_gate_compute/test_omn28295_judge_prompt_measured_counts.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28295-integration-proof"
     description: >-
