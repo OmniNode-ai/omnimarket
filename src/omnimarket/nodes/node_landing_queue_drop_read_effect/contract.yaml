@@ -56,7 +56,8 @@ runtime_dispatch:
 descriptor:
   node_archetype: effect
   purity: impure
-  idempotent: true
+  # A failed read is not handed back by the bus: the next landing pass asks again.
+  idempotent: false
   timeout_ms: 120000
   runtime_profiles:
     - effects
