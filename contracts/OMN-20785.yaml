@@ -26,8 +26,10 @@ emergency_bypass:
 dod_evidence:
   - id: "dod-omn20785-rules-schema-gate"
     description: >-
-      The hook passes on the shipped rules file, the same released validator exits 1 naming the bad field on a planted
-      invalid entry, and the wiring test pins the hook and the CI step to the file.
+      The hook's released validator, at the hook's pins, passes on the shipped rules file and exits 1 naming the bad field on
+      a planted invalid entry, and the wiring test pins the hook's command, pins and file and the CI step that runs the hook.
+      The checks call the validator through uv because building the hook's pre-commit environment on a cold runner exceeds
+      the per-check budget; the hook itself runs in the lint-group-5 CI job.
     source: "manual"
     binds_ac: ["AC2"]
     checks:
@@ -35,7 +37,7 @@ dod_evidence:
         check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/ci/test_hostile_reviewer_standing_rules_omn20785.py -q --no-cov -n 0 -p no:randomly"
         cwd: "."
       - check_type: "command"
-        check_value: "uv run --no-project --python 3.12 --with pre-commit==4.5.1 pre-commit run validate-review-rules --files .onex/review/standing_rules.yaml"
+        check_value: "uv run --no-project --python 3.12 --with omninode-intelligence==0.25.7 --with 'tiktoken>=0.7.0' python -m omniintelligence.review_pairing.cli_review validate-rules --rules-file .onex/review/standing_rules.yaml"
         cwd: "."
       - check_type: "command"
         check_value: >-

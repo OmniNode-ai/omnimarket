@@ -75,7 +75,14 @@ def test_hook_covers_the_rules_file_and_ci_runs_that_hook() -> None:
     ci_steps = _load(".github/workflows/ci.yml")["jobs"]["lint-group-5"]["steps"]
     (step,) = [s for s in ci_steps if _HOOK_ID in s.get("run", "")]
 
-    assert hook["entry"].endswith("validate-rules --rules-file")
+    # contracts/OMN-20785.yaml runs this entry at these pins without pre-commit.
+    assert hook["entry"] == (
+        "python -m omniintelligence.review_pairing.cli_review validate-rules --rules-file"
+    )
+    assert hook["additional_dependencies"] == [
+        "omninode-intelligence==0.25.7",
+        "tiktoken>=0.7.0",
+    ]
     assert hook["files"] == r"^\.onex/review/standing_rules\.yaml$"
     assert f"rules={_RULES}" in step["run"]
     assert '[ ! -f "$rules" ]' in step["run"]
