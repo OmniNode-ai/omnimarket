@@ -94,14 +94,11 @@ from omnimarket.handlers.routing.delegation_system_prompts import (
     SYSTEM_PROMPTS as _SYSTEM_PROMPTS,
 )
 from omnimarket.handlers.routing.endpoint_load_reader import endpoint_load_targets
-from omnimarket.handlers.routing.input_token_bound import input_bound_members
+from omnimarket.handlers.routing.input_exclusion import bounded_members, input_exclusion
 from omnimarket.handlers.routing.measured_correct_ceiling import (
     exceeds_measured_correct_ceiling,
     grounded_input_budget,
     measure_grounding_input_tokens,
-)
-from omnimarket.handlers.routing.paid_gate import (
-    ALLOW_PAID_ENV as _ALLOW_PAID_ENV,
 )
 from omnimarket.handlers.routing.paid_gate import paid_gate_closed_for
 from omnimarket.handlers.routing.paid_rungs import (
@@ -111,6 +108,7 @@ from omnimarket.handlers.routing.paid_rungs import (
     paid_rung_gate_reason,
     with_registered_byok_tier,
 )
+from omnimarket.handlers.routing.pin_refusal import pinned_backend_refusal
 from omnimarket.handlers.routing.prompt_waiver import prompt_waived_rules
 from omnimarket.handlers.routing.routing_tiers_path import (
     load_delegation_routing_overlay,
@@ -178,8 +176,6 @@ from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decis
     ModelRoutingDecision,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_exclusion import (
-    BIFROST_CONTRACT_SURFACE,
-    ROUTING_TIERS_SURFACE,
     ModelRoutingCandidateExclusion,
     ModelRoutingExclusionReport,
 )
@@ -1644,7 +1640,7 @@ def _tier_can_route_task(
     # serve the task with a resolvable backend", not the final selection. delta()
     # re-selects with the real token estimate when it builds the decision.
     selected = _select_model_for_task(
-        input_bound_members(tier.name, tier.models, prompt),
+        bounded_members(tier, prompt, bifrost_backends),
         task_type,
         0,
         bifrost_backends,
@@ -2073,7 +2069,7 @@ def backend_id_for_tier(
     # 0-token availability probe: identifies which backend the tier WOULD select
     # for the task (delta re-selects with the real token estimate).
     selected = _select_model_for_task(
-        input_bound_members(matching_tier.name, matching_tier.models, prompt),
+        bounded_members(matching_tier, prompt, bifrost_backends),
         task_type,
         0,
         bifrost_backends,
@@ -2220,7 +2216,7 @@ def sibling_backend_available_in_tier(
     # identifies which backend the tier WOULD select excluding the failed
     # backend(s); the real re-route re-selects with the actual token estimate.
     selected = _select_model_for_task(
-        input_bound_members(matching_tier.name, matching_tier.models, prompt),
+        bounded_members(matching_tier, prompt, bifrost_backends),
         task_type,
         0,
         bifrost_backends,
@@ -2515,14 +2511,9 @@ def build_routing_exclusion_report(
             )
             continue
 
-        if tier.models and not input_bound_members(
-            tier.name, tier.models, request.prompt
-        ):
+        if reason := input_exclusion(tier, request.prompt, bifrost_backends):
             candidates.append(
-                ModelRoutingCandidateExclusion(
-                    tier_name=tier.name,
-                    reason=EnumRoutingExclusionReason.TIER_INPUT_BOUND_EXCEEDED,
-                )
+                ModelRoutingCandidateExclusion(tier_name=tier.name, reason=reason)
             )
             continue
 
@@ -2996,7 +2987,7 @@ def delta(
             ):
                 continue
 
-            bounded_models = input_bound_members(tier.name, tier.models, request.prompt)
+            bounded_models = bounded_members(tier, request.prompt, bifrost_backends)
 
             if requested_backend_ref is not None:
                 # Caller pin precedence is exact and intentionally bypasses
@@ -3249,14 +3240,16 @@ def delta(
             f"(OMN-20203).\n{report.render()}"
         )
     elif requested_backend_ref is not None:
-        msg = (
-            f"Caller-pinned backend_id='{requested_backend_ref}' is not routable. "
-            f"A pin must name a {ROUTING_TIERS_SURFACE} backend_id whose "
-            f"{BIFROST_CONTRACT_SURFACE} entry carries a complete endpoint_url "
-            f"and model_name, whose declared secret_ref resolves, with enough "
-            f"context capacity, and not already excluded by transport-failure "
-            f"memory. A paid rung is also refused while "
-            f"{_ALLOW_PAID_ENV} opts out of paid escalation.\n{report.render()}"
+        msg = pinned_backend_refusal(
+            requested_backend_ref,
+            request,
+            report,
+            _get_config().tiers,
+            _load_bifrost_endpoints().get(requested_backend_ref),
+            key_available=_backend_secret_available,
+            quota_block=lambda backend: _quota_block(backend, quota_state),
+            excluded=excluded_backend_refs,
+            floor=min_tier_name,
         )
     else:
         msg = report.render()

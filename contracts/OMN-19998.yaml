@@ -219,6 +219,10 @@ requirements:
     acceptance:
       - id: AC1
         statement: 'AC1: an inline json_compact or text entry is rendered, written and read back in sync with no source file, refuses a refuse marker, and the setting set contract declares repo_variables of node_github_repo_write_effect -- falsifier: uv run --frozen pytest tests/unit/nodes/node_github_repo_write_effect/test_repo_variable_inline_value.py -q --no-cov -n 0 -p no:randomly, which fails at the merge base where the inline entry and the declaration do not exist'
+  - id: req-omn19998-integration-rows-read-by-position
+    statement: The lab fill and the sprint closer read the compacted integration rows topic to its end with no consumer group, and a tombstone on it deletes its key instead of holding the read.
+  - id: req-omn19998-lab-fill-reads-only-what-it-needs
+    statement: The scheduled lab fill asks the ledger for one ticket's rows, takes the operator from the settings store, does not fence a red pull request by itself, sees every open claim, and ends its own pass before its scheduler does.
   - id: req-omn19998-lab-fill-store-record-and-pinned-no-host
     statement: The fill work sources can be set on a store record that holds the whole overlay, and a no-host answer of a line pinned to one host does not end a queue pass for the other lines.
     acceptance:
@@ -228,6 +232,13 @@ requirements:
         statement: 'AC2: no-host answers of host-pinned lines do not stop a pass while host faults still do -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_no_host_run_omn28116.py -q --no-cov -n 0 -p no:randomly'
   - id: req-omn19998-fill-placements-side-by-side
     statement: A lab fill pass tries leased lines side by side up to the ceiling's room, starts lines only until the floor's room is placed, and never places past the ceiling.
+  - id: req-omn19998-mirror-seed-from-host
+    statement: A mirror tick with no mirror of its own, given the mirror directory a timer on the same machine keeps, copies its window from there and reads nothing from the bus while that mirror is within the delivery bound.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: with ONEX_LEDGER_MIRROR_SEED_FROM naming a fresh mirror the tick writes exactly the window rows and runs no read command, and a stale, empty or absent mirror is read from the bus -- falsifier: uv run --frozen pytest tests/nodes/node_work_ledger_host_mirror_effect/test_seed_from_host_mirror_omn19998.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-fill-rows-limit-fence
+    statement: A lab fill pass appends the rows of the lines it closes together after its placements, takes the placements it runs side by side from the settings store alone, and leases no line of a ticket that a running lane or a line in flight holds.
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -2077,6 +2088,22 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_github_repo_write_effect/test_repo_variable_inline_value.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn19998-integration-rows-read-by-position
+    description: The integration rows read applies a tombstone as a delete, joins no group and keeps its declared time bound. This does not assert that a lab host's fill has read the live topic.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_integration_rows_projection_source.py tests/nodes/node_lab_fill_effect/test_live_work_source.py tests/nodes/node_lab_fill_temporal_effect/test_launch_step_reads_the_planned_work_omn19998.py tests/nodes/node_lab_fill_effect/test_ticket_read_command_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-lab-fill-reads-only-what-it-needs
+    description: The fill's narrow reads, operator setting, pull request fence, open claims and pass end behave as stated. This does not assert that a lab host's scheduled pass has placed a lane.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_fill_reads_only_what_it_needs_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn19998-fill-store-and-pinned-host
     description: The setting set accepts the fill work sources on a whole-overlay store record, and pinned lines that find no host leave the pass running. The setting test file does not exist at the merge base. This does not assert that a lab host's fill reads the stored rows.
     source: manual
@@ -2092,4 +2119,20 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_lane_fill_tick.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-mirror-seed-from-host
+    description: The mirror tick runs against a kept mirror on disk and a recording read command; a fresh mirror is copied with no read, and a stale, empty or absent one is read from the bus. The test file does not exist at the merge base.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_work_ledger_host_mirror_effect/test_seed_from_host_mirror_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-fill-rows-limit-fence
+    description: Refusal rows are one append after the placements; an absent, invalid or unanswered limit record is a named refusal that leases nothing; a second line of one ticket is not sent beside the first. Both test files do not exist at the merge base.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_fill_tick_rows_limit_fence_omn19998.py tests/nodes/node_lab_fill_temporal_effect/test_one_ticket_one_lane_omn19998.py -q --no-cov -n 0 -p no:randomly
         cwd: .

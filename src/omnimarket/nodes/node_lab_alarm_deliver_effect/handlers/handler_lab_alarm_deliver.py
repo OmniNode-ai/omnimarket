@@ -2,10 +2,13 @@
 # SPDX-License-Identifier: MIT
 """The lab alarm's delivery: one post to the alert channel and one ledger row per episode (OMN-23906).
 
-Edge-triggered, as scripts/lab_alarm.py is: a subject is delivered when it ENTERS the alarm state and not
-again until its condition reads OK. An INDETERMINATE read neither clears nor starts an episode ("I could not
+Edge-triggered, as scripts/lab_alarm.py is: a subject is delivered when it ENTERS the alarm state, and again
+only when the overlay declares a repeat interval and the subject still reads ALARM that long after its last post
+(OMN-28290): the repeat is posted and routed to the owner, names how long the episode has been open, and appends
+no FRICTION row. An INDETERMINATE read neither clears nor starts an episode ("I could not
 tell" is not "it recovered"). The channel step is once per episode: a subject is marked active only after a
-delivered post, so a failed post is a typed failure of the run and is posted again on the next request. The
+delivered post, so a failed post is a typed failure of the run and is posted again on the next request; a failed
+repeat is retried the same way. The
 ledger step is retried on every later request until the row lands, and a subject that clears and re-raises
 inside the overlay's window appends no second row. A condition the overlay routes to an owner also gets, once
 per episode under the same window, one push notice on the alert channel and one MSG row addressed to the owner
@@ -30,6 +33,7 @@ from omnimarket.models.lab_alarm_delivery import (
     EnumDeliveryOutcome,
     EnumDeliveryStep,
     ModelAlarmDelivery,
+    ModelLabAlarm,
     ModelLabAlarmDeliveryRequest,
     ModelLabAlarmDeliveryResult,
 )
@@ -57,6 +61,7 @@ _LAST_ROW = "ledger_last_row"
 _PENDING = "ledger_pending"
 _OWNER_PENDING = "owner_pending"
 _OWNER_LAST = "owner_last"
+_REPEATED = "repeated"
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
 _FAILURE_LIMIT = 300
 _ROW_BREAKERS = re.compile(r"\s+")
@@ -138,6 +143,17 @@ def _iso(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime(_STAMP)
 
 
+def _parse(stamp: str) -> datetime:
+    return datetime.strptime(stamp, _STAMP).replace(tzinfo=UTC)
+
+
+def _open_for(age: timedelta) -> str:
+    """``45m``, ``1h`` or ``26h 5m``: whole minutes, seconds dropped."""
+    hours, minutes = divmod(int(age.total_seconds()) // 60, 60)
+    parts = [f"{hours}h" if hours else "", f"{minutes}m" if minutes else ""]
+    return " ".join(part for part in parts if part) or "0m"
+
+
 class HandlerLabAlarmDeliver:
     """Deliver the alarms one condition read, over the injected channel, ledger and episode state."""
 
@@ -151,7 +167,11 @@ class HandlerLabAlarmDeliver:
         clock: Callable[[], datetime],
         ledger_reader: ProtocolAlarmLedgerReader | None = None,
         placement_outage: PlacementOutageEpisodes | None = None,
+        repeats: Callable[[str], bool] = lambda _condition: True,
     ) -> None:
+        # Which conditions an open episode may repeat for; a caller that holds or drops a condition's posts
+        # says no for it.
+        self._repeats = repeats
         self._overlay = overlay
         self._placement_outage = placement_outage
         # The ledger is the episode memory of last resort: a FRICTION row of the same class, condition and
@@ -228,6 +248,9 @@ class HandlerLabAlarmDeliver:
             key: dict(entry)
             for key, entry in dict(loaded.get(_OWNER_PENDING, {})).items()
         }
+        repeated: dict[str, dict[str, str]] = {
+            key: dict(marks) for key, marks in dict(loaded.get(_REPEATED, {})).items()
+        }
         prefix = f"{request.condition}:"
         steps: dict[str, ModelAlarmDelivery] = {}
         cleared: list[str] = []
@@ -264,10 +287,13 @@ class HandlerLabAlarmDeliver:
             for alarm in request.alarms:
                 key = alarm.key
                 if key in active:
-                    steps[key] = ModelAlarmDelivery(
-                        key=key,
-                        channel=EnumDeliveryStep.SUPPRESSED,
-                        ledger=EnumDeliveryStep.NOT_DUE,
+                    steps[key] = self._repeat(
+                        alarm,
+                        since=active[key],
+                        marks=repeated.setdefault(key, {}),
+                        owner_work=owner_work,
+                        evidence=request.evidence,
+                        now=now,
                     )
                     continue
                 channel, channel_ref, failure = self._post(alarm)
@@ -298,14 +324,9 @@ class HandlerLabAlarmDeliver:
                     if key in owner_last:
                         owner = EnumDeliveryStep.SUPPRESSED
                     else:
-                        owner_work[key] = {
-                            "condition": alarm.condition,
-                            "subject": alarm.subject,
-                            "detail": alarm.detail,
-                            "evidence": request.evidence or "no evidence recorded",
-                            "raised_at": _iso(now),
-                            "pushed": "no",
-                        }
+                        owner_work[key] = self._owner_entry(
+                            alarm, request.evidence, now
+                        )
                 steps[key] = ModelAlarmDelivery(
                     key=key,
                     channel=channel,
@@ -374,6 +395,12 @@ class HandlerLabAlarmDeliver:
             saved[_OWNER_PENDING] = owner_pending
         if owner_last:
             saved[_OWNER_LAST] = owner_last
+        # Only an open episode keeps its repeat marks: one that ended starts over at its next raise.
+        open_marks = {
+            key: marks for key, marks in repeated.items() if marks and key in active
+        }
+        if open_marks:
+            saved[_REPEATED] = open_marks
         self._state.save(saved)
         deliveries = tuple(steps.values())
         failed = [d for d in deliveries if d.failure]
@@ -399,6 +426,62 @@ class HandlerLabAlarmDeliver:
             state_kept=True,
             failure="; ".join(f"{d.key}: {d.failure}" for d in failed),
         )
+
+    def _repeat(
+        self,
+        alarm: ModelLabAlarm,
+        *,
+        since: str,
+        marks: dict[str, str],
+        owner_work: dict[str, dict[str, str]],
+        evidence: str,
+        now: datetime,
+    ) -> ModelAlarmDelivery:
+        """A subject already in an episode: post and route again once the interval has passed, else nothing.
+
+        The post and the owner step keep their own marks, so a refused post is retried on the next request
+        without queuing the owner a second time.
+        """
+        channel, channel_ref, failure = EnumDeliveryStep.SUPPRESSED, "", ""
+        minutes = self._overlay.repeat_interval_minutes
+        if minutes is not None and self._repeats(alarm.condition):
+            interval = timedelta(minutes=minutes)
+            still_open = alarm.model_copy(
+                update={
+                    "detail": f"{alarm.detail}; still open after "
+                    f"{_open_for(now - _parse(since))}, since {since}"
+                }
+            )
+            if now - _parse(marks.get("posted", since)) >= interval:
+                channel, channel_ref, failure = self._post(still_open)
+                if channel is EnumDeliveryStep.DELIVERED:
+                    marks["posted"] = _iso(now)
+            if (
+                alarm.condition in self._overlay.owner_routes
+                and now - _parse(marks.get("routed", since)) >= interval
+            ):
+                owner_work[alarm.key] = self._owner_entry(still_open, evidence, now)
+                marks["routed"] = _iso(now)
+        return ModelAlarmDelivery(
+            key=alarm.key,
+            channel=channel,
+            channel_ref=channel_ref,
+            ledger=EnumDeliveryStep.NOT_DUE,
+            failure=failure,
+        )
+
+    @staticmethod
+    def _owner_entry(
+        alarm: ModelLabAlarm, evidence: str, now: datetime
+    ) -> dict[str, str]:
+        return {
+            "condition": alarm.condition,
+            "subject": alarm.subject,
+            "detail": alarm.detail,
+            "evidence": evidence or "no evidence recorded",
+            "raised_at": _iso(now),
+            "pushed": "no",
+        }
 
     def _post(self, alarm: Any) -> tuple[EnumDeliveryStep, str, str]:
         settings = self._overlay.channel

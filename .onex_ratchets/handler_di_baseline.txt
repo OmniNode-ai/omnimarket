@@ -911,7 +911,6 @@ src/omnimarket/nodes/node_host_observability_install_effect/handlers/handler_obs
 src/omnimarket/nodes/node_host_observability_install_effect/handlers/publish_readback.py 1
 src/omnimarket/nodes/node_host_observability_install_effect/handlers/schedule.py 1
 src/omnimarket/nodes/node_host_observability_install_effect/node.py 3
-src/omnimarket/nodes/node_host_observability_install_effect/runtime_observability_install.py 1
 src/omnimarket/nodes/node_host_pool_alarm_effect/handler.py 6
 src/omnimarket/nodes/node_host_pool_alarm_effect/node.py 1
 src/omnimarket/nodes/node_host_power_effect/handlers/handler_host_power.py 2

@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -184,7 +184,7 @@ async def _deliver(
     port: object, claims: _Claims, request: ModelDelegateSkillRequest
 ) -> tuple[object, UUID]:
     handler = handler_delegate_skill.HandlerDelegateSkill(
-        dispatch_port=port,  # type: ignore[arg-type]
+        dispatch_port=cast(Any, port),
         idempotency_port=claims,
     )
     envelope = _envelope(request)
@@ -292,7 +292,7 @@ async def test_shutdown_with_a_cleanup_that_never_returns_still_ends_the_claim()
     claims = _Claims()
     port = _StuckCleanupPort()
     handler = handler_delegate_skill.HandlerDelegateSkill(
-        dispatch_port=port,  # type: ignore[arg-type]
+        dispatch_port=cast(Any, port),
         idempotency_port=claims,
     )
     request = _request()

@@ -8,6 +8,8 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.models.closer_guard_facts import ModelCloserVerdictCounts
+
 
 class EnumCheckStatus(StrEnum):
     PASS = "pass"
@@ -151,6 +153,29 @@ class ModelEligibility(BaseModel):
     missing: tuple[str, ...] = ()
 
 
+class ModelSprintCloserExclusions(BaseModel):
+    """The ``sprint_closer_exclusions`` overlay: the tickets the closer never sets Done.
+
+    The key is required: a deployment that excludes nothing says so with an empty list.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    excluded_ticket_ids: tuple[str, ...]
+
+
+class ModelCloseoutRuling(BaseModel):
+    """What the closeout decision node answered about one ticket the eligibility rule would close."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    may_close: bool
+    missing: tuple[str, ...] = ()
+    verdict: ModelCloserVerdictCounts | None = Field(
+        default=None, description="The verifier counters the answer rests on."
+    )
+
+
 class ModelTicketDecision(BaseModel):
     """The eligibility verdict plus what the closer does about it, and the comment it writes."""
 
@@ -184,6 +209,10 @@ class ModelTicketOutcome(BaseModel):
     integration_rows_error: str | None = Field(
         default=None,
         description="Error class of a refused or failed integration-rows read; the verdict rests on the other bases.",
+    )
+    unread_reason: str | None = Field(
+        default=None,
+        description="Why the ticket was not read; it is not judged, nothing is written, and the next run takes it first.",
     )
 
 
@@ -226,5 +255,5 @@ class ModelSprintCloserRunResult(BaseModel):
     outcomes: tuple[ModelTicketOutcome, ...] = ()
     not_reached: tuple[str, ...] = Field(
         default=(),
-        description="Tickets no batch started before the run budget ran out; the next run reads them first.",
+        description="Tickets no batch started before the run budget ran out; the next run reads them after the unread ones.",
     )

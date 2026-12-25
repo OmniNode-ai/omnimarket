@@ -16,7 +16,8 @@ lifecycle: experimental
 runtime_profiles: [effects]
 
 description: >
-  The delegation completion rate of the last window as a ledger row. A NOT WORKING reading still writes its row (the row is the
+  The delegation completion rate of the last window as a ledger row, with the unfinished share and the failed runs with
+  no reason over the overlay's day window. A NOT WORKING reading still writes its row (the row is the
   reading); rows that cannot be read write an UNKNOWN row naming why, and a row that cannot be appended is a failed run.
 
 handler:
@@ -53,6 +54,13 @@ output_model:
   description: The verdict, the three numbers, the broken bounds and what happened on the ledger.
 
 terminal_event: onex.evt.omnimarket.delegation-completion-rate-run-completed.v1
+
+lab_proof_surface:
+  runs_by: command
+  reason: "The node runs from its own CLI (read, probe, burn); it subscribes to no topic, so no runtime attaches it."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, and one probe pass against the lab dev lane"
+    host_classes: [lab]
 
 runtime_dispatch:
   external_trigger: true

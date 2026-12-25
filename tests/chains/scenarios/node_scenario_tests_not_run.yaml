@@ -3,11 +3,4 @@
 # Node scenario tests the merge checks leave out. This list only gets shorter:
 # test_node_scenario_coverage.py refuses a new entry. Remove the entry, and the
 # matching --deselect in ci.yml and .pre-commit-config.yaml, when the file is green.
-not_run:
-  - node: node_work_ledger_emit_effect
-    ticket: OMN-28227
-    reason: >-
-      Seven of its scenario tests are red on the unchanged base: two cases state no
-      ledger sequence and no judge acceptance record is bound. The change that fixes
-      them is under the node, and the contract-lab-surface check refuses any change
-      there until something names the node's command topic.
+not_run: []

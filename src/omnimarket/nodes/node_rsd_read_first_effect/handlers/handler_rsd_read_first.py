@@ -3,9 +3,13 @@
 """Run each criterion's falsifier on the default branch head, and read it as met only when a test ran and passed.
 
 A run that executed a test's own handler in place of a node handler is not met either (``rsd_stand_in_watch``).
-Every doubt answers PROCEED: the job then does its work as it would have. A command is never given to a shell; it is
+Every doubt answers PROCEED: the job then does its work as it would have. So does a pass that could not prove the
+criterion: a line that asks for more than its one quoted test (words in front of the command other than the repository
+it runs in, or a second quoted test command), a line that places its test in another repository than the worktree's, and, whatever its command selects,
+a criterion that the ticket's contract on the default branch does not bind, live, with the quoted words. A command is never given to a shell; it is
 split into an argv that must start with an allowed pytest runner and carry only the arguments listed here.
-A command written without backticks is cut from the prose after it, and one that cannot be cut without doubt is not run.
+A command written without backticks ends at the first word a pytest command cannot hold, and one that cannot be cut
+without doubt is not run. Every known spelling of pytest is run with an allowed runner, never with the written one.
 """
 
 from __future__ import annotations
@@ -19,6 +23,7 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
+from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
@@ -30,6 +35,12 @@ from omnimarket.handlers.overlay_store.customer_path_settings import load_store_
 from omnimarket.handlers.overlay_store.declared_source import (
     resolve_declared_overlay_store,
 )
+from omnimarket.nodes.node_dod_verify.services.ac_binding_retirements import (
+    resolve_retirements,
+)
+from omnimarket.nodes.node_dod_verify.services.contract_subject import (
+    github_repository_from_remote,
+)
 from omnimarket.nodes.node_rsd_read_first_effect.models import (
     EnumReadFirstVerdict,
     ModelReadFirstReading,
@@ -37,6 +48,7 @@ from omnimarket.nodes.node_rsd_read_first_effect.models import (
     ModelReadFirstResult,
     ModelReadFirstSettings,
 )
+from omnimarket.occ_contract_pin import canonical_ac_label
 from omnimarket.occ_criterion_units import DEFAULT_CRITERION_POLICY, criterion_units
 
 if TYPE_CHECKING:
@@ -74,6 +86,37 @@ _TAIL_CHARS = 2000
 # A word of a plain command: quoted parts stay whole; a comma, an opening parenthesis or a lone quote ends it.
 _WORD = re.compile(r"""(?:"[^"]*"|'[^']*'|[^\s"',(])+|\S""")
 _PROSE_WORDS = frozenset(["fails", "failing", "passes", "which", "where", "with"])
+# The ways a criterion writes the pytest runner. None of them is started as written.
+_SPELLING = re.compile(
+    r"(?:env\s+-u\s+PYTHONPATH\s+)?"
+    r"(?:uv\s+run\s+(?:--frozen\s+)?(?:python\s+-m\s+)?pytest|(?:python3?\s+-m\s+)?pytest)"
+    r"(?![^\s,(])"
+)
+# What no pytest command holds: a pipe, a redirection, a list of commands, a variable.
+_SHELL = re.compile(r"\$|;|\||&&|(?:^|\s)(?:\d?>|<\s|&(?:\s|$))")
+# Words that, outside the command, say the line holds a second one. They are matched in prose and never started.
+_OTHER_COMMAND = re.compile(
+    r"pytest|gh|git|onex|uv|python3?|kubectl|curl|psql|docker|bash"
+)
+_FURTHER_STEP = re.compile(r"\b(?:plus|then)\b|, or the\b")
+# A branch of the remote, as prose writes it: "fails at origin/dev".
+_REMOTE_BRANCH = re.compile(r"origin/[^\s:]+(?<!\.py)")
+# A repository is recognised by its shape, never by a list of names; a dotted name or a path is not one.
+_REPOSITORY = r"(?:omni|onex|knowledge)[\w-]*"
+_PLACE_WORD = r"(?:repository|repositories|repos?|clones?|worktrees?|checkouts?)"
+_NAMED = re.compile(
+    rf"\b(?:in|of|from|against|at)\s+(?:omni[\w-]*-ai/)?({_REPOSITORY})(?![\w/-]|\.\w)"
+    rf"|(?<![\w-])([\w-]+)\s+{_PLACE_WORD}(?![\w/-]|\.\w)",
+    re.IGNORECASE,
+)
+_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+# All a line may put in front of its quoted command: the repository the test runs in.
+_LEAD_IN = re.compile(
+    rf"(?:in\s+(?:(?:the\s+)?(?:omni[\w-]*-ai/)?{_REPOSITORY}(?:\s+{_PLACE_WORD})?"
+    rf"|(?:the|that|this)\s+(?:[\w-]+\s+)?{_PLACE_WORD})\s*[,:]?)?",
+    re.IGNORECASE,
+)
+_WOULD_NOT_PROVE = "its pass would not prove the criterion"
 
 
 class _ProceedError(Exception):
@@ -115,38 +158,88 @@ def _test_runners(
 
 
 def _left_out(rest: str) -> bool:
-    """Whether the text after a cut looks like it still belongs to the command, or holds another one."""
-    words = [word.strip("\"'.,;:()") for word in rest.split()]
-    if "pytest" in words:
+    """Whether the text outside a command looks like it still belongs to it, or holds another step."""
+    # A backtick span that is not a command may hold any sign, so shell signs are read outside the spans.
+    if _SHELL.search(re.sub(r"`[^`]*`", " ", rest)) or _FURTHER_STEP.search(rest):
         return True
-    after = (word.lstrip(",(") for word in rest.split())
+    words = [word.strip("\"'`.,;:()") for word in rest.split()]
+    if any(
+        _OTHER_COMMAND.fullmatch(word)
+        or re.match(r"--?[A-Za-z]", word)
+        or (_is_path(word) and word != "tests")
+        for word in words
+    ):
+        return True
     skipped = _PROSE_WORDS | {"", "--", "and"}
-    first = next((word for word in after if word not in skipped), "")
-    return (
-        first.startswith("-")
-        or "/" in first
-        or "::" in first
-        or first.rstrip(".,;)").endswith(".py")
-    )
+    return next((word for word in words if word not in skipped), "") == "tests"
+
+
+def _is_path(word: str) -> bool:
+    """Whether a word is a test path or a test id."""
+    if _REMOTE_BRANCH.fullmatch(word):
+        return False
+    return "/" in word or "::" in word or word.endswith(".py") or word == "tests"
+
+
+def _bare(prose: str) -> str:
+    """Prose without link targets, backticks, bold marks and possessives."""
+    return re.sub(r"[`*]|'s\b", "", _LINK.sub(r"\1", prose))
+
+
+def _runner_end(text: str, runners: tuple[tuple[str, ...], ...]) -> int | None:
+    """Where the runner that opens ``text`` ends: a known spelling of pytest, or an allowed runner."""
+    spelled = _SPELLING.match(text)
+    if spelled:
+        return spelled.end()
+    for runner in _test_runners(runners):
+        opening = re.match(r"\s+".join(map(re.escape, runner)) + r"(?!\S)", text)
+        if opening:
+            return opening.end()
+    return None
+
+
+def _as_run(command: str, runners: tuple[tuple[str, ...], ...]) -> str:
+    """The command with its spelling of pytest replaced by the first allowed pytest runner."""
+    spelled = _SPELLING.match(command)
+    allowed = _test_runners(runners)
+    if not spelled or not allowed:
+        return command
+    return " ".join(allowed[0]) + command[spelled.end() :]
+
+
+def _names_an_entry(rest: str, worktree: Path) -> bool:
+    """Whether the word after a cut is a file or directory of the worktree, written without any sign of a path."""
+    words = (word.strip("\"'`.,;:()") for word in rest.split())
+    word = next((word for word in words if word not in ("", "--", "and")), "")
+    return bool(word) and (worktree / word).exists()
+
+
+def _broken_filter(rest: str) -> bool:
+    """Whether the word straight after a filter's value reads as the rest of it: ``-k some_case other_case``."""
+    word = next(iter(rest.split()), "").lstrip("\"'`*").rstrip("\"'`*.,;:)")
+    return "_" in word and not re.fullmatch(_REPOSITORY, word, re.IGNORECASE)
 
 
 def _plain_command(
-    label: str, falsifier: str, runners: tuple[tuple[str, ...], ...]
+    label: str,
+    falsifier: str,
+    runners: tuple[tuple[str, ...], ...],
+    worktree: Path,
 ) -> str | None:
-    """The command a falsifier without backticks starts with, or ``None`` when it starts with no allowed runner."""
-    opening = tuple(falsifier.split())
-    lengths = [len(r) for r in _test_runners(runners) if opening[: len(r)] == tuple(r)]
-    if not lengths:
+    """The command a falsifier without backticks starts with, or ``None`` when it starts with no pytest runner."""
+    start = _runner_end(falsifier, runners)
+    if start is None:
         return None
     doubt = _ProceedError(
         f"{label}: the command cannot be cut from the prose without doubt"
     )
-    words = list(_WORD.finditer(falsifier))
-    end = 0
-    previous = ""
-    for index, match in enumerate(words):
+    end = start
+    valued = ""  # the flag whose value is the next word
+    filtered = False  # the last word taken is the value of -k or -m
+    paths = 0
+    for match in _WORD.finditer(falsifier, start):
         word = match.group()
-        spaced = match.start() == 0 or falsifier[match.start() - 1].isspace()
+        spaced = falsifier[match.start() - 1].isspace()
         if word in ('"', "'"):
             raise doubt
         if word == ",":
@@ -157,26 +250,92 @@ def _plain_command(
             if not spaced:
                 raise doubt
             break
-        following = words[index + 1].group() if index + 1 < len(words) else ""
-        if (
-            word in _PROSE_WORDS
-            or word == "--"
-            or (word in ("on", "at") and following == "the")
-        ):
-            if previous in _VALUED:
+        name, separator, _ = word.partition("=")
+        if valued:
+            if word in _PROSE_WORDS or word in ("--", "on", "at", "or", "and", "not"):
                 raise doubt
+            filtered, valued = valued in ("-k", "-m"), ""
+        elif word in _VALUED:
+            filtered, valued = False, word
+        elif (word.startswith(_ATTACHED) and len(word) > 2) or (
+            separator and name in _VALUED
+        ):
+            filtered = word.startswith(("-k", "-m"))
+        elif word in _FLAGS:
+            filtered = False
+        elif _is_path(word):
+            filtered = False
+            paths += 1
+        else:
             break
-        end, previous = match.end(), word
-    if _left_out(falsifier[end:]):
+        end = match.end()
+    rest = falsifier[end:]
+    following = rest.split()[:1]
+    if (
+        valued
+        or (filtered and following and following[0] in ("or", "and", "not"))
+        or (filtered and _broken_filter(rest))
+        or _SHELL.search(falsifier[:end])
+        or _left_out(rest)
+        or _names_an_entry(rest, worktree)
+    ):
         raise doubt
+    if not paths:
+        raise _ProceedError(f"{label}: the command names no test file")
     return falsifier[:end]
+
+
+def _commands(
+    label: str,
+    falsifier: str,
+    runners: tuple[tuple[str, ...], ...],
+    worktree: Path,
+) -> tuple[str, ...]:
+    """The one command of a falsifier as written: the one it starts with, else its backtick span."""
+    spans = tuple(re.findall(r"`([^`]+)`", falsifier))
+    quoted = sum(_runner_end(span, runners) is not None for span in spans)
+    if quoted + (_runner_end(falsifier, runners) is not None) > 1:
+        raise _ProceedError(
+            f"{label}: the line holds a second quoted test command, so it asks for more than one test"
+        )
+    plain = _plain_command(label, falsifier, runners, worktree)
+    if plain:
+        return (plain,)
+    if not spans:
+        raise _ProceedError(f"{label}: no runnable command in the falsifier")
+    for span in spans:
+        start = _runner_end(span, runners)
+        if start is None:
+            raise _ProceedError(f"{label}: `{span}` is not an allowed test runner")
+        if not any(_is_path(word) for word in span[start:].split()):
+            raise _ProceedError(f"{label}: the command names no test file")
+    if not _LEAD_IN.fullmatch(_bare(falsifier.partition("`")[0]).strip()):
+        raise _ProceedError(
+            f"{label}: the line holds words in front of the quoted command that are not only "
+            "the repository it runs in, so it asks for more than the test"
+        )
+    if _left_out(re.sub(r"`[^`]+`", " ", falsifier)):
+        raise _ProceedError(
+            f"{label}: the command cannot be cut from the prose without doubt"
+        )
+    return spans
+
+
+@dataclass(frozen=True, slots=True)
+class _Criterion:
+    """One requested criterion as quoted, with the commands of its falsifier as written."""
+
+    label: str
+    text: str
+    falsifier: str
+    commands: tuple[str, ...]
 
 
 def _quoted_criteria(
     request: ModelReadFirstRequest,
     runners: tuple[tuple[str, ...], ...],
-) -> list[tuple[str, tuple[str, ...]]]:
-    """Each requested label with the commands of its falsifier: its backtick spans, else the plain one it starts with."""
+) -> list[_Criterion]:
+    """Each requested label with its quoted criterion and the commands of its falsifier."""
     try:
         text = Path(request.criteria_file).read_text(encoding="utf-8")
     except (OSError, UnicodeError) as exc:
@@ -190,20 +349,15 @@ def _quoted_criteria(
         )
     body = "\n".join(re.sub(r"^\s*>\s?", "", line) for line in text.splitlines())
     units = criterion_units(f"## Acceptance criteria\n{body}", DEFAULT_CRITERION_POLICY)
-    found: list[tuple[str, tuple[str, ...]]] = []
+    found: list[_Criterion] = []
     for label in request.labels:
         matching = [u for u in units if (u.label or "").lower() == label.lower()]
         if len(matching) != 1:
             count = "no" if not matching else "more than one"
             raise _ProceedError(f"{label}: {count} quoted criterion line")
         falsifier = matching[0].falsifier or ""
-        spans = tuple(re.findall(r"`([^`]+)`", falsifier))
-        if not spans and "`" not in falsifier:
-            plain = _plain_command(label, falsifier, runners)
-            spans = (plain,) if plain else ()
-        if not spans:
-            raise _ProceedError(f"{label}: no runnable command in the falsifier")
-        found.append((label, spans))
+        spans = _commands(label, falsifier, runners, Path(request.worktree))
+        found.append(_Criterion(label, matching[0].text, falsifier, spans))
     return found
 
 
@@ -218,7 +372,7 @@ def _git(worktree: Path, deadline: float, *args: str) -> str | None:
             env=scrub_git_location_env(),
             timeout=seconds,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
     return done.stdout.strip() if done.returncode == 0 else None
 
@@ -238,6 +392,116 @@ def _default_branch_head(worktree: Path, deadline: float) -> str:
             "the worktree is not at the default branch head (origin/HEAD)"
         )
     return head
+
+
+def _named_repositories(falsifier: str, commands: tuple[str, ...]) -> list[str]:
+    """The repositories the prose around the commands names, in order; "this repository" names none."""
+    prose = falsifier
+    for command in commands:
+        prose = prose.replace(command, " ", 1)
+    names = (
+        match.group(1) or match.group(2) for match in _NAMED.finditer(_bare(prose))
+    )
+    return list(dict.fromkeys(name for name in names if name.lower() != "this"))
+
+
+def _refuse_another_repository(
+    criterion: _Criterion, worktree: Path, deadline: float
+) -> None:
+    """Raise when the line places its test anywhere but in the repository the worktree's ``origin`` names."""
+    named = _named_repositories(criterion.falsifier, criterion.commands)
+    if not named:
+        return
+    url = _git(worktree, deadline, "remote", "get-url", "origin")
+    repository = github_repository_from_remote(url) if url else None
+    own = repository.split("/")[-1] if repository else ""
+    for name in named:
+        if name.lower().replace("-", "_") != own.lower().replace("-", "_"):
+            raise _ProceedError(
+                f"{criterion.label}: the falsifier places its test in '{name}', not shown to be this "
+                f"worktree's repository, so {_WOULD_NOT_PROVE}"
+            )
+
+
+def _whole_paths(command: str, runners: tuple[tuple[str, ...], ...]) -> tuple[str, ...]:
+    """The paths of a command that selects a whole file or folder: no ``-k``, and a path without ``::``."""
+    end = _runner_end(command, runners)
+    words = iter(shlex.split(command[end:])) if end is not None else iter(())
+    paths: list[str] = []
+    for word in words:
+        if word.startswith("-k"):
+            return ()
+        if word in _VALUED:
+            next(words, None)
+        elif not word.startswith("-"):
+            paths.append(word)
+    if all("::" in path for path in paths):
+        return ()
+    return tuple(path.split("::", 1)[0] for path in paths)
+
+
+def _criterion_words(text: str, label: str) -> str:
+    """A criterion's words before its falsifier, without label, white space, link marks, backticks and bold marks."""
+    cut = max(
+        text.lower().rfind(marker)
+        for marker in DEFAULT_CRITERION_POLICY.falsifier_markers
+    )
+    words = text[:cut] if cut >= 0 else text
+    words = "".join(re.sub(r"`|\*\*|__", "", _LINK.sub(r"\1", words)).split())
+    words = re.sub(rf"^{re.escape(label)}(?!\d)", "", words, flags=re.IGNORECASE)
+    return words.strip(":-\u2013\u2014.;,(")
+
+
+def _refuse_unbound(
+    ticket: str, criterion: _Criterion, worktree: Path, deadline: float
+) -> None:
+    """Raise unless the contract at this head binds the label, live, and holds the quoted criterion's words for it."""
+    label = criterion.label
+
+    def doubt(cause: str) -> _ProceedError:
+        return _ProceedError(f"{label}: {cause}, so {_WOULD_NOT_PROVE}")
+
+    unbound = "no contract binds the requirement"
+    path = f"contracts/{ticket}.yaml"
+    listed = _git(worktree, deadline, "ls-tree", "--full-tree", "HEAD", "--", path)
+    if listed == "":
+        raise doubt(unbound)
+    document = _git(worktree, deadline, "show", f"HEAD:{path}") if listed else None
+    wanted = canonical_ac_label(label)
+    try:
+        contract = yaml.safe_load(document or "")
+        items = [i for i in contract["dod_evidence"] if isinstance(i, dict)]
+        retired = resolve_retirements(items).pairs
+        live = {
+            bound
+            for item in items
+            for raw in item.get("binds_ac") or ()
+            if (bound := canonical_ac_label(str(raw)))
+            and (item["id"], bound) not in retired
+        }
+        held = [
+            entry if isinstance(entry, str) else str(entry["statement"])
+            for requirement in contract.get("requirements") or ()
+            for entry in requirement["acceptance"]
+            if canonical_ac_label(entry if isinstance(entry, str) else str(entry["id"]))
+            == wanted
+        ]
+    except (yaml.YAMLError, AttributeError, KeyError, TypeError, ValueError):
+        raise doubt("the contract could not be read") from None
+    if wanted not in live:
+        others = ", ".join(sorted(live))
+        raise doubt(
+            f"the contract binds only other requirements ({others})"
+            if others
+            else unbound
+        )
+    words = _criterion_words(criterion.text, label)
+    if (
+        not words
+        or not held
+        or any(_criterion_words(one, label) != words for one in held)
+    ):
+        raise doubt("the contract holds other words for it")
 
 
 def _argv(
@@ -406,18 +670,22 @@ class HandlerRsdReadFirst:
             limit = settings.time_limit_seconds or 0.0
             deadline = time.monotonic() + limit
             worktree = Path(request.worktree).resolve()
-            criteria = _quoted_criteria(request, settings.allowed_runners or ())
+            allowed = settings.allowed_runners or ()
+            criteria = _quoted_criteria(request, allowed)
             head = _default_branch_head(worktree, deadline)
             # Every command is checked before any runs.
-            runs = [
-                (
-                    label,
-                    command,
-                    _argv(label, command, settings.allowed_runners or (), worktree),
-                )
-                for label, commands in criteria
-                for command in commands
-            ]
+            runs = []
+            for criterion in criteria:
+                _refuse_another_repository(criterion, worktree, deadline)
+                runs += [
+                    (
+                        criterion.label,
+                        command,
+                        _argv(criterion.label, command, allowed, worktree),
+                    )
+                    for command in (_as_run(c, allowed) for c in criterion.commands)
+                ]
+                _refuse_unbound(request.ticket, criterion, worktree, deadline)
             with tempfile.TemporaryDirectory(prefix="rsd-read-first-") as scratch:
                 plugin = resources.files(_PACKAGE).joinpath(f"{_WATCH_PLUGIN}.py")
                 Path(scratch, f"{_WATCH_PLUGIN}.py").write_bytes(plugin.read_bytes())

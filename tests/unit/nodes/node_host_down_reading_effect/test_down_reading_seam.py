@@ -59,7 +59,7 @@ from omnimarket.nodes.node_lab_placement_compute.models import (
 
 from .conftest import HOST_A, HOST_B, Rig, example_table
 
-pytestmark = [pytest.mark.unit]
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("lab_admit_limits")]
 
 LANE_ENV = "HOST_DOWN_SEAM_BUS_LANE"
 TIMEOUT_S = 30.0
