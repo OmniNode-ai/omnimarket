@@ -191,6 +191,7 @@ SCHEDULABLE_VERBS = (
     "container-restarts",
     "failed-jobs",
     "k3s-datastore",
+    "node-unreachable",
     "handoff-refusal-unanswered",
     "house-route-drift",
     "idle-runner-waiting-job",
@@ -198,6 +199,7 @@ SCHEDULABLE_VERBS = (
     "stale-indeterminate",
     "alarm-digest",
     "hygiene-last-run-stale",
+    "delegation-queue-wait",
 )
 
 
@@ -288,6 +290,17 @@ class ModelK3sDatastoreSettings(BaseModel):
                 "journal_window_seconds must be at least max_compaction_age_seconds"
             )
         return self
+
+
+class ModelNodeUnreachableSettings(BaseModel):
+    """The node-unreachable condition (OMN-27589): how the cluster is read and the bound on one read."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The argv prefix that reaches kubectl where the lab cluster is. Its identity needs ``get`` on ``nodes/proxy``.
+    kubectl_command: tuple[str, ...] = Field(min_length=1)
+    #: The bound on one command.
+    timeout_seconds: float = Field(gt=0)
 
 
 class ModelHandoffRefusalUnansweredSettings(BaseModel):
@@ -532,6 +545,40 @@ class ModelHygieneLastRunStaleSettings(BaseModel):
     persistence: ModelConditionPersistence
 
 
+class ModelDelegationPickupWaitSettings(BaseModel):
+    """The pick-up wait reading (OMN-19132 AC8). No field has a default: the settings store holds every bound."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: Runs written longer ago than this are outside the window.
+    window_seconds: float = Field(gt=0)
+    #: A run waited too long above this.
+    wait_above_ms: int = Field(gt=0)
+    #: The condition alarms when the share of such runs passes this.
+    share_above: float = Field(gt=0, lt=1)
+    #: The read of the exposure is abandoned after this.
+    timeout_seconds: float = Field(gt=0)
+    #: The tenant the exposure is read for; the projection refuses a read without one.
+    tenant: str = Field(min_length=1)
+
+
+class ModelDelegationQueueWaitSettings(BaseModel):
+    """The delegation queue-wait condition (OMN-19132): which receipts are read and what a breach is."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The runs directory holding ``<run_id>/receipt.json``; may name environment variables.
+    runs_dir: str = Field(min_length=1)
+    #: A receipt modified longer ago than this is not judged.
+    recent_window_seconds: float = Field(gt=0)
+    #: A breach has a queue wait above this.
+    queue_wait_above_ms: int = Field(gt=0)
+    #: A breach has an execution time below this; a longer one is a slow inference, not this defect.
+    execution_below_ms: int = Field(gt=0)
+    #: Absent, the pick-up wait reading says it has no bound and raises nothing.
+    pickup_wait: ModelDelegationPickupWaitSettings | None = None
+
+
 class ModelDelegationChainCanarySettings(BaseModel):
     """The delegation chain canary condition (OMN-24400): which workflow's newest completed run decides, and how old it may be."""
 
@@ -676,6 +723,8 @@ class ModelLabAlarmOverlay(BaseModel):
     onex_dev_image_stale: ModelOnexDevImageStaleSettings | None = None
     #: Read by the hygiene-last-run-stale verbs alone; absent, the overlay still loads and the other verbs run.
     hygiene_last_run_stale: ModelHygieneLastRunStaleSettings | None = None
+    #: Read by the delegation-queue-wait verbs alone; absent, the other verbs run and these refuse it themselves.
+    delegation_queue_wait: ModelDelegationQueueWaitSettings | None = None
     #: Read by the delegation-chain-canary verbs alone; absent, the overlay still loads and the other verbs run.
     delegation_chain_canary: ModelDelegationChainCanarySettings | None = None
     #: Read by the work-ledger-projection-stale verbs alone; absent, the overlay still loads and the other verbs run.
@@ -687,6 +736,8 @@ class ModelLabAlarmOverlay(BaseModel):
     failed_jobs: ModelFailedJobsSettings | None = None
     #: Read by the k3s-datastore verbs alone; absent, the other verbs run and these refuse it themselves.
     k3s_datastore: ModelK3sDatastoreSettings | None = None
+    #: Read by the node-unreachable verbs alone; absent, the other verbs run and these refuse it themselves.
+    node_unreachable: ModelNodeUnreachableSettings | None = None
     #: Read by the house-route-drift verbs alone; absent, the other verbs run and these refuse it themselves.
     house_route_drift: ModelHouseRouteDriftSettings | None = None
     #: Read by the idle-runner-waiting-job verbs alone; absent, the other verbs run and these refuse it themselves.
@@ -742,6 +793,8 @@ __all__ = [
     "ModelContainerRestartsSettings",
     "ModelDeclaredNode",
     "ModelDelegationChainCanarySettings",
+    "ModelDelegationPickupWaitSettings",
+    "ModelDelegationQueueWaitSettings",
     "ModelDeployAgentUnitSettings",
     "ModelDevTagHeartbeatSettings",
     "ModelEffectsHeldSettings",
@@ -764,6 +817,7 @@ __all__ = [
     "ModelLaneCensusSettings",
     "ModelManifestResilience",
     "ModelManifestSettings",
+    "ModelNodeUnreachableSettings",
     "ModelOnexDevImageStaleSettings",
     "ModelRequiredSuccess",
     "ModelStaleIndeterminateSettings",

@@ -17,8 +17,9 @@ import pytest
 import yaml
 from omnibase_infra.errors import ProtocolConfigurationError
 
+from omnimarket.handlers.routing import served_window_reader
 from omnimarket.handlers.routing.input_token_bound import (
-    LOCAL_MEMBER_INPUT_BOUNDS,
+    input_bound_members,
     input_token_upper_bound,
 )
 from omnimarket.handlers.routing.measured_correct_ceiling import (
@@ -192,8 +193,62 @@ def assert_outcome(task: str, tokens: int, expected: str) -> None:
     assert f"{decision.tier_name}/{decision.selected_backend_ref}" == expected
 
 
+RUNG_ENDPOINT = "http://127.0.0.1:18742/v1/chat/completions"
+PEER_ENDPOINT = "http://127.0.0.1:18743/v1/chat/completions"
+
+
+def lab_server_reader() -> served_window_reader.ServedWindowReader:
+    """The two lab servers' own statements: the rungs' window and the peer's per slot."""
+
+    def get_json(url: str, _timeout: float) -> object:
+        if url == "http://127.0.0.1:18742/v1/models":
+            return {"data": [{"id": "served", "max_model_len": SERVED_MAX_MODEL_LEN}]}
+        if url == "http://127.0.0.1:18743/props":
+            slot = PEER["window_per_slot_tokens"]
+            return {"default_generation_settings": {"n_ctx": slot}}
+        raise ValueError("404")
+
+    def post_json(_url: str, _body: object, _timeout: float) -> object:
+        raise ValueError("no token count route")
+
+    return served_window_reader.ServedWindowReader(
+        get_json=get_json, post_json=post_json
+    )
+
+
+class Member:
+    max_context_tokens = INPUT_BUDGET * 4
+
+    def __init__(self, backend_ref: str) -> None:
+        self.backend_ref = backend_ref
+
+
+def served_backend(ref: str) -> routing.BifrostBackendRef:
+    peer = ref == PEER["backend_id"]
+    return routing.BifrostBackendRef(
+        endpoint_url=PEER_ENDPOINT if peer else RUNG_ENDPOINT,
+        model_name=ref,
+        timeout_ms=1000,
+        max_tokens=PEER["max_tokens"] if peer else OUTPUT_RESERVE,
+    )
+
+
+def offered(refs: tuple[str, ...], prompt: str) -> list[str]:
+    """The refs the bound keeps for ``prompt`` against the lab servers."""
+    return [
+        m.backend_ref
+        for m in input_bound_members(
+            "local",
+            tuple(Member(ref) for ref in refs),
+            prompt,
+            {ref: served_backend(ref) for ref in refs},
+        )
+    ]
+
+
 @pytest.fixture(autouse=True)
 def packaged_ladder(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
+    monkeypatch.setattr(served_window_reader, "_DEFAULT_READER", lab_server_reader())
     # Demonstrate the ambient override, then explicitly pin the packaged file.
     decoy = tmp_path / "wrong-ladder.yaml"
     decoy.write_text("tiers: []\n")
@@ -213,7 +268,7 @@ def packaged_ladder(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator
     # packaged explicit_pin_only flag stay as declared.
     data = yaml.safe_load((CONFIGS / "bifrost_delegation.yaml").read_text())
     for backend in data["backends"]:
-        backend["endpoint_url"] = "http://127.0.0.1:18742/v1/chat/completions"
+        backend["endpoint_url"] = RUNG_ENDPOINT
         backend["model_name"] = backend["backend_id"]
         backend["secret_ref"] = None
         backend.pop("endpoint_url_env", None)
@@ -426,11 +481,12 @@ def test_each_member_declares_its_own_input_bound_not_one_tier_bound() -> None:
     assert "max_input_token_bound" not in local
     # The rungs take the window less their output reserve and the wrapper margin;
     # the spread peer's slot takes less.
-    assert {
-        "local-coder": RUNG_BOUND,
-        "local-heavy-reasoning": RUNG_BOUND,
-        PEER["backend_id"]: BOUND_CEILING,
-    } == dict(LOCAL_MEMBER_INPUT_BOUNDS)
+    refs = (LOCAL_CODER, LOCAL_HEAVY, PEER["backend_id"])
+    # "ab " bounds at two tokens.
+    assert offered(refs, "ab " * (BOUND_CEILING // 2)) == list(refs)
+    assert offered(refs, "ab " * (BOUND_CEILING // 2 + 1)) == [*refs[:2]]
+    assert offered(refs, "ab " * (RUNG_BOUND // 2)) == [*refs[:2]]
+    assert offered(refs, "ab " * (RUNG_BOUND // 2 + 1)) == []
     assert BOUND_CEILING < RUNG_BOUND == 268288
     assert (
         BOUND_CEILING + WRAPPER_MAX + PEER["max_tokens"]
@@ -719,6 +775,7 @@ def with_spread_peer(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         max_tokens=PEER["max_tokens"],
         timeout_ms=PEER["timeout_ms"],
         placement=PEER["placement"],
+        endpoint_url=PEER_ENDPOINT,
     )
     data["backends"].append(peer)
     peer_path = tmp_path / "bifrost-with-peer.yaml"
@@ -940,23 +997,17 @@ def test_bus_less_loop_cannot_pick_local_for_an_over_bound_prompt() -> None:
     assert control.backend_id == LOCAL_HEAVY
 
 
-def test_an_absent_ladder_key_fails_closed_for_an_unlisted_local_member() -> None:
-    # A local member the table does not list takes the smallest bound (a ladder
-    # mounted without any bound key, as the dev mount is, is still bounded).
-    from omnimarket.handlers.routing.input_token_bound import input_bound_members
-
-    class Member:
-        def __init__(self, backend_ref: str) -> None:
-            self.backend_ref = backend_ref
-
-    members = (Member(LOCAL_CODER), Member("local-unlisted-peer"))
+def test_an_absent_ladder_key_leaves_every_member_bounded_by_its_server() -> None:
+    # A ladder mounted without any bound key is still bounded: each member's
+    # server states its window, whatever the member is called.
     between = code_prompt(80000)
     assert BOUND_CEILING < input_token_upper_bound(between) <= RUNG_BOUND
-    kept = input_bound_members("local", members, between)
-    assert [m.backend_ref for m in kept] == [LOCAL_CODER]
+    refs = (LOCAL_CODER, PEER["backend_id"])
+    assert offered(refs, between) == [LOCAL_CODER]
     # Another tier is not bounded here, and an empty prompt (a probe) keeps all.
-    assert input_bound_members("cheap_frontier", members, between) == members
-    assert input_bound_members("local", members, "") == members
+    members = tuple(Member(ref) for ref in refs)
+    assert input_bound_members("cheap_frontier", members, between, {}) == members
+    assert input_bound_members("local", members, "", {}) == members
 
 
 def test_tier_dev_mount_ladder_without_a_bound_key_still_refuses_over_bound(

@@ -33,7 +33,7 @@ dod_evidence:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/handlers/routing/test_customer_key_terminus.py -q --no-cov --tb=line -k walk_2026_11_02_a_declared
+    check_value: uv run pytest tests/handlers/routing/test_customer_key_terminus.py -q --no-cov --tb=line -k "walk_2026_11_02_a_declared or unpinned_cli_preserves_the_declared_route"
     cwd: .
 - id: dod-omn22179-ac2
   description: AC2 one case per auto-classed task class (document, code_generation, test, planning) for both the serving and the failing declared model.

@@ -56,7 +56,8 @@ descriptor:
   node_archetype: effect
   runtime_profiles: [main, effects]
   purity: impure
-  idempotent: true
+  # The posted mark is a state file saved after the post; a failure in between posts the alarm again.
+  idempotent: false
   side_effects: [alert-channel-post, ledger-append, state-file-write, five-whys-lane-start]
   timeout_ms: 240000
 
@@ -106,6 +107,15 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-alarm-delivery-completed.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-alarm-delivery-completed.v1, operation: DESCRIBE}
+
+# The lab dev roll alarms whose owner node_alarm_owner_responder_compute answers (OMN-28302): each episode names
+# that lane in its alarm and writes one MSG row to it, with no owner route needed in the overlay. The two bounds
+# are the responder's policy. The repeat interval is the overlay's repeat_interval_minutes.
+config:
+  responder_owners:
+    conditions: [onex_dev_image_stale]
+    owner_required_after_hours: 1
+    redispatch_after_hours: 24
 
 overlay:
   node: node_lab_alarm_deliver_effect

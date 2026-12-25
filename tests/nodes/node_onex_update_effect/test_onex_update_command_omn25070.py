@@ -3,7 +3,8 @@
 """``onex update``, run through the real command (OMN-25070).
 
 The command runs against a uv tool environment on disk, a stand-in ``uv`` that
-rewrites it, and a package index served on loopback.
+makes a new one where it is told to, and a package index served on loopback. The
+real uv is in tests/e2e/test_onex_update_keeps_onex_omn26620_e2e.py.
 
 Failure modes each test catches: an up-to-date or newer onex reinstalled or
 moved backwards; ``--check`` or a declined prompt changing anything; the change
@@ -20,7 +21,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 import threading
@@ -59,9 +59,11 @@ if (state / "uv.fails").exists():
     sys.exit(2)
 if not (state / "uv.noop").exists():
     version = sys.argv[-1].split("==")[1]
-    site = env / "lib" / "python3.12" / "site-packages"
+    new = pathlib.Path(os.environ["UV_TOOL_DIR"], env.name)
+    shutil.copytree(env, new, symlinks=True)
+    site = new / "lib" / "python3.12" / "site-packages"
     for old in site.glob("omninode_onex-*.dist-info"):
-        shutil.move(old, state / ("replaced-" + old.name))
+        shutil.rmtree(old)
     info = site / f"omninode_onex-{{version}}.dist-info"
     info.mkdir()
     (info / "METADATA").write_text(f"Name: omninode-onex\\nVersion: {{version}}\\n")
@@ -404,9 +406,10 @@ def test_a_failed_install_says_what_is_still_installed(machine: Machine) -> None
 @pytest.mark.parametrize(
     ("fault", "said"),
     # Amended 2026-12-08 (OMN-26620 amendment 25, AC167): the broken command's own words are in the log.
+    # Amended 2026-12-24 (OMN-26620 AC228): the installed onex stays, so there is no way back to print.
     [
-        ("uv.noop", f"still {OLD}"),
-        ("command.broken", "one of its commands cannot start"),
+        ("uv.noop", f"onex {OLD} is still installed"),
+        ("command.broken", f"cannot start on this computer, so onex {OLD} stays"),
     ],
 )
 def test_an_install_that_did_not_work_is_not_reported_as_done(
@@ -417,6 +420,7 @@ def test_an_install_that_did_not_work_is_not_reported_as_done(
     assert result.exit_code == 1, result.output
     assert said in result.output
     assert "Updated to" not in result.output
+    assert machine.installed() == OLD
 
 
 def test_packages_added_to_the_tool_are_kept(machine: Machine) -> None:
@@ -511,7 +515,14 @@ def test_the_update_installs_where_this_onex_is(
     )
     result = machine.run()
     assert result.exit_code == 0, result.output
-    assert machine.log("uv.dirs") == [str(machine.env.parent), str(launchers)]
+    # Amended 2026-12-24 (OMN-26620 AC228): uv works in a folder of its own on the same disk,
+    # and the result goes where this onex and its launcher are.
+    tools, links = (Path(line) for line in machine.log("uv.dirs"))
+    assert tools.parent == links.parent
+    assert tools.parent.parent == machine.env.parent.parent
+    assert not tools.parent.exists()
+    assert machine.installed() == NEW
+    assert (launchers / "onex").readlink() == machine.env / "bin/onex"
 
 
 def test_a_version_typed_another_way_is_still_the_version(machine: Machine) -> None:
@@ -559,55 +570,6 @@ def test_a_proxy_onex_cannot_use_is_said_plainly(
     assert "nothing was changed" in result.output.lower()
     assert "socksio" not in result.output
     assert machine.log("uv.log") == []
-
-
-def _way_back(machine: Machine) -> list[str]:
-    # Amended 2026-12-08 (OMN-26620 amendment 25, AC167): the way back names the person's tool
-    # folders, so it is kept in ~/.onex/logs/onex.log and no longer shown.
-    log = (machine.home / ".onex" / "logs" / "onex.log").read_text(encoding="utf-8")
-    line = " ".join(log.split()).split("Go back with: ", 1)[1]
-    return shlex.split(line)
-
-
-def test_the_way_back_names_the_uv_that_was_used(machine: Machine) -> None:
-    (machine.state / "command.broken").write_text("")
-    result = machine.run()
-    assert result.exit_code == 1, result.output
-    words = _way_back(machine)
-    uv = words.index(str(machine.path / "uv"))
-    assert words[uv + 1 : uv + 3] == ["tool", "install"]
-
-
-def test_the_way_back_can_be_pasted_as_it_is(
-    machine: Machine, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The printed way back reinstalls the old onex in the same place, with
-    the packages the person added, even when the uv path has a space."""
-    monkeypatch.delenv("UV_TOOL_DIR", raising=False)
-    monkeypatch.delenv("UV_TOOL_BIN_DIR", raising=False)
-    uv = machine.root / "my tools" / "uv"
-    machine.add_uv(uv)
-    monkeypatch.setenv("PATH", str(uv.parent))
-    launchers = machine.root / "elsewhere" / "bin"
-    (machine.env / "uv-receipt.toml").write_text(
-        '[tool]\nrequirements = [{ name = "omninode-onex", specifier = "==0.0.1.post2" },'
-        ' { name = "some-plugin", specifier = ">=1.0", extras = ["cli"] }]\n'
-        f'entrypoints = [{{ name = "onex", install-path = "{launchers}/onex" }}]\n'
-    )
-    (machine.state / "command.broken").write_text("")
-    result = machine.run()
-    assert result.exit_code == 1, result.output
-    words = _way_back(machine)
-    assert words[:3] == [
-        f"UV_TOOL_BIN_DIR={launchers}",
-        f"UV_TOOL_DIR={machine.env.parent}",
-        str(uv),
-    ], words
-    assert words[words.index("--with") : words.index("--with") + 2] == [
-        "--with",
-        "some-plugin[cli]>=1.0",
-    ]
-    assert words[-1] == f"omninode-onex=={OLD}"
 
 
 def test_a_socks_proxy_message_names_every_variable_that_sets_it(
