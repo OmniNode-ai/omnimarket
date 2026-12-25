@@ -148,6 +148,15 @@ settable_settings:
     key: "{environment}.{node}.{container}.limits.memory"
     path: "{environment}/{node}/{container}/limits/memory"
     document_model: "omnimarket.models.runtime_resources.model_runtime_resources_settings:ModelRuntimeResourcesSettings"
+  # OMN-27109: how long a runtime stop waits for the runs in flight. The runtime reads the record when its bus starts, so a
+  # set holds from the next start of a runtime; with no record its configured default holds. The pod's own stop limit must
+  # be longer than the stored number, or the pod is ended first.
+  - overlay_id: runtime_shutdown_drain
+    loader_asserted: false
+    key: drain_seconds
+    path: drain_seconds
+    document_model: "omnimarket.models.overlay_documents.model_runtime_shutdown_drain_overlay:ModelRuntimeShutdownDrainOverlay"
+    first_document: {}
   # OMN-26566: the scheduled workflow each delegation check is read from, held by three board readers. The overlay files may not
   # be edited for a setting, and none of these documents is loader listed, so the store holds no record until the first
   # ``document`` set creates it; after that one repository is set on its own, by check, probe, reading or scenario id.
