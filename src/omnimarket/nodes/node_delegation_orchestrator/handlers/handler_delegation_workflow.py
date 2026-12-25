@@ -161,6 +161,10 @@ from omnimarket.handlers.routing.customer_key_terminus import (
     CUSTOMER_PROVIDER_KEY_REJECTED_MESSAGE,
     EnumCustomerKeyRefusalReason,
 )
+from omnimarket.handlers.routing.delegation_backend_resolution import (
+    read_backend_row_reasoning_effort,
+    with_backend_reasoning_effort,
+)
 from omnimarket.handlers.routing.measured_correct_ceiling import (
     refuse_above_measured_correct_ceiling,
 )
@@ -997,6 +1001,12 @@ def _inference_error_failure_class(
     if provider_class is not None:
         return provider_class
     normalized = error_message.lower()
+    # OMN-18925: matched at the start only, before any marker that a URL or a
+    # server body could also contain.
+    if normalized.startswith(
+        f"{EnumDelegationFailureClass.UNEXPECTED_TOOL_FORMAT.value}:"
+    ):
+        return EnumDelegationFailureClass.UNEXPECTED_TOOL_FORMAT
     # OMN-25827: the inference effect refused the call locally because no
     # credential resolved for the route (``CredentialUnresolvedError``). No
     # provider answered, so this is never a rejected credential; its sentence
@@ -1539,6 +1549,7 @@ def _apply_attempt_thinking_settings(
     provider_request_options: dict[str, Any],
     prompt: str,
     model: str,
+    backend_ref: str,
 ) -> tuple[dict[str, Any], str]:
     """The settings store's values for this task class on this model, over the profile's (OMN-28277).
 
@@ -1554,6 +1565,11 @@ def _apply_attempt_thinking_settings(
         provider_request_options, prompt = apply_class_sampling(
             provider_request_options, prompt, scoped
         )
+    # OMN-18925: the backend row's own reasoning effort, as the local path sends
+    # it (OMN-26365); thinking off still removes it.
+    provider_request_options = with_backend_reasoning_effort(
+        provider_request_options, read_backend_row_reasoning_effort(backend_ref)
+    )
     if workflow.thinking_off_retry:
         provider_request_options = with_thinking_off(provider_request_options)
     workflow.sent_thinking_off = thinking_is_off(provider_request_options)
@@ -1849,6 +1865,7 @@ def _evaluate_compliance(
         provider_request_options,
         prompt,
         workflow.routing_decision.selected_model,
+        workflow.routing_decision.selected_backend_ref,
     )
     return [
         _build_model_inference_intent(
@@ -3661,7 +3678,11 @@ class HandlerDelegationWorkflow:
             task_type=workflow.request.task_type,
         )
         provider_request_options, prompt = _apply_attempt_thinking_settings(
-            workflow, provider_request_options, prompt, decision.selected_model
+            workflow,
+            provider_request_options,
+            prompt,
+            decision.selected_model,
+            decision.selected_backend_ref,
         )
         return [
             _build_model_inference_intent(
