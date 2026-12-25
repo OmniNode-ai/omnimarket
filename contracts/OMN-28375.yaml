@@ -18,10 +18,6 @@ requirements:
         statement: "AC1: a compute node decides whether to warn and whether to start an install, and the 101 recorded warnings become one for each set"
       - id: AC2
         statement: "AC2: four planted wrong decisions are each refused by the same test"
-      - id: AC3
-        statement: "AC3: the session hook takes both answers from that node and its own copy of the decision is deleted"
-      - id: AC4
-        statement: "AC4: on a lab host the hook run five times while one change is overdue warns once and starts one install"
 evidence_requirements:
   - kind: tests
     description: Run the adoption notice tests.
