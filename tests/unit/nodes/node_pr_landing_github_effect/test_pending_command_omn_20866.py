@@ -59,6 +59,7 @@ from tests.unit.nodes.node_pr_landing_orchestrator import (
 )
 from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     FixedGateFacts,
+    GoalAdmittedHandler,
     answer,
     landing_reader,
     only_request,
@@ -97,7 +98,7 @@ async def _dispatch_arm(
         load_contract_config(),
         queue_repos=frozenset({target.repository} if name == "enqueue_200" else set()),
     )
-    handler = HandlerPrLandingOrchestrator(
+    handler = GoalAdmittedHandler(
         reducer=HandlerPrLandingReducer(),
         arm_gate=HandlerPrArmGate(),
         gate_facts=FixedGateFacts(pass_every_head=True),
@@ -212,7 +213,10 @@ async def test_dispatch_requires_authorized_method_and_base(
     assert len(fake.sent) == 1
     assert isinstance(result, ModelPrLandingGithubFailed)
     assert result.correlation_id == sent.correlation_id
-    assert result.detail == "mutation_not_authorized"
+    # A target other than the frozen one is named by the frozen base check first.
+    assert result.detail == (
+        "mutation_not_authorized" if base == "dev" else "frozen triple moved: base_ref"
+    )
 
 
 @pytest.mark.parametrize("queue", [False, True])

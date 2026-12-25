@@ -158,9 +158,24 @@ event_bus:
     # OMN-20154: one observation per metered provider call on the live route,
     # folded by node_projection_provider_quota into provider_quota_state.
     - "onex.evt.omnimarket.provider-quota-observed.v1"
+    # OMN-27474 r6 G5: one usage call per model call of a cloud run, read by
+    # node_projection_usage_by_model_day (the local path folds the same calls in process).
+    - "onex.evt.omniintelligence.llm-call-completed.v1"
     # OMN-27474 AC28: the steps of a run this orchestrator finished, so a run
     # that entered through the gateway reaches the run-trace writer.
     - "onex.evt.omnimarket.delegation-run-step.v1"
+# OMN-26044: the runtime's discovery gate (omnibase_infra
+# runtime/auto_wiring/discovery.py, _contract_targets_active_runtime_packages)
+# skips a contract whose publish_topics reach a package domain outside
+# ONEX_ACTIVE_RUNTIME_PACKAGES, and cloud dev runs omnibase_infra,omnimarket.
+# The llm-call-completed publish topic above (omnimarket#8237) made the gate skip
+# this whole contract on dev from 2026-12-21T05:13Z: no dispatcher was registered
+# for onex.cmd.omnibase-infra.delegation-request.v1 and every request went to the
+# DLQ. This orchestrator only books its own model calls on that topic and owns
+# no omniintelligence surface, so it takes the per-contract hatch
+# node_gateway_batch_ingest_effect and node_event_emit_effect use.
+compatibility_publish_topics:
+  - "onex.evt.omniintelligence.llm-call-completed.v1"
 published_events:
   - event_type: "RoutingIntent"
     topic: "onex.cmd.omnibase-infra.delegation-routing-request.v1"
@@ -219,6 +234,11 @@ published_events:
   - event_type: "ProviderQuotaObserved"
     topic: "onex.evt.omnimarket.provider-quota-observed.v1"
     description: "One metered provider call and its capacity outcome, projected into provider_quota_state."
+  # OMN-27474 r6 G5: the terminal's model calls, one per attempt that reached a
+  # provider, booked into usage_by_model_day by the local rule.
+  - event_type: "UsageCallEvent"
+    topic: "onex.evt.omniintelligence.llm-call-completed.v1"
+    description: "One model call of a delegation run, with its own model, tokens, cost and usage source."
 state_machine:
   version: {major: 1, minor: 0, patch: 0}
   state_machine_name: delegation_orchestrator
@@ -585,9 +605,11 @@ metadata:
   related_tickets:
     - "OMN-7040"
 
-# OMN-27474 AC28: the orchestrator publishes a finished run's steps for the run-trace writer.
+# OMN-27474 r6 G5 and AC28: the terminal publishes each model call of a cloud run as a usage call.
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
     grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omniintelligence.llm-call-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omniintelligence.llm-call-completed.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-run-step.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-run-step.v1, operation: DESCRIBE}

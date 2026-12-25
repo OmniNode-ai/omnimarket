@@ -12,6 +12,10 @@ another set committed first: the command reads the store again and builds the wr
 ``max_attempts`` times. No reply within the timeout publishes the same write id again, which the store applies once.
 A request that names ``expected_revision`` (the revision its caller read the value from) is never built again: the store
 holding another revision refuses it, because the caller computed the value from that revision (OMN-24028).
+A request that names ``remove`` deletes the value at the declared key instead: the same read, revision check, model
+validation and audit row, and a write whose ``removed_paths`` makes the store drop the operator mark, so the next load
+fills the setting from the overlay home again (OMN-26495). A key that holds no value, and a removal the overlay's model
+refuses, are refused like any other set.
 A key the contract does not declare for that overlay, a value the overlay's model refuses, an overlay the store does not
 hold and a live record too old to trust are each refused with a typed error before anything is published.
 """
@@ -33,6 +37,8 @@ from omnimarket.handlers.overlay_store.setting_paths import (
     _Missing,
     escape_key,
     get_at,
+    paths_outside,
+    remove_at,
 )
 from omnimarket.handlers.overlay_store.setting_paths import (
     set_at as put_at,
@@ -75,6 +81,10 @@ class OverlayNotInStoreError(OverlaySettingSetRefusedError):
 
 class SettingParentMissingError(OverlaySettingSetRefusedError):
     """The live document has no mapping at the key's parent path."""
+
+
+class SettingNotStoredError(OverlaySettingSetRefusedError):
+    """A removal named a setting the store holds no value of."""
 
 
 class LiveRecordStaleError(OverlaySettingSetRefusedError):
@@ -223,6 +233,7 @@ class HandlerOverlaySettingSet:
                     write_id=str(write.write_id),
                     revision=reply.revision,
                     attempts=attempt,
+                    removed=request.remove,
                 )
             if request.expected_revision is not None:
                 # The caller's value was computed from the revision it named; building it again on a newer one would undo that.
@@ -247,6 +258,11 @@ class HandlerOverlaySettingSet:
         live = await self._reader.read_current(request.overlay_id)
         now = self._clock()
         if live is None:
+            if request.remove:
+                raise SettingNotStoredError(
+                    f"{request.overlay_id}: the store holds no record of this overlay, so there is no value of "
+                    f"{request.key} to remove; nothing was written"
+                )
             if request.expected_revision:
                 raise SettingBaseRevisionStaleError(
                     f"{request.overlay_id}: {request.key} was read at revision {request.expected_revision} and the read "
@@ -284,15 +300,37 @@ class HandlerOverlaySettingSet:
             )
             source_ref = str(live["source_ref"])
         document: dict[str, JsonValue] = copy.deepcopy(dict(live_document))
-        if spec.whole_document:
+        removed_paths: tuple[str, ...] = ()
+        previous_value: JsonValue
+        set_paths: tuple[str, ...]
+        if request.remove:
+            if spec.whole_document:
+                raise SettingValueInvalidError(
+                    f"{request.overlay_id}: {request.key} is the whole document and a record is never empty; "
+                    "nothing was written"
+                )
+            held = get_at(document, path)
+            if isinstance(held, _Missing):
+                raise SettingNotStoredError(
+                    f"{request.overlay_id}: the store holds no value of {request.key}; nothing was written"
+                )
+            previous_present = True
+            previous_value = copy.deepcopy(held)
+            remove_at(document, path)
+            if not document:
+                raise SettingValueInvalidError(
+                    f"{request.overlay_id}: {request.key} is the only setting of the document and a record is never "
+                    "empty; nothing was written"
+                )
+            set_paths = ()
+            removed_paths = (path,)
+        elif spec.whole_document:
             if not isinstance(request.value, dict):
                 raise SettingValueInvalidError(
                     f"{request.overlay_id}: {request.key} is the whole document and takes a mapping; nothing was written"
                 )
             previous_present = live is not None
-            previous_value: JsonValue = (
-                copy.deepcopy(document) if live is not None else None
-            )
+            previous_value = copy.deepcopy(document) if live is not None else None
             document = copy.deepcopy(request.value)
             set_paths = tuple(escape_key(k) for k in document)
         else:
@@ -317,12 +355,15 @@ class HandlerOverlaySettingSet:
                 {".".join(str(part) for part in err["loc"]) for err in exc.errors()}
             )
             raise SettingValueInvalidError(
-                f"{request.overlay_id}: {model.__name__} refuses the document with {request.key} set; "
+                f"{request.overlay_id}: {model.__name__} refuses the document with {request.key} "
+                f"{'removed' if request.remove else 'set'}; "
                 f"fields {fields}; nothing was written"
             ) from None
         set_at = max(now, live_loaded_at + timedelta(milliseconds=1))
         digest = document_digest(document)
-        operator_paths = tuple(sorted({*live_operator_paths, *set_paths}))
+        operator_paths = tuple(
+            paths_outside([*live_operator_paths, *set_paths], removed_paths)
+        )
         audit = ModelOverlaySettingAudit(
             overlay_id=request.overlay_id,
             key=request.key,
@@ -333,6 +374,7 @@ class HandlerOverlaySettingSet:
             new_value=request.value,
             document_digest=digest,
             set_at=set_at,
+            removed=request.remove,
         )
         write = ModelOverlayStoreWrite(
             overlay_id=request.overlay_id,
@@ -342,6 +384,7 @@ class HandlerOverlaySettingSet:
             loaded_by=request.actor,
             loaded_at=set_at,
             operator_paths=operator_paths,
+            removed_paths=removed_paths,
             write_id=self._write_id(),
             based_on_revision=int((live or {}).get("revision") or 0),
             audit=audit,

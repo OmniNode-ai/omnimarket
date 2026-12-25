@@ -5,6 +5,13 @@
 The script's logic is never reimplemented: this handler reads the issuer's overlay
 file path from the deployment overlay, runs the audit script with the overlay's paths and role, and parses
 what it prints into a typed result. No secret is read or printed; nothing is written.
+
+Two ways reach the broker, chosen by the overlay's ``issuer_container``. A named container runs every rpk call
+inside it (a host that runs the issuer under Docker). A null ``issuer_container`` runs rpk in this process's own
+environment, which must already carry the broker identity (``RPK_USER``, ``RPK_PASS``, ``RPK_ADMIN_HOSTS``, and
+``RPK_BROKERS``): a pod on the lab cluster, whose login the secret store node wrote from the settings store by
+reference (OMN-24239). The handler reads no setting and no value; when the script finds the identity absent it exits 1
+with no principal line, which is an audit error and never drift (see below).
 """
 
 from __future__ import annotations
@@ -30,6 +37,8 @@ from ..models.model_principal_grant_audit_result import (
 )
 
 OVERLAY_ENV = "OMNIMARKET_PRINCIPAL_GRANT_AUDIT_OVERLAY"
+# The overlay's optional section the secret store node reads to write the broker login's env file (OMN-24239).
+BROKER_LOGIN_SECTION = "broker_login"
 PRINCIPAL_RE = re.compile(
     r"^principal=(\S+) expected=(\d+) live=(\d+) missing=(\d+) extra=(\d+)$"
 )
@@ -77,8 +86,10 @@ def load_deployment_overlay() -> ModelPrincipalGrantAuditDeployment | None:
             "role",
             "timeout_seconds",
         }
-        if set(raw) != expected:
-            raise ValueError(f"overlay must contain exactly {sorted(expected)}")
+        if not expected <= set(raw) <= expected | {BROKER_LOGIN_SECTION}:
+            raise ValueError(
+                f"overlay must contain {sorted(expected)} and may add {BROKER_LOGIN_SECTION}"
+            )
         return ModelPrincipalGrantAuditDeployment(
             infra_checkout=raw["infra_checkout"],
             script=raw["script"],
@@ -170,9 +181,9 @@ class HandlerPrincipalGrantAudit:
             source,
             "--role",
             deployment.role,
-            "--rpk-container",
-            deployment.issuer_container,
         ]
+        if deployment.issuer_container is not None:
+            audit_argv += ["--rpk-container", deployment.issuer_container]
         if request.dry_run:
             steps.append(
                 ModelPrincipalGrantAuditStep(
@@ -235,7 +246,7 @@ class HandlerPrincipalGrantAudit:
                 extra_lines=tuple(extra_lines),
                 steps=tuple(steps),
             )
-        if audit.returncode == 1:
+        if audit.returncode == 1 and principals:
             return ModelPrincipalGrantAuditResult(
                 status="drift",
                 exit_code=1,

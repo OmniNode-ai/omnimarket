@@ -21,6 +21,10 @@ from omnimarket.inference.task_class_authority import (
 from omnimarket.inference.task_class_authority import (
     load_task_complexity_rubric as load_contract,
 )
+from omnimarket.models.model_code_job import ModelCodeInterface
+from omnimarket.nodes.node_routing_complexity_compute.handlers.code_size import (
+    measure_code_job,
+)
 from omnimarket.nodes.node_routing_complexity_compute.handlers.handler_complexity_scoring import (
     measure_text,
     score_features,
@@ -125,4 +129,20 @@ class HandlerRoutingComplexity:
                 fields=supplied,
                 classification=classification,
             )
-        return ModelRoutingClassification(classification=classification)
+        if request.code_interface is None:
+            return ModelRoutingClassification(classification=classification)
+        return self._sized(classification, request.code_interface)
+
+    def _sized(
+        self,
+        classification: ModelTrustedComplexityClassification,
+        interface: ModelCodeInterface,
+    ) -> ModelRoutingClassification:
+        """Add the size of work, the stored limit and whether the job fits it."""
+        measured = measure_code_job(interface, self._rubric["size_of_work"])
+        return ModelRoutingClassification(
+            classification=classification,
+            size_of_work=measured.size_of_work,
+            limit=measured.limit,
+            fit=measured.fit,
+        )

@@ -16,7 +16,9 @@ at the caller's deadline — never SUCCESS and never absence.
 from __future__ import annotations
 
 import ast
+import copy
 import json
+import subprocess
 from dataclasses import FrozenInstanceError, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -38,12 +40,19 @@ from scripts.ci.ci_summary_gate import (
     SKIPPABLE_GATE_JOBS,
     SOFT_ALLOWLIST,
     STRICT_GATE_JOBS,
+    CheckRunState,
     dedup_latest_check_runs,
     drop_superseded_skips,
     evaluate,
     evaluate_external,
+    evaluate_external_sweep,
+    replacement_run_in_flight,
 )
-from tests.unit.scripts.ci.registry_support import shipped_request, write_resolved
+from tests.unit.scripts.ci.registry_support import (
+    read_shipped,
+    shipped_request,
+    write_resolved,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 WORKFLOWS_DIR = REPO_ROOT / ".github" / "workflows"
@@ -810,6 +819,11 @@ def test_red_replay_deploy_gate_red_now_fails() -> None:
 # self-declared staged/deferred promotion, or an explicitly time-boxed
 # deferral with a stated follow-up condition.
 EXEMPT_CONTEXTS: dict[tuple[str, str], str] = {
+    ("hook-push-rehearsal.yml", "hook-push-rehearsal"): (
+        "OMN-17427 hook push rehearsal, a call to an omnibase_core reusable "
+        "workflow and not a required context of dev. This scan did not read it "
+        "until OMN-26815 gave its pull_request trigger a types list."
+    ),
     ("delegation-health-check.yml", "delegation-health-check"): (
         "OMN-25514: a dev signal that reads lab and stability verdicts, in no "
         "required list; it runs on schedule and push to dev, and a dated "
@@ -909,28 +923,9 @@ EXEMPT_CONTEXTS: dict[tuple[str, str], str] = {
         "installer run on Intel macOS after a push to dev; never on a pull "
         "request, so asserting it would wedge CI Summary."
     ),
-    ("pr-merged-publisher.yml", "publish-pr-merged"): (
-        "post-merge automation (if: pull_request.merged == true) — "
-        "structurally cannot gate the merge that already happened."
-    ),
     ("todo-audit-on-merge.yml", "todo-audit"): (
         "post-merge automation (if: pull_request.merged == true) — "
         "structurally cannot gate the merge that already happened."
-    ),
-    ("runtime-rebuild-trigger.yml", "changed-files"): (
-        "post-merge automation (if: pull_request.merged == true) — "
-        "structurally cannot gate the merge that already happened. It "
-        "collects the merged PR's changed-file list for the omnibase_infra "
-        "reusable publisher this workflow calls (OMN-18268), because a "
-        "reusable-workflow job cannot carry steps of its own."
-    ),
-    ("runtime-rebuild-trigger.yml", "trigger-rebuild"): (
-        "post-merge automation (if: pull_request.merged == true) — "
-        "structurally cannot gate the merge that already happened. It "
-        "publishes one redeploy-start command so the merge reaches the .201 "
-        "compose dev lane (rule 24(a), OMN-18268); its own convergence guard "
-        "and lab-pass receipt live in the called workflow and report on the "
-        "post-merge run, not on any PR."
     ),
     # --- self-declared staged / deliberately-deferred promotion.
     ("dep-health-gate.yml", "dep-health"): (
@@ -2697,10 +2692,11 @@ def test_prompt_cost_estimate_contract_workflow_reports_on_every_shape() -> None
     )
     triggers = _yaml_on_block(doc)
     assert set(triggers) == {"pull_request", "merge_group"}
-    assert not triggers["pull_request"]
+    # OMN-26815: activity types only; no branch or path filter.
+    assert set(triggers["pull_request"]) <= {"types"}
     job = doc["jobs"][PROMPT_COST_CONTEXT]
     assert job["name"] == PROMPT_COST_CONTEXT
-    assert "if" not in job
+    assert job.get("if") in (None, "${{ !github.event.pull_request.draft }}")
 
 
 # OMN-23505: the gate reads the registries the node resolved and holds no loader of them.
@@ -2764,7 +2760,10 @@ def test_registry_from_node_answer_is_what_the_gate_reads(tmp_path: Path) -> Non
 def test_registry_from_node_refusal_fails_the_gate_closed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    bad_overlay = {"Tessl Reviewer": {"mode": "no-such-mode", "reason": "x"}}
+    bad_overlay = {
+        "default_owner": "operator",
+        "Tessl Reviewer": {"mode": "no-such-mode", "reason": "x"},
+    }
     path = write_resolved(
         tmp_path / "resolved.json", shipped_request(check_modes_overlay=bad_overlay)
     )
@@ -2855,38 +2854,108 @@ class TestDelegationHealthCheckLeavesRequiredListsOmn25514:
         assert code == EXIT_SUCCESS, report
         assert DELEGATION_HEALTH_CONTEXT not in report
 
-    def test_a_merge_group_head_with_a_red_row_reads_green(
+    @pytest.mark.parametrize("event", ["pull_request", "merge_group"])
+    def test_outside_service_red_row_reads_green_and_names_owner(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
+        event: str,
     ) -> None:
+        # OMN-27674 (plan step S1b): the shipped overlay declares the context
+        # outside_service, so its red passes and is printed with service and owner.
         rows = [
             *self._required_rows(),
             _check_run(DELEGATION_HEALTH_CONTEXT, conclusion="failure"),
         ]
-        code, _ = self._main(tmp_path, monkeypatch, rows, "merge_group")
+        code, _ = self._main(tmp_path, monkeypatch, rows, event)
         report = capsys.readouterr().out
         assert code == EXIT_SUCCESS, report
-        # Layer 5 does not sweep a queue head; layer 4 no longer asks.
-        assert "default-deny sweep: not applicable to this event" in report
+        entry = read_shipped("ci_summary_external_check_modes.json")[
+            DELEGATION_HEALTH_CONTEXT
+        ]
+        named = [
+            line
+            for line in report.splitlines()
+            if DELEGATION_HEALTH_CONTEXT in line
+            and f"outside service {entry['service']}, owner {entry['owner']}" in line
+        ]
+        assert named, report
 
-    def test_a_pull_request_head_with_a_red_row_is_swept_like_any_other(
+    @pytest.mark.parametrize("event", ["pull_request", "merge_group"])
+    def test_head_overlay_cannot_declare_its_own_outside_service(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
+        event: str,
     ) -> None:
+        # Runs ci.yml's own restore line over a head whose overlay declares the
+        # check it turns red, then resolves what the workflow would resolve.
+        base = tmp_path / "tree"
+        head = base / ".ci-summary-head" / "scripts" / "ci"
+        head.mkdir(parents=True)
+        (base / "scripts" / "ci").mkdir(parents=True)
+        names = (
+            "ci_summary_sweep_exclusions.json",
+            "ci_summary_external_check_modes.contract.json",
+            "ci_summary_external_check_modes.json",
+        )
+        for name in names:
+            (base / "scripts" / "ci" / name).write_text(
+                json.dumps(read_shipped(name)), encoding="utf-8"
+            )
+        overlay = read_shipped("ci_summary_external_check_modes.json")
+        overlay["Unregistered Gate"] = {
+            "mode": "outside_service",
+            "owner": "self",
+            "service": "self",
+            "reason": "declared by the head",
+        }
+        (head / "ci_summary_external_check_modes.json").write_text(
+            json.dumps(overlay), encoding="utf-8"
+        )
+        (restore,) = [
+            step["run"]
+            for step in yaml.safe_load(CI_WORKFLOW.read_text())["jobs"]["ci-summary"][
+                "steps"
+            ]
+            if step.get("name") == "Restore head gate script"
+        ]
+        for token in restore.split()[1:-1]:
+            (base / token).write_text("", encoding="utf-8")
+        subprocess.run(restore, shell=True, check=True, cwd=base)
+        sweep, contract, modes = (
+            json.loads((base / "scripts" / "ci" / n).read_text()) for n in names
+        )
+        resolved = write_resolved(
+            tmp_path / "resolved.json",
+            shipped_request(
+                sweep_exclusions=sweep,
+                check_modes_contract=contract,
+                check_modes_overlay=modes,
+            ),
+        )
+        # Positive control: the same entry in the BASE overlay is admitted.
+        as_base = write_resolved(
+            tmp_path / "as_base.json",
+            shipped_request(check_modes_contract=contract, check_modes_overlay=overlay),
+        )
+        assert "failure" in gate.load_resolved_registry(as_base)[1]["Unregistered Gate"]
+        monkeypatch.setattr(gate, "REGISTRY_FILE", resolved)
+        assert "Unregistered Gate" not in gate.load_resolved_registry(resolved)[1]
         rows = [
             *self._required_rows(),
-            _check_run(DELEGATION_HEALTH_CONTEXT, conclusion="failure"),
+            _check_run("Unregistered Gate", conclusion="failure"),
         ]
-        code, _ = self._main(tmp_path, monkeypatch, rows, "pull_request")
+        code, _ = self._main(tmp_path, monkeypatch, rows, event)
         report = capsys.readouterr().out
-        assert code == EXIT_FAILURE, report
-        assert DELEGATION_HEALTH_CONTEXT in report
+        assert "outside service self" not in report
+        # Layer 5 judges pull_request heads only; a queue head is not swept.
+        expected = EXIT_FAILURE if event == "pull_request" else EXIT_SUCCESS
+        assert code == expected, report
 
-    def test_control_another_red_row_still_fails(
+    def test_control_an_undeclared_red_row_still_fails(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
@@ -3025,3 +3094,311 @@ class TestSupersessionWindowWaitsOnOwnJobsOmn16084:
             workflow_run_id=None,
         )
         assert gate.verdict_is_provisional(state, self.OBSERVED) is False
+
+
+# OMN-27895: CI Summary never counts its own run as the replacement in flight.
+#
+# Recorded case: omnimarket#8199. CI Summary job 155200975307 polled to its
+# 90-minute deadline while its printed summary said SUCCESS: a cancelled earlier
+# CI run left two rows named by their unexpanded matrix templates, and the gate's
+# own newer run counted as their replacement in flight. The fixture keeps the
+# recorded names, times, event, job id and verdict shape; run ids, workflow id
+# and the other job ids are stand-ins (the original payloads were not retained).
+
+MKT8199_FIXTURE = (
+    Path(__file__).resolve().parent
+    / "fixtures/omn27895_own_run/mkt8199_cancelled_placeholders.json"
+)
+MKT8199_TESTS_TEMPLATE = (
+    "Tests (Split ${{ matrix.split }}/${{ needs.detect-changes.outputs.split_count }})"
+)
+MKT8199_TUI_TEMPLATE = (
+    "TUI Pilot (OMN-27617) (Split ${{ matrix.group }}/${{ strategy.job-total }})"
+)
+
+
+def _mkt8199_case() -> tuple[
+    list[dict[str, object]], list[dict[str, object]], datetime, int
+]:
+    doc = json.loads(MKT8199_FIXTURE.read_text(encoding="utf-8"))
+    now = datetime.fromisoformat(doc["at"].replace("Z", "+00:00"))
+    return (
+        copy.deepcopy(doc["check_runs"]),
+        copy.deepcopy(doc["workflow_runs"]),
+        now,
+        int(doc["own_run_id"]),
+    )
+
+
+def _mkt8199_sweep(
+    rows: list[dict[str, object]],
+    runs: list[dict[str, object]],
+    now: datetime,
+    own: int,
+    *,
+    own_runs: bool = True,
+) -> tuple[int, str]:
+    return evaluate_external_sweep(
+        rows,
+        workflow_runs=runs,
+        now=now,
+        own_run_ids=frozenset({own}) if own_runs else frozenset(),
+    )
+
+
+def _mkt8199_state(
+    run_id: int, completed_at: str = "2026-12-18T13:09:41Z"
+) -> CheckRunState:
+    return CheckRunState(
+        name="Unregistered Gate",
+        status="completed",
+        conclusion="cancelled",
+        started_at="2026-12-18T13:09:41Z",
+        id=1,
+        completed_at=completed_at,
+        workflow_run_id=run_id,
+    )
+
+
+def test_own_run_recorded_case_replays_to_success_not_a_deadline_wait() -> None:
+    """Before the fix this read PENDING on every poll until the deadline."""
+    rows, runs, now, own = _mkt8199_case()
+    code, report = _mkt8199_sweep(rows, runs, now, own)
+    assert code == EXIT_SUCCESS, report
+    assert "awaiting an automatic replacement" not in report
+    assert "external sweep failures" not in report
+
+
+def test_the_gates_own_run_is_never_the_replacement_in_flight() -> None:
+    _rows, runs, _now, own = _mkt8199_case()
+    old = next(r["id"] for r in runs if r["id"] != own)
+    state = _mkt8199_state(int(str(old)))
+    assert replacement_run_in_flight(state, runs)
+    assert not replacement_run_in_flight(state, runs, own_run_ids=frozenset({own}))
+
+
+def test_another_newer_run_still_holds_when_the_own_run_is_excluded() -> None:
+    """A re-trigger that is not the gate's own run is still a replacement."""
+    _rows, runs, _now, own = _mkt8199_case()
+    old = int(str(next(r["id"] for r in runs if r["id"] != own)))
+    other = {**next(r for r in runs if r["id"] == own), "id": own + 5}
+    assert replacement_run_in_flight(
+        _mkt8199_state(old), [*runs, other], own_run_ids=frozenset({own})
+    )
+
+
+def test_a_row_of_the_gates_own_run_is_not_held_by_its_own_new_attempt() -> None:
+    _rows, runs, _now, own = _mkt8199_case()
+    own_run = next(r for r in runs if r["id"] == own)
+    own_run["run_started_at"] = "2026-12-18T14:30:00Z"
+    state = _mkt8199_state(own, completed_at="2026-12-18T14:25:00Z")
+    assert replacement_run_in_flight(state, runs)
+    assert not replacement_run_in_flight(state, runs, own_run_ids=frozenset({own}))
+
+
+class TestUnexpandedMatrixTemplateRowOmn27895:
+    """The own run alone no longer holds a row: the template rows need their own rule."""
+
+    def test_unexpanded_template_replaced_once_the_expanded_jobs_passed(self) -> None:
+        rows, runs, now, own = _mkt8199_case()
+        code, report = _mkt8199_sweep(rows, runs, now, own)
+        assert code == EXIT_SUCCESS, report
+        assert MKT8199_TESTS_TEMPLATE in report
+        assert MKT8199_TUI_TEMPLATE in report
+        assert "replaced by expanded jobs" in report
+
+    def test_unexpanded_template_still_held_while_an_expanded_job_runs(self) -> None:
+        rows, runs, now, own = _mkt8199_case()
+        running = next(r for r in rows if r["name"] == "Tests (Split 2/4)")
+        running.update(status="in_progress", conclusion=None, completed_at=None)
+        code, report = _mkt8199_sweep(rows, runs, now, own)
+        assert code == EXIT_PENDING, report
+        assert "external sweep failures" not in report
+
+    def test_unexpanded_template_fails_when_an_expanded_job_failed(self) -> None:
+        rows, runs, now, own = _mkt8199_case()
+        bad = next(r for r in rows if r["name"] == "Tests (Split 3/4)")
+        bad["conclusion"] = "failure"
+        code, report = _mkt8199_sweep(rows, runs, now, own)
+        assert code == EXIT_FAILURE, report
+        assert MKT8199_TESTS_TEMPLATE in report
+        assert "cancelled_without_replacement" in report
+
+    def test_unexpanded_template_fails_when_no_expanded_job_exists(self) -> None:
+        rows, runs, now, own = _mkt8199_case()
+        rows = [
+            r
+            for r in rows
+            if not str(r["name"]).startswith("Tests (Split ")
+            or r["name"] == MKT8199_TESTS_TEMPLATE
+        ]
+        code, report = _mkt8199_sweep(rows, runs, now, own)
+        assert code == EXIT_FAILURE, report
+        assert MKT8199_TESTS_TEMPLATE in report
+        assert "cancelled_without_replacement" in report
+
+    def test_unexpanded_template_fails_when_the_expanded_jobs_belong_to_another_workflow(
+        self,
+    ) -> None:
+        rows, runs, now, own = _mkt8199_case()
+        other_run = {**next(r for r in runs if r["id"] == own), "workflow_id": 7}
+        other_run.update(status="completed")
+        runs = [r for r in runs if r["id"] != own] + [other_run]
+        code, report = _mkt8199_sweep(rows, runs, now, own)
+        assert code == EXIT_FAILURE, report
+        assert "cancelled_without_replacement" in report
+
+    def test_unexpanded_template_fails_closed_without_the_head_workflow_run_index(
+        self,
+    ) -> None:
+        rows, _runs, now, own = _mkt8199_case()
+        code, report = evaluate_external_sweep(
+            rows, workflow_runs=None, now=now, own_run_ids=frozenset({own})
+        )
+        assert code == EXIT_FAILURE, report
+
+    def test_unexpanded_template_row_that_is_not_cancelled_is_not_replaced(
+        self,
+    ) -> None:
+        rows, runs, now, own = _mkt8199_case()
+        template = next(r for r in rows if r["name"] == MKT8199_TESTS_TEMPLATE)
+        template["conclusion"] = "failure"
+        code, report = _mkt8199_sweep(rows, runs, now, own)
+        assert code == EXIT_FAILURE, report
+        assert f"{MKT8199_TESTS_TEMPLATE} (failure)" in report
+
+
+class TestARealCancelledJobWithNoReplacementStillFailsOmn27895:
+    def test_a_named_cancelled_job_fails_with_only_the_own_run_newer(self) -> None:
+        rows, runs, now, own = _mkt8199_case()
+        old = int(str(next(r["id"] for r in runs if r["id"] != own)))
+        rows.append(
+            {
+                "id": 155100000099,
+                "name": "Unregistered Gate",
+                "status": "completed",
+                "conclusion": "cancelled",
+                "started_at": "2026-12-18T13:09:41Z",
+                "completed_at": "2026-12-18T13:09:41Z",
+                "html_url": f"https://github.com/OmniNode-ai/omnimarket/actions/runs/{old}/job/1",
+            }
+        )
+        code, report = _mkt8199_sweep(rows, runs, now, own)
+        assert code == EXIT_FAILURE, report
+        assert "Unregistered Gate (cancelled_without_replacement" in report
+
+    def test_the_same_job_was_held_before_the_fix_by_the_own_run(self) -> None:
+        rows, runs, now, own = _mkt8199_case()
+        old = int(str(next(r["id"] for r in runs if r["id"] != own)))
+        rows.append(
+            {
+                "id": 155100000099,
+                "name": "Unregistered Gate",
+                "status": "completed",
+                "conclusion": "cancelled",
+                "started_at": "2026-12-18T13:09:41Z",
+                "completed_at": "2026-12-18T13:09:41Z",
+                "html_url": f"https://github.com/OmniNode-ai/omnimarket/actions/runs/{old}/job/1",
+            }
+        )
+        # Without the own-run exclusion the poller's own run reads as the replacement.
+        code, _report = _mkt8199_sweep(rows, runs, now, own, own_runs=False)
+        assert code == EXIT_PENDING
+
+
+class TestWiredIntoTheProductionPollerOmn27895:
+    """``main`` passes ``--current-run-id`` through to the replacement check."""
+
+    @staticmethod
+    def _run_main(tmp_path: Path, own_flag: bool, *, real_cancelled: bool) -> int:
+        rows, runs, _now, own = _mkt8199_case()
+        old = int(str(next(r["id"] for r in runs if r["id"] != own)))
+        if real_cancelled:
+            rows.append(
+                {
+                    "id": 155100000099,
+                    "name": "Unregistered Gate",
+                    "status": "completed",
+                    "conclusion": "cancelled",
+                    "started_at": "2026-12-18T13:09:41Z",
+                    "completed_at": "2026-12-18T13:09:41Z",
+                    "html_url": f"https://github.com/OmniNode-ai/omnimarket/actions/runs/{old}/job/1",
+                }
+            )
+        # ``main`` reads the wall clock, which is hours past the recorded 13:09Z.
+        jobs: list[dict[str, object]] = [
+            {
+                "name": name,
+                "status": "completed",
+                "conclusion": "success",
+                "run_attempt": 1,
+            }
+            for name in (*gate.STRICT_GATE_JOBS, *gate.SKIPPABLE_GATE_JOBS)
+        ]
+        jobs.append(
+            {
+                "name": "Tests (Split 1/4)",
+                "status": "completed",
+                "conclusion": "success",
+                "run_attempt": 1,
+            }
+        )
+        jobs.append(
+            {
+                "name": gate.SELF_JOB_NAME,
+                "status": "in_progress",
+                "conclusion": None,
+                "run_attempt": 1,
+            }
+        )
+        external = [
+            {
+                "name": name,
+                "status": "completed",
+                "conclusion": "success",
+                "started_at": "2026-12-18T14:00:00Z",
+            }
+            for name in gate.EXPECTED_EXTERNAL_CONTEXTS
+        ]
+        files: dict[str, object] = {
+            "jobs.json": jobs,
+            "check_runs.json": {"check_runs": [*external, *rows]},
+            "head.json": runs,
+        }
+        for name, payload in files.items():
+            (tmp_path / name).write_text(json.dumps(payload), encoding="utf-8")
+        args = [
+            "--jobs-file",
+            str(tmp_path / "jobs.json"),
+            "--check-runs-file",
+            str(tmp_path / "check_runs.json"),
+            "--head-workflow-runs-file",
+            str(tmp_path / "head.json"),
+            "--event",
+            "pull_request",
+        ]
+        if own_flag:
+            args += ["--current-run-id", str(own)]
+        return gate.main(args)
+
+    def test_own_run_recorded_case_passes_with_the_current_run_id(
+        self, tmp_path: Path
+    ) -> None:
+        assert (
+            self._run_main(tmp_path, own_flag=True, real_cancelled=False)
+            == EXIT_SUCCESS
+        )
+
+    def test_own_run_does_not_clear_a_real_cancelled_job(self, tmp_path: Path) -> None:
+        assert (
+            self._run_main(tmp_path, own_flag=True, real_cancelled=True) == EXIT_FAILURE
+        )
+
+    def test_a_real_cancelled_job_is_held_by_the_own_run_without_the_flag(
+        self, tmp_path: Path
+    ) -> None:
+        """The flag is what stops the own run counting: this is the old behaviour."""
+        assert (
+            self._run_main(tmp_path, own_flag=False, real_cancelled=True)
+            == EXIT_PENDING
+        )

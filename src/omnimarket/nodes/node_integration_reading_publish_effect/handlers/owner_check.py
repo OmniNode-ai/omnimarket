@@ -29,13 +29,11 @@ _OPEN_CLAIM = re.compile(r"^OPEN-CLAIM lane=(?P<lane>\S+)")
 
 
 def _candidates(batch: ModelIntegrationReadingBatch) -> list[tuple[str, str]]:
-    """``(key, owner)`` of each unintegrated reading whose owner is neither empty nor a role."""
+    """``(key, owner)`` of each unintegrated reading whose owner is not a role; a blank owner is not one."""
     return [
         (reading.key, reading.owner)
         for reading in batch.readings
-        if reading.state in UNINTEGRATED_STATES
-        and reading.owner.strip()
-        and reading.owner not in CLOSED_ROLES
+        if reading.state in UNINTEGRATED_STATES and reading.owner not in CLOSED_ROLES
     ]
 
 
@@ -45,7 +43,7 @@ def owner_refusals(
     """One line per unintegrated reading whose owner is not a role and not a lane with an open CLAIM."""
     live = frozenset(open_claim_lanes)
     return tuple(
-        f"OWNER-NOT-LIVE: {key} names {owner}; "
+        f"OWNER-NOT-LIVE: {key} names {owner if owner.strip() else 'no owner'}; "
         "fix: name a role or a lane with an open CLAIM"
         for key, owner in _candidates(batch)
         if owner not in live
@@ -71,10 +69,9 @@ def check_owners(
     batch: ModelIntegrationReadingBatch,
     load_lanes: Callable[[], frozenset[str]],
 ) -> tuple[str, ...]:
-    """The refusals of the batch; the ledger is read only when some owner is neither a role nor empty."""
-    if not _candidates(batch):
-        return ()
-    return owner_refusals(batch, load_lanes())
+    """The refusals of the batch; the ledger is read only when some owner could be a lane."""
+    named = any(owner.strip() for _, owner in _candidates(batch))
+    return owner_refusals(batch, load_lanes() if named else ())
 
 
 __all__ = [

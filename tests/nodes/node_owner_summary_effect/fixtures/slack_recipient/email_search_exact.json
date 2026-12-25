@@ -1,0 +1,17 @@
+{
+  "_note": "The whole-email search found the user.",
+  "linear_email": "owner@example.test",
+  "linear_display_name": "Pillar Owner",
+  "attempts": [
+    {
+      "step": "email",
+      "query": "owner@example.test",
+      "candidates": [
+        {
+          "slack_id": "U0AAAA111",
+          "profile_email": "owner@example.test"
+        }
+      ]
+    }
+  ]
+}

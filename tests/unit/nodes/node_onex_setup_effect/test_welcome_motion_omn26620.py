@@ -79,9 +79,13 @@ def _home(
     async def load_usage() -> Any:
         return sup.no_usage()
 
-    return OnexTui(
+    the_app = OnexTui(
         root=_root, runner=sup.Backend(), load_status=status, load_usage=load_usage
     )
+    # Amended 2026-12-23 (OMN-26620 AC200: the motion ends after some seconds):
+    # these tests are about its frames, so its clock stands still.
+    the_app.welcome_motion.clock = lambda: 0.0
+    return the_app
 
 
 def _cells(the_app: OnexTui) -> list[list[tuple[str, str]]]:
@@ -122,7 +126,10 @@ async def test_m1_the_timer_starts_and_advances_frames() -> None:
         await start(pilot)
         assert the_app.welcome_motion.running
         tick, drawn = the_app.welcome_motion.frame, screen_lines(the_app)
-        await pilot.pause(0.8)
+        for _ in range(600):  # a busy computer draws it a little later
+            await pilot.pause(0.05)
+            if screen_lines(the_app) != drawn:
+                break
         assert the_app.welcome_motion.frame > tick
         assert screen_lines(the_app) != drawn
 

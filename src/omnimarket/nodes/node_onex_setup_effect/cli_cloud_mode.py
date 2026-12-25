@@ -329,7 +329,9 @@ def cloud_failure_line(err: str, where: str) -> str | None:
         return str(words["cloud_key_rejected"]).format(where=where)
     if CLOUD_OWN_LINES[4] in said:  # E17's onex CLI refusal, reached from the TUI
         return str(words[CLOUD_SIGN_IN_FIRST]).format(where=where)
-    return None
+    from omnimarket.handlers.gateway_prompt import TOO_LONG
+
+    return str(words["cloud_too_long"]) if TOO_LONG in said else None
 
 
 def cloud_reason_turns_off(reason: object) -> bool:

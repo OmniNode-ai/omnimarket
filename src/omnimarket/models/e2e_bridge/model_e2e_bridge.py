@@ -117,14 +117,21 @@ class ModelE2ePrLifecycleStart(BaseModel):
     """The start command for the PR lifecycle orchestrator, the fields the bridge sets.
 
     node_pr_lifecycle_orchestrator reads this as its ModelPrLifecycleStartCommand, which defaults
-    every field not named here. ``dry_run`` true keeps the sweep from arming or merging anything.
+    every field not named here, and whose defaults are every repository, every open PR and pass after
+    pass. So ``repos`` and ``pr_numbers`` are required here, one repository per command, and
+    ``loop_until_done`` is always false. ``dry_run`` true keeps the sweep from arming or merging.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     correlation_id: UUID
     run_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._-]+$")
-    dry_run: bool = False
+    repos: str = Field(
+        pattern=r"^[^/\s#,]+/[^/\s#,]+$", description="One repository slug, owner/name."
+    )
+    pr_numbers: tuple[int, ...] = Field(min_length=1)
+    loop_until_done: Literal[False] = False
+    dry_run: bool = True
     enable_auto_rebase: bool = True
     use_dag_ordering: bool = True
 

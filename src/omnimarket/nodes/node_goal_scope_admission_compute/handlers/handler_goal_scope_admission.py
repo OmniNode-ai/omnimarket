@@ -14,9 +14,8 @@ already read, and an unread ticket never admitted.
 
 from __future__ import annotations
 
-import re
-from collections.abc import Callable, Collection, Mapping
-from typing import Any, Literal
+from collections.abc import Callable, Collection
+from typing import Literal
 
 from omnimarket.models.goal_scope_admission import (
     ModelGoalAdmission,
@@ -25,23 +24,13 @@ from omnimarket.models.goal_scope_admission import (
     ModelTicketFacts,
     ModelTicketScope,
 )
-
-GOAL_TICKET = re.compile(r"\bOMN-\d+\b")
-GOAL_BODY_TICKET = re.compile(r"^[ \t]*Ticket:[ \t]*(OMN-\d+)\b", re.MULTILINE)
+from omnimarket.models.goal_scope_admission.declared_ticket import (
+    declared_ticket,
+)
 
 
 class _TicketUnreadError(Exception):
     """A ticket whose asked-for facts were not supplied: unread, never admitted, never a no."""
-
-
-def declared_ticket(facts: Mapping[str, Any]) -> str:
-    """The ticket a pull request declares: the first ticket its title names (the ``type(OMN-n): ...`` form every lane uses), else the
-    first ``Ticket: OMN-n`` line of its body, else ''. One ticket per pull request: a body that also names an umbrella does not
-    make the pull request a member of it."""
-    if match := GOAL_TICKET.search(str(facts.get("title") or "")):
-        return match.group(0)
-    match = GOAL_BODY_TICKET.search(str(facts.get("body") or ""))
-    return match.group(1) if match else ""
 
 
 def ticket_scope_verdict(

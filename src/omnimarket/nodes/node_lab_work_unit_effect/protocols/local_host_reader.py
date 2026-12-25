@@ -25,6 +25,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
+from omnimarket.models.model_environment_layout import ModelEnvironmentLayout
+
 _EXTRA_PATH = ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin")
 #: A pseudo-tool: present only when ``claude auth status`` reports ``loggedIn: true``. A binary on
 #: the PATH is not a login (a Mac's keychain is locked over ssh and the same binary reports logged
@@ -52,6 +54,10 @@ CPU_TEMP_TOOL_PREFIX = "cpu-temp-c:"
 #: a volume is past its high-water mark, which sits above the admission floor, so pool placement refuses new units there
 #: before the floor does. A host below the page mark advertises none. It rides ``tools`` for the same reason the lane guard does.
 DISK_WATERMARK_PAGE_TOOL = "disk-watermark:page"
+#: One pseudo-tool ``disk-watermark-volume:<text>`` per volume past its page mark, beside the one above (OMN-28162): the text names
+#: the mount, its free space, the space needed and the setting that holds the mark, so a refusal says all four. An older host
+#: advertises none, and its refusal then says only that a volume is past its mark.
+DISK_WATERMARK_VOLUME_TOOL_PREFIX = "disk-watermark-volume:"
 #: A pseudo-tool ``run-root-writable:true|false`` carrying whether this host's lab-run runs directory accepts a new run (OMN-23384).
 #: A read-only directory fails every lane's prepare step on the host (exit 70) while the host reads idle, so placement skips a host
 #: reading ``false``. A host whose directory does not exist yet advertises none (unread, never ``false``). It rides ``tools`` for the same
@@ -62,6 +68,10 @@ RUN_ROOT_WRITABLE_TOOL_PREFIX = "run-root-writable:"
 #: on a host that read its root; a host that advertises no marker (unread) stays placeable. They ride ``tools`` for the same reason the lane guard does.
 CLONE_ROOT_READ_TOOL = "clone-root:read"
 CLONE_WRITABLE_TOOL_PREFIX = "clone-writable:"
+#: Pseudo-tools ``test-env:<repo>:current`` and ``test-env:<repo>:stale`` (OMN-28225): a clone under the registry root that carries
+#: the contract's test requirements file has an environment, current when its interpreter runs and its stamp holds that file's sha256,
+#: else stale. A repo with no such clone advertises neither (unread). They ride ``tools`` for the same reason the lane guard does.
+TEST_ENVIRONMENT_TOOL_PREFIX = "test-env:"
 #: A pseudo-tool ``draining-until:<UTC ISO-8601 with trailing Z, seconds precision>`` carrying the moment a host's drain mark expires (OMN-24489).
 #: Present only while a mark is in force; a host with no mark advertises none. It rides ``tools`` for the same reason the lane guard does: a caller on an older
 #: omnimarket still parses the advertisement instead of dropping the host.
@@ -130,6 +140,40 @@ def read_clone_tools(registry_root: Path | None) -> list[str]:
     return tools
 
 
+def environment_reading_from_tools(tools: Iterable[str], repo: str) -> bool | None:
+    """True when ``repo``'s test environment reads current on the host, False when stale, None when the host did not read it."""
+    names = set(tools)
+    if f"{TEST_ENVIRONMENT_TOOL_PREFIX}{repo}:stale" in names:
+        return False
+    return True if f"{TEST_ENVIRONMENT_TOOL_PREFIX}{repo}:current" in names else None
+
+
+def read_environment_tools(
+    registry_root: Path | None, layout: ModelEnvironmentLayout
+) -> list[str]:
+    """One pseudo-tool per clone under ``registry_root`` that carries the requirements file; a clone that cannot be read gives none."""
+    if registry_root is None or not registry_root.is_dir():
+        return []
+    tools: list[str] = []
+    for entry in sorted(registry_root.iterdir()):
+        try:
+            requirements = entry / layout.requirements
+            if not (entry / ".git").exists() or not requirements.is_file():
+                continue
+            stamp = entry / layout.stamp
+            current = (
+                os.access(entry / layout.interpreter, os.X_OK)
+                and stamp.is_file()
+                and stamp.read_text(encoding="utf-8").strip()
+                == hashlib.sha256(requirements.read_bytes()).hexdigest()
+            )
+        except (OSError, UnicodeError):
+            continue
+        state = "current" if current else "stale"
+        tools.append(f"{TEST_ENVIRONMENT_TOOL_PREFIX}{entry.name}:{state}")
+    return tools
+
+
 def default_registry_root() -> Path | None:
     """The registry root of this host: ``$OMNI_HOME``; None (unread) when the host sets none."""
     configured = os.environ.get("OMNI_HOME")
@@ -144,6 +188,19 @@ def default_run_root() -> Path:
 def disk_watermark_paged(tools: Iterable[str]) -> bool:
     """Whether an advertisement carries the ``disk-watermark:page`` pseudo-tool."""
     return DISK_WATERMARK_PAGE_TOOL in tools
+
+
+def disk_watermark_reason(tools: Iterable[str]) -> str:
+    """The refusal of a host that advertises ``disk-watermark:page``: each volume past its mark, or the bare fact from an older host."""
+    volumes = [
+        tool[len(DISK_WATERMARK_VOLUME_TOOL_PREFIX) :]
+        for tool in tools
+        if tool.startswith(DISK_WATERMARK_VOLUME_TOOL_PREFIX)
+    ]
+    return "disk watermark: " + (
+        "; ".join(volumes)
+        or "a volume is past its page mark, so this host takes no new unit before the admission floor"
+    )
 
 
 def draining_until_from_tools(tools: Iterable[str]) -> datetime | None:
@@ -481,6 +538,7 @@ __all__ = [
     "CLONE_WRITABLE_TOOL_PREFIX",
     "CPU_TEMP_TOOL_PREFIX",
     "DISK_WATERMARK_PAGE_TOOL",
+    "DISK_WATERMARK_VOLUME_TOOL_PREFIX",
     "GH_LOGIN_TOOL",
     "LANE_GUARD_TOOL_PREFIX",
     "RUN_ROOT_WRITABLE_TOOL_PREFIX",
@@ -493,6 +551,7 @@ __all__ = [
     "default_registry_root",
     "default_run_root",
     "disk_watermark_paged",
+    "disk_watermark_reason",
     "draining_until_from_tools",
     "installed_lane_guards",
     "linux_cpu_temp_c",

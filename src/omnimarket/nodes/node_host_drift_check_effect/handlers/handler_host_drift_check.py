@@ -144,6 +144,16 @@ class HandlerHostDriftCheck:
                     subject=WATCHER_STATE_SYNC_SUBJECT,
                 )
             )
+        for limit in profile.limit_units:
+            live = seen.live_limits.get(limit.unit, {})
+            for name, value in sorted(seen.declared_limits.get(limit.unit, {}).items()):
+                if live.get(name) != value:
+                    findings.append(
+                        ModelDriftFinding(
+                            kind=EnumDriftKind.UNIT_LIMIT_DIFFERS,
+                            subject=f"{limit.unit} {name}: live {live.get(name, 'unread')}, declared {value}",
+                        )
+                    )
         if not seen.errors:
             declared_units = set(derived.systemd_units)
             for name in derived.systemd_units:

@@ -19,16 +19,23 @@ head stays CHECKS_PENDING so the next poll reads it again.
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
+import shlex
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import yaml
+from aiokafka.structs import TopicPartition
+from omnibase_infra.event_bus import kafka_transport
 from pydantic import BaseModel
 
+from omnimarket.events.topics import PR_LANDING_TRANSITIONED_TOPIC_V1
 from omnimarket.nodes.node_pr_arm_gate_compute.handlers.handler_arm_gate import (
     HandlerPrArmGate,
 )
@@ -80,10 +87,12 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.row_store impor
 from omnimarket.nodes.node_pr_landing_reducer.handlers.handler_pr_landing_reducer import (
     HandlerPrLandingReducer,
 )
+from omnimarket.protocols.protocol_bus_record_reader import BusReadUnavailableError
 from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     NODE_ID,
     T0,
     FixedGateFacts,
+    admit_goal,
     answer,
     only_request,
     requests_in,
@@ -185,6 +194,7 @@ async def _green_head_answer(
     recorded = _recorded(3639)
     pr, head = recorded["pr_number"], recorded["head_sha"]
     read = only_request(await handler.handle(_observed(pr, head)))
+    await admit_goal(handler, CANARY, pr, head)
     head_read = only_request(
         await handler.handle(answer(read, pr_state=_pr_state(pr, head)))
     )
@@ -902,3 +912,123 @@ def test_a_withheld_reason_rides_only_the_observation_it_was_read_for() -> None:
     assert "withheld_reason" in inspect.signature(_Leg.apply).parameters
     assert "withheld_reason" in inspect.signature(_Leg.apply_and_evaluate).parameters
     assert "withheld_reason" not in inspect.getsource(_Leg.__init__)
+
+
+# -------------------------------------- the dev-lane probe of the withheld reason
+
+_CONTRACT = Path(__file__).resolve().parents[4] / "contracts/OMN-20866.yaml"
+_PROBE_ITEMS = (
+    "dod-omn20866-deploy-withheld-reason-on-transitions",
+    "dod-omn20866-withheld-reason-by-bus-reader",
+)
+
+
+class _OneTopicBroker:
+    """A consumer over one partition. Like aiokafka, it learns partitions only by assignment."""
+
+    def __init__(self, topic: str, values: list[str]) -> None:
+        self._topic = topic
+        self._log = [
+            SimpleNamespace(offset=at, key=None, value=value.encode(), headers=())
+            for at, value in enumerate(values)
+        ]
+        self._at = 0
+        self._known = False
+
+    async def start(self) -> None:
+        return None
+
+    async def stop(self) -> None:
+        return None
+
+    async def topics(self) -> set[str]:
+        return {self._topic}
+
+    def partitions_for_topic(self, topic: str) -> set[int] | None:
+        return {0} if self._known else None
+
+    def assign(self, partitions: list[TopicPartition]) -> None:
+        return None
+
+    async def end_offsets(
+        self, partitions: list[TopicPartition]
+    ) -> dict[TopicPartition, int]:
+        self._known = True
+        return dict.fromkeys(partitions, len(self._log))
+
+    async def beginning_offsets(
+        self, partitions: list[TopicPartition]
+    ) -> dict[TopicPartition, int]:
+        return dict.fromkeys(partitions, 0)
+
+    def seek(self, partition: TopicPartition, offset: int) -> None:
+        self._at = offset
+
+    async def position(self, partition: TopicPartition) -> int:
+        return self._at
+
+    async def getmany(
+        self, *partitions: TopicPartition, timeout_ms: int, max_records: int | None
+    ) -> dict[TopicPartition, list[SimpleNamespace]]:
+        batch = self._log[self._at : self._at + (max_records or 500)]
+        self._at += len(batch)
+        return {partitions[0]: batch} if batch else {}
+
+
+def _probe_source(item_id: str) -> str:
+    contract = yaml.safe_load(_CONTRACT.read_text("utf-8"))
+    (item,) = [i for i in contract["dod_evidence"] if i["id"] == item_id]
+    (check,) = item["checks"]
+    argv = shlex.split(str(check["check_value"]))
+    assert argv[:5] == ["uv", "run", "--frozen", "python", "-c"]
+    return argv[5]
+
+
+def _probe_passes(
+    monkeypatch: pytest.MonkeyPatch,
+    values: list[str],
+    *,
+    item_id: str = _PROBE_ITEMS[1],
+    topic: str = PR_LANDING_TRANSITIONED_TOPIC_V1,
+) -> bool:
+    """The contract's own program and the real bus reader, over ``values``."""
+    monkeypatch.setenv("KAFKA_BOOTSTRAP_SERVERS", "broker.invalid:9092")
+    monkeypatch.setattr(
+        kafka_transport,
+        "create_offset_consumer",
+        lambda *_: _OneTopicBroker(topic, values),
+    )
+    try:
+        exec(compile(_probe_source(item_id), item_id, "exec"), {})
+    except (SystemExit, BusReadUnavailableError):
+        return False
+    return True
+
+
+def _transition_record(lab_head: str) -> str:
+    """The transition the real orchestrator publishes for #3639 with this lab pass."""
+    facts = FixedGateFacts(lab_heads=(lab_head,))
+    _, _, _, emitted = asyncio.run(_green_head_answer(facts))
+    (moved,) = _transitions(emitted)
+    return moved.model_dump_json()
+
+
+@pytest.mark.parametrize("item_id", _PROBE_ITEMS)
+def test_the_probe_passes_on_a_withheld_record_and_fails_without_one(
+    monkeypatch: pytest.MonkeyPatch, item_id: str
+) -> None:
+    withheld = _transition_record("9" * 40)
+    armed = _transition_record(_recorded(3639)["head_sha"])
+    assert _probe_passes(monkeypatch, [armed, withheld], item_id=item_id)
+    assert not _probe_passes(monkeypatch, [armed], item_id=item_id)
+
+
+def test_the_probe_fails_with_no_record_to_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    withheld = _transition_record("9" * 40)
+    armed = _transition_record(_recorded(3639)["head_sha"])
+    assert not _probe_passes(monkeypatch, [])
+    assert not _probe_passes(monkeypatch, [withheld], topic="another.topic.v1")
+    # Only the newest 500 records of a partition count, as the probe always has.
+    assert not _probe_passes(monkeypatch, [withheld, *[armed] * 500])

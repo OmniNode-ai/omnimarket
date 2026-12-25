@@ -56,6 +56,7 @@ from omnimarket.nodes.node_projection_work_ledger.handlers.work_ledger_citation 
 )
 from omnimarket.nodes.node_projection_work_ledger.handlers.work_ledger_history_files import (
     LedgerHistory,
+    head_row_stamp,
     read_ledger_history,
 )
 from omnimarket.nodes.node_projection_work_ledger.models.model_work_ledger_history import (
@@ -72,6 +73,7 @@ ROWS_TABLE = "omninode_internal.work_ledger_rows"
 CITATION_TABLE = "omninode_internal.ledger_line_citation"
 DEFAULT_LEDGER_ID = "rolling-work-ledger"
 DEFAULT_SCHEMA = "omninode_internal"
+HEAD_ROW_TYPE = "LEGACY"
 _ADVISORY_LOCK = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))"
 
 _FINGERPRINT = f"""
@@ -138,19 +140,31 @@ def plan_history_import(
     seen: set[str] = set()
     duplicates = 0
     unprojectable: list[str] = []
-    for ordinal, file_row in enumerate(history.rows, start=1):
+    # The pre-grammar head rows count up to 0, so no stored row's ordinal moves.
+    numbered = [
+        *enumerate(history.head_rows, start=1 - len(history.head_rows)),
+        *enumerate(history.rows, start=1),
+    ]
+    for ordinal, file_row in numbered:
         log_only = False
-        record: ModelWorkLedgerRowRecord | _LogOnlyRecord
-        try:
-            record = fold_row(
-                ModelWorkLedgerFoldRequest(
-                    raw_row=file_row.raw_row, ledger_id=ledger_id, source=IMPORT_SOURCE
-                )
-            ).row
-        except WorkLedgerFoldError:
-            record = _log_only_record(file_row.raw_row, ledger_id)
+        record: ModelWorkLedgerRowRecord | _LogOnlyRecord | _HeadRecord
+        if ordinal <= 0:
+            record = _HeadRecord(file_row.raw_row)
             unprojectable.append(record.row_id)
             log_only = True
+        else:
+            try:
+                record = fold_row(
+                    ModelWorkLedgerFoldRequest(
+                        raw_row=file_row.raw_row,
+                        ledger_id=ledger_id,
+                        source=IMPORT_SOURCE,
+                    )
+                ).row
+            except WorkLedgerFoldError:
+                record = _log_only_record(file_row.raw_row, ledger_id)
+                unprojectable.append(record.row_id)
+                log_only = True
         if record.row_id in seen:
             duplicates += 1
             continue
@@ -342,6 +356,20 @@ class _LogOnlyRecord:
 
 
 _TICKET_ID = re.compile(r"OMN-\d+")
+
+
+class _HeadRecord:
+    """The log fields of a pre-grammar row: its stamp and its text, no cells to read."""
+
+    __slots__ = ("raw_row", "row_id", "row_lane", "row_ts", "row_type", "tickets")
+
+    def __init__(self, raw_row: str) -> None:
+        self.raw_row = raw_row.strip()
+        self.row_id = work_ledger_row_id(raw_row)
+        self.row_ts = head_row_stamp(self.raw_row)
+        self.row_type = HEAD_ROW_TYPE
+        self.row_lane = None
+        self.tickets: tuple[str, ...] = ()
 
 
 def _log_only_record(raw_row: str, ledger_id: str) -> _LogOnlyRecord:

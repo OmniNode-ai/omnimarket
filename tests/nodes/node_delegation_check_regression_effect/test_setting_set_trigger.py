@@ -41,6 +41,7 @@ from omnimarket.nodes.node_delegation_check_regression_effect.handlers.handler_s
 )
 from omnimarket.nodes.node_delegation_check_regression_effect.models.model_check_regression import (
     EnumCheckRegressionOutcome,
+    ModelCheckRegressionResult,
 )
 from omnimarket.nodes.node_delegation_check_regression_effect.overlay import (
     DEFAULTS_PATH,
@@ -190,24 +191,17 @@ def test_the_target_is_a_setting_and_a_prod_target_is_refused() -> None:
     assert handler.handle(_audit()).outcome is EnumCheckRegressionOutcome.REFUSED
 
 
-def test_the_handler_constructs_with_no_arguments_and_fails_loudly_on_use() -> None:
-    """Auto-wiring builds the handler with no arguments; a missing dependency is a RuntimeError at use, never a silent skip."""
-    handler = HandlerCheckRegressionOnSettingSet()
-    with pytest.raises(RuntimeError, match="settings"):
-        handler.handle(_audit())
-
-
-@pytest.mark.parametrize("missing", ["settings", "runner", "history"])
-def test_each_missing_dependency_is_named_by_the_runtime_error(missing: str) -> None:
+@pytest.mark.parametrize("missing", ["runner", "history"])
+def test_each_missing_check_source_is_named_in_the_result(missing: str) -> None:
+    """A dependency not passed is built unread; the result names it and never reads as green."""
     kwargs: dict[str, Any] = {
         "settings": load_settings(DEFAULTS_PATH),
         "runner": _source(),
         "history": _source(),
     }
     del kwargs[missing]
-    handler = HandlerCheckRegressionOnSettingSet(**kwargs)
-    with pytest.raises(RuntimeError, match=missing):
-        handler.handle(_audit())
+    result = HandlerCheckRegressionOnSettingSet(**kwargs).handle(_audit())
+    assert result.failure.startswith(f"no-live-check-source: {missing} not supplied")
 
 
 def test_the_contract_handler_block_names_the_canonical_handler() -> None:
@@ -234,8 +228,9 @@ def test_the_trigger_handler_adds_no_type_ignore() -> None:
     assert "type: ignore" not in source
 
 
-async def test_the_real_class_wires_from_the_real_contract_and_an_audit_row_without_dependencies_fails_loudly(
+async def test_the_real_class_wires_from_the_real_contract_and_an_audit_row_is_handled_without_dependencies(
     caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     package = importlib.import_module(
         "omnimarket.nodes.node_delegation_check_regression_effect"
@@ -245,6 +240,17 @@ async def test_the_real_class_wires_from_the_real_contract_and_an_audit_row_with
         [Path(package.__file__).parent / "contract.yaml"]
     )
     assert not manifest.errors, manifest.errors
+    handled: list[str] = []
+    real_handle = HandlerCheckRegressionOnSettingSet.handle
+
+    def _record(
+        self: HandlerCheckRegressionOnSettingSet, request: ModelOverlaySettingAudit
+    ) -> ModelCheckRegressionResult:
+        result = real_handle(self, request)
+        handled.append(request.overlay_id)
+        return result
+
+    monkeypatch.setattr(HandlerCheckRegressionOnSettingSet, "handle", _record)
     bus = EventBusInmemory(environment="test", group="omn26652-trigger")
     await bus.start()
     try:
@@ -272,8 +278,5 @@ async def test_the_real_class_wires_from_the_real_contract_and_an_audit_row_with
     finally:
         await bus.close()
     del route_failure
-    assert any(
-        "RuntimeError: HandlerCheckRegressionOnSettingSet was built without"
-        in r.getMessage()
-        for r in caplog.records
-    ), "the missing dependencies did not fail loudly"
+    assert not [r.getMessage() for r in caplog.records], "dispatch logged an error"
+    assert handled == ["delegation_routing"]

@@ -43,6 +43,7 @@ from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     REPO,
     ArmingGate,
     FixedClassifier,
+    GoalAdmittedHandler,
     answer,
     merged,
     only_request,
@@ -84,9 +85,11 @@ MERGE = merged(datetime(2026, 12, 22, 0, 38, 50, tzinfo=UTC)).model_copy(
 
 
 def _handler(
-    store: InMemoryPrLandingRowStore, classifier: FixedClassifier
+    store: InMemoryPrLandingRowStore,
+    classifier: FixedClassifier,
+    cls: type[HandlerPrLandingOrchestrator] = GoalAdmittedHandler,
 ) -> HandlerPrLandingOrchestrator:
-    return HandlerPrLandingOrchestrator(
+    return cls(
         store=store,
         classifier=classifier,
         arm_gate=ArmingGate(),
@@ -456,7 +459,8 @@ async def test_watcher_redelivery_during_its_read_preserves_the_due_check(
     assert await cold.compare_and_set(
         observed.landing_key, 0, codec.decode(codec.encode(active))
     )
-    restarted = _handler(cold, FixedClassifier())
+    # The stored row already holds the judgment; a redelivery judges nothing.
+    restarted = _handler(cold, FixedClassifier(), cls=HandlerPrLandingOrchestrator)
     before = await cold.load(observed.landing_key)
     assert not (await restarted.handle_async(observed)).events
     assert await cold.load(observed.landing_key) == before

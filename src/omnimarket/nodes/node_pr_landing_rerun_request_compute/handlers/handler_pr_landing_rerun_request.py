@@ -7,14 +7,17 @@ no I/O, no model, no envelope: the same input gives the same answer.
 
 The rules, in the order one request meets them:
 
-1. The pull request is not open this tick, or its head is not the head the
-   requester saw the job fail on (``HEAD_MOVED``).
-2. The requested job is not among the tick's failed checks
+1. The tick read no facts for the pull request (``PR_NOT_READ``). The facts hold
+   only the pull requests the tick reads, so their absence says nothing about the
+   pull request's head or whether it is open.
+2. The pull request's head is not the head the requester saw the job fail on
+   (``HEAD_MOVED``).
+3. The requested job is not among the tick's failed checks
    (``JOB_NOT_FAILED``).
-3. A re-run of this job on this head was granted already (``DUPLICATE``).
-4. The head's granted re-runs have reached the overlay's per-head limit
+4. A re-run of this job on this head was granted already (``DUPLICATE``).
+5. The head's granted re-runs have reached the overlay's per-head limit
    (``LIMIT_REACHED``).
-5. Otherwise the re-run is granted (``RERUN``), counted with the answer's own.
+6. Otherwise the re-run is granted (``RERUN``), counted with the answer's own.
 """
 
 from __future__ import annotations
@@ -65,9 +68,12 @@ class HandlerPrLandingRerunRequest:
         if current is None:
             return _answer(
                 request,
-                EnumRerunVerdict.HEAD_MOVED,
+                EnumRerunVerdict.PR_NOT_READ,
                 reruns_on_head=0,
-                detail="the pull request is not open this tick",
+                detail=(
+                    "this tick read no facts for the pull request: the tick does "
+                    "not cover it, or it is not open; no re-run was decided"
+                ),
             )
         if current.head_sha != ask.head_sha:
             return _answer(

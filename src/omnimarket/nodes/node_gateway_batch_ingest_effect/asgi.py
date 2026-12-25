@@ -21,6 +21,7 @@ import yaml
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayNotFoundError
 from omnimarket.nodes.node_gateway_batch_ingest_effect.claims_issuer_jwks import (
     IssuerJwksClaims,
+    IssuerSelectedClaims,
 )
 from omnimarket.nodes.node_gateway_batch_ingest_effect.claims_jwks import LabJwksClaims
 from omnimarket.nodes.node_gateway_batch_ingest_effect.handlers.handler_gateway_batch_ingest import (
@@ -204,7 +205,7 @@ class BatchIngestApp:
                 return
             token = bearer_token(headers)
             try:
-                verified = self._claims.verify(token)
+                verified = await asyncio.to_thread(self._claims.verify, token)
             except ClaimsRefusedError as exc:
                 await self.respond(send, 401, {"error": exc.reason})
                 return
@@ -285,6 +286,19 @@ def claims_for(
     return LabJwksClaims(config)
 
 
+def door_claims(overlay: ModelBatchIngestOverlay) -> ProtocolTenantClaims:
+    """The one verifier both gateway doors judge a caller with, built from the record they share."""
+    first = claims_for(overlay.claims)
+    if overlay.sign_in_claims is None:
+        return first
+    return IssuerSelectedClaims(
+        {
+            overlay.claims.issuer: first,
+            overlay.sign_in_claims.issuer: claims_for(overlay.sign_in_claims),
+        }
+    )
+
+
 def create_app(
     *,
     overlay: ModelBatchIngestOverlay | None = None,
@@ -305,7 +319,7 @@ def create_app(
     prefix, ceiling = mount_ceiling()
     return BatchIngestApp(
         overlay=loaded,
-        claims=claims or claims_for(loaded.claims),
+        claims=claims or door_claims(loaded),
         bindings=bindings or OverlayBindings(loaded),
         publisher=publisher,
         path_prefix=prefix,
@@ -318,5 +332,6 @@ __all__ = [
     "OverlayBindings",
     "UnconfiguredApp",
     "create_app",
+    "door_claims",
     "mount_ceiling",
 ]

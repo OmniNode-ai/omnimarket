@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28010"
+title: "The ticketing node's read returns a ticket's state history so a reopen has a source"
+summary: >-
+  The read of one ticket gains state_history_read, state_history and state_history_unread_reason. The history is Linear's issue
+  history over all its pages, oldest first, one entry per transition. A history that could not be read is None and marked unread,
+  never an empty list. The live dev runtime read is another criterion, left unbound here.
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: ["public_api"]
+requirements:
+  - id: "req-omn28010-history"
+    statement: "the node's read of one ticket carries its state history and says whether it was read"
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: the ticketing node's read of one ticket returns its state history as a typed list, oldest first, one entry per transition with the from state, the to state and the instant, built from Linear's issue history -- falsifier: uv run pytest tests/nodes/node_linear_ticket_write_effect -q -k state_history"
+      - id: "AC2"
+        statement: "AC2: a ticket that never changed state returns an empty history marked read, and a ticket whose history the node could not read returns it marked unread, never an empty list -- falsifier: uv run pytest tests/nodes/node_linear_ticket_write_effect -q -k history_unread"
+      - id: "AC3"
+        statement: "AC3: a regression test built from a recorded Linear history response (a fixture file under tests/nodes/node_linear_ticket_write_effect/fixtures) of a ticket that went Done and back to In Progress returns that return as a transition with its instant -- falsifier: uv run pytest tests/nodes/node_linear_ticket_write_effect -q -k recorded_reopen"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28010-state-history"
+    description: "The read returns the transitions of every history page, oldest first. At the merge base the result has no state_history."
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_linear_ticket_write_effect -q -k state_history --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28010-history-unread"
+    description: "An unchanged ticket reads as an empty list marked read; every failed or partial read is None and marked unread."
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_linear_ticket_write_effect -q -k history_unread --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28010-recorded-reopen"
+    description: "A recorded Linear response of a ticket that went Done and back to In Progress returns that move with its instant."
+    source: "manual"
+    binds_ac: ["AC3"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_linear_ticket_write_effect -q -k recorded_reopen --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28010-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the state-history tests run through the lab work unit. The read of a live ticket on the dev
+      bus answers its history once the node runs this change.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28010 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_linear_ticket_write_effect/test_ticket_state_history.py -q --no-cov -p no:randomly"
+        cwd: "."

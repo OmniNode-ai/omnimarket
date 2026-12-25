@@ -30,17 +30,16 @@ from omnimarket.events import topics
 from omnimarket.handlers.bus_binding import outbox
 from omnimarket.handlers.bus_binding.guard_ports import local_guard_ports
 from omnimarket.handlers.bus_binding.select import (
+    append_then_settle,
     default_state_dir,
     open_bound_bus,
     positional_opener,
-    replay_outbox,
 )
 from omnimarket.handlers.work_ledger_consume.writer_principal_option import (
     split_writer_principals as _writer_principals,
 )
 from omnimarket.lab_work.bus import _bytes, _subscribe
 from omnimarket.lab_work.cli import _with_bus_options
-from omnimarket.models.bus_binding import EnumBusBinding
 from omnimarket.models.pr_handoff import (
     ModelPrHandoffAccepted,
     ModelPrHandoffFailed,
@@ -199,8 +198,12 @@ def append_command(
 
     state_dir = default_state_dir()
     # OMN-20275: a retry of a row whose first attempt got no answer keeps that attempt's request id and rows,
-    # so the serve answers duplicate and the acknowledgement does not repeat.
+    # so the serve answers duplicate and the acknowledgement does not repeat. The caller refuses a receipt for
+    # an id it did not ask with, so every receipt names the asked id, and the sent one as reused_request_id.
     request = outbox.first_attempt(state_dir, request)
+
+    def say(receipt: dict[str, object]) -> None:
+        click.echo(outbox.receipt_line(receipt, request_id, request.request_id))
 
     async def main() -> int:
         # OMN-20275: the lane overlay orders the bindings. A durable bus that fails its health read puts this
@@ -217,11 +220,7 @@ def append_command(
         ) as bound:
             if bound.decision.degraded:
                 queued = outbox.queue_request(state_dir, request)
-                click.echo(
-                    json.dumps(
-                        outbox.queued_receipt(queued, bound.decision), sort_keys=True
-                    )
-                )
+                say(outbox.queued_receipt(queued, bound.decision))
                 return 0
             caller = WorkLedgerAppendCaller(
                 bound.bus,
@@ -230,32 +229,24 @@ def append_command(
                 else bound_lane_principal(),
             )
             try:
-                if bound.decision.binding is EnumBusBinding.DURABLE:
-                    replay = await replay_outbox(
-                        bound,
-                        state_dir,
-                        lambda queued: caller.append(queued, timeout_s=timeout_s),
-                        guard=local_guard_ports(state_dir),
-                    )
-                    if replay.replayed or replay.duplicates or replay.refused:
-                        click.echo(
-                            f"bus-binding outbox replayed={replay.replayed} duplicates={replay.duplicates} "
-                            f"refused={replay.refused} remaining={replay.remaining}",
-                            err=True,
-                        )
-                receipt = await outbox.send_once(
-                    state_dir, request, caller.append, timeout_s
+                receipt = await append_then_settle(
+                    bound,
+                    state_dir,
+                    request,
+                    caller.append,
+                    timeout_s,
+                    guard=local_guard_ports(state_dir),
+                    answer=lambda sent: click.echo(
+                        sent.answering(request_id).model_dump_json()
+                    ),
+                    note=lambda line: click.echo(line, err=True),
                 )
             except TimeoutError:
-                click.echo(
-                    json.dumps(
-                        {"status": "pending", "request_id": str(request.request_id)}
-                    )
-                )
-                return 75
+                answer, code = outbox.unanswered(state_dir, request, request_id)
+                say(answer)
+                return code
             finally:
                 await caller.stop()
-        click.echo(receipt.model_dump_json())
         if receipt.status is EnumWorkLedgerAppendStatus.ERROR:
             return 70
         return receipt.exit_code

@@ -237,8 +237,10 @@ def test_the_rows_port_answers_depth_list_and_one_row_by_id(tmp_path: Path) -> N
 def test_a_declared_directory_reads_its_newest_dated_snapshot(tmp_path: Path) -> None:
     directory = tmp_path / "linear"
     directory.mkdir()
-    older = directory / "linear-snapshot-2026-11-20.json"
-    newer = directory / "linear-snapshot-2026-11-22.json"
+    # The names node_linear_snapshot_effect writes (OMN-19998): linear-<date>.json, with a text view beside it.
+    older = directory / "linear-2026-11-20.json"
+    newer = directory / "linear-2026-11-22.json"
+    text_view = directory / "linear-2026-11-22.txt"
     state = directory / "linear-snapshot-state.json"
     for path, ticket in ((older, "OMN-1"), (newer, "OMN-2")):
         path.write_text(
@@ -251,6 +253,8 @@ def test_a_declared_directory_reads_its_newest_dated_snapshot(tmp_path: Path) ->
             encoding="utf-8",
         )
     state.write_text("{}", encoding="utf-8")
+    text_view.write_text("not the snapshot", encoding="utf-8")
+    os.utime(text_view, (NOW, NOW))
     os.utime(older, (NOW - 500, NOW - 500))
     os.utime(newer, (NOW - 60, NOW - 60))
     os.utime(

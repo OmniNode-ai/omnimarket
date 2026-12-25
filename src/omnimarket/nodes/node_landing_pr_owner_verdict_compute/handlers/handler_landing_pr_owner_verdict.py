@@ -8,6 +8,8 @@ limit is refused and its age named; nothing is read from it.
 
 from __future__ import annotations
 
+import json
+from collections.abc import Mapping
 from datetime import UTC, datetime
 
 from omnimarket.nodes.node_landing_pr_owner_verdict_compute.models.model_landing_pr_owner_verdict import (
@@ -62,12 +64,66 @@ def _cells(reason: str | None) -> tuple[str, str]:
     return NO_OWNER, f"unread: reason {reason} is not mapped"
 
 
+def _short(key: object) -> str:
+    return str(key).rsplit("/", 1)[-1]
+
+
+def _tick(
+    request: ModelLandingPrOwnerVerdictRequest,
+) -> ModelLandingPrOwnerVerdictRequest:
+    """Fill the request from its tick_line (keys ``Org/repo#n`` read as ``repo#n``)."""
+    try:
+        line = json.loads(request.tick_line)
+    except ValueError:
+        line = None
+    if not isinstance(line, dict) or not isinstance(line.get("ts"), str):
+        raise ValueError("tick_line is not one ticks.jsonl line with a ts")
+
+    def table(value: object) -> dict[str, str]:
+        return (
+            {_short(k): str(v) for k, v in value.items()}
+            if isinstance(value, Mapping)
+            else {}
+        )
+
+    classes = line.get("landing_classes")
+    deferred = classes.get("deferred") if isinstance(classes, Mapping) else None
+    return request.model_copy(
+        update={
+            "tick_at": line["ts"],
+            "pr_reasons": table(line.get("pr_reasons")),
+            "worker_gated": table(line.get("worker_gated")),
+            "leases": table(line.get("leases")),
+            "deferred": [_short(p) for p in deferred or []],
+        }
+    )
+
+
 class HandlerLandingPrOwnerVerdict:
     """Maps one controller tick to the owner and action cells of each PR."""
 
     def handle(
         self, request: ModelLandingPrOwnerVerdictRequest
     ) -> ModelLandingPrOwnerVerdictResult:
+        if request.tick_line:
+            request = _tick(request)
+        if (
+            request.copy_newest_at
+            and request.controller_newest_at
+            and request.copy_newest_at < request.controller_newest_at
+        ):
+            return ModelLandingPrOwnerVerdictResult(
+                status="stale",
+                age_seconds=int(
+                    (
+                        _at(request.controller_newest_at) - _at(request.copy_newest_at)
+                    ).total_seconds()
+                ),
+                refusal=(
+                    f"the ticks.jsonl copy ends at {request.copy_newest_at}, older than "
+                    f"the controller host's {request.controller_newest_at}; read the controller host's file"
+                ),
+            )
         age = int((_at(request.now) - _at(request.tick_at)).total_seconds())
         if age > request.max_age_seconds or age < 0:
             return ModelLandingPrOwnerVerdictResult(

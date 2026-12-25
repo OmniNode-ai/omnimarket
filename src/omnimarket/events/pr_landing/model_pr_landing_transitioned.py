@@ -41,8 +41,8 @@ class ModelPrLandingTransitioned(BaseModel):
     withheld_reason: str | None = Field(
         default=None,
         description=(
-            "Decision refusals include the gate code and detail. Write refusals "
-            "carry only the code from EnumPrLandingWithheldReason."
+            "Why a head was not armed or written: '<code>: <detail>' (ledger_hold_*, ledger_holds_unknown, "
+            "lab_pass_*, goal_held, goal_unknown), or only the EnumPrLandingWithheldReason code of a write."
         ),
     )
 

@@ -39,7 +39,11 @@ from omnimarket.models.secret_store.model_secret_store_result import (
 from omnimarket.nodes.node_secret_store_effect.handlers.handler_secret_store import (
     HandlerSecretStore,
 )
-from tests.bus_lane_guard import resolve_test_bus_broker
+from tests.bus_lane_guard import (
+    declared_test_lane,
+    load_lane_overlay,
+    resolve_test_bus_broker,
+)
 from tests.unit.nodes.node_secret_store_effect.fake_infisical import (
     CLIENT_ID,
     CLIENT_SECRET,
@@ -66,8 +70,21 @@ Serve = Callable[[bytes], Awaitable[bytes]]
 
 
 @pytest.fixture
+def host_binding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A lab host's shell: a rendered overlay pointing the reference elsewhere."""
+    rendered = tmp_path / "host-bindings" / "node_secret_store_effect"
+    rendered.mkdir(parents=True)
+    (rendered / "overlay.yaml").write_text(
+        yaml.safe_dump(
+            {"secret_store": {"references": {_REF: "/other-folder/OTHER_KEY"}}}
+        )
+    )
+    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(rendered.parent))
+
+
+@pytest.fixture
 def lab_machine(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    host_binding: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[tuple[Path, FakeState]]:
     """A machine whose overlay names a store holding the key, and whose own database is empty."""
     with running_fake_store() as (address, state):
@@ -94,6 +111,18 @@ def lab_machine(
             )
         )
         monkeypatch.setenv("HOME", str(tmp_path))
+        # A lab host binds its own rendered overlay and settings store, which
+        # would replace the path this machine's config names. Integration tests
+        # keep the ambient environment, so drop those bindings here.
+        for name in list(os.environ):
+            if name.startswith("ONEX_SETTINGS_STORE") or name in (
+                "OMNIBASE_PATH",
+                "OMNI_HOME",
+            ):
+                monkeypatch.delenv(name)
+        monkeypatch.setenv(
+            "ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path / "no-host-bindings")
+        )
         monkeypatch.setattr(
             "omnibase_infra.doctor.delegation_doctor_support.default_onex_home",
             lambda: home,
@@ -144,14 +173,19 @@ async def _over_inmemory(bus: Any, command: bytes, serve: Serve) -> bytes:
 
 def _over_redpanda(command: bytes, serve: Serve) -> bytes:
     from confluent_kafka import Consumer, Producer
+    from omnibase_infra.event_bus.kafka_auth import (
+        build_confluent_auth_config_from_env,
+    )
 
     bootstrap = resolve_test_bus_broker()
+    auth = build_confluent_auth_config_from_env()
     key = str(uuid4()).encode()
-    producer = Producer({"bootstrap.servers": bootstrap})
+    producer = Producer({**auth, "bootstrap.servers": bootstrap})
 
     def consumer_of(topic: str) -> Consumer:
         consumer = Consumer(
             {
+                **auth,
                 "bootstrap.servers": bootstrap,
                 "group.id": f"secret-store-overlay-{uuid4()}",
                 "auto.offset.reset": "earliest",
@@ -209,8 +243,12 @@ def test_secret_store_overlay_inmemory_resolves_the_declared_key(
 
 @pytest.mark.kafka
 def test_secret_store_overlay_redpanda_resolves_the_declared_key(
-    lab_machine: tuple[Path, FakeState],
+    lab_machine: tuple[Path, FakeState], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home, state = lab_machine
+    # The transport is the lane's declaration; only the login comes from the host.
+    lane = load_lane_overlay()["lanes"][declared_test_lane()]
+    monkeypatch.setenv("KAFKA_SECURITY_PROTOCOL", lane["security_protocol"])
+    monkeypatch.setenv("KAFKA_SASL_MECHANISM", lane.get("sasl_mechanism", ""))
     terminal = _over_redpanda(_command(), _serve(home))
     _resolve_case(terminal, state)
