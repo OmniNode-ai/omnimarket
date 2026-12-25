@@ -569,6 +569,14 @@ settable_settings:
     document_model: "omnimarket.nodes.node_delegate_skill_orchestrator.models.model_handler_execution_budget:ModelDelegationReaperConfig"
     first_document: {}
     whole_document: true
+  # OMN-27465: a site's per-class delegation execution budget. With no record, or no entry for a class, the task class
+  # contract holds. A changed entry is read by the next budget resolution.
+  - overlay_id: delegation_budgets
+    loader_asserted: false
+    key: execution_budgets.{task_class}
+    path: execution_budgets/{task_class}
+    document_model: "omnimarket.models.delegation.model_execution_budget_overlay:ModelExecutionBudgetOverlay"
+    first_document: {execution_budgets: {}}
   # OMN-28167: the delegate skill's time budget. A record replaces the measured default of
   # configs/delegation_limits.v1.yaml at the next runtime start; with no record the default holds.
   - overlay_id: delegate_skill_time_budget
