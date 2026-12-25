@@ -30,57 +30,19 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.models.model_codegen_spec import ModelCodegenSpec, ModelDecisionFrame
+
 
 class EnumCodegenStatus(StrEnum):
     """Terminal disposition of a hybrid-codegen run."""
 
     COMPLETED = "completed"
+    REJECTED_SPEC = "rejected_spec"
+    REJECTED_GENERATION = "rejected_generation"
     REJECTED_VALIDATION = "rejected_validation"
     REJECTED_TYPECHECK = "rejected_typecheck"
     REJECTED_CONTRACT_LINT = "rejected_contract_lint"
     REJECTED_HANDLER_TEST = "rejected_handler_test"
-
-
-class ModelCodegenSpec(BaseModel):
-    """The factory input: a declarative description of the node to generate."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    node_name: str = Field(min_length=1, description="PascalCase node class name.")
-    namespace: str = Field(min_length=1, description="Contract namespace.")
-    archetype: str = Field(
-        min_length=1, description="compute | effect | reducer | orchestrator."
-    )
-    base_class: str = Field(
-        default="NodeCompute", description="Base class the generated class inherits."
-    )
-    handler_method: str = Field(
-        default="handle", description="Required handler method name."
-    )
-    description: str = Field(default="", description="Folded into contract metadata.")
-    prompt_hint: str = Field(default="", description="Extra LLM prompt guidance.")
-    target_root: str = Field(
-        default="", description="Directory the generated files are written under."
-    )
-    correlation_id: str = Field(
-        default="",
-        description=(
-            "Run identity copied from the dispatch envelope at the def-B boundary "
-            "so the envelope-free orchestrator can seed reducer state."
-        ),
-    )
-    handler_test_source: str = Field(
-        default="",
-        description=(
-            "One test per generated handler (OMN-21153): a pytest module "
-            "exercising the generated class. The factory's acceptance control "
-            "runs it against the generated handler and against a stubbed "
-            "mutant of it, and accepts the handler only when the test passes "
-            "the real handler and fails the mutant. It imports the generated "
-            "handler from the top-level package the control lays out "
-            "(node_<stem>.handlers.handler_<stem>)."
-        ),
-    )
 
 
 class ModelGeneratedFile(BaseModel):
@@ -109,7 +71,8 @@ class ModelCodegenPipelineState(BaseModel):
             "construction that never crosses the bus."
         ),
     )
-    source_text: str = Field(default="", description="Generated source; set post-llm.")
+    source_text: str = Field(default="", description="Handler module; set post-llm.")
+    models_source: str = Field(default="", description="Models module; set post-llm.")
     contract_yaml: str = Field(
         default="", description="Serialized contract; set post-serialize."
     )
@@ -240,14 +203,16 @@ class ModelLlmGenerateCommand(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     state: ModelCodegenPipelineState
+    frame: ModelDecisionFrame
 
 
 class ModelLlmGenerateResult(BaseModel):
-    """llm EFFECT output — state.source_text populated."""
+    """llm EFFECT output — state.source_text populated, or the answer refused."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     state: ModelCodegenPipelineState
+    refusals: tuple[str, ...] = ()
 
 
 class ModelCodegenValidationOutcome(BaseModel):
@@ -397,7 +362,6 @@ __all__ = [
     "ModelCodegenHandlerTestResult",
     "ModelCodegenPipelineState",
     "ModelCodegenSerializeOutcome",
-    "ModelCodegenSpec",
     "ModelCodegenTypecheckOutcome",
     "ModelCodegenValidationOutcome",
     "ModelContractAssemblyRequestSeam",
