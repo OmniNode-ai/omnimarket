@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28335
+title: "A record that arrives twice is counted once, and a missed credential row is published on the second delivery"
+summary: >-
+  Declares skill_execution_snapshots in the application relation ownership manifest, so that the omnibase_infra pull
+  request vendoring the applied-records column passes the application database domain gate. The rest of the ticket
+  stays open.
+delivers: [AC28335001]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28335-snapshot-ownership
+    statement: The altered totals table has one declared owner, so its vendored column migration can land.
+    acceptance:
+      - id: AC28335001
+        statement: "skill_execution_snapshots is declared exactly once in the ownership manifest, naming its create migration"
+evidence_requirements:
+  - kind: tests
+    description: Run the ownership declaration test.
+    command: uv run --frozen pytest tests/test_omn28335_skill_execution_snapshots_ownership_declared.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28335-snapshot-ownership
+    description: The manifest declares skill_execution_snapshots exactly once with its create migration.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC28335001]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_omn28335_skill_execution_snapshots_ownership_declared.py -q --no-cov -n 0 -p no:randomly
+        cwd: .

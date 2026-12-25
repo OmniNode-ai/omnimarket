@@ -234,6 +234,14 @@ db_io:
       migration: src/omnimarket/nodes/node_projection_skill_lifecycle/migrations/0001_create_skill_executions.sql
       access: write
       role: skill_executions
+    # OMN-28335: one row per skill, repository and minute, written by
+    # node_projection_skill_executions. TENANT data under row level security.
+    - name: skill_execution_snapshots
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_skill_executions/migrations/0001_create_skill_execution_snapshots.sql
+      access: write
+      role: skill_executions_aggregate
     # OMN-23865: newest host disk reading per host and class, and per host and volume.
     - name: host_disk_class
       database_ref: application
