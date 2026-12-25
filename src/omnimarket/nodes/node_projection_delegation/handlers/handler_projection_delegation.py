@@ -92,6 +92,9 @@ from omnimarket.nodes.node_projection_delegation.handlers.cloud_run_prompt_store
     held_prompt_for_terminal,
     request_tenant,
 )
+from omnimarket.nodes.node_projection_delegation.handlers.delegation_coercion import (
+    _redact_stored_text,
+)
 from omnimarket.nodes.node_projection_delegation.handlers.handler_budget_state import (
     ModelDelegationBudgetStateEvent,
     materialize_budget_state,
@@ -660,7 +663,7 @@ class HandlerProjectionDelegation:
         written = db.upsert_returning(
             TABLE,
             CONFLICT_KEY,
-            _unpriced_cost_as_null(row),
+            _stored_row(row),
             insert_only_columns=insert_only_columns,
             sql_expression_columns=WRITE_ATTESTATION_COLUMNS,
             returning=tuple(
@@ -804,16 +807,16 @@ class HandlerProjectionDelegation:
         OMN-27557: a boundary failure terminal (a failure_code and no
         task_type) is counted and acknowledged here, before the database
         adapter is read, a model is built or the dispatch can raise into the
-        dead letter route. Every other delivery is timed.
+        dead letter route. Every delivery is timed, acknowledged ones too.
         """
-        if acknowledge_boundary_failure_terminal(
-            input_data, node="node_projection_delegation_dispatch"
-        ):
-            return ModelProjectionResult().model_dump(mode="json")
         with log_delivery_duration(
             "node_projection_delegation_dispatch",
             str(input_data.get("_event_type", "")),
         ):
+            if acknowledge_boundary_failure_terminal(
+                input_data, node="node_projection_delegation_dispatch"
+            ):
+                return ModelProjectionResult().model_dump(mode="json")
             return self._handle_delivery(input_data)
 
     def _handle_delivery(self, input_data: dict[str, object]) -> dict[str, object]:
@@ -2925,6 +2928,11 @@ def _keep_stored_attempt_history(
 
 def _is_blank(value: object) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _stored_row(row: dict[str, object]) -> dict[str, object]:
+    """The row as both writers store it: unpriced cost as NULL, secrets redacted."""
+    return _redact_stored_text(_unpriced_cost_as_null(row))
 
 
 def _unpriced_cost_as_null(row: dict[str, object]) -> dict[str, object]:

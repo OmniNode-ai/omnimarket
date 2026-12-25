@@ -25,6 +25,7 @@ from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_shell import HintLine
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from tests.unit.nodes.node_onex_setup_effect import dplus_support as sup
+from tests.unit.nodes.node_onex_setup_effect import tui_parts
 
 __all__ = ["offline"]
 offline = sup.offline
@@ -46,6 +47,12 @@ _NAMED |= {"delete"}
 # Amended 2026-12-08 (OMN-19998): f2 is the one spelling of the debug drawer's
 # toggle (cli_tui.py), so it is a standard name.
 _NAMED |= {"f2"}
+# Amended 2026-12-23 (OMN-26620 AC202, the operator's choice): @ chooses a file for the
+# task being typed, with one spelling.
+_NAMED |= {"@"}
+# Amended 2026-12-24 (OMN-26620 AC201, the operator's choice): + starts a follow-up,
+# with one spelling.
+_NAMED |= {"+"}
 _KEY = re.compile(r"^(?:ctrl\+[a-z]|[a-z])$")
 #: How a hint's key is pressed.
 _PRESS = {
@@ -120,7 +127,7 @@ def test_one_spelling_per_key() -> None:
 
 def _bound() -> set[str]:
     keys = set()
-    for path in _FOLDER.glob("cli_*.py"):
+    for path in {*_FOLDER.glob("cli_*.py"), *tui_parts.FILES}:
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "Binding":
                 first = node.args[0]
@@ -154,6 +161,48 @@ def test_every_listed_key_is_bound() -> None:
         if _KEY.match(key) and key not in bound
     ]
     assert not missing, missing
+
+
+def _with_a_past_task(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Amended 2026-12-06 (OMN-26620 Amendment 23, item 41): the Resume page has its search
+    and its list only when there are past tasks."""
+    from datetime import UTC, datetime
+
+    from omnimarket.nodes.node_onex_setup_effect.cli_history import PastTask
+
+    task = PastTask(
+        at=datetime(2026, 12, 4, 9, 0, tzinfo=UTC),
+        prompt="explain a regex",
+        answer="done",
+        model="Qwen3.8-27B",
+        ok=True,
+        saved_usd=None,
+    )
+    monkeypatch.setattr(cli_tui, "read_history", lambda: (task,))
+
+
+@pytest.mark.parametrize("page", [*_PAGES, "privacy"])
+async def test_every_key_listed_for_a_page_is_bound_there(
+    page: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """K4: the ? page named four keys to scroll the Dashboard, which has no more to scroll."""
+    _with_a_past_task(monkeypatch)
+    listed = [
+        pressed
+        for group in tui_design().keys
+        if group.page == {"theme": "themes"}.get(page, page)
+        for key, _ in group.rows
+        for pressed in (("up", "down") if key == "↑↓" else (_PRESS.get(key, key),))
+    ]
+    app = sup.app()
+    async with app.run_test(size=(140, 44)) as pilot:
+        await sup.start(pilot)
+        await sup.command(pilot, page)
+        await sup.settle(pilot, 12)
+        assert len(app.screen_stack) > 1, page
+        bound = set(app.screen.active_bindings)
+    assert listed
+    assert not [key for key in listed if key not in bound]
 
 
 def _state(app) -> tuple:
@@ -220,21 +269,7 @@ async def test_question_mark_on_the_resume_search(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """K3: ? on an empty search opens the keys; in typed words it is a letter."""
-    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 41): the search shows
-    # only when there are past tasks to search, so this test has one.
-    from datetime import UTC, datetime
-
-    from omnimarket.nodes.node_onex_setup_effect.cli_history import PastTask
-
-    task = PastTask(
-        at=datetime(2026, 12, 4, 9, 0, tzinfo=UTC),
-        prompt="explain a regex",
-        answer="done",
-        model="Qwen3.8-27B",
-        ok=True,
-        saved_usd=None,
-    )
-    monkeypatch.setattr(cli_tui, "read_history", lambda: (task,))
+    _with_a_past_task(monkeypatch)
     app = sup.app()
     async with app.run_test(size=(140, 44)) as pilot:
         await sup.start(pilot)

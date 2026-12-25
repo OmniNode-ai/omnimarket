@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import uuid4
 
 from pydantic import BaseModel
@@ -13,6 +15,9 @@ from omnimarket.events.pr_arm_gate import (
     EnumArmDecision,
     ModelArmGateDecision,
     ModelArmGateRequest,
+)
+from omnimarket.nodes.node_pr_landing_github_effect.handlers.pending_command import (
+    LoadLanding,
 )
 from omnimarket.nodes.node_pr_landing_github_effect.models import (
     EnumPrLandingGithubMode,
@@ -23,6 +28,9 @@ from omnimarket.nodes.node_pr_landing_github_effect.models import (
     ModelPrLandingGithubCompleted,
     ModelPrLandingGithubRequest,
 )
+from omnimarket.nodes.node_pr_landing_orchestrator.handlers.handler_pr_landing_orchestrator import (
+    HandlerPrLandingOrchestrator,
+)
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_gate_facts import (
     EnumPrLandingFactState,
     ModelPrLandingGateFacts,
@@ -32,11 +40,17 @@ from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_gate_
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_ingress import (
     ModelPrLandingAutobindPrompt,
     ModelPrLandingGithubCompletedIngress,
+    ModelPrLandingGoalJudgedIngress,
     ModelPrLandingMergedIngress,
+    ModelPrLandingObservedPrompt,
     ModelPrLandingReconcileCommand,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_workflow_row import (
     ModelPrLandingWorkflowRow,
+)
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.row_store import (
+    InMemoryPrLandingRowStore,
+    encode_row,
 )
 from omnimarket.nodes.node_pr_lifecycle_triage_compute.models.enum_head_check_verdict import (
     EnumHeadCheckVerdict,
@@ -278,6 +292,67 @@ class FixedGateFacts:
         )
 
 
+def landing_reader(store: InMemoryPrLandingRowStore) -> LoadLanding:
+    async def load(key: str) -> tuple[str, int] | None:
+        row, version = await store.load(key)
+        return (encode_row(row), version) if row is not None else None
+
+    return load
+
+
+def pending_command(
+    expected: ModelPrLandingGithubRequest,
+) -> Callable[[ModelPrLandingGithubRequest, ModelGithubPrStateFact], Awaitable[bool]]:
+    """One exact outstanding request for isolated GitHub transport fixtures."""
+
+    async def matches(
+        command: ModelPrLandingGithubRequest, policy_read: ModelGithubPrStateFact
+    ) -> bool:
+        return (
+            command == expected
+            and policy_read.base_ref == "dev"
+            and policy_read.base_sha == "a" * 40
+        )
+
+    return matches
+
+
 def passing_gate_facts(*heads: str) -> FixedGateFacts:
     """No hold in force and a PASS lab proof for each head named (every head if none)."""
     return FixedGateFacts(lab_heads=heads, pass_every_head=not heads)
+
+
+async def admit_goal(
+    handler: Any, repository: str, pr_number: int, head_sha: str, at: datetime = T0
+) -> None:
+    """The watcher facts node's admitting judgment, once the row exists (OMN-20866)."""
+    judged = ModelPrLandingGoalJudgedIngress.model_validate(
+        {
+            "correlation_id": str(uuid4()),
+            "repository": repository,
+            "pr_number": pr_number,
+            "head_sha": head_sha,
+            "verdict": "admitted",
+            "observed_at": at,
+        }
+    )
+    assert requests_in(await handler.handle(judged)) == []
+
+
+class GoalAdmittedHandler(HandlerPrLandingOrchestrator):
+    """The handler, with the watcher facts node admitting every observed head.
+
+    For tests of other rules: an arm needs a fresh judgment (OMN-20866).
+    """
+
+    async def handle(self, message: Any) -> Any:
+        emitted = await super().handle(message)
+        if isinstance(message, ModelPrLandingObservedPrompt):
+            await admit_goal(
+                self,
+                message.repository,
+                message.pr_number,
+                message.head_sha,
+                at=message.observed_at,
+            )
+        return emitted

@@ -20,7 +20,7 @@ from tests.nodes.node_lane_fill_tick_effect.test_floor_backfill import _issue, _
 pytestmark = pytest.mark.unit
 
 BASELINE = ".onex_ratchets/canonical_file_shape_baseline.txt"
-CRITERION = "- [ ] AC1: the change does its thing -- falsifier: f"
+CRITERION = "- [ ] AC1: the change does its thing -- falsifier: pytest"
 
 
 def _git(clone: Path, *args: str) -> None:
@@ -159,7 +159,7 @@ def test_only_a_criterion_with_a_falsifier_is_quoted(
     description = (
         f"{_site('src/omnimarket/handlers/named_thing.py')}\n\n"
         "- [ ] AC1: it reads well\n"
-        "- [ ] AC2: the change does its thing -- falsifier: f"
+        "- [ ] AC2: the change does its thing -- falsifier: pytest"
     )
     lab = _run(tmp_path, home, _issue(9008, description=description))
     brief = _brief(lab, 9008)
@@ -198,3 +198,16 @@ def test_the_sources_are_tried_in_the_criterion_order(
     assert _site("src/omnimarket/handlers/cited_9011.py") in _brief(lab, 9011)
     node = "src/omnimarket/nodes/node_sample_effect/contract.yaml"
     assert _site(node) in _brief(lab, 9012)
+
+
+def test_a_derived_line_quotes_only_checkbox_criteria(
+    tmp_path: Path, home: Path
+) -> None:
+    """OMN-28003 AC7: the brief check compares a quote with the checkbox lines alone, so a plain repeat is left out."""
+    body = (
+        f"{_site('src/omnimarket/handlers/named_thing.py')}\n\n{CRITERION}\n"
+        "\n## Bindings\n\nAC1: `the change` does its thing -- falsifier: f at a commit"
+    )
+    lab = _run(tmp_path, home, _issue(1, description=body))
+    quoted = [line for line in _brief(lab, 1).splitlines() if line.startswith("> ")]
+    assert quoted == [f"> {CRITERION.removeprefix('- [ ] ')}"]

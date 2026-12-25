@@ -53,10 +53,10 @@ _CITES = re.compile(
 # A title may hold parentheses two deep; a plain ``[^)]*`` would stop inside it.
 _TITLE = r"\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"
 _COVERED = re.compile(
-    rf"open pull request ([\w.-]+#\d+) {_TITLE} already covers this change by ticket"
+    rf"open (?:draft )?pull request ([\w.-]+#\d+) {_TITLE} already covers this change by ticket"
 )
 _SITE_OVERLAP = re.compile(
-    rf"open pull request ([\w.-]+#\d+) {_TITLE} already changes this brief's declared site"
+    rf"open (?:draft )?pull request ([\w.-]+#\d+) {_TITLE} already changes this brief's declared site"
 )
 # A resend refusal whose newest TERMINAL is blocked for a reason that is not a repository bar (a bar reads ``blocked on host``).
 _RESEND = re.compile(
@@ -78,7 +78,7 @@ class ModelPlacementVerdict(BaseModel):
     pr: str
     delay_seconds: int = 0
     counted: bool = True
-    #: The cause is the lab's, not the line's: no other line of this run can place either.
+    #: The cause is the lab's, not the line's: enough of these in a row stop the run.
     stops_run: bool = False
 
 
@@ -213,7 +213,13 @@ def judge(
         return verdict("release", reason, counted=False, stops_run=True)
     if CONTROLLER_KEEPS_OUT in output:
         return verdict("refuse", reason)
-    if attempts + 1 >= max_attempts:
+    # A newly cited pull request on the declared site always changes the brief, so these repairs run out on their own
+    # and spend no attempt: a line on its last one, or a site several open pull requests change, is still sent again.
+    sited = any(
+        not re.search(rf"-pr={re.escape(found)}(?!\d)", brief)
+        for found in _SITE_OVERLAP.findall(refusal)
+    )
+    if attempts + 1 >= max_attempts and not sited:
         return verdict("refuse", f"attempts={attempts + 1}: {reason}")
     if "REFUSED" not in refusal:
         return verdict("release", reason, delay_seconds=RETRY_DELAY_SECONDS)
@@ -223,7 +229,13 @@ def judge(
         _STALE_MEMORY.sub("", brief).rstrip(),
         pr,
     ):
-        return verdict("release", f"repaired: {reason}", brief=new_brief, pr=new_pr)
+        return verdict(
+            "release",
+            f"repaired: {reason}",
+            brief=new_brief,
+            pr=new_pr,
+            counted=not sited,
+        )
     if "REFUSED stale:" in refusal:
         return verdict("release", reason, brief=new_brief)
     if "is held by lane" in refusal:

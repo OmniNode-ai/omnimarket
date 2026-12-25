@@ -12,17 +12,19 @@ from omnibase_core.models.container.model_onex_container import ModelONEXContain
 from omnibase_core.utils.util_run_coro_sync import run_coro_sync
 
 from omnimarket.config.service_endpoints import service_endpoint_url
+from omnimarket.nodes.node_client_install_resolve_effect.handlers.adapter_install_runtime import (
+    SubprocessInstallRuntime,
+)
 from omnimarket.nodes.node_client_install_resolve_effect.models.model_client_install import (
     ModelInstallCheckConfig,
 )
 from omnimarket.nodes.node_client_install_resolve_effect.protocols.client_install_runtime import (
     ProtocolClientInstallRuntime,
-    SubprocessClientInstallRuntime,
 )
 
 
 @dataclass(frozen=True)
-class ContainerClientInstall:
+class ContainerInstallResolve:
     runtime: ProtocolClientInstallRuntime
     config: ModelInstallCheckConfig
 
@@ -43,13 +45,13 @@ def load_install_check_config() -> ModelInstallCheckConfig:
 def create_client_install_container(
     runtime: ProtocolClientInstallRuntime | None = None,
 ) -> ModelONEXContainer:
-    bindings = ContainerClientInstall(
-        runtime or SubprocessClientInstallRuntime(), load_install_check_config()
+    bindings = ContainerInstallResolve(
+        runtime or SubprocessInstallRuntime(), load_install_check_config()
     )
     container = ModelONEXContainer()
     run_coro_sync(
         container.service_registry.register_instance(
-            interface=ContainerClientInstall,
+            interface=ContainerInstallResolve,
             instance=bindings,
         )
     )

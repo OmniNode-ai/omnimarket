@@ -160,7 +160,10 @@ def main(
         "--query", required=True, choices=[q.value for q in EnumReaderQuery]
     )
     parser.add_argument("--lane")
-    parser.add_argument("--ticket")
+    parser.add_argument(
+        "--ticket",
+        help="an open-rulings read: its ticket; a rows read: keep the rows naming this ticket",
+    )
     parser.add_argument("--parity", action="store_true")
     parser.add_argument("--window-hours", type=int)
     parser.add_argument(
@@ -223,7 +226,8 @@ def main(
         type=Path,
         help=(
             "write every row of the answer to this file and print only the row count and the path; "
-            "without it, an answer past the contract's stdout bound exits 69"
+            "without it, an answer past the contract's stdout bound exits 69. A rows read of "
+            "--window-hours taken this way is read in parts (the contract's rows_window_parts)"
         ),
     )
     args = parser.parse_args(argv)
@@ -256,6 +260,10 @@ def main(
             lanes=tuple(args.row_lane),
             term=args.term,
             repo=args.repo,
+            # a long answer is taken to a file; its window is read in parts (OMN-24239)
+            in_parts=args.out is not None
+            and args.query == EnumReaderQuery.ROWS.value
+            and args.window_hours is not None,
         )
     )
     answered = result.status in (EnumReaderStatus.OK, EnumReaderStatus.STALE)

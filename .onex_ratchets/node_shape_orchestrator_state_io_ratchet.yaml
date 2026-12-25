@@ -1,0 +1,23 @@
+# Shrink-only list of the breaks of one node shape rule that existed when the check was installed (OMN-27106).
+# One entry per break: the file, the rule id and the name the check reports. Entries are counted.
+# A break not listed here fails. A listed break that is gone fails until its entry is removed. The list may
+# not hold an entry the merge base's copy does not. write-lists only ever removes entries from this file.
+---
+schema_version: 1
+hook: node-shape-orchestrator-state-io
+entries:
+  - path: src/omnimarket/nodes/node_branch_deploy_orchestrator/contract.yaml
+    rule: orchestrator_state_io
+    text: state_io
+  - path: src/omnimarket/nodes/node_code_eval_trial_orchestrator/contract.yaml
+    rule: orchestrator_state_io
+    text: state_io
+  - path: src/omnimarket/nodes/node_delegation_orchestrator/contract.yaml
+    rule: orchestrator_state_io
+    text: state_io
+  - path: src/omnimarket/nodes/node_floor_fill_orchestrator/contract.yaml
+    rule: orchestrator_state_io
+    text: state_io
+  - path: src/omnimarket/nodes/node_pr_landing_orchestrator/contract.yaml
+    rule: orchestrator_state_io
+    text: state_io

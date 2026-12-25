@@ -754,6 +754,7 @@ class TestConstructionFailureIsTheReservedPair:
         assert terminal.content_verdict is _VERDICT.UNDETERMINED
         assert terminal.quality_score is None
         assert terminal.terminal_failure_reason == "terminal_construction_failed"
+        assert terminal.tenant_id == "tenant-of-the-run"
 
 
 class _ConstructionInputs:
@@ -762,6 +763,7 @@ class _ConstructionInputs:
     def __init__(self, cid: UUID) -> None:
         self.correlation_id = cid
         self.task_type = "test"
+        self.tenant_id = "tenant-of-the-run"
         self.model_used = "qwen3-coder-30b"
         self.endpoint_url = "http://lab-llm.invalid:8000/v1/chat/completions"
         self.content = "def test_x():\n    assert True"

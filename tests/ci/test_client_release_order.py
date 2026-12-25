@@ -23,11 +23,15 @@ _WORKFLOW = (
 )
 _CHECKOUT = "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803"
 _UPLOAD_ARTIFACT = "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"
-_PUBLISH = (
+_PUBLISH = [
+    'if [ "$DECISION" != pass ]; then',
+    'test "$DECISION" = resume',
+    "exit 0",
+    "fi",
     "uv publish --trusted-publishing always "
-    "--check-url https://pypi.org/simple/ dist/*.whl dist/*.tar.gz"
-)
-_UPLOAD_IF = "success() && steps.install_check.outputs.decision == 'pass'"
+    "--check-url https://pypi.org/simple/ dist/*.whl dist/*.tar.gz",
+]
+_UPLOAD_ENV = {"DECISION": "${{ steps.install_check.outputs.decision }}"}
 _CHECK_IF = "steps.tools_checkout.outcome == 'success'"
 _CHECK_RUN = (
     "uv run python -m omnimarket.nodes.node_client_install_resolve_effect."
@@ -93,10 +97,13 @@ def check(workflow: Workflow) -> list[str]:
     upload = steps[check_at + 1]
     if upload is not publishing[0]:
         errors.append("the upload is not immediately after the install check")
-    if _words(upload.get("run")) != _PUBLISH:
+    lines = str(upload.get("run", "")).replace("\\\n", " ").splitlines()
+    if [_words(line) for line in lines if line.strip()] != _PUBLISH:
         errors.append("the upload command changed")
-    if upload.get("if") != _UPLOAD_IF:
-        errors.append("the upload condition changed")
+    if upload.get("env") != _UPLOAD_ENV:
+        errors.append("the upload does not read the install check's decision")
+    if "if" in upload or "continue-on-error" in upload or "shell" in upload:
+        errors.append("the upload can run past a failure")
     if "working-directory" in upload:
         errors.append("the upload has a working-directory")
     for scope in (workflow, job):
@@ -198,6 +205,11 @@ def _other_dist(workflow: Workflow) -> None:
     )
 
 
+def _drop_guard(workflow: Workflow) -> None:
+    upload = _upload(workflow)
+    upload["run"] = upload["run"][upload["run"].index("uv publish") :]
+
+
 def _ignore_exit(workflow: Workflow) -> None:
     step = _step(workflow, "install_check")
     step["run"] = step["run"].rstrip() + " || true"
@@ -212,12 +224,12 @@ MUTATIONS: dict[str, Callable[[Workflow], None]] = {
     "build-between-check-and-upload": _insert_before_upload("uv build"),
     "build-inside-upload": _build_inside_upload,
     "upload-on-outcome": lambda w: _upload(w).update(
-        {"if": "steps.install_check.outcome == 'success'"}
+        {"env": {"DECISION": "${{ steps.install_check.outcome }}"}}
     ),
     "extra-publish": _publish_before_check,
     "check-if-false": _set("install_check", "if", False),
     "check-continue-on-error": _set("install_check", "continue-on-error", True),
-    "upload-without-condition": lambda w: _upload(w).pop("if") and None,
+    "upload-without-condition": _drop_guard,
     "upload-always": lambda w: _upload(w).update({"if": "always()"}),
     "check-other-dist": _other_dist,
     "check-ignores-exit": _ignore_exit,

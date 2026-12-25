@@ -1,0 +1,171 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""Shared, immutable models of a code job's declared interface, size and limit (OMN-28244).
+
+A code job declares the names it must write. Its size of work is computed from that declaration, never taken from a
+caller, and is compared with a limit the settings store holds per served model. No limit value is written here.
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class EnumCodeNodeKind(StrEnum):
+    """The node kind that owns a declared name; a split groups by it first."""
+
+    COMPUTE = "compute"
+    REDUCER = "reducer"
+    EFFECT = "effect"
+    ORCHESTRATOR = "orchestrator"
+
+
+class ModelCodeName(BaseModel):
+    """One function or class the job must write."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str = Field(pattern=r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)?$")
+    signature: str = Field(min_length=1)
+    requirement: str = Field(min_length=1)
+    node_kind: EnumCodeNodeKind
+    path: str = Field(min_length=1, description="Worktree-relative module file.")
+    calls: tuple[str, ...] = Field(
+        default=(), description="Other declared names this one calls."
+    )
+
+
+class ModelCodeInterface(BaseModel):
+    """The declared interface of a code job."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    model: str = Field(
+        default="",
+        description="Served model the job is to be sized for; empty reads its limit as unknown.",
+    )
+    summary: str = Field(default="", description="What the whole change is for.")
+    names: tuple[ModelCodeName, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _validate_names(self) -> ModelCodeInterface:
+        declared = [item.name for item in self.names]
+        if len(set(declared)) != len(declared):
+            raise ValueError("declared names must be unique")
+        short = [name.rpartition(".")[2] for name in declared]
+        if len(set(short)) != len(short):
+            raise ValueError("declared names must be unique by their last part")
+        for item in self.names:
+            unknown = sorted(set(item.calls) - set(declared))
+            if unknown:
+                raise ValueError(
+                    f"{item.name} calls names that are not declared: {', '.join(unknown)}"
+                )
+        return self
+
+
+class ModelCodeNameSize(BaseModel):
+    """The expected answer tokens of one declared name."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str = Field(min_length=1)
+    expected_answer_tokens: int = Field(ge=1)
+
+
+class ModelSizeOfWork(BaseModel):
+    """Size of a code job, computed from its declared interface."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    functions_to_write: int = Field(ge=1)
+    expected_answer_tokens: int = Field(ge=1)
+    per_name: tuple[ModelCodeNameSize, ...] = Field(min_length=1)
+    estimator: str = Field(min_length=1, description="Rubric rule that sized it.")
+
+
+class ModelCodeAnswerLimit(BaseModel):
+    """One served model's limit on the expected answer of a single code call."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    model: str = Field(min_length=1)
+    expected_answer_tokens: int = Field(ge=1)
+
+
+class ModelCodeAnswerLimits(BaseModel):
+    """The settings store document of the code answer limits."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    limits: tuple[ModelCodeAnswerLimit, ...]
+
+
+class EnumCodeLimitState(StrEnum):
+    STORED = "stored"
+    UNKNOWN = "unknown"
+
+
+class ModelCodeLimitReading(BaseModel):
+    """What the settings store said about one model's limit."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    state: EnumCodeLimitState
+    model: str = ""
+    expected_answer_tokens: int | None = None
+    reason: str = Field(default="", description="Why the limit is unknown.")
+
+    @model_validator(mode="after")
+    def _validate_state(self) -> ModelCodeLimitReading:
+        stored = self.state is EnumCodeLimitState.STORED
+        if stored != (self.expected_answer_tokens is not None) or stored == bool(
+            self.reason
+        ):
+            raise ValueError("a stored limit has a value; an unknown one has a reason")
+        return self
+
+
+class EnumCodeFit(StrEnum):
+    """Whether a code job fits one call. An unknown limit never reads as fits."""
+
+    FITS = "fits"
+    OVER = "over"
+    LIMIT_UNKNOWN = "limit_unknown"
+
+
+class ModelCodeMeasure(BaseModel):
+    """A code job's size, the stored limit and whether it fits."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    size_of_work: ModelSizeOfWork
+    limit: ModelCodeLimitReading
+    fit: EnumCodeFit
+
+
+class ModelCodeSource(BaseModel):
+    """One module file's source text."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    path: str = Field(min_length=1)
+    source: str
+
+
+__all__ = [
+    "EnumCodeFit",
+    "EnumCodeLimitState",
+    "EnumCodeNodeKind",
+    "ModelCodeAnswerLimit",
+    "ModelCodeAnswerLimits",
+    "ModelCodeInterface",
+    "ModelCodeLimitReading",
+    "ModelCodeMeasure",
+    "ModelCodeName",
+    "ModelCodeNameSize",
+    "ModelCodeSource",
+    "ModelSizeOfWork",
+]

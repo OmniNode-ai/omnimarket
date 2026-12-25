@@ -14,7 +14,7 @@ from omnimarket.nodes.node_host_drift_owner_dispatch_effect.models import (
     ModelDriftOwnerRequest,
 )
 
-from .support import CLAUDE_DIR, RUNNER_PATH, item, overlay, rig
+from .support import CLAUDE_DIR, RUNNER_PATH, causes, item, overlay, rig
 
 pytestmark = pytest.mark.unit
 
@@ -41,7 +41,7 @@ def test_two_old_items_start_two_lanes_and_a_second_pass_starts_none() -> None:
     assert all(lane.started and not lane.dry_run for lane in first.lanes)
     assert len(r.runner.placed) == 2
     assert len(r.briefs.briefs) == 2
-    assert set(r.record.record) == {OLD_CAUSE, OTHER_CAUSE}
+    assert causes(r.record.record) == {OLD_CAUSE, OTHER_CAUSE}
     # the brief names the cause key, the host and what the checker read
     brief = r.briefs.briefs[f"{first.lanes[0].lane}-brief.md"]
     assert OLD_CAUSE in brief

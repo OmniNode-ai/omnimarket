@@ -127,6 +127,13 @@ def test_landing_act_inventory_recorded_counts_match_the_ticks() -> None:
         assert row["recorded"] == expected, row["kind"]
 
 
+def test_the_contract_heal_row_is_ported_by_its_node() -> None:
+    (row,) = [r for r in _rows() if r["kind"] == "contract_heal"]
+    assert row["status"] == "ported"
+    assert row["nodes"] == ["node_pr_landing_heal_effect"]
+    assert (NODES / "node_pr_landing_heal_effect" / "contract.yaml").is_file()
+
+
 QUEUE_ROWS = {
     "queue_jump": "node_pr_landing_queue_plan_compute",
     "red_base_dequeue": "node_pr_landing_queue_plan_compute",
@@ -182,6 +189,22 @@ def test_the_tick_state_row_is_ported_with_the_bus_tick_node() -> None:
     assert (NODES / "node_pr_landing_bus_tick_effect").is_dir()
 
 
+def test_landing_act_inventory_superseded_run_sweep_is_ported_with_its_node() -> None:
+    """OMN-27690: the sweep row reads ported and names the node that performs it."""
+    row = next(r for r in _rows() if r["kind"] == "superseded_run_sweep")
+    assert row["status"] == "ported"
+    assert "node_superseded_run_sweep_effect" in _row_nodes(row)
+    assert (NODES / "node_superseded_run_sweep_effect" / "contract.yaml").is_file()
+
+
+def test_lab_spawn_row_is_ported_by_the_lab_prover_node() -> None:
+    """OMN-27689: the lab prover start and reap is performed by a node, and the node exists."""
+    row = next(r for r in _rows() if r["kind"] == "lab_spawn")
+    assert row["status"] == "ported"
+    assert "node_pr_landing_lab_prover_effect" in _row_nodes(row)
+    assert (NODES / "node_pr_landing_lab_prover_effect" / "contract.yaml").is_file()
+
+
 def test_landing_act_inventory_judge_touch_and_hostile_report_are_ported() -> None:
     """OMN-27688: the two rows read ported with their node names (the node-exists test above fails on a missing node)."""
     rows = {str(r["kind"]): r for r in _rows()}
@@ -202,3 +225,51 @@ def test_the_worker_start_and_rebuild_rows_are_ported_with_the_lease_node() -> N
         assert rows[kind]["status"] == "ported", kind
         assert "node_pr_landing_worker_lease_effect" in _row_nodes(rows[kind]), kind
     assert (NODES / "node_pr_landing_worker_lease_effect").is_dir()
+
+
+def test_the_ledger_write_rows_are_ported_with_the_ledger_relay_node() -> None:
+    """Falsifier (OMN-27687 AC3): a covered ledger-write row not ported with its node."""
+    rows = {str(r["kind"]): r for r in _rows()}
+    for kind in (
+        "escalation_lane_requested",
+        "escalation_gate_reported",
+        "escalate_operator",
+        "parent_msg",
+    ):
+        assert rows[kind]["status"] == "ported", kind
+        assert rows[kind]["nodes"] == ["node_pr_landing_ledger_relay_effect"], kind
+    assert rows["parent_msg"]["recorded"] == 196
+
+
+PORTED_BY_STRICT_UNIT = {
+    "update_branch": "node_pr_landing_strict_slot_effect",
+    "rerun": "node_pr_landing_rerun_request_compute",
+    "cascade_rerun": "node_pr_landing_cascade_rerun_plan_compute",
+}
+
+
+def test_landing_act_inventory_strict_unit_rows_read_ported_with_their_node() -> None:
+    """OMN-27678 AC3: each covered action reads ported and names a node that exists in the node tree."""
+    rows = {str(r["kind"]): r for r in _rows()}
+    for kind, node in PORTED_BY_STRICT_UNIT.items():
+        row = rows[kind]
+        assert row["status"] == "ported", kind
+        assert node in row["nodes"], f"{kind} does not name {node}"
+        assert (NODES / node / "contract.yaml").is_file(), f"{node} does not exist"
+
+
+def test_the_criteria_drift_row_is_ported_with_the_criteria_hold_node() -> None:
+    """Falsifier (OMN-27677 AC3): the criteria_drift row that is not ported with its node."""
+    row = next(r for r in _rows() if r["kind"] == "criteria_drift")
+    assert row["status"] == "ported"
+    assert _row_nodes(row) == ["node_pr_landing_criteria_hold_compute"]
+    assert (NODES / "node_pr_landing_criteria_hold_compute").is_dir()
+
+
+def test_release_and_discard_result_are_ported_to_the_worker_release_node() -> None:
+    """OMN-27682: both rows read ported with the node's name; the node must exist."""
+    rows = {str(r["kind"]): r for r in _rows()}
+    for kind in ("release", "discard_result"):
+        assert rows[kind]["status"] == "ported", kind
+        assert rows[kind]["nodes"] == ["node_pr_landing_worker_release_effect"], kind
+    assert (NODES / "node_pr_landing_worker_release_effect" / "contract.yaml").is_file()

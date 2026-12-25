@@ -24,7 +24,7 @@ from typing import NamedTuple
 from omnibase_core.models.container.model_onex_container import ModelONEXContainer
 
 from omnimarket.nodes.node_client_install_resolve_effect.container.container_client_install import (
-    ContainerClientInstall,
+    ContainerInstallResolve,
 )
 from omnimarket.nodes.node_client_install_resolve_effect.install_decisions import (
     answer_of_attempts,
@@ -243,7 +243,7 @@ class HandlerClientInstallResolve:
         self._container = container
 
     def handle(self, request: ModelClientInstallRequest) -> ModelClientInstallResult:
-        bindings = self._container.get_service(ContainerClientInstall)
+        bindings = self._container.get_service(ContainerInstallResolve)
         self._runtime = bindings.runtime
         self._config = bindings.config
         receipts = self._receipts_dir(request)

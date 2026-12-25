@@ -17,6 +17,9 @@ from pathlib import Path
 from omnimarket.nodes.node_client_install_resolve_effect.container.container_client_install import (
     create_client_install_container,
 )
+from omnimarket.nodes.node_client_install_resolve_effect.handlers.adapter_install_runtime import (
+    SubprocessInstallRuntime,
+)
 from omnimarket.nodes.node_client_install_resolve_effect.handlers.handler_client_install_resolve import (
     HandlerClientInstallResolve,
 )
@@ -24,9 +27,6 @@ from omnimarket.nodes.node_client_install_resolve_effect.models.model_client_ins
     EnumInstallMode,
     ModelClientInstallRequest,
     ModelClientInstallResult,
-)
-from omnimarket.nodes.node_client_install_resolve_effect.protocols.client_install_runtime import (
-    SubprocessClientInstallRuntime,
 )
 
 
@@ -102,7 +102,7 @@ def report(result: ModelClientInstallResult, env: Mapping[str, str]) -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    runtime = SubprocessClientInstallRuntime()
+    runtime = SubprocessInstallRuntime()
     env = runtime.environment()
     handler = HandlerClientInstallResolve(create_client_install_container(runtime))
     result = handler.handle(build_request(argv, env))

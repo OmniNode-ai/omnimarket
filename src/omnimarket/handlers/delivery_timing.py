@@ -56,8 +56,8 @@ class AcknowledgingDelivery:
     def deliver_acknowledging(
         self, host: Any, topic: str, data: dict[str, Any], meta: Any
     ) -> bool:
-        """Answer the delivery here when acknowledged, else deliver it timed."""
-        if self.acknowledge_before_delivery(topic, data, meta):
-            return True
+        """Answer the delivery here when acknowledged, else deliver it; both are timed."""
         with log_delivery_duration(type(self).__name__, topic):
+            if self.acknowledge_before_delivery(topic, data, meta):
+                return True
             return bool(host.deliver(topic, data, meta))

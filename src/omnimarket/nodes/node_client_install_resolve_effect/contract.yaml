@@ -72,7 +72,7 @@ event_bus:
 runtime_dispatch:
   external_trigger: The client release workflow runs runtime_client_install_resolve before its upload step.
   callers:
-    - path: .github/workflows/release-omninode-onex.yml
+    - path: .github/workflows/release-omninode-onex.yml  # the client release workflow file, not a topic
 
 descriptor:
   node_archetype: effect

@@ -70,6 +70,10 @@ class EnumFreshnessOutcome(StrEnum):
     FRESH = "copy-fresh"
     STALE = "copy-stale"
     NONE_VERIFIED = "copy-none-verified"
+    # A store's state when the overlay declares no stores; no copy of it can exist.
+    NOT_DECLARED = "store-not-declared"
+    # The ledger's copy is fresh and at least one store's is not.
+    STORES_STALE = "stores-stale"
 
 
 class ModelDailySource(BaseModel):
@@ -288,6 +292,16 @@ class ModelFreshnessRequest(BaseModel):
         return value
 
 
+class ModelStoreFreshness(BaseModel):
+    """What the freshness pass read for one store's newest verified copy."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    store: str
+    outcome: EnumFreshnessOutcome
+    newest_verified: str | None
+
+
 class ModelFreshnessResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -295,6 +309,7 @@ class ModelFreshnessResult(BaseModel):
     newest_verified: str | None
     age_seconds: int | None
     detail: str
+    stores: tuple[ModelStoreFreshness, ...] = ()
 
     @property
     def alert(self) -> bool:

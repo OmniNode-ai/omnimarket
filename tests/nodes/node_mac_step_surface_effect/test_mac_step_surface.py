@@ -11,6 +11,8 @@ from uuid import UUID
 import pytest
 from omnibase_core.container import ModelONEXContainer
 
+from omnimarket.handlers.bus_binding.outbox import CLASH_MARK
+from omnimarket.handlers.ledger_row_grammar import _id_refusal, parse_row
 from omnimarket.models.work_ledger_append import (
     EnumWorkLedgerAppendStatus,
     ModelWorkLedgerAppendReceipt,
@@ -197,3 +199,40 @@ async def test_closed_step_not_surfaced() -> None:
     result = handler.handle(_surface(lines))
     assert result.outcome == "none-open"
     assert appender.sent == []
+
+
+async def test_step_reason_resend_after_a_later_clock_is_duplicate() -> None:
+    """The ledger append node refuses one request id with other rows, and a resend carries a later timestamp."""
+
+    class _Refusing(_Appender):
+        async def append(
+            self, request: ModelWorkLedgerAppendRequest, *, timeout_s: float
+        ) -> ModelWorkLedgerAppendReceipt | None:
+            return ModelWorkLedgerAppendReceipt(
+                request_id=UUID(str(request.request_id)),
+                status=EnumWorkLedgerAppendStatus.REFUSED,
+                exit_code=65,
+                message=f"request id {request.request_id} {CLASH_MARK}: ledger digest a",
+                ledger_lines=[],
+                ledger_host="ledger",
+                duration_ms=1,
+            )
+
+    wired: ProtocolLabFillStatusAppender = _Refusing()
+    container = ModelONEXContainer()
+    registry = container.service_registry
+    clock: ProtocolLabFillClock = _Clock()
+    await registry.register_instance(ProtocolLabFillStatusAppender, wired)
+    await registry.register_instance(ProtocolLabFillClock, clock)
+    result = HandlerMacStepSurface(container).handle(_step())
+    assert result.outcome == "duplicate"
+
+
+async def test_surface_once_row_id_passes_the_ledger_grammar() -> None:
+    """The append node refuses a MSG whose id is not its own timestamp and from= lane."""
+    handler, appender = await _handler()
+    result = handler.handle(_surface((_row("2026-12-17T03:00:00Z", "s1"),)))
+    assert result.outcome == "surfaced"
+    row = parse_row(appender.sent[0].rows.strip())
+    assert row is not None
+    assert _id_refusal(row, "from") is None
