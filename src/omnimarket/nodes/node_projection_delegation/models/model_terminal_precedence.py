@@ -258,6 +258,28 @@ def keep_stored_experiment(
         row["data_source"] = DATA_SOURCE_EXPERIMENT
 
 
+def keep_undetermined_verdict(
+    existing: Mapping[str, object], row: dict[str, object]
+) -> None:
+    """Keep an accepted answer nobody tested from reading as passed (OMN-28293).
+
+    Run it last: it overrides the usable verdict and the score the other merge
+    rules state or restore. A failure terminal keeps its own verdict, and the
+    construction-failure pair is not this one.
+    """
+    marked = any(
+        source.get("content_verdict") == EnumDelegationContentVerdict.UNDETERMINED.value
+        and source.get("operational_outcome")
+        != EnumDelegationOperationalOutcome.TERMINAL_CONSTRUCTION_FAILED.value
+        for source in (existing, row)
+    )
+    if not marked or _flag(row.get("terminal_ok")) is False:
+        return
+    row["content_verdict"] = EnumDelegationContentVerdict.UNDETERMINED.value
+    row["quality_gate_passed"] = None
+    row["actual_score"] = None
+
+
 def fold_terminal_ownership(
     existing: Mapping[str, object], row: dict[str, object]
 ) -> bool:

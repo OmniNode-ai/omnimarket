@@ -44,6 +44,7 @@ from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection 
     ModelTaskDelegatedSavingsSource,
 )
 from omnimarket.models.delegation.wire.model_quality_gate import ModelQualityGateResult
+from omnimarket.models.delegation.wire.model_tests_outcome import ran_untested
 from omnimarket.models.model_projection_derived_write import ModelProjectionDerivedWrite
 from omnimarket.models.model_projection_request import ModelProjectionRequest
 from omnimarket.nodes.node_projection_delegation.handlers.delegation_aggregate_coalescer import (
@@ -121,6 +122,7 @@ from omnimarket.nodes.node_projection_delegation.models.model_terminal_precedenc
     apply_terminal_precedence,
     canonical_terminal_data_source,
     fold_terminal_ownership,
+    keep_undetermined_verdict,
     rung_verdict_fill,
 )
 from omnimarket.pricing import build_premium_counterfactual, resolve_tier_cost
@@ -1559,6 +1561,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         if not existing_rows:
             # OMN-19448: same first-write reconcile as the sync writer.
             apply_terminal_precedence({}, row)
+            keep_undetermined_verdict({}, row)
             return False
         existing = existing_rows[0]
         stored_ran_inference = _inherit_timing_and_turn_count(row, existing)
@@ -1633,6 +1636,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         # OMN-19448: after precedence, so a model inherited from the stored row
         # never makes an unevidenced handler failure read as evidenced.
         _preserve_run_attribution(existing, row)
+        keep_undetermined_verdict(existing, row)
         return stored_ran_inference
 
     async def _materialize_budget_state_async(
@@ -2083,6 +2087,9 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         if not reduction.terminal_ok:
             # A ladder-proven failure must not project as a passing delegation.
             row["quality_gate_passed"] = False
+        elif event.quality_gate_passed and ran_untested(event.rule_evaluations):
+            # OMN-28293: the preserve step stores this as undetermined.
+            row["content_verdict"] = "undetermined"
         # Same declared-tenant boundary as the canonical terminal path.
         require_tenant_id(row_model.tenant_id, table=self._table_delegation)
         resolved_tenant_uuid = await self._resolve_write_tenant_uuid(
