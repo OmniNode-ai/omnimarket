@@ -9,6 +9,7 @@ handed to the bus, so it is answered once. A send the bus refuses is not repeate
 An answer never starts a turn, so two wakers cannot keep a round going; a thread also carries at most
 ``max_exchanges_per_thread`` answers in one window. Turns are bounded by ``max_turns_per_hour``; a message over
 it waits. After ``max_consecutive_failures`` failed turns or sends the waker stops and raises one alarm.
+A message whose sender did not verify starts no turn, whatever ``accept_legacy`` says.
 """
 
 from __future__ import annotations
@@ -16,6 +17,9 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from importlib.resources import files
+
+import yaml
 
 from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_message import (
     ModelAgentMessage,
@@ -44,8 +48,13 @@ from omnimarket.nodes.node_agent_message_client_effect.runtime import (
     AgentMessageRuntime,
 )
 
-_READ_LIMIT = 1000
-_HOUR = timedelta(hours=1)
+_BOUNDS = yaml.safe_load(
+    (
+        files("omnimarket.nodes.node_agent_message_client_effect") / "contract.yaml"
+    ).read_text(encoding="utf-8")
+)["agent_wake_bounds"]
+_READ_LIMIT: int = _BOUNDS["read_limit"]
+_HOUR = timedelta(hours=_BOUNDS["rate_window_hours"])
 #: The header the Concord relay puts first on what it carries; it names whom the answer is for.
 _CONCORD_SENDER = re.compile(r"^\[concord from ([A-Za-z0-9._:-]+) id=")
 
@@ -169,9 +178,28 @@ class HandlerAgentWake:
         pending = [m for m in result.messages if m.message_id not in state.handled]
         for message in result.messages:
             newest = max(newest, message.sent_at)
+        for rejection in result.rejections:
+            if rejection.sender not in config.allowed_senders:
+                continue
+            key = f"rejected:{rejection.sender}:{rejection.message_id or ''}"
+            if key in state.handled:
+                continue
+            refused.append(
+                ModelAgentWakeRefusal(
+                    message_id=rejection.message_id or "",
+                    reason=EnumAgentWakeRefusal.UNVERIFIED_SENDER,
+                )
+            )
+            state = state.model_copy(
+                update={"handled": {**state.handled, key: clock()}}
+            )
+            checkpoint(state)
         for index, message in enumerate(pending):
             if message.sender not in config.allowed_senders:
                 refuse(message, EnumAgentWakeRefusal.SENDER_NOT_ALLOWED)
+                continue
+            if not message.sender_verified:
+                refuse(message, EnumAgentWakeRefusal.UNVERIFIED_SENDER)
                 continue
             if message.kind.value not in config.wake_kinds:
                 refuse(message, EnumAgentWakeRefusal.NOT_A_WAKE_KIND)

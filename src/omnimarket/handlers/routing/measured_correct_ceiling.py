@@ -12,6 +12,7 @@ correctly. Since OMN-23631 the ceiling is an overlay value, the key
 install with no overlay root naming the code budget overlay (a customer's clean install) declares no ceilings, so
 none applies; an overlay that is present but unreadable or invalid raises :class:`NodeOverlayError`, never a default.
 The overlay is read on every call, so a changed ceiling is in force on the next routing.
+The in-process delegate path of a lane reads the settings store's record, once per process.
 
 A rung is not offered a task above its ceiling, and an answer from above the
 ceiling that the class scorer did not pass is refused by the gate.
@@ -20,6 +21,7 @@ ceiling that the class scorer did not pass is refused by the gate.
 from __future__ import annotations
 
 import importlib.resources
+import os
 from collections.abc import Mapping
 from functools import lru_cache
 from typing import Protocol
@@ -30,12 +32,17 @@ from omnimarket.handlers.node_overlay_reader import (
     DECLARED_STORE,
     NodeOverlayError,
     NodeOverlayNotFoundError,
+    NodeOverlayStoreUnansweredError,
     OverlayStoreChoice,
     load_structured_overlay,
+)
+from omnimarket.handlers.overlay_store.declared_source import (
+    resolve_lane_overlay_store,
 )
 from omnimarket.models.delegation.model_grounding_budget_by_task_class import (
     ModelGroundingBudgetByTaskClass,
 )
+from omnimarket.models.delegation.wire import lane_overlay_files_allowed
 from omnimarket.models.delegation.wire.model_attempt_rubric_verdict import (
     ModelAttemptRubricVerdict,
 )
@@ -70,6 +77,37 @@ class InputLimitNotDeclaredError(NodeOverlayError):
 
 class CodeBudgetOverlayAbsentError(InputLimitNotDeclaredError):
     """Raised when no overlay root names the code budget overlay at all."""
+
+
+def _load_code_budget_overlay(
+    environ: Mapping[str, str] | None,
+    *,
+    store: OverlayStoreChoice,
+    files: bool,
+) -> ModelCodeBudgetOverlay:
+    """The code budget overlay: on the in-process delegate path, the settings store's record (OMN-23631).
+
+    The in-process path (``lane_overlay_files_allowed``) of a lane that declares no store reads the record the deployed
+    lane reads, so the two cannot drift; a store that does not answer refuses, naming it, and no file is read behind it.
+    """
+    lane = None
+    if store is DECLARED_STORE and lane_overlay_files_allowed():
+        lane = resolve_lane_overlay_store(os.environ if environ is None else environ)
+    try:
+        return load_structured_overlay(
+            CODE_BUDGET_OVERLAY_ID,
+            ModelCodeBudgetOverlay,
+            environ,
+            store=store if lane is None else lane.store,
+            files=files,
+        )
+    except NodeOverlayStoreUnansweredError as exc:
+        if lane is None:
+            raise
+        raise NodeOverlayStoreUnansweredError(
+            f"{exc}: the store is the {lane.name}",
+            overlay_id=CODE_BUDGET_OVERLAY_ID,
+        ) from None
 
 
 def measure_grounding_input_tokens(text: str) -> int:
@@ -109,13 +147,7 @@ def measured_correct_ceiling(
     if not backend_ref:
         return None
     try:
-        overlay = load_structured_overlay(
-            CODE_BUDGET_OVERLAY_ID,
-            ModelCodeBudgetOverlay,
-            environ,
-            store=store,
-            files=files,
-        )
+        overlay = _load_code_budget_overlay(environ, store=store, files=files)
     except NodeOverlayNotFoundError:
         return None
     result = HandlerDelegationCodeBudget().handle(
@@ -148,13 +180,7 @@ def local_input_window(
     never a default.
     """
     try:
-        overlay = load_structured_overlay(
-            CODE_BUDGET_OVERLAY_ID,
-            ModelCodeBudgetOverlay,
-            environ,
-            store=store,
-            files=files,
-        )
+        overlay = _load_code_budget_overlay(environ, store=store, files=files)
     except NodeOverlayNotFoundError:
         raise CodeBudgetOverlayAbsentError(
             f"{CODE_BUDGET_OVERLAY_ID}: no overlay root names the code budget "
@@ -186,13 +212,7 @@ def required_input_ceiling(
     limit has no packaged value to fall back to.
     """
     try:
-        overlay = load_structured_overlay(
-            CODE_BUDGET_OVERLAY_ID,
-            ModelCodeBudgetOverlay,
-            environ,
-            store=store,
-            files=files,
-        )
+        overlay = _load_code_budget_overlay(environ, store=store, files=files)
     except NodeOverlayNotFoundError:
         return None
     if backend_id not in overlay.input_ceilings:
