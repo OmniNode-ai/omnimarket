@@ -47,6 +47,9 @@ stores:
   namespace: example-namespace
   # the second lab host: not the node that runs any of the three pods
   ssh_target: store-host.example.invalid
+  # every machine that holds a copy of the lab cluster's database, by the name `hostname` prints there or by address.
+  # No store copy goes to one of them, and while the list is empty every store is refused.
+  cluster_copy_hosts: [cluster-copy-host.example.invalid]
   directory: /srv/store-daily
   keep: 7
   min_free_bytes: 21474836480

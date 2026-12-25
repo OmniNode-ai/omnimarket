@@ -131,6 +131,12 @@ class KubeStoreDumps:
     def _sqlite(self, store: str) -> ModelSqliteStore | None:
         return self._s.temporal_store if store == SQLITE_STORE else None
 
+    def cluster_copy_hosts(self) -> tuple[str, ...]:
+        return self._s.cluster_copy_hosts
+
+    def target_destination(self) -> str:
+        return self._s.ssh_target
+
     # -- command building -------------------------------------------------
     def _kube(self, *args: str, namespace: str | None = None) -> str:
         """One shell command that runs kubectl with ``args``, in the Postgres stores' namespace unless named."""

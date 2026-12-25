@@ -8,7 +8,7 @@ summary: >-
   to a second host, restored on a scratch database there and compared table by table
   with a manifest read in the dump's own database snapshot. A difference raises the alert. No database password exists for
   the unit. The unit is declared in the host installer registry.
-delivers: ["AC1", "AC2", "AC3", "AC4", "AC6"]
+delivers: ["AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -27,6 +27,9 @@ requirements:
         statement: "AC4: the settings store and both key stores of the lab are dumped daily to a lab host other than the one that holds them, by the same declared unit or one beside it, and each copy is restored and compared without printing a value; an unread or failed store raises a mismatch alert -- falsifier: uv run pytest tests -q -k settings_and_key_store_snapshot fails at the merge base and passes on the change, and fails when one store's restored copy differs from its manifest"
       - id: "AC6"
         statement: "AC6: the hourly freshness run judges every store of the daily snapshot as well as the ledger: a store with no verified copy younger than the bound, or a setting that declares no stores, raises the alert -- falsifier: uv run pytest tests/unit/nodes/node_work_ledger_copy_effect/test_daily_freshness_and_replica.py -q -k store_without_verified_copy, failing at the merge base"
+      # AC8 is not delivered: the copy node's refusal is in, the cluster database copies are not yet written encrypted.
+      - id: "AC8"
+        statement: "AC8: isolated: k3s cluster database copies are written encrypted, and the copy node refuses to store key store copies on a machine that holds a cluster database copy -- falsifier: uv run pytest tests -q -k store_copy_colocation fails at the merge base and passes on the change."
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -161,4 +164,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_work_ledger_copy_effect/test_settings_and_key_store_snapshot.py -q --no-cov -p no:randomly -k named_tables"
+        cwd: "."
+  - id: "dod-omn27588-store-copy-colocation"
+    description: >-
+      The daily store copies go to no machine the setting names as holding a copy of the cluster database, by host name
+      or address, and with no such machine named every store is refused before anything is made on the target. It binds
+      the store-copy criterion only; encrypting the cluster database copies is outside this node. The setting does not
+      exist at the merge base, so the tests fail there.
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_copy_effect/test_settings_and_key_store_snapshot.py -q --no-cov -p no:randomly -k store_copy_colocation"
         cwd: "."

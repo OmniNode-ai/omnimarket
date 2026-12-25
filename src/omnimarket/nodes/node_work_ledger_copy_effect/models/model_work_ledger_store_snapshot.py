@@ -39,6 +39,7 @@ class EnumStoreOutcome(StrEnum):
     VERIFIED = "store-verified"
     NOT_DECLARED = "store-not-declared"
     REFUSED_SHARED_NODE = "store-refused-shared-node"
+    REFUSED_CLUSTER_COPY = "store-refused-cluster-copy"
     REFUSED_LOW_SPACE = "store-refused-low-space"
     UNREAD = "store-unread"
     DUMP_FAILED = "store-dump-failed"
@@ -95,6 +96,10 @@ class ModelDailyStoreDumps(BaseModel):
     namespace: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
     # the second lab host: it must not be the node that runs a store's pod
     ssh_target: str = Field(min_length=1)
+    # every machine that holds a copy of the lab cluster's database, by host name or address (OMN-27588). No store
+    # copy goes to one of them: that copy holds the cluster's secrets, so one machine would hold the stores and their
+    # keys. Empty, no target can be judged and every store is refused.
+    cluster_copy_hosts: tuple[Annotated[str, StringConstraints(min_length=1)], ...] = ()
     directory: str = Field(min_length=1)
     keep: int = Field(ge=1)
     min_free_bytes: int = Field(ge=1)
@@ -112,6 +117,8 @@ class ModelDailyStoreDumps(BaseModel):
         self, handler: SerializerFunctionWrapHandler
     ) -> dict[str, Any]:
         data: dict[str, Any] = handler(self)
+        if not data.get("cluster_copy_hosts"):
+            data.pop("cluster_copy_hosts", None)
         if data.get("temporal_store") is None:
             data.pop("temporal_store", None)
         return data

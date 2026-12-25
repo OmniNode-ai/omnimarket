@@ -153,11 +153,12 @@ class _Lab:
                 "settings_store": {"pod": "settings-pg-0"},
                 "key_store_dev": {"pod": "keys-dev-pg-0"},
                 "key_store_stability": {"pod": "keys-stab-pg-0"},
+                "cluster_copy_hosts": ["cluster-copy-host"],
                 **more,
             }
         )
 
-    def run(self, run_id: str = RUN) -> ModelStoreSnapshotResult:
+    def run(self, run_id: str = RUN, **more: object) -> ModelStoreSnapshotResult:
         self.state_file.write_text(json.dumps(self.state))
         lab = self
 
@@ -168,7 +169,7 @@ class _Lab:
                 lab.rows.append(reporter.stores_row(result, datetime.now(UTC)))
 
         handler = HandlerWorkLedgerStoreSnapshot(
-            dumps=KubeStoreDumps(self.settings()),
+            dumps=KubeStoreDumps(self.settings(**more)),
             reporter=Reporter(),
             min_free_bytes=1,
         )
@@ -334,6 +335,50 @@ def test_a_store_cannot_be_left_out_of_the_overlay(lab: _Lab) -> None:
     body.pop("key_store_stability")
     with pytest.raises(ValueError, match="key_store_stability"):
         ModelDailyStoreDumps.model_validate(body)
+
+
+# --- no store copy on a machine that holds a copy of the cluster database (OMN-27588) ------------------------------
+
+
+def _assert_refused_without_a_copy(lab: _Lab, result: ModelStoreSnapshotResult) -> None:
+    assert lab.outcomes(result) == dict.fromkeys(
+        LAB_STORES, "store-refused-cluster-copy"
+    )
+    assert result.alert
+    # refused before anything is made on the target, the space read's mkdir included
+    assert not lab.directory.exists()
+    assert "pg_dump" not in lab.log.read_text()
+
+
+@pytest.mark.parametrize(
+    "declared", ["second-host", "Second-Host.example.invalid", "second-host."]
+)
+def test_store_copy_colocation_refuses_a_target_named_as_a_cluster_copy_host(
+    lab: _Lab, declared: str
+) -> None:
+    result = lab.run(cluster_copy_hosts=["another-host", declared])
+    _assert_refused_without_a_copy(lab, result)
+
+
+def test_store_copy_colocation_refuses_a_target_declared_by_its_address(
+    lab: _Lab,
+) -> None:
+    result = lab.run(ssh_target="copier@192.0.2.9", cluster_copy_hosts=["192.0.2.9"])
+    _assert_refused_without_a_copy(lab, result)
+
+
+def test_store_copy_colocation_refuses_when_the_setting_names_no_machine(
+    lab: _Lab,
+) -> None:
+    result = lab.run(cluster_copy_hosts=[])
+    _assert_refused_without_a_copy(lab, result)
+
+
+def test_store_copy_colocation_allows_a_target_that_holds_no_cluster_copy(
+    lab: _Lab,
+) -> None:
+    result = lab.run(cluster_copy_hosts=["another-host", "192.0.2.9"])
+    assert lab.outcomes(result) == dict.fromkeys(LAB_STORES, "store-verified")
 
 
 # --- the workflow server's SQLite file (OMN-18944) -----------------------------------------------------------------
