@@ -48,10 +48,11 @@ import hashlib
 import json
 import logging
 import os
+import socket
 import threading
 import time
 from collections.abc import Callable, Coroutine, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import UUID, uuid4
@@ -61,6 +62,7 @@ from omnibase_infra.handlers.kafka_permanent_failure import (
     classify_permanent_kafka_failure,
 )
 
+from omnimarket.nodes.contract_topics import lab_alarm_delivery_requested_topic
 from omnimarket.nodes.node_event_emit_effect.enrichment import (
     apply_transform,
     content_event_id,
@@ -82,6 +84,9 @@ from omnimarket.nodes.node_event_emit_effect.spool.enum_publish_outcome import (
 )
 from omnimarket.nodes.node_event_emit_effect.spool.model_quarantine_reason import (
     ModelQuarantineReason,
+)
+from omnimarket.nodes.node_event_emit_effect.spool.quarantine_report import (
+    report_quarantine,
 )
 from omnimarket.nodes.node_event_emit_effect.spool.spool_outbox import (
     SpoolFile,
@@ -967,6 +972,17 @@ class HandlerEventEmitEffect:
                     )
                 )
                 quarantined_count += backlog_quarantined
+            if not publish_failed:
+                report_quarantine(
+                    spool.quarantine_dir,
+                    spool.spool_dir / "alarms" / "quarantine.alarm.json",
+                    host=socket.gethostname(),
+                    topic=lab_alarm_delivery_requested_topic(),
+                    publish=adapter.publish,
+                    now=datetime.now(UTC),
+                    # A refused request waits as long as an unreachable broker does.
+                    retry_after=timedelta(seconds=self._unreachable_backoff_seconds),
+                )
         self._write_size_alarm(spool)
 
         failure_count: int | None = None

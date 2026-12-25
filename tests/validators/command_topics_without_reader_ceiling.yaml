@@ -30,8 +30,6 @@ may_be_unread:
   - [onex.cmd.omnimarket.delegation-completion-rate-run-requested.v1, omnimarket:node_delegation_completion_rate_effect]  # onex-topic-allow: shrink-only ceiling
   - [onex.cmd.omnimarket.delegation-events-defect-scan-run-requested.v1, omnimarket:node_delegation_events_defect_scan_effect]  # onex-topic-allow: shrink-only ceiling
   - [onex.cmd.omnimarket.delegation-request.v1, omnimarket:build_loop_orchestrator]  # onex-topic-allow: shrink-only ceiling
-  - [onex.cmd.omnimarket.delegation-request.v1, omnimarket:dispatch_worker_execution_effect]  # onex-topic-allow: shrink-only ceiling
-  - [onex.cmd.omnimarket.delegation-request.v1, omnimarket:pr_polish]  # onex-topic-allow: shrink-only ceiling
   - [onex.cmd.omnimarket.demo-inference-request.v1, omnimarket:node_demo_fanout_orchestrator]  # onex-topic-allow: shrink-only ceiling
   - [onex.cmd.omnimarket.error-rule-admission.v1, omnimarket:node_lane_failure_recovery_effect]  # onex-topic-allow: shrink-only ceiling
   - [onex.cmd.omnimarket.host-disk-evict-requested.v1, omnimarket:node_host_disk_orchestrator]  # onex-topic-allow: shrink-only ceiling

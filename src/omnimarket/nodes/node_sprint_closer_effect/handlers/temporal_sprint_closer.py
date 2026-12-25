@@ -32,6 +32,7 @@ with workflow.unsafe.imports_passed_through():
         ModelSprintCloserRunResult,
         ModelSprintCloserTicketList,
         ModelTicketOutcome,
+        readings_owed_of,
     )
 
 WORKFLOW_NAME = "SprintCloserWorkflow"
@@ -136,4 +137,5 @@ class SprintCloserWorkflow:
             left_out=listed.left_out,
             list_read_at=listed.list_read_at,
             list_unread=listed.list_unread,
+            readings_owed=readings_owed_of(outcomes),
         ).model_dump_json()

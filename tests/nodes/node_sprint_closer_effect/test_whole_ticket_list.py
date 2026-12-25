@@ -138,6 +138,30 @@ def test_whole_ticket_list_chooses_from_every_project_read_longest_ago_first() -
     assert choice.left_out == {}
 
 
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "- [ ] AC1: it works twice -- falsifier: `uv run pytest tests/test_two.py`",
+        "AC2: it also works, with no checkbox",
+    ],
+    ids=["stated_twice", "line_the_closer_cannot_read"],
+)
+def test_left_out_by_reason_requirement_the_closer_holds_is_not_judgeable(
+    extra: str,
+) -> None:
+    choice = choose_tickets(_snapshot(_merged(1, RUNS, extra)), {})
+    assert choice.ticket_ids == ()
+    assert choice.left_out == {EnumLeftOutReason.REQUIREMENT_NOT_JUDGEABLE: 1}
+
+
+def test_whole_ticket_list_takes_an_integrated_requirement_a_lab_reading_answers() -> (
+    None
+):
+    integrated = "- [ ] AC2: integrated: it runs on the lab"
+    choice = choose_tickets(_snapshot(_merged(1, RUNS, integrated)), {})
+    assert choice.ticket_ids == ("OMN-1",)
+
+
 def test_whole_ticket_list_is_what_a_run_reads(tmp_path: Path) -> None:
     _write_list(tmp_path, _merged(1, project="a"), _merged(2), age=timedelta())
     order = TicketReadOrder(tmp_path / "state")

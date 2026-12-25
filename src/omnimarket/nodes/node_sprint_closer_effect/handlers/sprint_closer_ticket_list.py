@@ -37,11 +37,11 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_carried_ru
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_closeout import (
     read_stored,
 )
-from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_criteria import (
-    parse_criteria,
-)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_falsifier import (
     parse_falsifiers,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_requirements import (
+    read_requirements,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumFalsifierKind,
@@ -90,13 +90,13 @@ def _left_out(
 ) -> EnumLeftOutReason | None:
     if not _has_merged_change(issue):
         return EnumLeftOutReason.NO_MERGED_CHANGE
-    labels, _ticked = parse_criteria(issue.description)
+    labels, holds = read_requirements(issue.description)
     if not labels:
         return EnumLeftOutReason.NO_LABELLED_REQUIREMENT
     kinds = {f.label: f.kind for f in parse_falsifiers(issue.description)}
     undetermined = EnumFalsifierKind.UNDETERMINED
     # Any kind the reader can tell apart from "undetermined" is judged, a kind it learns later included.
-    if any(kinds.get(label, undetermined) == undetermined for label in labels):
+    if holds or any(kinds.get(label, undetermined) == undetermined for label in labels):
         return EnumLeftOutReason.REQUIREMENT_NOT_JUDGEABLE
     if _has_open_child(issue, listed):
         return EnumLeftOutReason.OPEN_CHILDREN
