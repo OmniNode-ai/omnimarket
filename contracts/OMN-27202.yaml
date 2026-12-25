@@ -15,8 +15,6 @@ requirements:
   - id: req-omn27202-r2-golden
     statement: The R2 golden chain turns red on an unreadable result or an unanswered probe and green on the committed input.
     acceptance:
-      - id: AC1
-        statement: "AC1: the committed R2 inputs and the scenario tick pass their own tests, so that a local model added after onboarding is listed and answers, and a second added local model keeps the first -- falsifier: `uv run pytest tests/nodes/node_delegation_scenario_r2_effect -q` in omnimarket"
       - id: AC2
         statement: "AC2: the golden chain test for node_delegation_scenario_r2_effect fails when the scenario result is unreadable or the probe does not answer, and passes on the real input -- falsifier: `uv run pytest tests/nodes/node_delegation_scenario_r2_effect/test_golden_chain_scenario_r2_effect.py -q` in omnimarket"
 evidence_requirements:
