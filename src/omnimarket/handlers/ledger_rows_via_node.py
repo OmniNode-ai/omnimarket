@@ -11,6 +11,7 @@ never read in its place.
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -47,6 +48,8 @@ def read_ledger_rows_range_via_node(
     until: datetime | None = None,
     *,
     kinds: tuple[str, ...] = (),
+    lanes: tuple[str, ...] = (),
+    terms: tuple[str, ...] = (),
     runner: ProtocolRunner = _default_runner,
     timeout_s: float | None = None,
 ) -> tuple[str, ...]:
@@ -54,6 +57,9 @@ def read_ledger_rows_range_via_node(
 
     The history read: a range wider than the store holds is a refused loader run, so it is
     :class:`LedgerRowsUnreadableError` like any unanswered read, never a short answer.
+
+    ``lanes`` and ``terms`` narrow the range: the loader reads each one on its own and returns a
+    row once.
     """
     argv = [sys.executable, "-m", ROWS_LOADER_MODULE, "--reader", reader]
     argv += ["--since", _stamp(since)]
@@ -61,6 +67,10 @@ def read_ledger_rows_range_via_node(
         argv += ["--until", _stamp(until)]
     for kind in kinds:
         argv += ["--kind", kind]
+    for lane in lanes:
+        argv += ["--lane", lane]
+    for term in terms:
+        argv += ["--term", term]
     return _run(
         argv, reader, runner, DEFAULT_TIMEOUT_S if timeout_s is None else timeout_s
     )
@@ -90,6 +100,12 @@ def read_ledger_rows_via_node(
     return _run(argv, reader, runner, timeout_s)
 
 
+# The last line of a traceback: an optionally module-qualified exception class and message.
+_EXCEPTION_LINE_RE = re.compile(
+    r"^(?:\w+\.)*(\w+(?:Error|Exception): .*)$", re.MULTILINE
+)
+
+
 def _run(
     argv: list[str], reader: str, runner: ProtocolRunner, timeout_s: float
 ) -> tuple[str, ...]:
@@ -100,7 +116,12 @@ def _run(
             f"the rows loader did not run for reader {reader}: {type(exc).__name__}"
         ) from exc
     if done.returncode != 0:
+        stderr = done.stderr.strip()
+        # A traceback names its cause last, and a reader of this error may cut its
+        # end off (a check title), so the raising exception goes first.
+        raised = _EXCEPTION_LINE_RE.findall(stderr)
+        cause = f"{raised[-1].strip()}; " if raised else ""
         raise LedgerRowsUnreadableError(
-            f"the rows loader exited {done.returncode} for reader {reader}: {done.stderr.strip()[-400:]}"
+            f"{cause}the rows loader exited {done.returncode} for reader {reader}: {stderr[-400:]}"
         )
     return tuple(done.stdout.splitlines())

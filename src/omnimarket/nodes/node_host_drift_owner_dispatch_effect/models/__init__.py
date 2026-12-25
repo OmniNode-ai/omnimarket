@@ -13,6 +13,8 @@ from omnimarket.nodes.node_host_drift_owner_dispatch_effect.models.model_host_dr
     ModelLaneEnd,
     ModelLiveLanes,
     ModelPlaceOutcome,
+    ModelSilentHost,
+    ModelSilentHostRead,
 )
 
 __all__ = [
@@ -26,4 +28,6 @@ __all__ = [
     "ModelLaneEnd",
     "ModelLiveLanes",
     "ModelPlaceOutcome",
+    "ModelSilentHost",
+    "ModelSilentHostRead",
 ]

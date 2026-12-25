@@ -43,7 +43,7 @@ sources:
     overlay: DELEGATION_ROUTING_TIERS_PATH pin, then the node_delegation_routing_reducer node overlay
     resolution_sites:
       - "src/omnimarket/handlers/routing/routing_tiers_path.py:resolve_path_config(ROUTING_TIERS_PATH_ENV_KEY)"
-      - "src/omnimarket/handlers/routing/routing_tiers_path.py:find_node_overlay(ROUTING_TIERS_OVERLAY_NODE)"
+      - "src/omnimarket/handlers/routing/routing_tiers_path.py:find_process_declared_overlay(ROUTING_TIERS_OVERLAY_NODE)"
     precedence:
       probe: routing_tiers_ladder
   - id: harness_routing_overlay
@@ -52,7 +52,7 @@ sources:
     packaged_defaults: []
     overlay: the delegation_routing document under the first ONEX_SKILL_OVERLAY_ROOTS root that holds one (the overlay store, OMN-23826), then DELEGATION_ROUTING_OVERLAY_PATH; neither resolves to the empty overlay, with no packaged file
     resolution_sites:
-      - "src/omnimarket/handlers/routing/routing_tiers_path.py:find_node_overlay(ROUTING_OVERLAY_STORE_ID)"
+      - "src/omnimarket/handlers/routing/routing_tiers_path.py:find_process_declared_overlay(ROUTING_OVERLAY_STORE_ID)"
       - "src/omnimarket/handlers/routing/routing_tiers_path.py:resolve_optional_path_config(DELEGATION_ROUTING_OVERLAY_PATH_ENV_KEY)"
     precedence:
       probe: harness_routing_overlay
@@ -223,8 +223,6 @@ not_routing_resolution_sites:
     reason: adds protected compose projects, container names and verbs to a guard that refuses a dev runtime container mutation; it chooses no backend, model or tier
   - site: "src/omnimarket/nodes/node_landing_worker_engine_compute/overlay.py:find_node_overlay(OVERLAY_ID)"
     reason: tells whether the landing_worker_engine overlay is present before it turns the Codex worker routes of a PR-landing worker off; it picks no backend, model or tier for delegated work
-  - site: "src/omnimarket/handlers/execution_budget_overlay.py:find_node_overlay(EXECUTION_BUDGET_OVERLAY_ID)"
-    reason: a site's per-class execution time limit; it bounds how long a delegation may run and chooses no backend, model or tier
   - site: "src/omnimarket/nodes/node_idle_slot_fill_effect/handlers/ruling_live_checks.py:find_node_overlay('node_review_voters_overlay_compute')"
     reason: observes the currently declared required review voter identities to report ruling drift; it never invokes a voter, chooses an inference route or changes the roster
   - site: "src/omnimarket/delegation/content_grounding.py:resolve_path_config(_CONTRACT_PATH_CONFIG_KEY)"

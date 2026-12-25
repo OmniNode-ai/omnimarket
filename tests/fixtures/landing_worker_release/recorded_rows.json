@@ -1,0 +1,9 @@
+{
+  "source": "rows built from the landing controller script at the cited lines, one per kind and outcome, because the controller's decision log (decisions.jsonl) is not readable on the lab host; ticks are those of recorded_ticks.json (16464 to 16763)",
+  "rows": [
+    {"tick": 16466, "kind": "release", "lease_id": 9466, "pr": "OmniNode-ai/omnimarket#7001", "engine": "claude_sonnet", "outcome": "released"},
+    {"tick": 16467, "kind": "release", "lease_id": 9467, "pr": "cause:OmniNode-ai/omnimarket:lint", "engine": "claude_sonnet", "outcome": "released"},
+    {"tick": 16464, "kind": "discard_result", "lease_id": 9464, "subject": "OmniNode-ai/omnimarket#7002", "head_sha": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2", "outcome": "discarded"},
+    {"tick": 16475, "kind": "discard_result", "lease_id": 9475, "subject": "OmniNode-ai/omnimarket#7003", "head_sha": "f6e5d4c3b2a1f6e5d4c3b2a1f6e5d4c3b2a1f6e5", "outcome": "discarded"}
+  ]
+}

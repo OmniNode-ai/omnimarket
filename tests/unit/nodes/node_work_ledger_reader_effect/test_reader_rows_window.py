@@ -5,23 +5,38 @@
 The reader's rows read names its window_hours; the handler sends since as the injected clock's
 now minus the window, page by page, and merges the pages' lines oldest first with the window
 total from the first page. A page that errors, has no watermark, or is older than the bound is
-unreadable or stale, never an empty answer. The seam test runs the real query node in process
-so a shape change on either side fails here.
+unreadable or stale, never an empty answer. The seam test writes a ledger's rows onto the
+in-memory bus, sends the reader's requests to the real query node over that bus, and compares the
+answer with the rows loader's file read of the same ledger.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import TracebackType
+from typing import Any, Self
 from uuid import uuid4
 
 import pytest
+import yaml
+from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory
 from pydantic import ValidationError
 
-from omnimarket.models.work_ledger_query import (
-    EnumWorkLedgerQueryKind,
-    ModelWorkLedgerQueryRequest,
+from omnimarket.handlers.work_ledger_text import ledger_row_stamp
+from omnimarket.models.work_ledger_query import ModelWorkLedgerQueryRequest
+from omnimarket.nodes.node_event_emit_effect.handlers.inmemory_bus_emitter import (
+    InMemoryBusEmitter,
+)
+from omnimarket.nodes.node_ledger_rows_loader_effect.adapters import FileRowsReader
+from omnimarket.nodes.node_work_ledger_emit_effect.handlers.handler_work_ledger_emit import (
+    HandlerWorkLedgerEmit,
+)
+from omnimarket.nodes.node_work_ledger_emit_effect.models.model_work_ledger_emit_request import (
+    ModelWorkLedgerEmitRequest,
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.handler_work_ledger_query import (
     HandlerWorkLedgerQuery,
@@ -30,6 +45,7 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_query_i
     InMemoryWorkLedgerQueryReader,
 )
 from omnimarket.nodes.node_work_ledger_reader_effect.adapters import (
+    BusSessionPointRead,
     InMemoryEventSink,
     answer_from_json,
 )
@@ -49,6 +65,7 @@ from omnimarket.nodes.node_work_ledger_reader_effect.overlay import load_overlay
 from omnimarket.nodes.node_work_ledger_reader_effect.protocols import (
     ProtocolLedgerPointRead,
 )
+from tests.helpers.work_ledger_open_gate import OPEN_JUDGE_GATE
 from tests.unit.nodes.node_work_ledger_query_effect.state_fixtures import (
     NOW,
     WATERMARK,
@@ -60,6 +77,8 @@ EXAMPLE = (
     Path(__file__).resolve().parents[4]
     / "src/omnimarket/nodes/node_work_ledger_reader_effect/overlay.example.yaml"
 )
+
+QUERY_CONTRACT = EXAMPLE.parents[1] / "node_work_ledger_query_effect" / "contract.yaml"
 
 TOPICS = {
     "reader_answered": "onex.evt.omnimarket.work-ledger-reader-answered.v1",
@@ -221,7 +240,6 @@ def test_window_hours_rules() -> None:
 # state_fixtures' NOW is a week before the rows and would read them all outside its window.
 SEAM_NOW = datetime(2026, 11, 10, 3, 0, 0, tzinfo=UTC)
 SEAM_SINCE = datetime(2026, 11, 9, 0, 0, 0, tzinfo=UTC)
-K = EnumWorkLedgerQueryKind
 STATUS_ROWS = (
     "2026-11-09T10:00:00Z | STATUS | lane=lane-a | scenario=r2 | green",
     "2026-11-09T10:05:00Z | STATUS | lane=lane-b | scenario=r4 | green",
@@ -256,40 +274,106 @@ class QueryNodePointRead:
         return answer_from_json(json.loads(result.model_dump_json()), str(correlation))
 
 
-def test_query_node_seam() -> None:
-    def _node(rows: tuple[str, ...]) -> HandlerWorkLedgerQuery:
-        reader = InMemoryWorkLedgerQueryReader(now=lambda: SEAM_NOW)
-        for number, raw in enumerate(rows):
-            assert reader.ingest({"row_id": f"row-{number}", "raw_row": raw})
-        return HandlerWorkLedgerQuery(reader=reader, now=lambda: SEAM_NOW)
+class BusQueryClient:
+    """The bus session's client over an in-memory bus: the ledger rows are written onto the bus,
+    and each request and answer crosses the query node's contract topics."""
 
-    node = _node((*STATUS_ROWS, MSG_ROW, OUTSIDE_ROW))
-    # No kinds filter on the direct query, the same as the reader's read port: both answer the
-    # window's rows, STATUS and MSG, in the same order.
-    direct = node.handle(
-        ModelWorkLedgerQueryRequest.model_validate(
-            {
-                "correlation_id": uuid4(),
-                "query": K.ROWS,
-                "since": SEAM_SINCE,
-                "page_size": 100,
-            }
+    def __init__(self, rows: tuple[str, ...]) -> None:
+        self._rows = rows
+        self._bus = EventBusInmemory()
+        contract = yaml.safe_load(QUERY_CONTRACT.read_text(encoding="utf-8"))
+        self._command_topic = str(contract["runtime_dispatch"]["command_topic"])
+        [self._completed_topic] = contract["event_bus"]["publish_topics"]
+        self._answers: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        self._unsubscribers: list[Callable[[], Awaitable[None]]] = []
+        self.requests: list[dict[str, Any]] = []
+
+    async def __aenter__(self) -> Self:
+        await self._bus.start()
+        ledger = InMemoryWorkLedgerQueryReader(now=lambda: SEAM_NOW)
+        self._unsubscribers.append(await ledger.attach(self._bus))
+        emit = HandlerWorkLedgerEmit(
+            judge_gate=OPEN_JUDGE_GATE, emitter=InMemoryBusEmitter(self._bus)
         )
-    )
-    assert len(direct.lines) == 6
+        for raw in self._rows:
+            written = await asyncio.to_thread(
+                emit.handle, ModelWorkLedgerEmitRequest(row=raw)
+            )
+            assert written.accepted, written
+            assert written.published, written
+        node = HandlerWorkLedgerQuery(reader=ledger, now=lambda: SEAM_NOW)
 
-    read = QueryNodePointRead(node)
-    # window_hours = SEAM_NOW - SEAM_SINCE, so the reader's since is the same window start the
-    # direct query names, and it stays inside the query node's bounded window (until - 3 days).
-    result = reader(read, clock=SEAM_NOW, page_size=2).handle(
-        rows_request(window_hours=27)
+        async def answer(message: Any) -> None:
+            request = json.loads(message.value)
+            self.requests.append(request)
+            result = node.handle(ModelWorkLedgerQueryRequest.model_validate(request))
+            await self._bus.publish(
+                self._completed_topic, None, result.model_dump_json().encode()
+            )
+
+        async def collect(message: Any) -> None:
+            await self._answers.put(json.loads(message.value))
+
+        for topic, callback in (
+            (self._command_topic, answer),
+            (self._completed_topic, collect),
+        ):
+            self._unsubscribers.append(
+                await self._bus.subscribe(
+                    topic, on_message=callback, group_id="rows-window-seam"
+                )
+            )
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        for unsubscribe in self._unsubscribers:
+            await unsubscribe()
+        await self._bus.close()
+
+    async def query(
+        self, request: dict[str, Any], *, timeout_s: float
+    ) -> dict[str, Any]:
+        await self._bus.publish(self._command_topic, None, json.dumps(request).encode())
+        return await asyncio.wait_for(self._answers.get(), timeout_s)
+
+
+def test_query_node_seam(tmp_path: Path) -> None:
+    # Append order is not stamp order, and one row is written twice, as a real ledger holds.
+    written = (
+        STATUS_ROWS[3],
+        OUTSIDE_ROW,
+        STATUS_ROWS[0],
+        MSG_ROW,
+        STATUS_ROWS[4],
+        STATUS_ROWS[1],
+        STATUS_ROWS[2],
+        STATUS_ROWS[0],
     )
+    ledger = tmp_path / "ledger.md"
+    ledger.write_text("\n".join(written) + "\n", encoding="utf-8")
+    # The file read rules answer in append order; the node answers oldest first.
+    expected = tuple(
+        sorted(FileRowsReader(ledger, SEAM_SINCE).read(), key=ledger_row_stamp)
+    )
+    assert len(expected) == 6
+
+    client = BusQueryClient(written)
+    # window_hours = SEAM_NOW - SEAM_SINCE, so the reader's since is the file read's floor, and
+    # it stays inside the query node's bounded window (until - 3 days).
+    result = reader(
+        BusSessionPointRead(lambda: client, 60), clock=SEAM_NOW, page_size=2
+    ).handle(rows_request(window_hours=27))
     assert result.status is EnumReaderStatus.OK, result.reason
-    assert result.lines == tuple(direct.lines)
-    assert result.matched == direct.matched == 6
+    assert result.lines == expected
+    assert result.matched == 6
     assert not any("2026-11-08" in line for line in result.lines)
-    assert [q.cursor is None for q in read.requests] == [True, False, False]
-    assert {q.since for q in read.requests} == {SEAM_SINCE}
+    assert [r.get("cursor") is None for r in client.requests] == [True, False, False]
+    assert len({r["since"] for r in client.requests}) == 1
     assert result.file_read is False
 
 

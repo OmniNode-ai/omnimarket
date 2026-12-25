@@ -286,6 +286,25 @@ class KafkaBusRecordReader:
                 consumer, await self._seek_since(consumer, partitions, since)
             )
 
+    async def read_to_end(self, topic: str) -> tuple[ModelBusRecord, ...]:
+        """Every record ``topic`` holds, from its oldest to the end it had when the read began.
+
+        A topic this login cannot see is refused, not read as empty, and so is a read that cannot reach the end.
+        """
+        async with self._consumer() as consumer:
+            partitions = await self._partitions(consumer, (topic,))
+            if not partitions:
+                raise BusReadUnavailableError(
+                    f"topic {topic} is not on the broker, or this login may not see it"
+                )
+            consumer.assign(partitions)
+            begins = await consumer.beginning_offsets(partitions)
+            end_at = await consumer.end_offsets(partitions)
+            for partition in partitions:
+                consumer.seek(partition, begins[partition])
+            ends = {partition: end_at[partition] for partition in partitions}
+            return await _KafkaReadSession(consumer, ends).drain()
+
     async def read_since(
         self, topic: str, since: datetime
     ) -> tuple[ModelBusRecord, ...]:

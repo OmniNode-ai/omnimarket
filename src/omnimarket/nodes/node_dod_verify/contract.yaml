@@ -227,13 +227,19 @@ outputs:
 
 terminal_event: onex.evt.omnimarket.dod-verify-completed.v1
 
+# OMN-21146: the durable gate and the criteria check read the ticket through
+# node_linear_ticket_write_effect's read operation. This is the bus lane the request is
+# published on and how long the answer is waited for; no answer refuses.
+ticket_read:
+  bus_lane: dev
+  timeout_seconds: 90
+
 secrets:
-  # OMN-21676: read only by a run that is not hosted (the local Done gate), to read a ticket's
-  # body through the project tracker the ticketing nodes use. A hosted run holds no Linear
-  # credential and reads no ticket: it records the criteria comparison as delegated to
-  # node_dod_criteria_check_effect, which runs before the merge on a trusted host.
+  # OMN-21676: read only by the ``rebind-criteria`` CLI mode. A verification run holds no
+  # Linear credential: it reads the ticket over the bus (see ticket_read), and a hosted run
+  # records the criteria comparison as delegated to node_dod_criteria_check_effect.
   LINEAR_API_KEY:
-    description: "Linear API key the local Done gate reads a ticket body with; resolved from the lab key store, never a repository secret."
+    description: "Linear API key the rebind-criteria CLI mode reads a ticket body with; resolved from the lab key store, never a repository secret."
     required: false
 
 event_bus:

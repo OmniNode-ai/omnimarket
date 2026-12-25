@@ -2,16 +2,24 @@
 # SPDX-License-Identifier: MIT
 schema_version: "1.0.0"
 ticket_id: "OMN-23936"
-title: "The delegation chain canary alarm reads its repository from a settings store key"
+title: "The delegation chain canary alarm keeps the old script rule and reads its repository from a settings key"
 summary: >-
   The settings command's contract declares two keys for the lab alarm's document: the whole document, which creates the first store
   record, and delegation_chain_canary.repository, the repository whose scheduled canary run decides the alarm. A lane can move the
-  alarm to the repository the canary runs in without editing an overlay file. Delivers AC4 only.
-delivers: ["AC4"]
+  alarm to the repository the canary runs in without editing an overlay file. The condition itself, ported to the lab alarm
+  node earlier, is checked against the old script's rule through the runtime adapter. Delivers AC1, AC2 and AC4.
+delivers: ["AC1", "AC2", "AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
+  - id: "req-omn23936-canary-alarm-rule"
+    statement: "The lab alarm node raises delegation_chain_canary by the old script's rule and never reads an unreadable source as healthy."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: node_lab_alarm raises delegation_chain_canary for exactly the behaviour of the old script, newest completed scheduled run of chain-canary.yml on dev is not success, or is older than 180 minutes, and a healthy fact does not raise -- falsifier: uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_chain_canary.py -q -k delegation_chain_canary"
+      - id: "AC2"
+        statement: "AC2: an unreadable source reads INDETERMINATE with its reason and never reads as healthy, and the reader is a protocol with an in-memory and a runtime adapter as HandlerBrokerLag has -- falsifier: uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_chain_canary.py -q -k indeterminate"
   - id: "req-omn23936-canary-repository-setting"
     statement: "The repository the delegation chain canary alarm reads is a declared setting."
     acceptance:
@@ -26,6 +34,24 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: "dod-omn23936-ac1-chain-canary"
+    description: >-
+      A red, cancelled, skipped, missing or older than 180 minutes newest scheduled run raises and is delivered once; a healthy run raises nothing. The test file is new, so it fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_chain_canary.py -q -k delegation_chain_canary --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn23936-ac2-chain-canary"
+    description: >-
+      A failed gateway read or an unreadable reply is INDETERMINATE with its reason and does not end an open alarm. The test file is new, so it fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_chain_canary.py -q -k indeterminate --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn23936-ac4-canary-repository-setting"
     description: >-
       The alarm's document and its repository are set through the settings command's handler; the alarm's own loader then returns the

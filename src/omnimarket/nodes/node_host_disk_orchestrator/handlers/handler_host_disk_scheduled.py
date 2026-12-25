@@ -21,6 +21,9 @@ from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayNotFoundError,
     load_structured_overlay,
 )
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    SETTINGS_UNLOADABLE_ERRORS,
+)
 from omnimarket.handlers.schedule_gate import ScheduleGate
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
 from omnimarket.models.model_host_disk_decision import ModelHostDiskPolicy
@@ -92,7 +95,7 @@ class HandlerHostDiskScheduled:
                     f"{NODE_NAME}: the overlay is not a host disk orchestrator overlay"
                 )
             policy = self._policy_loader()
-        except NodeOverlayNotFoundError as exc:
+        except SETTINGS_UNLOADABLE_ERRORS as exc:
             self._refusals.refuse(exc)
             return self._output(correlation_id, tuple(events))
         self._refusals.recovered()

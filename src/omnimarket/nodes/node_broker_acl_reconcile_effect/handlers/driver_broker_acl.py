@@ -1,12 +1,13 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""List, diff, and add declared broker ACLs with credentials kept on the broker host."""
+"""List, diff, and add declared broker ACLs with credentials kept on the broker host or in the broker pod."""
 
 from __future__ import annotations
 
+import re
 import shlex
 import subprocess
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -43,6 +44,12 @@ CREDENTIAL_MISSING_EXIT = 3
 CREDENTIAL_MISSING_MARKER = "onex-broker-credential-missing"
 CREDENTIAL_NAMES = ("DEV_KAFKA_SASL_USERNAME", "DEV_KAFKA_SASL_PASSWORD")
 DEFAULT_SUPERUSER_ENV_FILE = "~/.omnibase/.env"
+#: A Kubernetes object name; none may start with ``-``, so no declared cell is read as a ``kubectl`` option.
+_KUBERNETES_NAME = re.compile(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?")
+#: How rpk reaches the broker from inside the broker's own container.
+_RPK_BROKER_FLAGS = "-X brokers=redpanda:9092 -X sasl.mechanism=SCRAM-SHA-256"
+#: Ends the in-pod script inside the outer one. No script line can equal it: every argument is shell-quoted.
+_IN_POD_END = "ONEX_IN_POD"
 
 
 class DeclarationError(ValueError):
@@ -98,6 +105,29 @@ class AclGrant:
 
 
 @dataclass(frozen=True)
+class KubernetesBrokerTarget:
+    """The broker's deployment and container on Kubernetes; rpk runs inside that pod."""
+
+    namespace: str
+    deployment: str
+    container: str
+
+    @classmethod
+    def from_mapping(cls, raw: object) -> KubernetesBrokerTarget:
+        """Require exactly the three cells, each a Kubernetes object name."""
+        keys = ("namespace", "deployment", "container")
+        if not isinstance(raw, Mapping) or set(raw) != set(keys):
+            raise DeclarationError(
+                "broker_kubernetes must contain namespace, deployment and container"
+            )
+        values = {key: _required_string(raw, key) for key in keys}
+        for key, value in values.items():
+            if not _KUBERNETES_NAME.fullmatch(value):
+                raise DeclarationError(f"invalid broker_kubernetes {key}: {value!r}")
+        return cls(**values)
+
+
+@dataclass(frozen=True)
 class AclConnection:
     """Declaration connection cells and the explicitly configured SSH target."""
 
@@ -113,6 +143,9 @@ class AclConnection:
     # unit declares as DEPLOY_AGENT_ENV_FILE). ``superuser_source_container`` stays a
     # required legacy cell of the declaration shape and is no longer read.
     superuser_env_file: str = DEFAULT_SUPERUSER_ENV_FILE
+    # A broker on Kubernetes: when declared, rpk runs inside that pod under the login the pod already holds, and
+    # ``broker_container`` and ``superuser_env_file`` are not used.
+    broker_kubernetes: KubernetesBrokerTarget | None = None
 
     @classmethod
     def from_mapping(
@@ -135,7 +168,11 @@ class AclConnection:
             )
         env_file = raw.get("superuser_env_file", DEFAULT_SUPERUSER_ENV_FILE)
         _remote_path(env_file)
+        kubernetes = raw.get("broker_kubernetes")
         return cls(
+            broker_kubernetes=None
+            if kubernetes is None
+            else KubernetesBrokerTarget.from_mapping(kubernetes),
             **values,
             ssh_target=target,
             timeout_seconds=timeout,
@@ -391,7 +428,11 @@ def build_remote_script(decl: AclConnection, rpk_argvs: list[list[str]]) -> str:
     a leading space after the equals sign, and inside double quotes or a bare word a backslash, a
     dollar sign or a backtick) fails closed with the same exit and marker, never a guessed or
     truncated value.
+
+    A declared Kubernetes target takes none of this: see ``_build_in_pod_script``.
     """
+    if decl.broker_kubernetes is not None:
+        return _build_in_pod_script(decl.broker_kubernetes, rpk_argvs)
     env_file = _remote_path(decl.superuser_env_file)
     broker = shlex.quote(decl.broker_container)
     user_name, pass_name = CREDENTIAL_NAMES
@@ -454,11 +495,39 @@ def build_remote_script(decl: AclConnection, rpk_argvs: list[list[str]]) -> str:
     for rpk_argv in rpk_argvs:
         quoted_argv = " ".join(shlex.quote(argument) for argument in rpk_argv)
         lines.append(
-            f"docker exec {broker} rpk {quoted_argv} "
-            "-X brokers=redpanda:9092 -X sasl.mechanism=SCRAM-SHA-256 "
+            f"docker exec {broker} rpk {quoted_argv} {_RPK_BROKER_FLAGS} "
             '-X user="$U" -X pass="$P"'
         )
     return "\n".join(lines) + "\n"
+
+
+def _build_in_pod_script(
+    target: KubernetesBrokerTarget, rpk_argvs: list[list[str]]
+) -> str:
+    """One ``kubectl exec`` that runs every rpk command inside the broker pod.
+
+    The login is the pod's own environment, under the ``DEV_KAFKA_SASL_*`` names, expanded only in the pod: the
+    host reads no env file and no credential. A name the pod lacks stops the script with the same exit and marker as
+    a missing host credential. Each rpk reads ``/dev/null`` so it cannot consume the rest of the script.
+    """
+    user_name, pass_name = CREDENTIAL_NAMES
+    inner = ["set -eu"]
+    inner.extend(
+        f'[ -n "${{{name}:-}}" ] || {{ echo "{CREDENTIAL_MISSING_MARKER} {name} missing or empty in the broker pod" '
+        f">&2; exit {CREDENTIAL_MISSING_EXIT}; }}"
+        for name in CREDENTIAL_NAMES
+    )
+    for rpk_argv in rpk_argvs:
+        quoted_argv = " ".join(shlex.quote(argument) for argument in rpk_argv)
+        inner.append(
+            f"rpk {quoted_argv} {_RPK_BROKER_FLAGS} "
+            f'-X user="${user_name}" -X pass="${pass_name}" </dev/null'
+        )
+    outer = (
+        f"kubectl exec -i -n {shlex.quote(target.namespace)} deploy/{shlex.quote(target.deployment)} "
+        f"-c {shlex.quote(target.container)} -- sh -s <<'{_IN_POD_END}'"
+    )
+    return "\n".join(["set -eu", outer, *inner, _IN_POD_END]) + "\n"
 
 
 def _grant_line(prefix: str, grant: AclGrant) -> str:
@@ -490,8 +559,23 @@ def _live_grant(
 
 def run_remote(target: str, script: str, *, timeout: float = 120) -> str:
     """Execute a remote script without fetching broker credentials locally."""
+    return _run_script(
+        ["ssh", "-o", "ConnectTimeout=10", target, "sh", "-s"], script, timeout
+    )
+
+
+def run_local(target: str, script: str, *, timeout: float) -> str:
+    """Run the same script on this host, for a unit that runs on the broker host itself.
+
+    No ssh and so no key: the script reads the broker credential by name from the declared env file on this host.
+    ``target`` is not used; it keeps the runner signature.
+    """
+    return _run_script(["sh", "-s"], script, timeout)
+
+
+def _run_script(argv: list[str], script: str, timeout: float) -> str:
     completed = subprocess.run(
-        ["ssh", "-o", "ConnectTimeout=10", target, "sh", "-s"],
+        argv,
         input=script,
         capture_output=True,
         text=True,
@@ -567,7 +651,10 @@ def apply(
     mode: Literal["dry_run", "apply"],
     runner: RemoteRunner = run_remote,
 ) -> str:
-    """Report the diff, add missing grants in apply mode, and report broker readback."""
+    """Report the diff, add missing grants in apply mode, and report broker readback.
+
+    Apply only creates. A row the broker refuses does not stop the others: the readback names it as missing.
+    """
     if mode not in {"dry_run", "apply"}:
         raise DeclarationError(f"invalid mode: {mode!r}")
     declared = frozenset(grants)
@@ -596,14 +683,32 @@ def apply(
     if mode == "dry_run":
         reports.extend(_grant_line("CREATE", grant) for grant in missing)
     elif missing:
-        runner(
-            connection.ssh_target,
-            build_remote_script(
-                connection, [rpk_create_args(grant) for grant in missing]
-            ),
-        )
+        _create_each_that_the_broker_takes(connection, missing, runner)
         read()
     return "\n".join(reports) + "\n"
+
+
+def _create_each_that_the_broker_takes(
+    connection: AclConnection, missing: Sequence[AclGrant], runner: RemoteRunner
+) -> None:
+    """Create the rows in one script; when it fails, one script per row, so one refused row blocks no other.
+
+    A failure is not reported here: the caller's readback names every row that is still missing.
+    """
+
+    def create(rows: Sequence[AclGrant]) -> bool:
+        script = build_remote_script(connection, [rpk_create_args(row) for row in rows])
+        try:
+            runner(connection.ssh_target, script)
+        except BrokerCredentialMissingError:
+            raise
+        except RuntimeError:
+            return False
+        return True
+
+    if not create(missing):
+        for grant in missing:
+            create([grant])
 
 
 def reconcile(

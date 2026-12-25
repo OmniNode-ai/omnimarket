@@ -3,8 +3,8 @@
 """Typed readings, overlay limits and verdict for the host capacity node (OMN-23337).
 
 A lab host is judged on what it measured: load per logical core and free memory as a share of its
-total, never an absolute load number. Every limit arrives from the ``host_capacity`` overlay; the
-models carry no default for any of them.
+total, never an absolute load number. Every limit arrives from the ``host_capacity`` overlay, the CPU
+and I/O pressure bars from the settings store; the models carry no default for any of them.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ class ModelHostSlotBounds(BaseModel):
 
 
 class ModelHostCapacityLimits(BaseModel):
-    """The ``host_capacity`` overlay: every bar and bound, held as data.
+    """The ``host_capacity`` overlay: every bar and bound it holds, as data.
 
     ``max_load_per_core`` and ``min_free_memory_ratio`` are the admission bars; ``slot_load_per_core`` is
     the load per core the slot headroom is counted up to (never under the bar). ``cores_per_slot`` and
@@ -44,10 +44,6 @@ class ModelHostCapacityLimits(BaseModel):
     min_free_memory_ratio: float = Field(ge=0, lt=1)
     max_swap_kb_s: float = Field(gt=0)
     max_swap_in_kb_s: float = Field(gt=0)
-    #: PSI ``some`` avg60 percent bars, the remote-lane runner's own (OMN-24927): a host whose reading carries
-    #: both pressures is refused only by a pressure over its bar; load per core judges a reading without them.
-    max_cpu_psi: float = Field(default=60.0, gt=0, le=100)
-    max_io_psi: float = Field(default=40.0, gt=0, le=100)
     cores_per_slot: float = Field(gt=0)
     memory_per_slot_gb: float = Field(gt=0)
     slot_floor: int = Field(ge=0)
@@ -59,6 +55,18 @@ class ModelHostCapacityLimits(BaseModel):
         if self.slot_load_per_core < self.max_load_per_core:
             raise ValueError("slot_load_per_core is under max_load_per_core")
         return self
+
+
+class ModelHostCapacityBars(ModelHostCapacityLimits):
+    """What the capacity node judges with: the overlay's bars and the shared pressure limits (OMN-28225).
+
+    A host whose reading carries both PSI ``some`` avg60 pressures is refused only by a pressure over its bar
+    (OMN-24927); load per core judges a reading without them. The overlay does not hold these two: they are the
+    shared admission limits of the settings store.
+    """
+
+    max_cpu_psi: float = Field(gt=0, le=100)
+    max_io_psi: float = Field(gt=0, le=100)
 
 
 class ModelHostCapacityReading(BaseModel):
@@ -88,7 +96,7 @@ class ModelHostCapacityRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     reading: ModelHostCapacityReading
-    limits: ModelHostCapacityLimits
+    limits: ModelHostCapacityBars
 
 
 class ModelHostCapacityVerdict(BaseModel):

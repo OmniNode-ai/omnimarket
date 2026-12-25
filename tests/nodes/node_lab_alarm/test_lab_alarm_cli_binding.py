@@ -42,6 +42,10 @@ _OPERATIONS = {
     "container_restarts",
     "hygiene_last_run_stale",
     "failed_jobs",
+    "k3s_datastore",
+    "node_unreachable",
+    "handoff_refusal_unanswered",
+    "house_route_drift",
     "idle_runner_waiting_job",
 }
 _BOOT_INJECTABLE = {"event_bus", "container", "ownership_query"}

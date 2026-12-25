@@ -23,6 +23,11 @@ registry lists it and the deploy credential may place it, and says in the roll's
 The same run reads the omnimarket commit each watched CronJob image holds and writes one STATUS row (verdict
 merged_not_running) naming every CronJob whose image lacks a change to a node it runs that merged more than
 merged_not_running_max_age_hours ago, and every CronJob it could not read (OMN-28116).
+
+After the roll, the run reads the commit the runtime Deployment's image holds and writes a merged_not_running row when
+it lacks a runtime change merged more than runtime_merged_not_running_max_age_hours ago, naming the newest such change
+and the tag still running, or when that image cannot be read. While a branch deploy runs its pinned tag, only changes
+merged after the pin time count: the branch build carries the earlier ones (OMN-27589).
 """
 
 from __future__ import annotations
@@ -58,6 +63,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.failure_lines i
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     EnumRolloutVerdict,
     ModelCronJobPin,
+    ModelFailedRollAlarmRequest,
     ModelLabBranchPin,
     ModelLabRolloutSettings,
     ModelMergedChange,
@@ -95,6 +101,8 @@ class HandlerLabRolloutScheduled:
         self._held: ModelRoll | None = None
         self._pin_alarm: ModelPinAlarm | None = None
         self._lag_alarm: ModelPinAlarm | None = None
+        self._runtime_lag_alarm: ModelPinAlarm | None = None
+        self._run_row: ModelRolloutStatusRow | None = None
 
     def _unbound_note(self) -> None:
         """Log once that the settings are not bound: with no cadence the node cannot fire a run event."""
@@ -150,15 +158,45 @@ class HandlerLabRolloutScheduled:
                 request, "failed", "the rollout ports are not bound: nothing was read"
             )
         watch_failure = self._watch_pins(ports, overlay, now)
+        self._run_row = None
         event = self._rollout(request, ports, overlay, now)
-        if watch_failure:
-            return event.model_copy(
-                update={
-                    "outcome": "failed",
-                    "detail": f"{event.detail}; {watch_failure}",
-                }
-            )
+        # After the roll, so the row names what still runs and not what this run is about to replace.
+        runtime_failure = self._watch_runtime_lag(ports, overlay, now)
+        for problem in (
+            watch_failure,
+            runtime_failure,
+            self._alarm(ports, overlay, now),
+        ):
+            if problem:
+                event = event.model_copy(
+                    update={
+                        "outcome": "failed",
+                        "detail": f"{event.detail}; {problem}",
+                    }
+                )
         return event
+
+    def _alarm(
+        self, ports: LabRolloutPorts, overlay: ModelLabRolloutSettings, now: datetime
+    ) -> str:
+        """Hand this run's roll row to the failed-roll alarm; return why it could not do its work, if anything."""
+        if ports.alarm is None:
+            return ""
+        try:
+            result = ports.alarm.handle(
+                ModelFailedRollAlarmRequest(
+                    namespace=overlay.namespace, row=self._run_row, at=now
+                )
+            )
+        except Exception as exc:
+            return f"the failed-roll alarm could not run: {type(exc).__name__}"
+        return result.problem
+
+    def _send_row(self, row: ModelRolloutStatusRow) -> None:
+        """Write the roll's row, keeping it for the alarm whether or not the write lands."""
+        assert self._ports is not None
+        self._run_row = row
+        self._ports.status.write(row)
 
     def _watch_pins(
         self,
@@ -321,6 +359,104 @@ class HandlerLabRolloutScheduled:
             return f"the merged-not-running alarm was not written: {type(exc).__name__}"
         self._keep_lag_alarm(ports, ModelPinAlarm(pins=keys, raised_at=now))
         return ""
+
+    def _watch_runtime_lag(
+        self,
+        ports: LabRolloutPorts,
+        overlay: ModelLabRolloutSettings,
+        now: datetime,
+    ) -> str:
+        """Raise the row for a runtime Deployment that lacks an old enough merged runtime change; return why the
+        row could not be written, if anything."""
+        hours = overlay.runtime_merged_not_running_max_age_hours
+        if hours is None or ports.image_commits is None or ports.history is None:
+            return ""
+        name = overlay.runtime_deployment
+        tag = ""
+        try:
+            running = next(
+                (
+                    held
+                    for held in ports.workloads.read_runtime_containers(
+                        overlay.namespace
+                    )
+                    if held.kind == "Deployment" and held.name == name
+                ),
+                None,
+            )
+            if running is None:
+                # A namespace that runs no such Deployment on the runtime image has nothing that can lag.
+                return ""
+            tag = running.tag
+            commit = ports.image_commits.read_commit(running.image, tag)
+            missing = ports.history.missing_under(commit, overlay.runtime_paths)
+        except Exception as exc:
+            key = f"{name}:{tag}:unread"
+            detail = f"Deployment {name} unread at tag {tag or 'unknown'}: {type(exc).__name__}{self._named(exc)}"
+        else:
+            pin = self._read_pin(ports)
+            if pin is not None and pin.tag == tag:
+                missing = tuple(c for c in missing if c.merged_at > pin.pinned_at)
+            if not missing or now - missing[0].merged_at <= timedelta(hours=hours):
+                self._keep_runtime_lag_alarm(ports, None)
+                return ""
+            oldest, newest = missing[0], missing[-1]
+            key = f"{name}:{tag}:{oldest.sha}"
+            subject = newest.subject.replace("|", "/")[:80]
+            detail = (
+                f"Deployment {name} still runs {tag}; it lacks {len(missing)} merged runtime changes,"
+                f" the oldest older than {hours} h (merged {int((now - oldest.merged_at).total_seconds() // 3600)} h ago);"
+                f' newest {newest.sha[:10]} "{subject}"'
+            )
+        last = self._last_runtime_lag_alarm(ports)
+        repeat = timedelta(seconds=overlay.pin_alarm_repeat_seconds)
+        if last is not None and last.pins == (key,) and now - last.raised_at < repeat:
+            return ""
+        try:
+            ports.status.write(
+                ModelRolloutStatusRow(
+                    namespace=overlay.namespace,
+                    from_tag=tag or "unknown",
+                    to_tag="none",
+                    verdict=EnumRolloutVerdict.MERGED_NOT_RUNNING,
+                    at=self._clock(),
+                    detail=detail,
+                )
+            )
+        except Exception as exc:
+            return f"the runtime merged-not-running row was not written: {type(exc).__name__}"
+        self._keep_runtime_lag_alarm(ports, ModelPinAlarm(pins=(key,), raised_at=now))
+        return ""
+
+    def _read_pin(self, ports: LabRolloutPorts) -> ModelLabBranchPin | None:
+        if ports.pin is None:
+            return None
+        try:
+            return ports.pin.read()
+        except Exception:
+            return None
+
+    def _last_runtime_lag_alarm(self, ports: LabRolloutPorts) -> ModelPinAlarm | None:
+        if ports.runtime_lag_alarm is None:
+            return self._runtime_lag_alarm
+        try:
+            return ports.runtime_lag_alarm.read()
+        except Exception:
+            return None
+
+    def _keep_runtime_lag_alarm(
+        self, ports: LabRolloutPorts, alarm: ModelPinAlarm | None
+    ) -> None:
+        if ports.runtime_lag_alarm is None:
+            self._runtime_lag_alarm = alarm
+            return
+        try:
+            ports.runtime_lag_alarm.write(alarm)
+        except Exception:
+            logging.getLogger(__name__).error(
+                "%s: the runtime merged-not-running alarm could not be kept; the next run may raise it again",
+                NODE_NAME,
+            )
 
     def _last_lag_alarm(self, ports: LabRolloutPorts) -> ModelPinAlarm | None:
         if ports.lag_alarm is None:
@@ -545,9 +681,7 @@ class HandlerLabRolloutScheduled:
                 detail if wrote else f"{detail}; no STATUS row written",
             )
         try:
-            ports.status.write(
-                self._row(overlay, roll, EnumRolloutVerdict.ROLLED, detail)
-            )
+            self._send_row(self._row(overlay, roll, EnumRolloutVerdict.ROLLED, detail))
         except Exception as exc:
             return self._event(
                 request,
@@ -667,9 +801,8 @@ class HandlerLabRolloutScheduled:
         verdict: EnumRolloutVerdict,
         detail: str,
     ) -> bool:
-        assert self._ports is not None
         try:
-            self._ports.status.write(self._row(overlay, roll, verdict, detail))
+            self._send_row(self._row(overlay, roll, verdict, detail))
         except Exception:
             return False
         return True
@@ -700,9 +833,8 @@ class HandlerLabRolloutScheduled:
         )
 
     def _write_unrolled(self, overlay: ModelLabRolloutSettings, detail: str) -> bool:
-        assert self._ports is not None
         try:
-            self._ports.status.write(
+            self._send_row(
                 ModelRolloutStatusRow(
                     namespace=overlay.namespace,
                     from_tag="unknown",
@@ -743,7 +875,7 @@ class HandlerLabRolloutScheduled:
                 f"{cause}; the rollback failed: {type(exc).__name__}{self._named(exc)}"
             )
         try:
-            self._ports.status.write(self._row(overlay, roll, verdict, detail))
+            self._send_row(self._row(overlay, roll, verdict, detail))
         except Exception as exc:
             detail += f"; the STATUS row was not written: {type(exc).__name__}"
         return self._event(request, "failed", detail)

@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.models.hook_source.model_hook_source import (
     ModelSourceRead,
@@ -33,6 +33,11 @@ class ModelHookCloudForwardOutcome(BaseModel):
     status: int | None = None
     detail: str = ""
     sent_keys: tuple[str, ...] = ()
+    requeued: int = 0
+    posts: int = 0
+    post_seconds_total: float = 0.0
+    post_seconds_max: float = 0.0
+    phase_seconds: dict[str, float] = Field(default_factory=dict)
 
 
 __all__ = [

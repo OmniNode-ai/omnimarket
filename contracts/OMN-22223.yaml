@@ -5,6 +5,7 @@ summary: The delegate-skill handler timed its execution budget from pickup while
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers: [AC3]
 requirements:
   - id: req-one-budget-one-clock
     statement: The runtime dispatch timeout is measured from publish and never exceeds the caller wait.
@@ -13,6 +14,8 @@ requirements:
         statement: 'AC1: the runtime dispatch timeout is measured from publish, so queue wait is deducted from the execution budget, and a run that spent its budget in the queue ends with a typed queue-budget terminal before the caller''s wait ends -- falsifier: uv run pytest tests/unit/delegation/test_caller_wait_deducts_queue_wait.py -q -k queue_wait_deducted, a stub run with 120 s of queue wait and a 300 s total budget, which runs the full 300 s from pickup today'
       - id: AC2
         statement: 'AC2: the caller wait is never shorter than the runtime timeout it waits on, so a terminal that the runtime records is always seen -- falsifier: uv run pytest tests/unit/delegation/test_caller_wait_deducts_queue_wait.py -q -k caller_wait_covers_runtime'
+      - id: AC3
+        statement: 'AC3: when the caller named a time limit, the wait for pick-up is taken first from the part of the delivery margin the caller still waits and only then from the run, so a run that waited 25 s keeps its whole named time and its terminal still arrives inside the caller wait; a run whose wait used up its time is refused with a text that says the service is full, the measured wait and that a new try will wait about as long -- falsifier: uv run pytest tests/unit/delegation/test_omn22223_wait_taken_from_margin.py -q -n 0 --no-cov'
 evidence_requirements:
   - kind: tests
     description: Queue-wait deduction, exhausted-budget terminal and caller-wait coverage cases.
@@ -53,4 +56,19 @@ dod_evidence:
       - check_type: command
         check_value: |-
           uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane delegate-budget-0445 -- uv run --frozen pytest tests/unit/delegation/test_caller_wait_deducts_queue_wait.py -q --no-cov
+        cwd: .
+  - id: dod-omn22223-wait-from-margin
+    description: With a named limit, a 25 s wait leaves the whole named time and the handler's wait ends inside the caller's; a longer wait shortens the run only by what the spare margin does not cover; a wait that used up the time is refused with the service-full text. Five of these cases failed on the merge base.
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/delegation/test_omn22223_wait_taken_from_margin.py -q -n 0 --no-cov
+        cwd: .
+    binds_ac: [AC3]
+  - id: dod-omn22223-wait-from-margin-deploy-probe
+    description: 'Deploy probe: the delegate-skill handler GitHub serves at the checked-out commit takes the wait from the spare delivery margin, which the merge base does not.'
+    source: manual
+    checks:
+      - check_type: command
+        check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_delegate_skill_orchestrator/handlers/handler_delegate_skill.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "spare_margin_ms" > /dev/null'
         cwd: .

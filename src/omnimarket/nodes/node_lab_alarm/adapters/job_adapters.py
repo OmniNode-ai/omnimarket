@@ -20,8 +20,11 @@ class InMemoryJobReader:
         self,
         documents: Mapping[str, str] | None = None,
         unreadable: Mapping[str, str] | None = None,
+        cronjobs: Mapping[str, str] | None = None,
     ) -> None:
         self.documents = dict(documents or {})
+        #: ``<namespace>/<name>`` to its document; a CronJob not named here does not exist.
+        self.cronjobs = dict(cronjobs or {})
         self.unreadable = dict(unreadable or {})
         self.calls: list[str] = []
 
@@ -32,6 +35,11 @@ class InMemoryJobReader:
         if namespace not in self.documents:
             raise JobsUnreadableError(f"{namespace} is not a fixture namespace")
         return self.documents[namespace]
+
+    def read_cronjob(self, namespace: str, cronjob: str, timeout: float) -> str:
+        if namespace in self.unreadable:
+            raise JobsUnreadableError(self.unreadable[namespace])
+        return self.cronjobs.get(f"{namespace}/{cronjob}", "")
 
 
 class SshKubectlJobReader:
@@ -52,22 +60,36 @@ class SshKubectlJobReader:
         return [*self._prefix, *(shlex.quote(part) for part in args)]
 
     def read(self, namespace: str, timeout: float) -> str:
-        argv = self._argv(["get", "jobs", "-n", namespace, "-o", "json"])
-        try:
-            result = subprocess.run(
-                argv, capture_output=True, text=True, check=False, timeout=timeout
-            )
-        except (subprocess.TimeoutExpired, OSError) as exc:
-            raise JobsUnreadableError(
-                f"kubectl get jobs -n {namespace} failed: {type(exc).__name__}"
-            ) from None
-        if result.returncode != 0:
-            raise JobsUnreadableError(
-                f"kubectl get jobs -n {namespace} exited {result.returncode}: "
-                f"{(result.stderr or '').strip()[:200]}"
-            )
-        if not (result.stdout or "").strip():
+        args = ["get", "jobs", "-n", namespace, "-o", "json"]
+        document = self._run(args, f"kubectl get jobs -n {namespace}", timeout)
+        if not document.strip():
             raise JobsUnreadableError(
                 f"kubectl get jobs -n {namespace} printed nothing"
             )
-        return result.stdout
+        return document
+
+    def read_cronjob(self, namespace: str, cronjob: str, timeout: float) -> str:
+        args = ["get", "cronjob", cronjob, "-n", namespace, "-o", "json"]
+        return self._run(
+            [*args, "--ignore-not-found"],
+            f"kubectl get cronjob {cronjob} -n {namespace}",
+            timeout,
+        ).strip()
+
+    def _run(self, args: Sequence[str], label: str, timeout: float) -> str:
+        try:
+            result = subprocess.run(
+                self._argv(args),
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=timeout,
+            )
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            raise JobsUnreadableError(f"{label} failed: {type(exc).__name__}") from None
+        if result.returncode != 0:
+            raise JobsUnreadableError(
+                f"{label} exited {result.returncode}: "
+                f"{(result.stderr or '').strip()[:200]}"
+            )
+        return result.stdout or ""

@@ -376,7 +376,7 @@ async def test_seed_wire_messages_land_labelled_through_the_runner_seam(
     ):
         counts = []
         for seed_run in range(2):
-            for n, (_key, value) in enumerate(messages):
+            for n, (_topic, _key, value) in enumerate(messages):
                 data = unwrap_envelope(value)
                 assert data is not None
                 corr = str(data["correlation_id"])
@@ -440,15 +440,15 @@ async def test_kernel_seed_replay_reaches_labelled_postgres_exposure(
         handler = HandlerProjectionDelegation(publisher=_NoBrokerPublisher())
         counts = []
         for _ in range(2):
-            for _key, value in messages:
+            for topic, _key, value in messages:
                 envelope = json.loads(value)
                 result = await asyncio.to_thread(
                     handler.handle,
                     {
                         **envelope["payload"],
                         "_db": db,
-                        "_event_type": "delegate-skill-completed",
-                        "_topic": "onex.evt.omnimarket.delegate-skill-completed.v1",
+                        "_event_type": topic.split(".")[-2],
+                        "_topic": topic,
                         "_tenant_id": _TENANT,
                         "_envelope_timestamp": envelope["envelope_timestamp"],
                     },

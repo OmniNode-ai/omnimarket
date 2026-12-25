@@ -19,8 +19,20 @@ from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from uuid import UUID
 
+from omnibase_core.models.delegation.wire import EnumDelegationTerminalFailureCause
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
+from omnibase_core.protocols.runtime.protocol_local_runtime_bus import (
+    ProtocolLocalRuntimeUngroupedBus,
+)
 
+from omnimarket.enums.enum_harness_login_reason import EnumHarnessLoginReason
+from omnimarket.enums.enum_harness_rung_refusal import EnumHarnessRungRefusal
+from omnimarket.handlers.routing.harness_sign_in import (
+    choose_harness_host,
+    load_harness_declarations,
+    missing_sign_in_detail,
+    this_host_short_name,
+)
 from omnimarket.models.delegation.delegation_caller_lane import (
     DELEGATION_CALLER_LANE_METADATA_KEY,
 )
@@ -35,6 +47,7 @@ from omnimarket.models.model_harness_backend_call import (
     ModelHarnessAttemptRecord,
     ModelHarnessBackendCallRequest,
     ModelHarnessBackendCallResult,
+    ModelHarnessRungRefusal,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.dispatch_progress import (
     dispatch_stage,
@@ -49,6 +62,7 @@ from omnimarket.projection.tenant_isolation import (
     HOUSE_TENANT_SLUG,
     HOUSE_TENANT_UUID,
 )
+from omnimarket.protocols.protocol_local_harness import ProtocolLocalHarness
 
 _REQUEST_MESSAGE_TYPE = "omnimarket.delegation-harness-execute"
 
@@ -102,6 +116,14 @@ def _history_row(attempt: ModelHarnessAttemptRecord) -> dict[str, object]:
     }
 
 
+def _cause(attempt: ModelHarnessAttemptRecord) -> str:
+    """The attempt's ``exit_cause``, with the closed token of each login leg that failed (OMN-22350)."""
+    if not attempt.login_reasons:
+        return attempt.exit_cause
+    tokens = ", ".join(reason.value for reason in attempt.login_reasons)
+    return f"{attempt.exit_cause} ({tokens})"
+
+
 def _attempt_row(attempt: ModelHarnessAttemptRecord) -> dict[str, object]:
     """One attempt in the terminal's attempt shape; ``failure_class`` is its typed ``exit_cause``."""
     failed = attempt.exit_cause != "completed"
@@ -112,7 +134,7 @@ def _attempt_row(attempt: ModelHarnessAttemptRecord) -> dict[str, object]:
         "quality_gate_passed": attempt.accepted,
         "cost_usd": float(attempt.cost_usd) if attempt.cost_usd is not None else 0.0,
         "failure_class": attempt.exit_cause if failed else None,
-        "error_message": attempt.exit_cause if failed else "",
+        "error_message": _cause(attempt) if failed else "",
     }
 
 
@@ -130,6 +152,11 @@ def terminal_from_result(result: ModelHarnessBackendCallResult) -> dict[str, obj
         "attempts": [_attempt_row(a) for a in result.attempts],
     }
     if not result.ok:
+        if not result.attempts:
+            # Nothing ran, so no rung failed: the response model admits a zero count only for this cause (OMN-28300).
+            answer["terminal_failure_cause"] = (
+                EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH.value
+            )
         refusals = "; ".join(
             f"{r.tier}: {', '.join(x.value for x in r.refusals)}"
             for r in result.refused_rungs
@@ -138,7 +165,7 @@ def terminal_from_result(result: ModelHarnessBackendCallResult) -> dict[str, obj
         # error sanitizer blanks it and the cause is lost (OMN-26219). A call that ran
         # states the typed status, per-attempt cause and refusals; the detail rides only
         # when no attempt ran (an admission refusal, whose detail is the handler's own).
-        causes = ", ".join(f"{a.tier}: {a.exit_cause}" for a in result.attempts)
+        causes = ", ".join(f"{a.tier}: {_cause(a)}" for a in result.attempts)
         answer["error_message"] = "; ".join(
             part
             for part in (
@@ -190,6 +217,7 @@ class HarnessDelegationDispatch:
         event_bus: ProtocolDelegationEventBus,
         config: ModelRuntimeDelegationDispatchConfig,
         overlay: ModelDelegationRoutingOverlay,
+        local_harness: ProtocolLocalHarness | None = None,
     ) -> None:
         topics = config.topics
         if topics.harness_command is None or topics.harness_completed is None:
@@ -201,10 +229,49 @@ class HarnessDelegationDispatch:
         self._command_topic = topics.harness_command
         self._completed_topic = topics.harness_completed
         self._overlay = overlay
+        # OMN-28300: only a client holds one; a runtime has none and never runs a pin "here".
+        self._local_harness = local_harness
 
     def admits(self, backend_id: str | None) -> bool:
         """True when the overlay declares ``backend_id`` as a harness backend."""
         return backend_id is not None and declares_harness(self._overlay, backend_id)
+
+    async def _settle_by_sign_in(
+        self, request: ModelHarnessBackendCallRequest, backend_id: str
+    ) -> ModelHarnessBackendCallResult | None:
+        """Run or refuse a pin the sign-in declarations keep off the runtime; ``None`` publishes it (OMN-28300)."""
+        row = load_harness_declarations().tiers.get(backend_id)
+        if row is None:
+            return None
+        where = choose_harness_host(
+            this_host=this_host_short_name(),
+            signed_in_hosts=row.signed_in_hosts,
+            runtime_signed_in=row.runtime_signed_in,
+        )
+        if where == "runtime":
+            return None
+        if where == "here":
+            if self._local_harness is not None:
+                return await self._local_harness.handle(request)
+            if row.runtime_signed_in is not False:
+                return None
+        return ModelHarnessBackendCallResult(
+            request_id=request.request_id,
+            status="refused",
+            ok=False,
+            refused_rungs=(
+                ModelHarnessRungRefusal(
+                    tier="pinned",
+                    backend_id=backend_id,
+                    refusals=(EnumHarnessRungRefusal.NOT_SIGNED_IN,),
+                ),
+            ),
+            detail=missing_sign_in_detail(
+                backend_id,
+                (EnumHarnessLoginReason.RUNTIME_DECLARED_SIGNED_OUT,),
+                row.signed_in_hosts,
+            ),
+        )
 
     async def dispatch(
         self,
@@ -227,6 +294,9 @@ class HarnessDelegationDispatch:
             backend_id=backend_id,
             attribution=attribution,
         )
+        settled = await self._settle_by_sign_in(request, backend_id)
+        if settled is not None:
+            return terminal_from_result(settled)
         if not wait:
             with dispatch_stage("publish"):
                 await self._publish(request)
@@ -247,25 +317,8 @@ class HarnessDelegationDispatch:
             if result is not None:
                 await queue.put(result)
 
-        # OMN-26905: the group is new for this request, so it starts at the broker's
-        # default (latest) and a handler that answers before the group is assigned
-        # is never read; state earliest, the reply is matched by request id.
-        subscribe: Callable[..., Awaitable[Callable[[], Awaitable[None]]]] = (
-            self._bus.subscribe
-        )
-        start_at = (
-            {"auto_offset_reset": "earliest"}
-            if "auto_offset_reset" in inspect.signature(subscribe).parameters
-            else {}
-        )
         with dispatch_stage("subscribe"):
-            unsubscribe = await subscribe(
-                self._completed_topic,
-                None,
-                on_message,
-                group_id=f"{self._config.consumer_group_prefix}-harness-{correlation_id.hex}",
-                **start_at,
-            )
+            unsubscribe = await self._read_replies(correlation_id, on_message)
         stage = "publish"
         try:
             with dispatch_stage("publish"):
@@ -287,6 +340,41 @@ class HarnessDelegationDispatch:
             with dispatch_stage("terminal_cleanup"):
                 await unsubscribe()
         return terminal_from_result(result)
+
+    async def _read_replies(
+        self,
+        correlation_id: UUID,
+        on_message: Callable[[object], Awaitable[None]],
+    ) -> Callable[[], Awaitable[None]]:
+        """Open this request's read of the reply topic; the caller ends it.
+
+        OMN-26905: a one-shot reply read joins no consumer group. A group per
+        request kept its member on the broker after the request had ended (the
+        bus gives every consumer a static member id), and ``subscribe_ungrouped``
+        returns only once its partitions have positions, so a reply published
+        right after it is read.
+        """
+        if isinstance(self._bus, ProtocolLocalRuntimeUngroupedBus):
+            return await self._bus.subscribe_ungrouped(
+                self._completed_topic, on_message
+            )
+        # A bus with no group-less read: the group is new for this request, so it
+        # states earliest, or a reply published before the assignment is skipped.
+        subscribe: Callable[..., Awaitable[Callable[[], Awaitable[None]]]] = (
+            self._bus.subscribe
+        )
+        start_at = (
+            {"auto_offset_reset": "earliest"}
+            if "auto_offset_reset" in inspect.signature(subscribe).parameters
+            else {}
+        )
+        return await subscribe(
+            self._completed_topic,
+            None,
+            on_message,
+            group_id=f"{self._config.consumer_group_prefix}-harness-{correlation_id.hex}",
+            **start_at,
+        )
 
     async def _publish(self, request: ModelHarnessBackendCallRequest) -> None:
         envelope = ModelEventEnvelope[ModelHarnessBackendCallRequest](

@@ -45,7 +45,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader impo
     HostReading,
 )
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("lab_admit_limits")]
 
 NOW = datetime(2026, 11, 9, 23, 0, 0, tzinfo=UTC)
 GIB = 1024**3

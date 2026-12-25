@@ -9,7 +9,7 @@ summary: >-
   landing bus tick node, node_pr_landing_bus_tick_effect. Each act step runs the declared act command at most once per
   action, using an intent mark and a done mark, so a pass whose worker dies is taken up by the next worker and no merge
   runs twice. The contract ships deciding only: act_enabled is false and act_argv is empty.
-delivers: ["AC1", "AC2", "AC3"]
+delivers: ["AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -135,6 +135,18 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest src/omnimarket/nodes/node_lane_process_effect/tests/test_lane_process.py -k systemd -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27594-landing-state-mirror-tests"
+    description: >-
+      The landing state mirror golden chain and its host installer unit run with the injected command runner: the one read,
+      the append pulls, the checksum replaces and a diverged copy. At the merge base the node does not exist and the tests
+      fail to import. It proves only the state-mirror part of the ticket's AC3 (the lab controller's state reaches the path
+      the Mac readers read); landing one change from a lab host and unloading the Mac copy are not proven here.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_installer_landing_state_mirror_effect tests/nodes/node_host_installer_registry_units/test_landing_state_mirror_unit.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn27594-landing-state-mirror-ssh-sanction"
     description: >-

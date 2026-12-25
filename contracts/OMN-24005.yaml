@@ -3,7 +3,7 @@ ticket_id: OMN-24005
 title: "Broker permission rows by role: coverage check and readiness check"
 summary: The broker ACL render node gains a coverage check (a contract topic no declared grant covers and no baseline entry holds is refused), and the reconcile effect gains a ready_check mode that names the derived rows one node lacks on the broker.
 delivers:
-- AC5
+- AC7
 is_seam_ticket: true
 interface_change: true
 interfaces_touched:
@@ -22,6 +22,10 @@ requirements:
     statement: "AC4: integrated: a dry-run reconcile against the development broker, read-only, reports declared, live, missing and extra row counts from the running runtime -- falsifier: the dry-run result has no derived count, or the broker is unreadable and is named as such"
   - id: AC5
     statement: "AC5: when a change moves a node's write from one topic to another (its contract drops one published topic and adds another), the coverage gate refuses and names the node and both topics unless the contract declares the move, and the reconcile gives every login that holds write on the old topic the same rows on the new one, additions only -- falsifier: uv run pytest tests/nodes/node_broker_acl_overlay_render_compute/test_coverage_gate.py -q -k moved_write fails at the merge base and passes on the change"
+  - id: AC6
+    statement: "AC6: a declared timer runs the development broker grant check read-only, names each missing row and ends failed when a row is missing or the broker is unread -- falsifier: uv run pytest tests/nodes/node_broker_acl_reconcile_effect/test_scheduled_check_omn24005.py -q fails at the merge base and passes on the change"
+  - id: AC7
+    statement: "AC7: the scheduled broker grant tick on the development broker creates the declared rows that are missing and reads them back, creating only and never removing or widening, and a row it cannot create ends the unit failed with the row named -- falsifier: uv run pytest tests/nodes/node_broker_acl_reconcile_effect/test_scheduled_check_omn24005.py -q -k scheduled_apply_creates_missing"
 evidence_requirements:
 - kind: tests
   description: The coverage and readiness tests pass at the pushed head.
@@ -76,6 +80,40 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_broker_acl_overlay_render_compute/test_coverage_gate.py tests/nodes/node_broker_acl_reconcile_effect/test_moved_write_rows.py -q -p no:randomly --no-cov -k moved_write
     cwd: .
+- id: dod-omn24005-ac6
+  description: 'AC6: the scheduled check tests pass at the head; at the merge base neither the tick module nor the timer unit exists.'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_broker_acl_reconcile_effect/test_scheduled_check_omn24005.py -q -p no:randomly --no-cov
+    cwd: .
+- id: dod-omn24005-ac6-deploy-probe
+  description: 'Deploy probe: the host installer contract at the checked-out commit declares the broker check timer unit, which the merge base does not.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: |-
+      bash -o pipefail -c 'git show HEAD:src/omnimarket/nodes/node_host_installer_registry_units/contract.yaml | grep -F "broker-acl-check-systemd:" > /dev/null'
+    cwd: .
+- id: dod-omn24005-ac7
+  description: 'AC7: the scheduled apply tests pass at the head; at the merge base the tick only lists and creates no row.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_broker_acl_reconcile_effect/test_scheduled_check_omn24005.py -q -p no:randomly --no-cov -k scheduled_apply_creates_missing
+    cwd: .
+- id: dod-omn24005-ac7-deploy-probe
+  description: 'Deploy probe: the tick at the checked-out commit runs the apply mode, which the merge base does not.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: |-
+      bash -o pipefail -c 'git show HEAD:src/omnimarket/nodes/node_broker_acl_reconcile_effect/runtime_broker_acl_check_tick.py | grep -F "mode=\"apply\"" > /dev/null'
+    cwd: .
 - id: dod-omn24005-integration-proof
   description: the coverage and readiness tests run on a lab host at the pushed head, including the tests that fail at the merge base; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check
   source: manual
@@ -83,3 +121,20 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24005 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_broker_acl_overlay_render_compute/test_coverage_gate.py tests/nodes/node_broker_acl_reconcile_effect/test_readiness_check.py -q --no-cov -p no:randomly
+- id: dod-omn24005-ac7-kubernetes-target
+  description: 'AC7: the tick reaches a broker declared on Kubernetes inside its pod and builds no docker command; at the merge base every script runs docker exec.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_broker_acl_reconcile_effect/test_kubernetes_broker_target.py -q -p no:randomly --no-cov
+    cwd: .
+- id: dod-omn24005-ac7-kubernetes-target-deploy-probe
+  description: 'Deploy probe: the reconcile contract at the checked-out commit declares the Kubernetes broker deployment, which the merge base does not.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: |-
+      bash -o pipefail -c 'git show HEAD:src/omnimarket/nodes/node_broker_acl_reconcile_effect/contract.yaml | grep -F "deployment: dev-bus-redpanda" > /dev/null'
+    cwd: .

@@ -14,9 +14,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 from typing import cast
 
 import pytest
+import yaml
 from click.testing import CliRunner
 from pydantic import SecretStr, ValidationError
 
@@ -24,6 +26,8 @@ from omnimarket.handlers.github_app_installation_token import (
     EnumGithubIdentity,
     GithubCredential,
 )
+from omnimarket.handlers.node_overlay_reader import NodeOverlayNotFoundError
+from omnimarket.handlers.overlay_store import declared_source
 from omnimarket.handlers.scm.scm_cli import scm_group
 from omnimarket.models.github_landing.model_transport_error import GitHubTransportError
 from omnimarket.models.model_github_gateway_io import (
@@ -43,6 +47,9 @@ from omnimarket.nodes.node_github_repo_gateway_effect.models.model_job_log_cache
     ModelJobLogCachePolicy,
 )
 from omnimarket.nodes.node_job_log_filler_effect.handlers import adapter_job_log_readers
+from omnimarket.nodes.node_overlay_setting_set_effect.handlers.handler_overlay_setting_set import (
+    load_settable_settings,
+)
 from tests.nodes.node_github_repo_gateway_effect.recorded_transport import (
     BytesExchange,
     RecordedGatewayTransport,
@@ -53,6 +60,7 @@ pytestmark = pytest.mark.unit
 REPO = "OmniNode-ai/omnimarket"
 JOB = 129091071572
 OTHER = 129091071573
+NODES = Path(__file__).resolve().parents[3] / "src" / "omnimarket" / "nodes"
 LOG = b"setup\n##[error]Process completed with exit code 1.\n"
 
 
@@ -92,6 +100,10 @@ def _stamps(cache_root) -> list[str]:
     if not log.exists():
         return []
     return [line for line in log.read_text().splitlines() if line.strip()]
+
+
+def _records(cache_root) -> list[dict[str, object]]:
+    return [json.loads(line) for line in _stamps(cache_root)]
 
 
 def _wire_gateway(monkeypatch, transport: RecordedGatewayTransport) -> None:
@@ -241,14 +253,104 @@ def test_miss_fill_budget_ages_entries_out_of_the_window(tmp_path):
     budget = MissFillBudget(
         tmp_path / "budget", max_fills=1, window_seconds=100, clock=lambda: now
     )
-    budget.spend()
+    spend = {"repo": REPO, "job_id": JOB, "correlation_id": "c-1"}
+    budget.spend(**spend)
     with pytest.raises(MissFillBudgetSpentError):
-        budget.spend()
+        budget.spend(**spend)
 
-    # The first entry ages out of the window, so one more fill is allowed.
+    # The first entry ages out of the window, so one more fill is allowed; the
+    # aged record and the refusal are still readable.
     now += 101
-    budget.spend()
-    assert len(_stamps(tmp_path / "budget")) == 1
+    budget.spend(**spend)
+    assert [r["outcome"] for r in _records(tmp_path / "budget")] == [
+        "charged",
+        "refused",
+        "charged",
+    ]
+
+    # Every record is dropped once it is a day old.
+    now += 86_400
+    budget.spend(**spend)
+    assert [r["outcome"] for r in _records(tmp_path / "budget")] == ["charged"]
+
+
+def test_a_bare_timestamp_from_the_earlier_log_still_counts(tmp_path):
+    root = tmp_path / "budget"
+    root.mkdir()
+    (root / "miss-fills.log").write_text("999.0\n")
+    budget = MissFillBudget(root, max_fills=1, window_seconds=100, clock=lambda: 1000.0)
+    with pytest.raises(MissFillBudgetSpentError):
+        budget.spend(repo=REPO, job_id=JOB, correlation_id="c-1")
+
+
+class _Store:
+    """A settings store holding at most one record for github_job_logs."""
+
+    def __init__(self) -> None:
+        self.document: dict[str, object] | None = None
+
+    async def read_current(self, overlay_id: str):
+        if overlay_id != "github_job_logs" or self.document is None:
+            return None
+        return {"document": self.document}
+
+
+def test_a_store_record_without_file_changes_the_allowance_on_the_running_gateway(
+    tmp_path, monkeypatch
+):
+    for name in ("OMNIBASE_PATH", "OMNI_HOME"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("ONEX_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path / "no-overlays"))
+    store = _Store()
+    monkeypatch.setattr(
+        declared_source,
+        "resolve_declared_overlay_store",
+        lambda *_args, **_kwargs: store,
+    )
+    transport = _recorded(JOB, OTHER)
+    _wire_gateway(monkeypatch, transport)
+    # One record and no overlay file: the record is in force.
+    store.document = {"root": str(tmp_path / "bytes"), "lane_miss_fill_max": 7}
+    assert gateway.declared_cache_policy().lane_miss_fill_max == 7
+
+    # No record and no file: the contract's default is in force.
+    store.document = None
+    assert gateway.declared_cache_policy().lane_miss_fill_max == 120
+
+    # A changed record, no restart: the next reads are held to it.
+    store.document = {"root": str(tmp_path / "bytes"), "lane_miss_fill_max": 1}
+    filled, refused = _lane_request(), _lane_request(OTHER)
+    _handle(filled)
+    with pytest.raises(GitHubTransportError, match="1 fills per 3600 s"):
+        _handle(refused)
+
+    assert [
+        (r["outcome"], r["repo"], r["job_id"], r["correlation_id"], r["max_fills"])
+        for r in _records(tmp_path / "bytes")
+    ] == [
+        ("charged", REPO, JOB, str(filled.correlation_id), 1),
+        ("refused", REPO, OTHER, str(refused.correlation_id), 1),
+    ]
+
+    # The setter node declares the key, so the record can be written.
+    setter = yaml.safe_load(
+        (NODES / "node_overlay_setting_set_effect" / "contract.yaml").read_text()
+    )
+    assert ("github_job_logs", "lane_miss_fill_max") in {
+        (row.overlay_id, row.key) for row in load_settable_settings(setter)
+    }
+
+
+def test_an_overlay_file_gone_by_the_read_refuses(tmp_path, monkeypatch):
+    def gone(*_args, **_kwargs):
+        raise NodeOverlayNotFoundError("gone")
+
+    monkeypatch.setattr(gateway, "find_node_overlay", lambda _id: tmp_path)
+    monkeypatch.setattr(gateway, "load_structured_overlay", gone)
+    with pytest.raises(NodeOverlayNotFoundError):
+        gateway.declared_cache_policy()
 
 
 def test_the_scm_verb_fills_the_miss_under_the_declared_budget(tmp_path, monkeypatch):

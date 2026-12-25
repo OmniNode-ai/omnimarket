@@ -29,20 +29,41 @@ import logging
 import os
 import subprocess
 import time
-from typing import Any
+from collections.abc import Iterator
+from typing import Any, Final
 from urllib.parse import urlsplit
 
 import httpx
 
+from omnimarket.handlers import answer_parts
 from omnimarket.handlers.container.container_overlay_dependencies import (
     installed_overlay_document,
     packaged_contract_value,
 )
+from omnimarket.handlers.network_bindings import on_this_computer
 
 logger = logging.getLogger(__name__)
 
 _LAN_CURL_RUNTIME_PROFILE = "local_macos_claude_hooks"
 _TRANSPORT_DOCUMENT = "transport"
+
+# OMN-26620 AC196: an answer that is read while the model writes it. It is told at most
+# ten times a second, and a long one less often: all of it is drawn again each time.
+#: The shortest time between two reports, in seconds.
+_EVERY_SECONDS: Final = float(
+    packaged_contract_value(
+        "omnimarket.nodes.node_llm_delegation_call_effect",
+        "transport",
+        "report_every_seconds",
+    )
+)
+#: How many letters may be told in a second, all reports together.
+_LETTERS_A_SECOND: Final = 20_000
+#: The statuses a server answers a request it cannot take with. 500 is llama.cpp's for
+#: parts together with tools. Not every server says what it is that it cannot take.
+_CANNOT_TAKE: Final = (400, 404, 405, 415, 422, 500, 501)
+#: How the lines of a stream begin that are no part: a comment, and what nobody needs.
+_NO_PART: Final = (":", "event:", "id:", "retry:")
 
 
 class ModelTransportResponse:
@@ -98,6 +119,19 @@ def _require_http_url(endpoint_url: str) -> None:
             "(OMN-12815/OMN-13159); it is posted verbatim with no construction. "
             f"Got: {endpoint_url!r}"
         )
+
+
+def _client(url: str, **options: Any) -> httpx.Client:
+    """The client for ``url``: a server on this computer is asked itself, whatever
+    proxy this computer uses for all others (OMN-26620 AC190)."""
+    if on_this_computer(url):
+        options["transport"] = httpx.HTTPTransport()
+    return httpx.Client(**options)
+
+
+def _curl_direct(url: str) -> tuple[str, ...]:
+    """curl's flags for the same rule."""
+    return ("--noproxy", "*") if on_this_computer(url) else ()
 
 
 def health_probe_url(endpoint_url: str) -> str:
@@ -281,7 +315,7 @@ def get_served_model_ids(
 
 
 def _httpx_get_json(url: str, *, timeout_seconds: float) -> dict[str, Any] | None:
-    with httpx.Client(timeout=timeout_seconds) as client:
+    with _client(url, timeout=timeout_seconds) as client:
         resp = client.get(url, timeout=timeout_seconds)
     if resp.status_code >= 400:
         return None
@@ -296,6 +330,7 @@ def _curl_get_json(url: str, *, timeout_seconds: float) -> dict[str, Any] | None
             "-sS",
             "--max-time",
             str(int(timeout_seconds)),
+            *_curl_direct(url),
             url,
         ],
         capture_output=True,
@@ -337,7 +372,8 @@ def get_provider_json(
     """
     _require_http_url(url)
     with (
-        httpx.Client(
+        _client(
+            url,
             timeout=timeout_seconds,
             trust_env=trust_env,
             follow_redirects=follow_redirects,
@@ -415,7 +451,7 @@ def _httpx_probe_health(probe_url: str, *, timeout_seconds: float) -> bool:
     the caller fails loud instead of quietly paying for cloud.
     """
     try:
-        with httpx.Client(timeout=timeout_seconds) as client:
+        with _client(probe_url, timeout=timeout_seconds) as client:
             resp = client.get(probe_url, timeout=timeout_seconds)
         return resp.status_code < 500
     except (httpx.HTTPError, OSError):
@@ -433,6 +469,7 @@ def _curl_probe_health(probe_url: str, *, timeout_seconds: float) -> bool:
             "%{http_code}",
             "--max-time",
             str(int(timeout_seconds)),
+            *_curl_direct(probe_url),
             probe_url,
         ],
         capture_output=True,
@@ -447,6 +484,89 @@ def _curl_probe_health(probe_url: str, *, timeout_seconds: float) -> bool:
         return False
 
 
+def _lines(sent: httpx.Response) -> Iterator[str]:
+    """The lines of a reply as they come. CR, LF or both end one, a mark may come first.
+
+    httpx's own reader also ends a line at U+2028 and its like, which an answer may hold.
+    """
+    rest = b""
+    for some in sent.iter_bytes():
+        *lines, rest = (rest + some).replace(b"\r", b"\n").split(b"\n")
+        yield from (line.decode("utf-8-sig", errors="replace") for line in lines)
+    if rest:
+        yield rest.decode("utf-8-sig", errors="replace")
+
+
+def read_in_parts(
+    client: httpx.Client,
+    url: str,
+    payload: dict[str, Any],
+    *,
+    headers: dict[str, str],
+    timeout_seconds: float,
+    hear: answer_parts.Listen,
+) -> httpx.Response:
+    """POST ``payload`` and ask for the answer in parts; the reply as if sent in one piece.
+
+    Raises:
+        PartsRefusedError: the server cannot take the request, perhaps for the parts.
+        httpx.HTTPStatusError: the server refused the call itself, with its own text.
+        httpx.HTTPError: no answer in ``timeout_seconds``, or it broke off half way.
+    """
+    ends_at = time.monotonic() + timeout_seconds
+    asked = {**payload, "stream": True, "stream_options": {"include_usage": True}}
+    with client.stream(
+        "POST", url, json=asked, headers=headers, timeout=timeout_seconds
+    ) as sent:
+        if not sent.is_success:
+            sent.read()
+            if sent.status_code in _CANNOT_TAKE:
+                raise answer_parts.PartsRefusedError(sent.text[:300])
+            sent.raise_for_status()
+        reply = answer_parts.Reply()
+        no_parts: list[str] = []
+        tell_at = 0.0
+        try:
+            for line in _lines(sent):
+                now = time.monotonic()
+                if now > ends_at:
+                    raise httpx.ReadTimeout(
+                        "the answer took too long", request=sent.request
+                    )
+                if not line.startswith("data:"):
+                    if line.strip() and not line.startswith(_NO_PART):
+                        no_parts.append(line)
+                    continue
+                event = line[len("data:") :].strip()
+                if event == "[DONE]":
+                    reply.ended = True
+                    break
+                part = json.loads(event)
+                reply.add(part)
+                if now >= tell_at:
+                    so_far = reply.so_far()
+                    pause = max(_EVERY_SECONDS, len(so_far.text) / _LETTERS_A_SECOND)
+                    tell_at = now + pause
+                    hear(so_far)
+        except httpx.TransportError:
+            # A complete answer stays one, however its connection ends.
+            if not reply.ended:
+                raise
+        if no_parts and not reply.begun:  # the whole answer all the same
+            return httpx.Response(
+                sent.status_code, text="\n".join(no_parts), request=sent.request
+            )
+        if not reply.ended:
+            raise httpx.RemoteProtocolError(
+                "the server closed the connection before the answer was complete",
+                request=sent.request,
+            )
+        hear(reply.so_far())
+        return httpx.Response(
+            sent.status_code, json=reply.whole(), request=sent.request
+        )
+
+
 def _httpx_post(
     *,
     endpoint_url: str,
@@ -456,11 +576,22 @@ def _httpx_post(
 ) -> ModelTransportResponse:
     headers = {"Content-Type": "application/json", **extra_headers}
     t0 = time.monotonic_ns()
-    with httpx.Client(timeout=timeout_seconds) as client:
+    with _client(endpoint_url, timeout=timeout_seconds) as client:
         # OMN-12815/OMN-13159: post the COMPLETE endpoint URL VERBATIM.
-        response = client.post(
-            endpoint_url, json=payload, headers=headers, timeout=timeout_seconds
-        )
+        hear = answer_parts.listener.get()
+        if hear is None:
+            response = client.post(
+                endpoint_url, json=payload, headers=headers, timeout=timeout_seconds
+            )
+        else:  # OMN-26620 AC196: someone reads the answer while it is written
+            response = read_in_parts(
+                client,
+                endpoint_url,
+                payload,
+                headers=headers,
+                timeout_seconds=timeout_seconds,
+                hear=hear,
+            )
     latency_ms = (time.monotonic_ns() - t0) // 1_000_000
     response.raise_for_status()
     return ModelTransportResponse(
@@ -503,6 +634,7 @@ def _curl_post(
             "-sS",
             "--max-time",
             str(int(timeout_seconds)),
+            *_curl_direct(endpoint_url),
             *header_args,
             "-X",
             "POST",
@@ -564,6 +696,7 @@ __all__ = [
     "post_chat_completion",
     "probe_health",
     "probe_served_models",
+    "read_in_parts",
     "resolve_runtime_profile",
     "served_models_cache",
     "served_models_url",
