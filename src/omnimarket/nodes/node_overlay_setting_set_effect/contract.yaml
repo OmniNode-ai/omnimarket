@@ -1612,6 +1612,77 @@ settable_settings:
     key: declared_build_args
     path: declared_build_args
     document_model: "omnimarket.models.overlay_documents.model_registry_documents:ModelDeclaredSettingsOverlay"
+  # OMN-28283: operating records that hold the lab's limits and switches. Once a document is set, the store wins over the file for every
+  # process that declares a store. Some values are run on a lab host once read (the pool's steering.verdict_argv, the drain's probe, stop
+  # and read commands, the observability images and host mounts), so a set of these can run a command there. No value is a secret.
+  - overlay_id: merged_change_runners
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_merged_change_reading_effect.models.model_mcr_runner_document:ModelMcrRunnerDocument"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_claude_token_pool_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_rotation:ModelRotationOverlay"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_claude_token_pool_effect
+    loader_asserted: false
+    key: spread
+    path: spread
+    document_model: "omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_rotation:ModelRotationOverlay"
+  - overlay_id: node_claude_token_pool_effect
+    loader_asserted: false
+    key: steering
+    path: steering
+    document_model: "omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_rotation:ModelRotationOverlay"
+  - overlay_id: node_claude_token_pool_effect
+    loader_asserted: false
+    key: limit_recheck
+    path: limit_recheck
+    document_model: "omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_rotation:ModelRotationOverlay"
+  - overlay_id: node_claude_token_pool_effect
+    loader_asserted: false
+    key: revoke_recheck
+    path: revoke_recheck
+    document_model: "omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_rotation:ModelRotationOverlay"
+  - overlay_id: node_host_drain_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_host_drain_effect.overlay:ModelHostDrainOverlay"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_host_drain_effect
+    loader_asserted: false
+    key: drain
+    path: drain
+    document_model: "omnimarket.nodes.node_host_drain_effect.overlay:ModelHostDrainOverlay"
+  - overlay_id: node_host_drain_effect
+    loader_asserted: false
+    key: runner_stop
+    path: runner_stop
+    document_model: "omnimarket.nodes.node_host_drain_effect.overlay:ModelHostDrainOverlay"
+  - overlay_id: node_host_observability_install_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.overlay_documents.model_observability_overlay:ModelObservabilityOverlay"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_host_observability_install_effect
+    loader_asserted: false
+    key: alerts
+    path: alerts
+    document_model: "omnimarket.models.overlay_documents.model_observability_overlay:ModelObservabilityOverlay"
+  - overlay_id: node_host_observability_install_effect
+    loader_asserted: false
+    key: targets
+    path: targets
+    document_model: "omnimarket.models.overlay_documents.model_observability_overlay:ModelObservabilityOverlay"
 config:
   # The live record the set builds on must have been loaded within this many seconds: the loader asserts every overlay
   # each cycle, so an older record means the read did not reach the newest one, and a set built on it would replace newer settings.
