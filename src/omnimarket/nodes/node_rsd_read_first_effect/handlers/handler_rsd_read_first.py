@@ -4,7 +4,8 @@
 
 A run that executed a test's own handler in place of a node handler is not met either (``rsd_stand_in_watch``).
 Every doubt answers PROCEED: the job then does its work as it would have. So does a pass that could not prove the
-criterion: a line that places its test in another repository than the worktree's, and, whatever its command selects,
+criterion: a line that asks for more than its one quoted test (words in front of the command other than the repository
+it runs in, or a second quoted test command), a line that places its test in another repository than the worktree's, and, whatever its command selects,
 a criterion that the ticket's contract on the default branch does not bind, live, with the quoted words. A command is never given to a shell; it is
 split into an argv that must start with an allowed pytest runner and carry only the arguments listed here.
 A command written without backticks ends at the first word a pytest command cannot hold, and one that cannot be cut
@@ -102,12 +103,19 @@ _FURTHER_STEP = re.compile(r"\b(?:plus|then)\b|, or the\b")
 _REMOTE_BRANCH = re.compile(r"origin/[^\s:]+(?<!\.py)")
 # A repository is recognised by its shape, never by a list of names; a dotted name or a path is not one.
 _REPOSITORY = r"(?:omni|onex|knowledge)[\w-]*"
+_PLACE_WORD = r"(?:repository|repositories|repos?|clones?|worktrees?|checkouts?)"
 _NAMED = re.compile(
     rf"\b(?:in|of|from|against|at)\s+(?:omni[\w-]*-ai/)?({_REPOSITORY})(?![\w/-]|\.\w)"
-    r"|(?<![\w-])([\w-]+)\s+(?:repository|repositories|repos?|clones?|worktrees?|checkouts?)(?![\w/-]|\.\w)",
+    rf"|(?<![\w-])([\w-]+)\s+{_PLACE_WORD}(?![\w/-]|\.\w)",
     re.IGNORECASE,
 )
 _LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+# All a line may put in front of its quoted command: the repository the test runs in.
+_LEAD_IN = re.compile(
+    rf"(?:in\s+(?:(?:the\s+)?(?:omni[\w-]*-ai/)?{_REPOSITORY}(?:\s+{_PLACE_WORD})?"
+    rf"|(?:the|that|this)\s+(?:[\w-]+\s+)?{_PLACE_WORD})\s*[,:]?)?",
+    re.IGNORECASE,
+)
 _WOULD_NOT_PROVE = "its pass would not prove the criterion"
 
 
@@ -171,6 +179,11 @@ def _is_path(word: str) -> bool:
     if _REMOTE_BRANCH.fullmatch(word):
         return False
     return "/" in word or "::" in word or word.endswith(".py") or word == "tests"
+
+
+def _bare(prose: str) -> str:
+    """Prose without link targets, backticks, bold marks and possessives."""
+    return re.sub(r"[`*]|'s\b", "", _LINK.sub(r"\1", prose))
 
 
 def _runner_end(text: str, runners: tuple[tuple[str, ...], ...]) -> int | None:
@@ -278,11 +291,16 @@ def _commands(
     runners: tuple[tuple[str, ...], ...],
     worktree: Path,
 ) -> tuple[str, ...]:
-    """The commands of one falsifier as written: the one it starts with, else its backtick spans."""
+    """The one command of a falsifier as written: the one it starts with, else its backtick span."""
+    spans = tuple(re.findall(r"`([^`]+)`", falsifier))
+    quoted = sum(_runner_end(span, runners) is not None for span in spans)
+    if quoted + (_runner_end(falsifier, runners) is not None) > 1:
+        raise _ProceedError(
+            f"{label}: the line holds a second quoted test command, so it asks for more than one test"
+        )
     plain = _plain_command(label, falsifier, runners, worktree)
     if plain:
         return (plain,)
-    spans = tuple(re.findall(r"`([^`]+)`", falsifier))
     if not spans:
         raise _ProceedError(f"{label}: no runnable command in the falsifier")
     for span in spans:
@@ -291,6 +309,11 @@ def _commands(
             raise _ProceedError(f"{label}: `{span}` is not an allowed test runner")
         if not any(_is_path(word) for word in span[start:].split()):
             raise _ProceedError(f"{label}: the command names no test file")
+    if not _LEAD_IN.fullmatch(_bare(falsifier.partition("`")[0]).strip()):
+        raise _ProceedError(
+            f"{label}: the line holds words in front of the quoted command that are not only "
+            "the repository it runs in, so it asks for more than the test"
+        )
     if _left_out(re.sub(r"`[^`]+`", " ", falsifier)):
         raise _ProceedError(
             f"{label}: the command cannot be cut from the prose without doubt"
@@ -376,8 +399,9 @@ def _named_repositories(falsifier: str, commands: tuple[str, ...]) -> list[str]:
     prose = falsifier
     for command in commands:
         prose = prose.replace(command, " ", 1)
-    prose = re.sub(r"[`*]|'s\b", "", _LINK.sub(r"\1", prose))
-    names = (match.group(1) or match.group(2) for match in _NAMED.finditer(prose))
+    names = (
+        match.group(1) or match.group(2) for match in _NAMED.finditer(_bare(prose))
+    )
     return list(dict.fromkeys(name for name in names if name.lower() != "this"))
 
 

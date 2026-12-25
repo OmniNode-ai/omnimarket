@@ -15,10 +15,19 @@ from unittest.mock import create_autospec
 from uuid import uuid4
 
 import pytest
+from omnibase_core.models.delegation.wire import EnumDelegationTerminalFailureCause
 
+from omnimarket.enums.enum_harness_rung_refusal import EnumHarnessRungRefusal
 from omnimarket.handlers.overlay_store import customer_path_settings
+from omnimarket.models.delegation.wire.model_delegate_skill_request import (
+    ModelDelegateSkillRequest,
+)
+from omnimarket.models.model_harness_backend_call import ModelHarnessRungRefusal
 from omnimarket.nodes.node_claude_token_pool_effect.handlers.adapter_pool_token_reader import (
     PoolTokenStoreReader,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_delegate_skill import (
+    _response_from_result,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
     port_harness_delegation_dispatch,
@@ -140,6 +149,49 @@ async def test_harness_pin_without_sign_in_refused_by_the_handler(
     terminal = port_harness_delegation_dispatch.terminal_from_result(result)
     assert BACKEND in str(terminal["error_message"])
     assert "runtime_declared_signed_out" in str(terminal["error_message"])
+
+
+def test_harness_pin_without_sign_in_refused_reaches_the_caller_with_its_cause() -> (
+    None
+):
+    """Measured on the lab runtime (2026-12-25): the refusal broke the response and the caller read a validation error."""
+    request_id = uuid4()
+    refused = ModelHarnessBackendCallResult(
+        request_id=request_id,
+        status="refused",
+        ok=False,
+        refused_rungs=(
+            ModelHarnessRungRefusal(
+                tier="pinned",
+                backend_id=BACKEND,
+                refusals=(EnumHarnessRungRefusal.NOT_SIGNED_IN,),
+            ),
+        ),
+        detail=f"backend {BACKEND} has no sign-in here: pool_empty",
+    )
+
+    response = _response_from_result(
+        ModelDelegateSkillRequest(
+            prompt="hi",
+            task_type="document",
+            source="claude-code",
+            correlation_id=request_id,
+        ),
+        port_harness_delegation_dispatch.terminal_from_result(refused),
+        tenant_id=None,
+        queue_wait_ms=None,
+        execution_duration_ms=1,
+        budget_evidence=None,
+    )
+
+    assert response.status == "failed"
+    assert response.attempts_count == 0
+    assert (
+        response.terminal_failure_cause
+        is EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
+    )
+    assert BACKEND in response.error_message
+    assert "not_signed_in" in response.error_message
 
 
 async def test_harness_pin_without_sign_in_refused_when_the_pool_store_is_undeclared(
