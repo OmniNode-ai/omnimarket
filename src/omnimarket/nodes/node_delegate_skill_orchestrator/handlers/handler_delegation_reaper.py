@@ -92,6 +92,8 @@ class HandlerDelegationReaper:
                     ticket_id=ctx.ticket_id,
                     caller_lane=ctx.caller_lane,
                     session_id=ctx.session_id,
+                    budget_evidence=ctx.budget_evidence,
+                    budget_source=ctx.budget_source,
                     terminal_failure_cause=(
                         EnumDelegationTerminalFailureCause.RUNTIME_SHUTDOWN
                         if restarted

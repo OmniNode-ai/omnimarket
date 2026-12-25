@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The daily dumps of the settings store and both key stores, restored and compared (OMN-27588 AC4).
+"""The daily dumps of the settings store and both key stores, restored and compared (OMN-27588 AC4), and of
+the workflow server's SQLite file (OMN-18944).
 
 The real adapter and handler run their real shell pipelines against a stand-in ``kubectl`` and ``ssh`` on PATH:
 the stand-in ssh runs the command on this machine, so dump bytes really travel to a directory and back.
@@ -10,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -32,6 +34,7 @@ from omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_stor
     ModelDailyStoreDumps,
     ModelStoreSnapshotResult,
 )
+from omnimarket.nodes.node_work_ledger_copy_effect.protocols import CopyStepError
 
 pytestmark = pytest.mark.unit
 
@@ -39,11 +42,23 @@ RUN = "20261222T050000Z"
 SECRET = "s3cr3t-row-value"
 
 _KUBECTL = r"""
-import json, os, sys
+import json, os, subprocess, sys
 state = json.load(open(os.environ["FAKE_STATE"]))
 argv = sys.argv[1:]
 log = open(os.environ["FAKE_LOG"], "a")
 log.write(json.dumps(argv) + "\n")
+log.close()
+if argv[:2] == ["-n", "workflows"]:
+    # the workflow server's pod: its program really runs, here, on the test's own database file
+    if argv[2] == "get":
+        print(state["node"], end="")
+        sys.exit(0)
+    command = argv[argv.index("--") + 1 :]
+    assert command[0] == "python3"
+    done = subprocess.run([sys.executable, *command[1:]], capture_output=True)
+    sys.stderr.buffer.write(done.stderr)
+    sys.stdout.buffer.write(done.stdout[: state.get("cut_at") or len(done.stdout)])
+    sys.exit(done.returncode)
 assert argv[:2] == ["-n", "lab"]
 args = argv[2:]
 
@@ -319,3 +334,115 @@ def test_a_store_cannot_be_left_out_of_the_overlay(lab: _Lab) -> None:
     body.pop("key_store_stability")
     with pytest.raises(ValueError, match="key_store_stability"):
         ModelDailyStoreDumps.model_validate(body)
+
+
+# --- the workflow server's SQLite file (OMN-18944) -----------------------------------------------------------------
+
+
+def _workflow_database(tmp_path: Path) -> Path:
+    path = tmp_path / "server.db"
+    con = sqlite3.connect(path)
+    con.execute("create table executions (id integer primary key, body text)")
+    con.execute("create table namespaces (name text)")
+    con.executemany("insert into executions (body) values (?)", [(SECRET,)] * 5)
+    con.commit()
+    con.close()
+    return path
+
+
+def _with_workflow_store(lab: _Lab, database: Path) -> ModelDailyStoreDumps:
+    return lab.settings(
+        temporal_store={
+            "namespace": "workflows",
+            "pod": "server-0",
+            "container": "server",
+            "path": str(database),
+        }
+    )
+
+
+def _run_workflow_store(
+    lab: _Lab, settings: ModelDailyStoreDumps
+) -> ModelStoreSnapshotResult:
+    lab.state_file.write_text(json.dumps(lab.state))
+
+    class Reporter:
+        def report_stores(self, result: ModelStoreSnapshotResult) -> None:
+            return None
+
+    return HandlerWorkLedgerStoreSnapshot(
+        dumps=KubeStoreDumps(settings), reporter=Reporter(), min_free_bytes=1
+    ).handle(ModelDailyRequest(run_id=RUN, started_at=datetime.now(UTC)))
+
+
+def test_the_workflow_database_is_copied_off_its_node_restored_and_counted(
+    lab: _Lab, tmp_path: Path
+) -> None:
+    database = _workflow_database(tmp_path)
+    result = _run_workflow_store(lab, _with_workflow_store(lab, database))
+    assert lab.outcomes(result) == dict.fromkeys(
+        (*LAB_STORES, "temporal_store"), "store-verified"
+    )
+    assert not result.alert
+    run_dir = lab.directory / "temporal_store" / RUN
+    held = sqlite3.connect(run_dir / "store.dump")
+    assert held.execute("select count(*) from executions").fetchone() == (5,)
+    held.close()
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    assert manifest["tables"] == [
+        {"table": "executions", "row_count": 5},
+        {"table": "namespaces", "row_count": 0},
+    ]
+    assert (run_dir / "VERIFIED").exists()
+    assert (run_dir / "store.dump").stat().st_mode & 0o077 == 0
+    assert [p.name for p in run_dir.parent.iterdir()] == [RUN]
+    assert SECRET not in lab.said(result)
+
+
+def test_a_workflow_database_cut_short_in_transfer_is_not_verified(
+    lab: _Lab, tmp_path: Path
+) -> None:
+    lab.state["cut_at"] = 4096
+    database = _workflow_database(tmp_path)
+    result = _run_workflow_store(lab, _with_workflow_store(lab, database))
+    assert lab.outcomes(result)["temporal_store"] == "store-transfer-mismatch"
+    assert result.alert
+    assert not (lab.directory / "temporal_store" / RUN / "VERIFIED").exists()
+
+
+def test_a_missing_workflow_database_is_a_failed_dump_and_the_others_still_run(
+    lab: _Lab, tmp_path: Path
+) -> None:
+    result = _run_workflow_store(lab, _with_workflow_store(lab, tmp_path / "absent.db"))
+    assert lab.outcomes(result)["temporal_store"] == "store-dump-failed"
+    assert lab.outcomes(result)["settings_store"] == "store-verified"
+    assert result.alert
+    assert not (tmp_path / "absent.db").exists()
+
+
+def test_a_damaged_workflow_database_copy_does_not_restore(
+    lab: _Lab, tmp_path: Path
+) -> None:
+    database = _workflow_database(tmp_path)
+    settings = _with_workflow_store(lab, database)
+    lab.state_file.write_text(json.dumps(lab.state))
+    dumps = KubeStoreDumps(settings)
+    dumps.dump("temporal_store", RUN)
+    (lab.directory / "temporal_store" / RUN / "store.dump").write_bytes(b"x" * 8192)
+    with pytest.raises(CopyStepError, match="restore"):
+        dumps.restore("temporal_store", RUN)
+
+
+@pytest.mark.parametrize("path", ["server.db", "/data/../etc/shadow"])
+def test_a_workflow_database_path_that_is_not_plain_and_absolute_is_refused(
+    lab: _Lab, path: str
+) -> None:
+    with pytest.raises(ValueError, match="path"):
+        _with_workflow_store(lab, Path(path))
+
+
+def test_the_three_store_setting_keeps_its_shape_without_a_workflow_store(
+    lab: _Lab,
+) -> None:
+    assert "temporal_store" not in lab.settings().model_dump()
+    assert lab.settings().declared_stores() == LAB_STORES

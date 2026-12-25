@@ -39,6 +39,9 @@ import yaml
 from omnibase_core.enums.enum_agent_task_lifecycle_type import (
     EnumAgentTaskLifecycleType,
 )
+from omnibase_core.enums.enum_delegation_failure_class import (
+    EnumDelegationFailureClass as CoreDelegationFailureClass,
+)
 from omnibase_core.enums.enum_tier_cost_type import EnumTierCostType
 from omnibase_core.models.contracts.subcontracts.model_fsm_state_transition import (
     ModelFSMStateTransition,
@@ -964,12 +967,19 @@ def _finish_reason_of_failed_call(
 _CREDENTIAL_UNRESOLVED_ERROR_CODE = "ONEX_MARKET_EFFECT_CREDENTIAL_UNRESOLVED"
 
 
-def _inference_error_failure_class(error_message: str) -> EnumDelegationFailureClass:
+def _inference_error_failure_class(
+    error_message: str, *, typed: CoreDelegationFailureClass | None = None
+) -> EnumDelegationFailureClass:
     """Classify a retryable inference error into a failure class for the escalation
     event (OMN-13140). The classification is derived from the error text the
     inference effect raised — never a blanket UNKNOWN — so the emitted
     ModelLlmDelegationEscalationTriggeredEvent carries an honest failure_class.
+
+    OMN-20612: ``typed`` is the class the effect put on the inference response;
+    when present it is the answer. The message is not searched for a billing class.
     """
+    if typed is not None:
+        return EnumDelegationFailureClass(typed.value)
     provider_class = provider_failure_class_from_error_message(error_message)
     if provider_class is not None:
         return provider_class
@@ -983,10 +993,8 @@ def _inference_error_failure_class(error_message: str) -> EnumDelegationFailureC
         return EnumDelegationFailureClass.PROVIDER_CREDENTIAL_MISSING
     # OMN-20157: a typed provider refusal about the account or the model leads
     # its message with the class value (``describe_provider_refusal``), and is
-    # matched before every generic marker below, since a billing or not-found
+    # matched before every generic marker below, since a refusal or not-found
     # sentence can contain "unavailable" or a status number.
-    if EnumDelegationFailureClass.PROVIDER_BILLING.value in normalized:
-        return EnumDelegationFailureClass.PROVIDER_BILLING
     if EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED.value in normalized:
         return EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED
     if EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND.value in normalized:
@@ -1019,6 +1027,9 @@ def _inference_error_failure_class(error_message: str) -> EnumDelegationFailureC
     # "unavailable"/"connection" style substrings.
     if "model_attribution_mismatch" in normalized:
         return EnumDelegationFailureClass.MODEL_ATTRIBUTION_MISMATCH
+    # Match the call effect's class for an unusable provider response shape.
+    if any(marker in normalized for marker in _EMPTY_INFERENCE_RESPONSE_MARKERS):
+        return EnumDelegationFailureClass.INVALID_JSON
     if TRUNCATED_RESPONSE_FAILURE_MARKER in normalized or "truncat" in normalized:
         return EnumDelegationFailureClass.CONTEXT_TOO_LARGE
     if "timed out" in normalized or "timeout" in normalized:
@@ -4030,7 +4041,7 @@ class HandlerDelegationWorkflow:
                     http_status=parsed.http_status,
                     provider_code=verdict.provider_code if verdict else None,
                     failure_class=_inference_error_failure_class(
-                        response.error_message
+                        response.error_message, typed=response.failure_class
                     ).value,
                 )
             else:
@@ -4172,7 +4183,9 @@ class HandlerDelegationWorkflow:
             # time.time_ns()) — see the field docstring above.
             elapsed_ms = (time.time_ns() - workflow.started_at_ns) // 1_000_000
             model_used = response.model_used or workflow.routing_decision.selected_model
-            failure_class = _inference_error_failure_class(response.error_message)
+            failure_class = _inference_error_failure_class(
+                response.error_message, typed=response.failure_class
+            )
             # OMN-25506: a customer's own key the provider refused states the
             # typed refusal, never the provider's sentence, on every record.
             key_refused = _is_customer_key_refused(workflow, failure_class)
