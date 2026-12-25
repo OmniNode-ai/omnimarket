@@ -3177,7 +3177,8 @@ def delta(
             ):
                 rationale += f" Contract-override: model='{contract_model_ref}'."
             if load_state is not None and (
-                selected.backend_ref in spread_members or load_state.unanswering()
+                selected.backend_ref in spread_members
+                or load_state.passed_over_silent(selected.backend_ref)
             ):
                 rationale += f" Load-aware (OMN-26534), {load_state.describe()}."
             if requested_backend_ref is None and entry is not None:

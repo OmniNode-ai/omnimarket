@@ -37,6 +37,11 @@ class ModelEndpointLoadSnapshot(BaseModel):
         """The backends whose server gave no HTTP answer to the read."""
         return frozenset(load.backend_ref for load in self.loads if not load.answering)
 
+    def passed_over_silent(self, backend_ref: str) -> bool:
+        """Whether ``backend_ref`` was read while another server gave no answer."""
+        reading = self.load_of(backend_ref)
+        return reading is not None and reading.readable and bool(self.unanswering())
+
     def describe(self) -> str:
         """One line naming each reading, for the decision's rationale."""
         readings = ", ".join(
