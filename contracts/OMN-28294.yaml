@@ -28,6 +28,8 @@ dod_evidence:
     description: >-
       The recorded prompt and answer of run c5fcb4b9 are put through the gate with the reasoning class's own checks and
       are refused for length; the same prompt without the count is judged as before. The case fails at the merge base.
+      The count is read in the sentence-count module and reaches the check through the gate handler, so the
+      replay also covers that wiring.
     source: "manual"
     binds_ac: ["AC3"]
     checks:
@@ -36,13 +38,13 @@ dod_evidence:
         cwd: "."
   - id: "dod-omn28294-deploy-read"
     description: >-
-      Hosted deploy check with no lab route: gh api reads the gate handler at the checked-out commit and finds the count
+      Hosted deploy check with no lab route: gh api reads the gate's sentence-count module at the checked-out commit and finds the count
       reading; at the merge base the read finds nothing. This reads no running lane.
     source: "manual"
     checks:
       - check_type: "command"
         check_value: >-
-          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_delegation_quality_gate_reducer/handlers/handler_quality_gate.py?ref=$(git rev-parse HEAD)" -H "Accept: application/vnd.github.raw" | grep -F "_SENTENCE_COUNT_RE" > /dev/null'
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_delegation_quality_gate_reducer/handlers/prose_sentence_count.py?ref=$(git rev-parse HEAD)" -H "Accept: application/vnd.github.raw" | grep -F "_SENTENCE_COUNT_RE" > /dev/null'
         cwd: "."
   - id: "dod-omn28294-integration-proof"
     description: >-

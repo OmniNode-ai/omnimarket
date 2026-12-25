@@ -181,7 +181,13 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.prompt_artif
     prompt_requested_artifact_language,
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.prose_sentence_count import (
+    SENTENCE_LIMIT_WORDS,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.prose_sentence_count import (
     count_prose_sentences as _count_prose_sentences,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.prose_sentence_count import (
+    sentence_limit as _sentence_limit,
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.response_contract_class_checks import (
     scored_when_unvetoed,
@@ -1493,67 +1499,6 @@ def _check_exactly_two_sentences(content: str) -> str | None:
 # answer to "at most 4" and a 6-sentence answer to "at most 5") were faithful, so
 # no grounding check could see them; only a count can.
 _SENTENCE_LIMIT_CHECK = "within_sentence_limit"
-_SENTENCE_LIMIT_WORDS: dict[str, int] = {
-    word: value
-    for value, word in enumerate(
-        (
-            "one",
-            "two",
-            "three",
-            "four",
-            "five",
-            "six",
-            "seven",
-            "eight",
-            "nine",
-            "ten",
-            "eleven",
-            "twelve",
-        ),
-        start=1,
-    )
-}
-_SENTENCE_LIMIT_RE = re.compile(
-    r"\b(?:at\s+most|no\s+more\s+than)\s+(\d+|" + "|".join(_SENTENCE_LIMIT_WORDS) + r")"
-    r"\s+sentences?\b",
-    re.IGNORECASE,
-)
-
-
-# OMN-28294: a count asked for as "in N sentences" or "exactly N sentences". It
-# is held as a ceiling. A count per item ("in one sentence each", "explain each
-# tier in one sentence") is not a total and is not read.
-_SENTENCE_COUNT_RE = re.compile(
-    r"\b(?:in\s+exactly|exactly|in)\s+(\d+|" + "|".join(_SENTENCE_LIMIT_WORDS) + r")"
-    r"\s+sentences?\b(?!\s+(?:per|a|each|every|apiece)\b)",
-    re.IGNORECASE,
-)
-_PER_ITEM_RE = re.compile(r"\b(?:each|every)\b", re.IGNORECASE)
-_SENTENCE_END_RE = re.compile(r"[.!?]\s|\n")
-
-
-def _total_sentence_count(prompt: str) -> re.Match[str] | None:
-    """The first "in N" / "exactly N sentences" that counts the whole answer."""
-    for match in _SENTENCE_COUNT_RE.finditer(prompt):
-        lead = _SENTENCE_END_RE.split(prompt[: match.start()])[-1]
-        if _PER_ITEM_RE.search(lead) is None:
-            return match
-    return None
-
-
-def _sentence_limit(prompt: str | None) -> int | None:
-    """The sentence count the prompt holds the answer to, if it states one.
-
-    An "at most N" or "no more than N" ceiling is read first; otherwise the first
-    "in N sentences" or "exactly N sentences".
-    """
-    if prompt is None:
-        return None
-    match = _SENTENCE_LIMIT_RE.search(prompt) or _total_sentence_count(prompt)
-    if match is None:
-        return None
-    raw = match.group(1).lower()
-    return int(raw) if raw.isdigit() else _SENTENCE_LIMIT_WORDS[raw]
 
 
 def _check_within_sentence_limit(
@@ -1583,7 +1528,7 @@ def _check_within_sentence_limit(
 # words per sentence") is a different rule and is not read as a total.
 _WORD_LIMIT_CHECK = "within_word_limit"
 _WORD_LIMIT_RE = re.compile(
-    r"\b(?:at\s+most|no\s+more\s+than)\s+(\d+|" + "|".join(_SENTENCE_LIMIT_WORDS) + r")"
+    r"\b(?:at\s+most|no\s+more\s+than)\s+(\d+|" + "|".join(SENTENCE_LIMIT_WORDS) + r")"
     r"\s+words?\b(?!\s+(?:per|a|each|every)\b)",
     re.IGNORECASE,
 )
@@ -1597,7 +1542,7 @@ def _word_limit(prompt: str | None) -> int | None:
     if match is None:
         return None
     raw = match.group(1).lower()
-    return int(raw) if raw.isdigit() else _SENTENCE_LIMIT_WORDS[raw]
+    return int(raw) if raw.isdigit() else SENTENCE_LIMIT_WORDS[raw]
 
 
 def _check_within_word_limit(
