@@ -111,3 +111,10 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/test_undeclared_read_register_from_store.py tests/test_undeclared_read_tree_ceiling.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26424-setter-units-host-tables
+  description: 'The settings store setter declares node_host_installer_net_units units.{name}, and the whole document of host_drift_declaration and of ledger_rows_loader_hosts, so values a file may not carry are writable; a unit with no kind or no host, and a document its node model refuses, publish nothing.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_units_and_host_tables_omn26424.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

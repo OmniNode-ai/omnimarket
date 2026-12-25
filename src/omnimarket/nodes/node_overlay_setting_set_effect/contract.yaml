@@ -796,6 +796,28 @@ settable_settings:
     path: lab_fallback_dns_hosts
     document_model: "omnimarket.nodes.node_host_installer_net_units.models.model_lab_fallback_dns:ModelLabFallbackDnsOverlay"
     first_document: {}
+  # OMN-26424: one declared unit of the net unit installer's table, set as a whole row under its name.
+  - overlay_id: node_host_installer_net_units
+    loader_asserted: false
+    key: "units.{name}"
+    path: "units/{name}"
+    document_model: "omnimarket.nodes.node_host_installer_net_units.models.model_net_units_overlay:ModelNetUnitsOverlay"
+  # OMN-26424: the hosts that declare the host-drift unit, and the hosts that run the ledger rows loader. Neither is loaded from a file,
+  # so the whole document is one setting and the first set creates the record.
+  - overlay_id: host_drift_declaration
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_silent_failure_alarm_effect.models.model_host_drift_declaration:ModelHostDriftDeclaration"
+    first_document: {}
+    whole_document: true
+  - overlay_id: ledger_rows_loader_hosts
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_ledger_rows_loader_settings_effect.models.model_loader_settings:ModelLoaderHostsOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-26484: the age past which a held dev deploy command raises its alarm. The dev roll window gate reads its policy from this
   # overlay on every tick, so a value set here moves the alarm on the next tick; an unset value (null) switches the alarm off.
   - overlay_id: node_dev_roll_window_gate_effect

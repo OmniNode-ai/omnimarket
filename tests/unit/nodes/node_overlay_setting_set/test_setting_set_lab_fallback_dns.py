@@ -52,7 +52,7 @@ def test_the_contract_declares_the_lab_fallback_dns_hosts_key() -> None:
         for row in contract()["settable_settings"]
         if row["overlay_id"] == OVERLAY_ID
     ]
-    assert keys == [KEY]
+    assert keys == [KEY, "units.{name}"]
 
 
 async def test_the_first_set_creates_the_record_with_the_hosts() -> None:
