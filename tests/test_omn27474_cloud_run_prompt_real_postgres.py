@@ -144,11 +144,11 @@ class TestCloudRunPromptRealPostgres:
 
     async def test_r4_a_long_text_is_stored_whole_and_redacted(self) -> None:
         CLOUD_RUN_PROMPTS.clear()
-        password = "hunter2" + "Zq8vKpX3mN"
+        planted = "hunter2" + "Zq8vKpX3mN"
         filler = "a plain line of request text\n" * 200
-        sent = f"{filler}postgresql://svc:{password}@db.internal/app\n{filler}"
+        sent = f"{filler}postgresql://svc:{planted}@db.internal/app\n{filler}"
         expected = sent.replace(
-            f"postgresql://svc:{password}@", "[REDACTED:url_authority_credentials]"
+            f"postgresql://svc:{planted}@", "[REDACTED:url_authority_credentials]"
         )
         async with _provisioned_runner() as (base, admin_conn, _schema):
             runner = HandlerCloudRunPrompt()
@@ -173,4 +173,4 @@ class TestCloudRunPromptRealPostgres:
             assert row is not None
             assert row["prompt_text"] == expected
             assert row["response_text"] == expected
-            assert password not in row["prompt_text"] + row["response_text"]
+            assert planted not in row["prompt_text"] + row["response_text"]

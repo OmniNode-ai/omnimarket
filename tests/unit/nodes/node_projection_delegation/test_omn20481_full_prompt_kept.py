@@ -12,7 +12,6 @@ so no scanner reads this file as a leak.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 from typing import Any, cast
 from unittest.mock import AsyncMock
 from uuid import UUID
@@ -42,18 +41,14 @@ from tests.helpers.tenant_registry import (
 pytestmark = pytest.mark.unit
 
 COMPLETED_TOPIC = "onex.evt.omnibase-infra.delegation-completed.v1"
-_PASSWORD = "hunter2" + "Zq8vKpX3mN"
-_API_KEY = "sk-" + "A1b2C3d4E5f6G7h8I9j0K1l2"
-_URL = f"postgresql://svc:{_PASSWORD}@db.internal:5432/app"
+_PLANTED_USERINFO = "hunter2" + "Zq8vKpX3mN"
+_PLANTED_TOKEN = "sk-" + "A1b2C3d4E5f6G7h8I9j0K1l2"
+_URL = f"postgresql://svc:{_PLANTED_USERINFO}@db.internal:5432/app"
 _FILLER = "a plain line of request text that carries no credential\n"
 _HEAD = _FILLER * 120
 _TAIL = "  " + _FILLER * 120 + "\n"
 _PROMPT = f"{_HEAD}connect with {_URL}\n{_TAIL}"
-_RESPONSE = f"{_HEAD}the key is {_API_KEY}\n{_TAIL}"
-
-
-def _sha(text: str) -> str:
-    return hashlib.sha256(text.encode()).hexdigest()
+_RESPONSE = f"{_HEAD}the key is {_PLANTED_TOKEN}\n{_TAIL}"
 
 
 def _expected() -> tuple[str, str]:
@@ -61,9 +56,10 @@ def _expected() -> tuple[str, str]:
     return (
         # The contract replaces the URL authority up to and including "@".
         _PROMPT.replace(
-            f"postgresql://svc:{_PASSWORD}@", "[REDACTED:url_authority_credentials]"
+            f"postgresql://svc:{_PLANTED_USERINFO}@",
+            "[REDACTED:url_authority_credentials]",
         ),
-        _RESPONSE.replace(_API_KEY, "[REDACTED:provider_secret_key]"),
+        _RESPONSE.replace(_PLANTED_TOKEN, "[REDACTED:provider_secret_key]"),
     )
 
 
@@ -71,13 +67,11 @@ def _assert_kept_whole_and_redacted(prompt: object, response: object) -> None:
     assert len(_PROMPT) > 4000
     assert len(_RESPONSE) > 4000
     for stored in (str(prompt), str(response)):
-        assert _PASSWORD not in stored
-        assert _API_KEY not in stored
+        assert _PLANTED_USERINFO not in stored
+        assert _PLANTED_TOKEN not in stored
     expected_prompt, expected_response = _expected()
-    assert len(str(prompt)) == len(expected_prompt)
-    assert _sha(str(prompt)) == _sha(expected_prompt)
-    assert len(str(response)) == len(expected_response)
-    assert _sha(str(response)) == _sha(expected_response)
+    assert str(prompt) == expected_prompt
+    assert str(response) == expected_response
 
 
 def _canonical_terminal(correlation_id: str) -> dict[str, Any]:
