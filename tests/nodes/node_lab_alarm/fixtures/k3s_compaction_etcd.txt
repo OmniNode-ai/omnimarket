@@ -1,0 +1,1 @@
+{"level":"info","ts":"2026-12-25T22:29:10.238120Z","caller":"mvcc/kvstore_compaction.go:71","msg":"finished scheduled compaction","compact-revision":1000000325,"took":"30.13416ms","hash":2971541549,"current-db-size-bytes":569344,"current-db-size":"569 kB","current-db-size-in-use-bytes":552960,"current-db-size-in-use":"553 kB"}

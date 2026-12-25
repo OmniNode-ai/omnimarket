@@ -67,6 +67,8 @@ _BROKEN = (_FIXTURES / "k3s_compaction_broken.txt").read_text(encoding="utf-8")
 _CATCHING_UP = (_FIXTURES / "k3s_compaction_catching_up.txt").read_text(
     encoding="utf-8"
 )
+#: One compaction of a k3s server on its own etcd, recorded from a lab rehearsal of the move (2026-12-25).
+_ETCD = (_FIXTURES / "k3s_compaction_etcd.txt").read_text(encoding="utf-8")
 _SMALL_BYTES = 200_000_000
 _BROKEN_BYTES = 27_823_251_456
 _MAX_BYTES = 8 * 1024**3
@@ -212,6 +214,22 @@ def test_k3s_datastore_a_pass_still_running_counts_its_batches_as_success() -> N
     assert _subjects(result) == [f"{_UNIT}/database-size"]
     assert result.compaction_age_seconds == 21
     assert result.last_compaction_at == datetime(2026, 12, 23, 21, 12, 39, tzinfo=UTC)
+
+
+def test_k3s_datastore_a_server_on_its_own_etcd_reads_its_compaction() -> None:
+    now = datetime(2026, 12, 25, 22, 31, 10, tzinfo=UTC)
+    result = _Rig(_ETCD, _SMALL_BYTES, now=now).run()
+    assert result.outcome is EnumK3sDatastoreOutcome.OK
+    assert result.compaction_age_seconds == 119
+
+
+def test_k3s_datastore_an_etcd_start_that_repeats_the_last_line_is_not_a_success() -> (
+    None
+):
+    repeated = _ETCD.replace("22:29:10.238120Z", "22:49:10.238120Z")
+    now = datetime(2026, 12, 25, 22, 50, tzinfo=UTC)
+    result = _Rig(_ETCD + repeated, _SMALL_BYTES, now=now).run()
+    assert _subjects(result) == [f"{_UNIT}/compaction"]
 
 
 def test_k3s_datastore_a_run_that_advanced_nothing_is_not_a_success() -> None:

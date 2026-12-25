@@ -13,9 +13,9 @@ from omnimarket.nodes.node_lab_alarm.protocols import K3sDatastoreUnreadableErro
 
 __all__ = ["InMemoryK3sDatastoreReader", "SshK3sDatastoreReader"]
 
-#: The two lines of the server's compaction that this condition reads. Filtered on the server host, so no other
-#: line of the journal (a slow statement carries its arguments) is ever read.
-_COMPACTION_LINES = "COMPACT compacted from|COMPACT deleted|Compact failed"
+#: The lines of the server's compaction that this condition reads: k3s on SQLite, and k3s on its own etcd.
+#: Filtered on the server host, so no other line of the journal (a slow statement carries its arguments) is ever read.
+_COMPACTION_LINES = "COMPACT compacted from|COMPACT deleted|Compact failed|finished scheduled compaction"
 
 
 class InMemoryK3sDatastoreReader:
