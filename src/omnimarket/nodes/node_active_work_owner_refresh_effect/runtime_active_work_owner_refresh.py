@@ -19,8 +19,8 @@ from pathlib import Path
 from omnibase_core.errors.model_onex_error import ModelOnexError
 
 from omnimarket.handlers.bus_binding.node_broker import NodeBrokerResolutionError
-from omnimarket.nodes.node_active_work_owner_refresh_effect.adapter_bus_verdict_dispatch import (
-    AdapterBusVerdictDispatch,
+from omnimarket.nodes.node_active_work_owner_refresh_effect.bus_verdict_dispatch import (
+    BusVerdictDispatch,
 )
 from omnimarket.nodes.node_active_work_owner_refresh_effect.handlers.handler_active_work_owner_refresh import (
     HandlerActiveWorkOwnerRefresh,
@@ -71,6 +71,6 @@ if __name__ == "__main__":
     sys.exit(
         main(
             sys.argv[1:],
-            HandlerActiveWorkOwnerRefresh(dispatch=AdapterBusVerdictDispatch()),
+            HandlerActiveWorkOwnerRefresh(dispatch=BusVerdictDispatch()),
         )
     )

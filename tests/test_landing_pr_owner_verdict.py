@@ -147,7 +147,8 @@ def test_refresh_producer_declares_its_bus_rights() -> None:
     target = yaml.safe_load(verdict.read_text())
     command = target["runtime_dispatch"]["command_topic"]
     terminal = target["terminal_event"]
-    assert contract["event_bus"]["publish_topics"] == [command]
+    # The topics are the verdict node's; this client declares none of its own.
+    assert contract["event_bus"] == {"subscribe_topics": [], "publish_topics": []}
     grants = {
         (g["resource_type"], g["name"], g["operation"])
         for entry in contract["broker_acl_grants"]

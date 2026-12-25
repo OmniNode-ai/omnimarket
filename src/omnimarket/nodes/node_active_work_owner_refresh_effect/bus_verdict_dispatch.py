@@ -28,7 +28,7 @@ def _contract(package: str) -> dict[str, Any]:
     return loaded
 
 
-class AdapterBusVerdictDispatch:
+class BusVerdictDispatch:
     """One verdict command per call, answered by the verdict node's terminal event."""
 
     def __init__(
@@ -56,4 +56,4 @@ class AdapterBusVerdictDispatch:
         return body if isinstance(body, dict) else None
 
 
-__all__ = ["AdapterBusVerdictDispatch"]
+__all__ = ["BusVerdictDispatch"]

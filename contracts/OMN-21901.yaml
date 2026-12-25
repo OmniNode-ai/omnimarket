@@ -3,6 +3,8 @@ schema_version: "1.0.0"
 ticket_id: "OMN-21901"
 title: "The Wire Compatibility Gate grades each omnimarket payload against the dev-merge tag its consumers pin, and refuses what any real consumer pin cannot decode"
 summary: "The gate graded the commit parsed out of omniclaude's uv.lock, and its second real-history control graded dev against the newest release tag, which refused omnimarket#4614 for adding budget_source before any release carried it. The gate now reads the dev-merge tag each declared consumer pins in its own pyproject.toml and uv.lock, refuses a sha, branch, release, registry source, unreadable file, disagreeing lock or unresolvable or moved tag, grades every distinct pinned tag on its own so the oldest pin stays the strict baseline, and prints one verdict per pin. The release-baselined positive control is replaced by a control that replays the OMN-18852 history through the pin path."
+delivers:
+- "AC4"
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: ["public_api"]
@@ -25,6 +27,12 @@ requirements:
     acceptance:
       - id: "AC3"
         statement: "AC3: omnimarket#4614 is re-graded by the changed gate and the PR body or a PR comment states per consumer pin whether it passes and why -- falsifier: uv run python scripts/ci/check_wire_compatibility.py run against the head of omnimarket#4614 with the printed per-pin verdicts"
+  - id: "req-omn21901-pin-fetch-outlasts-short-outage"
+    statement: |-
+      A short outage of the host that serves a consumer's pin files does not redden the gate, and a read that still fails refuses.
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: the two pin file fetches of the Wire Compatibility Gate each succeed when the file host answers 503 four times before it answers -- falsifier: uv run pytest tests/ci/test_omniclaude_pin_follows_dev_omn19998.py -q -k pin_fetch_outlasts fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: "tests"
     description: "The pin-reading, oldest-pin and wiring tests pass."
@@ -71,4 +79,12 @@ dod_evidence:
         cwd: "."
       - check_type: "test_passes"
         check_value: "uv run pytest tests/ci/test_check_wire_compatibility_omn18868.py -q --no-cov -k oldest_pin"
+        cwd: "."
+  - id: "dod-omn21901-pin-fetch-retry"
+    description: "The workflow's own two fetch lines, run against a local host that answers 503 four times, both succeed."
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_omniclaude_pin_follows_dev_omn19998.py -q --no-cov -k pin_fetch_outlasts"
         cwd: "."

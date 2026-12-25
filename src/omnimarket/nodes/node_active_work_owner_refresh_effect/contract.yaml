@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 name: node_active_work_owner_refresh_effect
 node_type: effect
+lifecycle: experimental
 runtime_profiles: []
 contract_version: {major: 1, minor: 0, patch: 0}
 node_version: "1.0.0"
@@ -20,17 +21,12 @@ handler:
   class: HandlerActiveWorkOwnerRefresh
   input_model: omnimarket.nodes.node_active_work_owner_refresh_effect.models.model_active_work_owner_refresh.ModelActiveWorkOwnerRefreshRequest
   output_model: omnimarket.nodes.node_active_work_owner_refresh_effect.models.model_active_work_owner_refresh.ModelActiveWorkOwnerRefreshResult
-# The message this node sends, declared so the seam field diff compares its fields with the input the verdict node reads.
-# Nothing subscribes here; the handler runs from the on-demand command only.
-handler_routing:
-  routing_strategy: operation_match
-  handlers:
-    - operation: refresh_active_work_owners
-      topic: onex.cmd.omnimarket.landing-pr-owner-verdict-requested.v1
-      output_model: {name: ModelActiveWorkVerdictCommand, module: omnimarket.nodes.node_active_work_owner_refresh_effect.models.model_active_work_owner_refresh}
-      handler:
-        name: HandlerActiveWorkOwnerRefresh
-        module: omnimarket.nodes.node_active_work_owner_refresh_effect.handlers.handler_active_work_owner_refresh
+dependencies:
+  - name: ProtocolVerdictDispatch
+    dependency_type: protocol
+    description: The bus caller the handler sends each verdict command through, built by the on-demand command over the lane the verdict node's overlay declares
+    required: true
+
 descriptor:
   node_archetype: effect
   purity: effectful
@@ -49,10 +45,10 @@ runtime_dispatch:
   on_demand:
     command: uv run python -m omnimarket.nodes.node_active_work_owner_refresh_effect.runtime_active_work_owner_refresh run --tracker <active-work.md> --ticks <ticks.jsonl> --open-prs <file>
     owner: OmniNode Platform Team
+# A client of the verdict node: the command and terminal topics are declared by that node and read from its contract.
 event_bus:
   subscribe_topics: []
-  publish_topics:
-    - onex.cmd.omnimarket.landing-pr-owner-verdict-requested.v1
+  publish_topics: []
 lab_proof_surface:
   runs_by: command
   reason: "The hourly active-work refresh runs the command on the host that holds the tracker; the node subscribes to no topic and no runtime attaches it."
