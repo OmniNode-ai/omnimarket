@@ -564,3 +564,13 @@ lab_proof_surface:
   substitute_proof:
     how: "The node's own tests at the change's exact head on a lab host, then one pass of the changed verb read against live lab records"
     host_classes: [lab]
+
+# Bounds (RULING 2026-12-21T12:03:22Z, OMN-28228): a value lives here; the code holds no default of its own.
+k3s_datastore_bounds:
+  detail_limit: 300
+
+# How many characters of one detail the house route drift alarm keeps: of a failed command's stderr, and of each
+# line of the alarm (OMN-28228). The code holds no default of its own.
+house_route_bounds:
+  stderr_detail_chars: 200
+  alarm_detail_chars: 300
