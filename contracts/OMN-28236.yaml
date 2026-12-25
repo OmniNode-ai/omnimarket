@@ -74,12 +74,6 @@ dod_evidence:
     description: "AC7: the node asks for one alarm per change in the quarantine's subjects and one OK when it empties. The cases fail at the merge base, where nothing reads the quarantine."
     source: manual
     binds_ac: [AC7]
-    ac_bindings:
-      - label: AC7
-        criterion_hash: "e191a501d6547413f17bed607567bee8f57b17ae0d189caacbbac102a8d669e5"
-        proposed_by: lane=landing-L70579
-        accepted_by: "landing-L70654"
-        accepted_at: "2026-12-25T16:16:12Z"
     checks:
       - check_type: test_passes
         check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/nodes/node_event_emit_effect/test_quarantine_report_omn28236.py -q --no-cov -p no:randomly --refuse-skips
