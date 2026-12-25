@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""A run cancelled inside a port that records no stage names the port wait.
+"""A run cancelled inside a port that records no stage names the terminal wait.
 
 OMN-21365: the deployed lane injects a dispatch port that records no stage, so
 every run the handler budget cancelled there read ``stage=dispatch``, the
@@ -58,7 +58,7 @@ def _short_budget(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.parametrize(
     ("port", "stage"),
-    [(_SilentPort(), "port_wait"), (_StagedPort(), "publish")],
+    [(_SilentPort(), "terminal_wait"), (_StagedPort(), "publish")],
     ids=["records-no-stage", "records-its-own-stage"],
 )
 async def test_budget_cancel_names_the_step_that_held_the_run(

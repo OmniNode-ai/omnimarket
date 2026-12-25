@@ -2037,10 +2037,11 @@ class HandlerDelegateSkill:
                         request, queue_wait_ms, self._dispatch_port.dispatch
                     ),
                 )
-            # OMN-21365: from here the budget is held by the port. A port that
-            # records its stages overrides this; one that records none would
-            # otherwise leave a cancelled run naming the default, "dispatch".
-            progress.stage = "port_wait"
+                # OMN-21365: a port that records no stage, like the one the
+                # deployed runtime injects, publishes the command and then only
+                # waits for its terminal, so that wait is what holds the budget.
+                if not getattr(self._dispatch_port, "records_dispatch_stages", False):
+                    progress.stage = "terminal_wait"
             result = await asyncio.wait_for(
                 dispatch_call,
                 timeout=remaining_execution_ms / 1000.0 + wait_allowance_seconds,
