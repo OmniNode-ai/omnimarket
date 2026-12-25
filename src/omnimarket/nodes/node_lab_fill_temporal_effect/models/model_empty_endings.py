@@ -23,15 +23,6 @@ class ModelEmptyEndingsSettings(BaseModel):
     lookback_seconds: int | None = Field(default=None, ge=1)
 
 
-class ModelClosing(BaseModel):
-    """What one closing row of a job says."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    outcome: str = ""
-    rsd_check: str = ""
-
-
 class ModelJobEnding(BaseModel):
     """How one earlier job of the ticket ended."""
 
@@ -39,11 +30,8 @@ class ModelJobEnding(BaseModel):
 
     lane: str
     ended_at: datetime
-    #: The outcome and check result of the job's last closing row.
     outcome: str = ""
     rsd_check: str = ""
-    #: Every other closing row the job wrote.
-    other_closings: tuple[ModelClosing, ...] = ()
     #: The labels the job's CLAIM says it delivered.
     labels: tuple[str, ...] = ()
     #: The quoted criterion block of the job's brief; None when the brief cannot be read.
@@ -58,8 +46,6 @@ class ModelEmptyEndingsRequest(BaseModel):
     labels: tuple[str, ...] = ()
     #: The waiting line's quoted criterion block.
     criteria: str = ""
-    #: The pull requests the waiting line continues.
-    continues: tuple[str, ...] = ()
     #: The ticket's endings, newest first.
     endings: tuple[ModelJobEnding, ...] = ()
     in_a_row: int = Field(ge=2)
@@ -70,12 +56,9 @@ class ModelEmptyEndingsResult(BaseModel):
 
     #: Why the line is not sent; empty means send it.
     refusal: str = ""
-    #: No ending could refuse this line, so the caller has none to read.
-    exempt: bool = False
 
 
 __all__ = [
-    "ModelClosing",
     "ModelEmptyEndingsRequest",
     "ModelEmptyEndingsResult",
     "ModelEmptyEndingsSettings",
