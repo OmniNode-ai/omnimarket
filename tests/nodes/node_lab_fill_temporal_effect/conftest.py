@@ -35,3 +35,20 @@ def _queue_limits(monkeypatch: pytest.MonkeyPatch) -> None:
         return real(overlay_id, environ, store=store)
 
     monkeypatch.setattr(runtime_lane_queue_fill, "read_queue_limits", read)
+
+
+@pytest.fixture(autouse=True)
+def _placement_clear(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The placement check answers clear; test_intake_placement_parity turns this off."""
+
+    def clear(
+        config: Any,
+        queue: Any,
+        env: Any,
+        now: Any,
+        lines: Mapping[str, str],
+        limits_store: Any = None,
+    ) -> tuple[dict[str, str], list[Any], list[Any]]:
+        return dict(lines), [], []
+
+    monkeypatch.setattr(runtime_lane_queue_fill, "_placement_check", clear)

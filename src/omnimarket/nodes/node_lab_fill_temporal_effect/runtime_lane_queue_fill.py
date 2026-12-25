@@ -70,6 +70,9 @@ from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_w
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
     ProtocolFloorStateStore,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.container.container_placement_check import (
+    create_handler_placement_check,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     MERGED,
     MERGED_REASON_PREFIX,
@@ -115,9 +118,14 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_criteria_lines
     merged_deliveries,
     owed_criteria_lines,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_check import (
+    PlacementCheckError,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    WATCHER_STATE_ENV,
     ConfigReader,
     HeadDeliversReader,
+    _umbrella_refusals,
     base_config_reader,
     base_file_reader,
     continues_change,
@@ -153,6 +161,11 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limi
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_criteria import (
     ModelOwedCriteriaRequest,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_placement_check import (
+    ModelPlacementCheckLimit,
+    ModelPlacementCheckLine,
+    ModelPlacementCheckRequest,
 )
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     CommandLedgerAppender,
@@ -1450,6 +1463,106 @@ def _with_repo_checks(
     return out
 
 
+def read_placement_limit(
+    overlay_id: str,
+    environ: Mapping[str, str],
+    store: ProtocolOverlayStore | None = None,
+) -> ModelPlacementCheckLimit:
+    """The settings store's time limit of the placement check, with no default."""
+    return load_store_setting(
+        overlay_id, ModelPlacementCheckLimit, environ, store=store
+    )
+
+
+def _program_install(runner: str, module: str) -> Path:
+    """The first folder above the queue's runner that holds the placement program's node."""
+    node = Path("src", *module.split(".")[:3])
+    for folder in Path(runner).parents:
+        if (folder / node).is_dir():
+            return folder
+    raise PlacementCheckError(
+        "placement check unavailable: no program above the runner; "
+        "fix: name a runner of a current plugin install with queue-settings"
+    )
+
+
+def _placement_check(
+    config: Mapping[str, Any],
+    queue: HandlerFloorFillWorkQueue,
+    env: Mapping[str, str],
+    now: Callable[[], datetime],
+    lines: Mapping[str, str],
+    limits_store: ProtocolOverlayStore | None = None,
+) -> tuple[dict[str, str], list[ModelLineRefusal], list[ModelLineRefusal]]:
+    """The lines the placement program answers ``clear``, those it refuses and those it cannot judge (OMN-27841)."""
+    if not lines:
+        return {}, [], []
+    route = config["placement_check"]
+    module = str(route["module"])
+    install = _program_install(placement_settings(queue).runner, module)
+    limit = read_placement_limit(str(route["limit_overlay"]), env, store=limits_store)
+    clones = config["pr_state"]
+    clone_root = Path(str(clones["clone_root"]))
+    timeout = int(clones["git_timeout_seconds"])
+    rsd = load_rsd_settings(env)
+    checked: list[ModelPlacementCheckLine] = []
+    # The brief the runner will be handed: the commit-check block, then the lines the launch adds.
+    shown = _with_repo_checks(lines, base_config_reader(clone_root, timeout))
+    for lane, raw in shown.items():
+        cells = raw.split("\t")
+        line = ModelLaneQueueLine(
+            lane=lane,
+            ticket=cells[1],
+            repo=cells[2],
+            host=cells[3],
+            pr=cells[4],
+            brief=cells[5].replace("\\n", "\n"),
+        )
+        checked.append(
+            ModelPlacementCheckLine(
+                lane=lane,
+                ticket=line.ticket,
+                repo=line.repo,
+                pr=line.pr,
+                brief=task_text(line, now(), rsd),
+            )
+        )
+    check = create_handler_placement_check(
+        argv=(
+            str(config["runner_python"]),
+            "-B",
+            "-m",
+            module,
+            "--brief-site-check",
+        ),
+        child_env={**env, "PYTHONPATH": str(install / "src")},
+        watcher_state=Path(
+            env.get(WATCHER_STATE_ENV, "").strip() or str(clones["watcher_state"])
+        ),
+        clone_root=clone_root,
+        git_timeout_seconds=timeout,
+        time_limit_seconds=limit.time_limit_seconds,
+        umbrella=lambda ticket: bool(_umbrella_refusals(ticket, "", env)),
+        now=now,
+    )
+    result = check.handle(ModelPlacementCheckRequest(lines=tuple(checked)))
+
+    def refusals(reasons: Mapping[str, str]) -> list[ModelLineRefusal]:
+        return [
+            ModelLineRefusal(
+                lane=lane, ticket=lines[lane].split("\t")[1], reason=reason
+            )
+            for lane, reason in reasons.items()
+        ]
+
+    kept = {
+        lane: raw
+        for lane, raw in lines.items()
+        if lane not in result.refused and lane not in result.unknown
+    }
+    return kept, refusals(result.refused), refusals(result.unknown)
+
+
 def ticket_scope(
     config: Mapping[str, Any],
     queue: HandlerFloorFillWorkQueue,
@@ -1575,6 +1688,7 @@ def load_text(
     text: str,
     *,
     held: bool = False,
+    limits_store: ProtocolOverlayStore | None = None,
 ) -> tuple[dict[str, Any], tuple[ModelLineRefusal, ...]]:
     """The one load of queue lines, ``queue-load``'s: the intake checks, the store, the refusal rows."""
     clones = config["pr_state"]
@@ -1596,6 +1710,10 @@ def load_text(
         base_file=base_file_reader(*at_base),
         public_repos=config["public_repos"],
     )
+    lines, unplaceable, unknown = _placement_check(
+        config, queue, env, now, lines, limits_store
+    )
+    refused = (*refused, *unplaceable)
     lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
     lines = _with_repo_checks(lines, base_config_reader(*at_base))
     added = queue.enqueue_documents(lines, held=held)
@@ -1610,7 +1728,7 @@ def load_text(
     append = refusal_appender(config, env, now)
     for each in refused:
         append(each.lane, each.ticket, each.reason)
-    refused = (*refused, *changed)
+    refused = (*refused, *changed, *unknown)
     answer: dict[str, Any] = {
         "read": len(lines),
         "added": added,
@@ -1623,6 +1741,8 @@ def load_text(
         answer["head_delivers"] = stored_from_head
     if head_unread:
         answer["head_delivers_unread"] = head_unread
+    if unknown:
+        answer["unknown_names"] = [each.lane for each in unknown]
     return answer, tuple(refused)
 
 
@@ -1643,6 +1763,8 @@ def queue_owed_criteria(
     queue: HandlerFloorFillWorkQueue,
     env: Mapping[str, str],
     now: Callable[[], datetime],
+    *,
+    limits_store: ProtocolOverlayStore | None = None,
 ) -> dict[str, Any]:
     """Load one follow-up line for each merged change that left a criterion of its ticket out, once (OMN-26961)."""
     owed = config["owed_criteria"]
@@ -1682,12 +1804,20 @@ def queue_owed_criteria(
     answer: dict[str, Any] = {"stored_names": [], "refused_names": []}
     if result.lines:
         answer, refused = load_text(
-            config, queue, env, now, "".join(f"{each.raw}\n" for each in result.lines)
+            config,
+            queue,
+            env,
+            now,
+            "".join(f"{each.raw}\n" for each in result.lines),
+            limits_store=limits_store,
         )
         for each_refused in refused:
             sys.stderr.write(f"lane-queue OWED-REFUSED {each_refused.reason}\n")
     # A refused line has its own ledger row; it is settled too, so a merge is answered once.
+    # A line the placement check could not judge is not settled: the next pass asks again.
     for line in result.lines:
+        if line.lane in answer.get("unknown_names", ()):
+            continue
         queue.put_document(
             OWED_PREFIX + line.change, f"{line.lane} {','.join(line.missing)}"
         )
@@ -1790,8 +1920,9 @@ def _answer(
         batch = LedgerRowBatch(config, env, now)
         # Before the lease, so this pass can take the line. A read that fails never stops the plan.
         try:
-            queue_owed_criteria(config, queue, env, now)
+            queue_owed_criteria(config, queue, env, now, limits_store=limits_store)
         except (
+            PlacementCheckError,
             LaneQueueError,
             NodeOverlayError,
             OSError,
@@ -1833,7 +1964,13 @@ def _answer(
             batch.flush()
     if args.verb == "queue-load":
         loaded_answer, refused = load_text(
-            config, queue, env, now, _file_text(args.file), held=args.held
+            config,
+            queue,
+            env,
+            now,
+            _file_text(args.file),
+            held=args.held,
+            limits_store=limits_store,
         )
         if refused:
             raise LoadRefusedError(json.dumps(loaded_answer), refused)
@@ -1912,7 +2049,7 @@ def run_verb(
         for each in exc.refused:
             sys.stderr.write(f"lane-queue REFUSED {each.reason}\n")
         return EXIT_LINE_REFUSED
-    except (LaneQueueInputError, NodeOverlayError) as exc:
+    except (LaneQueueInputError, NodeOverlayError, PlacementCheckError) as exc:
         sys.stderr.write(f"lane-queue REFUSED {exc}\n")
         return EXIT_INPUT_UNAVAILABLE
     except LaneQueueError as exc:

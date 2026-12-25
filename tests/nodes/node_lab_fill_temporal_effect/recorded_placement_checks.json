@@ -1,0 +1,369 @@
+{
+  "baselined": {
+    "line": "q-baselined\tOMN-101\twidgets\tlab\t-\tRead at: {read_at}\\nAdd 20 lines to `src/widgets/nodes/handler_big.py`.\\nfix-site: widgets@dev:src/widgets/nodes/handler_big.py\\nticket-criteria: OMN-101\\n> - [ ] AC1: the reader answers -- falsifier: a unit test\\nproves: AC1\tsonnet",
+    "request": {
+      "brief": "Read at:\nAdd 20 lines to `src/widgets/nodes/handler_big.py`.\nfix-site: widgets@dev:src/widgets/nodes/handler_big.py\nticket-criteria: OMN-101\n> - [ ] AC1: the reader answers -- falsifier: a unit test\nproves: AC1\nthese checks refuse at commit, read them before writing:\n```text\nThe commit checks could not be read from widgets@dev .pre-commit-config.yaml: no clone or no such file.\n```\nrsd-version: 1.1\nqueue-age:\n",
+      "repository": "widgets",
+      "revision": "dev",
+      "ticket": "OMN-101",
+      "pull_requests": [
+        {
+          "key": "widgets#7",
+          "title": "fix: another reader",
+          "body": "",
+          "head_ref": "side-7",
+          "draft": false,
+          "queued": false,
+          "queue_position": null,
+          "files": [
+            "src/widgets/nodes/handler_c.py"
+          ]
+        },
+        {
+          "key": "widgets#8",
+          "title": "fix: OMN-104 reader",
+          "body": "",
+          "head_ref": "side-8",
+          "draft": false,
+          "queued": false,
+          "queue_position": null,
+          "files": [
+            "docs/notes.md"
+          ]
+        },
+        {
+          "key": "widgets#9",
+          "title": "fix: OMN-106 reader",
+          "body": "",
+          "head_ref": "side-9",
+          "draft": true,
+          "queued": false,
+          "queue_position": null,
+          "files": [
+            "docs/draft.md"
+          ]
+        }
+      ],
+      "ticket_is_umbrella": false,
+      "claim_prs": []
+    },
+    "exit": 2,
+    "answer": {
+      "verdict": "refused",
+      "refusals": [
+        {
+          "check": "fix-site",
+          "message": "fix-site: widgets@dev:src/widgets/nodes/handler_big.py: hook-route: canonical-file-shape (OMN-20304) baselines `src/widgets/nodes/handler_big.py`, which only shrinks; the brief grows it by 20 line(s) with a deletion step of 0; add a step that deletes at least 20 lines from it, or move the change into a node handler; paste this line: Delete at least 20 lines from `src/widgets/nodes/handler_big.py` in the same change; the canonical-file-shape ratchet baselines it, which only shrinks. Name each deleted block in the PR body."
+        },
+        {
+          "check": "hook-route",
+          "message": "hook-route: canonical-file-shape (OMN-20304) baselines `src/widgets/nodes/handler_big.py`, which only shrinks; the brief grows it by 20 line(s) with a deletion step of 0; add a step that deletes at least 20 lines from it, or move the change into a node handler; paste this line: Delete at least 20 lines from `src/widgets/nodes/handler_big.py` in the same change; the canonical-file-shape ratchet baselines it, which only shrinks. Name each deleted block in the PR body."
+        }
+      ],
+      "unknowns": [],
+      "warnings": []
+    }
+  },
+  "frozen": {
+    "line": "q-frozen\tOMN-102\twidgets\tlab\t-\tRead at: {read_at}\\nAdd `src/widgets/nodes/handler_new.py`.\\nfix-site: widgets@dev:src/widgets/nodes/handler_a.py\\nticket-criteria: OMN-102\\n> - [ ] AC1: the reader answers -- falsifier: a unit test\\nproves: AC1\tsonnet",
+    "request": {
+      "brief": "Read at:\nAdd `src/widgets/nodes/handler_new.py`.\nfix-site: widgets@dev:src/widgets/nodes/handler_a.py\nticket-criteria: OMN-102\n> - [ ] AC1: the reader answers -- falsifier: a unit test\nproves: AC1\nthese checks refuse at commit, read them before writing:\n```text\nThe commit checks could not be read from widgets@dev .pre-commit-config.yaml: no clone or no such file.\n```\nrsd-version: 1.1\nqueue-age:\n",
+      "repository": "widgets",
+      "revision": "dev",
+      "ticket": "OMN-102",
+      "pull_requests": [
+        {
+          "key": "widgets#7",
+          "title": "fix: another reader",
+          "body": "",
+          "head_ref": "side-7",
+          "draft": false,
+          "queued": false,
+          "queue_position": null,
+          "files": [
+            "src/widgets/nodes/handler_c.py"
+          ]
+        },
+        {
+          "key": "widgets#8",
+          "title": "fix: OMN-104 reader",
+          "body": "",
+          "head_ref": "side-8",
+          "draft": false,
+          "queued": false,
+          "queue_position": null,
+          "files": [
+            "docs/notes.md"
+          ]
+        },
+        {
+          "key": "widgets#9",
+          "title": "fix: OMN-106 reader",
+          "body": "",
+          "head_ref": "side-9",
+          "draft": true,
+          "queued": false,
+          "queue_position": null,
+          "files": [
+            "docs/draft.md"
+          ]
+        }
+      ],
+      "ticket_is_umbrella": false,
+      "claim_prs": []
+    },
+    "exit": 2,
+    "answer": {
+      "verdict": "refused",
+      "refusals": [
+        {
+          "check": "fix-site",
+          "message": "fix-site: widgets@dev:src/widgets/nodes/handler_a.py: `widgets` runs the freeze step `--policy no-growth` and the brief adds `src/widgets/nodes/handler_new.py`; carry `RULING <timestamp>` for a row tracked under docs/tracking at 8b419c0b615c8ede3e48d91c31b60c3140ca42c5: the standing stamp is 2026-11-23T10:53:37Z (RULING 2026-11-23T10:53:37Z, scope=frozen-repos)"
+        }
+      ],
+      "unknowns": [],
+      "warnings": []
+    }
+  },
+  "open-pr-on-site": {
+    "line": "q-open-pr-on-site\tOMN-103\twidgets\tlab\t-\tRead at: {read_at}\\nRepair the reader.\\nfix-site: widgets@dev:src/widgets/nodes/handler_c.py\\nticket-criteria: OMN-103\\n> - [ ] AC1: the reader answers -- falsifier: a unit test\\nproves: AC1\tsonnet",
+    "request": {
+      "brief": "Read at:\nRepair the reader.\nfix-site: widgets@dev:src/widgets/nodes/handler_c.py\nticket-criteria: OMN-103\n> - [ ] AC1: the reader answers -- falsifier: a unit test\nproves: AC1\nthese checks refuse at commit, read them before writing:\n```text\nThe commit checks could not be read from widgets@dev .pre-commit-config.yaml: no clone or no such file.\n```\nrsd-version: 1.1\nqueue-age:\n",
+      "repository": "widgets",
+      "revision": "dev",
+      "ticket": "OMN-103",
+      "pull_requests": [
+        {
+          "key": "widgets#7",
+          "title": "fix: another reader",
+          "body": "",
+          "head_ref": "side-7",
+          "draft": false,
+          "queued": false,
+          "queue_position": null,
+          "files": [
+            "src/widgets/nodes/handler_c.py"
+          ]
+        },
+        {
+          "key": "widgets#8",
+          "title": "fix: OMN-104 reader",
+          "body": "",
+          "head_ref": "side-8",
+          "draft": false,
+          "queued": false,
+          "queue_position": null,
+          "files": [
+            "docs/notes.md"
+          ]
+        },
+        {
+          "key": "widgets#9",
+          "title": "fix: OMN-106 reader",
+          "body": "",
+          "head_ref": "side-9",
+          "draft": true,
+          "queued": false,
+          "queue_position": null,
+          "files": [
+            "docs/draft.md"
+          ]
+        }
+      ],
+      "ticket_is_umbrella": false,
+      "claim_prs": []
+    },
+    "exit": 2,
+    "answer": {
+      "verdict": "refused",
+      "refusals": [
+        {
+          "check": "open-pr",
+          "message": "open pull request widgets#7 (fix: another reader) already changes this brief's declared site src/widgets/nodes/handler_c.py and the brief names it in no cell: add continues-pr=widgets#7 when this brief continues it and no other live lane holds it, supersedes-pr=widgets#7 when it replaces it, or cites-pr=widgets#7 when the brief only reads it"
+        }
+      ],
+      "unknowns": [],
+      "warnings": [
+        "open pull request widgets#7 (fix: another reader) overlaps this brief by file src/widgets/nodes/handler_c.py; read it before dispatch"
+      ]
+    }
+  },
+  "open-pr-on-ticket": {
+    "line": "q-open-pr-on-ticket\tOMN-104\twidgets\tlab\t-\tRead at: {read_at}\\nRepair the reader.\\nfix-site: widgets@dev:src/widgets/nodes/handler_d.py\\nticket-criteria: OMN-104\\n> - [ ] AC1: the reader answers -- falsifier: a unit test\\nproves: AC1\tsonnet",
+    "request": {
+      "brief": "Read at:\nRepair the reader.\nfix-site: widgets@dev:src/widgets/nodes/handler_d.py\nticket-criteria: OMN-104\n> - [ ] AC1: the reader answers -- falsifier: a unit test\nproves: AC1\nthese checks refuse at commit, read them before writing:\n```text\nThe commit checks could not be read from widgets@dev .pre-commit-config.yaml: no clone or no such file.\n```\nrsd-version: 1.1\nqueue-age:\n",
+      "repository": "widgets",
+      "revision": "dev",
+      "ticket": "OMN-104",
+      "pull_requests": [
+        {
+          "key": "widgets#7",
+          "title": "fix: another reader",
+          "body": "",
+          "head_ref": "side-7",
+          "draft": false,
+          "queued": false,
+          "queue_position": null,
+          "files": [
+            "src/widgets/nodes/handler_c.py"
+          ]
+        },
+        {
+          "key": "widgets#8",
+          "title": "fix: OMN-104 reader",
+          "body": "",
+          "head_ref": "side-8",
+          "draft": false,
+          "queued": false,
+          "queue_position": null,
+          "files": [
+            "docs/notes.md"
+          ]
+        },
+        {
+          "key": "widgets#9",
+          "title": "fix: OMN-106 reader",
+          "body": "",
+          "head_ref": "side-9",
+          "draft": true,
+          "queued": false,
+          "queue_position": null,
+          "files": [
+            "docs/draft.md"
+          ]
+        }
+      ],
+      "ticket_is_umbrella": false,
+      "claim_prs": []
+    },
+    "exit": 2,
+    "answer": {
+      "verdict": "refused",
+      "refusals": [
+        {
+          "check": "open-pr",
+          "message": "an open pull request widgets#8 (fix: OMN-104 reader) already covers this change by ticket OMN-104: when this brief is another unit of work than that pull request (another reader, service or file), give it a child ticket of OMN-104 (/omni:create-ticket with parent=OMN-104) and queue it under that ticket; otherwise extend that pull request, or name it with supersedes-pr=widgets#8 in the brief when this brief replaces it, or continues-pr=widgets#8 when this brief continues it and no other live lane holds it"
+        }
+      ],
+      "unknowns": [],
+      "warnings": []
+    }
+  },
+  "clean": {
+    "line": "q-clean\tOMN-105\twidgets\tlab\t-\tRead at: {read_at}\\nRepair the reader.\\nfix-site: widgets@dev:src/widgets/nodes/handler_b.py\\nticket-criteria: OMN-105\\n> - [ ] AC1: the reader answers -- falsifier: a unit test\\nproves: AC1\tsonnet",
+    "request": {
+      "brief": "Read at:\nRepair the reader.\nfix-site: widgets@dev:src/widgets/nodes/handler_b.py\nticket-criteria: OMN-105\n> - [ ] AC1: the reader answers -- falsifier: a unit test\nproves: AC1\nthese checks refuse at commit, read them before writing:\n```text\nThe commit checks could not be read from widgets@dev .pre-commit-config.yaml: no clone or no such file.\n```\nrsd-version: control\nqueue-age:\n",
+      "repository": "widgets",
+      "revision": "dev",
+      "ticket": "OMN-105",
+      "pull_requests": [
+        {
+          "key": "widgets#7",
+          "title": "fix: another reader",
+          "body": "",
+          "head_ref": "side-7",
+          "draft": false,
+          "queued": false,
+          "queue_position": null,
+          "files": [
+            "src/widgets/nodes/handler_c.py"
+          ]
+        },
+        {
+          "key": "widgets#8",
+          "title": "fix: OMN-104 reader",
+          "body": "",
+          "head_ref": "side-8",
+          "draft": false,
+          "queued": false,
+          "queue_position": null,
+          "files": [
+            "docs/notes.md"
+          ]
+        },
+        {
+          "key": "widgets#9",
+          "title": "fix: OMN-106 reader",
+          "body": "",
+          "head_ref": "side-9",
+          "draft": true,
+          "queued": false,
+          "queue_position": null,
+          "files": [
+            "docs/draft.md"
+          ]
+        }
+      ],
+      "ticket_is_umbrella": false,
+      "claim_prs": []
+    },
+    "exit": 0,
+    "answer": {
+      "verdict": "clear",
+      "refusals": [],
+      "unknowns": [],
+      "warnings": []
+    }
+  },
+  "draft-holder-unread": {
+    "line": "q-draft-holder-unread\tOMN-106\twidgets\tlab\t-\tRead at: {read_at}\\nRepair the reader.\\nfix-site: widgets@dev:src/widgets/nodes/handler_e.py\\nticket-criteria: OMN-106\\n> - [ ] AC1: the reader answers -- falsifier: a unit test\\nproves: AC1\tsonnet",
+    "request": {
+      "brief": "Read at:\nRepair the reader.\nfix-site: widgets@dev:src/widgets/nodes/handler_e.py\nticket-criteria: OMN-106\n> - [ ] AC1: the reader answers -- falsifier: a unit test\nproves: AC1\nthese checks refuse at commit, read them before writing:\n```text\nThe commit checks could not be read from widgets@dev .pre-commit-config.yaml: no clone or no such file.\n```\nrsd-version: 1.1\nqueue-age:\n",
+      "repository": "widgets",
+      "revision": "dev",
+      "ticket": "OMN-106",
+      "pull_requests": [
+        {
+          "key": "widgets#7",
+          "title": "fix: another reader",
+          "body": "",
+          "head_ref": "side-7",
+          "draft": false,
+          "queued": false,
+          "queue_position": null,
+          "files": [
+            "src/widgets/nodes/handler_c.py"
+          ]
+        },
+        {
+          "key": "widgets#8",
+          "title": "fix: OMN-104 reader",
+          "body": "",
+          "head_ref": "side-8",
+          "draft": false,
+          "queued": false,
+          "queue_position": null,
+          "files": [
+            "docs/notes.md"
+          ]
+        },
+        {
+          "key": "widgets#9",
+          "title": "fix: OMN-106 reader",
+          "body": "",
+          "head_ref": "side-9",
+          "draft": true,
+          "queued": false,
+          "queue_position": null,
+          "files": [
+            "docs/draft.md"
+          ]
+        }
+      ],
+      "ticket_is_umbrella": false,
+      "claim_prs": []
+    },
+    "exit": 3,
+    "answer": {
+      "verdict": "unknown",
+      "refusals": [],
+      "unknowns": [
+        {
+          "check": "open-pr",
+          "missing": "the holders of widgets#9"
+        }
+      ],
+      "warnings": []
+    }
+  }
+}
