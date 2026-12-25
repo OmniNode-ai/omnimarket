@@ -4218,7 +4218,11 @@ units:
     state_directory: .onex_state/pr-watcher-state-sync
   review-gate-context-probe-systemd:
     platform: systemd
-    exec_condition_active_unit: onex-pr-watcher-serve.service
+    # The probe runs on the host that writes the PR state. That host's tick record has a last row without read_only
+    # younger than the bar the state's readers use; a host that only copies the state adds no row.
+    exec_condition_state_writer:
+      ticks_path: .claude_scratch/pr-watcher/ticks.jsonl
+      max_age_s: 480
     kind: registry_module_tick
     label: onex-review-gate-context-probe
     template: templates/onex-registry-module-tick.service.tmpl
