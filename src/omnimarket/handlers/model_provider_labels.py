@@ -71,6 +71,11 @@ TYPED_PROVIDERS: frozenset[str] = frozenset((*LISTED_PROVIDERS, *_ALIASES))
 SHOWN_DECLARED: tuple[str, ...] = tuple(_SHOWN.get(p, p) for p in _DECLARED_ORDER)
 
 
+def offered_labels() -> tuple[str, ...]:
+    """The providers that ``onex models add`` takes, by the names they are shown under."""
+    return tuple(one.label for one in setup_provider_traits().offered())
+
+
 class ModelProviderChoice(click.Choice[str]):
     """Accept stored provider names for commands that manage existing keys."""
 
@@ -170,4 +175,5 @@ __all__: list[str] = [
     "TYPED_PROVIDERS",
     "ModelProviderAddChoice",
     "ModelProviderChoice",
+    "offered_labels",
 ]

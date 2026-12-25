@@ -344,7 +344,10 @@ def test_ac194_all_lists_every_command_of_todays_page(
         assert (code, err) == (0, ""), typed
         listed = _sections(page)
         assert listed["Everyday commands"] == everyday
-        assert sorted(everyday + listed["More commands"]) == _todays_page()
+        # Amended 2026-12-24: core's own page does not know AC225's command yet.
+        assert sorted(everyday + listed["More commands"]) == sorted(
+            [*_todays_page(), "completion"]
+        )
 
 
 def test_ac194_all_belongs_to_the_command_that_has_it(
