@@ -31,9 +31,8 @@ from omnimarket.handlers.local_model_details import (
     _post_json,
 )
 from omnimarket.handlers.model_catalog import catalog_config
+from omnimarket.handlers.routing.vllm_input_token_meter import _CHAT_SUFFIX
 from omnimarket.models.delegation.model_served_window import ModelServedWindow
-
-_CHAT_SUFFIX = "/v1/chat/completions"
 
 
 class ServedWindowReader:

@@ -232,13 +232,14 @@ def _calls_without_prompt() -> list[str]:
                 if isinstance(func, ast.Attribute)
                 else None
             )
-            if name not in (*GATED, "input_bound_members"):
+            if name not in (*GATED, "input_bound_members", "bounded_members"):
                 continue
             has_prompt = any(k.arg == "prompt" for k in node.keywords) or any(
                 k.arg is None for k in node.keywords
             )
             positional = {
                 "input_bound_members": 3,
+                "bounded_members": 2,
                 "sibling_backend_available_in_tier": 4,
                 "_tier_can_route_task": 5,
             }.get(name)

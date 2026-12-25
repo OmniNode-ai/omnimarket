@@ -1474,12 +1474,20 @@ def _terminate_effect_process(process: Any) -> None:
 def _offered_rung_count(task_type: str, prompt: str) -> int:
     """How many rungs of the class's ladder the router would offer ``prompt``.
 
-    Walked with the router's own eligibility (``first_eligible_tier``, then
-    ``next_eligible_tier``), so a tier with no backend for the class, with no
-    credential (OMN-23170), already named by an earlier tier's backend, or with
-    no server that takes the prompt is not counted and no time is kept for it.
+    Walked from the first tier of the class's order that has a backend for the
+    prompt, then with ``next_eligible_tier``, so a tier with no backend for the
+    class, with no credential (OMN-23170), already named by an earlier tier's
+    backend, or with no server that takes the prompt is not counted and no time
+    is kept for it. The run's own tier selection is left to the dispatch.
     """
-    tier = first_eligible_tier(task_type, prompt=prompt)
+    tier = next(
+        (
+            name
+            for name in resolve_task_class_tier_order(task_type)
+            if backend_id_for_tier(name, task_type, prompt=prompt) is not None
+        ),
+        None,
+    )
     offered: set[str] = set()
     refs: set[str] = set()
     while tier is not None and tier not in offered:

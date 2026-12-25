@@ -13,6 +13,7 @@ assertion turn red. Every fixture is in memory.
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 import yaml
@@ -244,7 +245,7 @@ def test_no_packaged_local_limit_remains() -> None:
 
 def _server_get(url: str, timeout: float) -> object:
     """Three lab servers: llama.cpp (two places), an oMLX-shaped one, a small one; a fourth is down."""
-    if url.startswith("http://lab-down.invalid"):
+    if urlsplit(url).hostname == "lab-down.invalid":
         raise ConnectionRefusedError("refused")
     if url == "http://lab-slots.invalid/props":
         return {"default_generation_settings": {"n_ctx": 524288}, "total_slots": 2}
