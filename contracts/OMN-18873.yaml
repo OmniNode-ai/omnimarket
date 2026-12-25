@@ -5,9 +5,9 @@ ticket_id: "OMN-18873"
 title: "One job's delegation runs in flight on one host is a settings store number"
 summary: >-
   The settings store accepts overlay delegate_caller_bound, one whole number of at least 1 (runs_in_flight), and
-  handlers/delegation_caller_bound_reader.py reads it for the delegate client as a whole number or None. No code or contract holds a value. Delivers AC1;
+  handlers/delegation_caller_bound_reader.py reads it for the delegate client as a whole number or None. No code or contract holds a value. Delivers AC5;
   the client that applies the bound is in the infrastructure repository.
-delivers: ["AC1"]
+delivers: ["AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -15,8 +15,8 @@ requirements:
   - id: "req-omn18873-caller-bound-setting"
     statement: "The number of delegation runs one job may have in flight on one host is a declared setting with a reader."
     acceptance:
-      - id: "AC1"
-        statement: "AC1: the settings store accepts one number, how many delegation runs one job (caller lane) may have in flight on one host, as a whole number of at least 1, and refuses zero, a string and an unknown field; a reader returns it, returns None when the install declares no store, and returns 1 with a named reason when the declared store does not answer -- falsifier: `uv run pytest tests/unit/delegation/test_caller_in_flight_setting.py -q --no-cov` fails at the merge base and passes on the change"
+      - id: "AC5"
+        statement: "AC5: the settings store accepts one number, how many delegation runs one job (caller lane) may have in flight on one host, as a whole number of at least 1, and refuses zero, a string and an unknown field; a reader returns it, returns None when the install declares no store, and returns 1 with a named reason when the declared store does not answer -- falsifier: `uv run pytest tests/unit/delegation/test_caller_in_flight_setting.py -q --no-cov` fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: tests
     description: Run the setting's tests.
@@ -32,7 +32,7 @@ dod_evidence:
       declared store, and 1 with a reason when the store does not answer (the test file is new, so it fails at the merge base).
     source: "manual"
     execution_scope: hosted_and_local
-    binds_ac: ["AC1"]
+    binds_ac: ["AC5"]
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/delegation/test_caller_in_flight_setting.py -q --no-cov"
