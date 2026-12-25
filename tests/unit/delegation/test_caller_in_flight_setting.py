@@ -81,10 +81,12 @@ def test_model_refuses(document: dict[str, object]) -> None:
         ModelDelegateCallerBoundOverlay.model_validate(document)
 
 
-def test_model_has_one_required_field() -> None:
+def test_only_the_number_of_runs_is_required() -> None:
     fields = ModelDelegateCallerBoundOverlay.model_fields
-    assert list(fields) == ["runs_in_flight"]
-    assert fields["runs_in_flight"].is_required()
+    assert {name: field.is_required() for name, field in fields.items()} == {
+        "runs_in_flight": True,
+        "wait_seconds": False,
+    }
 
 
 async def test_the_store_accepts_the_number_on_an_empty_store() -> None:
