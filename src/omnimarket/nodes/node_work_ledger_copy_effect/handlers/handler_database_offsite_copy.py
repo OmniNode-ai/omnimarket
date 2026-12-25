@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 import json
+from functools import partial
 from pathlib import Path
 
 from omnimarket.nodes.node_work_ledger_copy_effect.models.model_database_offsite_copy import (
@@ -64,7 +65,7 @@ class HandlerDatabaseOffsiteCopy:
                     stored.append(
                         self._store.put(
                             f"{request.run_id}/{name}",
-                            lambda sink, src=source: self._cipher.encrypt(src, sink),
+                            partial(self._cipher.encrypt, source),
                         )
                     )
             manifest = json.dumps(

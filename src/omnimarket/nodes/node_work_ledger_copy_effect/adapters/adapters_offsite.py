@@ -90,7 +90,9 @@ class AgeStreamCipher:
 class _Counted:
     """A write-only stream that counts and digests what passes, handing full blocks to ``flush_block``."""
 
-    def __init__(self, block_bytes: int, flush_block: Callable[[bytes], None]) -> None:
+    def __init__(
+        self, block_bytes: int, flush_block: Callable[[bytes], object]
+    ) -> None:
         self._block = block_bytes
         self._flush_block = flush_block
         self.buffer = bytearray()
