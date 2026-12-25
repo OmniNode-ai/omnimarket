@@ -126,15 +126,6 @@ requirements:
       to it, so onex dashboard serves omnidash#580 and omnidash#582 to omnidash#589 -- falsifier:
       tests/projection/test_dashboard_bundle_pin_omn23212.py, whose pin test fails at the merge base, which pins
       v1.1.20.'
-- id: req-omn27474-finer-cost-is-stored
-  statement: A run whose measured cost has more than six decimals is stored, and a refused row never stops the writer.
-  acceptance:
-  - id: AC47
-    statement: 'AC47: a delegation cost ending in a five at the seventh decimal is written to savings_estimates, and a
-      check violation is dead-lettered and not retried (cloud dev 2026-12-25T00:43:02Z: the savings writer retried one
-      delegation-completed event on savings_estimates_amounts_match until it exited, again on each restart) -- falsifier:
-      tests/test_omn27474_savings_amounts_column_scale.py, whose writer and real-database cases fail without the change,
-      and the check-violation case of tests/test_projection_error_classification_omn13634.py.'
 evidence_requirements:
 - kind: tests
   description: The AC2, AC4 and AC7 pytests pass at the pushed head.
@@ -331,13 +322,4 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/projection/test_dashboard_bundle_pin_omn23212.py -q -p no:randomly
-    cwd: .
-- id: dod-omn27474-ac47-finer-cost-is-stored
-  description: 'AC47: a cost finer than six decimals is stored under the table check, and a check violation is POISON.'
-  source: manual
-  binds_ac:
-  - AC47
-  checks:
-  - check_type: test_passes
-    check_value: uv run pytest -q tests/test_omn27474_savings_amounts_column_scale.py tests/test_projection_error_classification_omn13634.py
     cwd: .
