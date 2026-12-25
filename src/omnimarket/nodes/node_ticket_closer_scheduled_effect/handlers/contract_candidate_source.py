@@ -131,6 +131,13 @@ class GitCloneMergeReader:
             timeout=GitCloneMergeReader._GIT_TIMEOUT_SECONDS,
         )
 
+    @classmethod
+    def commit_log(
+        cls, clone: Path, ref: str, line_format: str
+    ) -> subprocess.CompletedProcess[str]:
+        """One bounded ``git log`` of the clone's ref, one ``line_format`` line a commit."""
+        return cls._git(clone, "log", ref, f"--format={line_format}")
+
     def _index(self, clone: Path, ref: str) -> dict[str, tuple[int, str]] | None:
         """The first commit naming each id on the clone's ref, in log order; None when
         the log cannot be read."""
