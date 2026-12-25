@@ -125,6 +125,10 @@ config:
   lab_rollout_alarm:
     alert_channel_library: omniclaude/plugins/onex/hooks/scripts/alert-channel.sh
     send_timeout_seconds: 60
+    # The bounds of the alarm owner responder's policy for the episode's owner (OMN-28302). The repeat interval is
+    # the settings-store key named under settings_store; unset means an open episode is not raised again.
+    owner_required_after_hours: 1
+    redispatch_after_hours: 24
   # The factory image of the proven build: its repository name beside the runtime image (LAB_ROLLOUT_IMAGE_FACTORY
   # overrides the whole reference), and the namespaces the apply's --factory-image writes, which the deploy credential
   # must be able to patch before the image is passed (OMN-28116).
@@ -199,6 +203,10 @@ settings_store:
   # Optional: a comma-separated list of Deployments the lab no longer runs. The readiness read before the apply skips them, so
   # one that lingers unready until its removal is applied holds no roll. Unset or empty skips none.
   retired_deployments: LAB_ROLLOUT_RETIRED_DEPLOYMENTS
+  # Optional: the minutes after which a still-open failed-roll episode is posted and sent to its owner again
+  # (OMN-28302). Unset means no repeat. The host units do not pass it yet: the store reader refuses to start a unit
+  # for a named key the store does not answer for, so it is added to their names once the row is written.
+  alarm_repeat_minutes: LAB_ROLLOUT_ALARM_REPEAT_MINUTES
 
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"

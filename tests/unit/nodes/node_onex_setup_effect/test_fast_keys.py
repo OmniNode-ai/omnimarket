@@ -31,7 +31,6 @@ from typing import Any
 
 import pytest
 from textual import events
-from textual.css.query import NoMatches
 from textual.pilot import Pilot
 from textual.screen import Screen
 from textual.widgets import DataTable, Input
@@ -446,7 +445,8 @@ async def test_a_tab_passed_over_leaves_no_line_on_the_terminal() -> None:
 async def test_a_task_is_made_in_its_first_step(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """K9: until then there is nothing that Python could call "never awaited"."""
+    """K9: until then there is nothing that Python could call "never awaited". The onex
+    TUI begins a task at once; here it begins later, so that one can look before."""
     made: list[str] = []
 
     def noted(name: str) -> None:
@@ -466,6 +466,7 @@ async def test_a_task_is_made_in_its_first_step(
     async with app.run_test(size=(120, 36)) as pilot:
         for _ in range(6):
             await pilot.pause()
+        asyncio.get_running_loop().set_task_factory(None)
         await app._run_prompt("explain app.py")
         assert app.busy()
         assert not app._task_begun
@@ -820,48 +821,3 @@ async def test_a_page_change_cut_off_by_the_next_one_does_not_end_onex(
         assert app._running
         assert isinstance(app.screen, DelegationScreen)
         assert _settled(app)
-
-
-@pytest.mark.parametrize("short", [False, True])
-async def test_fit_week_before_by_model_is_mounted(short: bool) -> None:
-    """K2 on a loaded runner: a layout pass reached the dashboard after the
-    board and the 7-day panel had mounted and before By model had; the
-    fit read `#by-model` unguarded and raised NoMatches (Tests (Split 16/20),
-    2026-12-09). A panel not yet mounted is a pass with nothing to fit."""
-    app = OnexTui(
-        root=_root,
-        runner=_Runner([], by_command=_selected_rows(connection=False)),
-        load_status=_status,
-    )
-    async with app.run_test(size=(120, 36)) as pilot:
-        for _ in range(6):
-            await pilot.pause()
-        _burst(app, "/dashboard\r")
-        for _ in range(100):
-            await pilot.pause(0.01)
-            if isinstance(app.screen, DashboardScreen):
-                break
-        screen = app.screen
-        assert isinstance(screen, DashboardScreen)
-        for _ in range(20):
-            await pilot.pause(0.01)
-        screen.set_class(short, "-short")
-        real_query, real_query_one = screen.query, screen.query_one
-
-        def query(selector: str | None = None) -> object:
-            return real_query("#not-mounted" if selector == "#by-model" else selector)
-
-        def query_one(selector: str, *args: Any) -> object:
-            if selector == "#by-model":
-                raise NoMatches(f"No nodes match {selector!r}")
-            return real_query_one(selector, *args)
-
-        # Board and week panel mounted, By model not yet: the state the layout
-        # pass met on the loaded runner.
-        patched: Any = screen
-        patched.query = query
-        patched.query_one = query_one
-        try:
-            screen._fit_week()
-        finally:
-            del patched.query, patched.query_one

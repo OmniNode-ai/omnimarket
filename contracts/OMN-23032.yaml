@@ -5,7 +5,7 @@ summary: The canonical clone dirty-converge tick returns a clone found detached 
 is_seam_ticket: false
 interface_change: false
 delivers:
-- AC4
+- AC6
 interfaces_touched: []
 requirements:
 - id: req-omn23032-mirror-self-repair
@@ -23,6 +23,11 @@ requirements:
   acceptance:
   - id: AC4
     statement: 'AC4: one filler pass fetches the failed job logs of the newest completed runs that have no pull request (schedule and default branch) for the workflows its settings name, so a later lane read of such a job is a cache hit and spends no fill allowance -- falsifier: uv run pytest tests/nodes/node_job_log_filler_effect -q -k scheduled_run_filled, failing at the merge base'
+- id: req-omn23032-scheduled-workflows-setting
+  statement: The workflows the filler fills ahead are set through the settings store.
+  acceptance:
+  - id: AC6
+    statement: 'AC6: the settings store accepts the job-log filler''s scheduled_workflows list and refuses a row that is not a repository and workflow -- falsifier: uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_job_log_scheduled_workflows.py -q fails at the merge base'
 evidence_requirements:
 - kind: tests
   description: The dirty-converge node tests pass, including the planted detached, lane-branch, local-commit and dirty clones repaired one timer period later
@@ -100,4 +105,20 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: 'grep -q lane_reads_cache_only src/omnimarket/nodes/node_job_log_filler_effect/contract.yaml && grep -q scheduled_workflows src/omnimarket/nodes/node_job_log_filler_effect/contract.yaml && gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_job_log_filler_effect/contract.yaml?ref=omn-23032-fill-scheduled-runs" --jq .content | base64 -d | grep -e scheduled_workflows >/dev/null'
+    cwd: .
+- id: dod-omn23032-setter-scheduled-workflows
+  description: Runs the setter tests. A valid scheduled_workflows list is stored beside every other key, a row without a repository or workflow is refused with nothing published, and at the merge base the key is not declared so the tests fail.
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_job_log_scheduled_workflows.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn23032-setter-deploy
+  description: Reads the setter's contract from the pushed branch through the GitHub contents API; the exit status is non-zero when the branch does not declare the filler's overlay. Runs on a hosted runner.
+  source: manual
+  checks:
+  - check_type: command
+    check_value: 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_overlay_setting_set_effect/contract.yaml?ref=omn-23032-job-log-scheduled-workflows-setter" --jq .content | base64 -d | grep -e "overlay_id: node_job_log_filler_effect" >/dev/null'
     cwd: .

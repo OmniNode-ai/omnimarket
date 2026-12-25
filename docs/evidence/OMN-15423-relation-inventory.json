@@ -3062,11 +3062,13 @@
       "indexes": [
         "idx_agent_messages_projected_at",
         "idx_agent_messages_sent_at",
-        "idx_agent_messages_thread"
+        "idx_agent_messages_thread",
+        "uq_agent_messages_sender_message_id"
       ],
       "internal_tenant_column_transform": null,
       "keys": [
-        "PRIMARY KEY (source_partition, source_offset)"
+        "PRIMARY KEY (source_partition, source_offset)",
+        "UNIQUE INDEX uq_agent_messages_sender_message_id"
       ],
       "kind": "table",
       "migration_root": "src/omnimarket/nodes",

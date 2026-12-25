@@ -740,7 +740,10 @@ def test_branch_install_returns_after_merge_never_brings_back_a_removed_unit(
     monkeypatch.setenv("HOME", str(home))
     if unit_file:
         (home / ".config/systemd/user").mkdir(parents=True)
-        (home / ".config/systemd/user/onex-lane-pr-open.service").write_text("")
+        # An installed unit carries the input its contract requires (OMN-27963).
+        (home / ".config/systemd/user/onex-lane-pr-open.service").write_text(
+            '[Service]\nEnvironment="ONEX_LEDGER_HOST_NAME=fixture-host"\n'
+        )
     calls = _rerender_recorder(monkeypatch)
 
     code, receipt = _tick(root)

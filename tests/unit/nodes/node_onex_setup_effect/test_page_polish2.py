@@ -3,7 +3,7 @@
 * The Delegation tab showed the CLI's own long fix sentence (a shell command and
   advice for a developer) under its Claude Code line.
 It was red on the previous head. The printed /metering table this file also
-checked is gone (AC48); test_metering_table_fits covers the Usage panel.
+checked is gone (AC48); test_metering_table_fits covers what it prints.
 """
 
 from __future__ import annotations

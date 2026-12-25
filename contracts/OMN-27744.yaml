@@ -9,6 +9,7 @@ delivers:
 - AC1
 - AC2
 - AC3
+- AC4
 requirements:
 - id: req-omn27744-live-addressee
   statement: The owner MSG goes to a lane with a ledger row in the last 24 hours, and a key spent into another mailbox does not block it.
@@ -19,6 +20,8 @@ requirements:
     statement: 'AC2: with no ledger row for the addressee in the last 24 hours the escalation appends no MSG, writes no key and returns refused:addressee-not-live:<to> on the WINDOW line -- falsifier: uv run pytest tests/nodes/node_reading_writer_effect -k addressee_not_live fails at the base, where the escalation appends'
   - id: AC3
     statement: 'AC3: a prior MSG with the same key but another to= does not block a new MSG to the live lane -- falsifier: uv run pytest tests/nodes/node_reading_writer_effect -k key_counts_current_addressee fails at the base, where no MSG is appended'
+  - id: AC4
+    statement: 'AC4: integrated: after the node runs on the dev lane for one hourly window with a red piece, the ledger holds an owner MSG addressed to the live orchestrator lane and none addressed to orchestrator -- falsifier: read the running ledger for that window with grep -c on the owner MSG rows by to=; a count of 0 for the live lane fails'
 evidence_requirements:
 - kind: tests
   description: The owner-addressee tests of the reading writer node.
@@ -63,4 +66,13 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27744-reqid --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_reading_writer_effect/test_owner_addressee_omn27744.py -q --no-cov -k new_request_id
+    cwd: .
+- id: dod-omn27744-ac4-dev-lane-reading
+  description: 'Binds AC4: the recorded dev-lane reading. The owner MSG rows of the hourly windows 2026-12-24T17 and T18, copied from the rolling ledger, address the lane the contract names and none addresses orchestrator, and each req= is the node request id for that key and lane. The test reads the record; it does not read the running ledger again.'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_reading_writer_effect/test_ac4_dev_lane_reading_omn27744.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
