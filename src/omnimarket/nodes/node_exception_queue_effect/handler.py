@@ -9,7 +9,8 @@ The queue is a JSON-lines file in the state directory: one row per case, and a `
 A case is its class and key: the same open case reported again is one row, so a detector that re-reads it every
 tick never counts it twice; a case that recurs after it was resolved is a new occurrence. On a class's second
 occurrence the emit writes a byte-bounded mechanize brief (verbatim history when it fits) and starts it detached through the
-remote-lane runner, once per class; a refused start is recorded unsent and the class's next emit retries it.
+remote-lane runner, once per class; a refused start is recorded unsent, and the class's next emit or a later queue
+read retries it (OMN-27505).
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ import re
 import subprocess
 import sys
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -336,6 +337,51 @@ def _mechanize(request: ModelExceptionEmitRequest, rows: list[dict[str, Any]]) -
         json.dumps(records) + "\n", encoding="utf-8"
     )
     return f"sent:{lane}" if sent else f"unsent:{detail}"
+
+
+def resolve_runner() -> Path | None:
+    """The runner ``ONEX_EXCEPTION_RUNNER`` names, else ``RUNNER``."""
+    named = os.environ.get("ONEX_EXCEPTION_RUNNER")
+    return Path(named) if named else RUNNER
+
+
+def _retry_one_unsent(
+    where: Path, now: str, repair_lanes: Mapping[str, tuple[str, str]]
+) -> None:
+    """Start the mechanize lane of one class recorded unsent, with no new emit of that class (OMN-27505).
+
+    One class per call, the longest since its last attempt first, so a read waits on one runner call at most and a
+    class whose start keeps failing does not starve the others. ``repair_lanes`` gives a class its ticket and repo
+    when neither its rows nor its record name a ticket, as for rows emitted before their source named one.
+    """
+    runner = resolve_runner()
+    if runner is None:
+        return
+    with _locked(where):
+        rows, _ = _read_queue(where)
+        records = _mechanize_records(where)
+        counts = Counter(row["cls"] for row in rows)
+        unsent = [
+            cls
+            for cls, record in records.items()
+            if not record.get("sent") and counts[cls] >= 2
+        ]
+        if not unsent:
+            return
+        cls = min(unsent, key=lambda name: str(records[name].get("at", "")))
+        same_class = [row for row in rows if row["cls"] == cls]
+        if cls in repair_lanes and not _class_ticket(same_class, records[cls]):
+            ticket, repo = repair_lanes[cls]
+            same_class = [{**row, "ticket": ticket, "repo": repo} for row in same_class]
+        newest = same_class[-1]
+        row = ModelExceptionRow(
+            cls,
+            *(
+                newest[field]
+                for field in ("key", "source", "evidence", "tried", "proposed_fix")
+            ),
+        )
+        _mechanize(ModelExceptionEmitRequest(where, row, now, runner), same_class)
 
 
 def _contract() -> tuple[ModelFSMSubcontract, ModelAndonStopConfig]:
@@ -713,21 +759,38 @@ CLI = "queue_status.py --exception"
 class HandlerExceptionQueueRead:
     """One ``exceptions`` line and the verdict's reasons and actions: decision rows for the operator, open rows for the
     orchestrator to drain, and classes seen twice with no mechanize lane sent. An unreadable queue is a line, never a
-    crash of the read."""
+    crash of the read. Before reading, one unsent class is started again when a runner is configured."""
 
-    def __init__(self, queue: HandlerExceptionQueue | None = None) -> None:
-        if queue is None:
-            from .container.container_exception_queue_effect import (
-                create_handler_exception_queue,
-            )
+    def __init__(
+        self,
+        queue: HandlerExceptionQueue | None = None,
+        repair_lanes: Mapping[str, tuple[str, str]] | None = None,
+    ) -> None:
+        from .container.container_exception_queue_effect import (
+            create_handler_exception_queue,
+            exception_queue_repair_lanes,
+        )
 
-            queue = create_handler_exception_queue()
-        self._queue = queue
+        self._queue = queue if queue is not None else create_handler_exception_queue()
+        self._repair_lanes = (
+            repair_lanes if repair_lanes is not None else exception_queue_repair_lanes()
+        )
 
     def handle(
         self, request: ModelExceptionQueueReadRequest
     ) -> ModelExceptionQueueRead:
         where = request.state_dir or state_dir()
+        reasons: list[str] = []
+        try:
+            _retry_one_unsent(
+                where,
+                datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                self._repair_lanes,
+            )
+        except (OSError, ValueError, KeyError) as exc:
+            reasons.append(
+                f"exception queue: retry of an unsent mechanize lane failed: {_single_line(exc)[-200:]}"
+            )
         try:
             op, orch = (
                 self._queue.handle(ModelExceptionQueueRequest(where, a))
@@ -744,7 +807,6 @@ class HandlerExceptionQueueRead:
             for line in orch.lines
             if line.startswith("MISSING mechanize:")
         ]
-        reasons: list[str] = []
         actions: list[str] = []
         if op.rows:
             reasons.append(
@@ -767,7 +829,7 @@ class HandlerExceptionQueueRead:
             )
             actions.append(
                 f"dispatch the mechanize brief under {where}/briefs/ through the remote-lane runner "
-                "(the class's next emit retries it by itself)"
+                "(the class's next emit retries it by itself, as does a later read while a runner is configured)"
             )
         line = f"exceptions decision={len(op.rows)} open={len(orch.rows)} unmechanized={len(missing)}"
         return ModelExceptionQueueRead(line, reasons, actions)
@@ -833,12 +895,7 @@ class HandlerExceptionCli:
         where = args.state_dir or state_dir()
         now = args.now or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         if args.verb == "emit":
-            env_runner = os.environ.get("ONEX_EXCEPTION_RUNNER")
-            runner = (
-                None
-                if args.no_dispatch
-                else (Path(env_runner) if env_runner else RUNNER)
-            )
+            runner = None if args.no_dispatch else resolve_runner()
             row = ModelExceptionRow(
                 args.cls,
                 args.key,

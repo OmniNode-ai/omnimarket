@@ -58,6 +58,16 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/handlers/bus_binding -q --no-cov -p no:randomly -k bus_binding_reappend_drops_request_cell"
         cwd: "."
+  - id: "dod-omn27505-unsent-class-retried"
+    description: >-
+      The queue's read starts a class recorded unsent with no new emit of that class. It binds no acceptance
+      criterion of its own. Red at the merge base, green at this change.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_exception_queue_effect/test_unsent_class_retried_omn27505.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn27505-integration-proof"
     description: >-
       On a lab host, at the pushed sha, the bus binding's tests run through the lab work unit. It binds no
