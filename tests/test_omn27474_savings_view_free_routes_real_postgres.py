@@ -27,6 +27,9 @@ Failure modes, each a case below:
       models.dev lists at $0, counts as priced in the refresh while the view, pricing only from the manifest,
       counts it unpriced -- one run, two readings. Since AC38 prices a ":free" id's stored zero itself,
       R5 runs on an id not named ":free" that the catalogue lists at $0.
+  R7  (review 2026-12-25) a positive cost on a ":free" id, recorded with the metered source on the
+      customer's key, is spend in the refresh while the view leaves it unpriced; or a model the pricing
+      manifest prices above zero has its stored zero on the customer's route taken as $0 in either reading.
 """
 
 from __future__ import annotations
@@ -38,6 +41,7 @@ import asyncpg
 import pytest
 
 import tests.test_omn26444_shared_savings_unpriced_matches_refresh_real_postgres as omn26444
+from omnimarket import pricing
 
 WHEN = omn26444.WHEN
 _refresh = omn26444._refresh
@@ -124,6 +128,62 @@ async def test_the_view_and_the_refresh_price_a_free_route_alike(
     refresh = await _refresh(tenant, store)
     expected = CASES[case][-1]
     assert (view, refresh) == (expected, expected), (case, view, refresh, expected)
+
+
+def _manifest_paid_model() -> str:
+    """A model the real pricing manifest prices above zero; the store fills it into savings_priced_models."""
+    table = pricing._load_table()
+    return next(
+        name
+        for name, entry in sorted(table.models.items())
+        if entry.input_cost_per_1k > 0 and entry.output_cost_per_1k > 0
+    )
+
+
+# R7 case: (model, or None for the manifest's paid model, cost, cost_tier_type, cost_measurement_source)
+UNKNOWN_CASES: dict[str, tuple[str | None, Decimal, str | None, str]] = {
+    "free_id_positive_metered_cost": (FREE_ID, Decimal("0.0042"), None, "metered"),
+    "free_id_positive_metered_cost_metered_type": (
+        FREE_ID,
+        Decimal("0.0042"),
+        "metered",
+        "metered",
+    ),
+    "listed_paid_zero": (None, Decimal("0"), None, "no_cost_model"),
+    "listed_paid_zero_metered_type": (None, Decimal("0"), "metered", "metered"),
+}
+
+
+@pytest.mark.parametrize("case", list(UNKNOWN_CASES))
+async def test_a_free_ids_positive_cost_and_a_listed_paid_zero_stay_unpriced_in_both(
+    case: str,
+    store: asyncpg.Connection,
+) -> None:
+    model, cost, tier_type, source = UNKNOWN_CASES[case]
+    model = model or _manifest_paid_model()
+    tenant = uuid.uuid4()
+    run = str(uuid.uuid4())
+    await store.execute(
+        """
+        INSERT INTO delegation_events (
+            correlation_id, session_id, tenant_id, task_type, delegated_to,
+            model_name, quality_gate_passed, cost_usd, cost_savings_usd,
+            tokens_input, tokens_output, timestamp, created_at,
+            cost_measurement_source, data_source, cost_tier_name, cost_tier_type
+        ) VALUES ($1, $1, $2, 'research', $3, $3, TRUE, $4::numeric, 0, 10, 10, $5, $5,
+                  $6, 'real', 'tenant_overlay', $7)
+        """,
+        run,
+        str(tenant),
+        model,
+        cost,
+        WHEN,
+        source,
+        tier_type or "",
+    )
+    view = await _view_count(store, tenant)
+    refresh = await _refresh(tenant, store)
+    assert (view, refresh) == (1, 1), (case, view, refresh)
 
 
 #: OMN-27474 spec r5 AC15: a neutral id not named ":free" on the OpenRouter BYOK backend; the test fixes its

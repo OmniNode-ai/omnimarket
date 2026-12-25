@@ -38,7 +38,11 @@ events AS (
                 AND (CAST(COALESCE(de.tokens_input, 0) AS INTEGER) <> 0
                     OR CAST(COALESCE(de.tokens_output, 0) AS INTEGER) <> 0) THEN 0.0
             WHEN COALESCE(pm_exact.free, pm_lower.free) IS NULL
-            OR (de.cost_usd > 0 AND COALESCE(pm_exact.free, pm_lower.free) = 1) THEN NULL
+            OR (de.cost_usd > 0 AND COALESCE(pm_exact.free, pm_lower.free) = 1)
+            -- OMN-27474 F30: a stored zero on a model the manifest prices above zero.
+            OR (de.cost_usd = 0 AND COALESCE(pm_exact.free, pm_lower.free) = 0)
+            -- OMN-27474 AC38: any other cost on a ":free" id (the rule above prices its 0 with tokens).
+            OR lower(trim(COALESCE(NULLIF(de.model_name, ''), NULLIF(de.delegated_to, ''), ''))) LIKE '%:free' THEN NULL
             ELSE de.cost_usd END AS priced_cost_usd,
         CASE WHEN (de.data_source IS NOT 'experiment')
             AND (de.data_source IS NOT 'fixture')

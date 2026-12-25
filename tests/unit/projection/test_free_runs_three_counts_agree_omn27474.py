@@ -24,6 +24,7 @@ from typing import Any
 
 import pytest
 
+from omnimarket import pricing
 from tests.unit.projection.test_omn26413_one_unpriced_population import (
     _ROUTING_VIEW,
     _SAVINGS_VIEW,
@@ -39,6 +40,16 @@ from tests.unit.projection.test_sqlite_delegation_savings_view_omn20008 import (
 
 _OPENROUTER_FREE = "vendor/neutral-model:free"
 _UNLISTED = "vendor/unlisted-model"
+
+
+def _manifest_paid_model() -> str:
+    """A model the real pricing manifest prices above zero; the local store lists it in local_priced_models."""
+    table = pricing._load_table()
+    return next(
+        name
+        for name, entry in sorted(table.models.items())
+        if entry.input_cost_per_1k > 0 and entry.output_cost_per_1k > 0
+    )
 
 
 def _run(cid: str, model: str, cost: float | None, **fields: Any) -> dict[str, Any]:
@@ -115,6 +126,15 @@ _CASES: dict[str, tuple[dict[str, Any], int]] = {
     # A paid model's stored zero on the customer's route is not a price (the 2026-12-18 limit).
     "unlisted_zero_on_customer_route": (
         {"model": _UNLISTED, "cost": 0.0, "cost_tier_name": "tenant_overlay"},
+        1,
+    ),
+    # F30 (review 2026-12-25): the same limit holds for a model the manifest prices above zero.
+    "listed_paid_zero_on_customer_route": (
+        {
+            "model": _manifest_paid_model(),
+            "cost": 0.0,
+            "cost_tier_name": "tenant_overlay",
+        },
         1,
     ),
 }

@@ -126,6 +126,13 @@ event_sessions AS (
                 cost_usd IS NULL
                 OR COALESCE(pm_exact.free, pm_lower.free) IS NULL
                 OR (cost_usd > 0 AND COALESCE(pm_exact.free, pm_lower.free))
+                -- OMN-27474 F30 (review 2026-12-25): a stored zero on a model the
+                -- manifest prices above zero is no price; only the free-route
+                -- rule below makes it $0.
+                OR (cost_usd = 0 AND COALESCE(pm_exact.free, pm_lower.free) IS FALSE)
+                -- OMN-27474 AC38: a ":free" id is priced only by the AC38 rule
+                -- below (a stored 0 with tokens); a positive cost is no price.
+                OR lower(trim(COALESCE(NULLIF(delegation_events.model_name, ''), NULLIF(delegation_events.delegated_to, ''), ''))) LIKE '%:free'
             )
             -- OMN-27474 AC7: a run on a free route with a cost of 0 or none and
             -- tokens recorded is priced at 0, as priced_spend prices it.

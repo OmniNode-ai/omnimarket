@@ -33,6 +33,12 @@ Failure modes this file is written against:
   ``metered`` (dev run 2026-12-24), folds as unknown spend;
 * a paid model's stored zero on the customer's route becomes measured $0;
 * a ``:free`` model id with a stored zero and no tokens is priced at $0;
+* (review 2026-12-25) a positive cost on a ``:free`` model id is taken as spend
+  where the projection recorded the customer's key with a ``metered`` source;
+* (review 2026-12-25) a model the pricing manifest prices above zero turns its
+  stored zero on the customer's route into measured $0;
+* (review 2026-12-25) a ``:free`` model id with no tokens is priced at $0 when
+  the pricing manifest lists it at $0;
 * a run on the ``local`` route with a zero or missing cost folds as unknown spend
   (the local bug), including because the local SQLite read never selects the
   route columns;
@@ -56,6 +62,8 @@ from omnibase_core.models.delegation.wire.model_delegation_result import (
     ModelDelegationResult,
 )
 
+import omnimarket.models.priced_spend as priced_spend_module
+from omnimarket import pricing
 from omnimarket.models.priced_spend import priced_spend
 from omnimarket.nodes.node_metering_summary_compute.handlers.handler_metering_summary import (
     HandlerMeteringSummary,
@@ -84,6 +92,18 @@ pytestmark = pytest.mark.unit
 OPENROUTER = "https://openrouter.ai/api/v1/chat/completions"
 CREATED = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
 FREE_MODEL = "vendor/neutral-model:free"
+
+
+def _manifest_paid_model() -> str:
+    """A model the real pricing manifest prices above zero, read from it so the test names no model."""
+    table = pricing._load_table()
+    return next(
+        name
+        for name, entry in sorted(table.models.items())
+        if entry.input_cost_per_1k > 0 and entry.output_cost_per_1k > 0
+    )
+
+
 LOCAL_MODEL = "vendor/local-model"
 #: A cloud baseline at $2.00 in / $10.00 out per million, as the dev baseline read 2026-12-17.
 BASELINE = ModelCounterfactualBaseline(
@@ -259,12 +279,27 @@ def test_a_free_model_with_no_stored_cost_stays_unknown_spend() -> None:
     assert summary.runs_measured == 0
 
 
-def test_a_positive_cost_on_a_free_model_on_the_customer_route_is_not_spend() -> None:
+@pytest.mark.parametrize("source", ["no_cost_model", "metered"])
+def test_a_positive_cost_on_a_free_model_on_the_customer_route_is_not_spend(
+    source: str,
+) -> None:
+    """F29: a positive cost on a ":free" id is no price, the metered source included.
+
+    A metered source on the customer's tenant_overlay route makes any other
+    model's positive cost a price (OMN-27585); on a ":free" id it contradicts
+    the id, so it stays unknown, as the savings view leaves it.
+    """
     row = _stored_cloud_row(_free_terminal(400, 120)) | {
         "cost_usd": 0.0042,
-        "cost_measurement_source": "no_cost_model",
+        "cost_measurement_source": source,
     }
+    assert row["cost_tier_name"] == "tenant_overlay"
     assert priced_spend(row) is None
+
+    summary = _fold_rows([row])
+
+    assert summary.runs_unknown_spend == 1
+    assert summary.runs_measured == 0
 
 
 def test_a_paid_models_stored_zero_on_the_customer_route_stays_unknown() -> None:
@@ -290,6 +325,62 @@ def test_a_free_model_with_a_stored_zero_and_no_tokens_is_not_priced() -> None:
         "tokens_output": 0,
     }
     assert priced_spend(row) is None
+
+
+@pytest.mark.parametrize("tier_type", [None, "metered"])
+def test_a_listed_paid_models_stored_zero_on_the_customer_route_stays_unknown(
+    tier_type: str | None,
+) -> None:
+    """F30: a stored zero is no price on a model the pricing manifest prices above zero.
+
+    The 2026-12-18 limit: only a route the routing settings declare free or
+    local makes a zero a measured $0, and the manifest's price says the run
+    cost money.
+    """
+    paid = _manifest_paid_model()
+    row = _stored_cloud_row(_free_terminal(400, 120)) | {
+        "model_name": paid,
+        "delegated_to": paid,
+        "cost_tier_type": tier_type,
+    }
+    assert row["cost_tier_name"] == "tenant_overlay"
+    assert row["cost_usd"] == 0
+    assert priced_spend(row) is None
+
+    summary = _fold_rows([row])
+
+    assert summary.runs_unknown_spend == 1
+    assert summary.runs_measured == 0
+
+
+def test_a_free_model_the_manifest_lists_with_no_tokens_is_not_priced(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """F31: a ":free" run with no tokens stays out, even where the pricing manifest lists the id at $0.
+
+    Today's manifest lists no ":free" id, so the test adds one to a copy of it.
+    """
+    table = pricing._load_table()
+    zero = next(iter(table.models.values())).model_copy(
+        update={"input_cost_per_1k": 0, "output_cost_per_1k": 0}
+    )
+    listed = table.model_copy(update={"models": {**table.models, FREE_MODEL: zero}})
+    # Instrument: the copy lists the id at $0, so the manifest rule would price it.
+    entry = listed.get_entry(FREE_MODEL)
+    assert entry is not None
+    assert entry.input_cost_per_1k == 0
+    assert entry.output_cost_per_1k == 0
+    monkeypatch.setattr(priced_spend_module, "_load_table", lambda: listed)
+    row = _stored_cloud_row(_free_terminal(400, 120)) | {
+        "tokens_input": 0,
+        "tokens_output": 0,
+    }
+    assert row["cost_usd"] == 0
+    assert priced_spend(row) is None
+
+    summary = _fold_rows([row])
+
+    assert summary.runs_measured == 0
 
 
 @pytest.mark.parametrize("cost", [0.0, None])

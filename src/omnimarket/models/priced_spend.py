@@ -20,8 +20,9 @@ it.
 OMN-27474 AC38 (operator ruling 2026-12-24): a stored cost of exactly 0 on a
 model id ending ":free", with tokens recorded, is measured spend $0 on any route,
 the customer's own key (tenant_overlay) included. A missing cost on a ":free" id,
-a positive cost on one, and a $0 catalogue price on any other id still price
-nothing.
+a positive cost or a zero with no tokens on one, a $0 catalogue price on any
+other id, and a stored zero on a model the pricing manifest prices above zero
+(off a free route) still price nothing.
 """
 
 from __future__ import annotations
@@ -318,7 +319,9 @@ def priced_spend(row: Mapping[str, object]) -> Decimal | None:
     using the row's ``delegated_to`` backend id. A run on a ``free_local`` route
     with a zero or missing cost is measured spend $0 (OMN-27474 AC2); a positive
     cost on one is still no price. A stored zero on a ``:free`` model id, with
-    tokens recorded, is measured spend $0 on any route (AC38).
+    tokens recorded, is measured spend $0 on any route (AC38), and any other
+    cost on one is no price. Off a free route, a stored zero on a model the
+    pricing manifest prices above zero is no price either.
     """
     raw = row.get("cost_usd")
     free = _free_run(row) and _tokens_recorded(row)
@@ -330,11 +333,13 @@ def priced_spend(row: Mapping[str, object]) -> Decimal | None:
         return None
     if spend == 0 and free:
         return Decimal("0")
-    # OMN-27474 AC38: a stored zero on a ":free" model id, with tokens, is a
-    # measured $0 on any route, ahead of the catalogue branch below, which prices
-    # nothing for a catalogue "free" price. A missing cost returned above.
-    if spend == 0 and _served_free_model(row) and _tokens_recorded(row):
-        return Decimal("0")
+    # OMN-27474 AC38: on a ":free" model id only a stored zero with tokens is a
+    # price, a measured $0 on any route. A positive cost on one, and a zero with
+    # no tokens, price nothing, ahead of the manifest, catalogue and overlay
+    # branches below, whatever they would say (review 2026-12-25, F29 and F31).
+    # A missing cost returned above.
+    if _served_free_model(row):
+        return Decimal("0") if spend == 0 and _tokens_recorded(row) else None
     model = str(row.get("model_name") or row.get("delegated_to") or "")
     # The manifest keys some models in lower case (qwen3.6-35b-a3b) while runs
     # record the served name (Qwen3.6-35B-A3B).
@@ -369,7 +374,18 @@ def priced_spend(row: Mapping[str, object]) -> Decimal | None:
                 # returned above), where the 2026-12-18 limit leaves it unmeasured --
                 # as the savings view, which prices only from the manifest, leaves it.
                 catalogue_free = prices == (Decimal("0"), Decimal("0"))
-                return None if catalogue_free else spend
+                if catalogue_free:
+                    return None
+                # OMN-27474 F30 (review 2026-12-25): a stored zero on a model the
+                # catalogue prices above zero is no price either, as for a model
+                # the manifest prices above zero below.
+                return None if spend == 0 else spend
         return _projection_priced_overlay_spend(row, spend)
     free = entry.input_cost_per_1k == 0 and entry.output_cost_per_1k == 0
-    return None if free and spend > 0 else spend
+    if free:
+        return None if spend > 0 else spend
+    # OMN-27474 F30 (review 2026-12-25): a stored zero on a model the manifest
+    # prices above zero is no price either. Only a route the routing settings
+    # declare free or local makes a zero a measured $0 (the 2026-12-18 limit),
+    # and that returned above.
+    return None if spend == 0 else spend

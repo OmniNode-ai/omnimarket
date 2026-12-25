@@ -21,6 +21,8 @@ below run on ``vendor/neutral-promo-model``, an id not named ``:free`` that the 
   G4  instrument: the price call was made for C1, so its answer is what decided it
   G5  AC38: a ``:free`` id with a stored 0.00, tokens and its backend recorded (the dev run of 2026-12-24) is
       measured $0, although the catalogue lists it at $0 too (fails if the rule sits behind the catalogue branch)
+  G6  (review 2026-12-25, F30) a stored 0.00 on a model the catalogue prices above zero is unpriced in
+      priced_spend and in the metering fold, as every view leaves it (fails before the fix: priced $0)
 """
 
 from __future__ import annotations
@@ -32,6 +34,13 @@ import pytest
 
 from omnimarket.handlers.routing import byok_provider_backends as catalogue
 from omnimarket.models.priced_spend import priced_spend
+from omnimarket.nodes.node_metering_summary_compute.models.model_metering_record_row import (
+    METERING_USAGE_COLUMN,
+)
+from tests.unit.nodes.node_projection_delegation.test_free_and_local_runs_measured_zero_omn27474 import (
+    CREATED,
+    _fold_rows,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -130,3 +139,29 @@ def test_g5_a_free_id_with_a_stored_zero_is_measured_zero(
 ) -> None:
     run = _run(model_name=_FREE_ID, delegated_to=_FREE_ID)
     assert priced_spend(run) == Decimal("0")
+
+
+def test_g6_a_stored_zero_on_a_catalogue_priced_paid_model_is_no_price(
+    price_calls: list[tuple[str, str]],
+) -> None:
+    run = _run(model_name="paid/model-omn27474", delegated_to="paid/model-omn27474")
+    assert run["cost_usd"] == Decimal("0.00")
+    assert priced_spend(run) is None
+    # Instrument: the catalogue was asked, and it priced this model above zero.
+    assert (_BACKEND, "paid/model-omn27474") in price_calls
+
+    summary = _fold_rows(
+        [
+            run
+            | {
+                "correlation_id": "f30-catalogue-paid-zero",
+                "created_at": CREATED,
+                "task_type": "summarization",
+                "cost_savings_usd": None,
+                METERING_USAGE_COLUMN: "measured",
+            }
+        ]
+    )
+
+    assert summary.runs_unknown_spend == 1
+    assert summary.runs_measured == 0
