@@ -275,59 +275,118 @@ class TestDeclaredLabRouteFallback:
             build_model_configs(requested_keys=["local-coder"])
 
 
+async def _publish_start_through_bus(
+    bus: Any,
+    handler: HandlerHostileReviewerOrchestrator,
+    command: ModelHostileReviewerStartCommand,
+) -> list[dict[str, Any]]:
+    """Publish one start command and return every completed event payload.
+
+    The runtime hands the decoded start command to the handler and publishes
+    whatever it returns on the terminal topic.
+    """
+
+    class _Wrapper:
+        async def handle(self, **payload: Any) -> Any:
+            return await handler.handle(ModelHostileReviewerStartCommand(**payload))
+
+    await bus.start()
+    try:
+        adapter = LocalRuntimeBusAdapter(
+            handler=_Wrapper(),
+            handler_name="hostile-reviewer-orchestrator",
+            input_model_cls=ModelHostileReviewerStartCommand,
+            output_topic=_COMPLETED_TOPIC,
+            bus=bus,
+        )
+        await bus.subscribe(
+            _START_TOPIC,
+            on_message=adapter.on_message,
+            group_id="hostile-reviewer-inline-diff",
+        )
+        await bus.publish(
+            _START_TOPIC, key=None, value=command.model_dump_json().encode("utf-8")
+        )
+        history = await bus.get_event_history(topic=_COMPLETED_TOPIC)
+        return [json.loads(message.value) for message in history]
+    finally:
+        await bus.close()
+
+
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_failed_route_still_publishes_exactly_one_completed_event(
     integration_event_bus: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Failed-route case through the entry shape the runtime uses.
-
-    The runtime hands the decoded start command to the handler and publishes
-    whatever it returns on the terminal topic. An unroutable model key must end
-    as one typed FAILED completed event for the correlation id, never silence.
-    """
+    """An unroutable model key ends as one typed FAILED completed event."""
     monkeypatch.delenv(_ROUTE_CONFIG_ENV, raising=False)
     monkeypatch.setattr(
         model_config_loader, "resolve_bifrost_backend", lambda _backend_id: None
     )
+    command = _command(models=["no-such-route"])
 
-    class _Wrapper:
-        def __init__(self, handler: HandlerHostileReviewerOrchestrator) -> None:
-            self._handler = handler
+    events = await _publish_start_through_bus(
+        integration_event_bus,
+        HandlerHostileReviewerOrchestrator(github_diff_effect=_ForbiddenDiffEffect()),
+        command,
+    )
 
-        async def handle(self, **payload: Any) -> Any:
-            return await self._handler.handle(
-                ModelHostileReviewerStartCommand(**payload)
-            )
+    assert len(events) == 1, "expected exactly one terminal completed event"
+    assert events[0]["correlation_id"] == str(command.correlation_id)
+    assert events[0]["final_phase"] == "failed"
+    assert _ROUTE_CONFIG_ENV in events[0]["error_message"]
 
-    await integration_event_bus.start()
-    try:
-        adapter = LocalRuntimeBusAdapter(
-            handler=_Wrapper(
-                HandlerHostileReviewerOrchestrator(
-                    github_diff_effect=_ForbiddenDiffEffect()
-                )
+
+class _RaisingAdapter:
+    """Every model call fails, the contract fallback engine included."""
+
+    async def infer(
+        self,
+        model_key: str,
+        system_prompt: str,
+        user_prompt: str,
+        timeout_seconds: float,
+    ) -> str:
+        raise TimeoutError("lab route timed out")
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("adapter", "reason"),
+    [
+        (_RaisingAdapter(), "lab route timed out"),
+        (
+            _MockInferenceAdapter(review_raw="I could not review this change."),
+            "unparseable review output",
+        ),
+        (
+            _MockInferenceAdapter(
+                review_raw='[{"severity": "critical", "issue": "eval on input"}]'
             ),
-            handler_name="hostile-reviewer-orchestrator",
-            input_model_cls=ModelHostileReviewerStartCommand,
-            output_topic=_COMPLETED_TOPIC,
-            bus=integration_event_bus,
-        )
-        await integration_event_bus.subscribe(
-            _START_TOPIC,
-            on_message=adapter.on_message,
-            group_id="hostile-reviewer-inline-diff-failed-route",
-        )
-        command = _command(models=["no-such-route"])
-        await integration_event_bus.publish(
-            _START_TOPIC, key=None, value=command.model_dump_json().encode("utf-8")
-        )
+            "unparseable review output",
+        ),
+        (
+            _MockInferenceAdapter(review_raw="I cannot open the file, see note [1]."),
+            "unparseable review output",
+        ),
+    ],
+    ids=["call-raises", "prose", "items-without-description", "bracket-in-prose"],
+)
+async def test_failed_model_reply_publishes_exactly_one_failed_completed_event(
+    integration_event_bus: Any, adapter: Any, reason: str
+) -> None:
+    command = _command()
 
-        history = await integration_event_bus.get_event_history(topic=_COMPLETED_TOPIC)
-        assert len(history) == 1, "expected exactly one terminal completed event"
-        payload = json.loads(history[0].value)
-        assert payload["correlation_id"] == str(command.correlation_id)
-        assert payload["final_phase"] == "failed"
-        assert _ROUTE_CONFIG_ENV in payload["error_message"]
-    finally:
-        await integration_event_bus.close()
+    events = await _publish_start_through_bus(
+        integration_event_bus,
+        HandlerHostileReviewerOrchestrator(
+            inference_adapter=adapter, github_diff_effect=_ForbiddenDiffEffect()
+        ),
+        command,
+    )
+
+    assert len(events) == 1, "expected exactly one terminal completed event"
+    assert events[0]["correlation_id"] == str(command.correlation_id)
+    assert events[0]["final_phase"] == "failed", events[0]
+    assert reason in events[0]["error_message"]

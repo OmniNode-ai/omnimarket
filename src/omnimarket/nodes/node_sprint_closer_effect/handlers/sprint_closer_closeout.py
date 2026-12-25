@@ -7,7 +7,8 @@ flip decision takes, the way ``node_ticket_closer_scheduled_effect`` asks it, an
 unread. The node and the scheduled closer's verifier receipt are handed in by ``runtime_sprint_closer``; without
 them nothing answers and no ticket is set Done. Two facts have their one stored source here:
 
-* the exclusion list is the settings store's ``sprint_closer_exclusions`` record;
+* the exclusion list is the ``sprint_closer_exclusions`` record of the settings store, read from the store the
+  process declares, else from the copy the host keeps of it;
 * the verdict a Done rested on is ``closer-done-verdicts.json`` in the closer's state directory, written before
   the Done is sent and put back when the ticket does not read Done.
 """
@@ -19,11 +20,21 @@ import os
 import threading
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
+from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
 
-from omnimarket.handlers.overlay_store.customer_path_settings import load_store_setting
+import yaml
+
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    declared_store_from_inputs,
+    load_store_setting,
+)
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
+from omnimarket.handlers.overlay_store.snapshot_document import (
+    StoreSnapshotUnusableError,
+    read_fresh_snapshot_overlay,
+)
 from omnimarket.models.closeout_scope_overlay import ModelCloseoutScopeOverlay
 from omnimarket.models.closer_guard_facts import ModelCloserVerdictCounts
 from omnimarket.models.dod_closeout_sweep import (
@@ -95,14 +106,44 @@ def write_state(path: Path, data: Mapping[str, object]) -> None:
     os.replace(tmp, path)
 
 
-def read_exclusions(store: ProtocolOverlayStore | None) -> tuple[str, ...] | None:
-    """The store's exclusion list, or None when it cannot be read: no store, no record or a record without the list."""
+def _store_snapshot_root() -> str:
+    """The folder of the host's store copies, as this node's contract declares it."""
+    text = (
+        resources.files("omnimarket.nodes.node_sprint_closer_effect")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    return str(yaml.safe_load(text)["sprint_closer"]["store_snapshot_root"])
+
+
+def read_exclusions(
+    store: ProtocolOverlayStore | None,
+    *,
+    now: datetime | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> tuple[str, ...] | None:
+    """The exclusion list, or None when it cannot be read.
+
+    The store handed in, else the one the process declares, is the only source when there is one: a store that does
+    not answer or holds no record is unread. With no store, the host's copy, refreshed within its keep-list bound.
+    """
     try:
-        return load_store_setting(
-            EXCLUSION_SETTING_ID, ModelSprintCloserExclusions, store=store
-        ).excluded_ticket_ids
-    except NodeOverlayError:
+        chosen = store
+        if chosen is None:
+            chosen = declared_store_from_inputs(EXCLUSION_SETTING_ID, environ)
+        if chosen is not None:
+            return load_store_setting(
+                EXCLUSION_SETTING_ID, ModelSprintCloserExclusions, store=chosen
+            ).excluded_ticket_ids
+        held = read_fresh_snapshot_overlay(
+            EXCLUSION_SETTING_ID,
+            ModelSprintCloserExclusions,
+            _store_snapshot_root(),
+            now=datetime.now(UTC) if now is None else now,
+        )
+    except (NodeOverlayError, StoreSnapshotUnusableError):
         return None
+    return None if held is None else held.excluded_ticket_ids
 
 
 class DoneVerdictStore:
@@ -173,7 +214,7 @@ class CloseoutDecision:
         self._overlay = overlay
         self.verdicts = verdicts
         self._receipts = receipts
-        # None: the store the process's own inputs declare, built at each read.
+        # None: the store the process's own inputs declare, built at each read, else the host's copy.
         self.settings_store = settings_store
 
     def record(

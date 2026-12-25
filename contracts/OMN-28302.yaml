@@ -1,0 +1,55 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28302"
+title: "A failed lab dev roll alarm names an owner and raises again while the roll stays failed"
+summary: >-
+  This change delivers AC1: the failed-roll alarm and the dev-image-stale alarm name the lane the alarm owner
+  responder answers and write one MSG row to it. It also carries the repeat of an open episode, which this contract
+  does not bind: the dev-image-stale repeat runs on the delivery settings' interval, and the failed-roll repeat reads
+  a settings-store key the host units do not pass yet. AC3, the drill on the running lab, is not delivered here.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28302-ac1-names-owner:
+      - label: AC1
+        criterion_hash: "21705d5f86dad9c062c4e5aa563b79fa75111bcb6ec0bf71ec0063c054ad176b"
+        proposed_by: lane=q-rollalarm-1920
+requirements:
+  - id: "req-omn28302-roll-alarm-names-owner"
+    statement: "a failed or stale lab dev roll alarm names an owner and writes one ledger MSG row to it"
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a failed or stale lab dev roll alarm carries an owner answered by node_alarm_owner_responder_compute and writes one ledger MSG row to that owner -- falsifier: `uv run pytest tests/nodes -q -k dev_roll_alarm_names_owner` in omnimarket fails at the merge base and passes on the change"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28302-ac1-names-owner"
+    description: >-
+      The stale-image condition through the delivery and the scheduled rollout with its failed-roll alarm, on injected
+      clocks and recorders: one MSG row to the responder's lane, the owner named in the alarm, a refused row retried.
+      Red at the merge base. It is also the deploy-gate evidence: the change adds no topic, migration or image,
+      and the check runs at the checkout on a hosted runner.
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_alarm/test_dev_roll_alarm_owner.py -k dev_roll_alarm_names_owner -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28302-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the new tests run through the lab work unit. It binds no acceptance criterion;
+      the Lab line carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28302 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_alarm/test_dev_roll_alarm_owner.py -q --no-cov -p no:randomly"
+        cwd: "."

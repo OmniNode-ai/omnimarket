@@ -289,3 +289,26 @@ def test_the_queue_plan_step_the_fill_tick_runs_reads_the_owed_criteria(
         )
 
     assert calls == ["owed", "lanes"]
+
+
+def test_one_plan_step_reads_the_ticket_of_an_owed_line_once(tmp_path: Path) -> None:
+    """The load of the follow-up line checks the ticket the owed read already holds (OMN-28357)."""
+    _merge(tmp_path, 7, TICKET, 'delivers: ["AC2"]\n')
+    command = _ticket_command(tmp_path)
+    log = tmp_path / "reads.log"
+    script = tmp_path / "ticket_read.py"
+    script.write_text(
+        f"open({str(log)!r}, 'a').write('read\\n')\n"
+        + script.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+
+    answer = fill.queue_owed_criteria(
+        fill.load_queue_config(str(tmp_path)),
+        _queue(InMemoryFloorStateStore()),
+        {"ONEX_TICKET_READ_COMMAND": command},
+        lambda: datetime.now(UTC),
+    )
+
+    assert answer["stored_names"] == ["owed-omnimarket-7"]
+    assert log.read_text(encoding="utf-8").splitlines() == ["read"]

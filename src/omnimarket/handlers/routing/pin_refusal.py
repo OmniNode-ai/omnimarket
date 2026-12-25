@@ -14,7 +14,11 @@ import logging
 from collections.abc import Callable, Sequence
 
 from omnimarket.enums.enum_routing_exclusion import EnumRoutingExclusionReason
-from omnimarket.handlers.routing.input_token_bound import input_bound_members
+from omnimarket.handlers.routing.input_exclusion import input_exclusion_reason
+from omnimarket.handlers.routing.input_token_bound import (
+    ProtocolServedBackend,
+    input_bound_members,
+)
 from omnimarket.handlers.routing.paid_gate import paid_gate_closed_for
 from omnimarket.handlers.routing.paid_rungs import paid_rung_gate_reason
 from omnimarket.inference.provider_quota_state import (
@@ -35,7 +39,7 @@ _PIN_REFUSED_CODE = "backend_pin_refused"
 _logger = logging.getLogger(__name__)
 
 
-def pinned_backend_refusal[BackendT](
+def pinned_backend_refusal[BackendT: ProtocolServedBackend](
     pinned_ref: str,
     request: ModelDelegationRequest,
     report: ModelRoutingExclusionReport,
@@ -90,13 +94,15 @@ def pinned_backend_refusal[BackendT](
             found.append(EnumRoutingExclusionReason.TIER_PAID_GATE_CLOSED)
         elif (paid_reason := paid_rung_gate_reason(tier)) is not None:
             found.append(paid_reason)
-        members = [
-            m
-            for m in input_bound_members(tier.name, tier.models, request.prompt)
-            if m.backend_ref == pinned_ref
-        ]
+        pinned_members = tuple(m for m in tier.models if m.backend_ref == pinned_ref)
+        backends = {} if backend is None else {pinned_ref: backend}
+        members = input_bound_members(
+            tier.name, pinned_members, request.prompt, backends
+        )
         if not members:
-            found.append(EnumRoutingExclusionReason.TIER_INPUT_BOUND_EXCEEDED)
+            found.append(
+                input_exclusion_reason(pinned_members, request.prompt, backends)
+            )
         elif all(estimated_tokens > m.max_context_tokens for m in members):
             found.append(EnumRoutingExclusionReason.PROMPT_EXCEEDS_MODEL_CONTEXT)
     exclusion = ",".join(

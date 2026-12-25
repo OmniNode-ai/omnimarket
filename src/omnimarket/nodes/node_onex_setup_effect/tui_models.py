@@ -912,6 +912,8 @@ class ProviderModelsScreen(SetupScreen):
         # Discovery may finish after the operator has already unticked a saved row.
         if new_saved:
             table.set_ticked([*(entry_key(e) for e in table.ticked), *new_saved])
+        elif len(by_id) == 1 and not original:  # there is nothing to choose
+            table.set_ticked([entry_key(entry) for entry in entries])
         table.display = bool(by_id) or not _hosted(self._provider())
         self._paint_basket()
         self._show_title()
@@ -1721,10 +1723,11 @@ class ModelPickScreen(_TabbedScreen[None]):
             return
         provider, label = entry.provider, _label(entry.provider)
 
+        # Said first: a test that ends at once writes its own line after this one.
+        self._note(_say("model_testing", provider=label))
         self._run(
             lambda app: app.test_models_of(provider), job="job_testing", stoppable=True
         )
-        self._note(_say("model_testing", provider=label))
 
     @on(ModelTable.Chosen)
     def _chosen(self, event: ModelTable.Chosen) -> None:

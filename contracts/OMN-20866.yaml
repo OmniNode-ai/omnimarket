@@ -8,7 +8,7 @@ summary: "node_pr_landing_orchestrator builds PrLandingOrchestratorConfig from t
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-delivers: ["AC2"]
+delivers: ["AC5"]
 requirements:
   - id: "req-ac1"
     statement: "The handler builds PrLandingOrchestratorConfig from contract.yaml, and a test refuses a handler that ignores the declared mode."
@@ -20,6 +20,11 @@ requirements:
     acceptance:
       - id: "AC2"
         statement: "AC2: for a canary repository in enforce, a companion command is sent with dry_run false, or the repository is companion-exempt, and a replay test reaches READY then ARMED for a green PR -- falsifier: uv run pytest tests/unit/nodes/node_pr_landing_orchestrator/test_pr_landing_leaves_shadow_omn_20866.py -q -k enforce"
+  - id: "req-ac5"
+    statement: "A queued landing command is checked again right before its write."
+    acceptance:
+      - id: "AC5"
+        statement: "AC5: a queued landing command is checked again right before its write: one whose request is no longer outstanding, whose pull request head, target branch or target revision has changed, or whose hold and merge facts cannot be read writes nothing, returns the pull request to polling, and gets no write when it is delivered again after a restart -- falsifier: `uv run pytest tests/unit/nodes/node_pr_landing_github_effect/test_mutation_gate.py tests/unit/nodes/node_pr_landing_github_effect/test_pending_command_omn_20866.py tests/unit/nodes/node_pr_landing_orchestrator/test_action_gate_withheld.py -q` fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: "tests"
     description: "AC1: the contract's landing_config decides each repository's mode; a handler on the code default fails."
@@ -30,6 +35,9 @@ evidence_requirements:
   - kind: "tests"
     description: "AC2 landing step: a green canary PR GitHub reports clean, with no auto-merge armed, is merged at its exact head (mergePullRequest with expectedHeadOid) instead of armed; real dev-lane PR-state records reach READY through the contract route."
     command: "uv run pytest tests/unit/nodes/node_pr_landing_github_effect/test_clean_pr_merges_omn_20866.py tests/unit/nodes/node_pr_landing_orchestrator/test_pr_landing_bus_ingress_omn_20866.py -q"
+  - kind: "tests"
+    description: "AC5: the effect and the orchestrator check a queued landing command again before its write."
+    command: "uv run pytest tests/unit/nodes/node_pr_landing_github_effect/test_mutation_gate.py tests/unit/nodes/node_pr_landing_github_effect/test_pending_command_omn_20866.py tests/unit/nodes/node_pr_landing_orchestrator/test_action_gate_withheld.py -q"
 emergency_bypass:
   enabled: false
   justification: ""
@@ -199,3 +207,20 @@ dod_evidence:
       - check_type: "command"
         check_value: "gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_pr_landing_github_effect/handlers/handler_pr_landing_github.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -cF 'state.in_merge_queue or state.auto_merge_armed'"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn20866-ac5-integration-proof"
+    description: "Run the AC5 tests at the pushed revision on a lab worker: the real effect and orchestrator handlers run against the recorded GitHub service and an isolated store; no write reaches GitHub."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-20866 --kind test -- uv run --frozen pytest tests/unit/nodes/node_pr_landing_github_effect/test_mutation_gate.py tests/unit/nodes/node_pr_landing_github_effect/test_pending_command_omn_20866.py tests/unit/nodes/node_pr_landing_orchestrator/test_action_gate_withheld.py -q --no-cov -n 0 -p no:randomly'
+        cwd: "."
+  - id: "dod-omn20866-ac5-checked-again-before-write"
+    description: "AC5: a queued arm or enqueue whose request, head, target branch or revision changed, or whose hold and merge facts cannot be read, writes nothing and returns to polling, also on redelivery after a restart. The three test files are added by this pull request; they fail on the merge base."
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_pr_landing_github_effect/test_mutation_gate.py tests/unit/nodes/node_pr_landing_github_effect/test_pending_command_omn_20866.py tests/unit/nodes/node_pr_landing_orchestrator/test_action_gate_withheld.py -q"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC5"]
