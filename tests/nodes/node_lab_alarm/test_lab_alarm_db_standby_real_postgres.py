@@ -41,11 +41,19 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_db_standby import (
 
 
 def _server_bin() -> Path | None:
+    """The first directory that holds all three server programs: a lone ``pg_ctl`` wrapper on PATH is not one."""
     found = shutil.which("pg_ctl")
-    if found:
-        return Path(found).resolve().parent
-    packaged = sorted(Path("/usr/lib/postgresql").glob("*/bin/pg_ctl"))
-    return packaged[-1].parent if packaged else None
+    candidates = [Path(found).resolve().parent] if found else []
+    candidates.extend(
+        each.parent
+        for each in sorted(
+            Path("/usr/lib/postgresql").glob("*/bin/pg_ctl"), reverse=True
+        )
+    )
+    needed = ("initdb", "pg_ctl", "pg_basebackup")
+    return next(
+        (c for c in candidates if all((c / name).is_file() for name in needed)), None
+    )
 
 
 _BIN = _server_bin()
