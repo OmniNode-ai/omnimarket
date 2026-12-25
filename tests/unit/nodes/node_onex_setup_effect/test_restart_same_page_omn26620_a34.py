@@ -26,6 +26,7 @@ R15  a newer or older onex cannot read the file and fails
 R16  a key stands in the file
 R17  a large session takes seconds to come back
 R18  the TUI never reads the file when it starts
+R19  onex says that a newer version is available, and it is the one that runs
 """
 
 from __future__ import annotations
@@ -171,6 +172,24 @@ async def test_output_typed_text_cursor_and_copying_come_back(
         assert "Your task" not in screen_text(new)
         await pilot.press("ctrl+y")
         assert await until(pilot, lambda: given == [CODE]), given
+
+
+@pytest.mark.parametrize("loaded", [False, True])
+async def test_that_a_newer_onex_is_there_is_over_after_the_restart(
+    models: _Models, loaded: bool
+) -> None:
+    """R19."""
+    old = _app(models)
+    async with old.run_test(size=SIZE) as pilot:
+        await settle(pilot, 6)
+        old._say_newer("0.0.11", loaded)
+        await _answered(pilot, models, "one")
+        assert "onex 0.0.11" in _words(old)
+        _restart(old)
+    new = _new(models)
+    async with new.run_test(size=SIZE) as pilot:
+        await _back(pilot, "Yes.")
+        assert "onex 0.0.11" not in _words(new), _words(new)
 
 
 async def test_written_lines_take_the_colours_of_the_theme_that_is_on(

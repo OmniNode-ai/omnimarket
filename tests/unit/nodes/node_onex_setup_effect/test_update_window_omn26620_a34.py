@@ -41,6 +41,7 @@ W18 A window that is just closing is drawn, and onex breaks down.
 W19 After the restart the page, the answers or the typed text are gone: after "Restart now" on a
     page, or after the task that the restart waited for.
 W20 The old onex starts again, for a task of another window kept its files, and nothing says so.
+W21 An update that waits for the answer "took" longer and longer.
 """
 
 from __future__ import annotations
@@ -490,6 +491,18 @@ async def test_ac231_the_bar_never_goes_back_and_a_load_that_stands_is_said(
         await _shows(pilot, "Nothing arrives right now")
         assert "100%" not in _box(made)
         assert "/s" not in _box(made)  # no speed is claimed either
+
+
+async def test_ac231_the_time_that_it_took_stands_still(updater: Updater) -> None:
+    """W21."""
+    made = app()
+    async with made.run_test(size=(80, 24)) as pilot:
+        await start(pilot)
+        await _running(pilot, updater)
+        updater.say(together(60), ready(72))
+        await _shows(pilot, f"onex {NEW} is ready.", "took 1:12")
+        await pilot.pause(1.2)
+        assert "took 1:12" in _box(made), _box(made)
 
 
 @pytest.mark.parametrize(

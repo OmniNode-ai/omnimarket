@@ -538,7 +538,8 @@ def test_install_reinstall_and_upgrade_for_real(tmp_path: Path) -> None:
         args=("--version", newer),
     )
     assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
-    assert f"Updated to onex {newer}" in upgraded.stdout
+    assert f"Installed version: onex {current}." in upgraded.stdout
+    assert f"onex {newer} is installed. It took" in upgraded.stdout
     assert f"omninode-onex=={newer}" in (home / ".onex" / "install.log").read_text()
     assert {p.name for p in bin_dir.iterdir()} == {"onex"}
 
@@ -783,5 +784,5 @@ def test_the_last_line_sends_the_customer_to_the_docs() -> None:
         for line in SCRIPT_TEXT.splitlines()
         if "For more information visit" in line
     ]
-    assert last == ['    out "For more information visit $DOCS_URL"'], last
+    assert last == ['    tell "For more information visit $DOCS_URL"'], last
     assert "To start:  onex" in SCRIPT_TEXT

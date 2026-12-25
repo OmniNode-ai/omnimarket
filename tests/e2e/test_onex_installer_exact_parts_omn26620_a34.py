@@ -333,6 +333,28 @@ def test_ac231_the_numbers_are_those_of_the_bytes_that_arrived(
     line.wait("esc close")
 
 
+def test_ac231_a_narrow_window_has_one_row_for_each_step(
+    machine: Machine, terminal: Callable[..., Terminal]
+) -> None:
+    """E5, in the narrowest window that has a menu."""
+    publish(machine.index, NEW)
+    machine.index.rate = 600_000
+    line = terminal(width=60)
+    line.wait("esc cancel")
+    line.press(ENTER)
+    line.wait("MB/s")
+    line.wait(" left")
+    rows = [row.strip() for row in line.shown().splitlines()]
+    for row in (
+        r"\u2713 +Read the exact list of parts +\d:\d\d",
+        r"\u25cf +Load +[\d.]+ of 8\.0 MB +\u00b7 +[\d.]+ [KM]B/s",
+        r"\u2588+ +\d+% +.+ left",
+    ):
+        assert any(re.fullmatch(row, one) for one in rows), line.shown()
+    machine.index.rate = None
+    line.wait("esc close")
+
+
 def test_ac231_no_time_is_claimed_while_nothing_arrives(
     machine: Machine, terminal: Callable[..., Terminal]
 ) -> None:
@@ -392,8 +414,9 @@ def test_ac228_nothing_that_is_no_longer_true_stands_below_the_steps(
     assert [row for row in rows if not row.startswith(" ")] == [], line.shown()
 
 
+@pytest.mark.parametrize("width", [100, 60])
 def test_ac231_python_is_named_while_it_is_loaded(
-    machine: Machine, terminal: Callable[..., Terminal]
+    machine: Machine, terminal: Callable[..., Terminal], width: int
 ) -> None:
     """E5: uv brings the Python that onex runs on, and it is not "1 large file"."""
     publish(machine.index, NEW)
@@ -416,7 +439,7 @@ def test_ac231_python_is_named_while_it_is_loaded(
         f'exec "{real}" "$@"\n'
     )
     uv.chmod(0o755)
-    line = terminal()
+    line = terminal(width=width)
     line.wait("esc cancel")
     line.press(ENTER)
     try:

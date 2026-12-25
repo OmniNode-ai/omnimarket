@@ -262,6 +262,8 @@ class UpdateJob:
             self._ended(error)
 
     def _hear(self, step: ModelOnexUpdateStep) -> None:
+        if step.ready and self.state == "ready":
+            return  # it is said until onex restarts, and the time it took is over
         self.percent = max(self.percent, step.percent)
         self.note = step.note or self.note
         self.there = step.there or self.there

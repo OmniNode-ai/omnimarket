@@ -196,9 +196,14 @@ class Updater:
             progress(told)
             if not told.ready:
                 continue
+            looks = 0
             while self.other_task or not go.is_set():
                 look()
                 time.sleep(0.02)
+                looks += 1
+                if looks % 10 == 0:  # the real one says it again, and its clock goes on
+                    later = told.seconds + looks // 10
+                    progress(told.model_copy(update={"seconds": later}))
             self.switched += 1
             progress(ModelOnexUpdateStep(percent=100, doing="", seconds=told.seconds))
             return ModelOnexUpdateResult(plan=plan, applied=True)

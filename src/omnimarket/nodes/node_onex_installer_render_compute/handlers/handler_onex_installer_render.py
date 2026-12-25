@@ -488,6 +488,8 @@ start_bar() {
     if [ "$TTY" = "1" ] && [ "$VERBOSE" != "1" ]; then
         LIVE_BAR=1
         COLUMNS_THERE="$(columns)"
+        # In a narrow window the step beside the bar counts more than its length.
+        if [ "$COLUMNS_THERE" -lt 80 ]; then BAR_WIDTH=20; fi
     fi
 }
 
@@ -783,6 +785,7 @@ remove_leftovers() {
     for left in "${tools%/*}"/onex-update-* "$tools"/onex-update-*; do
         owner="${left##*-}"
         owner="${owner%.new}"
+        owner="${owner%.old}"
         case "$owner" in
             "" | *[!0-9]*) continue ;;
         esac
@@ -2243,8 +2246,9 @@ said() {
 }
 
 step_row() {
-    local label count
-    printf -v label '%-40s' "$2"
+    local label count wide=40
+    if [ "$COLS" -lt 72 ]; then wide=28; fi
+    printf -v label '%-*s' "$wide" "$2"
     printf -v count '%24s' "${3:-}"
     case "$1" in
         ready) line "${GOOD}✓${RESET}  $label ${GREY}$count${RESET}" ;;
@@ -2291,7 +2295,7 @@ set_time_left() {
 
 # The screen while onex is installed from its list: the steps, one bar, two lines below.
 screen_running() {
-    local percent=0 right="" note="" numbers="" speed="" full a="" b="" i now="" took=""
+    local percent=0 right="" note="" numbers="" speed="" full a="" b="" i now="" took="" wide=40
     [ "$ASK" = "1" ] && [ "$PHASE" != "read" ] || return 0
     stty size >"$TMP_DIR/size" 2>/dev/null </dev/tty &
     wait $! || true
@@ -2349,8 +2353,9 @@ screen_running() {
             ;;
     esac
     line ""
-    full=$((percent * 40 / 100))
-    for ((i = 0; i < 40; i++)); do
+    if [ "$COLS" -lt 72 ]; then wide=24; fi
+    full=$((percent * wide / 100))
+    for ((i = 0; i < wide; i++)); do
         if [ "$i" -lt "$full" ]; then a="${a}█"; else b="${b}█"; fi
     done
     line "${PRIMARY}${a}${DIM}${b}${RESET}  ${PRIMARY}${BOLD}${percent}%${RESET}   ${GREY}${right}${RESET}"

@@ -111,6 +111,8 @@ LOG_NAME = "install.log"
 _CARRIED_KEYS = frozenset({"name", "specifier", "extras"})
 #: The folder a new version is prepared in, with the number of the process that made it.
 _ASIDE = "onex-update-"
+#: What deletes the old onex, and goes on when the update has ended.
+_DELETE = '/bin/rm -rf -- "$1" &'
 _BOUNDS = packaged_contract_value(
     "omnimarket.nodes.node_onex_update_effect", "update_bounds"
 )
@@ -562,6 +564,7 @@ class HandlerOnexUpdate:
                             if not self._is_there(plan):
                                 put_in_place(new, self._env, self._launchers())
                             placed = True
+                    self._delete_behind(aside)
         except BlockingIOError as error:
             raise OnexUpdateRefusedError(
                 say("update_another_runs", now=plan.installed)
@@ -601,6 +604,23 @@ class HandlerOnexUpdate:
         return ModelOnexUpdateResult(plan=plan, applied=True, dashboard=dashboard)
 
     @staticmethod
+    def _delete_behind(aside: Path) -> None:
+        """Have the old onex deleted without waiting for it: a Mac needs eight seconds for its
+        files. It is renamed first, so that no other update meets it half there. What a
+        shutdown leaves of it goes with the next update."""
+        old = aside.with_name(f"{aside.name}.old")
+        with contextlib.suppress(OSError):
+            aside.rename(old)
+            subprocess.run(
+                ["/bin/sh", "-c", _DELETE, "sh", str(old)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                check=False,
+            )
+
+    @staticmethod
     def _wait_for(
         go: threading.Event | None, report: _Report, look: Callable[[], None]
     ) -> None:
@@ -625,6 +645,7 @@ class HandlerOnexUpdate:
         tools = self._env.parent
         for left in (*tools.parent.glob(f"{_ASIDE}*"), *tools.glob(f"{_ASIDE}*")):
             owner = left.name.removeprefix(_ASIDE).removesuffix(".new")
+            owner = owner.removesuffix(".old")
             if owner.isdigit() and (
                 int(owner) == os.getpid() or not process_is_running(int(owner))
             ):

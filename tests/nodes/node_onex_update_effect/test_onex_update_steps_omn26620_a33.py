@@ -334,6 +334,8 @@ def test_ac228_a_copy_that_a_killed_update_left_goes_with_the_next_one(
     running = copy.replace(str(killed.pid), str(os.getppid()))
     assert running != copy, "nobody can tell whose copy it is"
     (another_disk.live.parent / running).mkdir()
+    # The old onex of an update that ended, when the computer was turned off right after it.
+    (another_disk.live.parent / copy.replace(".new", ".old")).mkdir()
 
     if cleaned_by == "onex update":
         HandlerOnexUpdate(tool_env=another_disk.live, home=tmp_path).remove_leftovers()

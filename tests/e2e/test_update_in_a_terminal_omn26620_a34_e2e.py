@@ -12,6 +12,7 @@ Failure modes, listed before the code:
   T3  put off, the new version is not there the next time, or nobody says that it is.
   T4  ctrl+c or a closed terminal in the middle of a load takes away the onex that works, or
       leaves something behind; what had arrived is loaded again.
+  T5  between the old onex and the new one the terminal is empty, and nobody knows why.
 """
 
 from __future__ import annotations
@@ -59,6 +60,13 @@ main()
 """
 
 
+#: What stands in the terminal after a restart: onex itself, and the tiny new one.
+RESTARTED = [
+    f"Switching to onex {NEW}. It opens in a few seconds.",
+    f"onex {NEW}",
+]
+
+
 class Person:
     """Somebody at a terminal with the onex TUI open."""
 
@@ -81,6 +89,10 @@ class Person:
         time.sleep(0.8)
         self.terminal.press("\r")
 
+    def ended(self) -> list[str]:
+        """The lines in the terminal once onex has ended by itself."""
+        return [line for line in self.terminal.ended().splitlines() if line.strip()]
+
 
 @pytest.fixture
 def person(machine: Machine) -> Iterator[Person]:
@@ -93,14 +105,14 @@ def person(machine: Machine) -> Iterator[Person]:
 
 
 def test_ac233_the_new_onex_takes_over_the_terminal(person: Person) -> None:
-    """T1, T2."""
+    """T1, T2, T5."""
     person.terminal.press("/update\r")
     person.chooses("Update now")
     person.terminal.wait(f"onex {NEW} is ready.")
     time.sleep(1.5)
     assert person.machine.onex() == f"onex {OLD}", "exchanged under the open TUI"
     person.terminal.press("\r")
-    assert person.terminal.ended().strip() == f"onex {NEW}"
+    assert person.ended() == RESTARTED
     assert person.machine.onex() == f"onex {NEW}"
     assert person.machine.leftovers() == []
 
@@ -145,7 +157,7 @@ def test_ac232_the_end_of_onex_ends_the_load_and_the_next_goes_on(
         again.terminal.press("/update\r")
         again.chooses("are here already from the last try")
         again.chooses(f"onex {NEW} is ready.")
-        assert again.terminal.ended().strip() == f"onex {NEW}"
+        assert again.ended() == RESTARTED
     finally:
         again.terminal.close()
     assert machine.index.sent[_CHANGED] < _ONCE, dict(machine.index.sent)

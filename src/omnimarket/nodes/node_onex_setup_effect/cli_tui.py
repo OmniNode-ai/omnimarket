@@ -704,7 +704,8 @@ class OnexTui(OnexApp):
 
     def _say_newer(self, version: str, loaded: bool) -> None:
         name = "update_loaded_ahead" if loaded else "update_available"
-        self._write(Text(_say(name, version=version), style=_style("info")))
+        said = Text(_say(name, version=version), style=_style("info"))
+        self._write(said, kind="newer")
 
     def _load_ahead(self) -> None:
         """Load a newer onex while the person works. /update loads it itself."""
@@ -821,6 +822,11 @@ class OnexTui(OnexApp):
         remember(self, page, _version())
         self.exit(RESTART)
         return True
+
+    @property
+    def switches_to(self) -> str:
+        """The version that takes the place of this one after a restart."""
+        return self._update.target if self._update else ""
 
     def end_update(self) -> str:
         """The TUI has closed: a new onex that is ready takes its place, and a load ends.
@@ -2864,6 +2870,8 @@ def tui_command() -> None:
     tui.kept = remembered()
     route_commands()
     restart = tui.run() == RESTART
+    if restart and tui.switches_to:  # nothing else is on the terminal for a while
+        click.echo(_say("update_switches", version=tui.switches_to))
     if not restart and not tui.return_code:
         for line in goodbye(tui.tasks_done):
             click.echo(line)

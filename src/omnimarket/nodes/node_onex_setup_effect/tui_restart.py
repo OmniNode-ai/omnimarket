@@ -211,7 +211,8 @@ def _block(block: OutputBlock) -> ModelKeptBlock:
 def _newest(blocks: list[OutputBlock]) -> tuple[list[ModelKeptBlock], bool]:
     """The newest blocks within the bounds, the newest answer among them, and whether any
     were left out."""
-    shown = [block for block in blocks if block.display]
+    # That a newer onex is there is over: the one that reads this looks for itself.
+    shown = [one for one in blocks if one.display and not one.has_class("-newer")]
     kept: list[ModelKeptBlock] = []
     room = KEEP_CHARACTERS
     for block in reversed(shown):

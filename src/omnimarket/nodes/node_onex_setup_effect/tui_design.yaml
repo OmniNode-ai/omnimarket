@@ -1937,7 +1937,9 @@ words:
   update_line_why: "/update says why"
   # What onex says first after the restart.
   update_done: "This is onex {version} now."
-  # Printed after the TUI has closed, when an update was ready or still loading.
+  # Printed after the TUI has closed: before the restart, and when an update was ready or
+  # still loading.
+  update_switches: "Switching to onex {version}. It opens in a few seconds."
   update_installed: "onex {version} is installed. It opens the next time."
   update_task_keeps: "onex {installed} stays for now: a task runs in another window. Type /update again."
   task_cancelled: "cancelled after {seconds}s"

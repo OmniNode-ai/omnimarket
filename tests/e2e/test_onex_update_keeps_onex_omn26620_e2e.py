@@ -207,6 +207,11 @@ class Machine:
         )
 
     def leftovers(self) -> list[str]:
+        """What stays there. The old onex is deleted while the new one works already."""
+        _until(lambda: not self.beside(), 20)
+        return self.beside()
+
+    def beside(self) -> list[str]:
         """What lies beside uv's own folders and beside the tool."""
         beside = {path.name for path in self.data.iterdir()} - {"tools"}
         tools = {path.name for path in (self.data / "tools").iterdir()}
@@ -536,7 +541,7 @@ def test_ac228_what_a_killed_update_left_goes_although_nothing_is_newer(
         update = machine.update(*asked, *(["--check"] if only_look else []))
         said, _ = update.communicate(timeout=60)
         assert answer in said
-        assert bool(machine.leftovers()) is only_look, said
+        assert bool(machine.beside()) is only_look, said
     assert machine.onex() == f"onex {OLD}"
 
 

@@ -24,6 +24,7 @@ Failure modes, listed before the code:
       parts are loaded that do not run on this computer.
   V13 the second onex is made file by file where the disk could clone it; or while that
       takes long, the time stands still and nobody can stop it.
+  V14 the person waits until every file of the old onex is deleted; or these files stay.
 """
 
 from __future__ import annotations
@@ -155,6 +156,29 @@ def test_ac233_the_new_onex_waits_for_the_word(window: Window) -> None:
     assert window.failed is None
     assert window.machine.onex() == f"onex {NEW}"
     assert window.machine.leftovers() == []
+
+
+def test_ac233_nobody_waits_until_the_old_onex_is_deleted(
+    window: Window, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """V14."""
+    begun, go_on = tmp_path / "begun", tmp_path / "go-on"
+    slowly = f': > "{begun}"; while [ ! -e "{go_on}" ]; do sleep 0.05; done'
+    monkeypatch.setattr(
+        handler_onex_update, "_DELETE", f'({slowly}; /bin/rm -rf -- "$1") &'
+    )
+    window.start()
+    window.go.set()
+    try:
+        assert window.ended()
+        assert window.failed is None
+        assert window.machine.onex() == f"onex {NEW}"
+        assert _until(begun.exists, 20)
+        [old] = window.machine.beside()
+        window.updater.remove_leftovers()
+        assert window.machine.beside() == [], f"{old} would stay after a shutdown"
+    finally:
+        go_on.touch()
 
 
 def test_ac233_a_task_that_runs_keeps_its_files(window: Window) -> None:
