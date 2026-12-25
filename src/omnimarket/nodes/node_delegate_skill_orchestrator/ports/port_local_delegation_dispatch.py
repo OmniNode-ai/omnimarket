@@ -161,7 +161,17 @@ from omnimarket.handlers.delegation_output_budget import (
     resolve_output_budget,
 )
 from omnimarket.handlers.delegation_paid_band import resolve_paid_from_size_band
-from omnimarket.handlers.delegation_sampling_reader import read_sampling_settings
+from omnimarket.handlers.delegation_sampling_reader import (
+    read_model_sampling_settings,
+    read_sampling_settings,
+)
+from omnimarket.handlers.delegation_thinking_control import (
+    SELF_SERVED_TIER,
+    apply_class_sampling,
+    thinking_is_off,
+    thinking_spent_the_answer,
+    with_thinking_off,
+)
 from omnimarket.handlers.handler_capability_start import (
     ProtocolCapabilityCellReader,
     read_capability_cells,
@@ -350,7 +360,6 @@ from omnimarket.models.delegation.wire.model_quality_gate import (
     ModelQualityGateResult,
     ModelQualityRuleEvaluation,
 )
-from omnimarket.models.model_delegation_code_budget import ModelClassSampling
 from omnimarket.models.model_delegation_split_recombine import (
     EnumDelegationSizeBand,
     ModelDelegationSplitUnit,
@@ -484,6 +493,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect import (
     current_call_observer,
     current_local_model_entry,
     slot_receipt_fields,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.customer_reserved_slots import (
+    is_self_hosted_endpoint,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_delegation import (
     HandlerHarnessDelegation,
@@ -1775,36 +1787,6 @@ def _resolve_class_sampling_call_values(
     )
 
 
-def _apply_class_sampling(
-    provider_request_options: dict[str, Any],
-    outbound_prompt: str,
-    sampling: ModelClassSampling,
-) -> tuple[dict[str, Any], str]:
-    """The profile's request options and prompt with the overlay's sampling values over them (OMN-24061).
-
-    Returns new objects; the options passed in are never changed. A value the overlay
-    does not name is not sent. When the overlay turns thinking on, the profile's
-    ``/no_think`` soft switch is taken off the prompt so the two cannot contradict.
-    """
-    options = dict(provider_request_options)
-    if sampling.enable_thinking is not None:
-        options["chat_template_kwargs"] = {
-            **options.get("chat_template_kwargs", {}),
-            "enable_thinking": sampling.enable_thinking,
-        }
-    if sampling.thinking_token_budget is not None:
-        options["thinking_token_budget"] = sampling.thinking_token_budget
-        options["thinking_budget_tokens"] = sampling.thinking_token_budget
-    for name in ("top_p", "top_k", "min_p", "presence_penalty", "repetition_penalty"):
-        value = getattr(sampling, name)
-        if value is not None:
-            options[name] = value
-    prompt = outbound_prompt
-    if sampling.enable_thinking is True:
-        prompt = prompt.removeprefix("/no_think\n")
-    return options, prompt
-
-
 def _chat_messages(system_prompt: str | None, prompt: str) -> list[dict[str, str]]:
     """The chat messages one attempt sends: the system turn when there is one, then the user turn (OMN-26640)."""
     messages: list[dict[str, str]] = []
@@ -2264,7 +2246,7 @@ class LocalDelegationDispatchPort:
         )
         if not declares_harness(overlay, backend_id):
             return None
-        handler = self._harness_handler or HandlerHarnessDelegation()
+        handler = self._harness_handler or HandlerHarnessDelegation(in_process=True)
         result = await handler.handle(
             harness_call_request(
                 prompt=prompt,
@@ -3285,6 +3267,8 @@ class LocalDelegationDispatchPort:
         # repeated, every later attempt is sent without them, so the retry or
         # the next rung answers the prompt instead of the rules.
         state_acceptance_directives = True
+        # OMN-28277: set once, when the last rung spent its budget thinking.
+        thinking_off = False
         while True:
             reached.add(identity(backend))
             attempt_temperature, attempt_max_tokens = temperature, max_tokens
@@ -3822,6 +3806,7 @@ class LocalDelegationDispatchPort:
                 # OMN-21077: every rung's answer is tested, not only the first.
                 named_tests=named_tests,
                 state_acceptance_directives=state_acceptance_directives,
+                thinking_off=thinking_off,
             )
             if (
                 attempt_outcome.gate_result is not None
@@ -5126,6 +5111,36 @@ class LocalDelegationDispatchPort:
                     quota_state=self._quota_snapshot(quota_observations),
                 )
 
+            # OMN-28277: no other rung is left, and this one returned no answer
+            # text for the output it spent. Ask it once more with thinking off.
+            if (
+                next_backend is None
+                and not thinking_off
+                and not attempt_outcome.thinking_was_off
+                and current_tier == SELF_SERVED_TIER
+                and thinking_spent_the_answer(
+                    result.content, result.finish_reason, result.tokens_out
+                )
+                and is_self_hosted_endpoint(backend.endpoint_ref)
+                and redraft_leaves_reserve()
+            ):
+                thinking_off = True
+                excluded_backend_refs.discard(backend.backend_id)
+                _record_transition(
+                    attempts[-1],
+                    quality_transition.model_copy(
+                        update={"kind": EnumTransitionKind.RETRY, "move_kind": None}
+                    ),
+                )
+                logger.info(
+                    "LocalDelegationDispatch: retry with thinking off task_type=%s "
+                    "backend=%s after an answer with no text correlation=%s",
+                    task_type,
+                    backend.backend_id,
+                    correlation_id,
+                )
+                continue
+
             if next_backend is None:
                 ladder_stop_reason = (
                     ladder_stop_reasons[-1]
@@ -5887,6 +5902,7 @@ class LocalDelegationDispatchPort:
         attempt_budget_seconds: float | None = None,
         deadline_at: float | None = None,
         state_acceptance_directives: bool = True,
+        thinking_off: bool = False,
     ) -> _AttemptOutcome:
         """Run one resolve->effect->gate attempt for ``backend``.
 
@@ -6144,11 +6160,16 @@ class LocalDelegationDispatchPort:
         # ``/no_think`` switch off, so the messages are measured after they are applied.
         # OMN-24061: the overlay's sampling values for this task class go over the
         # profile's request options; a class the overlay does not name changes nothing.
+        # OMN-28277: an entry scoped to this backend's model goes over the class entry.
         class_sampling = (
-            read_sampling_settings(task_type, files=False) if task_type else None
+            read_model_sampling_settings(
+                task_type, backend.model_id, class_wide=True, files=False
+            )
+            if task_type
+            else None
         )
         if class_sampling is not None:
-            provider_request_options, outbound_prompt = _apply_class_sampling(
+            provider_request_options, outbound_prompt = apply_class_sampling(
                 provider_request_options, outbound_prompt, class_sampling
             )
         output_budget = (
@@ -6188,6 +6209,8 @@ class LocalDelegationDispatchPort:
         provider_request_options = with_backend_reasoning_effort(
             provider_request_options, backend.reasoning_effort
         )
+        if thinking_off:
+            provider_request_options = with_thinking_off(provider_request_options)
         # OMN-19432: the profile's prescribed temperature is a default for a
         # caller that sent none, never a competing writer of the wire key.
         profile_default_temperature = resolve_inference_protocol_default_temperature(
@@ -6643,6 +6666,7 @@ class LocalDelegationDispatchPort:
             request_text=outbound_prompt,
             failure_message=None,
             timeout_result=None,
+            thinking_was_off=thinking_is_off(provider_request_options),
             preamble_chars=extraction.preamble_chars,
             output_refusal=output_refusal,
             response_contract_governed=effective_response_contract is not None,
@@ -7647,6 +7671,7 @@ class _AttemptOutcome:
         "response_contract_evidence",
         "response_contract_governed",
         "result",
+        "thinking_was_off",
         "timeout_result",
     )
 
@@ -7662,7 +7687,9 @@ class _AttemptOutcome:
         response_contract_evidence: ModelDelegationContractEvidence | None = None,
         request_text: str | None = None,
         response_contract_governed: bool = False,
+        thinking_was_off: bool = False,
     ) -> None:
+        self.thinking_was_off = thinking_was_off
         self.result = result
         self.gate_result = gate_result
         self.failure_message = failure_message

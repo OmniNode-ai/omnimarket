@@ -30,8 +30,11 @@ def running_lanes(
     cutoff = now - timedelta(minutes=max_age_minutes)
     lanes: dict[str, tuple[datetime, str, dict[str, Any]]] = {}
     errors: list[str] = []
+    # A folder's time moves when a receipt is added to it, and a receipt is written after its lane started, so a folder
+    # untouched since the cutoff holds no lane that started inside it. A host keeps thousands of ended lanes (OMN-19998).
+    oldest = cutoff.timestamp()
     for lane_dir in sorted(receipt_dir.iterdir()):
-        if not lane_dir.is_dir():
+        if not lane_dir.is_dir() or lane_dir.stat().st_mtime < oldest:
             continue
         for receipt in sorted(lane_dir.glob("rlane-*.json")):
             if receipt.name.endswith(".job.json"):
