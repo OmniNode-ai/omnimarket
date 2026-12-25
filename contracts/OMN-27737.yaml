@@ -1,8 +1,8 @@
 schema_version: "1.0.0"
 ticket_id: "OMN-27737"
 title: "A finder writes a typed Mac step with a reason, and one node surfaces each open step once to the orchestrator"
-summary: "Binds AC1, AC2 and AC3: node_mac_step_surface_effect refuses a step with no listed reason, appends one kind=mac-step row for a listed reason, surfaces each open step once as a MSG to the orchestrator, and never surfaces a closed step. AC4 (dev-lane readback after the node runs) is not claimed here."
-delivers: ["AC1", "AC2", "AC3"]
+summary: "Binds AC1, AC2 and AC3: node_mac_step_surface_effect refuses a step with no listed reason, appends one kind=mac-step row for a listed reason, surfaces each open step once as a MSG to the orchestrator, and never surfaces a closed step. AC4 is bound to the recorded dev-lane reading of one Mac step row and its surfacing MSG, replayed through the node."
+delivers: ["AC1", "AC2", "AC3", "AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -22,6 +22,11 @@ requirements:
     acceptance:
       - id: "AC3"
         statement: "AC3: a step claimed by CLAIM item=mac-step:<id> and closed by a TERMINAL is not surfaced -- falsifier: uv run pytest tests/nodes/node_mac_step_surface_effect -q -k closed_step_not_surfaced fails if it is surfaced"
+  - id: "req-omn27737-dev-lane-reading"
+    statement: "After the node runs on the dev lane, the ledger holds a kind=mac-step row and a surfacing MSG for an open Mac step."
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: integrated: after the node runs on the dev lane, the ledger holds at least one kind=mac-step row and one surfacing MSG for an open Mac step -- falsifier: on the dev lane read back the running ledger with grep -c kind=mac-step after one tick of the node; a count of 0 means fail"
 evidence_requirements:
   - kind: "tests"
     description: "The Mac-step surface tests pass."
@@ -103,4 +108,17 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_mac_step_surface_effect/test_mac_step_surface.py -q -n 0 --no-cov -p no:cacheprovider -k grammar"
+        cwd: "."
+  - id: "dod-omn27737-dev-lane-reading"
+    description: >-
+      AC4, read 2026-12-25T08:40Z on the dev lane after the 08:40:00Z tick of the onex-mac-step-surface unit: 16 rows
+      matched kind=mac-step, of which 1 is the STATUS step row (2026-12-24T02:17:17Z) and 1 the surfacing MSG the unit
+      wrote (2026-12-24T02:46:16Z); no CLAIM had taken the step. A hosted runner cannot reach the dev ledger, so the
+      check does not re-read it: it replays the two recorded rows (tests/fixtures/mac_step_dev_reading) and requires
+      the node to write the recorded MSG from the recorded step row and to send nothing once that MSG is present.
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_mac_step_surface_effect/test_mac_step_surface_dev_reading.py -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
