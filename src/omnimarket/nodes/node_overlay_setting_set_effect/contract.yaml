@@ -608,6 +608,27 @@ settable_settings:
     path: required_local_model
     document_model: "omnimarket.models.overlay_documents.model_delegation_health_overlay:ModelDelegationHealthOverlay"
     first_document: {schema_version: 1}
+  # OMN-18925: the model failure share alarm's bound, window and read limit. Set required_local_model first.
+  - overlay_id: node_delegation_health_compute
+    loader_asserted: false
+    key: model_failure_share_percent
+    path: model_failure_share_percent
+    document_model: "omnimarket.models.overlay_documents.model_delegation_health_overlay:ModelDelegationHealthOverlay"
+  - overlay_id: node_delegation_health_compute
+    loader_asserted: false
+    key: model_failure_min_attempts
+    path: model_failure_min_attempts
+    document_model: "omnimarket.models.overlay_documents.model_delegation_health_overlay:ModelDelegationHealthOverlay"
+  - overlay_id: node_delegation_health_compute
+    loader_asserted: false
+    key: model_failure_window_minutes
+    path: model_failure_window_minutes
+    document_model: "omnimarket.models.overlay_documents.model_delegation_health_overlay:ModelDelegationHealthOverlay"
+  - overlay_id: node_delegation_health_compute
+    loader_asserted: false
+    key: model_failure_row_limit
+    path: model_failure_row_limit
+    document_model: "omnimarket.models.overlay_documents.model_delegation_health_overlay:ModelDelegationHealthOverlay"
   # OMN-24901: the file the prove-running workflow keeps each merge sha it has read in, so a retried read step resumes. Empty (the
   # default) keeps no file. The hosts record is the store's, so a set needs that record; the value is a path and holds no secret.
   - overlay_id: node_prove_running_workflow
