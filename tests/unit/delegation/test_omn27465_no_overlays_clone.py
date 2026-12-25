@@ -224,9 +224,7 @@ def test_secret_references_absent_from_the_store_are_empty(
     assert searched_roots == []
 
 
-_LOOPBACK = (
-    "http://127.0.0.1:18742/v1/chat/completions"  # url-authority-ok: test loopback
-)
+_CUSTOMER_ENDPOINT = "https://customer.example.com/v1/chat/completions"
 _ANSWER = (
     "### ANSWER\n"
     "The sky is blue because Rayleigh scattering by air molecules scatters "
@@ -257,7 +255,7 @@ async def test_customer_path_runs_without_overlays_clone_delegation_is_answered(
     declaration.write_text(
         "backends:\n"
         "  - backend_id: local-coder\n"
-        f'    endpoint_url: "{_LOOPBACK}"\n'
+        f'    endpoint_url: "{_CUSTOMER_ENDPOINT}"\n'
         '    model_name: "customer-local-model"\n',
         encoding="utf-8",
     )
