@@ -1012,6 +1012,8 @@ class OnexApp(ToastApp):
 
     def _write(self, text: str | Text, kind: str = "") -> Text | str:
         """Write one line to the main log, and return it so a tab can show it too."""
+        if not self.is_running:  # a read can end after onex closed its screens
+            return text
         self._main().query_one("#output", OutputPane).write(text, kind=kind)
         if not self._started:  # the start screen makes room for it
             self.call_after_refresh(self._layout)
