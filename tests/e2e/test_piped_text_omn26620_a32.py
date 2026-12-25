@@ -36,6 +36,7 @@ from typing import Any
 
 import pytest
 
+from tests.e2e.onex_terminal import takes_at_most
 from tests.e2e.test_answer_in_parts_omn26620_a30 import _ONEX, TASK, _Machine, _Model
 from tests.e2e.test_follow_up_omn26620_a30 import _files_with
 from tests.e2e.test_only_own_models_omn26620_a32 import _add_provider
@@ -204,7 +205,7 @@ def test_ac208_a_text_that_is_too_long_for_the_model_is_said_to_be_that(
     machine: _Machine, model: _Model
 ) -> None:
     """T8: the model is there, and the next task finds it."""
-    model.takes = 8_000
+    takes_at_most(model, 8_000)
     run = _run(machine, TASK, "-", piped=LONG)
     said = run.stderr.decode()
     assert run.returncode == 1, said
@@ -231,7 +232,7 @@ def test_ac208_the_next_model_gets_a_text_that_is_too_long_for_the_first(
     theirs = _Model("their-model")
     try:
         _add_provider(machine, theirs)
-        theirs.takes = 8_000
+        takes_at_most(theirs, 8_000)
         run = _run(machine, TASK, "-", piped=LONG)
         assert run.returncode == 0, run.stderr[-2000:]
         assert LONG.decode() in _said(model)

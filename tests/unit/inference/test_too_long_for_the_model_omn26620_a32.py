@@ -158,13 +158,22 @@ def test_ac208_another_refusal_is_not_too_long(
 @pytest.mark.parametrize(
     "message",
     [
-        "This model's maximum context length is 8192 tokens. However, you requested 8192 "
-        "output tokens and your prompt contains at least 400 input tokens, for a total "
-        "of at least 8592 tokens.",
-        "This model's maximum context length is 8192 tokens. However, you requested 8592 "
-        "tokens (400 in the messages, 8192 in the completion).",
-        "'max_tokens' is too large: 8192. This model's maximum context length is 8192 "
-        "tokens and your request has 400 input tokens.",
+        pytest.param(
+            "This model's maximum context length is 8192 tokens. However, you requested "
+            "8192 output tokens and your prompt contains at least 400 input tokens, for a "
+            "total of at least 8592 tokens.",
+            id="no room for the output",
+        ),
+        pytest.param(
+            "This model's maximum context length is 8192 tokens. However, you requested "
+            "8592 tokens (400 in the messages, 8192 in the completion).",
+            id="no room for the completion",
+        ),
+        pytest.param(
+            "'max_tokens' is too large: 8192. This model's maximum context length is 8192 "
+            "tokens and your request has 400 input tokens.",
+            id="max_tokens is too large",
+        ),
     ],
 )
 def test_ac208_a_model_without_room_for_an_answer_does_not_blame_the_task(

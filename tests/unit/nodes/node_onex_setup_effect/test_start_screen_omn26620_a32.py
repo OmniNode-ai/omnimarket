@@ -152,6 +152,9 @@ async def test_ac217_setup_outcomes_and_prompt_are_whole(
         await _started(pilot, app)
         if printed:
             app._write(newer)
+            assert await until(pilot, lambda: newer in screen_text(app)), screen_text(
+                app
+            )
             await settle(pilot, 6)
         rows = _rows(app)
         shown = "\n".join(rows)

@@ -1,10 +1,12 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The real onex TUI in a real terminal, for the tests that press its keys (OMN-26620)."""
+"""What the end-to-end tests of onex share (OMN-26620): the real onex TUI in a real
+terminal, for the tests that press its keys, and a model server with a small window."""
 
 from __future__ import annotations
 
 import fcntl
+import json
 import os
 import pty
 import re
@@ -13,15 +15,33 @@ import struct
 import subprocess
 import termios
 import time
+from typing import Any
 
-from tests.e2e.test_answer_in_parts_omn26620_a30 import _ONEX, _Machine
+from tests.e2e.test_answer_in_parts_omn26620_a30 import _ONEX, _Machine, _Model
 
-__all__ = ["OnexTerminal"]
+__all__ = ["OnexTerminal", "takes_at_most"]
 
 #: What a terminal gets besides letters.
 _CONTROL = re.compile(r"\x1b(?:\[[0-9;?<>=]*[ -/]*[@-~]|\][^\x07]*\x07|[ -/]*[0-~])")
 #: The TUI gives the terminal its own screen back.
 _LEFT = "\x1b[?1049l"
+
+
+def takes_at_most(model: _Model, size: int) -> None:
+    """From now on this model server refuses a request of more bytes, in the words of vLLM."""
+    handler: Any = model._server.RequestHandlerClass
+    answer = handler.do_POST
+
+    def post(self: Any) -> None:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= size:
+            answer(self)
+            return
+        model.asked.append(json.loads(self.rfile.read(length)))
+        words = "This model's maximum context length is 8192 tokens."
+        self._whole({"error": {"message": words, "code": 400}}, 400)
+
+    handler.do_POST = post
 
 
 class OnexTerminal:

@@ -251,7 +251,7 @@ def script(shell: str, group: click.Group) -> str:
 
 
 _HELP: Final = "\n\n".join(
-    [
+    (
         "Print a script that lets Tab finish onex's commands.",
         *(
             "\b\n" + "\n".join([f"{shell}:", *(f"  {line}" for line in lines)])
@@ -259,7 +259,7 @@ _HELP: Final = "\n\n".join(
         ),
         "Then open a new terminal window. After an update of onex, run the first line "
         "again.",
-    ]
+    )
 )
 
 

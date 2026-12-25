@@ -55,8 +55,6 @@ class _Model:
     def __init__(self, name: str = MODEL, way: str = "parts") -> None:
         self.name, self.way = name, way
         self.asked: list[dict[str, Any]] = []
-        #: The longest request that it takes, in bytes. None: any.
-        self.takes: int | None = None
         #: The second half of an answer in parts waits for this.
         self.go_on = threading.Event()
         self.go_on.set()
@@ -83,10 +81,7 @@ class _Model:
                 sent = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 asked = json.loads(sent)
                 owner.asked.append(asked)
-                if owner.takes is not None and len(sent) > owner.takes:
-                    words = "This model's maximum context length is 8192 tokens."
-                    self._whole({"error": {"message": words, "code": 400}}, 400)
-                elif asked.get("stream") and owner.way == "refuses":
+                if asked.get("stream") and owner.way == "refuses":
                     said = {"error": {"message": "stream is not supported here"}}
                     self._whole(said, 400)
                 elif asked.get("stream") and owner.way != "whole":

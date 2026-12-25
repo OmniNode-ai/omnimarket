@@ -16,7 +16,7 @@ from collections.abc import Callable
 
 import pytest
 
-from tests.e2e.onex_terminal import OnexTerminal
+from tests.e2e.onex_terminal import OnexTerminal, takes_at_most
 from tests.e2e.test_answer_in_parts_omn26620_a30 import (
     _Machine,
     _Model,
@@ -65,7 +65,7 @@ def test_ac207_a_paste_that_is_too_long_for_the_model_comes_back(
     """P3: the next task goes to the same model."""
     asked = model()
     machine.add(asked)
-    asked.takes = 8_000
+    takes_at_most(asked, 8_000)
     onex = OnexTerminal(machine)
     try:
         onex.wait("ctrl+c quit")

@@ -57,7 +57,6 @@ from tests.unit.nodes.node_onex_setup_effect.test_config_providers_table import 
 
 #: A name replaced in cli_tui is replaced in every file of the onex TUI (OMN-26620 AC203).
 monkeypatch = tui_parts.monkeypatch
-tasks_begin_at_once = tui_parts.tasks_begin_at_once
 
 _GO_CHAT = "https://opencode.ai/inference/go/openai/v1/chat/completions"
 _OPENROUTER_CHAT = "https://openrouter.ai/api/v1/chat/completions"

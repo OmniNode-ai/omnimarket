@@ -204,7 +204,7 @@ async def test_ac162_l_shows_each_service_log_under_onex_names() -> None:
         RUNNING,
         **{
             "stack logs": "Database\ndatabase system is ready to accept connections"
-            "\n\nMessage server\nredpanda started"
+            "\n\nEvent bus\nredpanda started"
         },
     )
     made = app(backend)
@@ -217,7 +217,7 @@ async def test_ac162_l_shows_each_service_log_under_onex_names() -> None:
     # One `onex stack logs`: the onex CLI names both services itself (AC162).
     assert _stack_calls(backend).count(tuple(tui_design().docker.logs)) == 1
     assert "Database" in text
-    assert "Message server" in text
+    assert "Event bus" in text
     assert "ready to accept connections" in text
 
 

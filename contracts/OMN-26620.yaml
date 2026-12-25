@@ -530,7 +530,7 @@ dod_evidence:
   - AC188
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pages_without_numbers_omn26620_a31.py -k ac188 -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pages_without_numbers_omn26620_a31.py tests/unit/nodes/node_onex_setup_effect/test_first_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_start_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_local_window_fits_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_open_cloud_dashboard_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_kept_task_omn26620_a30.py -k 'the_top_line_counts_no_tasks or delegation_shows_the_switch or the_dashboard_link_opens or the_dashboard_page_shows_its_state or the_cloud_dashboard_is_a_link or metering_prints_the_numbers or the_task_runs_once_after or leaving_without_a_model or a_task_typed_before_the_setup or a_task_refused_before_the_setup or the_window_and_its_message_fit or the_only_model_of_a_server or c_opens_the_address or logo_and_three_ways or the_logo_stays_until or setup_outcomes_and_prompt or the_down_key_puts_in or the_file_of_the_offered_task or without_a_file_to_name' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac189
@@ -569,7 +569,7 @@ dod_evidence:
   - AC191
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_kept_task_omn26620_a30.py -k ac191 -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pages_without_numbers_omn26620_a31.py tests/unit/nodes/node_onex_setup_effect/test_first_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_start_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_local_window_fits_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_open_cloud_dashboard_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_kept_task_omn26620_a30.py -k 'the_top_line_counts_no_tasks or delegation_shows_the_switch or the_dashboard_link_opens or the_dashboard_page_shows_its_state or the_cloud_dashboard_is_a_link or metering_prints_the_numbers or the_task_runs_once_after or leaving_without_a_model or a_task_typed_before_the_setup or a_task_refused_before_the_setup or the_window_and_its_message_fit or the_only_model_of_a_server or c_opens_the_address or logo_and_three_ways or the_logo_stays_until or setup_outcomes_and_prompt or the_down_key_puts_in or the_file_of_the_offered_task or without_a_file_to_name' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac192
@@ -589,7 +589,7 @@ dod_evidence:
   - AC193
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/cli/test_front_door_omn26620_a30.py -k ac193 -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/cli/test_front_door_omn26620_a30.py tests/unit/cli/test_piped_sign_omn26620_a32.py tests/unit/cli/test_one_model_omn26620_a32.py tests/unit/cli/test_dates_and_money_omn26620_a32.py tests/unit/cli/test_models_help_omn26620_a32.py tests/unit/cli/test_completion_omn26620_a32.py tests/unit/cli/test_only_own_models_omn26620_a32.py tests/unit/inference/test_too_long_for_the_model_omn26620_a32.py tests/unit/delegation/test_end_of_ladder.py tests/unit/nodes/node_event_emit_effect/test_many_events_omn26620_a32.py -k 'ac193 or ac194 or ac208 or the_only_model_gets_the_whole_time or with_two_models or the_next_task_asks_the_only_model or ac214 or storing_one_event_opens_none or the_limits_still_hold or the_limits_in_bytes or ac220 or ac224 or ac225' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac194
@@ -599,7 +599,7 @@ dod_evidence:
   - AC194
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/cli/test_front_door_omn26620_a30.py -k ac194 -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/cli/test_front_door_omn26620_a30.py tests/unit/cli/test_piped_sign_omn26620_a32.py tests/unit/cli/test_one_model_omn26620_a32.py tests/unit/cli/test_dates_and_money_omn26620_a32.py tests/unit/cli/test_models_help_omn26620_a32.py tests/unit/cli/test_completion_omn26620_a32.py tests/unit/cli/test_only_own_models_omn26620_a32.py tests/unit/inference/test_too_long_for_the_model_omn26620_a32.py tests/unit/delegation/test_end_of_ladder.py tests/unit/nodes/node_event_emit_effect/test_many_events_omn26620_a32.py -k 'ac193 or ac194 or ac208 or the_only_model_gets_the_whole_time or with_two_models or the_next_task_asks_the_only_model or ac214 or storing_one_event_opens_none or the_limits_still_hold or the_limits_in_bytes or ac220 or ac224 or ac225' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac195
@@ -679,7 +679,10 @@ dod_evidence:
   - AC201
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/e2e/test_follow_up_omn26620_a30.py tests/unit/handlers/test_task_context_omn26620_a30.py tests/unit/nodes/node_delegate_skill_orchestrator/test_follow_up_next_provider_omn26620_a30.py tests/unit/nodes/node_onex_setup_effect/test_conversation_omn26620_a30.py -k ac201 -q -n 4 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pasted_text_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_esc_cancels_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_earlier_tasks_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_where_the_text_went_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_copy_answer_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_doctor_unused_parts_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_goodbye_line_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_feedback_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_conversation_omn26620_a30.py tests/unit/handlers/test_task_context_omn26620_a30.py tests/unit/nodes/node_delegate_skill_orchestrator/test_follow_up_next_provider_omn26620_a30.py -k 'a_new_task_goes_alone or a_follow_up_goes_with_the_answer or clear_starts_afresh or after_a_refused_follow_up or here_and_the_cloud_hear_nothing or a_task_too_long_for_every_model or the_task_before_it_and_its_answer or the_oldest_are_left_out_first or an_answer_that_is_too_long or who_may_get_the_earlier_answers or the_provider_that_answered_gets or none_of_several_providers or a_part_of_a_task_goes or what_goes_along_counts or five_lines_stand_as_one_mark or two_texts_have_two_names or is_taken_out_with_one_key or one_esc_cancels_the_running_task or an_address_says_where_it_is or the_result_line_says_where or code_stands_on_the_background or ctrl_y_copies_the_newest or the_copy_program_of_the_system or pbcopy_is_told or the_window_names_every_place or every_place_of_a_past_task or one_press_keeps_every_task or someone_signed_in_reads or the_whole_window_is_on or the_tasks_are_counted_after or parts_nobody_uses_are_one_line or a_part_that_fails_or_works or without_an_account_the_cloud or the_docker_page_says_what or the_page_holds_the_version or the_issue_is_written_where or up_walks_from_today or the_first_press_after or without_a_history_today' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_follow_up_omn26620_a30.py tests/e2e/test_paste_into_onex_omn26620_a32.py tests/e2e/test_piped_text_omn26620_a32.py tests/e2e/test_only_own_models_omn26620_a32.py tests/e2e/test_onex_update_keeps_onex_omn26620_e2e.py tests/e2e/test_onex_install_keeps_onex_omn26620_e2e.py tests/unit/nodes/node_onex_setup_effect/test_tui_update_command_omn25070.py tests/unit/nodes/node_onex_setup_effect/test_tui_sign_in_typed_update_omn25070.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'the_model_gets_the_task_before or five_pasted_lines_reach or a_file_goes_along_with or too_much_text_is_refused or bytes_that_are_no_text or after_the_switch_no_provider or a_stopped_update_leaves or a_stopped_install_leaves or a_new_version_that_cannot_start or a_message_names_the_onex or command_and_installer_name_the_step or the_bar_moves_with_what_arrives or a_long_wait_is_explained or an_update_that_runs_at_the_same_time or esc_and_ctrl_c_stop_the_update or the_tui_names_the_step or the_first_screen_says_why' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac202
@@ -719,7 +722,7 @@ dod_evidence:
   - AC205
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pages_without_numbers_omn26620_a31.py -k ac205 -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pages_without_numbers_omn26620_a31.py tests/unit/nodes/node_onex_setup_effect/test_first_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_start_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_local_window_fits_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_open_cloud_dashboard_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_kept_task_omn26620_a30.py -k 'the_top_line_counts_no_tasks or delegation_shows_the_switch or the_dashboard_link_opens or the_dashboard_page_shows_its_state or the_cloud_dashboard_is_a_link or metering_prints_the_numbers or the_task_runs_once_after or leaving_without_a_model or a_task_typed_before_the_setup or a_task_refused_before_the_setup or the_window_and_its_message_fit or the_only_model_of_a_server or c_opens_the_address or logo_and_three_ways or the_logo_stays_until or setup_outcomes_and_prompt or the_down_key_puts_in or the_file_of_the_offered_task or without_a_file_to_name' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac206
@@ -729,7 +732,7 @@ dod_evidence:
   - AC206
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pages_without_numbers_omn26620_a31.py -k ac206 -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pages_without_numbers_omn26620_a31.py tests/unit/nodes/node_onex_setup_effect/test_first_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_start_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_local_window_fits_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_open_cloud_dashboard_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_kept_task_omn26620_a30.py -k 'the_top_line_counts_no_tasks or delegation_shows_the_switch or the_dashboard_link_opens or the_dashboard_page_shows_its_state or the_cloud_dashboard_is_a_link or metering_prints_the_numbers or the_task_runs_once_after or leaving_without_a_model or a_task_typed_before_the_setup or a_task_refused_before_the_setup or the_window_and_its_message_fit or the_only_model_of_a_server or c_opens_the_address or logo_and_three_ways or the_logo_stays_until or setup_outcomes_and_prompt or the_down_key_puts_in or the_file_of_the_offered_task or without_a_file_to_name' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac207
@@ -739,7 +742,10 @@ dod_evidence:
   - AC207
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pasted_text_omn26620_a32.py tests/e2e/test_paste_into_onex_omn26620_a32.py -k ac207 -q -n 4 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pasted_text_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_esc_cancels_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_earlier_tasks_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_where_the_text_went_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_copy_answer_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_doctor_unused_parts_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_goodbye_line_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_feedback_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_conversation_omn26620_a30.py tests/unit/handlers/test_task_context_omn26620_a30.py tests/unit/nodes/node_delegate_skill_orchestrator/test_follow_up_next_provider_omn26620_a30.py -k 'a_new_task_goes_alone or a_follow_up_goes_with_the_answer or clear_starts_afresh or after_a_refused_follow_up or here_and_the_cloud_hear_nothing or a_task_too_long_for_every_model or the_task_before_it_and_its_answer or the_oldest_are_left_out_first or an_answer_that_is_too_long or who_may_get_the_earlier_answers or the_provider_that_answered_gets or none_of_several_providers or a_part_of_a_task_goes or what_goes_along_counts or five_lines_stand_as_one_mark or two_texts_have_two_names or is_taken_out_with_one_key or one_esc_cancels_the_running_task or an_address_says_where_it_is or the_result_line_says_where or code_stands_on_the_background or ctrl_y_copies_the_newest or the_copy_program_of_the_system or pbcopy_is_told or the_window_names_every_place or every_place_of_a_past_task or one_press_keeps_every_task or someone_signed_in_reads or the_whole_window_is_on or the_tasks_are_counted_after or parts_nobody_uses_are_one_line or a_part_that_fails_or_works or without_an_account_the_cloud or the_docker_page_says_what or the_page_holds_the_version or the_issue_is_written_where or up_walks_from_today or the_first_press_after or without_a_history_today' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_follow_up_omn26620_a30.py tests/e2e/test_paste_into_onex_omn26620_a32.py tests/e2e/test_piped_text_omn26620_a32.py tests/e2e/test_only_own_models_omn26620_a32.py tests/e2e/test_onex_update_keeps_onex_omn26620_e2e.py tests/e2e/test_onex_install_keeps_onex_omn26620_e2e.py tests/unit/nodes/node_onex_setup_effect/test_tui_update_command_omn25070.py tests/unit/nodes/node_onex_setup_effect/test_tui_sign_in_typed_update_omn25070.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'the_model_gets_the_task_before or five_pasted_lines_reach or a_file_goes_along_with or too_much_text_is_refused or bytes_that_are_no_text or after_the_switch_no_provider or a_stopped_update_leaves or a_stopped_install_leaves or a_new_version_that_cannot_start or a_message_names_the_onex or command_and_installer_name_the_step or the_bar_moves_with_what_arrives or a_long_wait_is_explained or an_update_that_runs_at_the_same_time or esc_and_ctrl_c_stop_the_update or the_tui_names_the_step or the_first_screen_says_why' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac208
@@ -749,10 +755,10 @@ dod_evidence:
   - AC208
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/cli/test_piped_sign_omn26620_a32.py tests/unit/inference/test_too_long_for_the_model_omn26620_a32.py tests/unit/delegation/test_end_of_ladder.py -k ac208 -q -n 4 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/cli/test_front_door_omn26620_a30.py tests/unit/cli/test_piped_sign_omn26620_a32.py tests/unit/cli/test_one_model_omn26620_a32.py tests/unit/cli/test_dates_and_money_omn26620_a32.py tests/unit/cli/test_models_help_omn26620_a32.py tests/unit/cli/test_completion_omn26620_a32.py tests/unit/cli/test_only_own_models_omn26620_a32.py tests/unit/inference/test_too_long_for_the_model_omn26620_a32.py tests/unit/delegation/test_end_of_ladder.py tests/unit/nodes/node_event_emit_effect/test_many_events_omn26620_a32.py -k 'ac193 or ac194 or ac208 or the_only_model_gets_the_whole_time or with_two_models or the_next_task_asks_the_only_model or ac214 or storing_one_event_opens_none or the_limits_still_hold or the_limits_in_bytes or ac220 or ac224 or ac225' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
   - check_type: test_passes
-    check_value: uv run pytest tests/e2e/test_piped_text_omn26620_a32.py -k ac208 -q -n 4 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/e2e/test_follow_up_omn26620_a30.py tests/e2e/test_paste_into_onex_omn26620_a32.py tests/e2e/test_piped_text_omn26620_a32.py tests/e2e/test_only_own_models_omn26620_a32.py tests/e2e/test_onex_update_keeps_onex_omn26620_e2e.py tests/e2e/test_onex_install_keeps_onex_omn26620_e2e.py tests/unit/nodes/node_onex_setup_effect/test_tui_update_command_omn25070.py tests/unit/nodes/node_onex_setup_effect/test_tui_sign_in_typed_update_omn25070.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'the_model_gets_the_task_before or five_pasted_lines_reach or a_file_goes_along_with or too_much_text_is_refused or bytes_that_are_no_text or after_the_switch_no_provider or a_stopped_update_leaves or a_stopped_install_leaves or a_new_version_that_cannot_start or a_message_names_the_onex or command_and_installer_name_the_step or the_bar_moves_with_what_arrives or a_long_wait_is_explained or an_update_that_runs_at_the_same_time or esc_and_ctrl_c_stop_the_update or the_tui_names_the_step or the_first_screen_says_why' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac209
@@ -762,7 +768,7 @@ dod_evidence:
   - AC209
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/cli/test_one_model_omn26620_a32.py -k ac209 -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/cli/test_front_door_omn26620_a30.py tests/unit/cli/test_piped_sign_omn26620_a32.py tests/unit/cli/test_one_model_omn26620_a32.py tests/unit/cli/test_dates_and_money_omn26620_a32.py tests/unit/cli/test_models_help_omn26620_a32.py tests/unit/cli/test_completion_omn26620_a32.py tests/unit/cli/test_only_own_models_omn26620_a32.py tests/unit/inference/test_too_long_for_the_model_omn26620_a32.py tests/unit/delegation/test_end_of_ladder.py tests/unit/nodes/node_event_emit_effect/test_many_events_omn26620_a32.py -k 'ac193 or ac194 or ac208 or the_only_model_gets_the_whole_time or with_two_models or the_next_task_asks_the_only_model or ac214 or storing_one_event_opens_none or the_limits_still_hold or the_limits_in_bytes or ac220 or ac224 or ac225' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac210
@@ -772,7 +778,7 @@ dod_evidence:
   - AC210
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_esc_cancels_omn26620_a32.py -k ac210 -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pasted_text_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_esc_cancels_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_earlier_tasks_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_where_the_text_went_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_copy_answer_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_doctor_unused_parts_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_goodbye_line_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_feedback_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_conversation_omn26620_a30.py tests/unit/handlers/test_task_context_omn26620_a30.py tests/unit/nodes/node_delegate_skill_orchestrator/test_follow_up_next_provider_omn26620_a30.py -k 'a_new_task_goes_alone or a_follow_up_goes_with_the_answer or clear_starts_afresh or after_a_refused_follow_up or here_and_the_cloud_hear_nothing or a_task_too_long_for_every_model or the_task_before_it_and_its_answer or the_oldest_are_left_out_first or an_answer_that_is_too_long or who_may_get_the_earlier_answers or the_provider_that_answered_gets or none_of_several_providers or a_part_of_a_task_goes or what_goes_along_counts or five_lines_stand_as_one_mark or two_texts_have_two_names or is_taken_out_with_one_key or one_esc_cancels_the_running_task or an_address_says_where_it_is or the_result_line_says_where or code_stands_on_the_background or ctrl_y_copies_the_newest or the_copy_program_of_the_system or pbcopy_is_told or the_window_names_every_place or every_place_of_a_past_task or one_press_keeps_every_task or someone_signed_in_reads or the_whole_window_is_on or the_tasks_are_counted_after or parts_nobody_uses_are_one_line or a_part_that_fails_or_works or without_an_account_the_cloud or the_docker_page_says_what or the_page_holds_the_version or the_issue_is_written_where or up_walks_from_today or the_first_press_after or without_a_history_today' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac211
@@ -782,7 +788,7 @@ dod_evidence:
   - AC211
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/cli/test_one_model_omn26620_a32.py -k ac211 -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/cli/test_front_door_omn26620_a30.py tests/unit/cli/test_piped_sign_omn26620_a32.py tests/unit/cli/test_one_model_omn26620_a32.py tests/unit/cli/test_dates_and_money_omn26620_a32.py tests/unit/cli/test_models_help_omn26620_a32.py tests/unit/cli/test_completion_omn26620_a32.py tests/unit/cli/test_only_own_models_omn26620_a32.py tests/unit/inference/test_too_long_for_the_model_omn26620_a32.py tests/unit/delegation/test_end_of_ladder.py tests/unit/nodes/node_event_emit_effect/test_many_events_omn26620_a32.py -k 'ac193 or ac194 or ac208 or the_only_model_gets_the_whole_time or with_two_models or the_next_task_asks_the_only_model or ac214 or storing_one_event_opens_none or the_limits_still_hold or the_limits_in_bytes or ac220 or ac224 or ac225' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac212
@@ -792,7 +798,7 @@ dod_evidence:
   - AC212
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_local_window_fits_omn26620_a32.py -k ac212 -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pages_without_numbers_omn26620_a31.py tests/unit/nodes/node_onex_setup_effect/test_first_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_start_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_local_window_fits_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_open_cloud_dashboard_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_kept_task_omn26620_a30.py -k 'the_top_line_counts_no_tasks or delegation_shows_the_switch or the_dashboard_link_opens or the_dashboard_page_shows_its_state or the_cloud_dashboard_is_a_link or metering_prints_the_numbers or the_task_runs_once_after or leaving_without_a_model or a_task_typed_before_the_setup or a_task_refused_before_the_setup or the_window_and_its_message_fit or the_only_model_of_a_server or c_opens_the_address or logo_and_three_ways or the_logo_stays_until or setup_outcomes_and_prompt or the_down_key_puts_in or the_file_of_the_offered_task or without_a_file_to_name' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac213
@@ -802,7 +808,7 @@ dod_evidence:
   - AC213
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_open_cloud_dashboard_omn26620_a32.py -k ac213 -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pages_without_numbers_omn26620_a31.py tests/unit/nodes/node_onex_setup_effect/test_first_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_start_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_local_window_fits_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_open_cloud_dashboard_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_kept_task_omn26620_a30.py -k 'the_top_line_counts_no_tasks or delegation_shows_the_switch or the_dashboard_link_opens or the_dashboard_page_shows_its_state or the_cloud_dashboard_is_a_link or metering_prints_the_numbers or the_task_runs_once_after or leaving_without_a_model or a_task_typed_before_the_setup or a_task_refused_before_the_setup or the_window_and_its_message_fit or the_only_model_of_a_server or c_opens_the_address or logo_and_three_ways or the_logo_stays_until or setup_outcomes_and_prompt or the_down_key_puts_in or the_file_of_the_offered_task or without_a_file_to_name' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac214
@@ -812,7 +818,7 @@ dod_evidence:
   - AC214
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/cli/test_dates_and_money_omn26620_a32.py -k ac214 -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/cli/test_front_door_omn26620_a30.py tests/unit/cli/test_piped_sign_omn26620_a32.py tests/unit/cli/test_one_model_omn26620_a32.py tests/unit/cli/test_dates_and_money_omn26620_a32.py tests/unit/cli/test_models_help_omn26620_a32.py tests/unit/cli/test_completion_omn26620_a32.py tests/unit/cli/test_only_own_models_omn26620_a32.py tests/unit/inference/test_too_long_for_the_model_omn26620_a32.py tests/unit/delegation/test_end_of_ladder.py tests/unit/nodes/node_event_emit_effect/test_many_events_omn26620_a32.py -k 'ac193 or ac194 or ac208 or the_only_model_gets_the_whole_time or with_two_models or the_next_task_asks_the_only_model or ac214 or storing_one_event_opens_none or the_limits_still_hold or the_limits_in_bytes or ac220 or ac224 or ac225' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac215
@@ -822,7 +828,7 @@ dod_evidence:
   - AC215
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_event_emit_effect/test_many_events_omn26620_a32.py -k ac215 -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/cli/test_front_door_omn26620_a30.py tests/unit/cli/test_piped_sign_omn26620_a32.py tests/unit/cli/test_one_model_omn26620_a32.py tests/unit/cli/test_dates_and_money_omn26620_a32.py tests/unit/cli/test_models_help_omn26620_a32.py tests/unit/cli/test_completion_omn26620_a32.py tests/unit/cli/test_only_own_models_omn26620_a32.py tests/unit/inference/test_too_long_for_the_model_omn26620_a32.py tests/unit/delegation/test_end_of_ladder.py tests/unit/nodes/node_event_emit_effect/test_many_events_omn26620_a32.py -k 'ac193 or ac194 or ac208 or the_only_model_gets_the_whole_time or with_two_models or the_next_task_asks_the_only_model or ac214 or storing_one_event_opens_none or the_limits_still_hold or the_limits_in_bytes or ac220 or ac224 or ac225' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac216
@@ -832,7 +838,7 @@ dod_evidence:
   - AC216
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_first_screen_omn26620_a32.py -k ac216 -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pages_without_numbers_omn26620_a31.py tests/unit/nodes/node_onex_setup_effect/test_first_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_start_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_local_window_fits_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_open_cloud_dashboard_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_kept_task_omn26620_a30.py -k 'the_top_line_counts_no_tasks or delegation_shows_the_switch or the_dashboard_link_opens or the_dashboard_page_shows_its_state or the_cloud_dashboard_is_a_link or metering_prints_the_numbers or the_task_runs_once_after or leaving_without_a_model or a_task_typed_before_the_setup or a_task_refused_before_the_setup or the_window_and_its_message_fit or the_only_model_of_a_server or c_opens_the_address or logo_and_three_ways or the_logo_stays_until or setup_outcomes_and_prompt or the_down_key_puts_in or the_file_of_the_offered_task or without_a_file_to_name' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac217
@@ -842,7 +848,7 @@ dod_evidence:
   - AC217
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_start_screen_omn26620_a32.py -k ac217 -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pages_without_numbers_omn26620_a31.py tests/unit/nodes/node_onex_setup_effect/test_first_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_start_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_local_window_fits_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_open_cloud_dashboard_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_kept_task_omn26620_a30.py -k 'the_top_line_counts_no_tasks or delegation_shows_the_switch or the_dashboard_link_opens or the_dashboard_page_shows_its_state or the_cloud_dashboard_is_a_link or metering_prints_the_numbers or the_task_runs_once_after or leaving_without_a_model or a_task_typed_before_the_setup or a_task_refused_before_the_setup or the_window_and_its_message_fit or the_only_model_of_a_server or c_opens_the_address or logo_and_three_ways or the_logo_stays_until or setup_outcomes_and_prompt or the_down_key_puts_in or the_file_of_the_offered_task or without_a_file_to_name' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac218
@@ -852,7 +858,7 @@ dod_evidence:
   - AC218
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_where_the_text_went_omn26620_a32.py tests/e2e/test_where_the_text_went_omn26620_a32.py -k ac218 -q -n 4 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pasted_text_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_esc_cancels_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_earlier_tasks_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_where_the_text_went_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_copy_answer_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_doctor_unused_parts_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_goodbye_line_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_feedback_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_conversation_omn26620_a30.py tests/unit/handlers/test_task_context_omn26620_a30.py tests/unit/nodes/node_delegate_skill_orchestrator/test_follow_up_next_provider_omn26620_a30.py -k 'a_new_task_goes_alone or a_follow_up_goes_with_the_answer or clear_starts_afresh or after_a_refused_follow_up or here_and_the_cloud_hear_nothing or a_task_too_long_for_every_model or the_task_before_it_and_its_answer or the_oldest_are_left_out_first or an_answer_that_is_too_long or who_may_get_the_earlier_answers or the_provider_that_answered_gets or none_of_several_providers or a_part_of_a_task_goes or what_goes_along_counts or five_lines_stand_as_one_mark or two_texts_have_two_names or is_taken_out_with_one_key or one_esc_cancels_the_running_task or an_address_says_where_it_is or the_result_line_says_where or code_stands_on_the_background or ctrl_y_copies_the_newest or the_copy_program_of_the_system or pbcopy_is_told or the_window_names_every_place or every_place_of_a_past_task or one_press_keeps_every_task or someone_signed_in_reads or the_whole_window_is_on or the_tasks_are_counted_after or parts_nobody_uses_are_one_line or a_part_that_fails_or_works or without_an_account_the_cloud or the_docker_page_says_what or the_page_holds_the_version or the_issue_is_written_where or up_walks_from_today or the_first_press_after or without_a_history_today' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac219
@@ -862,7 +868,7 @@ dod_evidence:
   - AC219
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_copy_answer_omn26620_a32.py -k ac219 -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pasted_text_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_esc_cancels_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_earlier_tasks_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_where_the_text_went_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_copy_answer_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_doctor_unused_parts_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_goodbye_line_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_feedback_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_conversation_omn26620_a30.py tests/unit/handlers/test_task_context_omn26620_a30.py tests/unit/nodes/node_delegate_skill_orchestrator/test_follow_up_next_provider_omn26620_a30.py -k 'a_new_task_goes_alone or a_follow_up_goes_with_the_answer or clear_starts_afresh or after_a_refused_follow_up or here_and_the_cloud_hear_nothing or a_task_too_long_for_every_model or the_task_before_it_and_its_answer or the_oldest_are_left_out_first or an_answer_that_is_too_long or who_may_get_the_earlier_answers or the_provider_that_answered_gets or none_of_several_providers or a_part_of_a_task_goes or what_goes_along_counts or five_lines_stand_as_one_mark or two_texts_have_two_names or is_taken_out_with_one_key or one_esc_cancels_the_running_task or an_address_says_where_it_is or the_result_line_says_where or code_stands_on_the_background or ctrl_y_copies_the_newest or the_copy_program_of_the_system or pbcopy_is_told or the_window_names_every_place or every_place_of_a_past_task or one_press_keeps_every_task or someone_signed_in_reads or the_whole_window_is_on or the_tasks_are_counted_after or parts_nobody_uses_are_one_line or a_part_that_fails_or_works or without_an_account_the_cloud or the_docker_page_says_what or the_page_holds_the_version or the_issue_is_written_where or up_walks_from_today or the_first_press_after or without_a_history_today' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac220
@@ -872,10 +878,13 @@ dod_evidence:
   - AC220
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py -k ac220 -q -n 4 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pasted_text_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_esc_cancels_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_earlier_tasks_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_where_the_text_went_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_copy_answer_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_doctor_unused_parts_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_goodbye_line_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_feedback_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_conversation_omn26620_a30.py tests/unit/handlers/test_task_context_omn26620_a30.py tests/unit/nodes/node_delegate_skill_orchestrator/test_follow_up_next_provider_omn26620_a30.py -k 'a_new_task_goes_alone or a_follow_up_goes_with_the_answer or clear_starts_afresh or after_a_refused_follow_up or here_and_the_cloud_hear_nothing or a_task_too_long_for_every_model or the_task_before_it_and_its_answer or the_oldest_are_left_out_first or an_answer_that_is_too_long or who_may_get_the_earlier_answers or the_provider_that_answered_gets or none_of_several_providers or a_part_of_a_task_goes or what_goes_along_counts or five_lines_stand_as_one_mark or two_texts_have_two_names or is_taken_out_with_one_key or one_esc_cancels_the_running_task or an_address_says_where_it_is or the_result_line_says_where or code_stands_on_the_background or ctrl_y_copies_the_newest or the_copy_program_of_the_system or pbcopy_is_told or the_window_names_every_place or every_place_of_a_past_task or one_press_keeps_every_task or someone_signed_in_reads or the_whole_window_is_on or the_tasks_are_counted_after or parts_nobody_uses_are_one_line or a_part_that_fails_or_works or without_an_account_the_cloud or the_docker_page_says_what or the_page_holds_the_version or the_issue_is_written_where or up_walks_from_today or the_first_press_after or without_a_history_today' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/cli/test_only_own_models_omn26620_a32.py tests/e2e/test_only_own_models_omn26620_a32.py -k ac220 -q -n 4 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/cli/test_front_door_omn26620_a30.py tests/unit/cli/test_piped_sign_omn26620_a32.py tests/unit/cli/test_one_model_omn26620_a32.py tests/unit/cli/test_dates_and_money_omn26620_a32.py tests/unit/cli/test_models_help_omn26620_a32.py tests/unit/cli/test_completion_omn26620_a32.py tests/unit/cli/test_only_own_models_omn26620_a32.py tests/unit/inference/test_too_long_for_the_model_omn26620_a32.py tests/unit/delegation/test_end_of_ladder.py tests/unit/nodes/node_event_emit_effect/test_many_events_omn26620_a32.py -k 'ac193 or ac194 or ac208 or the_only_model_gets_the_whole_time or with_two_models or the_next_task_asks_the_only_model or ac214 or storing_one_event_opens_none or the_limits_still_hold or the_limits_in_bytes or ac220 or ac224 or ac225' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_follow_up_omn26620_a30.py tests/e2e/test_paste_into_onex_omn26620_a32.py tests/e2e/test_piped_text_omn26620_a32.py tests/e2e/test_only_own_models_omn26620_a32.py tests/e2e/test_onex_update_keeps_onex_omn26620_e2e.py tests/e2e/test_onex_install_keeps_onex_omn26620_e2e.py tests/unit/nodes/node_onex_setup_effect/test_tui_update_command_omn25070.py tests/unit/nodes/node_onex_setup_effect/test_tui_sign_in_typed_update_omn25070.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'the_model_gets_the_task_before or five_pasted_lines_reach or a_file_goes_along_with or too_much_text_is_refused or bytes_that_are_no_text or after_the_switch_no_provider or a_stopped_update_leaves or a_stopped_install_leaves or a_new_version_that_cannot_start or a_message_names_the_onex or command_and_installer_name_the_step or the_bar_moves_with_what_arrives or a_long_wait_is_explained or an_update_that_runs_at_the_same_time or esc_and_ctrl_c_stop_the_update or the_tui_names_the_step or the_first_screen_says_why' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac221
@@ -885,7 +894,7 @@ dod_evidence:
   - AC221
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_goodbye_line_omn26620_a32.py tests/e2e/test_come_back_omn26620_a32.py -k ac221 -q -n 4 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pasted_text_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_esc_cancels_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_earlier_tasks_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_where_the_text_went_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_copy_answer_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_doctor_unused_parts_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_goodbye_line_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_feedback_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_conversation_omn26620_a30.py tests/unit/handlers/test_task_context_omn26620_a30.py tests/unit/nodes/node_delegate_skill_orchestrator/test_follow_up_next_provider_omn26620_a30.py -k 'a_new_task_goes_alone or a_follow_up_goes_with_the_answer or clear_starts_afresh or after_a_refused_follow_up or here_and_the_cloud_hear_nothing or a_task_too_long_for_every_model or the_task_before_it_and_its_answer or the_oldest_are_left_out_first or an_answer_that_is_too_long or who_may_get_the_earlier_answers or the_provider_that_answered_gets or none_of_several_providers or a_part_of_a_task_goes or what_goes_along_counts or five_lines_stand_as_one_mark or two_texts_have_two_names or is_taken_out_with_one_key or one_esc_cancels_the_running_task or an_address_says_where_it_is or the_result_line_says_where or code_stands_on_the_background or ctrl_y_copies_the_newest or the_copy_program_of_the_system or pbcopy_is_told or the_window_names_every_place or every_place_of_a_past_task or one_press_keeps_every_task or someone_signed_in_reads or the_whole_window_is_on or the_tasks_are_counted_after or parts_nobody_uses_are_one_line or a_part_that_fails_or_works or without_an_account_the_cloud or the_docker_page_says_what or the_page_holds_the_version or the_issue_is_written_where or up_walks_from_today or the_first_press_after or without_a_history_today' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac222
@@ -895,7 +904,7 @@ dod_evidence:
   - AC222
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_doctor_unused_parts_omn26620_a32.py tests/e2e/test_doctor_asks_nobody_omn26620_a32.py -k ac222 -q -n 4 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pasted_text_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_esc_cancels_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_earlier_tasks_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_where_the_text_went_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_copy_answer_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_doctor_unused_parts_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_goodbye_line_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_feedback_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_conversation_omn26620_a30.py tests/unit/handlers/test_task_context_omn26620_a30.py tests/unit/nodes/node_delegate_skill_orchestrator/test_follow_up_next_provider_omn26620_a30.py -k 'a_new_task_goes_alone or a_follow_up_goes_with_the_answer or clear_starts_afresh or after_a_refused_follow_up or here_and_the_cloud_hear_nothing or a_task_too_long_for_every_model or the_task_before_it_and_its_answer or the_oldest_are_left_out_first or an_answer_that_is_too_long or who_may_get_the_earlier_answers or the_provider_that_answered_gets or none_of_several_providers or a_part_of_a_task_goes or what_goes_along_counts or five_lines_stand_as_one_mark or two_texts_have_two_names or is_taken_out_with_one_key or one_esc_cancels_the_running_task or an_address_says_where_it_is or the_result_line_says_where or code_stands_on_the_background or ctrl_y_copies_the_newest or the_copy_program_of_the_system or pbcopy_is_told or the_window_names_every_place or every_place_of_a_past_task or one_press_keeps_every_task or someone_signed_in_reads or the_whole_window_is_on or the_tasks_are_counted_after or parts_nobody_uses_are_one_line or a_part_that_fails_or_works or without_an_account_the_cloud or the_docker_page_says_what or the_page_holds_the_version or the_issue_is_written_where or up_walks_from_today or the_first_press_after or without_a_history_today' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac223
@@ -905,7 +914,7 @@ dod_evidence:
   - AC223
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_doctor_unused_parts_omn26620_a32.py -k ac223 -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pasted_text_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_esc_cancels_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_earlier_tasks_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_where_the_text_went_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_copy_answer_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_doctor_unused_parts_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_goodbye_line_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_feedback_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_conversation_omn26620_a30.py tests/unit/handlers/test_task_context_omn26620_a30.py tests/unit/nodes/node_delegate_skill_orchestrator/test_follow_up_next_provider_omn26620_a30.py -k 'a_new_task_goes_alone or a_follow_up_goes_with_the_answer or clear_starts_afresh or after_a_refused_follow_up or here_and_the_cloud_hear_nothing or a_task_too_long_for_every_model or the_task_before_it_and_its_answer or the_oldest_are_left_out_first or an_answer_that_is_too_long or who_may_get_the_earlier_answers or the_provider_that_answered_gets or none_of_several_providers or a_part_of_a_task_goes or what_goes_along_counts or five_lines_stand_as_one_mark or two_texts_have_two_names or is_taken_out_with_one_key or one_esc_cancels_the_running_task or an_address_says_where_it_is or the_result_line_says_where or code_stands_on_the_background or ctrl_y_copies_the_newest or the_copy_program_of_the_system or pbcopy_is_told or the_window_names_every_place or every_place_of_a_past_task or one_press_keeps_every_task or someone_signed_in_reads or the_whole_window_is_on or the_tasks_are_counted_after or parts_nobody_uses_are_one_line or a_part_that_fails_or_works or without_an_account_the_cloud or the_docker_page_says_what or the_page_holds_the_version or the_issue_is_written_where or up_walks_from_today or the_first_press_after or without_a_history_today' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac224
@@ -915,7 +924,7 @@ dod_evidence:
   - AC224
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/cli/test_models_help_omn26620_a32.py -k ac224 -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/cli/test_front_door_omn26620_a30.py tests/unit/cli/test_piped_sign_omn26620_a32.py tests/unit/cli/test_one_model_omn26620_a32.py tests/unit/cli/test_dates_and_money_omn26620_a32.py tests/unit/cli/test_models_help_omn26620_a32.py tests/unit/cli/test_completion_omn26620_a32.py tests/unit/cli/test_only_own_models_omn26620_a32.py tests/unit/inference/test_too_long_for_the_model_omn26620_a32.py tests/unit/delegation/test_end_of_ladder.py tests/unit/nodes/node_event_emit_effect/test_many_events_omn26620_a32.py -k 'ac193 or ac194 or ac208 or the_only_model_gets_the_whole_time or with_two_models or the_next_task_asks_the_only_model or ac214 or storing_one_event_opens_none or the_limits_still_hold or the_limits_in_bytes or ac220 or ac224 or ac225' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac225
@@ -925,7 +934,7 @@ dod_evidence:
   - AC225
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/cli/test_completion_omn26620_a32.py -k ac225 -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/cli/test_front_door_omn26620_a30.py tests/unit/cli/test_piped_sign_omn26620_a32.py tests/unit/cli/test_one_model_omn26620_a32.py tests/unit/cli/test_dates_and_money_omn26620_a32.py tests/unit/cli/test_models_help_omn26620_a32.py tests/unit/cli/test_completion_omn26620_a32.py tests/unit/cli/test_only_own_models_omn26620_a32.py tests/unit/inference/test_too_long_for_the_model_omn26620_a32.py tests/unit/delegation/test_end_of_ladder.py tests/unit/nodes/node_event_emit_effect/test_many_events_omn26620_a32.py -k 'ac193 or ac194 or ac208 or the_only_model_gets_the_whole_time or with_two_models or the_next_task_asks_the_only_model or ac214 or storing_one_event_opens_none or the_limits_still_hold or the_limits_in_bytes or ac220 or ac224 or ac225' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac226
@@ -935,7 +944,7 @@ dod_evidence:
   - AC226
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_feedback_omn26620_a32.py -k ac226 -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pasted_text_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_esc_cancels_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_earlier_tasks_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_where_the_text_went_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_copy_answer_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_doctor_unused_parts_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_goodbye_line_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_feedback_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_conversation_omn26620_a30.py tests/unit/handlers/test_task_context_omn26620_a30.py tests/unit/nodes/node_delegate_skill_orchestrator/test_follow_up_next_provider_omn26620_a30.py -k 'a_new_task_goes_alone or a_follow_up_goes_with_the_answer or clear_starts_afresh or after_a_refused_follow_up or here_and_the_cloud_hear_nothing or a_task_too_long_for_every_model or the_task_before_it_and_its_answer or the_oldest_are_left_out_first or an_answer_that_is_too_long or who_may_get_the_earlier_answers or the_provider_that_answered_gets or none_of_several_providers or a_part_of_a_task_goes or what_goes_along_counts or five_lines_stand_as_one_mark or two_texts_have_two_names or is_taken_out_with_one_key or one_esc_cancels_the_running_task or an_address_says_where_it_is or the_result_line_says_where or code_stands_on_the_background or ctrl_y_copies_the_newest or the_copy_program_of_the_system or pbcopy_is_told or the_window_names_every_place or every_place_of_a_past_task or one_press_keeps_every_task or someone_signed_in_reads or the_whole_window_is_on or the_tasks_are_counted_after or parts_nobody_uses_are_one_line or a_part_that_fails_or_works or without_an_account_the_cloud or the_docker_page_says_what or the_page_holds_the_version or the_issue_is_written_where or up_walks_from_today or the_first_press_after or without_a_history_today' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac227
@@ -945,7 +954,7 @@ dod_evidence:
   - AC227
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_earlier_tasks_omn26620_a32.py tests/e2e/test_come_back_omn26620_a32.py -k ac227 -q -n 4 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pasted_text_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_esc_cancels_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_earlier_tasks_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_where_the_text_went_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_copy_answer_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_doctor_unused_parts_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_goodbye_line_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_feedback_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_conversation_omn26620_a30.py tests/unit/handlers/test_task_context_omn26620_a30.py tests/unit/nodes/node_delegate_skill_orchestrator/test_follow_up_next_provider_omn26620_a30.py -k 'a_new_task_goes_alone or a_follow_up_goes_with_the_answer or clear_starts_afresh or after_a_refused_follow_up or here_and_the_cloud_hear_nothing or a_task_too_long_for_every_model or the_task_before_it_and_its_answer or the_oldest_are_left_out_first or an_answer_that_is_too_long or who_may_get_the_earlier_answers or the_provider_that_answered_gets or none_of_several_providers or a_part_of_a_task_goes or what_goes_along_counts or five_lines_stand_as_one_mark or two_texts_have_two_names or is_taken_out_with_one_key or one_esc_cancels_the_running_task or an_address_says_where_it_is or the_result_line_says_where or code_stands_on_the_background or ctrl_y_copies_the_newest or the_copy_program_of_the_system or pbcopy_is_told or the_window_names_every_place or every_place_of_a_past_task or one_press_keeps_every_task or someone_signed_in_reads or the_whole_window_is_on or the_tasks_are_counted_after or parts_nobody_uses_are_one_line or a_part_that_fails_or_works or without_an_account_the_cloud or the_docker_page_says_what or the_page_holds_the_version or the_issue_is_written_where or up_walks_from_today or the_first_press_after or without_a_history_today' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac228
@@ -955,8 +964,5 @@ dod_evidence:
   - AC228
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/e2e/test_onex_update_keeps_onex_omn26620_e2e.py tests/e2e/test_onex_install_keeps_onex_omn26620_e2e.py -k ac228 -q -n 4 --no-cov -p no:cacheprovider
-    cwd: .
-  - check_type: test_passes
-    check_value: uv run pytest tests/nodes/node_onex_update_effect tests/unit/nodes/node_onex_setup_effect/test_tui_update_command_omn25070.py tests/unit/nodes/node_onex_setup_effect/test_tui_sign_in_typed_update_omn25070.py -k ac228 -q -n 4 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/e2e/test_follow_up_omn26620_a30.py tests/e2e/test_paste_into_onex_omn26620_a32.py tests/e2e/test_piped_text_omn26620_a32.py tests/e2e/test_only_own_models_omn26620_a32.py tests/e2e/test_onex_update_keeps_onex_omn26620_e2e.py tests/e2e/test_onex_install_keeps_onex_omn26620_e2e.py tests/unit/nodes/node_onex_setup_effect/test_tui_update_command_omn25070.py tests/unit/nodes/node_onex_setup_effect/test_tui_sign_in_typed_update_omn25070.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'the_model_gets_the_task_before or five_pasted_lines_reach or a_file_goes_along_with or too_much_text_is_refused or bytes_that_are_no_text or after_the_switch_no_provider or a_stopped_update_leaves or a_stopped_install_leaves or a_new_version_that_cannot_start or a_message_names_the_onex or command_and_installer_name_the_step or the_bar_moves_with_what_arrives or a_long_wait_is_explained or an_update_that_runs_at_the_same_time or esc_and_ctrl_c_stop_the_update or the_tui_names_the_step or the_first_screen_says_why' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
