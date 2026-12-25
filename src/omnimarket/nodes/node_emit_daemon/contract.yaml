@@ -96,6 +96,12 @@ self_healing:
     command: '{"command": "health"}'
     budget_ms: 100
 
+# OMN-28118: no publisher, schedule, unit or workflow step names this node's command topic
+# yet (the base has none either); OMN-27492 AC3 records the missing caller.
+caller_owed:
+  ticket: OMN-27492
+  criterion: AC3
+
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.emit-daemon-lifecycle.v1
