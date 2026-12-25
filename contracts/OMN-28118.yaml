@@ -58,7 +58,11 @@ dod_evidence:
     binds_ac: [AC2]
     checks:
       - check_type: test_passes
-        check_value: uv run --frozen pytest tests/unit/nodes/node_lab_proof_judge_compute/test_contract_declared_surface.py -k repository -q --no-cov -n 0 -p no:randomly
+        check_value: >-
+          uv run --frozen pytest
+          tests/unit/nodes/node_lab_proof_judge_compute/test_contract_declared_surface.py::test_the_repository_contract_is_accepted_as_declared
+          tests/unit/nodes/node_lab_proof_judge_compute/test_contract_declared_surface.py::test_the_repository_contract_needs_a_receipt_at_the_exact_head
+          -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn28118-wiring
     description: The pre-commit hook and the CI step run the command over the node directories a change touches.
