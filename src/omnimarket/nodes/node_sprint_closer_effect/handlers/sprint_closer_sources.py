@@ -48,6 +48,7 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_by_pr_rule
     open_prs,
 )
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_sources import (
+    clone_path,
     read_watcher_state,
     watcher_state_path,
 )
@@ -68,6 +69,10 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_decision 
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_falsifier import (
     parse_falsifiers,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_build import (
+    JoinedRuntimeReceipts,
+    build_running_build_receipts,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumCheckRetryCause,
@@ -804,6 +809,38 @@ def _contract_default(name: str) -> str:
     return str(entry["default"])
 
 
+def _runtime_receipts(
+    home_root: Path, overlay: ModelCloseoutScopeOverlay
+) -> JoinedRuntimeReceipts:
+    """The lab-pass receipts and the running dev build's own, asked together (OMN-28273)."""
+    text = (
+        resources.files("omnimarket.nodes.node_sprint_closer_effect")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    declared = yaml.safe_load(text)["sprint_closer"]
+    running = declared["running_build"]
+    # The clone the merges are read from; a repository the scope does not list is looked for under the root.
+    clone = next(
+        (
+            clone_path(home_root, r)
+            for r in overlay.pr_repositories
+            if r.name == running["repository"]
+        ),
+        home_root / running["repository"],
+    )
+    environ = process_environment()
+    return JoinedRuntimeReceipts(
+        build_runtime_receipts(environ),
+        build_running_build_receipts(
+            running,
+            clone=clone,
+            environ=environ,
+            snapshot_root=str(declared["store_snapshot_root"]),
+        ),
+    )
+
+
 def live_sources_from_env(
     home_root: Path,
     *,
@@ -848,7 +885,7 @@ def live_sources_from_env(
             home_root=home_root,
             overlay=overlay,
             verdicts=DoneVerdictStore(state_dir),
-            receipts=build_runtime_receipts(process_environment()),
+            receipts=_runtime_receipts(home_root, overlay),
         )
 
     return LiveSprintCloserSources(

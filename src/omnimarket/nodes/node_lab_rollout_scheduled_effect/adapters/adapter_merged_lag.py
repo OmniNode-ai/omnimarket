@@ -14,6 +14,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
+from omnimarket.handlers.image_tag_commit import commit_of_tag
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
     LabRolloutCommandError,
     LabRolloutContext,
@@ -24,7 +25,6 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import ModelMerge
 REVISION_LABEL = "com.omninode.omnimarket_vcs_ref"
 NODES_DIRECTORY = "src/omnimarket/nodes"
 _COMMIT = re.compile(r"[0-9a-f]{7,40}")
-_TAG_COMMIT = re.compile(r"(?:^|-)([0-9a-f]{7,40})$")
 _MANIFEST_TYPES = ", ".join(
     (
         "application/vnd.oci.image.index.v1+json",
@@ -39,14 +39,6 @@ def commit_of_labels(labels: Mapping[str, str]) -> str | None:
     """The commit the image's revision label names; ``None`` when it names none (a build records ``unknown``)."""
     value = str(labels.get(REVISION_LABEL, ""))
     return value if _COMMIT.fullmatch(value) else None
-
-
-def commit_of_tag(tag: str) -> str | None:
-    """The commit at the end of a build tag; an all-digit run is a date or a number, not a commit."""
-    found = _TAG_COMMIT.search(tag)
-    if found is None or found.group(1).isdigit():
-        return None
-    return found.group(1)
 
 
 class ImageCommitReader:
