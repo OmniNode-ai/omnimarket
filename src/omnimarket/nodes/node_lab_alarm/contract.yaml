@@ -116,6 +116,12 @@ description: >
   compaction that moved the compact revision is older than the overlay's max_compaction_age_seconds, or the file is larger
   than max_database_bytes; OK when both are read and hold; INDETERMINATE when neither is breached and one was not read.
 
+  The node-unreachable condition (HandlerNodeUnreachable, verb node-unreachable, OMN-27589) reads the kubelet health path of
+  every Ready node through the API server's node proxy (kubectl get --raw through the overlay's argv prefix). It is ALARM for
+  each node the API server answers it cannot reach (502 or a dial error), one subject per node, cleared by that node's next
+  successful read; OK when every Ready kubelet answered; INDETERMINATE when a read was not made (no permission, the API
+  server down, no node list), never healthy.
+
   The idle-runner-waiting-job condition (HandlerIdleRunnerWaitingJob, verb idle-runner-waiting-job, OMN-28201) reads the
   organization's runners once (the write node's runner_list) and each overlay repository's queued jobs once (the gateway
   node's workflow_runs and run_jobs, capped by the overlay, oldest runs first). It is ALARM when a job asking for one of
@@ -206,6 +212,10 @@ cli_handlers:
     handler:
       name: HandlerK3sDatastore
       module: omnimarket.nodes.node_lab_alarm.handlers.handler_k3s_datastore
+  - operation: node_unreachable
+    handler:
+      name: HandlerNodeUnreachable
+      module: omnimarket.nodes.node_lab_alarm.handlers.handler_node_unreachable
   - operation: house_route_drift
     handler:
       name: HandlerHouseRouteDrift
@@ -222,6 +232,10 @@ cli_handlers:
     handler:
       name: HandlerHygieneLastRunStale
       module: omnimarket.nodes.node_lab_alarm.handlers.handler_hygiene_last_run_stale
+  - operation: delegation_queue_wait
+    handler:
+      name: HandlerDelegationQueueWait
+      module: omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_queue_wait
 
 # HandlerEffectsHeld (omnimarket.nodes.node_lab_alarm.handlers.handler_effects_held, input
 # ModelEffectsHeldCommand) takes its overlay settings, group reader, state store, lane dispatcher and clock
@@ -284,6 +298,10 @@ topics:
   hygiene_last_run_stale_run_started: onex.evt.omnimarket.lab-alarm-hygiene-last-run-stale-started.v1
   hygiene_last_run_stale_run_completed: onex.evt.omnimarket.lab-alarm-hygiene-last-run-stale-completed.v1
   hygiene_last_run_stale_run_failed: onex.evt.omnimarket.lab-alarm-hygiene-last-run-stale-failed.v1
+  delegation_queue_wait_requested: onex.cmd.omnimarket.lab-alarm-delegation-queue-wait-requested.v1
+  delegation_queue_wait_run_started: onex.evt.omnimarket.lab-alarm-delegation-queue-wait-started.v1
+  delegation_queue_wait_run_completed: onex.evt.omnimarket.lab-alarm-delegation-queue-wait-completed.v1
+  delegation_queue_wait_run_failed: onex.evt.omnimarket.lab-alarm-delegation-queue-wait-failed.v1
   delegation_chain_canary_requested: onex.cmd.omnimarket.lab-alarm-delegation-chain-canary-requested.v1
   delegation_chain_canary_run_started: onex.evt.omnimarket.lab-alarm-delegation-chain-canary-started.v1
   delegation_chain_canary_run_completed: onex.evt.omnimarket.lab-alarm-delegation-chain-canary-completed.v1
@@ -327,6 +345,10 @@ topics:
   k3s_datastore_run_started: onex.evt.omnimarket.lab-alarm-k3s-datastore-started.v1
   k3s_datastore_run_completed: onex.evt.omnimarket.lab-alarm-k3s-datastore-completed.v1
   k3s_datastore_run_failed: onex.evt.omnimarket.lab-alarm-k3s-datastore-failed.v1
+  node_unreachable_requested: onex.cmd.omnimarket.lab-alarm-node-unreachable-requested.v1
+  node_unreachable_run_started: onex.evt.omnimarket.lab-alarm-node-unreachable-started.v1
+  node_unreachable_run_completed: onex.evt.omnimarket.lab-alarm-node-unreachable-completed.v1
+  node_unreachable_run_failed: onex.evt.omnimarket.lab-alarm-node-unreachable-failed.v1
   house_route_drift_requested: onex.cmd.omnimarket.lab-alarm-house-route-drift-requested.v1
   house_route_drift_run_started: onex.evt.omnimarket.lab-alarm-house-route-drift-started.v1
   house_route_drift_run_completed: onex.evt.omnimarket.lab-alarm-house-route-drift-completed.v1
@@ -366,6 +388,9 @@ externally_consumed_topics:
   - onex.evt.omnimarket.lab-alarm-k3s-datastore-started.v1
   - onex.evt.omnimarket.lab-alarm-k3s-datastore-completed.v1
   - onex.evt.omnimarket.lab-alarm-k3s-datastore-failed.v1
+  - onex.evt.omnimarket.lab-alarm-node-unreachable-started.v1
+  - onex.evt.omnimarket.lab-alarm-node-unreachable-completed.v1
+  - onex.evt.omnimarket.lab-alarm-node-unreachable-failed.v1
   - onex.evt.omnimarket.lab-alarm-house-route-drift-started.v1
   - onex.evt.omnimarket.lab-alarm-house-route-drift-completed.v1
   - onex.evt.omnimarket.lab-alarm-house-route-drift-failed.v1
@@ -384,6 +409,9 @@ externally_consumed_topics:
   - onex.evt.omnimarket.lab-alarm-hygiene-last-run-stale-started.v1
   - onex.evt.omnimarket.lab-alarm-hygiene-last-run-stale-completed.v1
   - onex.evt.omnimarket.lab-alarm-hygiene-last-run-stale-failed.v1
+  - onex.evt.omnimarket.lab-alarm-delegation-queue-wait-started.v1
+  - onex.evt.omnimarket.lab-alarm-delegation-queue-wait-completed.v1
+  - onex.evt.omnimarket.lab-alarm-delegation-queue-wait-failed.v1
   - onex.evt.omnimarket.lab-alarm-delegation-chain-canary-started.v1
   - onex.evt.omnimarket.lab-alarm-delegation-chain-canary-completed.v1
   - onex.evt.omnimarket.lab-alarm-delegation-chain-canary-failed.v1
@@ -440,6 +468,19 @@ alarm_routing:
     ticket: OMN-24939
     kind: alarm-fix-cause
 
+# The one HTTP request a handler of this node makes, declared so the compliance sweep sees the transport
+# HttpDelegationPickupSource uses.
+endpoints:
+  delegation_decisions_projection:
+    path: /projection/{exposure}
+    method: GET
+    description: "Read-only: the newest page of the delegation decisions exposure from the projection API."
+
+# The reading the delegation queue-wait condition's pick-up share is taken from (OMN-19132 AC8): node_projection_delegation's
+# decisions exposure, which holds queue_wait_ms of every machine's runs. Its bounds are settings, never values here.
+pickup_wait_reading:
+  exposure: onex.snapshot.projection.delegation.decisions.v1 # onex-topic-allow: projection snapshot exposure read over the projection API
+
 alarm_sources:
   # --- delivered through node_lab_alarm's delivery: routed by this table ---
   - {condition: consumer_group_lag, severity: drop, review_name: consumer_group_lag lag GREW, basis: named, posts_via: router, operation: broker_lag,
@@ -482,12 +523,17 @@ alarm_sources:
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_alarm_digest.py:1}
   - {condition: k3s_datastore, severity: page, review_name: "none (the lab cluster database stopped compacting or passed its size)", basis: default, posts_via: router, operation: k3s_datastore,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_k3s_datastore.py:47}
+  - {condition: node_unreachable, severity: page, review_name: "none (a Ready lab node whose kubelet the API server cannot reach)", basis: default, posts_via: router, operation: node_unreachable,
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_node_unreachable.py:43}
   - {condition: idle_runner_waiting_job, severity: fix-cause, review_name: none (CI runners of one label idle while jobs of another wait past the bound), basis: default, posts_via: router, operation: idle_runner_waiting_job,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_idle_runner_waiting_job.py:45,
      cause: "idle runners of one label cannot take another label's jobs (15 merge queue runners idle, 196 runs queued, 2026-12-23T00:55Z); move capacity or relabel"}
   - {condition: handoff_refusal_unanswered, severity: fix-cause, review_name: none (a refusal notice on a handed-off pull request went unanswered past the bound), basis: default, posts_via: router, operation: handoff_refusal_unanswered,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_handoff_refusal_unanswered.py:46,
      cause: "the landing controller's refusal notice to a parent lane has no owner: no ACK and no later CLAIM"}
+  # Posts to the lab alarm channel under the OPERATOR-CONSENT row of 2026-09-23T10:43:34Z for the durable lab alarm.
+  - {condition: delegation_queue_wait, severity: page, review_name: delegation pick-up wait, basis: default, posts_via: router, operation: delegation_queue_wait,
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_delegation_queue_wait.py:104}
   # --- delivered through node_lab_alarm_deliver_effect by another node: declared, not routed by this table ---
   - {condition: clone_local_work_refused, severity: fix-cause, review_name: host-drift clone drift, basis: nearest, posts_via: deliver-effect,
      raised_at: omnimarket/src/omnimarket/nodes/node_canonical_clone_dirty_converge_effect/contract.yaml:101,
@@ -567,6 +613,10 @@ lab_proof_surface:
 
 # Bounds (RULING 2026-12-21T12:03:22Z, OMN-28228): a value lives here; the code holds no default of its own.
 k3s_datastore_bounds:
+  detail_limit: 300
+
+# How many characters of the API server's answer one node-unreachable alarm keeps (OMN-27589).
+node_unreachable_bounds:
   detail_limit: 300
 
 # How many characters of one detail the house route drift alarm keeps: of a failed command's stderr, and of each

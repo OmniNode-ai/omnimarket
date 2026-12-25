@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any, Protocol
 
@@ -16,6 +16,10 @@ from omnimarket.models.model_repo_write_io import ModelRepoWriteRunner
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_chain_canary import (
     ModelCanaryRun,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_queue_wait import (
+    ModelDelegationPickupPage,
+    ModelDelegationReceiptReading,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_effects_held import (
     ModelEffectsGroupReading,
     ModelEscalationBrief,
@@ -26,6 +30,9 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_house_route_drift im
 )
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_idle_runner import (
     ModelQueuedJobsReading,
+)
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_node_unreachable import (
+    ModelKubeletRead,
 )
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_onex_dev_image_stale import (
     ModelDevImageReadings,
@@ -95,6 +102,24 @@ class ProtocolGrowthStreakStore(Protocol):
 class ProtocolRunRecordStore(Protocol):
     def append(self, record: Mapping[str, Any]) -> None:
         """Add one finished run to the record the floor reads, or raise RunRecordUnwritableError."""
+
+
+class DelegationReceiptsUnreadableError(Exception):
+    """The delegation runs directory could not be listed; the message names it and the cause's type."""
+
+
+class ProtocolDelegationReceiptSource(Protocol):
+    def recent(self, since: float) -> Sequence[ModelDelegationReceiptReading]:
+        """The receipts modified at or after ``since`` (epoch seconds), or raise DelegationReceiptsUnreadableError."""
+
+
+class DelegationPickupUnreadableError(Exception):
+    """The delegation runs of the window could not be read; the message names only the kind of failure."""
+
+
+class ProtocolDelegationPickupSource(Protocol):
+    def read(self, since: datetime) -> ModelDelegationPickupPage:
+        """The newest delegation runs of every machine, back to ``since`` where one page reaches, or raise."""
 
 
 class EffectsGroupReadError(Exception):
@@ -319,6 +344,22 @@ class ProtocolK3sDatastoreReader(Protocol):
         ...
 
 
+class NodeKubeletUnreadableError(Exception):
+    """The node list or a kubelet read could not be made; the message names the cause."""
+
+
+class ProtocolNodeKubeletReader(Protocol):
+    def read_nodes(self, kubectl_command: Sequence[str], timeout: float) -> str:
+        """``kubectl get nodes -o json``, or raise NodeKubeletUnreadableError."""
+        ...
+
+    def read_kubelet_health(
+        self, kubectl_command: Sequence[str], node: str, timeout: float
+    ) -> ModelKubeletRead:
+        """One node's kubelet health path through the API server, or raise NodeKubeletUnreadableError."""
+        ...
+
+
 class HouseRouteRowsUnreadableError(Exception):
     """The house routing rows could not be read, or the answer is not a list of rows."""
 
@@ -439,6 +480,7 @@ __all__ = [
     "ListenerUnresolvableError",
     "ManifestUnreachableError",
     "ManifestUnreadableError",
+    "NodeKubeletUnreadableError",
     "OpenPrsUnreadableError",
     "ProjectionUnreadableError",
     "ProtocolAlarmDelivery",
@@ -465,6 +507,7 @@ __all__ = [
     "ProtocolListenerProbe",
     "ProtocolManifestCache",
     "ProtocolManifestSource",
+    "ProtocolNodeKubeletReader",
     "ProtocolOpenPrReader",
     "ProtocolProjectionNewestReader",
     "ProtocolQueuedJobReader",

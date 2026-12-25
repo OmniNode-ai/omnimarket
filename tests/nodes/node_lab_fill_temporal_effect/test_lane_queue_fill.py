@@ -1504,6 +1504,28 @@ def test_site_overlap_is_cited() -> None:
     assert again.action == "refuse"
 
 
+def test_site_overlap_is_cited_on_the_last_attempt() -> None:
+    refusal = (
+        "REFUSED open pull request omnimarket#{n} (ci: (a (b))) already changes this "
+        "brief's declared site .github/workflows/ci.yml and the brief names it in no "
+        "cell: add continues-pr=... or cites-pr=..."
+    )
+    first = judge("fix a", "-", 3, refusal.format(n=1), attempts=2, max_attempts=3)
+    assert first.action == "release"
+    assert first.brief == "fix a\ncites-pr=omnimarket#1"
+    # The repair spends no attempt, so the next open pull request on the site is cited too.
+    assert first.counted is False
+    second = judge(
+        first.brief, first.pr, 3, refusal.format(n=2), attempts=2, max_attempts=3
+    )
+    assert second.action == "release"
+    assert second.brief == "fix a\ncites-pr=omnimarket#1\ncites-pr=omnimarket#2"
+    again = judge(
+        second.brief, second.pr, 3, refusal.format(n=2), attempts=2, max_attempts=3
+    )
+    assert again.action == "refuse"
+
+
 def test_site_and_ticket_continues() -> None:
     output = (
         "REFUSED open pull request omnimarket#8 (draft) already changes this brief's "
