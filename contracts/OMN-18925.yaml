@@ -50,6 +50,13 @@ requirements:
       - id: "AC6"
         statement: |-
           AC6: the delegation workflow handler never gives a provider call a time limit longer than what is left of the request limit -- falsifier: uv run pytest tests/unit/delegation/test_omn18925_request_time_limit.py -q fails at the merge base and passes on the change
+  - id: "req-unexpected-tool-format-reasked"
+    statement: |-
+      A model server's unexpected-tool-format answer is named and the same model is asked once more.
+    acceptance:
+      - id: "AC11"
+        statement: |-
+          AC11: isolated: a model server answer of HTTP 500 for output in an unexpected tool format gets its own failure reason and one re-ask of the same model -- falsifier: uv run pytest tests -k peg_native_reask fails when the recorded answer climbs without a re-ask
   - id: "req-spread-counts-house-places"
     statement: |-
       The model spread ranks a server by the places a house request can use, its slot count less the customer reserve.
@@ -215,6 +222,24 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-limit-omn18925 --kind test -- uv run --frozen pytest tests/unit/delegation/test_omn18925_request_time_limit.py -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn18925-peg-native-reask"
+    description: "A recorded HTTP 500 for an unexpected tool format is asked once more of the same model without tools, inside the time left, and a second one ends as unexpected_tool_format; the bus path sends the backend row's reasoning_effort."
+    source: "manual"
+    binds_ac: ["AC11"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_peg_native_reask_omn18925.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn18925-peg-native-reask-deploy"
+    description: "Deploy-gate evidence: the inference handler the runtime builds, run at the checked-out head against a loopback model server, re-asks after the recorded answer. No topic, migration or image is added."
+    source: "manual"
+    binds_ac: ["AC11"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_peg_native_reask_omn18925.py -q --no-cov -n 0 -p no:randomly -k test_peg_native_reask_succeeds_on_retry"
+        cwd: "."
   - id: "dod-omn18925-spread-counts-house-places"
     description: "A 2 slot server with a customer reserve of 1 and 1 running call reads as full and ranks behind a server with a free house place."
     source: "manual"
