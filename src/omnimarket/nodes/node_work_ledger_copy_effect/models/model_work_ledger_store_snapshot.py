@@ -21,6 +21,7 @@ from pydantic import (
     StringConstraints,
     field_validator,
     model_serializer,
+    model_validator,
 )
 
 _Sha256Hex = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
@@ -41,6 +42,8 @@ class EnumStoreOutcome(StrEnum):
     REFUSED_SHARED_NODE = "store-refused-shared-node"
     REFUSED_LOW_SPACE = "store-refused-low-space"
     UNREAD = "store-unread"
+    # a database a lane pod holds that the settings store names in neither list
+    UNLISTED = "store-unlisted"
     DUMP_FAILED = "store-dump-failed"
     TRANSFER_MISMATCH = "store-transfer-mismatch"
     RESTORE_FAILED = "store-restore-failed"
@@ -84,6 +87,82 @@ class ModelSqliteStore(BaseModel):
     )
 
 
+_DatabaseName = Annotated[str, StringConstraints(pattern=r"^[a-z_][a-z0-9_-]*$")]
+
+
+class ModelLane(BaseModel):
+    """One lab lane's Postgres pod and what is done with each of its databases (OMN-18944)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    lane: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
+    namespace: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
+    pod: str = Field(pattern=r"^[a-z0-9][a-z0-9.-]*$")
+    copy_databases: tuple[_DatabaseName, ...] = ()
+    # declared throwaway test stores: never copied, never raise the alert
+    throwaway_databases: tuple[_DatabaseName, ...] = ()
+
+    @model_validator(mode="after")
+    def _one_list_each(self) -> ModelLane:
+        if set(self.copy_databases) & set(self.throwaway_databases):
+            raise ValueError("a database is in both the copy and the throwaway list")
+        return self
+
+
+class ModelLaneDatabases(BaseModel):
+    """The lab lanes' databases, where their copies go and how old a copy may be. Every value is a setting."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    period_hours: int = Field(ge=1)
+    age_bound_hours: int = Field(ge=1)
+    keep: int = Field(ge=1)
+    min_free_bytes: int = Field(ge=1)
+    # the second host, not the node that runs any lane pod; the restore drill runs in its container engine
+    ssh_target: str = Field(min_length=1)
+    directory: str = Field(min_length=1)
+    drill_engine_argv: tuple[str, ...] = Field(min_length=1)
+    drill_image: str = Field(min_length=1)
+    drill_memory_limit: str = Field(pattern=r"^[0-9]+(Ki|Mi|Gi)$")
+    timeout_seconds: int = Field(ge=1)
+    lanes: tuple[ModelLane, ...] = Field(min_length=1)
+
+    @field_validator("directory")
+    @classmethod
+    def _absolute(cls, value: str) -> str:
+        if not PurePosixPath(value).is_absolute():
+            raise ValueError("store directory must be an absolute path")
+        return value
+
+    @model_validator(mode="after")
+    def _bounds_and_names(self) -> ModelLaneDatabases:
+        if self.age_bound_hours > 2 * self.period_hours:
+            raise ValueError("the age bound is more than twice the period")
+        if len({x.lane for x in self.lanes}) != len(self.lanes):
+            raise ValueError("a lane is declared twice")
+        return self
+
+    def stores(self) -> tuple[str, ...]:
+        """One store id, ``<lane>.<database>``, for every database that must have a copy."""
+        return tuple(f"{x.lane}.{db}" for x in self.lanes for db in x.copy_databases)
+
+    def lane_of(self, store: str) -> tuple[ModelLane, str]:
+        name, _, database = store.partition(".")
+        for lane in self.lanes:
+            if lane.lane == name and database in lane.copy_databases:
+                return lane, database
+        raise ValueError("not a declared store")
+
+
+class ModelLaneListing(BaseModel):
+    """What the lane pods hold beyond the two lists, and the lanes whose pod could not be asked."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    unlisted: tuple[str, ...] = ()
+    unread: tuple[str, ...] = ()
+
+
 class ModelDailyStoreDumps(BaseModel):
     """Where the stores run and where their dumps go. No key names a login."""
 
@@ -106,14 +185,17 @@ class ModelDailyStoreDumps(BaseModel):
     key_store_stability: ModelStoreDatabase
     # optional: absent, only the three Postgres stores are copied and judged
     temporal_store: ModelSqliteStore | None = None
+    # optional: absent, no lane database is copied, listed or judged
+    lane_databases: ModelLaneDatabases | None = None
 
     @model_serializer(mode="wrap")
     def _omit_absent_store(
         self, handler: SerializerFunctionWrapHandler
     ) -> dict[str, Any]:
         data: dict[str, Any] = handler(self)
-        if data.get("temporal_store") is None:
-            data.pop("temporal_store", None)
+        for name in ("temporal_store", "lane_databases"):
+            if data.get(name) is None:
+                data.pop(name, None)
         return data
 
     def declared_stores(self) -> tuple[str, ...]:

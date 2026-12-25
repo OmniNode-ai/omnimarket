@@ -145,21 +145,32 @@ def create_handler_work_ledger_store_snapshot(
     overlay: ModelDailyOverlay,
 ) -> HandlerWorkLedgerStoreSnapshot:
     stores = overlay.stores
+    lanes = None if stores is None else stores.lane_databases
     return HandlerWorkLedgerStoreSnapshot(
         dumps=None if stores is None else KubeStoreDumps(stores),
         reporter=DailyReporter(overlay),
         min_free_bytes=0 if stores is None else stores.min_free_bytes,
+        lanes=None
+        if stores is None or lanes is None
+        else KubeStoreDumps(stores, lanes=lanes),
+        lane_min_free_bytes=0 if lanes is None else lanes.min_free_bytes,
     )
 
 
 def create_handler_work_ledger_daily_freshness(
     overlay: ModelDailyOverlay,
 ) -> HandlerWorkLedgerDailyFreshness:
+    stores = overlay.stores
+    lanes = None if stores is None else stores.lane_databases
     return HandlerWorkLedgerDailyFreshness(
         store=StoreHost(overlay),
         stores=None if overlay.stores is None else KubeStoreDumps(overlay.stores),
         reporter=DailyReporter(overlay),
         max_age=timedelta(hours=overlay.freshness_max_age_hours),
+        lanes=None
+        if stores is None or lanes is None
+        else KubeStoreDumps(stores, lanes=lanes),
+        lane_max_age=None if lanes is None else timedelta(hours=lanes.age_bound_hours),
     )
 
 

@@ -69,4 +69,24 @@ stores:
     pod: example-workflow-server-0
     container: example-workflow-server
     path: /var/lib/example-workflow-server/server.db
+  # optional: the lab lanes' Postgres databases. Each lane's pod is asked which databases it holds; one that is in
+  # neither list raises the alert. The copies go to a host that runs none of the pods, and the restore drill runs in
+  # that host's container engine. The age bound may not exceed twice the period.
+  # lane_databases:
+  #   period_hours: 24
+  #   age_bound_hours: 48
+  #   keep: 3
+  #   min_free_bytes: 21474836480
+  #   ssh_target: store-host.example.invalid
+  #   directory: /srv/lane-daily
+  #   drill_engine_argv: [docker]
+  #   drill_image: postgres:16-alpine
+  #   drill_memory_limit: 4Gi
+  #   timeout_seconds: 3600
+  #   lanes:
+  #     - lane: example-lane
+  #       namespace: example-lane-namespace
+  #       pod: example-lane-pg-0
+  #       copy_databases: [example_database]
+  #       throwaway_databases: [example_throwaway_database]
 timeout_seconds: 900
