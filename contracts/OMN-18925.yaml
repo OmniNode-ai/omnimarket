@@ -3,7 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-18925"
 title: "A delegation whose provider returns nothing is an unscored typed failure"
 summary: "Hand-authored OCC companion for OmniNode-ai/omnimarket#3444."
-delivers: ["AC7"]
+delivers: ["AC8"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -43,6 +43,13 @@ requirements:
       - id: "AC7"
         statement: |-
           AC7: a run that ends after it was routed names the routed model and its cause in its terminal, including a timeout on the bus dispatch path -- falsifier: a port test that delivers a routing decision and no terminal ends with model_name empty
+  - id: "req-model-failure-share-alarm"
+    statement: |-
+      The delegation health verdict reads DEGRADED and names the model when its share of unanswered attempts is at the stored bound.
+    acceptance:
+      - id: "AC8"
+        statement: |-
+          AC8: isolated: the delegation health verdict reads DEGRADED and names the model when the share of one model's attempts that were not answered is at or above the stored bound -- falsifier: uv run pytest tests -k model_failure_share fails when a model with 14 of 20 cut answers reads OK
 evidence_requirements:
   - kind: "tests"
     description: "The blank-provider-output regression file passes at the PR head."
@@ -179,3 +186,17 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_bus_path_routed_model_omn18925.py -q --no-cov -n 0 -p no:randomly -k test_the_injected_deployed_port_names_the_routed_model"
         cwd: "."
+  - id: "dod-omn18925-model-failure-share-alarm"
+    description: "A model with 14 of 20 cut answers reads DEGRADED naming the model, backend and failures by reason; without stored numbers that part reads UNREADABLE; the delegation check scan hands the alarm to the lab alarm delivery command."
+    source: "manual"
+    binds_ac: ["AC8"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_delegation_health_compute/test_model_failure_share_omn18925.py tests/unit/test_regression_model_failure_share_omn18925.py -q --no-cov -n 0 -p no:randomly -k model_failure_share"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn18925-model-failure-share-deploy-probe"
+    description: "The delegation check scan at the PR head judges the share and publishes the model failure condition."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "test \"$(grep -c 'model_failure_condition' src/omnimarket/nodes/node_delegation_check_transition_effect/handlers/handler_delegation_check_regression.py)\" -ge 1"
