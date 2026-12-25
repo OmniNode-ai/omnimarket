@@ -82,8 +82,8 @@ async def test_the_dispatch_port_sends_the_counts_to_the_judge(
         lambda *_: {"backend_id": "judge", "model_name": "gemini-judge"},
     )
     monkeypatch.setattr(dispatch, "load_bifrost_backends", list)
-    await dispatch.LocalDelegationDispatchPort._independent_judge_verdict(
-        None,  # type: ignore[arg-type]
+    port = object.__new__(dispatch.LocalDelegationDispatchPort)
+    await port._independent_judge_verdict(
         producer_model_id="glm-producer",
         source=_SOURCE,
         answer="the reply",
