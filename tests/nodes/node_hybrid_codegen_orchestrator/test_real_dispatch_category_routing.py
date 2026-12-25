@@ -59,10 +59,10 @@ from omnimarket.codegen.models import (
     ModelCodegenHandlerTestResult,
     ModelCodegenPipelineState,
     ModelCodegenSerializeOutcome,
-    ModelCodegenSpec,
     ModelCodegenTypecheckOutcome,
     ModelCodegenValidationOutcome,
 )
+from omnimarket.models.model_codegen_spec import ModelCodegenSpec
 from omnimarket.nodes.node_hybrid_codegen_orchestrator.handlers.handler_hybrid_codegen_orchestrator import (
     HandlerHybridCodegenOrchestrator,
 )
@@ -115,6 +115,9 @@ def _entry_category(
 def _state() -> ModelCodegenPipelineState:
     return ModelCodegenPipelineState(
         spec=ModelCodegenSpec(
+            inputs={"name": {"type": "str"}},
+            outputs={"greeting": {"type": "str"}},
+            rule="Greet by name.",
             node_name="NodeGreeterCompute",
             namespace="ns",
             archetype="compute",
@@ -232,7 +235,7 @@ class TestCommandCategoryDropsOutcomeEvent:
         callback = _make_dispatch_callback(
             cast("ProtocolHandleable", handler),
             ModelHandlerRef(
-                name="ModelCodegenSpec", module="omnimarket.codegen.models"
+                name="ModelCodegenSpec", module="omnimarket.models.model_codegen_spec"
             ),
         )
         engine.register_dispatcher(

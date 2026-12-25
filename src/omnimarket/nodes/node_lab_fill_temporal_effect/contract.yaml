@@ -124,6 +124,7 @@ lane_queue:
   # The settings store record holding the pass's operating limits, and its only holder (RULING 2026-12-24T01:16:24Z): key
   # max_parallel, a count of lines placed side by side, integer of 1 or more. No value is written here, and a pass that
   # cannot read the record refuses by name before it leases a line. Set it with: onex settings set lane_queue_limits max_parallel <n>.
+  # Keys min_lanes and max_lanes are optional: the fill-tick's floor and ceiling on running lanes (OMN-28116).
   # What one placement in flight holds, measured in the fill pod on 2026-12-24 from six out-of-memory kills at 4 GiB with 20 in
   # flight: about 220 MiB of resident memory (the runner process about 110, its child about 40, its node call about 80),
   # over a pass process of about 200.
