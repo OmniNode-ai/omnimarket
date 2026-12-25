@@ -51,6 +51,13 @@ def _dsn() -> str:
     return f"postgresql://{login}@{host}:{port}/{db}"
 
 
+async def _connect_or_skip(dsn: str) -> asyncpg.Connection:
+    try:
+        return await asyncpg.connect(dsn)
+    except (OSError, asyncpg.PostgresError) as exc:
+        raise pytest.skip.Exception(f"no reachable Postgres: {exc}") from exc
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize(
     ("runner_class", "node", "table", "total", "one", "record"),
@@ -85,10 +92,7 @@ async def test_second_delivery_adds_nothing_on_real_postgres(
 ) -> None:
     dsn = _dsn()
     schema = f"omn28335_{uuid4().hex[:16]}"
-    try:
-        admin = await asyncpg.connect(dsn)
-    except (OSError, asyncpg.PostgresError) as exc:
-        pytest.skip(f"no reachable Postgres: {exc}")
+    admin = await _connect_or_skip(dsn)
     pool = None
     try:
         await admin.execute(f"CREATE SCHEMA {schema}")
