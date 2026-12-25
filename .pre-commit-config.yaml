@@ -962,6 +962,17 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      # OMN-28335: a reducer that reads from the bus states what a second run of one
+      # record does, or sits on a list that only shrinks. SYNC with the CI step in
+      # the `local-file-bus-read-scan` job, which holds the list to the merge base.
+      - id: second-delivery-reducer-list
+        name: A reducer states what a second delivery does (OMN-28335)
+        language: system
+        entry: env -u PYTHONPATH uv run --frozen pytest tests/ci/test_second_delivery_reducer_list.py -q --no-cov -p no:randomly
+        files: ^(src/.*/contract\.yaml|\.onex_ratchets/second_delivery_silent_reducers\.txt)$
+        pass_filenames: false
+        stages: [pre-commit]
+
       # OMN-18013: a burned-down baseline may not come back, and a baseline still held
       # open for another lane may not grow past that lane's rows. Pure filesystem
       # assertion — no scan, no derivation, nothing to soften.

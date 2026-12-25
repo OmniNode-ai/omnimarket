@@ -14,8 +14,9 @@ The row builder (row_skill_executions.build_skill_executions_row) is the single
 write authority and column set. Aggregation is additive within the unique key
 (skill_name, repo_id, window, snapshot_timestamp_minute): every event
 accumulates its lifecycle counter, and ``receipt_coverage`` is a DB-computed
-generated column that always tracks the stored counters. Replay of an
-already-committed offset is guarded by the projection_watermarks ledger.
+generated column that always tracks the stored counters. The row keeps the
+identity of every record it holds in ``applied_records``, and a record it already
+holds changes nothing (OMN-28335), so a second delivery is counted once.
 """
 
 from __future__ import annotations
@@ -27,6 +28,9 @@ from typing import Any
 
 import yaml
 
+from omnimarket.models.model_projection_delivery_context_error import (
+    ProjectionDeliveryContextMissingError,
+)
 from omnimarket.models.model_projection_request import ModelProjectionRequest
 from omnimarket.nodes.node_projection_skill_executions.handlers.row_skill_executions import (
     SKILL_EXECUTION_CONFLICT_COLUMNS,
@@ -83,13 +87,15 @@ class SkillExecutionsProjectionRunner(BaseProjectionRunner):
         """
         topics = self.subscribe_topics
         topic = request.topic_or(topics[0] if topics else "")
-        meta = request.message_meta()
+        meta = request.identified_message_meta()
         ok = asyncio.run(self.project_event(topic, request.payload, meta))
         return {"projected": ok}
 
     async def project_event(
         self, topic: str, data: dict[str, Any], meta: MessageMeta
     ) -> bool:
+        if not meta.fallback_id:
+            raise ProjectionDeliveryContextMissingError(("_fallback_id",), topic)
         row = build_skill_executions_row(data, topic)
 
         # OMN-15655 house-tenant ruling: this relation is TENANT data. Stamp
@@ -105,12 +111,12 @@ class SkillExecutionsProjectionRunner(BaseProjectionRunner):
                 skill_name, repo_id, "window", snapshot_timestamp_minute,
                 started_count, completed_count,
                 success_count, failed_count, partial_count,
-                tenant_id
+                applied_records, tenant_id
             ) VALUES (
                 $1, $2, $3, $4,
                 $5, $6,
                 $7, $8, $9,
-                $10
+                ARRAY[$10::text], $11
             )
             ON CONFLICT ({CONFLICT_KEY}) DO UPDATE SET
                 started_count = {TABLE}.started_count + EXCLUDED.started_count,
@@ -118,7 +124,9 @@ class SkillExecutionsProjectionRunner(BaseProjectionRunner):
                 success_count = {TABLE}.success_count + EXCLUDED.success_count,
                 failed_count = {TABLE}.failed_count + EXCLUDED.failed_count,
                 partial_count = {TABLE}.partial_count + EXCLUDED.partial_count,
+                applied_records = {TABLE}.applied_records || EXCLUDED.applied_records,
                 updated_at = NOW()
+            WHERE NOT {TABLE}.applied_records @> EXCLUDED.applied_records
             """,
             row["skill_name"],
             row["repo_id"],
@@ -129,6 +137,7 @@ class SkillExecutionsProjectionRunner(BaseProjectionRunner):
             row["success_count"],
             row["failed_count"],
             row["partial_count"],
+            meta.fallback_id,
             tenant_id,
             # OMN-15919: bind the GUC to the value this row actually stores.
             # The adapter used to derive it independently from

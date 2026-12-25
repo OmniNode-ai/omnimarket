@@ -3016,6 +3016,22 @@ jobs:
             echo "no base revision on this event; checking the tree against the baseline only"
           fi
           uv run python -m omnimarket.nodes.node_local_file_bus_read_scan_effect.runtime_local_file_bus_read_scan "${args[@]}"
+      # OMN-28335: the list of reducers that state nothing about a second run only
+      # shrinks. It runs here for the full history the merge-base copy needs.
+      - name: Refuse a silent reducer and growth of their list
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          MQ_BASE: ${{ github.event.merge_group.base_sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          base="${PR_BASE:-${MQ_BASE:-${PUSH_BEFORE:-}}}"
+          if [ -n "$base" ] && git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            export SECOND_DELIVERY_BASE_REF="$base"
+          else
+            echo "no base revision on this event; checking the tree against the list only"
+          fi
+          uv run pytest tests/ci/test_second_delivery_reducer_list.py -q
 
   # OMN-26770: release-identity compares versions on release refs and release PRs.
   # A branch and a feature PR can change packaged source at the published version.

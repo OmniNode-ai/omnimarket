@@ -17,9 +17,9 @@ dead (HWM=0); delegation-completed is the topic that carries real metered cost.
 The row builder (row_cost_by_repo.build_cost_by_repo_row) is the single write
 authority and column set. Aggregation is additive within the unique key
 (repo_name, window, snapshot_timestamp_minute): a second event for the same key
-accumulates cost + tokens (idempotent across replay only at the event-stream
-level; the projection_watermarks ledger guards replay of already-committed
-offsets).
+accumulates cost + tokens. The row keeps the identity of every record it holds in
+``applied_records``, and a record it already holds changes nothing (OMN-28335), so
+a second delivery of one record is counted once.
 """
 
 from __future__ import annotations
@@ -31,6 +31,9 @@ from typing import Any
 
 import yaml
 
+from omnimarket.models.model_projection_delivery_context_error import (
+    ProjectionDeliveryContextMissingError,
+)
 from omnimarket.models.model_projection_request import ModelProjectionRequest
 from omnimarket.nodes.node_projection_cost_by_repo.handlers.row_cost_by_repo import (
     COST_BY_REPO_CONFLICT_COLUMNS,
@@ -86,33 +89,38 @@ class CostByRepoProjectionRunner(BaseProjectionRunner):
         """
         topics = self.subscribe_topics
         topic = request.topic_or(topics[0] if topics else "")
-        meta = request.message_meta()
+        meta = request.identified_message_meta()
         ok = asyncio.run(self.project_event(topic, request.payload, meta))
         return {"projected": ok}
 
     async def project_event(
         self, topic: str, data: dict[str, Any], meta: MessageMeta
     ) -> bool:
+        if not meta.fallback_id:
+            raise ProjectionDeliveryContextMissingError(("_fallback_id",), topic)
         row = build_cost_by_repo_row(data)
         await self.db.execute(
             f"""
             INSERT INTO {TABLE} (
                 repo_name, "window", snapshot_timestamp_minute,
-                total_cost_usd, total_tokens
+                total_cost_usd, total_tokens, applied_records
             ) VALUES (
                 $1, $2, $3,
-                $4::numeric, $5
+                $4::numeric, $5, ARRAY[$6::text]
             )
             ON CONFLICT ({CONFLICT_KEY}) DO UPDATE SET
                 total_cost_usd = {TABLE}.total_cost_usd + EXCLUDED.total_cost_usd,
                 total_tokens = {TABLE}.total_tokens + EXCLUDED.total_tokens,
+                applied_records = {TABLE}.applied_records || EXCLUDED.applied_records,
                 updated_at = NOW()
+            WHERE NOT {TABLE}.applied_records @> EXCLUDED.applied_records
             """,
             row["repo_name"],
             row["window"],
             row["snapshot_timestamp_minute"],
             row["total_cost_usd"],
             row["total_tokens"],
+            meta.fallback_id,
         )
         return True
 

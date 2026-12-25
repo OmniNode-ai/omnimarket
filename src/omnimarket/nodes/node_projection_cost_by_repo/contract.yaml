@@ -39,6 +39,13 @@ idempotency:
     - window
     - snapshot_timestamp_minute
 
+descriptor:
+  node_archetype: reducer
+  purity: effectful
+  # OMN-28335: a record delivered twice is counted once. The row keeps the identity
+  # of every record it holds and the conflict arm skips one it already holds.
+  idempotent: true
+
 terminal_event: onex.evt.omnimarket.cost-by-repo-snapshot.v1
 
 db_io:
