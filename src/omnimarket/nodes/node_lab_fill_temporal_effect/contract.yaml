@@ -64,6 +64,12 @@ runtime_dispatch:
   on_demand:
     command: python -m omnimarket.nodes.node_lab_fill_temporal_effect schedule
     owner: OmniNode Platform Team
+lab_proof_surface:
+  runs_by: schedule
+  reason: "A schedule on the shared Temporal server starts this node's workflow and its own worker command runs the steps; it subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one finished run read with the node's read command"
+    host_classes: [lab]
 descriptor:
   node_archetype: effect
   purity: effectful

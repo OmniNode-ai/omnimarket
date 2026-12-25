@@ -56,6 +56,12 @@ runtime_dispatch:
   on_demand:
     command: uv run python -m omnimarket.nodes.node_queue_backfill_effect <queue-file> < facts.json
     owner: OmniNode Platform Team
+lab_proof_surface:
+  runs_by: schedule
+  reason: "The fill-tick CronJob and the queue backfill effect's command call its handler in their own process; it subscribes to no topic."
+  substitute_proof:
+    how: "The queue backfill compute and effect tests at the change's exact head on a lab host"
+    host_classes: [lab]
 descriptor:
   node_archetype: compute
   purity: pure
