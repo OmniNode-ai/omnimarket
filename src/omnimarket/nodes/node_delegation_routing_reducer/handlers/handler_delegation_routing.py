@@ -94,6 +94,7 @@ from omnimarket.handlers.routing.delegation_system_prompts import (
     SYSTEM_PROMPTS as _SYSTEM_PROMPTS,
 )
 from omnimarket.handlers.routing.endpoint_load_reader import endpoint_load_targets
+from omnimarket.handlers.routing.input_exclusion import input_exclusion_reason
 from omnimarket.handlers.routing.input_token_bound import input_bound_members
 from omnimarket.handlers.routing.measured_correct_ceiling import (
     exceeds_measured_correct_ceiling,
@@ -1640,7 +1641,7 @@ def _tier_can_route_task(
     # serve the task with a resolvable backend", not the final selection. delta()
     # re-selects with the real token estimate when it builds the decision.
     selected = _select_model_for_task(
-        input_bound_members(tier.name, tier.models, prompt),
+        input_bound_members(tier.name, tier.models, prompt, bifrost_backends),
         task_type,
         0,
         bifrost_backends,
@@ -2069,7 +2070,9 @@ def backend_id_for_tier(
     # 0-token availability probe: identifies which backend the tier WOULD select
     # for the task (delta re-selects with the real token estimate).
     selected = _select_model_for_task(
-        input_bound_members(matching_tier.name, matching_tier.models, prompt),
+        input_bound_members(
+            matching_tier.name, matching_tier.models, prompt, bifrost_backends
+        ),
         task_type,
         0,
         bifrost_backends,
@@ -2216,7 +2219,9 @@ def sibling_backend_available_in_tier(
     # identifies which backend the tier WOULD select excluding the failed
     # backend(s); the real re-route re-selects with the actual token estimate.
     selected = _select_model_for_task(
-        input_bound_members(matching_tier.name, matching_tier.models, prompt),
+        input_bound_members(
+            matching_tier.name, matching_tier.models, prompt, bifrost_backends
+        ),
         task_type,
         0,
         bifrost_backends,
@@ -2512,12 +2517,14 @@ def build_routing_exclusion_report(
             continue
 
         if tier.models and not input_bound_members(
-            tier.name, tier.models, request.prompt
+            tier.name, tier.models, request.prompt, bifrost_backends
         ):
             candidates.append(
                 ModelRoutingCandidateExclusion(
                     tier_name=tier.name,
-                    reason=EnumRoutingExclusionReason.TIER_INPUT_BOUND_EXCEEDED,
+                    reason=input_exclusion_reason(
+                        tier.models, request.prompt, bifrost_backends
+                    ),
                 )
             )
             continue
@@ -2992,7 +2999,9 @@ def delta(
             ):
                 continue
 
-            bounded_models = input_bound_members(tier.name, tier.models, request.prompt)
+            bounded_models = input_bound_members(
+                tier.name, tier.models, request.prompt, bifrost_backends
+            )
 
             if requested_backend_ref is not None:
                 # Caller pin precedence is exact and intentionally bypasses

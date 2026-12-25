@@ -1471,22 +1471,30 @@ def _terminate_effect_process(process: Any) -> None:
         process.join(timeout=_EFFECT_PROCESS_TERMINATE_GRACE_SECONDS)
 
 
-def _tier_lost_to_absent_credential(tier_name: str, task_type: str) -> bool:
-    """Whether ``tier_name`` serves ``task_type`` only if its credential resolved.
+def _offered_rung_count(task_type: str, prompt: str) -> int:
+    """How many rungs of the class's ladder the router would offer ``prompt``.
 
-    OMN-23170: a rung whose declared key resolves to nothing is not routable,
-    so the ladder never selects it and no attempt is ever made on it. Counting
-    it among the rungs that can follow would reserve a floor of the run's time
-    for a rung that can only be skipped. Both probes run with no quota
-    snapshot, so the two answers differ in the credential term alone: a rung
-    withheld for any other reason stays counted.
+    Walked with the router's own eligibility (``first_eligible_tier``, then
+    ``next_eligible_tier``), so a tier with no backend for the class, with no
+    credential (OMN-23170), already named by an earlier tier's backend, or with
+    no server that takes the prompt is not counted and no time is kept for it.
     """
-    if backend_id_for_tier(tier_name, task_type, prompt="") is not None:
-        return False
-    return (
-        backend_id_for_tier(tier_name, task_type, require_credential=False, prompt="")
-        is not None
-    )
+    tier = first_eligible_tier(task_type, prompt=prompt)
+    offered: set[str] = set()
+    refs: set[str] = set()
+    while tier is not None and tier not in offered:
+        offered.add(tier)
+        ref = backend_id_for_tier(tier, task_type, prompt=prompt)
+        if ref is not None:
+            refs.add(ref)
+        tier = next_eligible_tier(
+            tier,
+            frozenset(offered),
+            task_type=task_type,
+            excluded_backend_refs=frozenset(refs),
+            prompt=prompt,
+        )
+    return max(1, len(offered))
 
 
 def _next_rung_reserve_seconds(task_type: str) -> float:
@@ -2920,13 +2928,9 @@ class LocalDelegationDispatchPort:
             reachable_rungs = probe_walk.length
         else:
             try:
-                # OMN-23170: a rung with no credential is never attempted, so
-                # it holds no part of the run's time in reserve.
-                ladder_length = sum(
-                    1
-                    for tier_name in resolve_task_class_tier_order(task_type)
-                    if not _tier_lost_to_absent_credential(tier_name, task_type)
-                )
+                # OMN-23885: only a rung the router would offer this prompt
+                # holds any part of the run's time in reserve.
+                ladder_length = _offered_rung_count(task_type, prompt)
             except Exception:
                 ladder_length = 1
             reachable_rungs = max(1, min(max_escalations + 1, ladder_length))
@@ -5848,6 +5852,8 @@ class LocalDelegationDispatchPort:
                 resolve_effective_max_tokens(
                     requested=max_tokens, backend_max_tokens=backend.max_tokens
                 ),
+                endpoint_url=backend.endpoint_ref,
+                model_name=backend.model_id,
             )
         )
 
