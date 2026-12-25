@@ -22,6 +22,9 @@ from uuid import UUID, uuid4
 
 import pytest
 import yaml
+from omnibase_core.enums.enum_delegation_failure_class import (
+    EnumDelegationFailureClass as CoreDelegationFailureClass,
+)
 from omnibase_core.enums.enum_delegation_traffic_class import (
     EnumDelegationTrafficClass,
 )
@@ -574,6 +577,11 @@ def _bus_failed_call(
     handler: hw.HandlerDelegationWorkflow, task_type: str, error_message: str
 ) -> _PathRun:
     cid = _bus_route(handler, task_type)
+    typed = (
+        CoreDelegationFailureClass.PROVIDER_BILLING
+        if error_message.startswith("provider_billing:")
+        else None
+    )
     if error_message.startswith("provider_billing:"):
         # A customer's billing refusal is terminal; an empty completion can
         # now move and therefore cannot stand in for NON_RETRYABLE_FAILURE.
@@ -589,6 +597,7 @@ def _bus_failed_call(
             model_used="fixture-model",
             latency_ms=10,
             error_message=error_message,
+            failure_class=typed,
         )
     )
     return _bus_outcome(handler, cid, events)

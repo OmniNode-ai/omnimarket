@@ -28,6 +28,14 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: dod-omn14880-integration-proof
+    description: Run the node test list and golden-chain checks at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-14880 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_node_test_known_failures.py tests/test_golden_chain_nodes_collected.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .
   - id: dod-omn14880-known-failures
     description: A planted extra id and a planted passing id are refused; every listed id is still collected.
     source: manual
@@ -55,6 +63,17 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/test_golden_chain_nodes_collected.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn14880-escalation-node-tests-unlisted
+    description: >-
+      The escalation decision node's transition table passes with no entry in the known-failures list. At the merge
+      base one case of it fails.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest src/omnimarket/nodes/node_delegation_escalation_decision_compute/tests/test_handler_escalation_decision.py -k transition_table -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn14880-known-failures-in-skip-baseline
     description: >-
