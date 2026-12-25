@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from omnimarket.nodes.node_projection_work_ledger.models.model_work_ledger_history import (
+from omnimarket.models.work_ledger_history import (
     ModelHistoryImportPlan,
 )
 

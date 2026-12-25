@@ -15,6 +15,9 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from omnimarket.models.work_ledger_history import (
+    ModelHistoryImportPlan,
+)
 from omnimarket.nodes.node_projection_work_ledger.handlers.handler_work_ledger_write_guard import (
     HandlerWorkLedgerWriteGuard,
 )
@@ -26,9 +29,6 @@ from omnimarket.nodes.node_projection_work_ledger.handlers.work_ledger_history_i
     file_parity_digest,
     plan_history_import,
     slice_plan,
-)
-from omnimarket.nodes.node_projection_work_ledger.models.model_work_ledger_history import (
-    ModelHistoryImportPlan,
 )
 from omnimarket.nodes.node_work_ledger_history_import_effect.models.model_history_import import (
     ModelHistoryImportRequest,
