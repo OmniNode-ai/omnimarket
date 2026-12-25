@@ -84,7 +84,8 @@ class ModelClaimGroundingPolicy(BaseModel):
         min_length=1,
         description=(
             "Group name -> word-start terms. A clause that uses any term asserts "
-            "the group; the source supports it if any term of the group occurs."
+            "the group; the source supports it if any term of the group occurs. "
+            "A trailing $ makes a term end its word."
         ),
     )
     unverified_markers: tuple[str, ...] = Field(default=())

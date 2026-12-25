@@ -43,7 +43,7 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, cast
 from uuid import NAMESPACE_URL, uuid5
 
@@ -80,14 +80,19 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_alrea
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_already_met import (
     HandlerQueueAlreadyMet,
+    _quoted_block,
     clone_head,
     run_unit,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_empty_endings import (
+    HandlerQueueEmptyEndings,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ALREADY_MET_REASON_PREFIX,
     BLOCKED_LANE_KEY,
     NO_TICKET,
     AlreadyMet,
+    EmptyEndings,
     LaneQueueError,
     ModelLaneQueueBounds,
     ModelLaneQueueLine,
@@ -137,6 +142,11 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_already_met imp
     ModelAlreadyMetRequest,
     ModelAlreadyMetResult,
     ModelAlreadyMetSettings,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_empty_endings import (
+    ModelEmptyEndingsRequest,
+    ModelEmptyEndingsSettings,
+    ModelJobEnding,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
     ModelLaneQueueLimits,
@@ -450,6 +460,174 @@ def already_met_reader(
         return f"{ALREADY_MET_REASON_PREFIX}: head={result.head}"
 
     return read
+
+
+def _empty_ticket_counts(
+    config: Mapping[str, Any], argv: Sequence[str], since: datetime
+) -> Mapping[str, int]:
+    """One read of the window's empty endings, for every ticket at once: how many lanes ended each one so.
+
+    The answer is paged; a page over the byte bound is asked again at the size the node offers.
+    """
+    query: dict[str, Any] = {
+        "query": "rows",
+        "kinds": ["TERMINAL"],
+        "since": _stamp(since),
+        "term": "rsd-check=NO-CHANGE",
+        "lines_only": True,
+    }
+    page_size = int(config["row_limit"])
+    lanes: defaultdict[str, set[str]] = defaultdict(set)
+    cursor: str | None = None
+    while True:
+        paged = {**query, "page_size": page_size}
+        if cursor:
+            paged["cursor"] = cursor
+        try:
+            answer = _ask(config, argv, paged)
+        except _AnswerTooLargeError as exc:
+            if exc.over_rows or page_size <= 1:
+                raise
+            page_size = max(1, min(exc.offered or page_size // 2, page_size - 1))
+            continue
+        for line in answer["lines"]:
+            cells = _cells({"raw_row": line})
+            if cells.get("outcome") == "done":
+                for ticket in cells.get("ticket", "").split(","):
+                    lanes[ticket.strip()].add(cells.get("lane", ""))
+        cursor = answer.get("next_cursor")
+        if not cursor:
+            return {ticket: len(found) for ticket, found in lanes.items()}
+
+
+def _job_endings(
+    rows: Sequence[Mapping[str, Any]],
+    brief_of: Callable[[str], str | None],
+) -> tuple[ModelJobEnding, ...]:
+    """A ticket's endings, newest first: one a job, which is a lane's CLAIM and the last TERMINAL it wrote."""
+    claims: dict[str, tuple[datetime, str]] = {}
+    jobs: dict[tuple[str, datetime | None], ModelJobEnding] = {}
+    # At one second a CLAIM sorts before the TERMINAL that closes it.
+    for row in sorted(rows, key=lambda r: (_row_time(r), r["row_type"] != "CLAIM")):
+        lane, at = str(row["row_lane"]), _row_time(row)
+        cells = _cells(row)
+        if row["row_type"] == "CLAIM":
+            claims[lane] = (at, cells.get("delivers", ""))
+            continue
+        claimed_at, delivers = claims.get(lane, (None, ""))
+        jobs[(lane, claimed_at)] = ModelJobEnding(
+            lane=lane,
+            ended_at=at,
+            outcome=cells.get("outcome", ""),
+            rsd_check=cells.get("rsd-check", ""),
+            labels=tuple(
+                label.strip() for label in delivers.split(",") if label.strip()
+            ),
+            criteria=brief_of(lane),
+        )
+    return tuple(sorted(jobs.values(), key=lambda j: j.ended_at, reverse=True))
+
+
+def empty_endings_reader(
+    config: Mapping[str, Any],
+    environ: Mapping[str, str],
+    now: Callable[[], datetime],
+    queue: HandlerFloorFillWorkQueue,
+) -> EmptyEndings | None:
+    """What queue-place asks before it sends a line; None while the store holds no whole record of the rule.
+
+    The ledger is read once for the pass and once more for each ticket with enough empty endings in it. A read that
+    fails, is cut short or runs past the last moment a placement may start sends the line.
+    """
+    try:
+        settings = load_store_setting(
+            str(config["empty_endings_overlay"]),
+            ModelEmptyEndingsSettings,
+            environ,
+            default=ModelEmptyEndingsSettings(),
+        )
+    except Exception as exc:
+        # The step is off when its settings are unread.
+        sys.stderr.write(f"lane-queue EMPTY-ENDINGS-OFF {type(exc).__name__}: {exc}\n")
+        return None
+    in_a_row, lookback = settings.endings_in_a_row, settings.lookback_seconds
+    if in_a_row is None or lookback is None:
+        return None
+    rows_config = config["lane_rows"]
+    argv = [
+        *shlex.split(environ.get(str(rows_config["command_env"]), "")),
+        *map(str, rows_config["command_args"]),
+    ]
+    reads = BoundedSemaphore(int(rows_config["max_parallel_reads"]))
+    first = Lock()
+    counts: list[Mapping[str, int] | str] = []
+    handler = HandlerQueueEmptyEndings()
+
+    def bounded(start_by: datetime) -> dict[str, Any]:
+        """The read's settings, its time limit cut to what is left before ``start_by``."""
+        left = int(
+            min((start_by - now()).total_seconds(), rows_config["timeout_seconds"])
+        )
+        if left < 1:
+            raise LaneQueueInputError("no time is left to read")
+        return {**rows_config, "timeout_seconds": left}
+
+    def brief_of(ticket: str, lane: str, asking: str) -> str | None:
+        # The asking line's own name holds its own brief now, never an earlier job's.
+        if lane == asking or not (brief := _brief_of(queue, lane)):
+            return None
+        return _quoted_block(ticket, brief) or None
+
+    def judged(line: ModelLaneQueueLine, start_by: datetime) -> str | None:
+        since = now() - timedelta(seconds=lookback)
+        with first:
+            if not counts:
+                try:
+                    counts.append(_empty_ticket_counts(bounded(start_by), argv, since))
+                except LaneQueueInputError as exc:
+                    counts.append(str(exc))
+        found = counts[0]
+        if isinstance(found, str):
+            raise LaneQueueInputError(found)
+        if found.get(line.ticket, 0) < in_a_row:
+            return None
+        with reads:
+            asked = bounded(start_by)
+            query = {
+                "query": "rows",
+                "kinds": ["CLAIM", "TERMINAL"],
+                "ticket": line.ticket,
+                "since": _stamp(since),
+                "limit": int(rows_config["row_limit"]),
+            }
+            rows = _ask(asked, argv, query)["rows"]
+        endings = _job_endings(
+            rows, lambda lane: brief_of(line.ticket, lane, line.lane)
+        )
+        if now() > start_by:
+            raise LaneQueueInputError("the read ran past the last placement time")
+        result = handler.handle(
+            ModelEmptyEndingsRequest(
+                ticket=line.ticket,
+                labels=delivers_of(line.brief),
+                criteria=_quoted_block(line.ticket, line.brief),
+                endings=endings,
+                in_a_row=in_a_row,
+            )
+        )
+        return result.refusal or None
+
+    def asked_of(line: ModelLaneQueueLine, start_by: datetime) -> str | None:
+        try:
+            return judged(line, start_by)
+        except Exception as exc:
+            # Everything unknown sends the line.
+            sys.stderr.write(
+                f"lane-queue EMPTY-ENDINGS {line.lane}: not judged, sent: {exc}\n"
+            )
+            return None
+
+    return asked_of
 
 
 def load_queue_config(registry_root: str) -> dict[str, Any]:
@@ -1578,6 +1756,9 @@ def _place(
         now=now,
         on_refused=batch.refused(),
         already_met=already_met_reader(config, env, now, args.registry_root)
+        if plan.take
+        else None,
+        empty_endings=empty_endings_reader(config, env, now, queue)
         if plan.take
         else None,
     )

@@ -30,6 +30,9 @@ from omnimarket.enums.enum_dashboard_start_fault import (
     UPDATING_LOCAL_DATA,
     is_dashboard_sentence,
 )
+from omnimarket.handlers.container.container_overlay_dependencies import (
+    packaged_contract_value,
+)
 from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import runs_today
 from omnimarket.nodes.node_onex_setup_effect.cli_dashboard_page import (
     bar_chart,
@@ -845,7 +848,13 @@ class DockerScreen(_TabbedScreen[None]):
 
 
 #: How often the Dashboard page looks for a store update in progress.
-_UPDATE_POLL_S = 0.4
+_UPDATE_POLL_S = float(
+    packaged_contract_value(
+        "omnimarket.nodes.node_onex_setup_effect",
+        "tui_bounds",
+        "update_poll_seconds",
+    )
+)
 
 
 class _WeekChart(Static):

@@ -14,6 +14,9 @@ import ipaddress
 import subprocess
 import urllib.parse
 import uuid
+from importlib.resources import files
+
+import yaml
 
 from omnimarket.events.llm_delegation_call import ModelLlmDelegationCallRequest
 from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_turn import (
@@ -24,7 +27,12 @@ from omnimarket.nodes.node_agent_message_client_effect.ports.protocol_agent_chat
     ProtocolAgentChatCall,
 )
 
-MAX_PROMPT_BYTES = 65536
+_BOUNDS = yaml.safe_load(
+    (
+        files("omnimarket.nodes.node_agent_message_client_effect") / "contract.yaml"
+    ).read_text(encoding="utf-8")
+)["agent_wake_bounds"]
+MAX_PROMPT_BYTES: int = _BOUNDS["max_prompt_bytes"]
 PLACEHOLDER = "{prompt}"
 
 
