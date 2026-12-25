@@ -91,3 +91,20 @@ dod_evidence:
   - check_type: command
     check_value: 'uv run --locked python -c "import inspect; from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import repo_checks_block as b; assert ''ticket'' in inspect.signature(b).parameters"'
     cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn24650-ac11-unmarked-hooks
+  description: Each commit or push hook whose own files pattern singles out the ticket contract is named with its comment, with or without a before-writing mark. A declared rule absent from the text fails the test. Fails before this change, where an unmarked contract hook is not named.
+  source: manual
+  binds_ac:
+  - AC11
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_repo_checks.py -k contract_hook -q --no-cov --refuse-skips
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn24650-ac11-integration-proof
+  description: On a lab host, at the pushed sha, the queue-load test file passes. It drives the queue-load verb over a clone holding this repository's own pre-commit config. It binds no acceptance criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24650-ac11 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_repo_checks.py -q --no-cov -p no:randomly
+    cwd: .
