@@ -54,9 +54,9 @@ def _entry(root: Path, contract: Path, table: dict[str, Any]) -> str:
     )
 
 
-def ownership_problems(root: Path) -> list[str]:
+def ownership_problems(root: Path, manifest: dict[str, Any] | None = None) -> list[str]:
     """One line per table without exactly one owner, a wrong schema or a missing file."""
-    manifest = _load(root / MANIFEST)
+    manifest = manifest or _load(root / MANIFEST)
     # A relation_evidence row owns a view; for a table it only adds evidence.
     views = [row for row in manifest["relation_evidence"] if row["kind"] != "table"]
     owners = [*manifest["db_io"]["db_tables"], *manifest["database_objects"], *views]
@@ -87,6 +87,18 @@ def ownership_problems(root: Path) -> list[str]:
 def test_every_contract_table_has_one_owner() -> None:
     problems = ownership_problems(ROOT)
     assert not problems, "\n".join(problems)
+
+
+def test_a_planted_gap_in_the_real_list_is_the_only_finding() -> None:
+    """One owned table of a real contract loses its entry: that table is named, and nothing else is."""
+    manifest = _load(ROOT / MANIFEST)
+    declared = {table["name"] for _, table in _contract_tables(ROOT)}
+    rows = manifest["db_io"]["db_tables"]
+    gone = next(row for row in rows if row["name"] in declared)
+    manifest["db_io"]["db_tables"] = [row for row in rows if row is not gone]
+    problems = ownership_problems(ROOT, manifest)
+    assert problems
+    assert {problem.split(":", 1)[0] for problem in problems} == {gone["name"]}
 
 
 def _plant(root: Path, *, listed: list[dict[str, str]], migration: bool = True) -> None:
