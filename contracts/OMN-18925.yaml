@@ -36,6 +36,13 @@ requirements:
       - id: "AC4"
         statement: |-
           AC4: 50 queued probe-provenance requests for one check start one run through HandlerDelegateSkill, and organic requests are never gated -- falsifier: uv run pytest tests/unit/delegation/test_probe_single_flight_omn18925.py -q fails at the merge base (module absent)
+  - id: "req-routed-run-names-its-model"
+    statement: |-
+      A run that ends after it was routed names the routed model and its cause.
+    acceptance:
+      - id: "AC7"
+        statement: |-
+          AC7: a run that ends after it was routed names the routed model and its cause in its terminal, including a timeout on the bus dispatch path -- falsifier: a port test that delivers a routing decision and no terminal ends with model_name empty
   - id: "req-provider-limit-inside-request-limit"
     statement: |-
       A provider call never gets more time than the request has left, and no further model is tried after the request time limit.
@@ -161,6 +168,24 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-probe-omn18925 --kind test -- uv run --frozen pytest tests/unit/delegation/test_probe_single_flight_omn18925.py -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn18925-bus-path-routed-model"
+    description: "A bus run given its routing decision and no terminal ends with the routed model, backend and cause, on the port wait timeout, the handler budget expiry and a runtime stop."
+    source: "manual"
+    binds_ac: ["AC7"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_bus_path_routed_model_omn18925.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn18925-bus-path-routed-model-deploy"
+    description: "Deploy-gate evidence: the port the deployed runtime injects, run through the handler at the checked-out head, names the routed model when no terminal arrives. No topic, migration or image is added."
+    source: "manual"
+    binds_ac: ["AC7"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_bus_path_routed_model_omn18925.py -q --no-cov -n 0 -p no:randomly -k test_the_injected_deployed_port_names_the_routed_model"
+        cwd: "."
   - id: "dod-omn18925-provider-limit-inside-request-limit"
     description: "AC6: the provider time limit is capped at what is left of the request time limit, no inference intent is emitted once it has passed, and a request with no limit keeps the routed one."
     source: "manual"

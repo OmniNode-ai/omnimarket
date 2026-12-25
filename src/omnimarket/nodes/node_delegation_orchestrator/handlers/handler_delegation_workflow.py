@@ -39,6 +39,9 @@ import yaml
 from omnibase_core.enums.enum_agent_task_lifecycle_type import (
     EnumAgentTaskLifecycleType,
 )
+from omnibase_core.enums.enum_delegation_failure_class import (
+    EnumDelegationFailureClass as CoreDelegationFailureClass,
+)
 from omnibase_core.enums.enum_tier_cost_type import EnumTierCostType
 from omnibase_core.models.contracts.subcontracts.model_fsm_state_transition import (
     ModelFSMStateTransition,
@@ -132,6 +135,16 @@ from omnimarket.enums.enum_usage_source import EnumUsageSource
 from omnimarket.events.provider_quota import (
     EnumProviderQuotaSource,
     ModelProviderQuotaObserved,
+)
+from omnimarket.handlers.delegation_sampling_reader import (
+    read_model_sampling_settings,
+)
+from omnimarket.handlers.delegation_thinking_control import (
+    REASONING_ONLY_TRUNCATION_ERROR_MESSAGE,
+    SELF_SERVED_TIER,
+    apply_class_sampling,
+    thinking_is_off,
+    with_thinking_off,
 )
 from omnimarket.handlers.hosted_model_retry import next_customer_retry
 from omnimarket.handlers.routing.backend_placement import (
@@ -322,6 +335,9 @@ from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegatio
 )
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decision import (
     ModelRoutingDecision,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.customer_reserved_slots import (
+    is_self_hosted_endpoint,
 )
 from omnimarket.pricing import (
     ModelActualCostMeasurement,
@@ -964,12 +980,19 @@ def _finish_reason_of_failed_call(
 _CREDENTIAL_UNRESOLVED_ERROR_CODE = "ONEX_MARKET_EFFECT_CREDENTIAL_UNRESOLVED"
 
 
-def _inference_error_failure_class(error_message: str) -> EnumDelegationFailureClass:
+def _inference_error_failure_class(
+    error_message: str, *, typed: CoreDelegationFailureClass | None = None
+) -> EnumDelegationFailureClass:
     """Classify a retryable inference error into a failure class for the escalation
     event (OMN-13140). The classification is derived from the error text the
     inference effect raised — never a blanket UNKNOWN — so the emitted
     ModelLlmDelegationEscalationTriggeredEvent carries an honest failure_class.
+
+    OMN-20612: ``typed`` is the class the effect put on the inference response;
+    when present it is the answer. The message is not searched for a billing class.
     """
+    if typed is not None:
+        return EnumDelegationFailureClass(typed.value)
     provider_class = provider_failure_class_from_error_message(error_message)
     if provider_class is not None:
         return provider_class
@@ -983,10 +1006,8 @@ def _inference_error_failure_class(error_message: str) -> EnumDelegationFailureC
         return EnumDelegationFailureClass.PROVIDER_CREDENTIAL_MISSING
     # OMN-20157: a typed provider refusal about the account or the model leads
     # its message with the class value (``describe_provider_refusal``), and is
-    # matched before every generic marker below, since a billing or not-found
+    # matched before every generic marker below, since a refusal or not-found
     # sentence can contain "unavailable" or a status number.
-    if EnumDelegationFailureClass.PROVIDER_BILLING.value in normalized:
-        return EnumDelegationFailureClass.PROVIDER_BILLING
     if EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED.value in normalized:
         return EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED
     if EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND.value in normalized:
@@ -1542,6 +1563,32 @@ def _provider_max_tokens(
     return backend_ceiling
 
 
+def _apply_attempt_thinking_settings(
+    workflow: DelegationWorkflowState,
+    provider_request_options: dict[str, Any],
+    prompt: str,
+    model: str,
+) -> tuple[dict[str, Any], str]:
+    """The settings store's values for this task class on this model, over the profile's (OMN-28277).
+
+    Only an entry scoped to the model is read, so nothing reaches a provider no
+    entry names. After the thinking-off re-ask every later call of the run keeps
+    thinking off.
+    """
+    assert workflow.request is not None
+    scoped = read_model_sampling_settings(
+        workflow.request.task_type, model, class_wide=False, files=False
+    )
+    if scoped is not None:
+        provider_request_options, prompt = apply_class_sampling(
+            provider_request_options, prompt, scoped
+        )
+    if workflow.thinking_off_retry:
+        provider_request_options = with_thinking_off(provider_request_options)
+    workflow.sent_thinking_off = thinking_is_off(provider_request_options)
+    return provider_request_options, prompt
+
+
 def _build_model_inference_intent(
     *,
     base_url: str,
@@ -1831,6 +1878,12 @@ def _evaluate_compliance(
         ),
         model=workflow.routing_decision.selected_model,
         task_type=workflow.request.task_type,
+    )
+    provider_request_options, prompt = _apply_attempt_thinking_settings(
+        workflow,
+        provider_request_options,
+        prompt,
+        workflow.routing_decision.selected_model,
     )
     return [
         _build_model_inference_intent(
@@ -2950,6 +3003,10 @@ class DelegationWorkflowState:
     # OMN-26566: True once a call under the caller's output cut ended
     # ``finish_reason=length`` and the run re-asked with the route's ceiling.
     output_budget_lifted: bool = False
+    # OMN-28277: whether the last dispatched call had thinking off, and whether the
+    # one thinking-off re-ask of a reply with no answer text has been spent.
+    sent_thinking_off: bool = False
+    thinking_off_retry: bool = False
     customer_route_retry_backend_ref: str | None = None
     # OMN-14058 (OPERATOR-ACCEPTED INTERIM): resolved ONCE in
     # handle_delegation_request and carried onto every TerminalEmissionInputs
@@ -3648,6 +3705,9 @@ class HandlerDelegationWorkflow:
             model=decision.selected_model,
             task_type=workflow.request.task_type,
         )
+        provider_request_options, prompt = _apply_attempt_thinking_settings(
+            workflow, provider_request_options, prompt, decision.selected_model
+        )
         return [
             _build_model_inference_intent(
                 base_url=decision.endpoint_url,
@@ -4185,7 +4245,7 @@ class HandlerDelegationWorkflow:
                     http_status=parsed.http_status,
                     provider_code=verdict.provider_code if verdict else None,
                     failure_class=_inference_error_failure_class(
-                        response.error_message
+                        response.error_message, typed=response.failure_class
                     ).value,
                 )
             else:
@@ -4327,7 +4387,9 @@ class HandlerDelegationWorkflow:
             # time.time_ns()) — see the field docstring above.
             elapsed_ms = (time.time_ns() - workflow.started_at_ns) // 1_000_000
             model_used = response.model_used or workflow.routing_decision.selected_model
-            failure_class = _inference_error_failure_class(response.error_message)
+            failure_class = _inference_error_failure_class(
+                response.error_message, typed=response.failure_class
+            )
             # OMN-25506: a customer's own key the provider refused states the
             # typed refusal, never the provider's sentence, on every record.
             key_refused = _is_customer_key_refused(workflow, failure_class)
@@ -4533,6 +4595,18 @@ class HandlerDelegationWorkflow:
                     ),
                     escalation_event,
                 ]
+
+            # OMN-28277: no other rung is left, and this one returned no answer
+            # text for the output it spent. Ask it once more with thinking off.
+            thinking_off_intents = self._maybe_retry_thinking_off(
+                workflow,
+                response.error_message,
+                attempt_cost_usd,
+                prompt_tokens=response.prompt_tokens,
+                completion_tokens=response.completion_tokens,
+            )
+            if thinking_off_intents is not None:
+                return thinking_off_intents
 
             # No escalation possible: terminal FAILED.
             self._settle_final_rung_as_terminate(workflow)
@@ -5695,6 +5769,51 @@ class HandlerDelegationWorkflow:
         ):
             return None
         workflow.output_budget_lifted = True
+        self._bank_attempt_spend(
+            workflow,
+            cost_usd=attempt_cost_usd,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+        )
+        workflow.inference_content = None
+        workflow.inference_model_used = None
+        workflow.inference_provider_reported_cost_usd = None
+        workflow.inference_finish_reason = EnumProviderFinishReason.ABSENT
+        workflow.inference_intent_in_flight = False
+        workflow.routing_decision = None
+        self._advance(workflow, EnumDelegationState.ROUTED)
+        return list(self.handle_routing_decision(decision))
+
+    def _maybe_retry_thinking_off(
+        self,
+        workflow: DelegationWorkflowState,
+        error_message: str,
+        attempt_cost_usd: float,
+        *,
+        prompt_tokens: int,
+        completion_tokens: int,
+    ) -> list[BaseModel] | None:
+        """Re-ask a self-served model once with thinking off after a reply with no answer.
+
+        OMN-28277. A reply cut at the output cap with no answer text, or an empty
+        one the provider billed output tokens for, spent its budget thinking.
+        Only the operator's own servers take the switch this sends, and a call
+        already sent with thinking off has nothing left to change.
+        """
+        decision = workflow.routing_decision
+        spent_thinking = REASONING_ONLY_TRUNCATION_ERROR_MESSAGE in error_message or (
+            "empty message content" in error_message and completion_tokens > 0
+        )
+        if (
+            workflow.thinking_off_retry
+            or workflow.sent_thinking_off
+            or decision is None
+            or not spent_thinking
+            or decision.tier_name != SELF_SERVED_TIER
+            or not is_self_hosted_endpoint(decision.endpoint_url)
+        ):
+            return None
+        workflow.thinking_off_retry = True
         self._bank_attempt_spend(
             workflow,
             cost_usd=attempt_cost_usd,

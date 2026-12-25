@@ -3,8 +3,8 @@
 """The rows of delegation_events: from given rows (the in-memory default) or from the dev postgres over ssh.
 
 The ssh backend runs one read only transaction in the postgres container of the overlay's compose project and prints one JSON
-object per line: the database clock first, then one object per row of the window. Nothing but the six columns the reading needs
-leaves the database: no prompt, no answer and no identifier.
+object per line: the database clock first, then one object per row of the window. Nothing but the eight columns the reading needs
+leaves the database: no prompt and no answer. The one identifier is the run's correlation id, which names a failed run.
 """
 
 from __future__ import annotations
@@ -91,6 +91,8 @@ def parse_rows(text: str) -> ModelEventsRead:
                 terminal_ok=item["ok"],
                 quality_gate_passed=item["gate"],
                 answering_backend=item["backend"],
+                correlation_id=item["id"],
+                failure_cause=item["cause"],
             )
             for item in map(json.loads, lines[1:])
         )
@@ -124,7 +126,8 @@ class SshPostgresEventSource:
                 "SELECT json_build_object("
                 "'t', to_char(\"timestamp\" AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"+00:00\"'), "
                 "'src', data_source, 'shadow', is_shadow, 'ok', terminal_ok, "
-                "'gate', quality_gate_passed, 'backend', answering_backend)::text "
+                "'gate', quality_gate_passed, 'backend', answering_backend, "
+                "'id', correlation_id, 'cause', terminal_failure_cause)::text "
                 f"FROM delegation_events WHERE \"timestamp\" > now() - interval '{int(window_seconds)} seconds' "
                 'ORDER BY "timestamp";',
                 "COMMIT;",
