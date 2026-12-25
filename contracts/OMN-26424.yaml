@@ -132,3 +132,17 @@ dod_evidence:
   - check_type: command
     check_value: "gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_overlay_setting_set_effect/contract.yaml?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -cF 'key: declared_build_args'"
     cwd: .
+- id: dod-omn26424-overlay-change-keys
+  description: 'The setter declares a key for each setting the open overlay changes add to a file (host list, public key lines, broker scope document, one-label runs-on lists, forward topic prefixes); each takes a valid value and refuses one its model refuses. This binds no criterion: AC10 also needs the values read back from the dev store and no open head still adding a setting.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_overlay_change_keys_omn26424.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26424-overlay-change-keys-deploy-probe
+  description: 'Deploy probe for the added keys: the setter contract read from GitHub at the checked-out commit declares the key allowed_topic_prefixes. A head without the row fails the probe.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: "gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_overlay_setting_set_effect/contract.yaml?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -cF 'key: allowed_topic_prefixes'"
+    cwd: .
