@@ -167,6 +167,23 @@ secret_files:
     key: LAB_DEV_DATABASE_STANDBY_PASSWORD
     encoding: raw
     home_relative_path: .standby/password
+  # OMN-28366: what the daily off-site database copy reads at start (node_work_ledger_copy_effect): the value its age identity is derived
+  # from (generated_keys below) and the two halves of the bucket login that can only write new objects. Memory volume only.
+  lab_db_offsite_copy_key:
+    folder: /shared/env
+    key: LAB_DB_OFFSITE_COPY_KEY
+    encoding: raw
+    home_relative_path: .dbcopy/key
+  lab_db_offsite_writer_access_key_id:
+    folder: /shared/env
+    key: LAB_DB_OFFSITE_WRITER_ACCESS_KEY_ID
+    encoding: raw
+    home_relative_path: .dbcopy/access-key-id
+  lab_db_offsite_writer_secret_access_key:
+    folder: /shared/env
+    key: LAB_DB_OFFSITE_WRITER_SECRET_ACCESS_KEY
+    encoding: raw
+    home_relative_path: .dbcopy/secret-access-key
 
 # Credential maps the bus forwarder reads its logins from (OMN-24239): one YAML mapping of credential ref to username and password.
 # `setting` is the settings store record whose section lane_credential_names gives each ref its two stored names,
@@ -214,6 +231,8 @@ generated_keys:
   deploy_agent_dev_signing_key: {folder: /shared/env, key: DEPLOY_AGENT_DEV_HMAC_SECRET, bytes: 32, prefix: ""}
   # (OMN-28366) the password of the lab dev database's replication login, read only by the standby pod (secret_files above).
   lab_dev_database_standby_password: {folder: /shared/env, key: LAB_DEV_DATABASE_STANDBY_PASSWORD, bytes: 32, prefix: ""}
+  # (OMN-28366) the value the off-site database copy derives its age identity from (node_work_ledger_copy_effect); losing it loses every copy.
+  lab_db_offsite_copy_key: {folder: /shared/env, key: LAB_DB_OFFSITE_COPY_KEY, bytes: 32, prefix: ""}
 
 # No delivery is declared; the dev deploy agent reads its key from the store (OMN-27053);
 # an entry here must not target a file the host drift settings-file check flags (OMN-24239).

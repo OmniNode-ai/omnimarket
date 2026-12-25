@@ -1,0 +1,199 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""The encrypted off-site copy of a database dump directory (OMN-28366)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pyrage
+import pytest
+
+from omnimarket.nodes.node_work_ledger_copy_effect.adapters.adapters_offsite import (
+    AgeStreamCipher,
+    DirectoryOffsiteStore,
+    S3OffsiteStore,
+)
+from omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_database_offsite_copy import (
+    HandlerDatabaseOffsiteCopy,
+)
+from omnimarket.nodes.node_work_ledger_copy_effect.models.model_database_offsite_copy import (
+    MIN_PART_BYTES,
+    EnumOffsiteOutcome,
+    ModelOffsiteOverlay,
+    ModelOffsiteRequest,
+)
+from omnimarket.nodes.node_work_ledger_copy_effect.protocols import CopyStepError
+from omnimarket.nodes.node_work_ledger_copy_effect.runtime_database_offsite_copy import (
+    KEY_FILE,
+    main,
+)
+
+pytestmark = pytest.mark.unit
+
+_KEY = "test-only-value-not-a-real-key-0123456789"
+_RUN = "20261225T000000Z"
+
+
+class _Bucket:
+    """An S3 client that holds what it is sent and refuses to replace a key, as the bucket policy does."""
+
+    def __init__(self) -> None:
+        self.objects: dict[str, bytes] = {}
+        self.calls: list[str] = []
+        self._parts: dict[str, list[bytes]] = {}
+
+    def put_object(self, **kw: Any) -> dict[str, str]:
+        self.calls.append("put_object")
+        assert kw["IfNoneMatch"] == "*"
+        if kw["Key"] in self.objects:
+            raise RuntimeError("PreconditionFailed")
+        self.objects[kw["Key"]] = kw["Body"]
+        return {}
+
+    def create_multipart_upload(self, **kw: Any) -> dict[str, str]:
+        self.calls.append("create_multipart_upload")
+        self._parts[kw["Key"]] = []
+        return {"UploadId": kw["Key"]}
+
+    def upload_part(self, **kw: Any) -> dict[str, str]:
+        self.calls.append("upload_part")
+        self._parts[kw["UploadId"]].append(kw["Body"])
+        return {"ETag": str(kw["PartNumber"])}
+
+    def complete_multipart_upload(self, **kw: Any) -> dict[str, str]:
+        self.calls.append("complete_multipart_upload")
+        assert kw["IfNoneMatch"] == "*"
+        self.objects[kw["Key"]] = b"".join(self._parts[kw["UploadId"]])
+        return {}
+
+
+def _overlay() -> ModelOffsiteOverlay:
+    return ModelOffsiteOverlay(
+        bucket="example-bucket",
+        region="us-east-1",
+        prefix="daily",
+        storage_class="STANDARD_IA",
+        part_bytes=MIN_PART_BYTES,
+    )
+
+
+def _secrets(root: Path, key: str) -> str:
+    """A directory holding the key file, as the unit's ``secret_files`` binding writes it."""
+    root.mkdir(parents=True)
+    (root / KEY_FILE).write_text(key)
+    return str(root)
+
+
+def _dump(root: Path, *, finished: bool = True) -> Path:
+    (root / "db").mkdir(parents=True)
+    (root / "db" / "toc.dat").write_bytes(b"table of contents")
+    # larger than one part and incompressible enough to need several
+    (root / "db" / "data.bin").write_bytes(bytes(range(256)) * 48_000)
+    if finished:
+        (root / "finished").write_text("2026-12-25T00:00:00Z\n")
+    return root
+
+
+def test_sealed_copy_opens_to_the_same_bytes(tmp_path: Path) -> None:
+    source = _dump(tmp_path / "dump")
+    secrets = ["--secrets-dir", _secrets(tmp_path / "s", _KEY)]
+    sealed, opened = tmp_path / "sealed", tmp_path / "opened"
+    assert (
+        main(
+            ["seal", "--source-dir", str(source), "--target-dir", str(sealed), *secrets]
+        )
+        == 0
+    )
+    run = next(sealed.iterdir())
+    assert (run / "COMPLETE").is_file()
+    assert b"table of contents" not in (run / "db" / "toc.dat.age").read_bytes()
+    assert (
+        main(["open", "--source-dir", str(run), "--target-dir", str(opened), *secrets])
+        == 0
+    )
+    for name in ("db/toc.dat", "db/data.bin", "finished"):
+        assert (opened / name).read_bytes() == (source / name).read_bytes()
+
+
+def test_another_key_cannot_open_it(tmp_path: Path) -> None:
+    source = _dump(tmp_path / "dump")
+    sealed = tmp_path / "sealed"
+    main(
+        [
+            "seal",
+            "--source-dir",
+            str(source),
+            "--target-dir",
+            str(sealed),
+            "--secrets-dir",
+            _secrets(tmp_path / "s", _KEY),
+        ]
+    )
+    with pytest.raises(pyrage.DecryptError):
+        main(
+            [
+                "open",
+                "--source-dir",
+                str(next(sealed.iterdir())),
+                "--target-dir",
+                str(tmp_path / "out"),
+                "--secrets-dir",
+                _secrets(tmp_path / "other", _KEY + "x"),
+            ]
+        )
+
+
+def test_large_file_goes_by_parts_and_the_marker_is_last(tmp_path: Path) -> None:
+    bucket = _Bucket()
+    result = HandlerDatabaseOffsiteCopy(
+        store=S3OffsiteStore(_overlay(), bucket), cipher=AgeStreamCipher(_KEY)
+    ).handle(ModelOffsiteRequest(run_id=_RUN, source_dir=str(_dump(tmp_path / "d"))))
+    assert result.outcome is EnumOffsiteOutcome.COPIED
+    assert "complete_multipart_upload" in bucket.calls
+    assert list(bucket.objects)[-1] == f"daily/{_RUN}/COMPLETE"
+    assert f"daily/{_RUN}/manifest.json.age" in bucket.objects
+
+
+def test_an_unfinished_dump_writes_nothing(tmp_path: Path) -> None:
+    bucket = _Bucket()
+    source = _dump(tmp_path / "d", finished=False)
+    result = HandlerDatabaseOffsiteCopy(
+        store=S3OffsiteStore(_overlay(), bucket), cipher=AgeStreamCipher(_KEY)
+    ).handle(ModelOffsiteRequest(run_id=_RUN, source_dir=str(source)))
+    assert result.outcome is EnumOffsiteOutcome.REFUSED_UNFINISHED_DUMP
+    assert bucket.calls == []
+
+
+def test_a_refused_write_leaves_no_complete_marker(tmp_path: Path) -> None:
+    bucket = _Bucket()
+    bucket.objects[f"daily/{_RUN}/db/toc.dat.age"] = b"already there"
+    result = HandlerDatabaseOffsiteCopy(
+        store=S3OffsiteStore(_overlay(), bucket), cipher=AgeStreamCipher(_KEY)
+    ).handle(ModelOffsiteRequest(run_id=_RUN, source_dir=str(_dump(tmp_path / "d"))))
+    assert result.outcome is EnumOffsiteOutcome.WRITE_FAILED
+    assert f"daily/{_RUN}/COMPLETE" not in bucket.objects
+    assert bucket.objects[f"daily/{_RUN}/db/toc.dat.age"] == b"already there"
+
+
+def test_names_cannot_leave_the_store(tmp_path: Path) -> None:
+    with pytest.raises(CopyStepError):
+        DirectoryOffsiteStore(tmp_path).put("../x", lambda sink: sink.write(b"x"))
+
+
+def test_a_missing_key_is_indeterminate(tmp_path: Path) -> None:
+    assert (
+        main(
+            [
+                "seal",
+                "--source-dir",
+                "a",
+                "--target-dir",
+                str(tmp_path),
+                "--secrets-dir",
+                str(tmp_path / "none"),
+            ]
+        )
+        == 3
+    )
