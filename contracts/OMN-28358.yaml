@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28358
+title: "node_ci_watch asked to fix a pull request says that it sent no repair, instead of reporting one"
+summary: >-
+  With auto_fix on and failed checks, node_ci_watch now ends at once as failed, names the failed checks and reports
+  repair_not_sent. The fix loop, the dispatch call and the re-poll are
+  removed. The ticket's third criterion, one run on a lab host, stays open and is not listed here.
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28358-repair-not-sent
+    statement: A run asked to fix a failing pull request says that no repair was sent.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a run that asks for a fix and finds failed checks ends at once as failed, with the failed checks and a status that says no repair was sent; it never reports delegated, fixed or unfixable and it does not wait or read the checks a second time"
+      - id: AC2
+        statement: "AC2: a run that asks for a fix builds no repair request and writes no dispatch spec and no dispatch receipt"
+evidence_requirements:
+  - kind: tests
+    description: Run the node_ci_watch tests.
+    command: uv run --frozen pytest tests/unit/nodes/node_ci_watch tests/integration/node_ci_watch -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28358-repair-not-sent
+    description: Failed checks with auto_fix end failed at once, after one status read, with a repair_not_sent status.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_ci_watch/test_auto_fix_loop.py -q -k repair_not_sent
+        cwd: .
+  - id: dod-omn28358-no-repair-artifacts
+    description: A run that asks for a fix leaves no repair request, spec, result or receipt in the state folder.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_ci_watch/test_auto_fix_loop.py -q -k no_repair_artifacts
+        cwd: .
+  - id: dod-omn28358-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head's watcher
+      handler carries the repair_not_sent status.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'repair_not_sent: no repair was sent' > /dev/null"
+        cwd: .
+  - id: dod-omn28358-integration-proof
+    description: Run the node_ci_watch tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28358 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_ci_watch tests/integration/node_ci_watch -q --no-cov -n 0 -p no:randomly'
+        cwd: .
