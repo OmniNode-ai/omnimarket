@@ -1,0 +1,122 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28228"
+title: "omnimarket runs the wider hard-coded parameter rules and the faster guard, with a list that only shrinks"
+summary: >-
+  Moves the hook rev and the core_ref of the hardcoded-model-config CI job together to the omnibase_core commit that holds the
+  wider rules of OMN-28040 and OMN-28034 and the faster scan of OMN-28216, takes the list once with the guard's own command,
+  and moves a first set of repeated values into node contract defaults.
+delivers: ["AC1", "AC2", "AC3", "AC4", "AC5"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28228-ac1"
+    statement: "the hook and the CI job name one omnibase_core commit that holds the wider rules and the faster scan, and the guard passes over the whole tree on the committed list"
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: the hook and the CI job name one omnibase_core commit that holds the wider rules and the faster scan, and the guard passes over the whole tree on the committed list -- falsifier: uv run pytest tests/ci/test_omn26651_hardcoded_model_config_wiring.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28228-ac2"
+    statement: "every entry added to the list comes from a rule new since c0b38edbe005, entries that no longer match are gone, no path is exempt, and the counts before and after are recorded"
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: every entry added to the list comes from a rule new since c0b38edbe005, entries that no longer match are gone, no path is exempt, and the counts before and after are recorded -- falsifier: uv run pytest tests/ci/test_omn26651_hardcoded_model_config_wiring.py -q -k adoption_only_new_rules, failing when an entry of an older rule is added"
+  - id: "req-omn28228-ac3"
+    statement: "a planted new limit, port, fraction and generic host are each refused, and the list may only shrink from the new count"
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: a planted new limit, port, fraction and generic host are each refused, and the list may only shrink from the new count -- falsifier: uv run pytest tests/ci/test_omn26651_hardcoded_model_config_wiring.py -q -k planted"
+  - id: "req-omn28228-ac4"
+    statement: "some of the newly found values move into contract defaults in the same change, so the committed count is lower than the count at adoption"
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: some of the newly found values move into contract defaults in the same change, so the committed count is lower than the count at adoption -- falsifier: uv run pytest tests/ci/test_omn26651_hardcoded_model_config_wiring.py -q -k baseline_shrank"
+  - id: "req-omn28228-ac5"
+    statement: "integrated: at the pushed revision a lab host runs the guard over every tracked file through the dev lab work runner, from the pinned hook to its exit, and reports success with its duration"
+    acceptance:
+      - id: "AC5"
+        statement: "AC5: integrated: at the pushed revision a lab host runs the guard over every tracked file through the dev lab work runner, from the pinned hook to its exit, and reports success with its duration -- falsifier: onex lab-work run --bus-lane dev --kind test -- uv run pre-commit run check-hardcoded-model-config-compute --all-files --verbose exits nonzero or has no matching terminal on the lab host"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28228-ac1-wiring"
+    description: >-
+      The hook rev and the CI core_ref name one commit, the pinned guard judges the wider rules and runs git only for files with a finding, and the list holds their families. Fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/ci/test_omn26651_hardcoded_model_config_wiring.py -q --no-cov -p no:randomly -k 'the_job or ci_pin or runs_git_only or exempt or wider_rule or enrolled or shape'"
+        cwd: "."
+  - id: "dod-omn28228-ac2-only-new-rules"
+    description: >-
+      The rules before the adoption, run over every listed file, find no more listed lines than the recorded ceiling, an added older entry raises that count, and the list holds the wider rules' families.
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/ci/test_omn26651_hardcoded_model_config_wiring.py -q --no-cov -p no:randomly -k 'adoption_only_new_rules or counts_of_adoption or wider_rule_findings'"
+        cwd: "."
+  - id: "dod-omn28228-ac3-planted"
+    description: >-
+      The pinned guard refuses a planted new limit, port, fraction and generic host, and an entry added to the list; the list holds no more entries than its ceiling.
+    source: "manual"
+    binds_ac: ["AC3"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/ci/test_omn26651_hardcoded_model_config_wiring.py -q --no-cov -p no:randomly -k 'planted_new_parameter or entry_added_to_the_list or ceiling'"
+        cwd: "."
+  - id: "dod-omn28228-ac4-values-moved"
+    description: >-
+      Twenty-two bounds of the silent-failure alarm moved into its node contract at unchanged values, the models and the repair
+      planner read them from it, a configuration key overrides one, and the list holds fewer entries than at adoption. Fails at
+      the merge base.
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/ci/test_omn26651_hardcoded_model_config_wiring.py tests/nodes/node_silent_failure_alarm_effect/test_contract_bounds_omn28228.py -q --no-cov -p no:randomly -k 'baseline_shrank or contract or bound'"
+        cwd: "."
+  - id: "dod-omn28228-deploy-contract-read"
+    description: >-
+      The changed node reads its bounds from the packaged contract: importing the options model and building it with no bound
+      named gives the contract's values. Fails at the merge base, where the contract declares no option_defaults.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "command"
+        check_value: "uv run --frozen python -c \"from pathlib import Path; from omnimarket.handlers.handler_packaged_contract_loader import load_packaged_contract_section as load; from omnimarket.nodes.node_silent_failure_alarm_effect.models.model_silent_failure_alarm_options import ModelSilentFailureAlarmOptions as O; built = O.model_validate({'registry_root': Path('.')}); section = load('node_silent_failure_alarm_effect', 'option_defaults'); assert all(getattr(built, key) == value for key, value in section.items())\""
+        cwd: "."
+  - id: "dod-omn28228-ac5-hosted-half"
+    description: >-
+      The hosted half of AC5: the pinned guard reads git only for files with a finding, which the faster scan of the pinned
+      commit brings. The whole-tree run takes longer than the hosted per-check limit and is the lab item below. Fails at the
+      merge base, whose pinned guard runs git for every file.
+    source: "manual"
+    binds_ac: ["AC5"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/ci/test_omn26651_hardcoded_model_config_wiring.py -q --no-cov -p no:randomly -k runs_git_only"
+        cwd: "."
+  - id: "dod-omn28228-integration-proof-lab-run"
+    description: >-
+      At the revision under proof a lab host runs the pinned hook over every tracked file and reports its exit and duration,
+      and runs the tests of the node whose bounds moved.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28228 --kind test --timeout 3600 -- uv run --frozen pre-commit run check-hardcoded-model-config-compute --all-files --verbose"
+        cwd: "."
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28228 --kind test --timeout 1800 -- uv run --frozen pytest tests/nodes/node_silent_failure_alarm_effect -q --no-cov -p no:randomly"
+        cwd: "."
