@@ -25,7 +25,7 @@ evidence_requirements:
 - kind: tests
   description: The runner read workflow's tests pass at the pushed head.
   command: uv run --frozen pytest tests/nodes/node_merged_change_runner_read_workflow/test_runner_read_workflow.py -q --no-cov -n 0 -p no:randomly
-delivers: [AC2, AC6]
+delivers: [AC2]
 emergency_bypass:
   enabled: false
   justification: ''
@@ -164,4 +164,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_merged_change_runner_read_workflow/test_ready_edge.py -k 'kubernetes_sample or unread_streak_alarm' -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25484-pod-image-provenance
+  description: On a Kubernetes dev runtime the reader takes the build's commit from the newest pod's image tag and answers in_build for the repository whose clone holds it, with no exec and no runtime host; every other repository reads unread. The test fails at the merge base. Live projection rows for AC2 remain unproven.
+  source: manual
+  binds_ac: [AC2]
+  execution_scope: hosted_and_local
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_merged_change_reading_effect/test_pod_image_provenance.py -q --no-cov -n 0 -p no:randomly
     cwd: .
