@@ -117,6 +117,7 @@ def test_apply_writes_a_shared_database_named_exactly(ledger: Path) -> None:
         True,
     )
     assert len(importer.calls) == 1
+    assert (result.database_rows, result.database_sha256) == (3, "in-memory-3")
 
 
 def test_apply_writes_a_loopback_database(ledger: Path) -> None:

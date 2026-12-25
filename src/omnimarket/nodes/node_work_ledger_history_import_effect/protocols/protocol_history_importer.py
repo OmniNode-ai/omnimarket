@@ -54,4 +54,9 @@ class InMemoryHistoryImporter:
         self.calls.append((dsn, plan, commit_every))
         if self._raises is not None:
             raise self._raises
-        return {"inserted_rows": self._inserted, "parity_exact": self._exact}
+        return {
+            "inserted_rows": self._inserted,
+            "parity_exact": self._exact,
+            "database_rows": self._inserted,
+            "database_sha256": f"in-memory-{self._inserted}",
+        }
