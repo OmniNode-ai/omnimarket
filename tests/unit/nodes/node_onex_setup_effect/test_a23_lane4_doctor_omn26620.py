@@ -13,6 +13,7 @@ fix sends a person to "onex doctor" in a terminal.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -29,8 +30,6 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_dashboard im
 from tests.unit.nodes.node_onex_setup_effect import dplus_support as d
 
 pytestmark = pytest.mark.unit
-
-NOT_RUNNING = "Not running (starts when you open /dashboard)"
 
 
 @pytest.fixture
@@ -121,23 +120,26 @@ def _row(lines: list[str], name: str) -> str:
 
 
 def test_optional_checks_are_listed_apart_and_not_counted() -> None:
-    lines = render_doctor_page(_fresh(_not_running()), width=120, models=())
+    """Amended 2026-12-24 (OMN-26620 AC222): only a check that found something has a row there;
+    those with nothing to say are one line, with their number."""
+    running = {**_not_running(), "status": "healthy", "message": "Running."}
+    lines = render_doctor_page(_fresh(running), width=120, models=())
     shown = "\n".join(lines)
     # Amended 2026-12-06 (OMN-26620, screen review R1-20)
     assert "1 needs attention · 1 passed" in lines[0], shown
     apart = lines.index("Not needed to delegate:")
+    assert lines.index(_row(lines, "Dashboard")) > apart, shown
     for name in (
         "Kafka/Redpanda",
         "PostgreSQL",
         "Node.js version",
-        "Dashboard",
         "Delegation gateway",
         "Delegation quota",
     ):
-        assert lines.index(_row(lines, name)) > apart, (name, shown)
+        assert name not in shown, (name, shown)
+    assert re.search(r"\d+ more checks are for parts you do not use", shown), shown
     for name in ("Python version", "Delegation local model"):
         assert lines.index(_row(lines, name)) < apart, (name, shown)
-    assert NOT_RUNNING in _row(lines, "Dashboard"), shown
 
 
 def test_the_identity_row_waits_for_a_model() -> None:
@@ -190,7 +192,9 @@ def test_every_problem_has_a_fix_and_none_sends_you_to_onex_doctor() -> None:
         }
     )
     lines = render_doctor_page(report, width=140, models=(d.model_entry("m1"),))
-    shown = "\n".join(lines)
+    # The last line only says where the unused checks stand (AC222).
+    assert "more checks" in lines[-1], lines
+    shown = "\n".join(lines[:-1])
     assert "onex doctor" not in shown, shown
     for line in lines:
         if line.startswith("!"):
@@ -213,9 +217,11 @@ async def test_the_doctor_page_on_screen(
         await d.command(pilot, "doctor")
         output = the_app.screen_stack[0].query_one("#output")
         shown = "\n".join(strip.text for strip in output.lines)
-    assert "Not needed to delegate:" in shown, shown
-    assert "Not running (starts when you" in shown, shown
+    # Amended 2026-12-24 (OMN-26620 AC222): the checks of parts that are not used are one line.
+    said = " ".join(shown.split())
+    assert "more checks are for parts you do not use." in said, shown
+    assert "Not running" not in shown, shown
     assert "OpenRouter" in shown, shown
     assert "Local" in shown, shown
     assert "not judged" not in shown, shown
-    assert "onex doctor" not in shown, shown
+    assert said.count("onex doctor") == 1, shown

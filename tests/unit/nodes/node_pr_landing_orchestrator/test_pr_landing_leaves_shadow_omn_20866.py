@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -62,9 +62,11 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.contract_config
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.core import (
     PrLandingOrchestratorConfig,
+    _check_run_refs,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.head_checks import (
     TriageHeadCheckClassifier,
+    head_check_facts,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.ports import (
     ProtocolPrLandingHeadCheckClassifier,
@@ -467,6 +469,51 @@ async def test_the_classifier_replays_recorded_check_runs(
     got = await TriageHeadCheckClassifier().classify(completed, row)
     assert got.verdict is verdict
     assert got.head_sha == recorded["head_sha"]
+
+
+def test_enforce_retains_check_start_across_the_landing_event() -> None:
+    """Four copies on one head. The latest start ties, and the largest id is older."""
+    head = "90a16926d1c933c08bea99a2bbab514a45ce4b90"
+    request = ModelPrLandingGithubRequest(
+        correlation_id=uuid4(),
+        operation=EnumPrLandingGithubOperation.READ_HEAD_CHECKS,
+        mode=EnumPrLandingGithubMode.ENFORCE,
+        repository=CANARY,
+        pr_number=8372,
+        head_sha=head,
+        base_ref="dev",
+    )
+    name = "Repo Evidence Dependency"
+    runs = [
+        {
+            "id": job,
+            "name": name,
+            "head_sha": head,
+            "status": "completed",
+            "conclusion": "success",
+            "started_at": start,
+            "details_url": f"https://github.com/{CANARY}/actions/runs/{run}/job/{job}",
+        }
+        for job, run, start in (
+            (156475967383, 50709318791, "2026-12-21T01:43:17Z"),
+            (156475965993, 50709318576, "2026-12-21T01:43:16Z"),
+            (156475965352, 50709318442, "2026-12-21T01:43:18Z"),
+            (156475965242, 50709318389, "2026-12-21T01:43:18Z"),
+        )
+    ]
+    observed = _head_checks_answer(
+        request, {"check_runs_body": {"check_runs": runs}, "required_contexts": [name]}
+    )
+    event = ModelPrLandingGithubCompletedIngress.model_validate_json(
+        observed.model_dump_json()
+    )
+    facts = head_check_facts(event, _row_for(8372))
+    assert [check.started_at for check in facts.checks] == [
+        datetime.fromisoformat(str(run["started_at"])) for run in runs
+    ]
+    (target,) = _check_run_refs(event)
+    assert target.check == name
+    assert target.run_id == 50709318442
 
 
 async def test_a_required_context_with_no_check_run_yet_is_pending() -> None:

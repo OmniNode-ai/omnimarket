@@ -22,6 +22,14 @@ class ModelFailedRollAlarm(BaseModel):
     raised_at: datetime | None = None
     unsent_cause: str | None = None
     unsent_text: str = ""
+    #: The open episode: its first failed run, the latest alarm text, the last channel post and the last owner row,
+    #: and the owner MSG row the ledger has not yet taken (OMN-28302).
+    opened_at: datetime | None = None
+    text: str = ""
+    posted_at: datetime | None = None
+    routed_at: datetime | None = None
+    pending_row: str = ""
+    pending_row_id: str = ""
 
 
 class ModelFailedRollAlarmRequest(BaseModel):
