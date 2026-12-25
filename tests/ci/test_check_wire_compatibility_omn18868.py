@@ -44,11 +44,15 @@ every checkout.
 from __future__ import annotations
 
 import copy
+import io
 import os
 import re
 import subprocess
 import sys
+import time
+import urllib.error
 import urllib.request
+from email.message import Message
 from pathlib import Path
 from typing import Any
 
@@ -107,6 +111,9 @@ READINESS_HOME = "src/omnimarket/models/evidence_pipeline/wire/types.py"
 READINESS_HOME_COMMIT = "ebb006955dd0301ecbd29974fa321682c359f5f8"
 #: Where the CI gate step reads each consumer's own pin files from, per consumer.
 CONSUMER_PIN_URL = "https://raw.githubusercontent.com/OmniNode-ai/{consumer}/dev/{name}"
+#: The refusals ``curl --retry`` treats as passing, and its first try plus eight.
+TRANSIENT_HTTP_CODES = frozenset({408, 429, 500, 502, 503, 504})
+PIN_READ_ATTEMPTS = 9
 WIRE_MODULE_DOTTED = "omnimarket.models.delegation.wire.model_delegate_skill_request"
 READINESS_HOME_MODULE = "omnimarket.models.evidence_pipeline.wire.types"
 READINESS_IMPORTER = "src/omnimarket/events/runtime_deployment.py"
@@ -1407,16 +1414,93 @@ def test_the_replay_clone_commits_under_its_own_identity(
     )
 
 
+def _read_retrying(url: str) -> bytes:
+    """Read ``url``, waiting out a refusal the host may lift.
+
+    The gate step reads the same files with ``curl --retry 8``; a read that
+    still fails after the last try raises, and so does any other refusal.
+    """
+    for attempt in range(PIN_READ_ATTEMPTS):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:
+                return bytes(response.read())
+        except (urllib.error.URLError, TimeoutError) as error:
+            permanent = (
+                isinstance(error, urllib.error.HTTPError)
+                and error.code not in TRANSIENT_HTTP_CODES
+            )
+            if permanent or attempt == PIN_READ_ATTEMPTS - 1:
+                raise
+            time.sleep(min(2**attempt, 64))
+    raise AssertionError("unreachable: the last attempt returns or raises")
+
+
 def _fetch_consumer_pin_files(consumer: str, into: Path) -> tuple[Path, Path]:
     """The consumer's own pin files, read the way the CI gate step reads them."""
     paths: list[Path] = []
     for name in ("pyproject.toml", "uv.lock"):
         target = into / f"{consumer}.{name}"
         url = CONSUMER_PIN_URL.format(consumer=consumer, name=name)
-        with urllib.request.urlopen(url, timeout=60) as response:
-            target.write_bytes(response.read())
+        target.write_bytes(_read_retrying(url))
         paths.append(target)
     return paths[0], paths[1]
+
+
+def _refusing_urlopen(
+    monkeypatch: pytest.MonkeyPatch, code: int, times: int
+) -> tuple[list[str], list[float]]:
+    """Refuse the first ``times`` reads with ``code``; record reads and waits."""
+    reads: list[str] = []
+    waits: list[float] = []
+
+    def fake_urlopen(url: str, timeout: float) -> io.BytesIO:
+        reads.append(url)
+        if len(reads) <= times:
+            raise urllib.error.HTTPError(url, code, "refused", Message(), None)
+        return io.BytesIO(b"content")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(time, "sleep", waits.append)
+    return reads, waits
+
+
+@pytest.mark.unit
+def test_a_pin_read_the_host_refuses_for_a_moment_is_read_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads, waits = _refusing_urlopen(monkeypatch, code=503, times=2)
+
+    pyproject, lock = _fetch_consumer_pin_files("omniclaude", tmp_path)
+
+    assert pyproject.read_bytes() == lock.read_bytes() == b"content"
+    assert len(reads) == 4
+    assert waits == [1, 2]
+
+
+@pytest.mark.unit
+def test_a_pin_read_that_never_succeeds_still_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads, waits = _refusing_urlopen(monkeypatch, code=503, times=100)
+
+    with pytest.raises(urllib.error.HTTPError):
+        _fetch_consumer_pin_files("omniclaude", tmp_path)
+
+    assert len(reads) == 9
+    assert waits == [1, 2, 4, 8, 16, 32, 64, 64]
+
+
+@pytest.mark.unit
+def test_a_missing_pin_file_is_not_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads, waits = _refusing_urlopen(monkeypatch, code=404, times=100)
+
+    with pytest.raises(urllib.error.HTTPError):
+        _fetch_consumer_pin_files("omniclaude", tmp_path)
+
+    assert len(reads) == 1
+    assert waits == []
 
 
 def _assert_every_required_consumers_pinned_tag_imports(
