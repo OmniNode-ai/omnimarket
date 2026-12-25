@@ -324,6 +324,15 @@ class ModelOpenPrOverlay:
 
 
 @dataclass(frozen=True)
+class ModelOpenPrLimits:
+    """The caller's numbers for the reads: a lane whose newest row is older than ``holder_live_minutes`` does not hold the
+    pull request it continues, and ``git_diff_timeout_s`` bounds the read of a head's changed files."""
+
+    holder_live_minutes: int
+    git_diff_timeout_s: int
+
+
+@dataclass(frozen=True)
 class ModelOpenPrOverlapRequest:
     """The brief's subject, the open-PR records and the overlay the check judges against."""
 
@@ -376,9 +385,6 @@ _OPEN_PR_NAMED_RE = re.compile(r"(?<![\w./#-])(?:[\w.-]+/)?([\w.-]*)#([0-9]+)(?!
 _CLAIM_LINE_RE = re.compile(r"\| CLAIM \| lane=([^\s|]+) \|(.*)$", re.MULTILINE)
 _CELL_PR_RE = re.compile(r"(?:^|\|) *pr=([^\s|\"]+)")
 _PR_REF_RE = re.compile(r"^[A-Za-z0-9_.-]+#[0-9]+$")
-_OPEN_PR_HOLD_MINUTES = (
-    120  # a lane whose newest row is older does not hold the pull request it continues
-)
 _OPEN_PR_KINDS = ("branch", "ticket", "files", "fix-site")
 _OPEN_PR_SITE_RE = re.compile(
     r"^[ \t]*(?:[-*][ \t]+)?(?:creates|fix-site):[ \t]*([A-Za-z0-9_.-]+)@\S+?:(\S+)",
@@ -508,6 +514,8 @@ def pr_changed_files(
     base: str,
     head_sha: str,
     run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    *,
+    timeout_s: int,
 ) -> tuple[tuple[str, ...] | None, str]:
     """(the files a pull request changes, why they are unread): ``git diff --name-only`` of the merge base of ``origin/<base>`` and
     ``head_sha``, in the canonical clone; no GitHub call. A head object the clone lacks is ``(None, reason naming the sha)``."""
@@ -525,7 +533,7 @@ def pr_changed_files(
             ],
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=timeout_s,
             check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
@@ -544,6 +552,8 @@ def open_prs_in_state(
     clone: Path | None = None,
     warnings: list[str] | None = None,
     run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    *,
+    limits: ModelOpenPrLimits,
 ) -> tuple[ModelOpenPrRecord, ...]:
     """The watcher state's open pull requests for one repo, sorted by pull request number. With ``clone`` each record's ``files`` is
     its diff against the base at the watcher's head sha (OMN-27734); a head the clone lacks keeps ``files=None`` and adds a warning
@@ -559,7 +569,11 @@ def open_prs_in_state(
         files: tuple[str, ...] | None = None
         if clone is not None and head_sha:
             files, why = pr_changed_files(
-                clone, str(facts.get("base") or ""), head_sha, run
+                clone,
+                str(facts.get("base") or ""),
+                head_sha,
+                run,
+                timeout_s=limits.git_diff_timeout_s,
             )
             if files is None and warnings is not None:
                 warnings.append(
@@ -1005,9 +1019,11 @@ def open_pr_holders(
     as_of: str | None,
     read_ticket: Callable[[str], dict[str, Any] | None],
     grep_lanes: Callable[[list[str]], tuple[int, str, str]] | None,
+    *,
+    limits: ModelOpenPrLimits,
 ) -> tuple[str, ...]:
     """The live holders of a pull request the brief continues: another lane with an open CLAIM and a row inside
-    ``_OPEN_PR_HOLD_MINUTES`` naming the PR (a ``repo#n`` in a ``pr=`` or ``prs=`` list), its ticket, or its branch (a
+    ``limits.holder_live_minutes`` naming the PR (a ``repo#n`` in a ``pr=`` or ``prs=`` list), its ticket, or its branch (a
     ``branch=`` cell, a ``scope=`` sentence, a worktree path), or whose STATUS (``pr=``/``prs=``) or MSG (``owns=``) row names it. The brief's own lane is never one, and
     a failed read of the PR's number is a holder, not no rows;
     the one reader of live CLAIMs is ``item_verdicts``. A ledger that cannot be read holds the PR (never a silent lift)."""
@@ -1049,7 +1065,7 @@ def open_pr_holders(
             grep,
             now,
             own and own.group(1),
-            dead_after=_OPEN_PR_HOLD_MINUTES,
+            dead_after=limits.holder_live_minutes,
             grep_lanes=grep_lanes,
         )
         for v in verdicts:
@@ -1177,6 +1193,7 @@ def required_cells(
     read_ticket: Callable[[str], dict[str, Any] | None],
     grep_lanes: Callable[[list[str]], tuple[int, str, str]] | None = None,
     brief: str = "",
+    limits: ModelOpenPrLimits,
 ) -> dict[str, list[str]]:
     """The cells a queue line for ``ticket`` in ``repo`` must carry before it is written (OMN-19998, five whys of the placement refusals).
 
@@ -1198,7 +1215,7 @@ def required_cells(
     named = set(brief_named_prs(brief, repo))
     for pr in (
         p
-        for p in open_prs_in_state(prs, repo)
+        for p in open_prs_in_state(prs, repo, limits=limits)
         if _ticket_hit(ticket, p) and (not umbrella or p.key in named)
     ):
         holders = open_pr_holders(
@@ -1210,6 +1227,7 @@ def required_cells(
             as_of,
             read_ticket,
             grep_lanes,
+            limits=limits,
         )
         held += [f"{pr.key}: {h}" for h in holders]
         free += [] if holders else [pr.key]
@@ -1231,6 +1249,7 @@ def open_pr_check(
     as_of: str | None = None,
     grep_lanes: Callable[[list[str]], tuple[int, str, str]] | None = None,
     handler: HandlerOpenPrOverlap,
+    limits: ModelOpenPrLimits,
 ) -> ModelOpenPrOverlapResult:
     """The lane-brief check's whole read, over a watcher state and overlay the caller read.
 
@@ -1255,7 +1274,15 @@ def open_pr_check(
             f"{key} is held by {h}; continues-pr never lifts a pull request a live lane holds: send that lane one MSG or wait for its TERMINAL"
             for key in keys
             for h in open_pr_holders(
-                key, "", "", claim_text, grep, as_of, read_ticket, grep_lanes
+                key,
+                "",
+                "",
+                claim_text,
+                grep,
+                as_of,
+                read_ticket,
+                grep_lanes,
+                limits=limits,
             )
         )
 
@@ -1328,6 +1355,7 @@ def open_pr_check(
         repo.group(1),
         clone_root / repo.group(1) if clone_root else None,
         read_warnings,
+        limits=limits,
     )
     absent = [
         k
@@ -1345,6 +1373,7 @@ def open_pr_check(
             as_of,
             read_ticket,
             grep_lanes,
+            limits=limits,
         )
         for pr in open_prs
         if (

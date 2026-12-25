@@ -13,13 +13,19 @@ Three recorded disagreements, each with the rows it was seen on:
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
+from omnimarket.nodes.node_lane_placement_recovery_effect.handlers import (
+    handler_open_pr_overlap as overlap,
+)
 from omnimarket.nodes.node_lane_placement_recovery_effect.handlers.handler_open_pr_overlap import (
     HandlerOpenPrOverlap,
+    ModelOpenPrLimits,
     ModelOpenPrOverlapResult,
     ModelOpenPrOverlay,
     item_verdicts,
@@ -39,6 +45,7 @@ OVERLAY = ModelOpenPrOverlay(
     state_max_age_s=900,
     idle_hours=24,
 )
+LIMITS = ModelOpenPrLimits(holder_live_minutes=120, git_diff_timeout_s=30)
 NOW = datetime(2026, 12, 16, 21, 30, 0, tzinfo=UTC)
 AS_OF = "2026-12-16T21:30:00Z"
 CLAIM_TEMPLATE = (
@@ -97,6 +104,7 @@ def run_check(
         grep=grep,
         as_of=AS_OF,
         handler=HandlerOpenPrOverlap(),
+        limits=LIMITS,
     )
 
 
@@ -112,6 +120,7 @@ def test_required_cells_roundtrip() -> None:
         grep=grep,
         as_of=AS_OF,
         read_ticket=no_children,
+        limits=LIMITS,
     )
     assert cells["continues"] == [f"{REPO}#2488"]
     assert cells["supersedes"] == [f"{REPO}#2489"]
@@ -184,6 +193,7 @@ def test_ended_status_releases() -> None:
             AS_OF,
             no_children,
             None,
+            limits=LIMITS,
         )
         == ()
     )
@@ -211,3 +221,38 @@ def test_ended_status_before_a_new_claim_does_not_release() -> None:
         dead_after=120,
     )
     assert [v["state"] for v in live] == ["OWNED-LIVE"]
+
+
+def test_contract_binds_the_handler_and_the_window_is_the_callers() -> None:
+    """The node contract names the handler, and the holder read uses the window the caller passes."""
+    contract = yaml.safe_load(
+        (Path(overlap.__file__).parents[1] / "contract.yaml").read_text()
+    )
+    bound = contract["in_process_handlers"]["open_pr_overlap"]["handler"]
+    assert bound == {
+        "module": overlap.__name__,
+        "class": HandlerOpenPrOverlap.__name__,
+    }
+    window = 45
+    claim = (
+        "2026-12-16T18:00:00Z | CLAIM | lane=q-old-1 | actor=claude | model=sonnet | "
+        f"ticket={TICKET} | repo={REPO} | pr={REPO}#2488 | worktree=none | scope=x"
+    )
+    claimed_at = datetime(2026, 12, 16, 18, 0, 0, tzinfo=UTC)
+
+    def holders(age_min: int) -> tuple[str, ...]:
+        as_of = claimed_at + timedelta(minutes=age_min)
+        return open_pr_holders(
+            f"{REPO}#2488",
+            "",
+            "",
+            CLAIM_TEMPLATE,
+            ledger(claim),
+            as_of.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            lambda _ticket: None,
+            None,
+            limits=ModelOpenPrLimits(holder_live_minutes=window, git_diff_timeout_s=1),
+        )
+
+    assert holders(window)
+    assert holders(window + 1) == ()
