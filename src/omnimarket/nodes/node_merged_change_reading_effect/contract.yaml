@@ -75,6 +75,12 @@ runtime:
     kind: deployed
     source_template: "build provenance {repo}@{ref}"
     git_timeout_seconds: 60
+  # A runtime on Kubernetes: its build is the commit the deployment's image tag names (<stamp>-<8 hex>); a branch build
+  # names its omnimarket commit after the infix.
+  image_build:
+    branch_tag_pattern: '^\d{8}T\d{4}(\d{2})?Z-[0-9a-f]{8}-mkt-(?P<sha>[0-9a-f]{10,40})$'
+    branch_repo: omnimarket
+    source_template: "image tag {repo}@{ref}"
   # How the runtime's log and systemd show a node loaded, consumers joined or holding topics, and an event published.
   # Patterns were read from the dev runtime's logs on 2026-11-14 and 2026-11-17.
   log:

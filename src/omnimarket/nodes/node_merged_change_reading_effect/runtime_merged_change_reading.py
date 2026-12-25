@@ -44,6 +44,7 @@ from omnimarket.nodes.node_merged_change_reading_effect.handlers.schedule import
     load_schedule,
 )
 from omnimarket.nodes.node_merged_change_reading_effect.models.model_merged_change_reading_run import (
+    ModelMcrImageBuild,
     ModelMcrKubernetesRead,
     ModelMcrLogLabels,
     ModelMcrRunnerOverlay,
@@ -52,6 +53,9 @@ from omnimarket.nodes.node_merged_change_reading_effect.models.model_merged_chan
 from omnimarket.nodes.node_merged_change_reading_effect.overlay import (
     NODE_NAME,
     load_overlay,
+)
+from omnimarket.nodes.node_merged_change_reading_effect.sources.source_kubernetes_provenance import (
+    SourceKubernetesProvenance,
 )
 from omnimarket.nodes.node_merged_change_reading_effect.sources.source_merged_change_reading import (
     SourceMergedChangeReading,
@@ -62,6 +66,7 @@ from omnimarket.nodes.node_merged_change_reading_effect.sources.source_runtime_l
 from omnimarket.nodes.node_merged_running_count_effect.sources.source_deployed_provenance import (
     ModelProvenanceLabels,
     SourceDeployedProvenance,
+    run_process,
 )
 from omnimarket.protocols.protocol_merged_change_sources import (
     ProtocolMergedChangeSources,
@@ -122,22 +127,34 @@ def build_sources(
         )
     except NodeOverlayError:
         host_reads = None
-    provenance = None
+    provenance: SourceDeployedProvenance | SourceKubernetesProvenance | None = None
     runtime = None
     recorded: tuple[str, ...] = ()
     if host_reads is not None:
         declared = rt["deployed_provenance"]
-        provenance = SourceDeployedProvenance(
-            overlay=host_reads,
-            labels=ModelProvenanceLabels(
+        kubernetes = _kubernetes_read(environ)
+        if kubernetes is not None:
+            provenance = SourceKubernetesProvenance(
+                kubernetes=kubernetes,
+                overlay=host_reads,
+                image_build=ModelMcrImageBuild.model_validate(rt["image_build"]),
                 kind=declared["kind"],
-                source_template=declared["source_template"],
                 git_timeout_seconds=declared["git_timeout_seconds"],
-            ),
-            environ=environ,
-            home=registry,
-            now=now,
-        )
+                home=registry,
+                run=run_process,
+            )
+        else:
+            provenance = SourceDeployedProvenance(
+                overlay=host_reads,
+                labels=ModelProvenanceLabels(
+                    kind=declared["kind"],
+                    source_template=declared["source_template"],
+                    git_timeout_seconds=declared["git_timeout_seconds"],
+                ),
+                environ=environ,
+                home=registry,
+                now=now,
+            )
         recorded = tuple(entry.repo for entry in host_reads.repo_refs)
         runtime = SourceRuntimeFacts(
             overlay=host_reads,
@@ -145,7 +162,7 @@ def build_sources(
             unit_hosts=runners.unit_hosts,
             environ=environ,
             manifest_url=runners.manifest_url,
-            kubernetes=_kubernetes_read(environ),
+            kubernetes=kubernetes,
         )
     return SourceMergedChangeReading(
         runners=runners,

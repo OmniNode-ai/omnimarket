@@ -118,6 +118,16 @@ class ModelMcrLogLabels(BaseModel):
     store_source: str = Field(min_length=1)
 
 
+class ModelMcrImageBuild(BaseModel):
+    """How a Kubernetes image tag names its build (``runtime.image_build`` of the effect's contract)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    branch_tag_pattern: str = Field(min_length=1)
+    branch_repo: str = Field(min_length=1)
+    source_template: str = Field(min_length=1)
+
+
 class ModelMcrKubernetesRead(BaseModel):
     """The read-only kubectl read of the dev runtime: its wrapper argv, namespace, deployment and call timeout.
 

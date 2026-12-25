@@ -315,6 +315,10 @@ class SourceRuntimeFacts:
         try:
             facts, started = self._read_log()
             unread.extend(facts.unread)
+            # One pod's log with no publish line cannot say a node never ran.
+            silent = self._kubernetes is not None and not facts.published
+            if silent and "published" not in unread:
+                unread.append("published")
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             unread.extend(("loaded_nodes", "subscriptions", "published"))
             cause = f"{type(exc).__name__}: {exc}"

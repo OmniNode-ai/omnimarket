@@ -68,10 +68,12 @@ def _owned_by(pod: dict[str, object], deployment: str) -> bool:
     )
 
 
-def newest_pod(kube: ModelMcrKubernetesRead, run: Runner) -> tuple[str, datetime]:
-    """The name and start time of the newest pod the runtime deployment owns."""
+def _newest(
+    kube: ModelMcrKubernetesRead, run: Runner
+) -> tuple[datetime, str, dict[str, object]]:
+    """The start time, name and document of the newest pod the runtime deployment owns."""
     document = json.loads(_kubectl(kube, run, "get", "pods", "-o", "json"))
-    pods: list[tuple[datetime, str]] = []
+    pods: list[tuple[datetime, str, dict[str, object]]] = []
     for pod in document.get("items", []):
         started = (pod.get("status") or {}).get("startTime")
         if _owned_by(pod, kube.deployment) and started:
@@ -79,12 +81,25 @@ def newest_pod(kube: ModelMcrKubernetesRead, run: Runner) -> tuple[str, datetime
                 (
                     datetime.fromisoformat(started).astimezone(UTC),
                     pod["metadata"]["name"],
+                    pod,
                 )
             )
     if not pods:
         raise ValueError(f"the {kube.deployment} deployment has no pod")
-    started_at, name = max(pods)
+    return max(pods, key=lambda found: found[:2])
+
+
+def newest_pod(kube: ModelMcrKubernetesRead, run: Runner) -> tuple[str, datetime]:
+    """The name and start time of the newest pod the runtime deployment owns."""
+    started_at, name, _ = _newest(kube, run)
     return name, started_at
+
+
+def newest_pod_image(kube: ModelMcrKubernetesRead, run: Runner) -> str:
+    """The first container image of the newest pod the runtime deployment owns."""
+    spec = _newest(kube, run)[2]["spec"]
+    containers = spec["containers"] if isinstance(spec, dict) else []
+    return str(containers[0]["image"])
 
 
 def log_window(text: str, labels: ModelMcrLogLabels) -> tuple[datetime, datetime]:

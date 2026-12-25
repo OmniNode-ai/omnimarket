@@ -3,7 +3,8 @@
 """The real sources of the merged-change reading: merge shas from the clones, the build provenance, the runtime's log.
 
 The change to node map is an overlay document; the build facts reuse the merged-and-running count's provenance
-reader (a merge in the history of the running build's recorded ref is in the build); the runtime facts are
+reader (a merge in the history of the running build's recorded ref is in the build; on a Kubernetes runtime that ref
+is the commit its image tag names); the runtime facts are
 ``SourceRuntimeFacts``. A repository the provenance file does not record is named unread, never not in the build.
 """
 
@@ -25,6 +26,9 @@ from omnimarket.nodes.node_merged_change_reading_effect.models.model_merged_chan
     ModelMcrLogLabels,
     ModelMcrRunnerOverlay,
 )
+from omnimarket.nodes.node_merged_change_reading_effect.sources.source_kubernetes_provenance import (
+    SourceKubernetesProvenance,
+)
 from omnimarket.nodes.node_merged_running_count_effect.sources.source_deployed_provenance import (
     SourceDeployedProvenance,
 )
@@ -40,7 +44,7 @@ class SourceMergedChangeReading:
         self,
         *,
         runners: ModelMcrRunnerOverlay,
-        provenance: SourceDeployedProvenance | None,
+        provenance: SourceDeployedProvenance | SourceKubernetesProvenance | None,
         provenance_repos: Sequence[str],
         runtime: ProtocolMergedChangeRuntimeReader | None,
         labels: ModelMcrLogLabels,
