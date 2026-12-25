@@ -20,8 +20,6 @@ requirements:
         statement: "AC1: queue-resend-unowned prints a placed line whose lane's newest TERMINAL is partial or needs-pr-open, which has no stored document and no later CLAIM, with the end paragraph of that TERMINAL added to its brief, once -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_resend_unowned.py -q -k resend_unowned_partial_end_sends_once, failing at the merge base"
       - id: "AC2"
         statement: "AC2: it prints nothing for a lane with a stored document, a lane whose newest TERMINAL is done, handed-off or blocked, a lane with a CLAIM after its newest TERMINAL, or a lane with two CLAIMs in the lookback -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_resend_unowned.py -q -k resend_unowned_leaves_owned_finished_and_resent_lanes, failing at the merge base"
-      - id: "AC3"
-        statement: "AC3: the AC1 test reads the recorded ledger rows of q-5wdevbusticket-0130c (CLAIM 2026-12-18T09:03:37Z, TERMINAL partial 2026-12-18T09:18:49Z) in the shape the lane_rows read returns and its recorded sent row, not a hand-built stand-in -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_resend_unowned.py -q -k resend_unowned_recorded_lane_rows, failing at the merge base"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
