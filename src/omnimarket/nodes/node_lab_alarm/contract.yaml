@@ -468,6 +468,14 @@ alarm_routing:
     ticket: OMN-24939
     kind: alarm-fix-cause
 
+# The one HTTP request a handler of this node makes, declared so the compliance sweep sees the transport
+# HttpDelegationPickupSource uses.
+endpoints:
+  delegation_decisions_projection:
+    path: /projection/{exposure}
+    method: GET
+    description: "Read-only: the newest page of the delegation decisions exposure from the projection API."
+
 # The reading the delegation queue-wait condition's pick-up share is taken from (OMN-19132 AC8): node_projection_delegation's
 # decisions exposure, which holds queue_wait_ms of every machine's runs. Its bounds are settings, never values here.
 pickup_wait_reading:
