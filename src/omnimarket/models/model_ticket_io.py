@@ -7,12 +7,18 @@ from __future__ import annotations
 import re
 from datetime import date
 from enum import StrEnum
+from importlib.resources import files
 from typing import Literal
 from uuid import UUID
 
+import yaml
 from omnibase_core.models.ticket.model_ticket_contract import ModelTicketContract
 from omnibase_core.models.ticket.model_ticket_draft import ModelTicketDraft
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+
+_TICKET_IO_DEFAULTS = yaml.safe_load(
+    (files("omnimarket.models") / "contract.yaml").read_text(encoding="utf-8")
+)["ticket_io"]
 
 _TICKET_ID_RE = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
 _DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -186,13 +192,13 @@ class ModelCreateTicketRequest(BaseModel):
         description="Ticket identifiers to read in one request (read_batch).",
     )
     readback_attempts: int = Field(
-        default=5,
+        default=_TICKET_IO_DEFAULTS["readback_attempts"],
         ge=1,
         le=10,
         description="transition to a completed state: reads of the new state and history before the write is unconfirmed (OMN-28270).",
     )
     readback_delay_s: float = Field(
-        default=2.0,
+        default=_TICKET_IO_DEFAULTS["readback_delay_s"],
         ge=0,
         le=10,
         description="transition to a completed state: seconds between those reads; Linear's history lags its state.",

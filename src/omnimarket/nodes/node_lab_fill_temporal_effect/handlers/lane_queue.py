@@ -262,6 +262,11 @@ ALREADY_MET = "already-met"
 #: reader calls it after a reading that finds the line met and before it writes the line's row, and writes none when it
 #: answers False. A met answer means that row was written, so the line is closed only with its receipt (OMN-28209).
 AlreadyMet = Callable[[ModelLaneQueueLine, datetime, Callable[[], bool]], str | None]
+#: Asked before the already-met reading: why the line is refused after empty endings in a row, or None to go on. Given
+#: the last moment a placement may start, so no read is begun past it (OMN-28209).
+EmptyEndings = Callable[[ModelLaneQueueLine, datetime], str | None]
+#: The outcome of a line refused for them.
+REFUSED_EMPTY = "empty-endings"
 
 #: Told once for each line that ends refused: its lane, its ticket and the refusal's text.
 RefusedHook = Callable[[str, str, str], None]
@@ -1013,6 +1018,7 @@ def launch_tick(
     fill: int | None = None,
     limit: int | None = None,
     already_met: AlreadyMet | None = None,
+    empty_endings: EmptyEndings | None = None,
 ) -> ModelLaneQueueLaunch:
     """Place the leased lines and settle each, until ``start_by``: no placement starts after it, and its line goes back
     uncounted. Lines start until ``fill`` are placed (every leased one when it is None), so a run may lease more lines than its
@@ -1083,6 +1089,12 @@ def launch_tick(
             queue.release(lane, plan.placer, RUN_OUT_OF_TIME, counted=False)
             return said("release", RUN_OUT_OF_TIME)
         line = _line_of(queue, lane)
+        if empty_endings is not None and (why := empty_endings(line, start_by)):
+            if not queue.refuse(lane, plan.placer, why):
+                return said("lost-lease")
+            if on_refused:
+                on_refused(lane, line.ticket, why)
+            return said(REFUSED_EMPTY, why)
         if already_met is not None:
             met = already_met(line, start_by, lambda: queue.renew(lane, plan.placer))
             if met:
@@ -1121,8 +1133,10 @@ def launch_tick(
     with ThreadPoolExecutor(bounds.max_parallel) as pool:
         placements = tuple(pool.map(one, plan.take))
     placed = sum(1 for p in placements if p.outcome == "placed")
-    # A line that was already met waits for no placement.
-    waiting = plan.pending - sum(1 for p in placements if p.outcome == ALREADY_MET)
+    # A line that was already met, or refused after empty endings, waits for no placement.
+    waiting = plan.pending - sum(
+        1 for p in placements if p.outcome in (ALREADY_MET, REFUSED_EMPTY)
+    )
     stopped_by = (
         STOPPED_BY_HOST
         if stopped.is_set()

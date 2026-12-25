@@ -57,6 +57,10 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 
+# Bounds (OMN-28228); the code holds no default of its own.
+run_bounds:
+  timeout_seconds: 300
+
 metadata:
   ticket: OMN-27910
   transport_type: inmemory
