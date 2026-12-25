@@ -441,7 +441,12 @@ def floor_keeper(
                 jobs = ended_jobs(
                     job_history(
                         now() - timedelta(seconds=settings.history_lookback_s),
-                        (derive_until - now()).total_seconds(),
+                        # The derivation keeps the time it needs, however slow the ledger is.
+                        min(
+                            settings.history_read_max_s,
+                            (derive_until - now()).total_seconds()
+                            - settings.derive_min_s,
+                        ),
                     ),
                     queue,
                     settings.history_one_job_s,

@@ -54,6 +54,8 @@ class ModelFloorBackfillSettings(BaseModel):
     history_lookback_s: int = Field(ge=1)
     #: TERMINAL rows of one lane no further apart than this are one job's.
     history_one_job_s: int = Field(ge=0)
+    #: The most seconds of a pass the whole history read may take.
+    history_read_max_s: int = Field(ge=1)
 
 
 class ModelSiteCommit(BaseModel):

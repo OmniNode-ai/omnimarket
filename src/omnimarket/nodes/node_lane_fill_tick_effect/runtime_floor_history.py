@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import time
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
@@ -54,10 +55,8 @@ def ledger_history_reader(
             raise LaneQueueInputError(
                 f"job-history: {rows_config['command_env']} is not set"
             )
-        seconds = int(min(left_s, rows_config["timeout_seconds"]))
-        if seconds < 1:
-            raise LaneQueueInputError("job-history: no time is left to read")
-        asked = {**rows_config, "timeout_seconds": seconds}
+        # ``left_s`` bounds the whole read, not each page of it.
+        ends = time.monotonic() + left_s
         argv = [*command, *map(str, rows_config["command_args"])]
         query: dict[str, Any] = {
             "query": "rows",
@@ -69,6 +68,10 @@ def ledger_history_reader(
         lines: list[str] = []
         cursor: str | None = None
         while True:
+            seconds = int(min(ends - time.monotonic(), rows_config["timeout_seconds"]))
+            if seconds < 1:
+                raise LaneQueueInputError("job-history: no time is left to read")
+            asked = {**rows_config, "timeout_seconds": seconds}
             paged = {**query, "page_size": page_size}
             if cursor:
                 paged["cursor"] = cursor

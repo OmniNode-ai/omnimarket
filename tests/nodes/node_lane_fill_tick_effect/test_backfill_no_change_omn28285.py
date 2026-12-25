@@ -19,6 +19,7 @@ from omnimarket.models.queue_backfill import (
     ModelQueueBackfillRequest,
     criteria_fingerprint,
 )
+from omnimarket.nodes.node_lane_fill_tick_effect import runtime_floor_history
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_fill_tick import main
 from omnimarket.nodes.node_queue_backfill_compute.handlers.handler_queue_backfill import (
     HandlerQueueBackfill,
@@ -229,3 +230,38 @@ def test_backfill_two_unchanged_jobs_floor_step_sees_a_changed_criterion(
     )
     assert _run(lab, _two_jobs("rsd-check=NO-CHANGE")) == 0
     assert "two-unchanged-jobs" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("seconds_a_page", [1, 100], ids=["fast", "slow"])
+def test_backfill_two_unchanged_jobs_history_read_is_bounded_as_a_whole(
+    monkeypatch: pytest.MonkeyPatch, seconds_a_page: int
+) -> None:
+    clock = [0.0]
+    limits: list[int] = []
+
+    def ask(config: Any, argv: Any, query: Any) -> dict[str, Any]:
+        limits.append(config["timeout_seconds"])
+        clock[0] += seconds_a_page
+        more = "next" if "cursor" not in query else None
+        return {"lines": [f"row-{len(limits)}"], "next_cursor": more}
+
+    monkeypatch.setattr(runtime_floor_history, "_ask", ask)
+    monkeypatch.setattr(runtime_floor_history.time, "monotonic", lambda: clock[0])
+    read = runtime_floor_history.ledger_history_reader(
+        {
+            "lane_rows": {
+                "command_env": "READ",
+                "command_args": [],
+                "timeout_seconds": 170,
+                "row_limit": 4000,
+            }
+        },
+        {"READ": "reader"},
+    )
+    if seconds_a_page == 1:
+        assert read(T0, 90.0) == ["row-1", "row-2"]
+        assert limits == [90, 89]
+    else:
+        with pytest.raises(Exception, match="no time is left"):
+            read(T0, 90.0)
+        assert limits == [90]
