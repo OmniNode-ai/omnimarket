@@ -11,6 +11,10 @@ unpriced_call_count and model-routing's unmeasured_cost_count read it in SQL. On
 store, three readings, one count. Each case fails on today's dev, where the views
 and the headline count these runs as unpriced, and the deliberate break below
 proves the comparison can go red.
+
+AC38 (operator ruling 2026-12-24) narrows the ":free" limit: a ":free" model id
+with a stored cost of exactly 0 and tokens is spend $0 on any route; with no
+stored cost it still stays unpriced.
 """
 
 from __future__ import annotations
@@ -45,12 +49,23 @@ def _run(cid: str, model: str, cost: float | None, **fields: Any) -> dict[str, A
 
 # case: (run fields, unpriced count expected in all three readings)
 _CASES: dict[str, tuple[dict[str, Any], int]] = {
-    # A cloud run on a free OpenRouter model, on the customer's own key: the
-    # tenant_overlay route is not declared free, so it stays unpriced (Jonah 2026-12-18).
+    # A cloud run on a free OpenRouter model, on the customer's own key: AC38 prices
+    # its stored zero at $0 on the tenant_overlay route too, the recorded tier type
+    # metered included (dev run 2026-12-24).
     "free_model_off_free_route_zero_cost": (
         {"model": _OPENROUTER_FREE, "cost": 0.0, "cost_tier_name": "tenant_overlay"},
-        1,
+        0,
     ),
+    "free_model_off_free_route_zero_cost_metered_type": (
+        {
+            "model": _OPENROUTER_FREE,
+            "cost": 0.0,
+            "cost_tier_name": "tenant_overlay",
+            "cost_tier_type": "metered",
+        },
+        0,
+    ),
+    # With no stored cost it stays unpriced: a missing cost never reads as free.
     "free_model_off_free_route_no_cost": (
         {"model": _OPENROUTER_FREE, "cost": None, "cost_tier_name": "tenant_overlay"},
         1,
@@ -97,6 +112,11 @@ _CASES: dict[str, tuple[dict[str, Any], int]] = {
         {"model": _UNLISTED, "cost": None, "cost_tier_name": "cheap_cloud"},
         1,
     ),
+    # A paid model's stored zero on the customer's route is not a price (the 2026-12-18 limit).
+    "unlisted_zero_on_customer_route": (
+        {"model": _UNLISTED, "cost": 0.0, "cost_tier_name": "tenant_overlay"},
+        1,
+    ),
 }
 
 
@@ -124,7 +144,12 @@ def test_a_free_local_run_is_served_at_zero_session_cost(tmp_path: Path) -> None
 
 @pytest.mark.parametrize("view", [_SAVINGS_VIEW, _ROUTING_VIEW])
 @pytest.mark.parametrize(
-    "case", ["free_model_on_frontier_route_no_cost", "local_route_no_cost"]
+    "case",
+    [
+        "free_model_on_frontier_route_no_cost",
+        "local_route_no_cost",
+        "free_model_off_free_route_zero_cost",
+    ],
 )
 def test_the_comparison_fails_when_a_view_drops_the_free_rule(
     tmp_path: Path, case: str, view: str

@@ -9,6 +9,11 @@ or local counts as a measured $0; a paid route with no stored cost, including a
 ":free" model id on the customer's tenant_overlay route, stays "Not measured", so
 a missing cost never reads as free.
 
+AC38 (operator ruling 2026-12-24): a model id ending ``:free`` with a stored cost
+of exactly 0 and tokens recorded is a measured $0 on any route, the customer's
+tenant_overlay route included. A ``:free`` id with no stored cost still stays
+"Not measured".
+
 Measured 2026-12-17: on dev.dash.omninode.ai all 19 runs of the test tenant used
 free OpenRouter models and the metering summary read 0 of 19 measured; the local
 store read 16 of 1,703 runs measured and 1,643 unknown spend, every run on the
@@ -21,7 +26,13 @@ Failure modes this file is written against:
 
 * a customer-key run on the route the routing settings declare free
   (``cheap_frontier``) with tokens and a zero cost folds as unknown spend;
-* a ``:free`` model id on a route not declared free folds as measured $0;
+* a ``:free`` model id with no stored cost on a route not declared free folds
+  as measured $0;
+* (AC38) a ``:free`` model id with a stored cost of exactly 0 and tokens on the
+  customer's tenant_overlay route, with or without the recorded tier type
+  ``metered`` (dev run 2026-12-24), folds as unknown spend;
+* a paid model's stored zero on the customer's route becomes measured $0;
+* a ``:free`` model id with a stored zero and no tokens is priced at $0;
 * a run on the ``local`` route with a zero or missing cost folds as unknown spend
   (the local bug), including because the local SQLite read never selects the
   route columns;
@@ -205,9 +216,40 @@ def test_free_route_customer_key_runs_fold_as_measured_zero_spend_with_savings()
     assert summary.savings_usd > 0
 
 
-def test_a_free_model_off_a_free_route_stays_unknown_spend() -> None:
-    """Jonah 2026-12-18: a ":free" id on the customer's tenant_overlay route is not a declared free route."""
-    rows = [_stored_cloud_row(_free_terminal(400 + i, 120 + i)) for i in range(12)]
+@pytest.mark.parametrize("tier_type", [None, "metered"])
+def test_a_free_model_with_a_stored_zero_folds_as_measured_zero_on_any_route(
+    tier_type: str | None,
+) -> None:
+    """AC38: a ":free" id with a stored 0 and tokens on the customer's route is a measured $0.
+
+    The recorded tier type ``metered`` is the dev run of 2026-12-24, which read
+    "Not measured" on every dashboard page before this rule.
+    """
+    rows = [
+        _stored_cloud_row(_free_terminal(400 + i, 120 + i))
+        | {"cost_tier_type": tier_type}
+        for i in range(12)
+    ]
+    # Instrument: the projection stored a zero, not a missing cost, so each run is AC38's case.
+    assert all(row["cost_usd"] == 0 for row in rows)
+    assert all(priced_spend(row) == Decimal("0") for row in rows)
+
+    summary = _fold_rows(rows)
+
+    assert summary.runs_total == 12
+    assert summary.runs_unknown_spend == 0
+    assert summary.runs_measured == 12
+    assert summary.spend_usd == Decimal("0")
+    assert summary.savings_usd is not None
+    assert summary.savings_usd > 0
+
+
+def test_a_free_model_with_no_stored_cost_stays_unknown_spend() -> None:
+    """A missing cost never reads as free: a ":free" id with no stored cost off a free route stays unknown."""
+    rows = [
+        _stored_cloud_row(_free_terminal(400 + i, 120 + i)) | {"cost_usd": None}
+        for i in range(12)
+    ]
     assert all(priced_spend(row) is None for row in rows)
 
     summary = _fold_rows(rows)
@@ -215,6 +257,39 @@ def test_a_free_model_off_a_free_route_stays_unknown_spend() -> None:
     assert summary.runs_total == 12
     assert summary.runs_unknown_spend == 12
     assert summary.runs_measured == 0
+
+
+def test_a_positive_cost_on_a_free_model_on_the_customer_route_is_not_spend() -> None:
+    row = _stored_cloud_row(_free_terminal(400, 120)) | {
+        "cost_usd": 0.0042,
+        "cost_measurement_source": "no_cost_model",
+    }
+    assert priced_spend(row) is None
+
+
+def test_a_paid_models_stored_zero_on_the_customer_route_stays_unknown() -> None:
+    """The 2026-12-18 limit still holds for an id not named ":free": its stored zero is not a price."""
+    paid = "acme/model-nobody-prices-omn27474"
+    row = _stored_cloud_row(_free_terminal(400, 120)) | {
+        "model_name": paid,
+        "delegated_to": paid,
+        "cost_tier_type": "metered",
+    }
+    assert row["cost_usd"] == 0
+    assert priced_spend(row) is None
+
+    summary = _fold_rows([row])
+
+    assert summary.runs_unknown_spend == 1
+    assert summary.runs_measured == 0
+
+
+def test_a_free_model_with_a_stored_zero_and_no_tokens_is_not_priced() -> None:
+    row = _stored_cloud_row(_free_terminal(400, 120)) | {
+        "tokens_input": 0,
+        "tokens_output": 0,
+    }
+    assert priced_spend(row) is None
 
 
 @pytest.mark.parametrize("cost", [0.0, None])

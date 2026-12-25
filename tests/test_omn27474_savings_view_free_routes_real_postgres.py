@@ -15,13 +15,18 @@ both readings agreeing on 0 would pass equality alone.
 Failure modes, each a case below:
   R1  a run on the local route or the cheap_frontier route with no stored cost or a stored 0 counts as unpriced
       in the view or in the refresh (the rule missing from either side, or the refresh not reading the route);
-  R2  a ":free" model id on the customer's tenant_overlay route, or an unlisted model on a paid route, counts as
-      priced (the rule wider than the routes the routing settings declare);
+  R2  a ":free" model id with no stored cost on the customer's tenant_overlay route, a paid model's stored zero
+      there, or an unlisted model on a paid route, counts as priced (the rule wider than the routes the routing
+      settings declare);
+  R6  (AC38, operator ruling 2026-12-24) a ":free" model id with a stored cost of exactly 0 and tokens on the
+      customer's tenant_overlay route counts as unpriced in the view or in the refresh, with or without the
+      recorded tier type metered (the dev run of 2026-12-24);
   R3  a recorded tier type is overridden by today's registry, either way;
   R4  a positive cost on a free route is taken as a price;
   R5  (spec r5 AC15) a customer-key run that records its BYOK backend, on a model the provider catalogue or
       models.dev lists at $0, counts as priced in the refresh while the view, pricing only from the manifest,
-      counts it unpriced -- one run, two readings.
+      counts it unpriced -- one run, two readings. Since AC38 prices a ":free" id's stored zero itself,
+      R5 runs on an id not named ":free" that the catalogue lists at $0.
 """
 
 from __future__ import annotations
@@ -54,6 +59,22 @@ CASES: dict[str, tuple[str, Decimal | None, str, str | None, int, int]] = {
     "frontier_route_free_id_no_cost": (FREE_ID, None, "cheap_frontier", None, 10, 0),
     "free_id_on_tenant_overlay_zero_cost": (
         FREE_ID,
+        Decimal("0"),
+        "tenant_overlay",
+        None,
+        10,
+        0,
+    ),
+    "free_id_on_tenant_overlay_zero_cost_metered_type": (
+        FREE_ID,
+        Decimal("0"),
+        "tenant_overlay",
+        "metered",
+        10,
+        0,
+    ),
+    "unlisted_zero_on_tenant_overlay": (
+        UNLISTED,
         Decimal("0"),
         "tenant_overlay",
         None,
@@ -105,8 +126,9 @@ async def test_the_view_and_the_refresh_price_a_free_route_alike(
     assert (view, refresh) == (expected, expected), (case, view, refresh, expected)
 
 
-#: OMN-27474 spec r5 AC15: a neutral ":free" id on the OpenRouter BYOK backend; the test fixes its catalogue price at $0.
-BYOK_FREE_MODEL = "vendor/neutral-model:free"
+#: OMN-27474 spec r5 AC15: a neutral id not named ":free" on the OpenRouter BYOK backend; the test fixes its
+#: catalogue price at $0. (AC38 prices a ":free" id's stored zero itself, before any catalogue read.)
+BYOK_FREE_MODEL = "vendor/neutral-promo-model"
 BYOK_BACKEND = "byok-openrouter"
 
 

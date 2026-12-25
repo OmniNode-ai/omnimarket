@@ -16,6 +16,12 @@ model id, or a $0 price in the provider catalogue or models.dev, does not make a
 run on any other route measured (spec r5 AC15); a model the pricing manifest
 lists at $0 is priced from the manifest, as projection_delegation_savings prices
 it.
+
+OMN-27474 AC38 (operator ruling 2026-12-24): a stored cost of exactly 0 on a
+model id ending ":free", with tokens recorded, is measured spend $0 on any route,
+the customer's own key (tenant_overlay) included. A missing cost on a ":free" id,
+a positive cost on one, and a $0 catalogue price on any other id still price
+nothing.
 """
 
 from __future__ import annotations
@@ -294,13 +300,25 @@ def _free_run(row: Mapping[str, object]) -> bool:
     return cost is not None and cost.cost_type is EnumTierCostType.FREE_LOCAL
 
 
+def _served_free_model(row: Mapping[str, object]) -> bool:
+    """True when the model that ran has an id ending ":free" (OMN-27474 AC38).
+
+    The model is ``model_name``, else ``delegated_to``: the order the manifest
+    lookup in ``priced_spend`` and the savings and model-routing views use, so
+    every reading of a run names the same model.
+    """
+    model = str(row.get("model_name") or row.get("delegated_to") or "")
+    return model.strip().casefold().endswith(":free")
+
+
 def priced_spend(row: Mapping[str, object]) -> Decimal | None:
     """The row's ``cost_usd`` as spend, or None when no named price stands behind it.
 
     BYOK rows may also be named by their provider catalogue or models.dev entry,
     using the row's ``delegated_to`` backend id. A run on a ``free_local`` route
     with a zero or missing cost is measured spend $0 (OMN-27474 AC2); a positive
-    cost on one is still no price.
+    cost on one is still no price. A stored zero on a ``:free`` model id, with
+    tokens recorded, is measured spend $0 on any route (AC38).
     """
     raw = row.get("cost_usd")
     free = _free_run(row) and _tokens_recorded(row)
@@ -311,6 +329,11 @@ def priced_spend(row: Mapping[str, object]) -> Decimal | None:
     except (InvalidOperation, ValueError):
         return None
     if spend == 0 and free:
+        return Decimal("0")
+    # OMN-27474 AC38: a stored zero on a ":free" model id, with tokens, is a
+    # measured $0 on any route, ahead of the catalogue branch below, which prices
+    # nothing for a catalogue "free" price. A missing cost returned above.
+    if spend == 0 and _served_free_model(row) and _tokens_recorded(row):
         return Decimal("0")
     model = str(row.get("model_name") or row.get("delegated_to") or "")
     # The manifest keys some models in lower case (qwen3.6-35b-a3b) while runs
@@ -342,9 +365,9 @@ def priced_spend(row: Mapping[str, object]) -> Decimal | None:
                 prices, _, _ = priced
                 # OMN-27474 spec r5 AC15: a catalogue "free" price prices nothing. A
                 # positive cost on it is a tier's flat rate, and a zero cost reaches
-                # here only on a route that is not free (a free route returned
-                # above), where Jonah's limit leaves it unmeasured -- as the
-                # savings view, which prices only from the manifest, leaves it.
+                # here only off a free route and on an id not ending ":free" (both
+                # returned above), where the 2026-12-18 limit leaves it unmeasured --
+                # as the savings view, which prices only from the manifest, leaves it.
                 catalogue_free = prices == (Decimal("0"), Decimal("0"))
                 return None if catalogue_free else spend
         return _projection_priced_overlay_spend(row, spend)
