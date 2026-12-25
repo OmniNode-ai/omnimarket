@@ -45,6 +45,11 @@ dependencies:
     dependency_type: protocol
     description: Runner service the handler resolves from the container to run the ssh read and the rsync pulls
     required: true
+# Bounds of one pull (OMN-28228); the code holds no default of its own.
+pull_bounds:
+  anchor_bytes: 4096                # the block of an append-only file whose hash both sides compare
+  read_timeout_seconds: 60
+  pull_timeout_seconds: 240
 inputs:
   source: {type: str, required: true, description: "The lab copy, '<ssh host>:<directory>' (ONEX_LANDING_STATE_SOURCE)."}
   destination: {type: str, required: true, description: Directory the Mac readers read.}
