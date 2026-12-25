@@ -4,6 +4,8 @@
 
 queue-plan      lease this run's lines (the plan step); its answer is the launch step's stdin
 queue-place     place each leased line with the remote-lane runner and settle it (the launch step)
+                A line whose ticket's newest TERMINAL in the ledger store is blocked is refused, and a read that does
+                not answer holds the line (OMN-28304)
 queue-load      load queue lines from a file, or ``-`` for stdin, each brief carrying a ``Read at: <ISO UTC>`` line, and store
                 the load time; ``--held`` stores them without making them placeable. A line the runner's brief check is sure
                 to refuse, or one with no Read at line, is refused here, named with its fix in the answer; the other lines are
@@ -102,6 +104,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ModelLaneQueuePlan,
     ModelLaneQueueSettings,
     ModelLineRefusal,
+    ResendGuard,
     ended_status_row,
     launch_tick,
     place_argv,
@@ -118,6 +121,11 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_criteria_lines
     contract_clones,
     merged_deliveries,
     owed_criteria_lines,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
+    RESEND_REFUSED,
+    ModelResendRuling,
+    judge_resend,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     ConfigReader,
@@ -657,6 +665,91 @@ def empty_endings_reader(
             return None
 
     return asked_of
+
+
+def _ticket_terminals(
+    config: Mapping[str, Any], argv: Sequence[str], ticket: str, since: datetime
+) -> list[dict[str, Any]]:
+    """Every TERMINAL row of ``ticket`` since ``since``, from the ledger store, page by page."""
+    query: dict[str, Any] = {
+        "query": "rows",
+        "kinds": ["TERMINAL"],
+        "ticket": ticket,
+        "since": _stamp(since),
+    }
+    page_size = int(config["row_limit"])
+    rows: list[dict[str, Any]] = []
+    cursor: str | None = None
+    while True:
+        paged = {**query, "page_size": page_size}
+        if cursor:
+            paged["cursor"] = cursor
+        try:
+            answer = _ask(config, argv, paged)
+        except _AnswerTooLargeError as exc:
+            if exc.over_rows or page_size <= 1:
+                raise
+            page_size = max(1, min(exc.offered or page_size // 2, page_size - 1))
+            continue
+        rows.extend(answer["rows"])
+        cursor = answer.get("next_cursor")
+        if not cursor:
+            return rows
+
+
+def resend_reader(
+    config: Mapping[str, Any],
+    environ: Mapping[str, str],
+    now: Callable[[], datetime],
+) -> ResendGuard:
+    """What queue-place asks first about each line: is its ticket's newest TERMINAL blocked (OMN-28304).
+
+    The rows come from the work-ledger query node alone. A read that gives no whole answer holds the
+    line, uncounted, with the reason it failed."""
+    rows_config = config["lane_rows"]
+    command = shlex.split(environ.get(str(rows_config["command_env"]), ""))
+    argv = [*command, *map(str, rows_config["command_args"])]
+    lookback = timedelta(seconds=int(config["resend_block"]["lookback_seconds"]))
+    pool_host = str(config["bounds"]["pool_host"])
+    reads = BoundedSemaphore(int(rows_config["max_parallel_reads"]))
+
+    def ruled(line: ModelLaneQueueLine, start_by: datetime) -> ModelResendRuling | None:
+        try:
+            if not command:
+                raise LaneQueueInputError(f"{rows_config['command_env']} is not set")
+            with reads:
+                left = int(
+                    min(
+                        (start_by - now()).total_seconds(),
+                        rows_config["timeout_seconds"],
+                    )
+                )
+                if left < 1:
+                    raise LaneQueueInputError("no time is left to read")
+                rows = _ticket_terminals(
+                    {**rows_config, "timeout_seconds": left},
+                    argv,
+                    line.ticket,
+                    now() - lookback,
+                )
+            if not rows:
+                return None
+            newest = max(rows, key=_row_time)
+            return judge_resend(
+                line.brief,
+                line.ticket,
+                line.repo,
+                line.host,
+                pool_host,
+                {"lane": str(newest["row_lane"]), **_cells(newest)},
+            )
+        except Exception as exc:
+            # Everything unknown holds the line.
+            reason = f"resend-unread: {type(exc).__name__}: {exc}"
+            sys.stderr.write(f"lane-queue RESEND-UNREAD {line.lane}: {reason}\n")
+            return ModelResendRuling(outcome="held-resend-unread", reason=reason)
+
+    return ruled
 
 
 def load_queue_config(registry_root: str) -> dict[str, Any]:
@@ -1816,7 +1909,11 @@ def _place(
         empty_endings=empty_endings_reader(config, env, now, queue)
         if plan.take
         else None,
+        resend=resend_reader(config, env, now) if plan.take else None,
     )
+    for each in launched.placements:
+        if each.outcome == RESEND_REFUSED:
+            sys.stderr.write(f"lane-queue {each.lane}: {each.reason}\n")
     if launched.shortfall:
         sys.stderr.write(f"lane-queue SHORTFALL {launched.shortfall}\n")
     for left in launched.p0_unplaced:
