@@ -3161,8 +3161,11 @@ jobs:
           git fetch --quiet --tags origin || true
           pins="$(mktemp -d)"
           consumer_dev=https://raw.githubusercontent.com/OmniNode-ai/omniclaude/dev
-          curl -fsSL --retry 3 -o "${pins}/omniclaude.pyproject.toml" "${consumer_dev}/pyproject.toml"
-          curl -fsSL --retry 3 -o "${pins}/omniclaude.uv.lock" "${consumer_dev}/uv.lock"
+          # 2026-12-25 18:21Z and 18:28Z: the raw file host answered 503 to all
+          # of four tries, which curl spends in 7 seconds. Eight retries back
+          # off over about four minutes; a read that still fails refuses.
+          curl -fsSL --retry 8 --retry-max-time 300 -o "${pins}/omniclaude.pyproject.toml" "${consumer_dev}/pyproject.toml"
+          curl -fsSL --retry 8 --retry-max-time 300 -o "${pins}/omniclaude.uv.lock" "${consumer_dev}/uv.lock"
           uv run python scripts/ci/check_wire_compatibility.py \
             --base "origin/${BASE}" \
             --consumer-pyproject "omniclaude=${pins}/omniclaude.pyproject.toml" \
