@@ -3,7 +3,8 @@
 """The judge is told to check every rule the request states (OMN-28295).
 
 The classes are read from the task-class contract, so a text class added without
-this wording fails here. The review class keeps its own measured diff prompt.
+this wording fails here. The review class keeps its own measured diff prompt and
+summarization keeps the contract prompt, which measured better on its recorded set.
 """
 
 from __future__ import annotations
@@ -56,7 +57,9 @@ def test_the_recorded_classes_are_text_classes() -> None:
     assert {"document", "reasoning"} <= set(_text_classes())
 
 
-@pytest.mark.parametrize("task_type", [c for c in _text_classes() if c != "review"])
+@pytest.mark.parametrize(
+    "task_type", [c for c in _text_classes() if c not in ("review", "summarization")]
+)
 def test_judge_prompt_checks_every_rule_the_request_states(task_type: str) -> None:
     system, user = render_judge_prompt(
         instruction="", source="the request", answer="the reply", task_type=task_type

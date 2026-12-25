@@ -19,6 +19,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from uuid import UUID
 
+from omnibase_core.models.delegation.wire import EnumDelegationTerminalFailureCause
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_core.protocols.runtime.protocol_local_runtime_bus import (
     ProtocolLocalRuntimeUngroupedBus,
@@ -151,6 +152,11 @@ def terminal_from_result(result: ModelHarnessBackendCallResult) -> dict[str, obj
         "attempts": [_attempt_row(a) for a in result.attempts],
     }
     if not result.ok:
+        if not result.attempts:
+            # Nothing ran, so no rung failed: the response model admits a zero count only for this cause (OMN-28300).
+            answer["terminal_failure_cause"] = (
+                EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH.value
+            )
         refusals = "; ".join(
             f"{r.tier}: {', '.join(x.value for x in r.refusals)}"
             for r in result.refused_rungs

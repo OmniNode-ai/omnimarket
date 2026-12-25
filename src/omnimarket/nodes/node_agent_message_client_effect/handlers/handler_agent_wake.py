@@ -9,6 +9,7 @@ handed to the bus, so it is answered once. A send the bus refuses is not repeate
 An answer never starts a turn, so two wakers cannot keep a round going; a thread also carries at most
 ``max_exchanges_per_thread`` answers in one window. Turns are bounded by ``max_turns_per_hour``; a message over
 it waits. After ``max_consecutive_failures`` failed turns or sends the waker stops and raises one alarm.
+A message whose sender did not verify starts no turn, whatever ``accept_legacy`` says.
 """
 
 from __future__ import annotations
@@ -177,9 +178,28 @@ class HandlerAgentWake:
         pending = [m for m in result.messages if m.message_id not in state.handled]
         for message in result.messages:
             newest = max(newest, message.sent_at)
+        for rejection in result.rejections:
+            if rejection.sender not in config.allowed_senders:
+                continue
+            key = f"rejected:{rejection.sender}:{rejection.message_id or ''}"
+            if key in state.handled:
+                continue
+            refused.append(
+                ModelAgentWakeRefusal(
+                    message_id=rejection.message_id or "",
+                    reason=EnumAgentWakeRefusal.UNVERIFIED_SENDER,
+                )
+            )
+            state = state.model_copy(
+                update={"handled": {**state.handled, key: clock()}}
+            )
+            checkpoint(state)
         for index, message in enumerate(pending):
             if message.sender not in config.allowed_senders:
                 refuse(message, EnumAgentWakeRefusal.SENDER_NOT_ALLOWED)
+                continue
+            if not message.sender_verified:
+                refuse(message, EnumAgentWakeRefusal.UNVERIFIED_SENDER)
                 continue
             if message.kind.value not in config.wake_kinds:
                 refuse(message, EnumAgentWakeRefusal.NOT_A_WAKE_KIND)
