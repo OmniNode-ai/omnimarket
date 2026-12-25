@@ -259,6 +259,11 @@ def _decode_terminal(raw: object) -> dict[str, object] | None:
 _STORE_LOCK = threading.Lock()
 
 
+def _call_under_store_lock[T](call: Callable[[], T]) -> T:
+    with _STORE_LOCK:
+        return call()
+
+
 async def claim_store_call[T](call: Callable[[], T]) -> tuple[T, bool]:
     """Run a blocking claim-store call off the event loop (OMN-28298).
 
@@ -268,11 +273,7 @@ async def claim_store_call[T](call: Callable[[], T]) -> tuple[T, bool]:
     its task again, and a caller about to answer returns its answer.
     """
 
-    def locked() -> T:
-        with _STORE_LOCK:
-            return call()
-
-    pending = asyncio.ensure_future(asyncio.to_thread(locked))
+    pending = asyncio.ensure_future(asyncio.to_thread(_call_under_store_lock, call))
     cancelled = False
     while not pending.done():
         try:

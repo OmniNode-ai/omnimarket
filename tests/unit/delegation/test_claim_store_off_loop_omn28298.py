@@ -11,6 +11,7 @@ running and that one command, or one reused correlation, still dispatches once.
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from collections.abc import Coroutine
 from datetime import UTC, datetime
@@ -75,6 +76,7 @@ class _SlowClaimPort(DelegationClaimPort):
         self._sleep_duration = sleep_duration
         self._sleep_after_super = sleep_after_super
         self.claims_won = 0
+        self.claim_threads: set[int] = set()
         self.call_counts: dict[str, int] = {
             "conflicting_delivery": 0,
             "claim": 0,
@@ -92,6 +94,7 @@ class _SlowClaimPort(DelegationClaimPort):
 
     def claim(self, *args: Any, **kwargs: Any) -> Any:
         self.call_counts["claim"] += 1
+        self.claim_threads.add(threading.get_ident())
         time.sleep(self._sleep_duration)
         outcome = super().claim(*args, **kwargs)
         self.claims_won += int(outcome.won)
@@ -199,6 +202,7 @@ async def test_claim_off_loop_stays_single(tmp_path: Any) -> None:
 
     results = await asyncio.gather(one(), one())
 
+    assert threading.get_ident() not in slow_port.claim_threads
     assert slow_port.claims_won == 1
     # The winner answers; the duplicate publishes nothing.
     assert results.count(None) == 1
@@ -244,6 +248,7 @@ async def test_claim_off_loop_stays_single_for_a_reused_correlation(
 
     await asyncio.gather(one(request_a, delivery_a), one(request_b, delivery_b))
 
+    assert threading.get_ident() not in slow_port.claim_threads
     assert dispatch_port.dispatches == 1
 
 
