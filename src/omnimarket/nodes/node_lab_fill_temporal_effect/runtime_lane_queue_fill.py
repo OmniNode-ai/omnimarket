@@ -40,7 +40,7 @@ import shlex
 import socket
 import subprocess
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime, timedelta
@@ -75,6 +75,7 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     MERGED,
     MERGED_REASON_PREFIX,
+    named_prs,
     reader_from_config,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_already_met import (
@@ -134,6 +135,11 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     with_head_delivers,
     without_head_delivers,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.sent_criteria import (
+    SENT_PREFIX,
+    note_sent,
+    sent_block,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.step_runner import (
     ENV_STEP_KEY,
 )
@@ -147,6 +153,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_already_met imp
     ModelAlreadyMetSettings,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_empty_endings import (
+    ModelClosing,
     ModelEmptyEndingsRequest,
     ModelEmptyEndingsSettings,
     ModelJobEnding,
@@ -469,7 +476,9 @@ def already_met_reader(
 def _empty_ticket_counts(
     config: Mapping[str, Any], argv: Sequence[str], since: datetime
 ) -> Mapping[str, int]:
-    """One read of the window's empty endings, for every ticket at once: how many lanes ended each one so.
+    """One read of the window's empty closing rows, for every ticket at once: how many each ticket has.
+
+    A job may write several, so this only picks the tickets whose rows are worth reading.
 
     The answer is paged; a page over the byte bound is asked again at the size the node offers.
     """
@@ -481,7 +490,7 @@ def _empty_ticket_counts(
         "lines_only": True,
     }
     page_size = int(config["row_limit"])
-    lanes: defaultdict[str, set[str]] = defaultdict(set)
+    found: Counter[str] = Counter()
     cursor: str | None = None
     while True:
         paged = {**query, "page_size": page_size}
@@ -497,20 +506,19 @@ def _empty_ticket_counts(
         for line in answer["lines"]:
             cells = _cells({"raw_row": line})
             if cells.get("outcome") == "done":
-                for ticket in cells.get("ticket", "").split(","):
-                    lanes[ticket.strip()].add(cells.get("lane", ""))
+                found.update(t.strip() for t in cells.get("ticket", "").split(","))
         cursor = answer.get("next_cursor")
         if not cursor:
-            return {ticket: len(found) for ticket, found in lanes.items()}
+            return found
 
 
 def _job_endings(
     rows: Sequence[Mapping[str, Any]],
-    brief_of: Callable[[str], str | None],
+    brief_of: Callable[[str, datetime | None], str | None],
 ) -> tuple[ModelJobEnding, ...]:
-    """A ticket's endings, newest first: one a job, which is a lane's CLAIM and the last TERMINAL it wrote."""
+    """A ticket's endings, newest first: one a job, which is a lane's CLAIM and every TERMINAL it wrote after it."""
     claims: dict[str, tuple[datetime, str]] = {}
-    jobs: dict[tuple[str, datetime | None], ModelJobEnding] = {}
+    closed: dict[tuple[str, datetime | None], ModelJobEnding] = {}
     # At one second a CLAIM sorts before the TERMINAL that closes it.
     for row in sorted(rows, key=lambda r: (_row_time(r), r["row_type"] != "CLAIM")):
         lane, at = str(row["row_lane"]), _row_time(row)
@@ -519,17 +527,24 @@ def _job_endings(
             claims[lane] = (at, cells.get("delivers", ""))
             continue
         claimed_at, delivers = claims.get(lane, (None, ""))
-        jobs[(lane, claimed_at)] = ModelJobEnding(
+        earlier = closed.get((lane, claimed_at))
+        closed[(lane, claimed_at)] = ModelJobEnding(
             lane=lane,
             ended_at=at,
             outcome=cells.get("outcome", ""),
             rsd_check=cells.get("rsd-check", ""),
+            other_closings=()
+            if earlier is None
+            else (
+                *earlier.other_closings,
+                ModelClosing(outcome=earlier.outcome, rsd_check=earlier.rsd_check),
+            ),
             labels=tuple(
                 label.strip() for label in delivers.split(",") if label.strip()
             ),
-            criteria=brief_of(lane),
+            criteria=brief_of(lane, claimed_at),
         )
-    return tuple(sorted(jobs.values(), key=lambda j: j.ended_at, reverse=True))
+    return tuple(sorted(closed.values(), key=lambda j: j.ended_at, reverse=True))
 
 
 def empty_endings_reader(
@@ -540,8 +555,9 @@ def empty_endings_reader(
 ) -> EmptyEndings | None:
     """What queue-place asks before it sends a line; None while the store holds no whole record of the rule.
 
-    The ledger is read once for the pass and once more for each ticket with enough empty endings in it. A read that
-    fails, is cut short or runs past the last moment a placement may start sends the line.
+    Each line asked about has its quoted block noted first. The ledger is read once for the pass and once more for
+    each ticket with enough empty endings in it. A read or a note that fails, is cut short or runs past the last moment
+    a placement may start sends the line.
     """
     try:
         settings = load_store_setting(
@@ -576,14 +592,30 @@ def empty_endings_reader(
             raise LaneQueueInputError("no time is left to read")
         return {**rows_config, "timeout_seconds": left}
 
-    def brief_of(ticket: str, lane: str, asking: str) -> str | None:
-        # The asking line's own name holds its own brief now, never an earlier job's.
-        if lane == asking or not (brief := _brief_of(queue, lane)):
+    def brief_of(
+        ticket: str, lane: str, claimed_at: datetime | None, asking: str
+    ) -> str | None:
+        # The asking line's own name holds its own brief now, never an earlier job's: only its notes answer for it.
+        if lane == asking or queue.document(SENT_PREFIX + lane) is not None:
+            return sent_block(queue, lane, claimed_at) if claimed_at else None
+        if not (brief := _brief_of(queue, lane)):
             return None
         return _quoted_block(ticket, brief) or None
 
     def judged(line: ModelLaneQueueLine, start_by: datetime) -> str | None:
         since = now() - timedelta(seconds=lookback)
+        waiting = ModelEmptyEndingsRequest(
+            ticket=line.ticket,
+            labels=delivers_of(line.brief),
+            criteria=_quoted_block(line.ticket, line.brief),
+            continues=named_prs(line.pr, line.brief),
+            in_a_row=in_a_row,
+        )
+        # Before any ending is looked for: a later job can only be judged against what this send noted.
+        keep = timedelta(seconds=lookback)
+        note_sent(queue, line.lane, waiting.criteria, now(), keep)
+        if handler.handle(waiting).exempt:
+            return None
         with first:
             if not counts:
                 try:
@@ -606,19 +638,12 @@ def empty_endings_reader(
             }
             rows = _ask(asked, argv, query)["rows"]
         endings = _job_endings(
-            rows, lambda lane: brief_of(line.ticket, lane, line.lane)
+            rows,
+            lambda lane, claimed_at: brief_of(line.ticket, lane, claimed_at, line.lane),
         )
         if now() > start_by:
             raise LaneQueueInputError("the read ran past the last placement time")
-        result = handler.handle(
-            ModelEmptyEndingsRequest(
-                ticket=line.ticket,
-                labels=delivers_of(line.brief),
-                criteria=_quoted_block(line.ticket, line.brief),
-                endings=endings,
-                in_a_row=in_a_row,
-            )
-        )
+        result = handler.handle(waiting.model_copy(update={"endings": endings}))
         return result.refusal or None
 
     def asked_of(line: ModelLaneQueueLine, start_by: datetime) -> str | None:

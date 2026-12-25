@@ -270,6 +270,14 @@ settable_settings:
     path: lane_miss_fill_max
     document_model: "omnimarket.nodes.node_github_repo_gateway_effect.models.model_job_log_cache:ModelJobLogCachePolicy"
     first_document: {}
+  # OMN-23032: the workflows whose failed scheduled and default-branch runs the job-log filler fills ahead. Each row is a
+  # ModelScheduledWorkflow (repo, workflow, default_branch, max_runs). No first document: a stored record replaces the
+  # overlay file whole, so the first record is the whole file, loaded by `onex settings seed --overlay node_job_log_filler_effect`.
+  - overlay_id: node_job_log_filler_effect
+    loader_asserted: false
+    key: scheduled_workflows
+    path: scheduled_workflows
+    document_model: "omnimarket.nodes.node_job_log_filler_effect.models.model_job_log_filler:ModelJobLogFillerOverlay"
   # OMN-23936: the repository whose scheduled chain canary the delegation-chain-canary alarm reads. The canary moved to another
   # repository and the alarm kept reading the switched-off copy; the first record is set as the whole ``document``.
   - overlay_id: node_lab_alarm
@@ -1509,6 +1517,11 @@ settable_settings:
   - overlay_id: declared_settings
     key: declared_repo_variables
     path: declared_repo_variables
+    document_model: "omnimarket.models.overlay_documents.model_registry_documents:ModelDeclaredSettingsOverlay"
+  # OMN-26424: the same register's build-argument list, which the undeclared-read check also reads, under the same line rule.
+  - overlay_id: declared_settings
+    key: declared_build_args
+    path: declared_build_args
     document_model: "omnimarket.models.overlay_documents.model_registry_documents:ModelDeclaredSettingsOverlay"
 config:
   # The live record the set builds on must have been loaded within this many seconds: the loader asserts every overlay

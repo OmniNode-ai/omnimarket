@@ -116,6 +116,10 @@ from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_backfill import (
     Deliver,
     floor_keeper,
 )
+from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_history import (
+    JobHistoryReader,
+    ledger_history_reader,
+)
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_process import (
     floor_process_settings,
     isolated_floor_keeper,
@@ -400,6 +404,7 @@ def main(
     read_hosts: Callable[[], ModelLaneHosts] | None = None,
     floor_command: Sequence[str] | None = None,
     limits_store: ProtocolOverlayStore | None = None,
+    read_job_history: JobHistoryReader | None = None,
 ) -> int:
     parser = argparse.ArgumentParser(
         prog="node_lane_fill_tick_effect", description=__doc__
@@ -532,6 +537,7 @@ def main(
             open_changes_step=open_change_step(
                 queue, env, clock, snapshot_dirs, HandlerOpenChangeBackfill()
             ),
+            job_history=read_job_history or ledger_history_reader(config, env),
         )
 
     if args.floor_reading is not None:
