@@ -257,9 +257,9 @@ class TestTheWireAcceptsThem:
         "quality_gate_passed": True,
     }
 
-    def test_both_keys_are_consumer_first_step_one(self) -> None:
+    def test_both_keys_are_declared_after_consumer_first_step_one(self) -> None:
         forthcoming = model_delegate_skill_response._FORTHCOMING_ATTEMPT_KEYS
-        assert {"inference_posts", "file_tool_calls"} <= forthcoming
+        assert not {"inference_posts", "file_tool_calls"} & forthcoming
 
     def test_a_ladder_carrying_them_still_builds_its_terminal(self) -> None:
         records = _attempt_records(

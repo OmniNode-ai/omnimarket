@@ -182,6 +182,10 @@ config:
   exhaustion_owner:
     kind: lane
     name: landing-controller
+  # OMN-28126: a head read red with a base update owed, and no worker, for longer than
+  # this is given its worker ahead of that update, which the controller may defer
+  # tick after tick. The clock restarts on a green head, a lease or a hold.
+  unworked_red_seconds: 3600
 # OMN-24484: the lease arithmetic (allocation, release, revoke, the discard of a worker result) is
 # node_lease_receipt_reducer's, called in process through the adapter. The kind and the caller name are the
 # reducer overlay's entry for this node; the holder prefix names the worker of a subject (landing identifies a

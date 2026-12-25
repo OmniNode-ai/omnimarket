@@ -249,6 +249,20 @@ settable_settings:
     path: max_parallel
     document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits:ModelLaneQueueLimits"
     first_document: {}
+  # OMN-28116: the fill-tick's floor and ceiling on running lanes. With a key absent the pass uses its command-line value.
+  # A runtime image older than these keys refuses a record that holds one, so set them only once the readers carry them.
+  - overlay_id: lane_queue_limits
+    loader_asserted: false
+    key: min_lanes
+    path: min_lanes
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits:ModelLaneQueueLimits"
+    first_document: {}
+  - overlay_id: lane_queue_limits
+    loader_asserted: false
+    key: max_lanes
+    path: max_lanes
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits:ModelLaneQueueLimits"
+    first_document: {}
   # OMN-28209: when the lane queue fill sends no third job after empty endings. Off until the record holds both keys.
   - overlay_id: lane_queue_empty_endings
     loader_asserted: false
@@ -567,6 +581,15 @@ settable_settings:
     key: bound
     path: bound
     document_model: "omnimarket.nodes.node_delegate_skill_orchestrator.models.model_handler_execution_budget:ModelDelegationReaperConfig"
+    first_document: {}
+    whole_document: true
+  # OMN-28148: the read cadence of a delivery that lost its claim. A record is the whole block and replaces the node
+  # contract's default at the next runtime start; with no record the contract's value holds.
+  - overlay_id: delegation_losing_claim
+    loader_asserted: false
+    key: cadence
+    path: cadence
+    document_model: "omnimarket.nodes.node_delegate_skill_orchestrator.models.model_handler_execution_budget:ModelDelegationLosingClaimConfig"
     first_document: {}
     whole_document: true
   # OMN-27465: a site's per-class delegation execution budget. With no record, or no entry for a class, the task class
