@@ -222,7 +222,9 @@ async def _cells_of(
 @pytest.mark.parametrize("theme", THEMES)
 @pytest.mark.parametrize(
     ("words", "size"),
-    [("no model set up", (120, 40)), ("No models set up", (80, 24))],
+    # Amended 2026-12-24 (OMN-26620 AC217): 80x24 has the big logo, so the compact
+    # header is read in a lower window.
+    [("no model set up", (120, 40)), ("No models set up", (80, 22))],
 )
 async def test_an_empty_state_line_is_the_accent_not_a_warning_yellow(
     words: str, size: tuple[int, int], theme: str
@@ -280,6 +282,10 @@ async def test_the_header_at_80x24_names_the_folder_and_no_path(
     the_app = _home("models")
     async with the_app.run_test(size=(80, 24)) as pilot:
         await start(pilot)
+        # Amended 2026-12-24 (OMN-26620 AC217): the big logo stands there until the
+        # first task.
+        the_app._finish_welcome()
+        await sup.settle(pilot, 4)
         header = sup.text_in(the_app, the_app.query_one("#header"))
         assert FOLDER in header, header
         assert "worktrees" not in header, header
@@ -427,8 +433,9 @@ def _blank_above(lines: list[str], words: str) -> int:
     return count
 
 
+# Amended 2026-12-24 (OMN-26620 AC217): at 80x24 the flow has no rule of its own.
 @pytest.mark.parametrize(
-    "size", [(120, 40), (140, 50), (120, 34), (100, 30), (90, 28), (80, 24)]
+    "size", [(120, 40), (140, 50), (120, 34), (100, 30), (90, 28), (80, 22)]
 )
 @pytest.mark.parametrize("state", ["none", "ready"])
 async def test_both_rules_have_the_same_blank_rows_above_them(
@@ -447,8 +454,16 @@ async def test_both_rules_have_the_same_blank_rows_above_them(
 # R1-21 ------------------------------------------------------------------------
 
 
-async def test_a_dialog_over_the_welcome_with_motion_running_raises_nothing() -> None:
+def _moving_home() -> cli_tui.OnexTui:
+    """The start screen whose motion does not end by itself: it stops after some seconds
+    (AC200), and a busy computer needs longer than that to start."""
     the_app = _home("models")
+    the_app.welcome_motion.clock = lambda: 0.0
+    return the_app
+
+
+async def test_a_dialog_over_the_welcome_with_motion_running_raises_nothing() -> None:
+    the_app = _moving_home()
     async with the_app.run_test(size=(120, 40)) as pilot:
         await start(pilot)
         motion = the_app.welcome_motion
@@ -470,7 +485,7 @@ async def test_a_dialog_over_the_welcome_with_motion_running_raises_nothing() ->
     "gone", ["#diagram-title", "#diagram", "#guide", "#guide-title", "#guide-compact"]
 )
 async def test_the_motion_stops_quietly_when_a_part_is_not_mounted(gone: str) -> None:
-    the_app = _home("models")
+    the_app = _moving_home()
     async with the_app.run_test(size=(120, 40)) as pilot:
         await start(pilot)
         motion = the_app.welcome_motion

@@ -18,9 +18,12 @@ from tests.unit.nodes.node_onex_setup_effect.test_onex_setup_model_step import (
     recorder,
     server,
 )
-from tests.unit.nodes.node_onex_setup_effect.tui_parts import monkeypatch
+from tests.unit.nodes.node_onex_setup_effect.tui_parts import (
+    monkeypatch,
+    tasks_begin_at_once,
+)
 
-__all__ = ["home", "monkeypatch", "recorder", "server"]
+__all__ = ["home", "monkeypatch", "recorder", "server", "tasks_begin_at_once"]
 
 
 def _delivery_not_required(node_id: str, state_root: Path) -> None:

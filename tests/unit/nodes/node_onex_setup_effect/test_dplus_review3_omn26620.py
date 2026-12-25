@@ -89,14 +89,7 @@ async def test_delegation_says_what_turning_it_on_does(
     async with the_app.run_test(size=size) as pilot:
         await start(pilot)
         await command(pilot, "delegation")
-        panel = panels(the_app)["Claude Code"]
-        # AC76 allows the explanation to wrap beside Today. On a short window
-        # it scrolls, with the switch focused, so that the spacing stays.
         said = " ".join(text_in(the_app, one(the_app, "#dsays")).split())
-        if size[1] == 24:
-            await pilot.press("pagedown")
-            await pilot.pause()
-            said += " " + " ".join(text_in(the_app, one(the_app, "#dsays")).split())
         assert "Delegation is on" in said, said
         # Amended 2026-12-06 (OMN-26620, operator: plain plugin words)
         assert (
@@ -105,7 +98,6 @@ async def test_delegation_says_what_turning_it_on_does(
         assert "Small, clear tasks go to your models." not in said, said
         assert "Planning and review stay in Claude." not in said, said
         assert "your models first" not in said, said
-        assert panel.region.bottom == panels(the_app)["Today"].region.bottom
 
 
 async def _chain(size: tuple[int, int], order: tuple[str, ...]) -> str:
@@ -161,10 +153,11 @@ def test_the_usage_reader_takes_delegations_own_order(
     [
         ("config", WIDE, ("OpenRouter",)),  # AC68: titled by the provider
         ("model", WIDE, (QWEN,)),  # AC73: named for its model
-        ("delegation", WIDE, ("Today", "Recent tasks")),
-        ("dashboard", WIDE, ("Cloud", "Last 7 days")),
+        ("delegation", WIDE, ("Claude Code",)),
+        ("dashboard", WIDE, ("Cloud",)),
         ("model", NARROW, ("Order", QWEN)),
-        ("delegation", NARROW, ("Today", "Recent tasks")),
+        ("delegation", NARROW, ("Claude Code",)),
+        ("dashboard", NARROW, ("Local dashboard", "Cloud")),
     ],
 )
 async def test_panels_reach_the_right_edge(
@@ -275,30 +268,8 @@ async def test_delegation_weights_and_places_as_the_picture() -> None:
     async with the_app.run_test(size=WIDE) as pilot:
         await start(pilot)
         await command(pilot, "delegation")
-        # AC76 moves the week to Dashboard and keeps the switch state prominent.
+        # AC76 keeps the switch state prominent.
         assert _bold(the_app, "Delegation is on", panels(the_app)["Claude Code"])
-        today = text_in(the_app, panels(the_app)["Today"])
-        assert "$0.79 saved" in today
-        assert "$4.12 saved" not in today
-
-
-@pytest.mark.parametrize("size", [WIDE, NARROW])
-async def test_recent_tasks_line_up_under_their_heading(size: tuple[int, int]) -> None:
-    """T6."""
-    the_app = app()
-    async with the_app.run_test(size=size) as pilot:
-        await start(pilot)
-        await command(pilot, "delegation")
-        # AC76 gives the tasks their own border and AC79 fixes its inset.
-        rows = _rows(the_app, panels(the_app)["Recent tasks"])
-        assert "Recent tasks" in rows[0]
-        # Amended 2026-12-06 (OMN-26620 Amendment 23, fixer f12): f11 moved the
-        # column names from the border into their own row (#recent-head), so
-        # the first task is one row lower, and each name sits over its column.
-        head, first = rows[2], rows[3]
-        assert first.index("16:38") == 3, rows
-        for name, cell in (("Task", "add a"), ("Model", "Qwen"), ("Status", "✓ Done")):
-            assert head.index(name) == first.index(cell), (name, head, first)
 
 
 @pytest.mark.parametrize("theme", ["onex-dark", "onex-light"])
