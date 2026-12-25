@@ -43,6 +43,7 @@ _OPERATIONS = {
     "hygiene_last_run_stale",
     "failed_jobs",
     "k3s_datastore",
+    "node_unreachable",
     "handoff_refusal_unanswered",
     "house_route_drift",
     "idle_runner_waiting_job",

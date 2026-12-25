@@ -44,9 +44,11 @@ JobHistoryReader = Callable[[datetime, float], Sequence[str]]
 
 
 def ledger_history_reader(
-    config: Mapping[str, Any], environ: Mapping[str, str]
+    config: Mapping[str, Any],
+    environ: Mapping[str, str],
+    kinds: tuple[str, ...] = ("TERMINAL",),
 ) -> JobHistoryReader:
-    """The TERMINAL rows since a time, read over the bus with the lane rows' own command, page by page."""
+    """The rows of ``kinds`` since a time, read over the bus with the lane rows' own command, page by page."""
 
     def read(since: datetime, left_s: float, /) -> Sequence[str]:
         rows_config = config["lane_rows"]
@@ -60,7 +62,7 @@ def ledger_history_reader(
         argv = [*command, *map(str, rows_config["command_args"])]
         query: dict[str, Any] = {
             "query": "rows",
-            "kinds": ["TERMINAL"],
+            "kinds": list(kinds),
             "since": since.astimezone(UTC).strftime(_STAMP),
             "lines_only": True,
         }
