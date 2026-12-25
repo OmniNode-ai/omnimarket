@@ -150,6 +150,10 @@ floor_backfill:
   # skipped, and one that is running stops store_reserve_s before the end, which is left for storing lines and the alarm.
   derive_min_s: 30
   store_reserve_s: 20
+  # OMN-28285: the queue backfill derives no line after two unchanged jobs. The ledger's TERMINAL rows this far back are
+  # read, and a lane's rows this close together are one job's (a remote job writes two, seconds apart).
+  history_lookback_s: 259200
+  history_one_job_s: 120
 
 # A placement host that takes no lane while lines wait (OMN-28116 AC15). On 2026-12-22 one host was refused for every line from
 # 20:00Z to 00:27Z while the others ran 11 to 21 lanes, so the floor alarm, raised once at 16:55Z, said nothing new. A host is
