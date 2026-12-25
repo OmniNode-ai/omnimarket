@@ -62,6 +62,14 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/chains/sprint_closer_facts -k closer_stored_facts -q --no-cov"
         cwd: "."
+  - id: "dod-omn28273-real-ticket-cases"
+    description: "The decision node and the closer give the recorded answers on the facts of real tickets replayed on a lab host."
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/chains/test_closer_real_ticket_replay_omn28273.py -q --no-cov"
+        cwd: "."
   - id: "dod-omn28273-deploy-head-content"
     description: >-
       Deploy-gate evidence: a handler changes and no topic, migration or image is added. The sprint closer's sources
