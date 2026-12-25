@@ -847,6 +847,7 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      # before-writing: a new test file goes into the durations record in the same commit; the hook prints the record command
       - id: test-duration-record-check
         name: Added test files are in the durations record (OMN-23560)
         language: system
@@ -1754,6 +1755,7 @@ repos:
       # profile or a publish topic with nothing consuming it and no lab_proof_surface is refused here, before the landing lab
       # proof spends a slot to refuse it. Scoped to the node directories the staged files touch, so no baseline exists.
       # SYNC with ci.yml step "Contract lab surface gate (changed nodes)".
+      # before-writing: every command topic of a node folder you touch needs a caller, also one that had none before your change; add the caller, or declare caller_owed with the criterion that will add it
       - id: contract-lab-surface
         name: Contract lab surface (OMN-28118)
         language: system
@@ -2164,6 +2166,7 @@ repos:
       # OMN-20032: a new or changed dod_evidence item must bind a criterion the contract
       # lists. Check-only against HEAD. SYNC with the ci.yml lint step
       # "dod_evidence items bind a listed criterion (OMN-20032)".
+      # before-writing: a new or changed dod_evidence item binds a criterion label the contract lists; an item scoped local_done_gate binds none, and an item whose checks are all commands may bind none; at least one new or changed item binds one and runs hosted
       - id: dod-evidence-binds-listed-criterion
         name: dod_evidence items bind a listed criterion (OMN-20032)
         language: system
@@ -2417,6 +2420,7 @@ repos:
         pass_filenames: false
         stages: [pre-push]
 
+      # before-writing: a change under src/, docker/ or deploy/, or to a Dockerfile, owes its ticket contract one dod_evidence item whose id holds integration-proof, scoped local_done_gate, with a command on a live surface that does not start with uv run; that item carries no binds_ac
       - id: ticket-contract-prerequisite
         name: Ticket contract at pushed head (OMN-20864)
         language: system
@@ -2957,6 +2961,7 @@ repos:
 
       # OMN-27154: no new lab machinery or lab host name in this public repository.
       # Judges what the working tree adds against origin/dev; no network. CI: ci.yml 'Lab boundary gate (OMN-27154)'.
+      # before-writing: added lines name no private host, address, account, credential or repository, and code in a node folder reads settings from the injected settings store, never from the process environment
       - id: lab-boundary
         name: "Lab boundary: no private value in added lines (SYNC ci.yml)"
         entry: uv run python -m omnimarket.nodes.node_public_boundary_check_compute --base-ref origin/dev

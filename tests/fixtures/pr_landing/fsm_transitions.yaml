@@ -308,6 +308,15 @@ transitions:
     to: ARMED
     intents: []
     change: []
+  # Post-revision edge. Keep the original 43 model-checked rows distinct.
+  - row: "OMN-20866"
+    from: READY
+    observation: "matching arm or enqueue refused by the gate before mutation"
+    trigger: gate_withheld
+    to: CHECKS_PENDING
+    intents:
+      - {kind: github.read_head_checks, note: "after the state's poll interval"}
+    change: [R4]
   - row: "35"
     from: ARMED
     observation: "disarmed"

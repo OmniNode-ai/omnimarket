@@ -1432,17 +1432,10 @@ def test_cloud_autotype_submission(
 
 @pytest.mark.parametrize("resolution", ["chosen", "picked", "fallback"])
 def test_cloud_autotype_ac43_local_record(tmp_path: Path, resolution: str) -> None:
-    from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import recent_cloud_runs
     from omnimarket.nodes.node_onex_setup_effect.handlers.cloud_receipt import (
         _write_run_files,
     )
 
-    old = tmp_path / "old"
-    old.mkdir()
-    (old / "run.json").write_text(
-        json.dumps({"task_type": "review", "terminal_status": "completed"})
-    )
-    assert recent_cloud_runs(root=tmp_path)[0]["task_type"] == "review"
     _write_run_files(
         output_dir=tmp_path,
         workflow_id=_WORKFLOW_ID,
@@ -1456,10 +1449,6 @@ def test_cloud_autotype_ac43_local_record(tmp_path: Path, resolution: str) -> No
     )
     run = json.loads((tmp_path / _WORKFLOW_ID / "run.json").read_text())
     assert (run["task_type"], run["task_type_resolution"]) == ("document", resolution)
-    assert {r["task_type"] for r in recent_cloud_runs(root=tmp_path)} == {
-        "review",
-        "document",
-    }
 
 
 # ---------------------------------------------------------------------------

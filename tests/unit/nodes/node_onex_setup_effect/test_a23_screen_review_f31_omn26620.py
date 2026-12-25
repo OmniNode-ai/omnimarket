@@ -265,7 +265,8 @@ def test_start_lines_are_plain_and_aligned() -> None:
     lines = plain_start_lines(_RAW)
     assert [line.split() for line in lines] == [
         ["Database", "running"],
-        ["Event", "bus", "running"],
+        # Amended 2026-12-24 (OMN-26620 AC223): "Event bus" says little to a new user.
+        ["Message", "server", "running"],
         ["Cache", "started"],
     ], lines
     assert (

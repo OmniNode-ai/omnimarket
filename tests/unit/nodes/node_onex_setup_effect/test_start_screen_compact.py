@@ -3,7 +3,9 @@
 """The start screen: the large welcome in a roomy terminal, the compact header in
 a small one, with the full tips there only on the first launch. OMN-26620 AC2 (D5)
 had the compact header at every size; the operator kept the large welcome on
-2026-12-01 (YES ONEX-FIX-A, OMN-25070).
+2026-12-01 (YES ONEX-FIX-A, OMN-25070). Since 2026-12-24 (OMN-26620 AC217) every
+window from 60x24 has the big logo until the first task (test_start_screen_omn26620_a32),
+so "small" means a lower or a narrower one here.
 
 Failure modes:
   D5-F1  the large welcome is drawn in a small terminal, or missing in a roomy one.
@@ -23,6 +25,8 @@ from tests.unit.nodes.node_onex_setup_effect import tabs_redesign_support as sup
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import _Runner
 
 pytestmark = pytest.mark.unit
+
+_SMALL = [(80, 23), (59, 30)]
 
 
 @pytest.fixture(autouse=True)
@@ -44,7 +48,7 @@ async def _start(size: tuple[int, int]) -> tuple[str, int]:
         return shown, rows
 
 
-@pytest.mark.parametrize("size", [(80, 24), (90, 28)])
+@pytest.mark.parametrize("size", _SMALL)
 async def test_the_start_screen_is_the_compact_header(size: tuple[int, int]) -> None:
     shown, rows = await _start(size)
     design = tui_design()
@@ -55,7 +59,7 @@ async def test_the_start_screen_is_the_compact_header(size: tuple[int, int]) -> 
     assert "your task → onex →" in shown, shown
 
 
-@pytest.mark.parametrize("size", [(80, 24), (90, 28)])
+@pytest.mark.parametrize("size", _SMALL)
 async def test_the_tips_show_on_the_first_launch_only(size: tuple[int, int]) -> None:
     # Amended 2026-12-06 (OMN-26620 Amendment 23, item 21): the first tip follows
     # the setup state; models and delegation on read as ready (AC133).

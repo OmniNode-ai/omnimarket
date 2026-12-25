@@ -55,6 +55,7 @@ import os
 import re
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
@@ -686,9 +687,15 @@ type _Claim = tuple[str, str, dict[str, object]]
 
 
 def _claim_due(
-    path: Path, backends: Sequence[Mapping[str, object]], asked_at: datetime
+    path: Path,
+    backends: Sequence[Mapping[str, object]],
+    asked_at: datetime,
+    *,
+    at_once: bool = False,
 ) -> dict[str, list[_Claim]]:
     """The failed models due to be asked about, by server, claimed by this caller.
+
+    With ``at_once`` every failed model is due.
 
     Their time is moved to now before anyone is asked, so another caller finds
     nothing due. The five minutes are each model's own: one that failed since
@@ -707,7 +714,7 @@ def _claim_due(
         if (
             isinstance(record, dict)
             and local_model_test_failed(endpoint, model_id, last_test=record)
-            and _due(record, asked_at)
+            and (at_once or _due(record, asked_at))
         ):
             claim = {**record, "tested_at": asked_at.isoformat()}
             _write_record(path, key, claim)
@@ -718,7 +725,10 @@ def _claim_due(
 
 
 def recheck_failed_local_models(
-    *, db_path: Path | None = None, now: Callable[[], datetime] | None = None
+    *,
+    db_path: Path | None = None,
+    now: Callable[[], datetime] | None = None,
+    at_once: bool = False,
 ) -> tuple[LocalModelRecheck, ...]:
     """Ask again about each local model that failed over five minutes ago
     (OMN-26620 AC97 point 7), so a server that came back is used by itself.
@@ -728,6 +738,10 @@ def recheck_failed_local_models(
     model is recorded as passed; otherwise the new failure time stands, so a
     dead server is asked at most once every five minutes. A test recorded while
     the server was being asked is never overwritten.
+
+    ``at_once`` asks without the five minutes, for a run that no other model can
+    answer (AC211). The servers are asked side by side: several that are off, on a
+    computer away from its network, hold the run no longer than one.
     """
     path = local_model_tests_path(db_path)
     if not path.is_file():
@@ -735,12 +749,15 @@ def recheck_failed_local_models(
     try:
         backends = load_bifrost_backends()
         with _records_locked(path):
-            claimed = _claim_due(path, backends, (now or _utc_now)())
+            claimed = _claim_due(path, backends, (now or _utc_now)(), at_once=at_once)
     except (OSError, ValueError, ProtocolConfigurationError):
         return ()  # an unreadable or unwritable record leaves the models as they were
+    if not claimed:
+        return ()
     checked: list[LocalModelRecheck] = []
-    for base, claims in claimed.items():
-        listed = _listed_models(base)
+    with ThreadPoolExecutor(max_workers=len(claimed)) as asking:
+        answers = tuple(asking.map(_listed_models, claimed))
+    for (base, claims), listed in zip(claimed.items(), answers, strict=True):
         for key, model_id, claim in claims:
             back = model_id in listed
             if back:

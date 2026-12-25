@@ -276,6 +276,13 @@ def _command(operation: str) -> click.Command:
         )(decorated)
     else:
         decorated = click.argument("ticket_id")(decorated)
+    if operation in ("read", "read_batch"):
+        decorated = click.option(
+            "--max-age-s",
+            default=None,
+            type=click.FloatRange(min=0),
+            help="Accept a copy the node read at most this many seconds ago.",
+        )(decorated)
     if operation == "comment":
         decorated = click.option("--body", default="")(decorated)
         decorated = click.option(
