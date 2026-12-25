@@ -70,6 +70,7 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.run_steps_from_terminal i
 from omnimarket.nodes.node_delegate_skill_orchestrator.run_steps_from_terminal import (
     text_or_none as _text,
 )
+from omnimarket.protocols.protocol_local_harness import ProtocolLocalHarness
 from omnimarket.tenant_credential_ref import is_tenant_credential_ref
 
 logger = logging.getLogger(__name__)
@@ -100,9 +101,11 @@ class RuntimeDelegationDispatchPort:
         failed_topic: str | None = None,
         response_topic: str | None = None,
         harness_overlay: ModelDelegationRoutingOverlay | None = None,
+        local_harness: ProtocolLocalHarness | None = None,
     ) -> None:
         self._event_bus = event_bus
         self._harness_overlay = harness_overlay
+        self._local_harness = local_harness
         runtime_config = config or load_runtime_delegation_dispatch_config()
         completed_override = completed_topic or response_topic
         if command_topic or completed_override or failed_topic:
@@ -350,7 +353,10 @@ class RuntimeDelegationDispatchPort:
             else rtp.load_delegation_routing_overlay()
         )
         return HarnessDelegationDispatch(
-            event_bus=self._event_bus, config=self._config, overlay=overlay
+            event_bus=self._event_bus,
+            config=self._config,
+            overlay=overlay,
+            local_harness=self._local_harness,
         )
 
     async def _publish_run_steps(

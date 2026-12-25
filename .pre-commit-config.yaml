@@ -2778,6 +2778,19 @@ repos:
         pass_filenames: false
         stages: [manual]
 
+      # OMN-28278: a command topic that no contract reads is refused unless it is on the
+      # shrink-only list. Here it judges the planted cases and the listed entries only:
+      # without the other packages a new unread topic cannot be told from one they read,
+      # so that refusal comes from the `contract-topic-graph` job in ci.yml, which runs
+      # the same file with every package checked out.
+      - id: command-topic-without-reader
+        name: Command topics with no reader only shrink
+        language: system
+        entry: bash -c 'env -u PYTHONPATH -u CONTRACT_GRAPH_CHECKOUT_ROOT uv run --frozen pytest tests/validators/test_contract_topic_graph.py -q -k command_topic_without_reader --no-cov -p no:randomly'
+        files: ^(src/omnimarket/nodes/.*/contract\.yaml|tests/validators/(test_contract_topic_graph\.py|command_topics_without_reader(_ceiling)?\.yaml))$
+        pass_filenames: false
+        stages: [pre-commit]
+
       # OMN-13624 (WS-C SEA Phase 7.1): generated-node golden-chain gate.
       # Executes the two canonical self-extension loop proofs when generation
       # node source or the golden-chain test files themselves change.
