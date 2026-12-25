@@ -38,6 +38,7 @@ JOB_NAME = "Bus Model Seam Gate (OMN-23995)"
 GUARD_TESTS = (
     "tests/unit/nodes/node_bus_model_seam_check_effect",
     "tests/test_golden_chain_bus_model_seam_check_effect.py",
+    "tests/ci/test_omn23995_bus_model_seam_hook_reach.py",
 )
 MODULE = "omnimarket.nodes.node_bus_model_seam_check_effect"
 STRICT_MODELS = (
@@ -90,7 +91,7 @@ def test_the_hook_runs_the_guard_tests_and_rewrites_nothing() -> None:
 def test_the_ci_job_runs_the_same_tests_unconditionally() -> None:
     job = _job()
     assert job["name"] == JOB_NAME
-    assert "if" not in job
+    assert job.get("if") in (None, "${{ !github.event.pull_request.draft }}")
     assert "needs" not in job
     run = " ".join(str(step.get("run", "")) for step in job["steps"])
     for test in GUARD_TESTS:

@@ -42,8 +42,8 @@ from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegatio
     TENANT_OVERLAY_TIER_NAME,
     delta,
 )
-from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent import (
-    HandlerRoutingIntent,
+from omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider import (
+    RoutingIntentDecider,
 )
 from omnimarket.nodes.node_house_routing_overlay_effect.handlers import (
     HandlerHouseRoutingOverlayWrite,
@@ -305,18 +305,18 @@ def test_routing_intent_for_the_runtime_tenant_selects_the_house_rung() -> None:
     from omnibase_core.models.delegation.wire import ModelRoutingIntent
 
     store = RowStore()
-    handler = HandlerRoutingIntent(tenant_overlay_db=store.db)
+    handler = RoutingIntentDecider(tenant_overlay_db=store.db)
 
-    before = handler.handle(ModelRoutingIntent(payload=_request(RUNTIME_TENANT)))
+    before = handler.decide(ModelRoutingIntent(payload=_request(RUNTIME_TENANT)))
     assert before.selected_backend_ref == "local-coder"
 
     asyncio.run(_writer(store).handle(_declare_command()))
-    after = handler.handle(ModelRoutingIntent(payload=_request(RUNTIME_TENANT)))
+    after = handler.decide(ModelRoutingIntent(payload=_request(RUNTIME_TENANT)))
     assert after.selected_backend_ref == "local-heavy-reasoning"
     assert after.endpoint_url == "http://lab-host.invalid:8000/v1/chat/completions"
 
     asyncio.run(_writer(store).handle(_retire_command()))
-    final = handler.handle(ModelRoutingIntent(payload=_request(RUNTIME_TENANT)))
+    final = handler.decide(ModelRoutingIntent(payload=_request(RUNTIME_TENANT)))
     assert final.selected_backend_ref == "local-coder"
 
 

@@ -20,6 +20,9 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
+from omnibase_core.protocols.runtime.protocol_local_runtime_bus import (
+    ProtocolLocalRuntimeUngroupedBus,
+)
 
 from omnimarket.models.delegation.delegation_caller_lane import (
     DELEGATION_CALLER_LANE_METADATA_KEY,
@@ -102,6 +105,14 @@ def _history_row(attempt: ModelHarnessAttemptRecord) -> dict[str, object]:
     }
 
 
+def _cause(attempt: ModelHarnessAttemptRecord) -> str:
+    """The attempt's ``exit_cause``, with the closed token of each login leg that failed (OMN-22350)."""
+    if not attempt.login_reasons:
+        return attempt.exit_cause
+    tokens = ", ".join(reason.value for reason in attempt.login_reasons)
+    return f"{attempt.exit_cause} ({tokens})"
+
+
 def _attempt_row(attempt: ModelHarnessAttemptRecord) -> dict[str, object]:
     """One attempt in the terminal's attempt shape; ``failure_class`` is its typed ``exit_cause``."""
     failed = attempt.exit_cause != "completed"
@@ -112,7 +123,7 @@ def _attempt_row(attempt: ModelHarnessAttemptRecord) -> dict[str, object]:
         "quality_gate_passed": attempt.accepted,
         "cost_usd": float(attempt.cost_usd) if attempt.cost_usd is not None else 0.0,
         "failure_class": attempt.exit_cause if failed else None,
-        "error_message": attempt.exit_cause if failed else "",
+        "error_message": _cause(attempt) if failed else "",
     }
 
 
@@ -138,7 +149,7 @@ def terminal_from_result(result: ModelHarnessBackendCallResult) -> dict[str, obj
         # error sanitizer blanks it and the cause is lost (OMN-26219). A call that ran
         # states the typed status, per-attempt cause and refusals; the detail rides only
         # when no attempt ran (an admission refusal, whose detail is the handler's own).
-        causes = ", ".join(f"{a.tier}: {a.exit_cause}" for a in result.attempts)
+        causes = ", ".join(f"{a.tier}: {_cause(a)}" for a in result.attempts)
         answer["error_message"] = "; ".join(
             part
             for part in (
@@ -247,25 +258,8 @@ class HarnessDelegationDispatch:
             if result is not None:
                 await queue.put(result)
 
-        # OMN-26905: the group is new for this request, so it starts at the broker's
-        # default (latest) and a handler that answers before the group is assigned
-        # is never read; state earliest, the reply is matched by request id.
-        subscribe: Callable[..., Awaitable[Callable[[], Awaitable[None]]]] = (
-            self._bus.subscribe
-        )
-        start_at = (
-            {"auto_offset_reset": "earliest"}
-            if "auto_offset_reset" in inspect.signature(subscribe).parameters
-            else {}
-        )
         with dispatch_stage("subscribe"):
-            unsubscribe = await subscribe(
-                self._completed_topic,
-                None,
-                on_message,
-                group_id=f"{self._config.consumer_group_prefix}-harness-{correlation_id.hex}",
-                **start_at,
-            )
+            unsubscribe = await self._read_replies(correlation_id, on_message)
         stage = "publish"
         try:
             with dispatch_stage("publish"):
@@ -287,6 +281,41 @@ class HarnessDelegationDispatch:
             with dispatch_stage("terminal_cleanup"):
                 await unsubscribe()
         return terminal_from_result(result)
+
+    async def _read_replies(
+        self,
+        correlation_id: UUID,
+        on_message: Callable[[object], Awaitable[None]],
+    ) -> Callable[[], Awaitable[None]]:
+        """Open this request's read of the reply topic; the caller ends it.
+
+        OMN-26905: a one-shot reply read joins no consumer group. A group per
+        request kept its member on the broker after the request had ended (the
+        bus gives every consumer a static member id), and ``subscribe_ungrouped``
+        returns only once its partitions have positions, so a reply published
+        right after it is read.
+        """
+        if isinstance(self._bus, ProtocolLocalRuntimeUngroupedBus):
+            return await self._bus.subscribe_ungrouped(
+                self._completed_topic, on_message
+            )
+        # A bus with no group-less read: the group is new for this request, so it
+        # states earliest, or a reply published before the assignment is skipped.
+        subscribe: Callable[..., Awaitable[Callable[[], Awaitable[None]]]] = (
+            self._bus.subscribe
+        )
+        start_at = (
+            {"auto_offset_reset": "earliest"}
+            if "auto_offset_reset" in inspect.signature(subscribe).parameters
+            else {}
+        )
+        return await subscribe(
+            self._completed_topic,
+            None,
+            on_message,
+            group_id=f"{self._config.consumer_group_prefix}-harness-{correlation_id.hex}",
+            **start_at,
+        )
 
     async def _publish(self, request: ModelHarnessBackendCallRequest) -> None:
         envelope = ModelEventEnvelope[ModelHarnessBackendCallRequest](

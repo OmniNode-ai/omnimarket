@@ -61,6 +61,8 @@ class ModelTuiModelTest(BaseModel):
 
     tested_at: datetime | None = None
     duration_ms: int | None = None
+    #: The base URL of the server it ran on, when the record names one.
+    server: str | None = None
 
 
 class ModelTuiUsage(BaseModel):
@@ -77,9 +79,30 @@ class ModelTuiUsage(BaseModel):
     kept_today: int | None = None
     #: OMN-26620 AC143: today's tasks that failed and did not go back to Claude.
     failed_today: int | None = None
+    #: Of the kept ones, those that ended before any model was asked.
+    unsent_today: int = 0
     #: OMN-26620 A23 item 33: a read that really failed (a broken store), told
     #: apart from nothing recorded yet, which is not an error.
     unreadable: bool = False
     dashboard_since: datetime | None = None
     tested_at: dict[str, datetime] = Field(default_factory=dict)
     tests: dict[str, ModelTuiModelTest] = Field(default_factory=dict)
+
+    @property
+    def tasks_today(self) -> int | None:
+        """Today's tasks that a model was asked, failed ones too (OMN-26620 AC188)."""
+        if self.handled_today is None or self.kept_today is None:
+            return None
+        failed = self.failed_today or 0
+        return self.handled_today + self.kept_today + failed - self.unsent_today
+
+    def test_of(
+        self, provider: str, model: str, server: str | None
+    ) -> ModelTuiModelTest | None:
+        """A model's own last test. Two servers can run a model of the same name, so
+        one that runs on a server is never given another's (OMN-26620 AC185)."""
+        test = self.tests.get(f"{provider}\t{model}")
+        if server is None:
+            return test
+        own = self.tests.get(f"{provider}\t{model}\t{server}")
+        return own or (None if test and test.server else test)

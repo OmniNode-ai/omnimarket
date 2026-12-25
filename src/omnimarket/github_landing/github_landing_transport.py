@@ -39,6 +39,7 @@ from omnimarket.handlers.github_landing_log_window import (
     JobLogWindow,
     step_second,
 )
+from omnimarket.handlers.github_usage_log import recorded
 
 GITHUB_API_VERSION = "2026-03-10"
 REQUEST_TIMEOUT_SECONDS = 30.0
@@ -81,9 +82,7 @@ def parse_response_body(raw: bytes) -> dict[str, object] | None:
 
 
 def _headers(message: Message | None) -> dict[str, str]:
-    if message is None:
-        return {}
-    return {str(k): str(v) for k, v in message.items()}
+    return {str(k): str(v) for k, v in (message.items() if message else [])}
 
 
 class UrllibGithubLandingTransport:
@@ -125,7 +124,7 @@ class UrllibGithubLandingTransport:
             GithubLandingTransportError: when no response arrived.
         """
         try:
-            with urllib.request.urlopen(
+            with recorded(urllib.request.urlopen, "landing")(
                 self._urllib_request(request), timeout=self._timeout
             ) as resp:
                 return ModelGithubHttpResponse(
@@ -173,7 +172,7 @@ class UrllibGithubLandingTransport:
             raise ValueError("limit must be at least 1 byte")
         opener = urllib.request.build_opener(_AuthStrippingRedirectHandler())
         try:
-            with opener.open(
+            with recorded(opener.open, "bytes")(
                 self._urllib_request(request), timeout=self._timeout
             ) as resp:
                 content, total, over = _read_capped(resp, limit=limit, keep=keep)
@@ -218,7 +217,7 @@ class UrllibGithubLandingTransport:
         """
         opener = urllib.request.build_opener(_AuthStrippingRedirectHandler())
         try:
-            with opener.open(
+            with recorded(opener.open, "bytes")(
                 self._urllib_request(request), timeout=self._timeout
             ) as resp:
                 total, ceiling_hit = _read_window(resp, window)

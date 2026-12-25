@@ -1,0 +1,23 @@
+name: node_pr_landing_worker_lease_effect
+version: "1.0.0"
+description: "Landing pass worker lease effect, spawn half: the brief, the lease and the detached worker start on a pool host, and the companion rebuild request with its acknowledgement (OMN-27680)"
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_pr_landing_worker_lease_effect: "omnimarket.nodes.node_pr_landing_worker_lease_effect"
+capabilities:
+  standalone: false
+  full_runtime: true
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: write
+dependencies:
+  - "omnibase_core>=0.39.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["pr-landing", "worker", "lease", "effect", "OMN-27680"]
+pack: "pr-landing"
+display_name: "PR Landing Worker Lease Effect"
+node_role: "effect"

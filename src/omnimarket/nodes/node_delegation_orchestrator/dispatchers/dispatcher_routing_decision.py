@@ -38,6 +38,7 @@ from omnibase_infra.nodes.node_registration_orchestrator.dispatchers._util_envel
 from omnibase_infra.utils import sanitize_error_message
 from pydantic import BaseModel, ValidationError
 
+from omnimarket.models.model_tenant_machine_model import OWN_MACHINE_ROUTE
 from omnimarket.nodes.node_delegation_orchestrator.contract_topics import (
     TOPIC_ID_INFERENCE_REQUEST,
 )
@@ -175,6 +176,12 @@ class DispatcherRoutingDecision(MixinAsyncCircuitBreaker):
                     )
                     destination = None
                     if (
+                        isinstance(event, ModelInferenceIntent)
+                        and payload.route == OWN_MACHINE_ROUTE
+                    ):
+                        # OMN-28107: the routing decision already names the machine.
+                        destination = payload.provider
+                    elif (
                         self._user_runtimes is not None
                         and isinstance(event, ModelInferenceIntent)
                         and tenant_id is not None

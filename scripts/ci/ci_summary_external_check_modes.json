@@ -1,4 +1,11 @@
 {
+  "default_owner": "operator",
+  "delegation-health-check / Delegation Health Check": {
+    "mode": "outside_service",
+    "owner": "operator",
+    "service": "delegation verdicts from lab, stability and customer-surface runs",
+    "reason": "A red verdict elsewhere is not caused by the pull request head. Plan step S1b, OMN-27674."
+  },
   "Tessl Reviewer": {
     "mode": "advisory",
     "reason": "tessl-reviewer runs in advisory mode here and reports neutral as its success; its findings still show in the CI Summary report. Operator ruling 2026-11-08, OMN-23029."

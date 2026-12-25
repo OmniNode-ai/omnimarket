@@ -16,8 +16,8 @@ Two paths, one projection (spec amendment 1):
   direct database write.
 * A lane's broker. :meth:`wire_messages` returns the same terminals as envelope
   bytes carrying ``data_source = "fixture"`` on the payload and in metadata
-  tags. The ``onex seed`` shim publishes them on the delegate-skill completed
-  topic. The runtime handler reads the payload marker; the standalone runner
+  tags, each with the delegate-skill topic its status names (completed or
+  failed). The ``onex seed`` shim publishes them there. The runtime handler reads the payload marker; the standalone runner
   can also read the envelope tag through ``envelope_data_source``.
 
 Correlation ids are ``uuid5`` of (fixture-set version, run key), and the
@@ -34,6 +34,10 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 
 import yaml
 
+from omnimarket.events.topics import (
+    DELEGATE_SKILL_COMPLETED_TOPIC_V1,
+    DELEGATE_SKILL_FAILED_TOPIC_V1,
+)
 from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection import (
     ModelDelegateSkillTerminalProjection,
 )
@@ -123,14 +127,17 @@ class HandlerDevSeed:
             correlation_ids=tuple(str(p["correlation_id"]) for p in payloads),
         )
 
-    def wire_messages(self, request: ModelDevSeedRequest) -> list[tuple[bytes, bytes]]:
-        """(key, value) pairs for the delegate-skill completed topic.
+    def wire_messages(
+        self, request: ModelDevSeedRequest
+    ) -> list[tuple[str, bytes, bytes]]:
+        """(topic, key, value) for each run, on the topic its status names.
 
-        The value is the envelope shape ``unwrap_envelope`` reads: the terminal
+        A consumer picks its verdict model by topic, so a failed run on the
+        completed topic is refused. The value is the envelope shape ``unwrap_envelope`` reads: the terminal
         under ``payload``, and the fixture label under ``metadata.tags``.
         """
         version = self.load_fixture_set().fixture_set_version
-        messages: list[tuple[bytes, bytes]] = []
+        messages: list[tuple[str, bytes, bytes]] = []
         for payload in self.terminal_payloads(request):
             envelope: dict[str, object] = {
                 "payload": payload,
@@ -147,6 +154,9 @@ class HandlerDevSeed:
                 envelope["tenant_id"] = request.tenant_id
             messages.append(
                 (
+                    DELEGATE_SKILL_COMPLETED_TOPIC_V1
+                    if payload["status"] == "completed"
+                    else DELEGATE_SKILL_FAILED_TOPIC_V1,
                     str(payload["correlation_id"]).encode("utf-8"),
                     json.dumps(envelope).encode("utf-8"),
                 )

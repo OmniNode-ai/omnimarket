@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from omnimarket.nodes.node_gateway_batch_pull_effect.runtime_models import (
+from omnimarket.handlers.tenant_runtime_models import (
     TenantRuntimeModels,
 )
 

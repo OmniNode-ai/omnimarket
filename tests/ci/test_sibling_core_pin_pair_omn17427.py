@@ -61,6 +61,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # 18a0111798ee: omnibase_infra 0.38.107 (OMN-27474) vendors the savings free-runs-zero migration 103; core is unchanged.
 # 26a61e838e29: omnibase_infra#6813 (OMN-27896) vendors the work_ledger_state inbox and claim index migration 0016; core is unchanged.
 # 3048c8e13eb0: omnibase_infra#6822 (OMN-21161) vendors the usage_by_model_day route-key migration 0005; core is unchanged.
+# daeca78e01ac: omnibase_infra dev 20261220125704 (OMN-27474) locks core 18a7f14ef3f6, which carries the run-facts and provider_reported_cost_usd wire fields (omnibase_core#2451).
 INFRA_CORE_TAGS: tuple[tuple[str, str], ...] = (
     ("091013fd7adb", "dev-20261030152335-66d35d2283c3"),
     ("4284f5bf5587", "dev-20261031000524-fc6159b98026"),
@@ -97,6 +98,9 @@ INFRA_CORE_TAGS: tuple[tuple[str, str], ...] = (
     ("18a0111798ee", "dev-20261213081718-8dc4baccc994"),
     ("26a61e838e29", "dev-20261213081718-8dc4baccc994"),
     ("3048c8e13eb0", "dev-20261213081718-8dc4baccc994"),
+    ("daeca78e01ac", "dev-20261219161842-18a7f14ef3f6"),
+    # 6f6169c605df: omnibase_infra dev 20261222013442 (OMN-28020) locks core c0b38edbe005, which reads a help entry value as a reference to the help string.
+    ("6f6169c605df", "dev-20261221092308-c0b38edbe005"),
 )
 
 _GIT_SOURCE = re.compile(
@@ -166,8 +170,8 @@ def test_the_core_pin_is_the_one_the_infra_pin_names() -> None:
 
 
 def test_omnimarket_pins_the_newest_recorded_infra_and_core_pair() -> None:
-    """The lock moves with the newest recorded row: infra 3048c8e13eb0 and core 8dc4baccc994."""
+    """The lock moves with the newest recorded row: infra 6f6169c605df and core c0b38edbe005."""
     infra_tag, infra_sha = _locked_dev_tag("omnibase-infra")
     core_tag, _ = _locked_dev_tag("omnibase-core")
     assert (infra_sha[:12], core_tag) == INFRA_CORE_TAGS[-1]
-    assert infra_tag == "dev-20261219180325-3048c8e13eb0"
+    assert infra_tag == "dev-20261222013442-6f6169c605df"

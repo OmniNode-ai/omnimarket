@@ -10,8 +10,8 @@
 name: node_dev_keycloak_client_effect
 contract_name: node_dev_keycloak_client_effect
 node_name: node_dev_keycloak_client_effect
-contract_version: {major: 1, minor: 0, patch: 0}
-node_version: {major: 1, minor: 0, patch: 0}
+contract_version: {major: 2, minor: 0, patch: 0}
+node_version: {major: 2, minor: 0, patch: 0}
 node_type: effect
 lifecycle: experimental
 runtime_profiles: [effects]
@@ -19,7 +19,7 @@ runtime_profiles: [effects]
 description: >
   Ensures the dev Keycloak service-account client. The dev-only guard refuses, with no side effect, any command lane,
   overlay lane, Keycloak realm or requested role the dev_only block does not declare. A run reads the Keycloak bootstrap
-  admin credential from the host env file, generates the declared client secret key (an existing key is reused, never
+  admin password from the secret store by the overlay's folder and key, generates the declared client secret key (an existing key is reused, never
   replaced), creates or updates the one confidential service-account client, grants the allowed realm-management roles
   to its service account and its scope, ensures the declared sign-in client's tenant claim mappers and proves the client
   with a client_credentials token request; a probe stops at the credential read and answers ready. Every failure is a
@@ -55,6 +55,9 @@ terminal_event: onex.evt.omnimarket.dev-keycloak-client-completed.v1
 
 runtime_dispatch:
   external_trigger: true
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_dev_keycloak_client_effect run --lane dev
+    owner: OmniNode Platform Team
 
 topics:
   command: onex.cmd.omnimarket.dev-keycloak-client-requested.v1
@@ -72,6 +75,13 @@ externally_consumed_topics:
 overlay:
   node: node_dev_keycloak_client_effect
   roots_env: ONEX_SKILL_OVERLAY_ROOTS
+
+lab_proof_surface:
+  runs_by: command
+  reason: "Run by hand through its own CLI (python -m) against the dev Keycloak; it subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head, then one run against the lab cluster Keycloak whose admin login the secret store holds"
+    host_classes: [lab]
 
 dev_only:
   # The guard reads this block from this file, never from code: a run or probe whose command lane, overlay lane, Keycloak

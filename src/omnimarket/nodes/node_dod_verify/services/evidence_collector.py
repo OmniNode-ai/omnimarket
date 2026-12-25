@@ -76,6 +76,9 @@ from omnimarket.enums.enum_dod_verify_execution_audience import (
 from omnimarket.enums.enum_dod_verify_unresolved_cause import (
     EnumDodVerifyUnresolvedCause,
 )
+from omnimarket.handlers.closeout_boundary_reads import (
+    registry_root_from_environment,
+)
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.models.model_criteria_drift import (
     ModelCriteriaCheck,
@@ -846,6 +849,8 @@ _VERIFIER_DEFAULT_BUS_LANE: Final[str] = "dev"
 # OMN-26121: the same item gets the directory it runs in as its workspace root in
 # ``OMNIBASE_PATH`` (what the CLI's ``--omnibase-path`` option reads), so the lane declaration
 # is found without every contract naming ``--omnibase-path``.
+# OMN-26771: an ``onex`` check that runs under the registry root gets the registry root
+# instead, because the CLI's dispatch environment is there and not inside a clone.
 LAB_WORK_WORKSPACE_ROOT_ENV: Final[str] = "OMNIBASE_PATH"
 
 # OMN-20768: a command check that runs ``gh pr ...`` or ``gh api ...`` gets the
@@ -2430,6 +2435,20 @@ def containment_roots(registry_root: str | Path) -> tuple[Path, Path]:
 
 def _outside_roots(candidate: Path, roots: tuple[Path, ...]) -> bool:
     return not any(candidate.is_relative_to(root) for root in roots)
+
+
+def _workspace_root_for(run_dir: str, *, lab_work: bool) -> str | None:
+    """The workspace root an ``onex`` check running in ``run_dir`` is handed.
+
+    Under the registry root it is the registry root (OMN-26771). Outside it a
+    ``lab-work`` check keeps its run directory and any other check is handed none.
+    """
+    registry_root = registry_root_from_environment().strip()
+    if registry_root and not _outside_roots(
+        Path(run_dir).resolve(), containment_roots(registry_root)
+    ):
+        return registry_root
+    return run_dir if lab_work else None
 
 
 def _roots_text(roots: tuple[Path, ...]) -> str:
@@ -4607,15 +4626,10 @@ class EvidenceCollector:
     def _criteria_reader(self) -> ProtocolDodTicketCriteriaReader:
         if self._ticket_reader is None:
             from omnimarket.nodes.node_dod_verify.services.criteria_ticket_read import (
-                TrackerCriteriaReader,
-            )
-            from omnimarket.nodes.node_dod_verify.services.linear_criteria_tracker import (
-                linear_project_tracker,
+                contract_ticket_reader,
             )
 
-            self._ticket_reader = TrackerCriteriaReader(
-                lambda: linear_project_tracker(_CONTRACT_PATH)
-            )
+            self._ticket_reader = contract_ticket_reader(_CONTRACT_PATH)
         return self._ticket_reader
 
     def _contract_repo_dirs(self, dod_items: list[Any]) -> tuple[str, ...]:
@@ -5161,6 +5175,12 @@ class EvidenceCollector:
             message="; ".join(messages) if messages else None,
             proof_class=item_proof_class,
             product_clones=tuple(clones),
+            test_commands=tuple(
+                str(command)
+                for check in checks
+                if check.get("check_type") in ("command", "test_passes")
+                and (command := check.get("command") or check.get("check_value"))
+            ),
         )
 
     def _resolve_cwd(
@@ -5234,7 +5254,14 @@ class EvidenceCollector:
         if home_env:
             roots = containment_roots(home_env)
             base = roots[0]
-            in_own_tree = anchor is not None and candidate.is_relative_to(anchor)
+            # OMN-25901: the governing clone may be the declared sibling of the
+            # registry root, so an absolute cwd inside it is inside its own tree.
+            own_tree = (
+                contract_tree.resolve()
+                if require_contract_tree and contract_tree
+                else anchor
+            )
+            in_own_tree = own_tree is not None and candidate.is_relative_to(own_tree)
             if not in_own_tree and _outside_roots(candidate, roots):
                 return None, (
                     f"cwd escapes OMNI_HOME containment: {cwd_template!r} "
@@ -7341,17 +7368,22 @@ class EvidenceCollector:
         # refuses a kafka bus with no lane. The verifier hands the item its own bus lane, the one
         # it already uses for its SCM reads; a lane the caller set stays, and so does a --bus-lane
         # flag in the command (the flag beats the environment).
-        if _LAB_WORK_INVOCATION_RE.search(cmd_str) is not None:
+        if _ONEX_INVOCATION_RE.search(cmd_str) is not None:
             if run_env is None:
                 run_env = dict(os.environ)
-            if not run_env.get(LAB_WORK_BUS_LANE_ENV):
+            lab_work = _LAB_WORK_INVOCATION_RE.search(cmd_str) is not None
+            if lab_work and not run_env.get(LAB_WORK_BUS_LANE_ENV):
                 run_env[LAB_WORK_BUS_LANE_ENV] = (
                     os.environ.get(_VERIFIER_BUS_LANE_ENV) or _VERIFIER_DEFAULT_BUS_LANE
                 )
-            # OMN-26121: and its workspace root; a root the caller set stays, and so does an
-            # --omnibase-path flag in the command (the flag beats the environment).
+            # OMN-26121, OMN-26771: the workspace root. A root the caller set stays, and so
+            # does an --omnibase-path flag in the command (the flag beats the environment).
             if not run_env.get(LAB_WORK_WORKSPACE_ROOT_ENV):
-                run_env[LAB_WORK_WORKSPACE_ROOT_ENV] = run_cwd or os.getcwd()
+                workspace_root = _workspace_root_for(
+                    run_cwd or os.getcwd(), lab_work=lab_work
+                )
+                if workspace_root is not None:
+                    run_env[LAB_WORK_WORKSPACE_ROOT_ENV] = workspace_root
 
         # OMN-20768: a command that reads PR facts through ``gh`` runs against a
         # shim that answers the clone-held shapes locally (see local_gh_reads).
@@ -7589,6 +7621,9 @@ class EvidenceCollector:
         # inside OMNI_HOME so the containment check below is unaffected.
         occ_cwd = self._infer_occ_cwd(contract_path)
         resolve_root = Path(occ_cwd).resolve() if occ_cwd else base
+        # OMN-25901: the governing product clone may sit beside the registry root.
+        if occ_cwd and self._governing_product_repository(contract_path) is not None:
+            roots = (*roots, resolve_root)
 
         candidate = (
             raw_path_obj if raw_path_obj.is_absolute() else resolve_root / raw_path_obj

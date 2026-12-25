@@ -30,9 +30,6 @@ from omnimarket.nodes.node_pr_arm_gate_compute.handlers.handler_arm_gate import 
 from omnimarket.nodes.node_pr_landing_github_effect.handlers import (
     HandlerPrLandingGithubEffect,
 )
-from omnimarket.nodes.node_pr_landing_orchestrator.handlers import (
-    HandlerPrLandingOrchestrator,
-)
 from omnimarket.nodes.node_pr_landing_orchestrator.models import EnumPrLandingState
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_conflict_command import (
     ModelPrLandingConflictCommand,
@@ -59,6 +56,7 @@ from tests.unit.nodes.node_pr_landing_orchestrator import (
 from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     QUOTA,
     FixedGateFacts,
+    GoalAdmittedHandler,
     answer,
     only_request,
     requests_in,
@@ -137,7 +135,7 @@ async def test_gate_refusal_requires_fresh_poll(
         load_contract_config(),
         queue_repos=frozenset({gate.CANARY} if operation is Op.ENQUEUE else set()),
     )
-    handler = HandlerPrLandingOrchestrator(
+    handler = GoalAdmittedHandler(
         reducer=HandlerPrLandingReducer(),
         arm_gate=HandlerPrArmGate(),
         gate_facts=facts,
@@ -170,9 +168,7 @@ async def test_gate_refusal_requires_fresh_poll(
         assert await store.compare_and_set(
             refusal.landing_key, 0, decode_row(encode_row(saved))
         )
-        handler = HandlerPrLandingOrchestrator(
-            store=store, config=config, gate_facts=facts
-        )
+        handler = GoalAdmittedHandler(store=store, config=config, gate_facts=facts)
     events = await handler.handle(refusal)
     (moved,) = gate._transitions(events)
     assert moved.trigger == "gate_withheld"
@@ -246,7 +242,7 @@ async def test_changed_ticket_stays_withheld_across_polls(
         load_contract_config(),
         queue_repos=frozenset({gate.CANARY} if operation is Op.ENQUEUE else set()),
     )
-    handler = HandlerPrLandingOrchestrator(store=store, gate_facts=facts, config=config)
+    handler = GoalAdmittedHandler(store=store, gate_facts=facts, config=config)
     recorded = gate._recorded(3639)
     observed = gate._observed(3639, recorded["head_sha"])
     initial = gate._pr_state(3639, recorded["head_sha"]).model_copy(
@@ -264,9 +260,7 @@ async def test_changed_ticket_stays_withheld_across_polls(
     # A fresh 200 then a 304 after restart both see the same mismatch.
     restored = initial.model_copy(update={"title": "new wording OMN-20866"})
     for i, snapshot in enumerate((changed, None, restored, None), 1):
-        handler = HandlerPrLandingOrchestrator(
-            store=store, gate_facts=facts, config=config
-        )
+        handler = GoalAdmittedHandler(store=store, gate_facts=facts, config=config)
         tick = observed.model_copy(
             update={"observed_at": observed.observed_at + timedelta(minutes=2 * i)}
         )
@@ -311,7 +305,7 @@ async def test_queued_arm_cannot_follow_a_different_ticket(
         load_contract_config(), queue_repos=frozenset({gate.CANARY} if queue else set())
     )
     store = InMemoryPrLandingRowStore()
-    handler = HandlerPrLandingOrchestrator(
+    handler = GoalAdmittedHandler(
         store=store,
         gate_facts=FixedGateFacts(pass_every_head=True),
         config=config,
@@ -486,3 +480,37 @@ async def test_uncertain_mutation_does_not_rearm() -> None:
         current, _ = await store.load(failure.landing_key)
         assert current is not None
         assert len(current.conflict_requested) == int(armed)
+
+
+@pytest.mark.parametrize("operation", [Op.ARM_AUTO_MERGE, Op.ENQUEUE])
+async def test_moved_base_refusal_returns_to_polling(operation: Op) -> None:
+    """The effect's frozen base refusal (OMN-28008) wrote nothing: poll again."""
+    store = InMemoryPrLandingRowStore()
+    config = replace(
+        load_contract_config(),
+        queue_repos=frozenset({gate.CANARY} if operation is Op.ENQUEUE else set()),
+    )
+    handler = GoalAdmittedHandler(
+        store=store, config=config, gate_facts=FixedGateFacts(pass_every_head=True)
+    )
+    recorded = gate._recorded(3639)
+    head = recorded["head_sha"]
+    read = only_request(await handler.handle(gate._observed(3639, head)))
+    snapshot = gate._pr_state(3639, head)
+    checks = only_request(await handler.handle(answer(read, pr_state=snapshot)))
+    arm = only_request(await handler.handle(gate._head_checks_answer(checks, recorded)))
+    refusal = _refusal(arm).model_copy(
+        update={
+            "reason": Reason.BASE_MOVED,
+            "detail": "frozen triple moved: base_ref",
+        }
+    )
+    events = await handler.handle(refusal)
+    (moved,) = gate._transitions(events)
+    assert moved.to_state is EnumPrLandingState.CHECKS_PENDING
+    assert moved.withheld_reason == "mutation_not_authorized"
+    assert requests_in(events) == []
+    row, _ = await store.load(refusal.landing_key)
+    assert row is not None
+    assert row.effect_in_flight is None
+    assert await handler.handle(refusal) == []

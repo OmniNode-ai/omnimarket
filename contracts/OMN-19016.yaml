@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-19016"
+title: "A refused delegation answer never reads at or above the bar"
+summary: >-
+  Both delegation paths score 0.0 a refused answer whose score would otherwise read at or above the class's required bar,
+  whether the gate or a verdict after it refused it. Delivers AC1.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn19016-no-at-bar-failed-terminal"
+    statement: "A failed delegation terminal does not record a score at or above the required bar."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: no terminal records `score_vs_required_bar: at_or_above_bar` together with a failed verdict -- falsifier: replaying the captured `f037b9be-b242-4b83-9912-3e6a5af83e82` response through the scorer still produces `at_or_above_bar` and a `failed` terminal in one record."
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn19016-both-paths-below-bar"
+    description: "The captured transcript and the other refusal shapes end below the bar on the bus path and the bus-less port."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_omn19016_no_at_bar_failed_terminal.py tests/unit/nodes/node_delegate_skill_orchestrator/test_omn19016_post_gate_refusal_below_bar.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn19016-deploy-head-content"
+    description: "Deploy-gate evidence: handler logic only; no topic, migration or image is added. Reads the pushed head's handler."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_delegation_orchestrator/handlers/handler_delegation_workflow.py?ref=$(git rev-parse HEAD)" -H "Accept: application/vnd.github.raw" | grep -F "zero_refused_score_at_bar" > /dev/null'
+        cwd: "."
+  - id: "dod-omn19016-integration-proof"
+    description: "The local Done gate runs this unbound check on a lab host at the pushed head."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19016 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation/test_omn19016_no_at_bar_failed_terminal.py tests/unit/nodes/node_delegate_skill_orchestrator/test_omn19016_post_gate_refusal_below_bar.py -q --no-cov -p no:randomly'
+        cwd: "."

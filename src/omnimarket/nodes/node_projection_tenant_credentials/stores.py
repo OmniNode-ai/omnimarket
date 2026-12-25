@@ -16,7 +16,11 @@ import sqlite3
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from datetime import UTC, datetime
+from functools import cache
+from importlib.resources import files
 from typing import TYPE_CHECKING, Any, Protocol
+
+import yaml
 
 from omnimarket.models.model_credential_route_write import ModelCredentialRouteWrite
 from omnimarket.models.model_credential_row_write import ModelCredentialRowWrite
@@ -149,8 +153,31 @@ else:
     _PgBase = object
 
 
+@cache
+def _busy_timeout_seconds() -> float:
+    """How long a connection waits on another writer's lock, from the contract.
+
+    Read from the file and not through the node package, which imports the
+    handlers that import this module.
+    """
+    text = (
+        files("omnimarket")
+        .joinpath("nodes/node_projection_delegation/contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    contract = yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+    return int(contract["local_store"]["busy_timeout_ms"]) / 1000
+
+
 class CredentialSqliteStore(_SqliteBase):
     """The credential writes and store steps of ``SqliteDatabaseAdapter``."""
+
+    @staticmethod
+    def _open_connection(db_path: str) -> sqlite3.Connection:
+        """A connection to the local store that waits out another writer's lock."""
+        return sqlite3.connect(  # no-contract-check: projection boundary
+            db_path, timeout=_busy_timeout_seconds()
+        )
 
     @staticmethod
     def _run_bounded_step(

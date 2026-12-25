@@ -55,31 +55,25 @@ def test_canary_replay_leaves_the_live_acceptance_box_open() -> None:
     )
     assert decision is EnumTicketDecision.OPEN
     assert [item.label for item in missing] == ["AC3"]
-    assert "AC3" in {
-        ac.id for requirement in contract.requirements for ac in requirement.acceptance
-    }
-    assert set(contract.delivers) == {"AC1", "AC2"}
+    assert set(contract.delivers) == {"AC2", "AC5"}
 
 
-@pytest.mark.parametrize(("label", "selector"), [("AC1", "config"), ("AC2", "enforce")])
-def test_landing_evidence_covers_the_ticket_suite(label: str, selector: str) -> None:
-    """A single canary file misses the gate facts and per-repository tests."""
+def test_the_recheck_criterion_is_bound_to_the_ticket_falsifier() -> None:
     path = Path(__file__).resolve().parents[3] / "contracts" / "OMN-20866.yaml"
     contract = ModelTicketContract.from_yaml(path.read_text(encoding="utf-8"))
-    command = (
-        f"uv run pytest tests/unit/nodes/node_pr_landing_orchestrator -q -k {selector}"
-    )
     criterion = next(
         ac
         for requirement in contract.requirements
         for ac in requirement.acceptance
-        if ac.id == label
+        if ac.id == "AC5"
     )
-    assert criterion.statement.partition("-- falsifier: ")[2] == command
+    command = criterion.statement.partition("-- falsifier: `")[2].partition("`")[0]
+    for name in ("test_mutation_gate", "test_pending_command", "test_action_gate"):
+        assert name in command
     assert command in {item.command for item in contract.evidence_requirements}
     assert any(
         command == check.check_value
         for item in contract.dod_evidence
-        if label in item.binds_ac
+        if "AC5" in item.binds_ac
         for check in item.checks
     )

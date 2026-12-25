@@ -29,13 +29,14 @@ from omnimarket.handlers.routing.task_class_contract_path import (
     TASK_CLASS_CONTRACT_PACKAGED_DEFAULT_PATH,
 )
 from omnimarket.handlers.runtime_delivery_host import RuntimeDeliveryHost
-
-# OMN-19987: the --refuse-skips option, for evidence checks that must not pass
-# when their proof skipped. Importing the hooks here loads them for every run.
 from tests.bus_lane_guard import (
     assert_broker_in_declared_lane,
     resolve_test_bus_broker,
 )
+
+# OMN-19987: the --refuse-skips option, for evidence checks that must not pass
+# when their proof skipped. Importing the hooks here loads them for every run.
+from tests.helpers.admit_limits import ADMIT_LIMITS
 from tests.refuse_skips import (
     pytest_addoption as pytest_addoption,
 )
@@ -222,6 +223,47 @@ def fake_omni_home(tmp_path: Path) -> Path:
 
 
 @pytest.fixture(autouse=True)
+def _no_github_usage_rows_from_tests(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Keep the suite out of the real GitHub usage log (OMN-26906).
+
+    Every GitHub call the runtime's transports make appends a row to
+    ``$XDG_CACHE_HOME/omni/gh-usage``, the file the lane budget reads. A test that
+    drives a transport with a fake ``urlopen`` must not add fixture calls to it, so the
+    cache home is a temporary directory; the tests of the log itself read that directory.
+    """
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
+
+
+@pytest.fixture(autouse=True)
+def _no_live_admit_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reads the real settings store's admission limits (OMN-28225).
+
+    A test that places work or computes host capacity names its own values with ``lab_admit_limits``.
+    """
+
+    def _refuse() -> object:
+        raise ConnectionError("tests read no live settings store")
+
+    monkeypatch.setattr(
+        "omnimarket.handlers.admit_bars_overlay._snapshot_document", _refuse
+    )
+
+
+@pytest.fixture
+def lab_admit_limits(
+    _no_live_admit_limits: None, monkeypatch: pytest.MonkeyPatch
+) -> dict[str, float]:
+    """The store's admission limits for one test, at the test's own values."""
+    monkeypatch.setattr(
+        "omnimarket.handlers.admit_bars_overlay._snapshot_document",
+        lambda: {"admit": dict(ADMIT_LIMITS)},
+    )
+    return dict(ADMIT_LIMITS)
+
+
+@pytest.fixture(autouse=True)
 def _ensure_omni_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Set OMNI_HOME to a tmp dir for any test that runs without it in the env.
 
@@ -317,6 +359,19 @@ def _no_real_byok_model_list_reads(monkeypatch: pytest.MonkeyPatch) -> None:
         )
 
     monkeypatch.setattr(byok_model_discovery, "get_models_json", _loopback_only)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_model_servers_of_this_machine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No unit test looks for the model servers of the machine it runs on (OMN-26620).
+
+    The Providers page and ``onex models add local`` ask the usual ports of Ollama, LM
+    Studio, llama.cpp and vLLM on 127.0.0.1, and one may answer on a developer's machine.
+    A test about them names its own ports (``test_find_local_servers_omn26620_a30.py``).
+    """
+    from omnimarket.nodes.node_model_setup_effect.handlers import local_server_search
+
+    monkeypatch.setattr(local_server_search, "known_servers", lambda: ())
 
 
 @pytest.fixture(autouse=True)
@@ -1587,8 +1642,15 @@ def compaction_bus():
 
 
 @pytest.fixture
-def host_capacity_overlay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    """The ``host_capacity`` overlay at the starting values the node ships as its example (OMN-23337)."""
+def host_capacity_overlay(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    lab_admit_limits: dict[str, float],
+) -> Path:
+    """The ``host_capacity`` overlay at the node's example values and this test's own load bar (OMN-23337).
+
+    The pressure bars come from the settings store, which ``lab_admit_limits`` stands in for.
+    """
     example = (
         Path(__file__).resolve().parents[1]
         / "src/omnimarket/nodes/node_host_capacity_compute/overlay.example.yaml"
@@ -1596,7 +1658,10 @@ def host_capacity_overlay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Pa
     root = tmp_path / "overlay_roots"
     target = root / "host_capacity" / "overlay.yaml"
     target.parent.mkdir(parents=True)
-    target.write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
+    target.write_text(
+        example.read_text(encoding="utf-8") + "max_load_per_core: 0.25\n",
+        encoding="utf-8",
+    )
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(root))
     return target
 

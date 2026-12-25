@@ -22,6 +22,10 @@ from types import SimpleNamespace
 import pytest
 from click.testing import CliRunner
 
+from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_result import (
+    ModelModelStatus,
+    ModelModelTestResult,
+)
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import ModelTuiSelection
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     GEMINI,
@@ -183,11 +187,17 @@ def test_terminal_still_refuses_last(monkeypatch: pytest.MonkeyPatch, tmp_path) 
     monkeypatch.setattr(
         keys,
         "list_providers",
+        # Amended 2026-12-23 (OMN-26620 AC185): the real row, not a look-alike, since
+        # whether a provider is usable now reads its local models' tests too.
         lambda: (
-            SimpleNamespace(
+            ModelModelStatus(
                 provider="openrouter",
                 set_up=True,
-                last_test=SimpleNamespace(status="passed"),
+                last_test=ModelModelTestResult(
+                    provider="openrouter",
+                    status="passed",
+                    tested_at="2026-12-23T00:00:00+00:00",
+                ),
             ),
         ),
     )

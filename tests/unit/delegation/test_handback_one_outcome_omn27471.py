@@ -23,6 +23,13 @@ from omnimarket.enums.enum_delegation_handback_reason import (
     EnumDelegationHandbackReason,
 )
 from omnimarket.models.delegation.model_handback_request import load_handback_request
+from omnimarket.models.delegation.wire.model_delegate_skill_request import (
+    ModelDelegateSkillRequest,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_delegate_skill import (
+    RETURNED_TO_CALLER_MESSAGE,
+    _response_from_result,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegation_dispatch import (
     LocalDelegationDispatchPort,
 )
@@ -165,3 +172,62 @@ def test_user_text_names_why() -> None:
     assert "files" in EnumDelegationHandbackReason.NEEDS_FILES.user_text
     assert "tool" in EnumDelegationHandbackReason.NEEDS_TOOL.user_text
     assert "web" in EnumDelegationHandbackReason.NEEDS_WEB.user_text
+
+
+def _receipt(result: dict[str, Any], prompt: str) -> Any:
+    """What the caller reads: the skill handler's response over a port result."""
+    return _response_from_result(
+        ModelDelegateSkillRequest(
+            prompt=prompt, task_type="document", source="claude-code"
+        ),
+        result,
+        tenant_id=None,
+        queue_wait_ms=0,
+        execution_duration_ms=1,
+        budget_evidence=None,
+    )
+
+
+@pytest.mark.usefixtures("_fixture_env")
+@pytest.mark.parametrize(
+    ("prompt", "reason"),
+    [
+        (FILES_PROMPT, EnumDelegationHandbackReason.NEEDS_FILES),
+        (TOOL_PROMPT, EnumDelegationHandbackReason.NEEDS_TOOL),
+        (WEB_PROMPT, EnumDelegationHandbackReason.NEEDS_WEB),
+    ],
+)
+def test_caller_receipt_names_why_it_was_handed_back(
+    tmp_path: Path, prompt: str, reason: EnumDelegationHandbackReason
+) -> None:
+    """AC4: the receipt the user reads says files, a tool or the web."""
+    receipt = _receipt(_dispatch(_Declines(), tmp_path, prompt), prompt)
+
+    assert receipt.error_message.startswith(RETURNED_TO_CALLER_MESSAGE)
+    assert reason.user_text in receipt.error_message
+    assert len(receipt.attempts) == 1
+
+
+@pytest.mark.parametrize("stop_reason", [None, "non_retryable_quality_result"])
+def test_caller_receipt_claims_no_hand_back_without_a_typed_reason(
+    stop_reason: str | None,
+) -> None:
+    """AC4: a failed run the port did not type as a hand-back says no why."""
+    result: dict[str, Any] = {
+        "status": "failed",
+        "attempts_count": 1,
+        "attempts": [
+            {
+                "tier": "local",
+                "backend_id": "b",
+                "model_id": "m",
+                "quality_gate_passed": False,
+                "acceptance_decision": "terminate",
+            }
+        ],
+        "terminal_failure_reason": stop_reason,
+    }
+    receipt = _receipt(result, PLAIN_PROMPT)
+
+    assert receipt.error_message.startswith(RETURNED_TO_CALLER_MESSAGE)
+    assert "handed back to Claude Code" not in receipt.error_message

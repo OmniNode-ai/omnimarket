@@ -27,6 +27,8 @@ from omnibase_core.enums.enum_delegation_traffic_class import (
 )
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from omnimarket.models.model_code_job import ModelCodeInterface
+
 #: The tool_use rubric's turn budget (delegation_class_rubrics.v1.yaml).
 MAX_TURNS_CEILING = 100
 #: Actions one turn may carry.
@@ -185,6 +187,11 @@ class ModelDelegatedCodeEditRequest(BaseModel):
         description="How many finish calls over an empty diff end the loop as no_change.",
     )
     task_type: Literal["code_generation"] = "code_generation"
+    code_interface: ModelCodeInterface | None = Field(
+        default=None,
+        description="The names the job must write. With one, the job is sized before "
+        "the first model turn and split when over the stored limit (OMN-28244).",
+    )
     caller_lane: str | None = Field(
         default=None,
         description="The ledger lane each onex delegate run is attributed to.",

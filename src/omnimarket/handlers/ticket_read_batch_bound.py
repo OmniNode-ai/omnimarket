@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""How many tickets a read_batch reads at once: the settings store's value, else the contract's (OMN-27938)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import yaml
+from omnibase_spi.protocols.storage import ProtocolOverlayStore
+
+from omnimarket.handlers.overlay_store.customer_path_settings import load_store_setting
+from omnimarket.handlers.process_environment import process_environment
+from omnimarket.models.overlay_documents.model_ticket_read_batch_overlay import (
+    ModelTicketReadBatchOverlay,
+)
+
+NODE_NAME = "node_create_ticket"
+
+
+def read_batch_concurrency(
+    contract_path: Path, *, store: ProtocolOverlayStore | None = None
+) -> int:
+    """The bound on concurrent ticket reads; a declared store that does not answer refuses."""
+    overlay = load_store_setting(
+        NODE_NAME,
+        ModelTicketReadBatchOverlay,
+        process_environment(),
+        store=store,
+        default=ModelTicketReadBatchOverlay(),
+    )
+    if overlay.read_batch_max_concurrent_reads is not None:
+        return overlay.read_batch_max_concurrent_reads
+    contract = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    declared = contract["read_batch"]["max_concurrent_reads"]
+    if not isinstance(declared, int) or declared < 1:
+        raise ValueError(
+            f"{contract_path} read_batch.max_concurrent_reads must be a positive integer"
+        )
+    return declared

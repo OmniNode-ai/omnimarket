@@ -48,6 +48,8 @@ class ModelRatchetReading(BaseModel):
 
 
 class ModelRatchetBaseline(BaseModel):
+    """One repository's held value of one ratchet, with the direction it was seeded with."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     key: str = Field(min_length=1)
@@ -92,6 +94,7 @@ class ModelVerdictState(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     verdicts: dict[str, ModelPrVerdict] = Field(default_factory=dict)
+    # Keyed by ratchet_baseline_key: each repository holds its own baselines.
     baselines: dict[str, ModelRatchetBaseline] = Field(default_factory=dict)
     canonical_validators: tuple[str, ...] = ()
 
@@ -125,3 +128,7 @@ class ModelVerdictFoldResult(BaseModel):
 
 def pr_key(repo: str, pr: int) -> str:
     return f"{repo}#{pr}"
+
+
+def ratchet_baseline_key(repo: str, key: str) -> str:
+    return f"{repo}:{key}"

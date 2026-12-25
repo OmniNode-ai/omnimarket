@@ -20,6 +20,13 @@ description: >
   coordinates were recorded is skipped with its own reason. Dry run reads and
   resolves tenants and projects nothing.
 
+lab_proof_surface:
+  runs_by: command
+  reason: "An operator runs one redrive on demand; the node subscribes to no topic, so no runtime attaches it."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, and its broker readers run against a real broker"
+    host_classes: [lab]
+
 handler:
   module: omnimarket.nodes.node_projection_dlq_redrive_effect.handlers.handler_projection_dlq_redrive
   class: HandlerProjectionDlqRedrive
@@ -66,6 +73,10 @@ runtime_dispatch:
   terminal_events:
     success: onex.evt.omnimarket.projection-dlq-redrive-completed.v1
     failure: onex.evt.omnimarket.projection-dlq-redrive-failed.v1
+  # An operator runs one redrive by hand; no schedule and no subscription starts it.
+  on_demand:
+    command: uv run onex node node_projection_dlq_redrive_effect --input <request.json> --output receipt
+    owner: OmniNode Platform Team
 
 # The broker grants the node's topics need (OMN-24005 coverage gate): the runtime login reads the request and writes
 # the completed and failed answers.

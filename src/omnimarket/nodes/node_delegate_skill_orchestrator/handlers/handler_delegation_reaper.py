@@ -23,7 +23,7 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_delegation_t
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_handler_execution_budget import (
     ModelDelegationReaperConfig,
-    load_delegation_reaper_config,
+    process_delegation_reaper_config,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_delegation_claim import (
     ProtocolDelegationReaperPort,
@@ -45,7 +45,9 @@ class HandlerDelegationReaper:
         config: ModelDelegationReaperConfig | None = None,
     ) -> None:
         self._port = port
-        self._config = config if config is not None else load_delegation_reaper_config()
+        self._config = (
+            config if config is not None else process_delegation_reaper_config()
+        )
         self._last_scan: datetime | None = None
 
     async def handle(self, tick: ModelRuntimeTick) -> ModelHandlerOutput[None] | None:
@@ -81,6 +83,7 @@ class HandlerDelegationReaper:
                 )
                 terminal = ModelDelegateSkillFailed(
                     status="failed",
+                    prompt_text="" if ctx.request is None else ctx.request.prompt,
                     correlation_id=ctx.correlation_id,
                     command_id=claim.delivery_id,
                     task_type=ctx.task_type,
@@ -89,6 +92,8 @@ class HandlerDelegationReaper:
                     ticket_id=ctx.ticket_id,
                     caller_lane=ctx.caller_lane,
                     session_id=ctx.session_id,
+                    budget_evidence=ctx.budget_evidence,
+                    budget_source=ctx.budget_source,
                     terminal_failure_cause=(
                         EnumDelegationTerminalFailureCause.RUNTIME_SHUTDOWN
                         if restarted

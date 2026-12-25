@@ -5,12 +5,7 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import re
-import secrets
-import stat
-from collections.abc import Iterator
-from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Literal
 
@@ -33,13 +28,14 @@ from omnimarket.nodes.node_secret_store_effect.models.model_secret_env_file impo
     ModelSecretEnvFileRequest,
     ModelSecretEnvFileResult,
 )
+from omnimarket.nodes.node_secret_store_effect.private_file import (
+    destination,
+    replace_file,
+)
 
 _CONTRACT = Path(__file__).resolve().parents[1] / "contract.yaml"
-_UNIT_PATH = re.compile(r"/[A-Za-z0-9_@+=:,./~-]+")
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _INVALID_ENV_CHARS = re.compile(r"[\x00\r\n\ufdd0-\ufdef\ufeff]")
-_DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-_FILE_MODE = 0o600
 
 
 class _Binding(BaseModel):
@@ -48,17 +44,6 @@ class _Binding(BaseModel):
     overlay: str
     names_from: tuple[str, ...]
     folder: str
-
-
-def _destination(raw: object, home: Path) -> Path:
-    if not isinstance(raw, str) or not _UNIT_PATH.fullmatch(raw):
-        raise ValueError("invalid unit path")
-    if any(part in ("", ".", "..") for part in raw[1:].split("/")):
-        raise ValueError("path must be canonical")
-    path = Path(raw)
-    if len(path.relative_to(home).parts) < 2:
-        raise ValueError("path must be in a directory under the unit home")
-    return path
 
 
 def _load_binding(
@@ -87,7 +72,7 @@ def _load_binding(
         raise ValueError("invalid environment names")
     if request.names is not None and request.names != names:
         raise ValueError("names differ from the declared binding")
-    return _destination(overlay[key], home), names
+    return destination(overlay[key], home), names
 
 
 def _assignment(name: str, value: str) -> bytes:
@@ -99,72 +84,6 @@ def _assignment(name: str, value: str) -> bytes:
     if value != value.strip(" \t") or value.startswith(("'", '"')) or "\\" in value:
         value = '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
     return f"{name}={value}\n".encode()
-
-
-@contextmanager
-def _open_directory(path: Path, home: Path) -> Iterator[int]:
-    """Walk without following links and pin the directory through the rename."""
-    fd = os.open("/", _DIRECTORY_FLAGS)
-    try:
-        home_depth = len(home.parts)
-        for depth, component in enumerate(path.parts[1:], start=2):
-            try:
-                next_fd = os.open(component, _DIRECTORY_FLAGS, dir_fd=fd)
-            except FileNotFoundError:
-                if depth <= home_depth:
-                    raise
-                with suppress(FileExistsError):
-                    os.mkdir(component, 0o700, dir_fd=fd)
-                next_fd = os.open(component, _DIRECTORY_FLAGS, dir_fd=fd)
-            os.close(fd)
-            fd = next_fd
-            if depth >= home_depth:
-                info = os.fstat(fd)
-                if info.st_uid != os.geteuid() or info.st_mode & 0o022:
-                    raise PermissionError("directory must be owned by the unit user")
-        yield fd
-    finally:
-        os.close(fd)
-
-
-def _check_existing(directory: int, name: str) -> None:
-    try:
-        info = os.stat(name, dir_fd=directory, follow_symlinks=False)
-    except FileNotFoundError:
-        return
-    if (
-        not stat.S_ISREG(info.st_mode)
-        or stat.S_IMODE(info.st_mode) != _FILE_MODE
-        or info.st_uid != os.geteuid()
-        or info.st_nlink != 1
-    ):
-        raise PermissionError("existing env file must be a private regular file")
-
-
-def _replace_file(path: Path, home: Path, lines: list[bytes]) -> None:
-    with _open_directory(path.parent, home) as directory:
-        _check_existing(directory, path.name)
-        temp = f".env-{secrets.token_hex(16)}.tmp"
-        fd = os.open(
-            temp,
-            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-            _FILE_MODE,
-            dir_fd=directory,
-        )
-        try:
-            with os.fdopen(fd, "wb") as stream:
-                # A restrictive umask can only make the newly created file narrower.
-                if stat.S_IMODE(os.fstat(stream.fileno()).st_mode) != _FILE_MODE:
-                    os.fchmod(stream.fileno(), _FILE_MODE)
-                stream.writelines(lines)
-                stream.flush()
-                os.fsync(stream.fileno())
-            _check_existing(directory, path.name)
-            os.replace(temp, path.name, src_dir_fd=directory, dst_dir_fd=directory)
-        except BaseException:
-            with suppress(FileNotFoundError):
-                os.unlink(temp, dir_fd=directory)
-            raise
 
 
 class HandlerSecretEnvFile:
@@ -235,7 +154,7 @@ class HandlerSecretEnvFile:
             return result("missing")
 
         try:
-            _replace_file(path, self._home, lines)
+            replace_file(path, self._home, lines)
         except (PermissionError, NotADirectoryError):
             return result("refused")
         except OSError:

@@ -1,157 +1,123 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The reaper reads claims per stack lane, never the whole 14-day window."""
+"""The reaper reads and judges claims per stack lane, never the whole claim window."""
 
 from __future__ import annotations
 
-import json
-import os
 import subprocess
-import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from omnimarket.nodes.node_lab_stack_reaper_effect.handlers.handler_lab_stack_reaper import (
-    SNAPSHOT_SCRIPT,
     HandlerLabStackReaper,
 )
-from omnimarket.nodes.node_lab_stack_reaper_effect.handlers.lab_stack_support import (
-    Completed,
-)
-from omnimarket.nodes.node_lab_stack_reaper_effect.models import (
-    ModelLabStackReaperRequest,
+from omnimarket.nodes.node_lab_stack_reaper_effect.handlers.lab_stack_claim_read import (
+    lane_claim_rows,
+    read_claim_rows,
 )
 
-from .test_lab_stack_reaper_effect import PROJECT, Env, row
+from .test_lab_stack_reaper_effect import (
+    NOW,
+    PROJECT,
+    TICKET_A,
+    TICKET_B,
+    A,
+    B,
+    Env,
+    row,
+)
 
 pytestmark = pytest.mark.unit
 
-
-@pytest.fixture
-def env(tmp_path: Path) -> Env:
-    return Env(tmp_path / "subject")
-
-
-PEER_ROWS_PER_FILE = 3000
-READ_BOUND_BYTES = 64 * 1024
+OWN = [row("CLAIM"), row("TERMINAL", B, closes=A)]
+#: The most rows the loader double answers inside its read bound.
+READ_SLICE_ROWS = 2000
 
 
-def _stamp(moment: datetime) -> str:
-    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+def _values(argv: Sequence[str], flag: str) -> list[str]:
+    return [argv[i + 1] for i, arg in enumerate(argv) if arg == flag]
 
 
-def _lease_now(env: Env, *, terminal: bool = True) -> list[str]:
-    """Lease PROJECT to `worker` on a claim minted now (the script reads the real clock)."""
-    claimed = datetime.now(UTC).replace(microsecond=0) - timedelta(hours=2)
-    env.store.add(PROJECT, "worker", _stamp(claimed), "two", ())
-    rows = [row("CLAIM", _stamp(claimed))]
-    if terminal:
-        rows.append(
-            row(
-                "TERMINAL",
-                _stamp(claimed + timedelta(minutes=1)),
-                closes=_stamp(claimed),
-            )
-        )
-    return rows
+class BoundedLoader:
+    """The rows loader at the process seam: a read of more than one slice times out."""
 
+    def __init__(self, rows: Sequence[str]) -> None:
+        self.rows = list(rows)
+        self.reads: list[list[str]] = []
+        self.answered: list[int] = []
 
-def _big_ledger(env: Env, own: list[str]) -> None:
-    """Archives and a live ledger holding far more peer rows than one read slice."""
-    archive = env.ledger.parent / "archive"
-    archive.mkdir()
-    today = datetime.now(UTC).replace(microsecond=0)
-    for days in (4, 3, 2, 1):
-        day = today - timedelta(days=days)
-        peers = [
-            row("CLAIM", _stamp(day - timedelta(seconds=n)), lane=f"peer{n}")
-            for n in range(PEER_ROWS_PER_FILE)
+    def run(self, argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        assert "omnimarket.nodes.node_ledger_rows_loader_effect" in argv, argv
+        self.reads.append(argv)
+        since = datetime.fromisoformat(_values(argv, "--since")[0])
+        # The window length is honoured against the test's clock.
+        cutoff = (NOW - (datetime.now(UTC) - since)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        kinds, lanes = _values(argv, "--kind"), _values(argv, "--lane")
+        terms = _values(argv, "--term")
+        found = [
+            line
+            for line in self.rows
+            if line.split(" | ")[0] >= cutoff
+            and line.split(" | ")[1] in kinds
+            and (not lanes or any(f"| lane={lane} |" in line for lane in lanes))
+            and (not terms or any(term in line for term in terms))
         ]
-        (archive / f"ledger_{day:%Y-%m-%d}-split.md").write_text(
-            "\n".join(peers) + "\n", encoding="utf-8"
+        if len(found) > READ_SLICE_ROWS:
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+        self.answered.append(len(found))
+        return subprocess.CompletedProcess(
+            argv, 0, "".join(f"{line}\n" for line in found), ""
         )
-    live = [
-        row("CLAIM", _stamp(today - timedelta(hours=3, seconds=n)), lane=f"peer{n}")
-        for n in range(PEER_ROWS_PER_FILE)
-    ]
-    env.write_rows([*live, *own])
 
 
-def _script_runner(env: Env, seen: list[str]) -> Callable[[Sequence[str]], Completed]:
-    def run(argv: Sequence[str]) -> Completed:
-        if argv and argv[0] == "read-ledger-host":
-            done = subprocess.run(
-                [
-                    sys.executable,
-                    "-c",
-                    f"exec({SNAPSHOT_SCRIPT!r})",
-                    "ledger.md",
-                    *argv[1:],
-                ],
-                env={
-                    **os.environ,
-                    "OMNI_HOME": str(env.ledger.parent),
-                    "ONEX_LANE_MANIFEST": str(env.census),
-                },
-                capture_output=True,
-                text=True,
-                timeout=120,
-                check=False,
-            )
-            seen.append(done.stdout)
-            return Completed(done.returncode, done.stdout, done.stderr)
-        return env.run(argv)
-
-    return run
-
-
-def _request(env: Env) -> ModelLabStackReaperRequest:
-    return env.request(ledger_snapshot_command=("read-ledger-host",), now=None)
-
-
-def test_a_pass_over_a_ledger_larger_than_one_slice_reads_only_the_judged_lane(
-    env: Env,
+def test_a_pass_over_a_ledger_larger_than_one_slice_completes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """AC1: the snapshot a pass reads carries the stack lane's rows, not the 14-day window."""
-    _big_ledger(env, _lease_now(env))
-    seen: list[str] = []
-    result = HandlerLabStackReaper(_script_runner(env, seen)).handle(_request(env))
-    assert result.ok, result.line()
-    assert result.projects[0].project == PROJECT
-    assert result.projects[0].decision == "removed"
-    payload = json.loads(seen[-1])
-    texts = "".join(source["text"] for source in payload["sources"])
-    assert len(texts) < READ_BOUND_BYTES, len(texts)
-    assert "lane=peer1 " not in texts
-    assert "lane=worker " in texts
+    old = (NOW - timedelta(days=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    peers = [row("CLAIM", old, lane=f"peer{n}") for n in range(READ_SLICE_ROWS * 3)]
+    env = Env(tmp_path / "env")
+    loader = BoundedLoader([*peers, *OWN])
+    monkeypatch.setattr(subprocess, "run", loader.run)
+
+    result = HandlerLabStackReaper(env.run, append=env.append).handle(env.request())
+
+    assert result.decision == "completed", result.line()
+    assert PROJECT not in env.projects
+    assert ["worker"] in [_values(read, "--lane") for read in loader.reads]
+    assert max(loader.answered) <= len(OWN)
 
 
-def test_a_lane_without_a_claim_row_is_not_judged_closed_by_the_per_lane_read(
-    env: Env,
-) -> None:
-    _lease_now(env)
-    _big_ledger(env, [])
-    seen: list[str] = []
-    HandlerLabStackReaper(_script_runner(env, seen)).handle(_request(env))
-    assert not env.downs
-    assert PROJECT in env.projects
+def test_a_lane_that_claimed_a_judged_ticket_is_read_with_its_terminal() -> None:
+    claim = row("CLAIM", lane="other").replace(TICKET_A, TICKET_B)
+    closing = row("TERMINAL", B, lane="other", closes=A)
+    asked: list[tuple[tuple[str, ...], tuple[str, ...]]] = []
+
+    def source(
+        hours: int,
+        kinds: Sequence[str],
+        lanes: Sequence[str],
+        terms: Sequence[str],
+    ) -> list[str]:
+        asked.append((tuple(lanes), tuple(terms)))
+        return [claim, closing] if lanes else [claim]
+
+    assert read_claim_rows(source, (), [TICKET_B]) == [claim, closing]
+    assert asked[1:] == [((), (TICKET_B,)), (("other",), ())]
 
 
-def test_the_incomplete_store_refusal_survives_the_per_lane_read(env: Env) -> None:
-    rolled = datetime.now(UTC) - timedelta(days=1)
-    env.write_rows(
-        [
-            f'<!-- ledger-roll: {{"archive": "archive/ledger_{rolled:%Y-%m-%d}-split.md", '
-            f'"rolled_at": "{_stamp(rolled)}"}} -->',
-            *_lease_now(env),
-        ]
-    )
-    seen: list[str] = []
-    result = HandlerLabStackReaper(_script_runner(env, seen)).handle(_request(env))
-    assert not result.ok
-    assert result.decision == "refused"
-    assert not env.downs
-    assert PROJECT in env.projects
+def test_only_the_judged_lanes_rows_are_folded() -> None:
+    peers = [row("CLAIM", lane=f"peer{n}") for n in range(50)]
+    assert lane_claim_rows([*peers, *OWN], ["WORKER"]) == OWN
+
+
+def test_a_lane_that_claimed_a_judged_ticket_is_folded_too() -> None:
+    other = row("CLAIM", lane="other").replace(TICKET_A, TICKET_B)
+    assert lane_claim_rows([*OWN, other], (), [TICKET_B]) == [other]
+
+
+def test_no_lane_and_no_ticket_folds_nothing() -> None:
+    assert lane_claim_rows(OWN, ()) == []

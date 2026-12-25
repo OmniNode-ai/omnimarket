@@ -9,7 +9,7 @@ summary: >-
   effect's pull request writes as onexbot-occ-writer, each token minted from refs the contract declares and cached
   until its refresh margin; an operation neither App holds a permission for stays on GITHUB_TOKEN and the contract
   names the permission that would move it.
-delivers: ["AC1", "AC2", "AC3"]
+delivers: ["AC1", "AC2", "AC3", "AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -25,6 +25,8 @@ requirements:
         statement: "AC2: a PR create, edit, comment, ready, close, label, review or check-run create sends the onexbot-occ-writer installation token; a variable, runner, secret, status, required-context or dispatch write keeps the personal token -- falsifier: uv run pytest tests/unit/nodes/node_github_repo_write_effect/test_app_credentials.py -q"
       - id: "AC3"
         statement: "AC3: a cached installation token is reused until less than its refresh margin remains, then minted again, and quota readings are kept per identity -- falsifier: uv run pytest tests/unit/test_github_app_installation_token.py -q"
+      - id: "AC5"
+        statement: "AC5: the settings-set node declares comment_author_logins for the write node's overlay, so the App login can be set in the store -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect/test_comment_author_logins_setting_omn27927.py -q"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -50,4 +52,26 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27927 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/test_github_app_installation_token.py tests/nodes/node_github_repo_gateway_effect/test_gateway_reader_app_identity.py tests/unit/nodes/node_github_repo_write_effect/test_app_credentials.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27927-ready-draft-personal-token"
+    description: >-
+      A PR ready flip and the draft toggle of a PR edit send the personal token until one live flip under the writer App
+      is read, and every write operation is either in personal_operations or in a recorded app_proven set, so none moves
+      to the App without a live proof entry. The tests fail at the merge base. Ready and the draft toggle leave AC2 until
+      that live flip is read.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_github_repo_write_effect/test_app_credentials.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27927-ac5-comment-author-logins-declared"
+    description: >-
+      The setting-set node declares comment_author_logins for node_github_repo_write_effect; the declaration and set
+      tests fail at the merge base, where the node answers SettingNotDeclaredError. The live value is set after merge.
+    source: "manual"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_comment_author_logins_setting_omn27927.py -q --no-cov -p no:randomly"
         cwd: "."
