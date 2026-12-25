@@ -219,6 +219,8 @@ def render_brief(
     now: str,
     sections: ModelBriefSections,
     previous: ModelLaneEnd | None = None,
+    *,
+    ticket: str,
 ) -> str:
     """The task part of a fix lane's brief: the cause, the host, the item, what the checker read and the overlay's lines.
 
@@ -235,11 +237,32 @@ def render_brief(
         f"Observed: {item.observed}\n"
         f"First seen: {item.first_seen_at}; read at {now}\n\n"
         f"{_previous_lane(previous)}"
+        f"{_criterion_steps(ticket, cause_key, lane)}"
         "Find why the item drifted and fix the cause through a pull request in the repository that owns the "
         "declaration or the installer, then show the host drift check clear the item on that host. Cite "
         f"cause={cause_key} in your CLAIM. A cause that lives only on that host (uncommitted work, a login) is "
         "reported in your final message with the observed text as evidence, never worked around.\n\n"
         f"{sections.exemplars}\n{sections.seams}\n{sections.runtime}\n{sections.delegation}\n"
+    )
+
+
+def _criterion_steps(ticket: str, cause_key: str, lane: str) -> str:
+    """The brief's steps naming the one criterion the lane proves; without it the hand-off refuses the fix (AC36)."""
+    return (
+        "Before your first code change, name the one criterion this fix proves; the hand-off refuses a fix "
+        "without it.\n"
+        f"1. Look for a criterion of {ticket} that names the cause key {cause_key}. When there is none, append one "
+        f"with `onex ticket append-criteria {ticket} --label AC<n> --line-file <file> --lane {lane}`, <n> being the "
+        "next free AC number. Its line states the observed item and a falsifier that is a test command. Never "
+        "rewrite another criterion.\n"
+        "2. Put proves: AC<n> in your CLAIM.\n"
+        f"3. In contracts/{ticket}.yaml list AC<n> under the requirements' acceptance, set `delivers:` to exactly "
+        "[AC<n>], and add two dod_evidence items. First, a hosted `test_passes` item with binds_ac: [AC<n>] that "
+        "runs the falsifier. Second, an item whose id contains `integration-proof` and names AC<n>, with "
+        "execution_scope: local_done_gate and no binds_ac (the binding check refuses one there). Its evidence is "
+        "the drift check clearing the item on the host, as an `onex` command or an asserted read of the live "
+        "check. When that needs a lab rollout, say so and wait; never report the item cleared before the check "
+        "reads it clear.\n\n"
     )
 
 
@@ -485,6 +508,7 @@ class HandlerHostDriftOwnerDispatch:
                     now,
                     overlay.brief.sections,
                     successors.get(dispatch.cause_key),
+                    ticket=overlay.dispatch.ticket,
                 ),
                 budget_seconds=left,
             )

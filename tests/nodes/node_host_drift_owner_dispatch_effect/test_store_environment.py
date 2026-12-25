@@ -148,6 +148,7 @@ def _prepare(tmp_path: Path, environ: dict[str, str]) -> tuple[bool, str]:
         "host-drift-x-20261113T1000Z",
         "2026-11-13T16:00:00Z",
         overlay().brief.sections,
+        ticket=overlay().dispatch.ticket,
     )
     done = preparer.prepare(lane="host-drift-x", name="x-brief.md", text=task)
     return done.passed, done.detail
