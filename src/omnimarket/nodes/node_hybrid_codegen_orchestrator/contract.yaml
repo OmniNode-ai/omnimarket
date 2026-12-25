@@ -106,6 +106,7 @@ handler_routing:
 published_events:
   - event_type: LlmGenerateCommand
     topic: onex.cmd.omnimarket.codegen-llm-generate.v1
+    # Starts node_llm_codegen_effect.
   - event_type: ValidatorRequestSeam
     topic: onex.cmd.omnimarket.generated-code-validation-requested.v1
   - event_type: MypyRequestSeam
@@ -114,6 +115,7 @@ published_events:
     topic: onex.cmd.omnimarket.contract-serialize-requested.v1
   - event_type: CodegenHandlerTestCommand
     topic: onex.cmd.omnimarket.codegen-handler-test-requested.v1
+    # Starts node_codegen_handler_test_effect.
   - event_type: FileWriteCommand
     topic: onex.cmd.omnimarket.codegen-file-write.v1
   - event_type: CodegenCompleted

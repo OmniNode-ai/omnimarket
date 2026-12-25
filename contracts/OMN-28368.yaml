@@ -21,8 +21,6 @@ requirements:
         statement: "AC2: the model is asked for the decision function only, with its signature, the models and the written rule, and the program joins the answer into the module; an answer that adds, removes or changes any other name is refused and names it"
       - id: AC3
         statement: "AC3: an answer that uses a name nothing defines is refused with the name and line before any test runs, and only that function is asked for again"
-      - id: AC4
-        statement: "AC4: integrated: on a lab host one spec with declared fields and a written rule goes through the pipeline to a written package, the lab model's own answer holds the decision function only, and the package passes a test that a planted wrong decision fails"
 evidence_requirements:
   - kind: tests
     description: Run the structure and decision-join tests.

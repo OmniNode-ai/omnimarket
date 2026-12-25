@@ -58,6 +58,12 @@ outputs:
 
 terminal_event: onex.evt.omnimarket.codegen-llm-generated.v1
 
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.codegen-llm-generate.v1
+  # The orchestrator publishes this command.
+  callers:
+    - path: src/omnimarket/nodes/node_hybrid_codegen_orchestrator/contract.yaml
+
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.codegen-llm-generate.v1
