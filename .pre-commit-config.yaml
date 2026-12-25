@@ -889,6 +889,7 @@ repos:
       # (or anything but FOUND). Scoped to change contracts; contracts with no
       # `provisioning:` cell pass without a read. The refusal controls run in CI with
       # the tests/handlers shard.
+      # before-writing: a ticket contract that declares provisioning: lists only {key, read_command} entries, and each read command answers FOUND on its first line
       - id: provisioning-ratchet
         name: Declared store keys are provisioned on the target (OMN-27465)
         language: system
@@ -1717,11 +1718,15 @@ repos:
 
       # OMN-26424: a staged change that ADDS a read of a setting (an environment variable, a workflow `vars.` variable, an image build
       # argument) that no overlay declares is refused. Reads the declared_settings register under the overlay roots of this host
-      # (ONEX_SKILL_OVERLAY_ROOTS); a staged diff that adds no read passes without them. A merge commit is judged against the merged-in branch, so only this change counts and not what that branch brought. SYNC with ci.yml job undeclared-read-check.
+      # (ONEX_SKILL_OVERLAY_ROOTS); a staged diff that adds no read passes without them. A merge commit is judged
+      # against the merged-in branch, so only this change counts and not what that branch brought. SYNC with ci.yml job undeclared-read-check.
+      # OMN-28096: when the checkout holds the settings export the CI job downloads (.declared-settings-export/, never committed;
+      # the declared-settings-register artifact of the private settings repository), that file alone is the register, as in CI: a stale or
+      # altered export is INDETERMINATE, never a fall back to the file register.
       - id: undeclared-read-check
         name: Undeclared read check (OMN-26424)
         language: system
-        entry: bash -c 'base=HEAD; test -f "$(git rev-parse --git-path MERGE_HEAD)" && base=MERGE_HEAD; git diff --cached -U0 --no-color --no-renames "$base" | uv run python -m omnimarket.nodes.node_undeclared_read_check_compute.runtime_undeclared_read_check --overlays-root "${ONEX_SKILL_OVERLAY_ROOTS:-}"'
+        entry: bash -c 'base=HEAD; test -f "$(git rev-parse --git-path MERGE_HEAD)" && base=MERGE_HEAD; export_file=.declared-settings-export/declared_settings.export.json; register=(); test -f "$export_file" && register=(--register-file "$export_file"); git diff --cached -U0 --no-color --no-renames "$base" | uv run python -m omnimarket.nodes.node_undeclared_read_check_compute.runtime_undeclared_read_check --overlays-root "${ONEX_SKILL_OVERLAY_ROOTS:-}" "${register[@]}"'
         files: ^(src/|scripts/|docker/|\.github/workflows/|Dockerfile)
         pass_filenames: false
         require_serial: true
@@ -2090,6 +2095,7 @@ repos:
 
       # OMN-17427: every ticket contract loads as omnibase_core's ModelTicketContract.
       # SYNC with ci.yml "Contract Compliance Check" and contract-validation.yml.
+      # before-writing: the ticket contract loads as omnibase_core ModelTicketContract: a dod_evidence id is at most 50 characters, and delivers names only criteria a dod_evidence item binds
       - id: ticket-contract-schema
         name: Ticket contracts load as omnibase_core ModelTicketContract (OMN-17427)
         language: system

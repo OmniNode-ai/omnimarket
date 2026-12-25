@@ -10,6 +10,9 @@ journal appender, so topic fan-out stays the shared event registry's. The databa
 so a consumer that projects it again changes nothing, and an emit that fails is logged, never retried into
 a second row.
 
+The appender is loaded once and called in this process (OMN-28167). Starting an interpreter for each event took
+1.2 to 3.4 s of a 1.7 to 4.5 s append on a lab host (read 2026-12-25), so commands waited longer than they came in.
+
 Configuration, fail-fast: the appender is ``ONEX_LEDGER_EMIT_APPENDER`` or the plugin's
 ``hook_emit_append.py`` under the registry root; the journal directory is ``ONEX_HOOK_EMIT_JOURNAL_DIR``.
 """
@@ -17,15 +20,16 @@ Configuration, fail-fast: the appender is ``ONEX_LEDGER_EMIT_APPENDER`` or the p
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import logging
 import os
 import re
-import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from omnimarket.handlers.ledger_row_grammar import CANONICAL_TYPES
 from omnimarket.models.work_ledger_append import ModelBusAppend
@@ -40,7 +44,6 @@ APPENDER_ENV = "ONEX_LEDGER_EMIT_APPENDER"
 REGISTRY_ENV = "OMNI_HOME"
 JOURNAL_DIR_ENV = "ONEX_HOOK_EMIT_JOURNAL_DIR"
 APPENDER_RELATIVE = "omniclaude/plugins/onex/hooks/lib/hook_emit_append.py"
-APPENDER_TIMEOUT_S = 10.0
 _ROW_START = re.compile(
     r"^(?P<stamp>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z) \| (?P<type>[^|]*?)\s*(?:\||$)"
 )
@@ -118,13 +121,37 @@ def events_for_rows(
     return events
 
 
+def _load_appender(appender: Path) -> Callable[[list[str]], int]:
+    """The appender's ``main``, from its file; the modules beside it are found last, so they hide none of ours."""
+    spec = importlib.util.spec_from_file_location(
+        "work_ledger_row_event_appender", appender
+    )
+    if spec is None or spec.loader is None:
+        raise RowEventJournalConfigError(f"row event appender {appender} is no module")
+    module = importlib.util.module_from_spec(spec)
+    beside = str(appender.resolve().parent)
+    known = list(sys.path)
+    try:
+        spec.loader.exec_module(module)
+    except Exception as exc:
+        raise RowEventJournalConfigError(
+            f"row event appender {appender} does not load ({type(exc).__name__}: {exc})"
+        ) from exc
+    finally:
+        sys.path[:] = known if beside in known else [*known, beside]
+    main = getattr(module, "main", None)
+    if not callable(main):
+        raise RowEventJournalConfigError(f"row event appender {appender} has no main")
+    return cast(Callable[[list[str]], int], main)
+
+
 class JournalAcceptedSink:
     """Journals the row events of each accepted request through the hook-emit appender."""
 
     def __init__(
         self, appender: Path, journal_dir: Path, *, source: str = SOURCE
     ) -> None:
-        self._appender = appender
+        self._append = _load_appender(appender)
         self._journal_dir = journal_dir
         self._source = source
 
@@ -159,8 +186,6 @@ class JournalAcceptedSink:
             landed.rows, first_seq=landed.ledger_seqs[0], source=self._source
         ):
             argv = [
-                sys.executable,
-                str(self._appender),
                 "--event-type",
                 event.event_type,
                 "--payload",
@@ -171,28 +196,23 @@ class JournalAcceptedSink:
                 str(self._journal_dir),
             ]
             try:
-                done = subprocess.run(
-                    argv,
-                    capture_output=True,
-                    text=True,
-                    timeout=APPENDER_TIMEOUT_S,
-                    check=False,
-                )
-            except (OSError, subprocess.TimeoutExpired) as exc:
+                code = self._append(argv)
+            except (Exception, SystemExit) as exc:
                 logger.error(
-                    "row event %s for request %s not journalled: %s",
+                    "row event %s for request %s not journalled: %s: %s",
                     event.row_id,
                     landed.request_id,
                     type(exc).__name__,
+                    exc,
                 )
                 continue
-            if done.returncode != 0:
+            if code != 0:
+                # The appender writes its reason to this process's stderr.
                 logger.error(
-                    "row event %s for request %s not journalled: appender exit %s %s",
+                    "row event %s for request %s not journalled: appender exit %s",
                     event.row_id,
                     landed.request_id,
-                    done.returncode,
-                    done.stderr.strip()[-300:],
+                    code,
                 )
 
 

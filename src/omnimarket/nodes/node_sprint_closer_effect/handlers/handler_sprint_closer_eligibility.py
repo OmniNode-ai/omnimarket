@@ -8,6 +8,9 @@ unrun, and every criterion the ticket labels is bound by a passing behaviour che
 is listed as evidence and the ticket is left with the refusal ``MERGED_NOT_PROVEN_RUNNING``, as the shared Done gate
 refuses a merge with no runtime proof (OMN-22334). A SEEN RUNNING reading or a ticked box meets nothing either.
 
+A requirement that begins "integrated:" is the exception (OMN-28327): no check answers it and it needs none bound;
+only a lab reading does (``sprint_closer_lab_reading``).
+
 ``missing`` names each reason a ticket is left.
 """
 
@@ -22,6 +25,9 @@ with workflow.unsafe.imports_passed_through():
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_falsifier import (
     answering_checks,
     describe_targets,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_reading import (
+    judge_lab_readings,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumCheckStatus,
@@ -41,6 +47,7 @@ def decide_eligibility(ev: ModelTicketEvidence) -> ModelEligibility:
             "the ticket labels no acceptance criterion (AC<n>), so nothing can be checked"
         )
 
+    lab = judge_lab_readings(ev)
     if ev.checks:
         bound: dict[str, list[str]] = {}
         for check in ev.checks:
@@ -65,7 +72,7 @@ def decide_eligibility(ev: ModelTicketEvidence) -> ModelEligibility:
                     )
                 )
         for label in ev.criteria:
-            if label not in bound:
+            if label not in bound and label not in lab.labels:
                 missing.append(
                     f"{label} is bound by no dod_verify check in the contract"
                 )
@@ -93,6 +100,9 @@ def decide_eligibility(ev: ModelTicketEvidence) -> ModelEligibility:
                     f"{', '.join(unticked)} not ticked as met on the ticket"
                 )
 
+    evidence.extend(lab.answers)
+    missing.extend(f"{h.label} is open: {h.detail}" for h in lab.holds)
+
     refusal: EnumCloserRefusal | None = None
     if not ev.checks:
         if ev.merged_prs:
@@ -114,12 +124,15 @@ def decide_eligibility(ev: ModelTicketEvidence) -> ModelEligibility:
             evidence=tuple(evidence),
             missing=tuple(missing),
             refusal=refusal,
+            lab_answered=lab.answered,
+            lab_holds=lab.holds,
         )
     return ModelEligibility(
         ticket_id=ev.ticket_id,
         verdict=EnumCloserVerdict.CLOSE,
         basis="checks",
         evidence=tuple(evidence),
+        lab_answered=lab.answered,
     )
 
 
@@ -131,9 +144,11 @@ def _falsifiers(
     answered: list[str] = []
     unanswered: list[str] = []
     for label in ev.criteria:
-        if label not in bound:
-            continue
         falsifier = typed.get(label)
+        if label not in bound or (
+            falsifier is not None and falsifier.kind is EnumFalsifierKind.LAB_READING
+        ):
+            continue
         if falsifier is None or falsifier.kind is not EnumFalsifierKind.TEST_RUN:
             reason = (
                 falsifier.reason if falsifier else "its falsifier was not read"
