@@ -351,6 +351,7 @@ class View(NamedTuple):
     lines: Sequence[Line]
     buttons: tuple[str, ...] = ()
     keys: str = ""
+    state: State = "looking"
 
 
 #: Blank rows go first, then what is said besides.
@@ -556,22 +557,28 @@ def _trouble(job: UpdateJob) -> View:
 
 
 def view_of(job: UpdateJob, width: int) -> View:
+    """The state is read once: the update's own thread can end it at any moment."""
+    state = job.state
+    return _view(job, state, width)._replace(state=state)
+
+
+def _view(job: UpdateJob, state: State, width: int) -> View:
     plan, installed = job.plan, job.installed
-    if job.state in ("stopped", "trouble"):
+    if state in ("stopped", "trouble"):
         return _trouble(job)
-    if plan is None or job.state == "looking":
+    if plan is None or state == "looking":
         lines = [
             Line(Text(_say("update_looking"))),
             _muted("update_this_is", version=installed),
         ]
         return View("goes", lines, (), _say("update_keys_looking"))
-    if job.state == "new":
+    if state == "new":
         return _new(job, plan, width)
-    if job.state == "running":
+    if state == "running":
         return _running(job, plan, width)
-    if job.state in ("ready", "installed"):
+    if state in ("ready", "installed"):
         return _ready(job, plan, width)
-    if job.state == "newest":
+    if state == "newest":
         said = _done("update_newest", version=plan.installed)
     else:
         said = _done("update_ahead", installed=plan.installed, target=plan.target)
@@ -700,12 +707,12 @@ class UpdateWindow(ModalScreen[str]):
         self.query_one("#u-body", Static).update(
             fitting(view.lines, height - around, inside, self.app.console)
         )
-        self._offer(view.buttons)
+        self._offer(view.state, view.buttons)
 
-    def _offer(self, buttons: tuple[str, ...]) -> None:
-        state, before = self._shown
-        self._shown = (self._job.state, buttons)
-        if state is not None and buttons == before:
+    def _offer(self, state: State, buttons: tuple[str, ...]) -> None:
+        shown, before = self._shown
+        self._shown = (state, buttons)
+        if shown is not None and buttons == before:
             return
         self._since = time.monotonic()
         self.query_one("#u-buttons").display = bool(buttons)
@@ -715,7 +722,7 @@ class UpdateWindow(ModalScreen[str]):
             if button.display:
                 button.label = f"  {_say(f'update_button_{buttons[number]}')}  "
                 button.refresh(layout=True)  # it keeps the width of the words before
-        if buttons and state != self._job.state:
+        if buttons and shown != state:
             self.query_one("#u-first").focus()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:

@@ -349,6 +349,7 @@ def test_ac231_a_narrow_window_has_one_row_for_each_step(
         r"\u2713 +Read the exact list of parts +\d:\d\d",
         r"\u25cf +Load +[\d.]+ of 8\.0 MB +\u00b7 +[\d.]+ [KM]B/s",
         r"\u2588+ +\d+% +.+ left",
+        r"ctrl\+c stops\. What is loaded is kept for the next try\.",
     ):
         assert any(re.fullmatch(row, one) for one in rows), line.shown()
     machine.index.rate = None
@@ -371,6 +372,15 @@ def test_ac231_no_time_is_claimed_while_nothing_arrives(
     assert re.search(slow, line.said()), line.shown()
     line.until(lambda: "nothing arrives right now" in line.shown(), 60)
     assert " left" not in line.shown(), line.shown()
+    # At this width a bar of the usual length and these words need two rows.
+    line.resize(72)
+    line.until(
+        lambda: any(
+            re.fullmatch(r"\u2588+ +\d+% +nothing arrives right now", row.strip())
+            for row in line.shown().splitlines()
+        ),
+        10,
+    )
     line.press("\x03")
     assert line.end(30) == 130, line.shown()
 
@@ -468,6 +478,26 @@ def test_ac228_a_lost_connection_keeps_the_onex_that_works(
     assert line.end(150) == 1, line.shown()
     assert f"onex {OLD} still works" in line.said(), line.shown()
     assert installed(machine) == OLD
+
+
+def test_ac236_what_stopped_the_load_stands_as_in_the_other_pictures(
+    machine: Machine, terminal: Callable[..., Terminal]
+) -> None:
+    """The picture "offline": what happened, what to look at, and what still works."""
+    _had(machine)
+    publish(machine.index, NEW)
+    machine.index.wrong[_CHANGED] = "403"
+    line = terminal()
+    line.wait("esc cancel")
+    line.press(ENTER)
+    line.wait("Try again")
+    rows = [row.strip() for row in line.shown().splitlines()]
+    at = rows.index(f"The package index refused a file of onex {NEW}.")
+    assert rows[at + 1 : at + 4] == [
+        "",
+        "A company network may block it.",
+        f"Nothing was changed. onex {OLD} still works.",
+    ], line.shown()
 
 
 @pytest.mark.parametrize("part", [_CHANGED, _ONEX])

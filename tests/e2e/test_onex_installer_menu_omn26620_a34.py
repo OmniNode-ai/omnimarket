@@ -898,6 +898,20 @@ def test_ac236_the_index_that_does_not_answer_can_be_tried_again(
     untouched(machine)
 
 
+def test_ac236_a_long_sentence_ends_its_rows_between_two_words(
+    machine: Machine, terminal: Callable[..., Terminal], own_certificate: str
+) -> None:
+    """M13, in the narrowest window that has a menu."""
+    line = terminal(width=60, ONEX_INSTALL_INDEX_URL=own_certificate)
+    line.wait("Try again")
+    said = " ".join(line.shown().split())
+    for sentence in (
+        "Your network uses a certificate that this computer does not know.",
+        "Set SSL_CERT_FILE to the file with your company's certificate, then try again.",
+    ):
+        assert sentence in said, line.shown()
+
+
 def test_ac235_a_window_that_gets_narrow_shows_one_menu(
     machine: Machine, terminal: Callable[..., Terminal]
 ) -> None:

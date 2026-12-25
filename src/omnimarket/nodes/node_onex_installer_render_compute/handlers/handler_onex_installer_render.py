@@ -1538,6 +1538,21 @@ line() {
     DRAWN=$((DRAWN + ROWS))
 }
 
+# words TEXT [COLOUR]: a sentence, in rows that end between two words.
+words() {
+    local rest="$1 " row="" word
+    while [ -n "$rest" ]; do
+        word="${rest%% *}"
+        rest="${rest#* }"
+        if [ -n "$row" ] && [ $((${#row} + ${#word} + 2)) -gt "$COLS" ]; then
+            line "${2:-}$row${2:+$RESET}"
+            row=""
+        fi
+        row="${row:+$row }$word"
+    done
+    line "${2:-}$row${2:+$RESET}"
+}
+
 pad() {
     local count=$(($2 - ${#1}))
     if [ "$count" -lt 1 ]; then count=1; fi
@@ -1948,10 +1963,10 @@ ask_other() {
 
 screen_problem() {
     local text
-    line "${WARN}$PROBLEM_TITLE${RESET}"
+    words "$PROBLEM_TITLE" "$WARN"
     line ""
     while IFS= read -r text; do
-        [ -z "$text" ] || line "$text"
+        [ -z "$text" ] || words "$text"
     done <<EOF
 $PROBLEM_TEXT
 EOF
@@ -2296,6 +2311,7 @@ set_time_left() {
 # The screen while onex is installed from its list: the steps, one bar, two lines below.
 screen_running() {
     local percent=0 right="" note="" numbers="" speed="" full a="" b="" i now="" took="" wide=40
+    local stops="ctrl+c stops. What is loaded already is kept for the next try."
     [ "$ASK" = "1" ] && [ "$PHASE" != "read" ] || return 0
     stty size >"$TMP_DIR/size" 2>/dev/null </dev/tty &
     wait $! || true
@@ -2353,7 +2369,7 @@ screen_running() {
             ;;
     esac
     line ""
-    if [ "$COLS" -lt 72 ]; then wide=24; fi
+    if [ "$COLS" -lt 76 ]; then wide=24; fi
     full=$((percent * wide / 100))
     for ((i = 0; i < wide; i++)); do
         if [ "$i" -lt "$full" ]; then a="${a}█"; else b="${b}█"; fi
@@ -2364,7 +2380,8 @@ screen_running() {
         note="${GREY}Nothing on this computer is changed before the last step.${RESET}"
     fi
     line "$note"
-    line "${GREY}ctrl+c stops. What is loaded already is kept for the next try.${RESET}"
+    if [ "$COLS" -lt 64 ]; then stops="ctrl+c stops. What is loaded is kept for the next try."; fi
+    line "${GREY}${stops}${RESET}"
     printf '\033[J'
 }
 
@@ -2429,7 +2446,7 @@ intact() {
 # Has onex's list loaded and the new onex put together beside the installed one. Returns 1
 # where the list cannot be used; uv then chooses the packages, as it always did.
 install_by_list() {
-    local progress="$TMP_DIR/progress" status kind sentence all="" finish="$FINISH_SECONDS"
+    local progress="$TMP_DIR/progress" status kind sentence rest all="" finish="$FINISH_SECONDS"
     if [ -n "$PREVIOUS" ] && { [ "$REPAIR" = "1" ] || ! works || ! intact; }; then
         all="--all"
     fi
@@ -2490,7 +2507,12 @@ install_by_list() {
         fi
         case "$kind" in
             install | list | folder | withdrawn) fail "$sentence" ;;
-            *) problem "$sentence" ;;
+            *)
+                if [ "$ASK" = "0" ]; then fail "$sentence"; fi
+                rest="${sentence#*. }"
+                problem "${sentence%%. *}." "${rest%% Nothing was changed.*}" \
+                    "Nothing was changed.${rest#*Nothing was changed.}"
+                ;;
         esac
         if [ "$ASK" = "1" ]; then
             bar_header

@@ -42,6 +42,7 @@ W19 After the restart the page, the answers or the typed text are gone: after "R
     page, or after the task that the restart waited for.
 W20 The old onex starts again, for a task of another window kept its files, and nothing says so.
 W21 An update that waits for the answer "took" longer and longer.
+W22 The update ends while the window draws, and enter closes the window instead of trying again.
 """
 
 from __future__ import annotations
@@ -52,17 +53,20 @@ import os
 import re
 import sys
 import threading
-from collections.abc import Awaitable, Callable
+import time
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from omnibase_core.errors.model_onex_error import ModelOnexError
+from rich.console import Console
+from rich.text import Text
 from textual.pilot import Pilot
 from textual.widgets import Input
 
 from omnimarket.models.onex_update import EnumOnexUpdateStatus
-from omnimarket.nodes.node_onex_setup_effect import cli_tui
+from omnimarket.nodes.node_onex_setup_effect import cli_tui, tui_update
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import OnexTui
 from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update import (
     OnexUpdateRefusedError,
@@ -661,6 +665,33 @@ async def test_ac232_stop_ends_the_update_and_try_again_goes_on(
         assert updater.applied == 2
         updater.say(together(), ready())
         await _shows(pilot, f"onex {NEW} is ready.")
+
+
+async def test_ac232_enter_tries_again_when_the_update_ends_while_the_window_draws(
+    updater: Updater, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """W22: the update has a thread of its own, and ends at any moment."""
+    made = app()
+    fits = tui_update.fitting
+
+    def fitting(
+        lines: Sequence[tui_update.Line], rows: int, width: int, console: Console
+    ) -> Text:
+        end = time.monotonic() + 20
+        while made._update and made._update.stopping and time.monotonic() < end:
+            time.sleep(0.01)
+        return fits(lines, rows, width, console)
+
+    monkeypatch.setattr(tui_update, "fitting", fitting)
+    async with made.run_test(size=(80, 24)) as pilot:
+        await start(pilot)
+        await _running(pilot, updater)
+        await _press(pilot, "right", "enter")
+        await _shows(pilot, "Try again", "Close")
+        await _press(pilot, "enter")
+        updater.say(loading(21, seconds=0))
+        await _shows(pilot, "21 of 33 MB")
+        assert updater.applied == 2
 
 
 async def test_ac232_what_goes_wrong_is_said_and_try_again_goes_on(
