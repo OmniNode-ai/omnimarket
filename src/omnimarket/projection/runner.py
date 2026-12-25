@@ -810,6 +810,27 @@ class BaseProjectionRunner(ABC):
         self._producer = producer
         return producer
 
+    def build_earliest_reader(self, topic: str) -> AIOKafkaConsumer:
+        """A consumer that reads ``topic`` from its start and moves no offset.
+
+        It joins no group, so it is assigned every partition of the topic and
+        has nothing to commit. The writer's own group offsets stay where they
+        are.
+        """
+        # Lazy for the same reason as in _ensure_producer (OMN-15800 AC6).
+        from omnibase_infra.event_bus.kafka_auth import (
+            build_aiokafka_auth_kwargs_from_env,
+        )
+
+        return AIOKafkaConsumer(
+            apply_topic_namespace(topic),
+            bootstrap_servers=self.kafka_bootstrap_servers,
+            group_id=None,
+            enable_auto_commit=False,
+            auto_offset_reset="earliest",
+            **build_aiokafka_auth_kwargs_from_env(),
+        )
+
     async def get_publish_fn(self) -> PublishFn | None:
         """Return the runtime-owned publish callable, building a producer if needed.
 

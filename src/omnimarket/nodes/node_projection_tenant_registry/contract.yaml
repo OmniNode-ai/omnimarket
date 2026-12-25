@@ -43,6 +43,14 @@ handler_routing:
         module: omnimarket.nodes.node_projection_tenant_registry.handlers.handler_runtime_writer
       handler_module: omnimarket.nodes.node_projection_tenant_registry.handlers.handler_runtime_writer
 
+# Before the writer consumes, it reads the compacted topic from the earliest
+# offset, without a group, and writes each tenant the mirror lacks. The log line
+# "filled N tenant(s) at start" reports the count. A failed fill does not stop
+# the writer.
+lifecycle_hooks:
+  on_start:
+    callable_ref: omnimarket.nodes.node_projection_tenant_registry.handlers.handler_runtime_writer.fill_mirror_on_start
+
 terminal_event: onex.evt.omnimarket.tenant-registry-projection-applied.v1
 
 golden_path:

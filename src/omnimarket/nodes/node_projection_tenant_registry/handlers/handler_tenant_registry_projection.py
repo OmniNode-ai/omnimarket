@@ -22,6 +22,7 @@ Only the runtime touches the database (``feedback_only_runtime_touches_database`
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,7 @@ from omnimarket.projection.runner import BaseProjectionRunner, MessageMeta
 from omnimarket.projection.tenant_registry_events import (
     TENANT_REGISTRY_OPERATIONS,
     ModelTenantRegistryEvent,
+    TenantRegistryEventError,
 )
 
 logger = logging.getLogger(__name__)
@@ -100,6 +102,89 @@ class HandlerTenantRegistryProjectionRunner(BaseProjectionRunner):
         )
         projected = asyncio.run(self.project_event(topic, request, meta))
         return {"projected": projected}
+
+    async def fill_mirror_from_topic(self) -> tuple[int, list[str]]:
+        """Write every tenant the topic holds and the mirror lacks.
+
+        The writer's group resumes from its committed offset, so a mirror that
+        was rebuilt or left short is never refilled by delivery alone. The
+        topic is compacted and keyed by tenant slug, so it holds every tenant.
+
+        A slug the mirror already holds under the same id is left alone. Every
+        other record goes through :meth:`project_event`, so a slug held under
+        another id is refused there, as it is on delivery. A refused record
+        does not stop the rest.
+
+        Returns the number of tenants written and the reason for each record
+        refused.
+        """
+        self._standalone_db_tables = tuple(self._contract["db_io"]["db_tables"])
+        await self._connect_standalone_databases()
+        try:
+            held = {
+                str(row["tenant_slug"]): str(row["tenant_uuid"])
+                for row in await self.db.execute(
+                    f"SELECT tenant_slug, tenant_uuid FROM {self._table_mirror}"
+                )
+            }
+            filled: set[str] = set()
+            refused: list[str] = []
+            topic = self.subscribe_topics[0]
+            consumer = self.build_earliest_reader(topic)
+            await consumer.start()
+            try:
+                partitions = {tp.partition: tp for tp in consumer.assignment()}
+                if not partitions:
+                    raise RuntimeError(f"topic {topic} has no readable partition")
+                await consumer.seek_to_beginning(*partitions.values())
+                ends = await consumer.end_offsets(list(partitions.values()))
+                pending = {tp for tp in ends if await consumer.position(tp) < ends[tp]}
+                while pending:
+                    record = await consumer.getone(*pending)
+                    tp = partitions[record.partition]
+                    if await consumer.position(tp) >= ends[tp]:
+                        pending.discard(tp)
+                    if record.value is None:
+                        continue
+                    meta = MessageMeta(
+                        topic=topic,
+                        partition=record.partition,
+                        offset=record.offset,
+                        fallback_id="",
+                    )
+                    try:
+                        data = json.loads(record.value)
+                        if data.get("operation") not in TENANT_REGISTRY_OPERATIONS:
+                            continue
+                        tenant = ModelTenantRegistryEvent.from_envelope(data).tenant
+                        if held.get(tenant.tenant_slug) == str(tenant.tenant_id):
+                            continue
+                        await self.project_event(topic, data, meta)
+                    except (
+                        json.JSONDecodeError,
+                        TenantIdentityRebindingError,
+                        TenantRegistryEventError,
+                    ) as exc:
+                        refused.append(str(exc))
+                        logger.error(
+                            "tenant_registry_mirror fill refused %s[%d]@%d: %s",
+                            topic,
+                            record.partition,
+                            record.offset,
+                            exc,
+                        )
+                        continue
+                    filled.add(tenant.tenant_slug)
+            finally:
+                await consumer.stop()
+        finally:
+            await self.close_runtime_resources()
+        logger.info(
+            "tenant_registry_mirror: filled %d tenant(s) at start, refused %d record(s)",
+            len(filled),
+            len(refused),
+        )
+        return len(filled), refused
 
     async def project_event(
         self, topic: str, data: dict[str, Any], meta: MessageMeta

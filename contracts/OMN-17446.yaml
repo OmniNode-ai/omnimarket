@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-17446
+title: "The tenant registry writer fills a short mirror from the compacted topic when it starts"
+summary: >-
+  The writer declares an on_start hook that reads the compacted tenant events topic from the earliest offset, without
+  a consumer group, and writes each tenant the mirror lacks through the existing projection path. The runtime runs a
+  declared hook only once omnibase_infra discovery carries lifecycle_hooks, which is a separate change in that
+  repository, so the live start-up reading is not part of this change.
+delivers: [AC8]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn17446-fill-at-start
+    statement: A starting writer fills the mirror from the topic and reports the count.
+    acceptance:
+      - id: AC8
+        statement: "AC8: when the tenant registry writer starts, every tenant on the compacted tenant events topic that has no mirror row is written to the mirror and the count filled is reported, and a mirror that already holds them reports zero -- falsifier: uv run pytest tests/test_omn17446_mirror_fills_at_start.py -q --no-cov in omnimarket fails at the merge base"
+evidence_requirements:
+  - kind: tests
+    description: Run the start-up fill tests.
+    command: uv run --frozen pytest tests/test_omn17446_mirror_fills_at_start.py -q
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn17446-fill-at-start
+    description: >-
+      The hook the contract declares writes a lacking tenant and counts one, counts zero for a complete mirror,
+      refuses a tenant held under another id, and reads without a group.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC8]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/test_omn17446_mirror_fills_at_start.py -q --no-cov
+        cwd: .
+  - id: dod-omn17446-deploy-hook-declared
+    description: >-
+      Deploy-gate evidence: the pushed tree declares the start hook on the writer contract and the hook resolves. A
+      hosted runner can run it. It reads no running lane.
+    source: manual
+    execution_scope: hosted_and_local
+    checks:
+      - check_type: command
+        check_value: >-
+          uv run --frozen python -c "import importlib, yaml; p='src/omnimarket/nodes/node_projection_tenant_registry/contract.yaml';
+          r=yaml.safe_load(open(p))['lifecycle_hooks']['on_start']['callable_ref']; m,n=r.rsplit('.',1);
+          assert callable(getattr(importlib.import_module(m), n))"
+        cwd: .
