@@ -76,24 +76,3 @@ known_failures:
   - id: "src/omnimarket/nodes/node_swarm_fleet_discovery_effect/tests/test_handler_swarm_fleet_discovery.py::test_default_env_resolves_canonical_open_router_api_key"
     node: node_swarm_fleet_discovery_effect
     reason: "Fails on the unchanged base: the expected authorization header is absent."
-  - id: "src/omnimarket/nodes/node_work_ledger_emit_effect/tests/test_chain_scenarios.py::test_the_case_holds[error_spool_is_down]"
-    node: node_work_ledger_emit_effect
-    reason: "Fails on the unchanged base: the scenario's expected completion event fields do not match."
-  - id: "src/omnimarket/nodes/node_work_ledger_emit_effect/tests/test_chain_scenarios.py::test_the_case_holds[golden_claim_row_is_taken_in]"
-    node: node_work_ledger_emit_effect
-    reason: "Fails on the unchanged base: the scenario's expected completion event fields do not match."
-  - id: "src/omnimarket/nodes/node_work_ledger_emit_effect/tests/test_chain_scenarios.py::test_the_kept_receipts_are_the_fresh_proof"
-    node: node_work_ledger_emit_effect
-    reason: "Fails on the unchanged base: the scenario's expected completion event fields do not match."
-  - id: "src/omnimarket/nodes/node_work_ledger_emit_effect/tests/test_chain_scenarios.py::test_the_named_break_turns_the_case_red[error_spool_is_down-DROP_TERMINAL_PUBLISH]"
-    node: node_work_ledger_emit_effect
-    reason: "Fails on the unchanged base: the scenario's expected completion event fields do not match."
-  - id: "src/omnimarket/nodes/node_work_ledger_emit_effect/tests/test_chain_scenarios.py::test_the_named_break_turns_the_case_red[error_spool_is_down-WRONG_CORRELATION_ID]"
-    node: node_work_ledger_emit_effect
-    reason: "Fails on the unchanged base: the scenario's expected completion event fields do not match."
-  - id: "src/omnimarket/nodes/node_work_ledger_emit_effect/tests/test_chain_scenarios.py::test_the_named_break_turns_the_case_red[golden_claim_row_is_taken_in-DROP_TERMINAL_PUBLISH]"
-    node: node_work_ledger_emit_effect
-    reason: "Fails on the unchanged base: the scenario's expected completion event fields do not match."
-  - id: "src/omnimarket/nodes/node_work_ledger_emit_effect/tests/test_chain_scenarios.py::test_the_named_break_turns_the_case_red[golden_claim_row_is_taken_in-WRONG_CORRELATION_ID]"
-    node: node_work_ledger_emit_effect
-    reason: "Fails on the unchanged base: the scenario's expected completion event fields do not match."

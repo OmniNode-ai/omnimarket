@@ -55,13 +55,6 @@ _MAY_FAIL: frozenset[str] = frozenset(
         "src/omnimarket/nodes/node_lab_fill_orchestrator/tests/test_parity_lab_fill_js.py::test_parity_with_lab_fill_js[tick/dispatch/project/mixed/codex-only]",
         "src/omnimarket/nodes/node_lab_fill_orchestrator/tests/test_parity_lab_fill_js.py::test_parity_with_lab_fill_js[tick/dispatch/project/overcap/codex-only]",
         "src/omnimarket/nodes/node_swarm_fleet_discovery_effect/tests/test_handler_swarm_fleet_discovery.py::test_default_env_resolves_canonical_open_router_api_key",
-        "src/omnimarket/nodes/node_work_ledger_emit_effect/tests/test_chain_scenarios.py::test_the_case_holds[error_spool_is_down]",
-        "src/omnimarket/nodes/node_work_ledger_emit_effect/tests/test_chain_scenarios.py::test_the_case_holds[golden_claim_row_is_taken_in]",
-        "src/omnimarket/nodes/node_work_ledger_emit_effect/tests/test_chain_scenarios.py::test_the_kept_receipts_are_the_fresh_proof",
-        "src/omnimarket/nodes/node_work_ledger_emit_effect/tests/test_chain_scenarios.py::test_the_named_break_turns_the_case_red[error_spool_is_down-DROP_TERMINAL_PUBLISH]",
-        "src/omnimarket/nodes/node_work_ledger_emit_effect/tests/test_chain_scenarios.py::test_the_named_break_turns_the_case_red[error_spool_is_down-WRONG_CORRELATION_ID]",
-        "src/omnimarket/nodes/node_work_ledger_emit_effect/tests/test_chain_scenarios.py::test_the_named_break_turns_the_case_red[golden_claim_row_is_taken_in-DROP_TERMINAL_PUBLISH]",
-        "src/omnimarket/nodes/node_work_ledger_emit_effect/tests/test_chain_scenarios.py::test_the_named_break_turns_the_case_red[golden_claim_row_is_taken_in-WRONG_CORRELATION_ID]",
     }
 )
 
