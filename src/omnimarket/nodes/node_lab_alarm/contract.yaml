@@ -442,7 +442,7 @@ overlay:
 
 metadata:
   ticket: OMN-23024
-  transport_type: inmemory
+  transport_type: http
 
 # The severity router is the delivery port the conditions hand their verdicts to; it is built by the CLI with the delivery
 # it wraps, so it is bound here by module and has no cli operation or handler_routing entry of its own.
