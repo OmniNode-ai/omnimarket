@@ -3,6 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-19432"
 title: "The delegate states a task's computed facts before the task for the classes measured to need it"
 summary: "Adds node_facts_first_prompt_compute, which computes constraints, limits, counts, identifiers, numbered code and diff lines and cut marks from a prompt and states them ahead of the unchanged task, for the task classes the task-class contract declares facts_first. Tests: tests/unit/nodes/node_facts_first_prompt_compute/test_facts_first_prompt_omn19432.py, tests/unit/nodes/node_delegate_skill_orchestrator/test_facts_first_reaches_the_model_omn19432.py and tests/test_golden_chain_node_facts_first_prompt_compute.py."
+delivers: ["AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
