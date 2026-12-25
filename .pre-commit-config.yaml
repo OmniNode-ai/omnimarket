@@ -733,7 +733,7 @@ repos:
       - id: node-chain-scenarios
         name: Node chain scenario tests (OMN-28227)
         language: system
-        entry: bash -c 'env -u PYTHONPATH uv run --frozen pytest tests/chains/scenarios/test_generated_scenario_tests.py tests/chains/scenarios/test_node_scenario_coverage.py src/omnimarket/nodes/*/tests/test_chain_scenarios.py --deselect=src/omnimarket/nodes/node_work_ledger_emit_effect/tests/test_chain_scenarios.py -q -n 0 -p no:randomly --no-cov'
+        entry: bash -c 'env -u PYTHONPATH uv run --frozen pytest tests/chains/scenarios/test_generated_scenario_tests.py tests/chains/scenarios/test_node_scenario_coverage.py src/omnimarket/nodes/*/tests/test_chain_scenarios.py -q -n 0 -p no:randomly --no-cov'
         files: ^(\.github/workflows/ci\.yml|\.pre-commit-config\.yaml|src/omnimarket/(handlers/chain_scenarios/.*|nodes/.+/(contract\.yaml|chain_scenario_receipts\.json|tests/test_chain_scenarios\.py))|tests/chains/scenarios/(test_generated_scenario_tests\.py|test_node_scenario_coverage\.py|node_scenario_tests_not_run\.yaml))$
         pass_filenames: false
         stages: [pre-commit]
