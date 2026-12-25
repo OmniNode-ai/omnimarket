@@ -4,7 +4,7 @@
 
 The answer may define ``decide``, helper functions whose names start with one underscore and imports of the
 standard library. Anything else is refused by name. The joined text is then checked for names nothing defines,
-with the repository's linter, for that one rule only.
+with the repository's linter, for that one rule only. The joined text is put in the formatter's form.
 """
 
 from __future__ import annotations
@@ -140,6 +140,66 @@ def read_answer(
     return tuple(imports), tuple(functions), ()
 
 
+def _formatted(source: str) -> tuple[str, str]:
+    """Format the module text, fixing imports, pyupgrade and C4 issues first.
+
+    A linter that cannot run is a finding too: the joined text is never
+    accepted unchecked.
+    """
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ruff",
+            "check",
+            "--fix",
+            "--select=I,UP,C4",
+            "--isolated",
+            "--no-cache",
+            "--target-version=py312",
+            "--stdin-filename=handler.py",
+            "-",
+        ],
+        input=source,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    # Exit 0 or 1: the check ran; anything else: the linter did not run.
+    if completed.returncode not in (0, 1):
+        return (
+            "",
+            "ruff check could not run: "
+            f"exit {completed.returncode}: {completed.stderr.strip()[-300:]}",
+        )
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ruff",
+            "format",
+            "--line-length=88",
+            "--isolated",
+            "--no-cache",
+            "--target-version=py312",
+            "--stdin-filename=handler.py",
+            "-",
+        ],
+        input=completed.stdout,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    # Exit 0: the format ran; anything else: the linter did not run.
+    if completed.returncode != 0:
+        return (
+            "",
+            "ruff format could not run: "
+            f"exit {completed.returncode}: {completed.stderr.strip()[-300:]}",
+        )
+    return (completed.stdout, "")
+
+
 def join_answer(frame: ModelDecisionFrame, answer: str) -> tuple[str, tuple[str, ...]]:
     """The handler module with the answer joined in, or why it is refused."""
     imports, functions, refusals = read_answer(frame, answer)
@@ -151,7 +211,9 @@ def join_answer(frame: ModelDecisionFrame, answer: str) -> tuple[str, tuple[str,
         head += [*imports, ""]
     head.append(models_import)
     body = "\n\n\n".join((frame.handler_class.rstrip("\n"), *functions))
-    return "\n".join(head) + "\n\n" + body + "\n", ()
+    # ``ast.unparse`` writes a form the repository's lint and format refuse.
+    source, finding = _formatted("\n".join(head) + "\n\n" + body + "\n")
+    return source, (finding,) if finding else ()
 
 
 def undefined_names(source: str) -> tuple[str, ...]:

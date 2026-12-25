@@ -61,7 +61,8 @@ def _declared(fields: dict[str, ModelCodegenDeclaredField]) -> dict[str, object]
     """The fields as a contract's ``inputs:`` or ``outputs:`` block declares them."""
     rendered: dict[str, object] = {}
     for name, field in fields.items():
-        entry = field.model_dump(mode="json", exclude_unset=True)
+        # Not exclude_unset: a spec that crossed the bus has every field set.
+        entry = field.model_dump(mode="json", exclude_defaults=True)
         for bound in ("minimum", "maximum"):
             value = entry.get(bound)
             if isinstance(value, float) and value.is_integer():
@@ -109,6 +110,8 @@ def _compute_contract(spec: ModelCodegenSpec, contract_yaml: str) -> str:
     base = f"omnimarket.nodes.{package_dir}"
     request, result = model_names(spec)
     body = _parsed_body(contract_yaml)
+    # Retry, breaker and timeout numbers: operating limits are not written in a contract.
+    body.pop("advanced_features", None)
     body_metadata = body.get("metadata")
     document: dict[str, object] = {
         "name": package_dir,

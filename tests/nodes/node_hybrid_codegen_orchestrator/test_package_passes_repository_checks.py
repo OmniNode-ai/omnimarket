@@ -16,6 +16,8 @@ import ast
 import importlib
 import json
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -37,8 +39,14 @@ from omnimarket.models.model_codegen_spec import ModelCodegenSpec
 from omnimarket.nodes.node_hybrid_codegen_orchestrator.handlers.handler_hybrid_codegen_orchestrator import (
     HandlerHybridCodegenOrchestrator,
 )
+from omnimarket.nodes.node_hybrid_codegen_orchestrator.handlers.program_package import (
+    render_contract,
+)
 from omnimarket.nodes.node_hybrid_codegen_orchestrator.handlers.program_structure import (
     render_decision_frame,
+)
+from omnimarket.nodes.node_llm_codegen_effect.handlers.decision_join import (
+    join_answer,
 )
 
 _REPO = Path(__file__).resolve().parents[3]
@@ -359,3 +367,62 @@ def test_missing_fact_complete_spec_reaches_the_model() -> None:
     result = HandlerHybridCodegenOrchestrator().handle(_spec())
 
     assert isinstance(result, ModelLlmGenerateCommand)
+
+
+def test_package_passes_checks_of_form_for_the_joined_decision() -> None:
+    frame = render_decision_frame(_spec())
+    answer = (
+        f"{frame.decide_signature}\n"
+        "    # 'bound checks'\n"
+        "    total = sum((1 for x in ['a'] if x))\n"
+        "    return ModelContractBoundCheckCountsResult(bound_checks=total, items=[])\n"
+    )
+    source, refusals = join_answer(frame, answer)
+    assert refusals == ()
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ruff",
+            "check",
+            "--stdin-filename",
+            "src/omnimarket/nodes/node_x/handlers/handler_x.py",
+            "-",
+        ],
+        input=source,
+        cwd=_REPO,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ruff",
+            "format",
+            "--check",
+            "--stdin-filename",
+            "src/omnimarket/nodes/node_x/handlers/handler_x.py",
+            "-",
+        ],
+        input=source,
+        cwd=_REPO,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0
+
+
+def test_package_passes_checks_of_contract_after_a_bus_round_trip() -> None:
+    spec = _spec()
+    travelled = ModelCodegenSpec.model_validate_json(spec.model_dump_json())
+    assert render_contract(
+        travelled, "metadata:\n  author: factory\n"
+    ) == render_contract(spec, "metadata:\n  author: factory\n")
+
+
+def test_package_passes_checks_of_no_operating_number_in_the_contract() -> None:
+    body = "metadata:\n  author: factory\nadvanced_features:\n  retry:\n    max_attempts: 3\n"
+    contract = yaml.safe_load(render_contract(_spec(), body))
+    assert "advanced_features" not in contract

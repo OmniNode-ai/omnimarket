@@ -42,6 +42,17 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_hybrid_codegen_orchestrator/test_package_passes_repository_checks.py -q --no-cov -n 0 -p no:randomly -k package_passes_checks
         cwd: .
+  - id: dod-omn28400-real-run-form
+    description: >-
+      The decision joined from a model answer passes the repository's lint and format, a spec that crossed the bus
+      gives the same contract, and the contract carries no retry or breaker numbers.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_hybrid_codegen_orchestrator/test_package_passes_repository_checks.py -q --no-cov -n 0 -p no:randomly -k "joined_decision or bus_round_trip or operating_number"
+        cwd: .
   - id: dod-omn28400-handler-and-bounds
     description: The handler carries the prefix and no base class, and a value outside a declared bound is refused.
     source: manual

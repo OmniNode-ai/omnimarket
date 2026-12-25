@@ -7,6 +7,7 @@ Pure text rendering: no file access, no model call. The same spec gives the same
 
 from __future__ import annotations
 
+import ast
 import keyword
 import re
 
@@ -264,10 +265,17 @@ def single_module(models_source: str, handler_source: str) -> str:
     """One module text for the type check: the models stand before the handler."""
     if not models_source:
         return handler_source
+    # Whole statements are dropped: the formatter may wrap the models import.
+    dropped: set[int] = set()
+    for node in ast.parse(handler_source).body:
+        if isinstance(node, ast.ImportFrom) and (
+            node.module == "__future__" or node.level
+        ):
+            dropped.update(range(node.lineno, (node.end_lineno or node.lineno) + 1))
     body = "".join(
         line
-        for line in handler_source.splitlines(keepends=True)
-        if not line.startswith(("from __future__ ", "from ..models."))
+        for number, line in enumerate(handler_source.splitlines(keepends=True), 1)
+        if number not in dropped
     )
     return f"{models_source}\n\n{body.lstrip()}"
 
