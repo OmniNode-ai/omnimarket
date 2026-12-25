@@ -41,14 +41,24 @@ descriptor:
   purity: pure
   idempotent: true
   timeout_ms: 500
-  runtime_profiles:
-    - main
+  runtime_profiles: []
 
+# Called in process by the contract topic graph tests; no bus topic reaches it, so
+# it declares the typed local invocation and no topic or runtime profile.
 runtime_dispatch:
-  command_topic: onex.cmd.omnimarket.command-topic-reader-check-requested.v1
+  addressable: false
+  invocation_mode: local
+  reason: Pure check; the contract topic graph tests call the handler in process and no bus topic reaches it.
+  external_trigger: The contract topic graph tests hand the graph facts to the handler.
   on_demand:
     command: uv run pytest tests/validators/test_contract_topic_graph.py -k command_topic_without_reader, whose whole-graph test calls this handler in process
     owner: OmniNode Platform Team
 
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+runtime_profiles: []
+
 metadata:
-  transport_type: kafka
+  transport_type: local
