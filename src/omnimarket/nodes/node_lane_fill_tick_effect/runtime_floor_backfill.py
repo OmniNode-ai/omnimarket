@@ -51,6 +51,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     LOADED_AT_PREFIX,
+    LaneQueueInputError,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill import (
     ModelFloorBackfillRequest,
@@ -67,6 +68,11 @@ from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_ti
     ProtocolOpenChangeStep,
     ProtocolQueueBackfill,
 )
+from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_history import (
+    JobHistoryReader,
+    ended_jobs,
+    record_read,
+)
 
 ALARM_CONDITION = "lane_fill_under_floor"
 ALARM_SUBJECT = "lab-fill"
@@ -74,6 +80,8 @@ STATE_FILE = "under-floor.json"
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
 #: The registry root that holds the clones a site is derived from.
 CLONES_ENV = "OMNI_HOME"
+#: The backfill's skips that the pass names line by line (OMN-28285).
+_NAMED_SKIPS = frozenset({"two-unchanged-jobs", "no-criteria"})
 _TICKET = re.compile(r"(?<![\w-])OMN-\d+")
 
 Deliver = Callable[[ModelLabAlarmDeliveryRequest], ModelLabAlarmDeliveryResult]
@@ -314,6 +322,7 @@ def floor_keeper(
     *,
     ends: datetime,
     open_changes_step: ProtocolOpenChangeStep | None = None,
+    job_history: JobHistoryReader | None = None,
 ) -> ProtocolFloorKeeper:
     """The floor step of one pass, which has until ``ends``.
 
@@ -397,6 +406,26 @@ def floor_keeper(
                 snapshot = None
                 deadline = f"skipped: the clone reads ran out of time at {cut_at}"
 
+        jobs: dict[str, Any] = {}
+        if snapshot is not None and job_history is not None:
+            try:
+                jobs = ended_jobs(
+                    job_history(
+                        now() - timedelta(seconds=settings.history_lookback_s),
+                        # The derivation keeps the time it needs, however slow the ledger is.
+                        min(
+                            settings.history_read_max_s,
+                            (derive_until - now()).total_seconds()
+                            - settings.derive_min_s,
+                        ),
+                    ),
+                    queue,
+                    settings.history_one_job_s,
+                )
+            except (LaneQueueInputError, OSError, ValueError, RuntimeError) as exc:
+                # With no history every line is derived, and the pass says why.
+                unread.append(f"job-history: {exc}"[:200])
+
         plan = decision.handle(
             ModelFloorPlanRequest(
                 reading=reading,
@@ -407,6 +436,7 @@ def floor_keeper(
                 queued_tickets=queued,
                 unread=tuple(unread),
                 repos=repos,
+                ended_jobs=jobs,
                 out_of_time=lambda: now() >= derive_until,
             )
         )
@@ -415,12 +445,19 @@ def floor_keeper(
 
         skipped: Counter[str] = Counter(plan.skipped)
         accepted: dict[str, str] = {}
+        named: list[str] = []
         open_changes = watcher_open_changes_reader(env)
         try:
             candidates: list[str] = []
             if plan.facts is not None:
                 derived = backfill.handle(plan.facts)
                 skipped.update(each.reason for each in derived.skipped)
+                named = [
+                    f"ticket={each.ticket} reason={each.reason}"
+                    + (f" line={each.row_id}" if each.row_id else "")
+                    for each in derived.skipped
+                    if each.reason in _NAMED_SKIPS
+                ]
                 candidates = [line.tsv for line in derived.lines]
             for line in candidates:
                 if len(accepted) >= reading.floor - reading.count:
@@ -436,6 +473,14 @@ def floor_keeper(
                 loaded = now().astimezone(UTC).strftime(_STAMP)
                 for lane in accepted:
                     queue.put_document(LOADED_AT_PREFIX + lane, loaded)
+                    cells = accepted[lane].split("\t")
+                    record_read(
+                        queue,
+                        lane,
+                        cells[1],
+                        cells[5].replace("\\n", "\n"),
+                        loaded,
+                    )
         except (OSError, ValueError, RuntimeError, NodeOverlayError) as exc:
             accepted = {}
             unread.append(f"lane-queue: {type(exc).__name__}: {exc}"[:200])
@@ -461,6 +506,7 @@ def floor_keeper(
             alarm=alarm,
             alarm_failure=failure,
             deadline=deadline,
+            skipped_lines=tuple(named),
         )
 
     return keep

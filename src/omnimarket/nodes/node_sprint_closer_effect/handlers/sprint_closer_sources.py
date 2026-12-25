@@ -29,6 +29,9 @@ from typing import Protocol, cast
 import yaml
 from pydantic import ValidationError
 
+from omnimarket.enums.enum_dod_verify_unresolved_cause import (
+    EnumDodVerifyUnresolvedCause,
+)
 from omnimarket.handlers.floor_projection.integration_rows import (
     newest_pass,
     read_integration_publications,
@@ -158,9 +161,52 @@ def _check_repositories(
     return tuple(dict.fromkeys(r.rstrip("/").split("/")[-1] for r in roots if r))
 
 
-def map_dod_checks(
-    state: dict[str, object],
-) -> tuple[str | None, str | None, tuple[ModelCheckResult, ...]]:
+class DodReading(tuple[str | None, str | None, tuple[ModelCheckResult, ...]]):
+    """(contract ref, contract error, checks) of one dod_verify run, and why that run could not read the ticket."""
+
+    unread_reason: str | None
+
+    def __new__(
+        cls,
+        contract_ref: str | None,
+        contract_error: str | None,
+        checks: tuple[ModelCheckResult, ...],
+        unread_reason: str | None = None,
+    ) -> DodReading:
+        reading = super().__new__(cls, (contract_ref, contract_error, checks))
+        reading.unread_reason = unread_reason
+        return reading
+
+
+def _state_unread_reason(state: Mapping[str, object]) -> str | None:
+    """Why dod_verify says it could not read the ticket: a check's cause, else the run's."""
+    raw = state.get("checks")
+    for item in raw if isinstance(raw, list) else []:
+        if (
+            isinstance(item, Mapping)
+            and item.get("status") == EnumEvidenceCheckStatus.SKIPPED
+            and item.get("unverifiable_cause")
+            == EnumEvidenceUnverifiableCause.TICKET_UNAVAILABLE
+        ):
+            detail = " ".join(str(item.get("message") or "").split())[:300]
+            return f"dod_verify could not read the ticket: {detail}"
+    if state.get("unresolved_cause") == EnumDodVerifyUnresolvedCause.TICKET_UNAVAILABLE:
+        return "dod_verify could not read the ticket: run cause ticket_unavailable"
+    return None
+
+
+def _unread_reason(reading: tuple[object, ...]) -> str | None:
+    """Why a reading that is final leaves the ticket unread; a ticket read still past its limit is one."""
+    reason = getattr(reading, "unread_reason", None)
+    if reason:
+        return str(reason)
+    for check in cast("tuple[ModelCheckResult, ...]", reading[2]):
+        if check.retry_cause is EnumCheckRetryCause.TICKET_READ_UNANSWERED:
+            return f"dod_verify could not read the ticket: {check.detail}"
+    return None
+
+
+def map_dod_checks(state: dict[str, object]) -> DodReading:
     """dod_verify's state JSON -> (contract ref, contract error, checks). verified is a pass, failed a fail."""
     raw = state.get("checks")
     checks: list[ModelCheckResult] = []
@@ -195,12 +241,17 @@ def map_dod_checks(
         )
     if checks and all(c.evidence_id == "contract" for c in checks):
         # dod_verify found no contract to run: its checks are absent, not failing.
-        return None, checks[0].detail or "dod_verify found no contract", ()
+        return DodReading(
+            None,
+            checks[0].detail or "dod_verify found no contract",
+            (),
+            _state_unread_reason(state),
+        )
     repo = state.get("contract_repository")
     sha = str(state.get("contract_commit_sha") or "")[:12]
     path = state.get("contract_repo_path")
     ref = f"{repo}@{sha}:{path}" if repo else None
-    return ref, None, tuple(checks)
+    return DodReading(ref, None, tuple(checks), _state_unread_reason(state))
 
 
 def read_seen_running(
@@ -246,14 +297,16 @@ NODE_ID = "node_linear_ticket_write_effect"
 CLOSED_STATES = frozenset({"Done", "Canceled", "Cancelled", "Duplicate"})
 STATE_FILE = "closer-comments.json"
 READ_ORDER_FILE = "closer-read-order.json"
+UNREAD_FILE = "closer-read-unread.json"
 
 
 @dataclass
 class TicketReadOrder:
     """Which tickets were read longest ago, so a run that stops at its budget is followed by one that starts there.
 
-    Each ticket read takes the next number. A ticket with no number (never read) comes first, then the lowest numbers,
-    so every ticket the last run did not reach is read before any ticket it did.
+    Each ticket read takes the next number. A ticket marked unread comes first, the one tried longest ago ahead; then a
+    ticket with no number (never read); then the lowest numbers, so every ticket the last run did not reach is read
+    before any ticket it did read.
     """
 
     state_dir: Path
@@ -268,7 +321,30 @@ class TicketReadOrder:
         return cast(dict[str, int], json.loads(path.read_text(encoding="utf-8")))
 
     def numbers(self) -> dict[str, int]:
-        return self._numbers()
+        """The number to sort each ticket by: an unread one below zero, so it precedes a ticket with no number (zero)."""
+        numbers = self._numbers()
+        unread = self._unread()
+        above = max(numbers.values(), default=0) + 1
+        return numbers | {i: numbers.get(i, 0) - above for i in unread}
+
+    def _unread(self) -> dict[str, int]:
+        """Each unread ticket and the number its refused read took."""
+        path = self.state_dir / UNREAD_FILE
+        if not path.is_file():
+            return {}
+        return cast(dict[str, int], json.loads(path.read_text(encoding="utf-8")))
+
+    def mark_unread(self, ticket_id: str) -> None:
+        with self._lock:
+            unread = self._unread()
+            unread[ticket_id] = self._numbers().get(ticket_id, 0)
+            write_state(self.state_dir / UNREAD_FILE, unread)
+
+    def mark_read(self, ticket_id: str) -> None:
+        with self._lock:
+            unread = self._unread()
+            if unread.pop(ticket_id, None) is not None:
+                write_state(self.state_dir / UNREAD_FILE, unread)
 
     def mark(self, ticket_id: str) -> None:
         with self._lock:
@@ -649,7 +725,7 @@ class LiveSprintCloserSources:
             before = time.monotonic()
             again = self.dod.run(ticket_id, deadline=deadline)
             longest = max(longest, time.monotonic() - before)
-            if not again[2]:
+            if not again[2] and not getattr(again, "unread_reason", None):
                 continue
             reading = again
         return reading, waited
@@ -707,14 +783,39 @@ class LiveSprintCloserSources:
             f"set Done did not read back as Done: the ticket reads {read_back or 'no state'}",
         )
 
+    def _unread(
+        self,
+        plan: ModelSprintCloserPlan,
+        ticket_id: str,
+        reason: str,
+        assignee: str | None = None,
+    ) -> ModelTicketOutcome:
+        """The ticket was not read: it is not judged, nothing is written, and the next run takes it first."""
+        logger.warning("%s: ticket not read: %s", ticket_id, reason)
+        if self.read_order:
+            self.read_order.mark_unread(ticket_id)
+        return ModelTicketOutcome(
+            ticket_id=ticket_id,
+            assignee=assignee,
+            verdict=EnumCloserVerdict.LEAVE,
+            action=EnumCloserAction.NO_CHANGE,
+            dry_run=plan.dry_run,
+            unread_reason=reason[:500],
+        )
+
     def run_ticket(
         self, plan: ModelSprintCloserPlan, ticket_id: str
     ) -> ModelTicketOutcome:
         started = time.monotonic()
-        # Marked before the read, so a ticket that fails every time does not stay first.
+        # Numbered before the read, so a ticket whose activity fails does not stay first.
         if self.read_order:
             self.read_order.mark(ticket_id)
-        issue = self.linear.read_issue(ticket_id)
+        try:
+            issue = self.linear.read_issue(ticket_id)
+        except RuntimeError as exc:
+            return self._unread(plan, ticket_id, str(exc))
+        if self.read_order:
+            self.read_order.mark_read(ticket_id)
         reading: tuple[str | None, str | None, tuple[ModelCheckResult, ...]] | None = (
             None
         )
@@ -722,7 +823,10 @@ class LiveSprintCloserSources:
             reading, waited = self._read_checks(plan, ticket_id, started)
             # A wait makes the first read of the ticket old: read it again before any write.
             if waited:
-                issue = self.linear.read_issue(ticket_id)
+                try:
+                    issue = self.linear.read_issue(ticket_id)
+                except RuntimeError as exc:
+                    return self._unread(plan, ticket_id, str(exc), issue.assignee)
         name = issue.assignee
         criteria, ticked = parse_criteria(issue.description)
         bodies = list(issue.comment_bodies)  # newest first
@@ -735,6 +839,9 @@ class LiveSprintCloserSources:
                 missing=(f"already {issue.state}",),
                 dry_run=plan.dry_run,
             )
+        unread_reason = _unread_reason(reading)
+        if unread_reason:
+            return self._unread(plan, ticket_id, unread_reason, name)
         contract_ref, contract_error, checks = reading
         if not checks and contract_error is None:
             contract_error = "dod_verify reported no checks"

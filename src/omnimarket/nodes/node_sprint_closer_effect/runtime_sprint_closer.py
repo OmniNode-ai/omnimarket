@@ -347,6 +347,7 @@ def main(argv: list[str] | None = None) -> int:
         ).model_dump_json()
         + "\n"
     )
-    # a ticket whose close attempt raised stays open: the run says so in its exit code
+    # a ticket whose close attempt raised or that was not read stays open: the run says so in its exit code
     # an unread list read no ticket, which is a failed run too
-    return 1 if failed or selection.list_unread else 0
+    unread = selection.list_unread or any(o.unread_reason for o in outcomes)
+    return 1 if failed or unread else 0
