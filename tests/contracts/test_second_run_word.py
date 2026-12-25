@@ -187,7 +187,7 @@ def _idempotent_word(node: str) -> object:
 async def test_second_run_two_nodes_slack_publish(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    service = _StubTransport()
+    service: Any = _StubTransport()
     request = ModelSlackPublish(
         channel="C012AB3CD",
         text="one message",
@@ -196,7 +196,7 @@ async def test_second_run_two_nodes_slack_publish(
     )
     for state in ("first", "second"):
         monkeypatch.setenv("ONEX_STATE_ROOT", str(tmp_path / state))
-        handler = HandlerSlackPublishEffect(transport=service)  # type: ignore[arg-type]
+        handler = HandlerSlackPublishEffect(transport=service)
         assert (await handler.handle(request)).success
 
     assert service.call_count == 2
