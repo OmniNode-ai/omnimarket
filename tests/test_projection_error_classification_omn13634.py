@@ -128,7 +128,7 @@ class TestClassifyProjectionError:
     # tests/test_omn15905_delegation_projection_writer_seam.py) raised
     # ``asyncpg.exceptions.DataError`` on the live delegation-writer INSERT.
     # Before this fix, ``DataError`` fell through to the RECOVERABLE default
-    # (it subclasses ``PostgresError``, already in ``_RECOVERABLE_TYPES``) --
+    # (it subclasses ``PostgresError``, which is otherwise retried) --
     # a deterministic, permanent per-event failure was retried forever
     # (10/10 retries, then CrashLoopBackOff), never reaching the DLQ.
     #

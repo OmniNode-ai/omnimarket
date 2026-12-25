@@ -275,14 +275,17 @@ class HandlerProjectionSavings:
         """UPSERT a single savings estimate event."""
         now = datetime.now(tz=UTC).isoformat()
         event_timestamp = event.event_timestamp.astimezone(UTC).isoformat()
+        local_cost_usd, cloud_cost_usd, savings_usd = stored_savings_amounts(
+            event.local_cost_usd, event.cloud_cost_usd
+        )
         row: dict[str, object] = {
             "event_timestamp": event_timestamp,
             "session_id": event.session_id,
             "model_local": event.model_local,
             "model_cloud_baseline": event.model_cloud_baseline,
-            "local_cost_usd": event.local_cost_usd,
-            "cloud_cost_usd": event.cloud_cost_usd,
-            "savings_usd": event.savings_usd,
+            "local_cost_usd": local_cost_usd,
+            "cloud_cost_usd": cloud_cost_usd,
+            "savings_usd": savings_usd,
             "repo_name": event.repo_name,
             "machine_id": event.machine_id,
             "created_at": now,

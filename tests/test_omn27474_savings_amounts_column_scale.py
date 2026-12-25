@@ -15,12 +15,23 @@ cluster whose address the fixture publishes as ``INTEGRATION_POSTGRES_DSN``.
 
 from __future__ import annotations
 
+import json
 import os
+from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
+from types import SimpleNamespace
 from typing import Any
 
+import asyncpg
 import pytest
 
+from omnimarket.nodes.node_projection_savings.handlers import (
+    handler_projection_savings,
+)
+from omnimarket.nodes.node_projection_savings.handlers.handler_projection_savings import (
+    HandlerProjectionSavings,
+    ModelSavingsEstimatedEvent,
+)
 from omnimarket.nodes.node_projection_savings.handlers.handler_savings import (
     SavingsProjectionRunner,
 )
@@ -110,6 +121,107 @@ async def test_writer_binds_amounts_the_table_accepts() -> None:
         _as_stored(Decimal(str(value))) for value in adapter.inserted[4:7]
     )
     assert savings == cloud - local
+
+
+class _RefusesFirstRow(_RecordingAdapter):
+    """The database refuses the first savings row under its own table rule."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.inserts = 0
+
+    async def execute(self, sql: str, *params: object, **kwargs: object) -> list[Any]:
+        if "INSERT INTO savings_estimates" in sql:
+            self.inserts += 1
+            if self.inserts == 1:
+                raise asyncpg.exceptions.CheckViolationError(
+                    'new row for relation "savings_estimates" violates check '
+                    'constraint "savings_estimates_amounts_match"'
+                )
+        return await super().execute(sql, *params, **kwargs)
+
+
+class _RecordingConsumer:
+    def __init__(self) -> None:
+        self.committed: list[int] = []
+
+    async def commit(self, offsets: dict[Any, int]) -> None:
+        self.committed.extend(offsets.values())
+
+
+@pytest.mark.unit
+async def test_refused_row_is_set_aside_and_the_next_event_projects() -> None:
+    published: list[tuple[str, bytes]] = []
+
+    async def _publish(topic: str, value: bytes) -> None:
+        published.append((topic, value))
+
+    runner = SavingsProjectionRunner(publish_fn=_publish)
+    adapter = _RefusesFirstRow()
+    consumer = _RecordingConsumer()
+    runner._db = adapter  # type: ignore[assignment]
+    runner._consumer = consumer  # type: ignore[assignment]
+
+    async def _house_tenant(_data: dict[str, object]) -> str:
+        return str(HOUSE_TENANT_UUID)
+
+    runner._resolve_row_tenant = _house_tenant  # type: ignore[assignment]
+    value = json.dumps(_canonical_payload(FIRST)).encode("utf-8")
+
+    for offset in (0, 1):
+        await runner._handle_message(
+            SimpleNamespace(
+                topic=CANONICAL_TOPIC, partition=0, offset=offset, value=value
+            )
+        )
+
+    assert consumer.committed == [1, 2]
+    assert adapter.inserts == 2
+    dead = [
+        json.loads(body)
+        for topic, body in published
+        if topic.endswith("projection-savings-malformed.v1")
+    ]
+    assert len(dead) == 1
+    assert "savings_estimates_amounts_match" in dead[0]["failure_reason"]
+    assert dead[0]["source_offset"] == 0
+    assert dead[0]["original_message"]["correlation_id"] == RUN
+
+
+class _UpsertRecorder:
+    def __init__(self) -> None:
+        self.rows: list[dict[str, object]] = []
+
+    def upsert(self, _table: str, _key: str, row: dict[str, object]) -> bool:
+        self.rows.append(row)
+        return True
+
+
+@pytest.mark.unit
+def test_estimated_event_handler_stores_amounts_at_column_scale(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        handler_projection_savings,
+        "sync_house_tenant_write_uuid",
+        lambda _db, **_kwargs: str(HOUSE_TENANT_UUID),
+    )
+    event = ModelSavingsEstimatedEvent(
+        event_timestamp=datetime(2026, 1, 2, tzinfo=UTC),
+        session_id="00000000-0000-0000-0000-000000000001",
+        model_local="example/small-model",
+        model_cloud_baseline="example/baseline-model",
+        local_cost_usd=Decimal("0.0000125"),
+        cloud_cost_usd=Decimal("0.000100"),
+        savings_usd=Decimal("0.0000875"),
+    )
+    db = _UpsertRecorder()
+
+    HandlerProjectionSavings().project(event, db)  # type: ignore[arg-type]
+
+    (row,) = db.rows
+    assert row["local_cost_usd"] == Decimal("0.000013")
+    assert row["savings_usd"] == Decimal("0.000087")
 
 
 @pytest.mark.integration
