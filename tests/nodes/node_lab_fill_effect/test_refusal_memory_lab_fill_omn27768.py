@@ -264,8 +264,11 @@ class LedgerRows:
         window_hours: int,
         kinds: tuple[str, ...] = (),
         lanes: tuple[str, ...] = (),
+        ticket: str = "",
     ) -> tuple[str, ...]:
-        return tuple(x for x in self.lines if x.split(" | ")[1] in kinds)
+        return tuple(
+            x for x in self.lines if x.split(" | ")[1] in kinds and ticket in x
+        )
 
 
 def _ledger(kind: str, at: str, lane: str = "lane-holder-1") -> str:

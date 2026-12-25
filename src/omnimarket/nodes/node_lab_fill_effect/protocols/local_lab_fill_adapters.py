@@ -559,11 +559,6 @@ class LocalMergedWork:
                 return found
         return ()
 
-    def ended_lanes(self, ticket: str) -> Sequence[str]:
-        """Every lane that wrote a TERMINAL for the ticket in the node's window."""
-        rows = self._terminal_rows_in(ticket, LAB_FILL_PORTS_WINDOW_HOURS)
-        return sorted({t.lane for t in rows})
-
     def _terminal_rows_in(
         self, ticket: str, window_hours: int
     ) -> tuple[ModelLabFillTerminalRow, ...]:
@@ -577,15 +572,17 @@ class LocalMergedWork:
         )
 
     def ended_lanes(self, ticket: str) -> Sequence[str]:
+        """Every lane whose newest CLAIM or TERMINAL for the ticket in the node's window is a TERMINAL."""
         try:
             rows = self._rows.rows(
                 reader=LAB_FILL_PORTS_READER,
                 window_hours=LAB_FILL_PORTS_WINDOW_HOURS,
                 kinds=("CLAIM", "TERMINAL"),
+                ticket=ticket,
             )
         except LedgerReadError as exc:
             raise LabFillPortError(f"ledger unreadable: {exc}") from exc
-        return ended_lanes_from_ledger(rows, ticket)
+        return list(ended_lanes_from_ledger(rows, ticket))
 
     def repo_hook_ids(self, repo: str) -> Sequence[str]:
         if self._history is None:
