@@ -34,6 +34,7 @@ from omnimarket.nodes.node_prod_runtime_argocd_sync_effect.models import (
     ModelMainMergeReceipt,
     ModelStagingGreenReport,
     ModelSyncTarget,
+    ModelSyncWait,
 )
 from omnimarket.nodes.node_prod_runtime_argocd_sync_effect.protocols import (
     FactUnavailableError,
@@ -42,6 +43,55 @@ from omnimarket.nodes.node_prod_runtime_argocd_sync_effect.protocols import (
 SEED_IMAGE_PATH = "/spec/template/spec/containers/0/image"
 _BAD_POD_REASONS = ("CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull", "Error")
 _BAR_REVISION = re.compile(r'^BAR_REVISION\s*=\s*"([^"]+)"', re.MULTILINE)
+
+
+def read_sync_state(status: Mapping[str, Any], revision: str) -> ModelSyncWait:
+    """Classify one Argo application status into a settled verdict.
+
+    Argo reports an application OutOfSync while any tracked resource is absent
+    from the declared tree and awaits pruning. A superseded resource never
+    prunes itself, so an application-level ``Synced`` can be permanently out of
+    reach and waiting on it fails a rollout that in fact landed (OMN-28219).
+    The deployed set is what matters: a resource that is out of sync only
+    because it awaits pruning is recorded and does not block.
+    """
+    operation: Any = status.get("operationState") or {}
+    phase = operation.get("phase")
+    sync: Any = status.get("sync") or {}
+    sync_status = sync.get("status")
+    health_status = (status.get("health") or {}).get("status")
+    synced_revision = (operation.get("syncResult") or {}).get("revision")
+
+    blocking: list[str] = []
+    prunable: list[str] = []
+    for resource in status.get("resources") or []:
+        if not isinstance(resource, Mapping):
+            continue
+        if resource.get("status") == "Synced":
+            continue
+        if resource.get("status") is None:
+            continue
+        name = f"{resource.get('kind') or '?'}/{resource.get('name') or '?'}"
+        if resource.get("requiresPruning"):
+            prunable.append(name)
+        else:
+            blocking.append(name)
+
+    settled = (
+        phase == "Succeeded"
+        and synced_revision == revision
+        and health_status == "Healthy"
+        and not blocking
+    )
+    return ModelSyncWait(
+        settled=settled,
+        phase=phase,
+        sync_status=sync_status,
+        health_status=health_status,
+        synced_revision=synced_revision,
+        blocking=tuple(blocking),
+        prunable=tuple(prunable),
+    )
 
 
 def run_command(args: Sequence[str], *, timeout: int) -> tuple[int, str]:
@@ -416,23 +466,18 @@ class KubectlArgoApplication:
             json.dumps(operation),
         )
 
-    def wait_synced(self, revision: str, timeout_seconds: int) -> bool:
+    def wait_synced(self, revision: str, timeout_seconds: int) -> ModelSyncWait:
         deadline = time.monotonic() + timeout_seconds
+        reading = ModelSyncWait(settled=False)
         while time.monotonic() < deadline:
             status: Any = (self.read_application() or {}).get("status") or {}
-            operation = status.get("operationState") or {}
-            phase = operation.get("phase")
-            if phase in {"Failed", "Error"}:
-                return False
-            if (
-                phase == "Succeeded"
-                and (operation.get("syncResult") or {}).get("revision") == revision
-                and (status.get("sync") or {}).get("status") == "Synced"
-                and (status.get("health") or {}).get("status") == "Healthy"
-            ):
-                return True
+            reading = read_sync_state(status, revision)
+            if reading.phase in {"Failed", "Error"}:
+                return reading
+            if reading.settled:
+                return reading
             time.sleep(self._poll)
-        return False
+        return reading
 
 
 __all__ = [
@@ -447,5 +492,6 @@ __all__ = [
     "SystemClock",
     "TreeCheckout",
     "load_target",
+    "read_sync_state",
     "run_command",
 ]

@@ -89,6 +89,7 @@ from .alarm_io import (
     BusAlarmLedger,
     count_healthy_tick,
     lab_wide_sends,
+    log_tails,
     one_line,
     read_controller,
     read_deliveries,
@@ -117,7 +118,9 @@ from .closer_record_reader import (
     receipt_record_at,
 )
 from .command_drainer_watch import CommandDrainerWatchProbe
+from .decision_pin import DECISION_PIN, pin_row, pin_summary, read_decision_pin
 from .drainer_watch import DrainerWatchProbe
+from .failed_delivery import FAILED_DELIVERY, DeliveryReader, raise_failed_deliveries
 from .host_conditions import (
     DAILY_BACKUP,
     FAILED_UNITS,
@@ -156,7 +159,7 @@ RESULTS = "throughput-results"
 CONTROLLER_MERGES = "controller-merges"
 HOUR = timedelta(hours=1)
 # Alarms that read the whole lab: every host decides the same one, so one declared host sends it (OMN-24562).
-LAB_WIDE = frozenset({QUIET, RESULTS, SETTINGS_WAIT, DAILY_BACKUP})
+LAB_WIDE = frozenset({QUIET, RESULTS, SETTINGS_WAIT, DAILY_BACKUP, FAILED_DELIVERY})
 DRAINER = "drainer-dead"
 JOB_EXIT = "job-exit"
 INSTALL_FAILURE = "install-failure"
@@ -167,7 +170,6 @@ _JOB_EXIT = re.compile(r"^\s*last exit code\s*=\s*(-?\d+)\s*$", re.MULTILINE)
 _JOB_INTERVAL = re.compile(r"^\s*run interval\s*=\s*(\d+) seconds\s*$", re.MULTILINE)
 _JOB_STDOUT = re.compile(r"^\s*stdout path\s*=\s*(\S.*?)\s*$", re.MULTILINE)
 _JOB_STDERR = re.compile(r"^\s*stderr path\s*=\s*(\S.*?)\s*$", re.MULTILINE)
-_LOG_TAIL_LINES = 60
 _HOST_CELL = re.compile(r"^h\d+$")
 # A host timer (host-drift) writes drift-pass rows that name its host. It runs no session, so it
 # sends no hook event; its rows are not lanes and prove nothing about capture (OMN-22778). A
@@ -201,32 +203,6 @@ def _minutes(now: datetime, at: datetime | None) -> str:
     return "absent" if at is None else f"{(now - at).total_seconds() / 60:.0f}m"
 
 
-def _log_tails(episode: ModelJobExitEpisode, uid: int) -> str:
-    """The last lines of the job's stdout and stderr logs, quoted for a lane on another host."""
-    parts: list[str] = []
-    for name, raw in (("stdout", episode.stdout_path), ("stderr", episode.stderr_path)):
-        if not raw:
-            continue
-        path = Path(raw)
-        try:
-            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError as exc:
-            parts.append(
-                f"{name} ({path}) could not be read: {one_line(exc, 'unreadable')}\n"
-            )
-            continue
-        tail = "\n".join(lines[-_LOG_TAIL_LINES:])
-        parts.append(
-            f"{name} ({path}), last {_LOG_TAIL_LINES} lines:\n\n```text\n{tail}\n```\n"
-        )
-    if not parts:
-        return (
-            f"launchd names no stdout or stderr path; read `launchctl print "
-            f"gui/{uid}/{episode.label}` for the job's paths.\n"
-        )
-    return "\n".join(parts)
-
-
 # Gates the controller holds a PR on because the PR itself has to change; lower-case substrings of a deferral's detail.
 _PR_ROUTE_GATES = ("criteria_drift", "needs-proof", "needs proof")
 
@@ -248,10 +224,12 @@ class HandlerSilentFailureAlarm:
         ledger: ProtocolAlarmLedger | None = None,
         policy_source: PostPolicySource | None = None,
         writer_wait: WriterWait | None = None,
+        delivery_reader: DeliveryReader | None = None,
     ) -> None:
         options = options or ModelSilentFailureAlarmOptions.from_environment()
         self._options = options
         self._writer_wait = writer_wait
+        self._delivery_reader = delivery_reader
         # The post policy is read from the settings store; the options hold only its bootstrap default (OMN-24562).
         self._policy_source = policy_source or PostPolicySource(options.post_policy)
         self._ledger: ProtocolAlarmLedger = ledger or BusAlarmLedger()
@@ -472,6 +450,7 @@ class HandlerSilentFailureAlarm:
             if options.watch_daily_backup
             else None
         )
+        pin_alarm = read_decision_pin(options, warnings)
 
         alarms: list[str] = []
         rows: list[str] = []
@@ -489,6 +468,7 @@ class HandlerSilentFailureAlarm:
             DAILY_BACKUP: "UNCONFIGURED"
             if backup_alarm is None
             else backup_alarm.state,
+            DECISION_PIN: pin_alarm.state,
         }
         raising = (
             (
@@ -555,6 +535,7 @@ class HandlerSilentFailureAlarm:
                 "" if backup_alarm is None else backup_alarm.alert_text,
                 "daily_backup",
             ),
+            pin_row(pin_alarm),
         )
         alarm_hosts = {QUIET: set(quiet.quiet_hosts), DRAINER: {self._drainer_host()}}
         # A condition that ended is resolved only when its own decision reads it healthy; an
@@ -570,6 +551,7 @@ class HandlerSilentFailureAlarm:
             SETTINGS_WAIT: settings.state == "ANSWERING",
             failed_units: units_alarm.state == "LIVE",
             DAILY_BACKUP: backup_alarm is not None and backup_alarm.state == "BACKED",
+            DECISION_PIN: pin_alarm.state == "CURRENT",
         }
         open_notes: list[str] = []
         resolved: list[str] = []
@@ -669,6 +651,7 @@ class HandlerSilentFailureAlarm:
                 SETTINGS_WAIT: settings.state,
                 failed_units: units_alarm.state,
                 DAILY_BACKUP: verdicts[DAILY_BACKUP],
+                DECISION_PIN: pin_alarm.state,
             }[name]
             row = f"{_stamp(now)} | {cells}"
             alarms.append(name)
@@ -710,6 +693,23 @@ class HandlerSilentFailureAlarm:
                         "recorded_at": _stamp(now),
                         "attempts": 1,
                     }
+        verdicts[FAILED_DELIVERY] = raise_failed_deliveries(
+            now,
+            request.apply,
+            sends_lab_wide,
+            options=options,
+            reader=self._delivery_reader,
+            ledger=self._ledger,
+            deliver=self._deliver,
+            say_recovered=self._say_recovered,
+            opened=opened,
+            pending=pending,
+            delivered_log=delivered_log,
+            alarms=alarms,
+            rows=rows,
+            raised_now=raised_now,
+            warnings=warnings,
+        )
         retried = (
             self._retry_pending(now, pending, delivered_log, raised_now, warnings)
             if request.apply
@@ -960,6 +960,7 @@ class HandlerSilentFailureAlarm:
             f"drainer={verdicts[DRAINER]} drainer_repair={drainer_repair} "
             f"closer_staleness={verdicts[CLOSER]} closer_age={closer.age_seconds if closer.age_seconds is not None else 'none'} "
             f"settings_wait={verdicts[SETTINGS_WAIT]} "
+            f"delivery_results={verdicts[FAILED_DELIVERY]} "
             f"trend_age={_minutes(now, trend_at)} "
             f"job_exit={job_state} failing={','.join(jobs.failing) or 'none'} "
             f"episodes_opened={len(jobs.opened)} pushed={len(jobs.push)} "
@@ -975,6 +976,7 @@ class HandlerSilentFailureAlarm:
                 else ""
             )
             + ("" if backup_alarm is None else f" daily_backup={backup_alarm.state}")
+            + pin_summary(options, pin_alarm)
         )
         return ModelSilentFailureAlarmResult(
             request_id=request.request_id,
@@ -1283,7 +1285,7 @@ class HandlerSilentFailureAlarm:
                 f"Label: {episode.label}\n"
                 f"Cause: {episode.cause}\n"
                 f"streak: {episode.streak}\nlast exit: {episode.last_exit}\n\n"
-                f"{_log_tails(episode, options.uid)}\n"
+                f"{log_tails(episode, options.uid)}\n"
                 f"{task}; "
                 f"cite episode={episode.episode} in your CLAIM. A cause that lives only on the "
                 f"operator host (a credential, a login, a missing file) is reported in your final "
@@ -1439,7 +1441,7 @@ class HandlerSilentFailureAlarm:
                     )
             elif row.row_type == "FRICTION" and row.token("lane") == LANE:
                 kind = row.token("class") or ""
-                if kind == JOB_EXIT:
+                if kind in (JOB_EXIT, FAILED_DELIVERY):
                     continue
                 family = (
                     kind
@@ -1453,6 +1455,7 @@ class HandlerSilentFailureAlarm:
                         CLOSER,
                         SETTINGS_WAIT,
                         DAILY_BACKUP,
+                        DECISION_PIN,
                     )
                     or kind.startswith(f"{FAILED_UNITS}-")
                     else PLACEMENT

@@ -1,9 +1,9 @@
 ---
 name: node_create_ticket
-contract_version: {major: 1, minor: 0, patch: 0}
+contract_version: {major: 1, minor: 1, patch: 0}
 node_type: compute
 runtime_profiles: [main]
-node_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 1, patch: 0}
 
 description: >
   The one Linear ticket node (OMN-20595): create, read, comment, transition, clear_project and
@@ -126,6 +126,21 @@ inputs:
     description: "Seconds one ticket's read may take in a read_batch before that ticket is marked unread"
     required: false
     default: 30.0
+  max_age_s:
+    type: float
+    description: "read and read_batch: above zero, a kept copy no older than this answers with no Linear request, up to the settings store's ceiling"
+    required: false
+    default: 0
+  readback_attempts:
+    type: int
+    description: "transition to a completed state: reads of the new state and history before the write is unconfirmed"
+    required: false
+    default: 5
+  readback_delay_s:
+    type: float
+    description: "transition to a completed state: seconds between those reads"
+    required: false
+    default: 2.0
   criterion_label:
     type: str
     description: "Criterion label such as AC3 (append_criteria)"
@@ -225,6 +240,12 @@ integrations:
   linear:
     graphql_url_ref: linear.graphql_url
 
+# OMN-27938: the most tickets one read_batch reads at once. The settings store's node_create_ticket record
+# (read_batch_max_concurrent_reads) replaces it. A rate-limit answer ends the batch's calls, so this is
+# also the most calls already in flight when that answer arrives.
+read_batch:
+  max_concurrent_reads: 8
+
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.create-ticket-start.v1
@@ -246,3 +267,9 @@ runtime_dispatch:
 # No node contract subscribes to these; they leave the ONEX node graph here.
 externally_consumed_topics:
   - onex.evt.omnimarket.create-ticket-completed.v1
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run creates a second ticket."

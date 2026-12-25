@@ -580,7 +580,10 @@ def test_declared_env_file_default_is_the_operator_env_file() -> None:
 def test_superuser_env_file_declared_cell_reaches_every_reconcile_script(
     monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
-    """The reconcile node's contract declaration carries the cell to every script it sends, per mode."""
+    """The reconcile node's contract declaration carries the cell to every script it sends, per mode.
+
+    The cell serves a broker run by docker on the broker host; a Kubernetes target ignores it, so the target is removed.
+    """
     real_contract = reconcile.contract
     declared = real_contract()["broker_acl_declaration"]["superuser_env_file"]
     assert declared == "~/.omnibase/.env"  # the shipped declaration
@@ -590,6 +593,7 @@ def test_superuser_env_file_declared_cell_reaches_every_reconcile_script(
         loaded["broker_acl_declaration"]["superuser_env_file"] = (
             "/srv/custom/operator.env"
         )
+        del loaded["broker_acl_declaration"]["broker_kubernetes"]
         return loaded
 
     remote = FakeRemote()

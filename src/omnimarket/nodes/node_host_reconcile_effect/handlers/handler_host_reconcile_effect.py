@@ -49,6 +49,9 @@ from omnimarket.models.model_host_reconcile import (
     ModelSurfaceUncoveredFact,
     ModelSurfaceUnhealthyFact,
 )
+from omnimarket.nodes.node_host_installer_registry_units.handlers.required_inputs import (
+    units_missing_inputs,
+)
 from omnimarket.nodes.node_host_reconcile_effect.protocols import (
     ProtocolHostReconcileEvaluator,
     ProtocolHostReconcileEventPublisher,
@@ -264,6 +267,8 @@ class _ReconcilePass:
         self.diagnostics: list[str] = []
         self.floor_stamped = False
         self.pinned: list[ModelPinnedTreeRow] = []
+        # Installed units that lack a required input (OMN-27963).
+        self.missing_inputs: list[str] = []
         # Set when `finish` has sent the surface-failure alert, so a failure row never alerts twice.
         self.alerted = False
         self.child: subprocess.Popen[str] | None = None
@@ -978,6 +983,29 @@ class _ReconcilePass:
 
         return ancestor(start, observed) and ancestor(observed, now)
 
+    def declared_branch_commit(self) -> str | None:
+        """Commit of the live declared branch install, or None.
+
+        The reader ships with omnibase_infra releases after 0.38.107, so it is imported here rather than at module
+        load: with an older release this node still imports, and judges the venv against the clone head.
+        """
+        reader = "omnibase_infra.handlers.venv_atomic_install.dispatch_branch_install"
+        try:
+            from omnibase_infra.handlers.venv_atomic_install.dispatch_branch_install import (
+                read_live,
+            )
+        except ModuleNotFoundError as exc:
+            if exc.name != reader:
+                raise
+            self.say(
+                f"venv:omnimarket: the installed omnibase_infra has no {reader}; judged against the clone head"
+            )
+            return None
+        declared, _ = read_live(
+            self.root, int(time.time()), self.request.step_timeout_s
+        )
+        return None if declared is None else declared.commit
+
     def venvs(self, governed: list[str]) -> Path | None:
         venv = Path(self.request.dispatch_venv or self.root / ".onex-dispatch-venv")
         sp = self.site_packages(venv)
@@ -1041,6 +1069,11 @@ class _ReconcilePass:
                     if self.passed_through(market, observed, head_at_start, head_now)
                     else head_now
                 )
+                # A live declared branch install is the venv tool's own pin target (OMN-27896), so it is this
+                # reconcile's target too. Expired, merged or unreadable declarations leave the clone head.
+                declared = self.declared_branch_commit()
+                if declared is not None:
+                    target = declared
                 self.movement("venv:omnimarket", before_commit, observed, target)
         if sp is not None:
             lock_fact = venv_build_lock_fact(
@@ -1445,16 +1478,32 @@ class _ReconcilePass:
             if row.action != "rerendered":
                 self.say(trees.drift_line(tree, revision, facts, row.action))
 
+    def required_input_pass(self) -> None:
+        """Refuse by name, before its next run, each installed unit that lacks a required input (OMN-27963)."""
+        home = self.env.get("HOME", "")
+        if not home:
+            self.say("WARNING: HOME is unset; installed unit inputs were not read")
+            return
+        for unit, names in units_missing_inputs(self.root, Path(home)):
+            self.missing_inputs.append(unit)
+            self.say(
+                f"REFUSED MISSING-INPUT unit={unit} names={','.join(names)}: the installed unit lacks a required "
+                "input and its next run will refuse; install it again with the input declared"
+            )
+
     def run_pinned_trees(self) -> ModelHostReconcileRunResult:
         """The pinned tree pass alone, for a host whose scheduled reconciler runs another command.
 
         It never takes the host lock, so it cannot make that reconciler skip its run; while a live
         reconcile holds the lock it changes nothing (exit 4). The installer locks each unit itself.
         """
-        code: Literal[0, 3, 4] = 0
+        code: Literal[0, 2, 3, 4] = 0
         try:
             self.report_holder()
             self.pinned_tree_pass()
+            self.required_input_pass()
+            if self.missing_inputs:
+                code = 2
         except ReconcileStopError as exc:
             self.say(exc.detail)
             code = 4 if exc.code == 4 else 3
@@ -1507,7 +1556,10 @@ class _ReconcilePass:
             sp = self.venvs(governed)
             self.guards()
             self.pinned_tree_pass()
+            self.required_input_pass()
             code: Literal[0, 2, 3, 4, 5, 6] = self.finish(governed, sp)
+            if self.missing_inputs and code == 0:
+                code = 2
         except (OSError, ValueError, SyntaxError, yaml.YAMLError) as exc:
             self.record_partial_decisions()
             self.say(f"INDETERMINATE: {exc}")
@@ -1525,7 +1577,9 @@ class _ReconcilePass:
             host=self.host,
             correlation_id=self.request.correlation_id,
             surfaces=tuple(self.surfaces),
-            diagnostics=trees.downgrade_verdict(self.diagnostics, self.pinned),
+            diagnostics=trees.downgrade_verdict(
+                self.diagnostics, self.pinned, self.missing_inputs
+            ),
             floor_stamped=self.floor_stamped,
             pinned_trees=tuple(self.pinned),
         )

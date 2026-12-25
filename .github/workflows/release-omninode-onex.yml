@@ -105,6 +105,50 @@ jobs:
             pytest -c /dev/null --noconftest -p no:cacheprovider \
             tests/unit/cli/test_help_words_on_pinned_core_omn26620_a30.py
 
+      # OMN-28288: install the built wheel in a clean ubuntu:24.04 and run one
+      # unconfigured `onex delegate` under the C13 zero-provider trace. A connect
+      # off the machine or a name lookup stops the release before the upload.
+      # Reading its own account record is not a lookup. No model server.
+      - name: Refuse a wheel that calls or looks up outside the machine
+        run: |
+          EVIDENCE="$RUNNER_TEMP/zero-provider"
+          mkdir -p "$EVIDENCE"
+          cat > "$RUNNER_TEMP/zero-provider.sh" <<'IN_CONTAINER'
+          set -eu
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends ca-certificates strace >/dev/null
+          export UV_TOOL_DIR=/opt/tools UV_TOOL_BIN_DIR=/opt/bin UV_PYTHON_INSTALL_DIR=/opt/python
+          uv tool install -q --python 3.12 /dist/*.whl
+          mkdir -p /root/customer /root/work
+          cd /root/work
+          traced() {
+            out="$1"
+            shift
+            env -i HOME=/root/customer PATH=/opt/bin:/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 TERM=dumb \
+              strace -f -qq -e trace=connect,openat -o "/evidence/$out.strace" -- "$@"
+          }
+          set +e
+          traced unconfigured /opt/bin/onex delegate "Summarize: the sky is blue." --json >/evidence/unconfigured.stdout
+          echo "$?" >/evidence/unconfigured.rc
+          set -e
+          py=/opt/tools/omninode-onex/bin/python
+          traced outbound_control "$py" -c "import socket; s = socket.socket(); s.settimeout(5); s.connect_ex(('1.1.1.1', 443))"
+          traced name_lookup_control "$py" -c "import socket
+          try:
+              socket.getaddrinfo('c13.invalid', 80)
+          except OSError:
+              pass"
+          traced account_lookup_control "$py" -c "import os, pwd; pwd.getpwuid(os.getuid())"
+          IN_CONTAINER
+          docker run --rm \
+            -v "$PWD/dist:/dist:ro" \
+            -v "$(command -v uv):/usr/local/bin/uv:ro" \
+            -v "$RUNNER_TEMP/zero-provider.sh:/zero-provider.sh:ro" \
+            -v "$EVIDENCE:/evidence" \
+            ubuntu:24.04 bash /zero-provider.sh
+          uv run --frozen python -m omnimarket.nodes.node_delegation_check_probe_effect.runtime_release_zero_provider --evidence-dir "$EVIDENCE"
+
       # --check-url skips files already on PyPI, so a rerun is idempotent.
       - name: Publish to PyPI
         run: |

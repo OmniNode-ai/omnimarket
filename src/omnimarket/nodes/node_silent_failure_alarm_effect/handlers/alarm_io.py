@@ -20,7 +20,10 @@ from omnimarket.handlers.ledger_rows_via_node import (
     read_ledger_rows_range_via_node,
     read_ledger_rows_via_node,
 )
-from omnimarket.models.silent_failure_alarm import ModelJobExitStreak
+from omnimarket.models.silent_failure_alarm import (
+    ModelJobExitEpisode,
+    ModelJobExitStreak,
+)
 from omnimarket.nodes.node_silent_failure_alarm_compute import host_id
 
 CONTROLLER_STALE = timedelta(minutes=20)
@@ -28,6 +31,7 @@ CONTROLLER_STALE = timedelta(minutes=20)
 READER = "silent-failure-alarm"
 ALARM_LANE = "silent-failure-alarm"
 LEDGER_COMMAND_ENV = "ONEX_WORK_LEDGER_COMMAND"
+_LOG_TAIL_LINES = 60
 APPEND_NAMESPACE = uuid.UUID("3b0f5a52-6a53-4d3b-9d0e-5f7f4a0c9e21")
 
 
@@ -35,6 +39,32 @@ def one_line(value: object, fallback: str) -> str:
     return (
         " ".join(str(value).replace("\r", " ").replace("\n", " ").split()) or fallback
     )
+
+
+def log_tails(episode: ModelJobExitEpisode, uid: int) -> str:
+    """The last lines of the job's stdout and stderr logs, quoted for a lane on another host."""
+    parts: list[str] = []
+    for name, raw in (("stdout", episode.stdout_path), ("stderr", episode.stderr_path)):
+        if not raw:
+            continue
+        path = Path(raw)
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError as exc:
+            parts.append(
+                f"{name} ({path}) could not be read: {one_line(exc, 'unreadable')}\n"
+            )
+            continue
+        tail = "\n".join(lines[-_LOG_TAIL_LINES:])
+        parts.append(
+            f"{name} ({path}), last {_LOG_TAIL_LINES} lines:\n\n```text\n{tail}\n```\n"
+        )
+    if not parts:
+        return (
+            f"launchd names no stdout or stderr path; read `launchctl print "
+            f"gui/{uid}/{episode.label}` for the job's paths.\n"
+        )
+    return "\n".join(parts)
 
 
 @dataclass(frozen=True)

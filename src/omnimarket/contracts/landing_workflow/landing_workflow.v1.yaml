@@ -139,10 +139,15 @@ steps:
     node: node_pr_landing_ledger_relay_effect
     command_topic: onex.cmd.omnimarket.pr-landing-ledger-relay-requested.v1
     role: replaces the controller's post-decision ledger writes (OMN-27687) - the escalation lane request and the gate report of escalation_actions, the park evidence of escalate_operator and the parent note of tell_parents; observed beside the script, no cutover
-  - id: superseded_sweep
-    node: node_superseded_run_cancel_effect
-    command_topic: onex.cmd.omnimarket.superseded-run-sweep-requested.v1
-    role: cancels the CI runs a later push or a queue exit left behind
+  - id: superseded_run_sweep
+    node: node_superseded_run_sweep_effect
+    command_topic: onex.cmd.omnimarket.superseded-run-sweep-step-requested.v1
+    role: replaces the controller's superseded_sweep_tick step (OMN-27690); a budget, one sweep per repository holding an open PR and a liveness read of the started sweep, starting node_superseded_run_cancel_effect
+    # The sweep calls the cancel node's handler in process with that node's command model; it publishes nothing.
+    starts:
+      node: node_superseded_run_cancel_effect
+      command_topic: onex.cmd.omnimarket.superseded-run-sweep-requested.v1
+      transport: in_process
   - id: worker_release
     node: node_pr_landing_worker_release_effect
     command_topic: onex.cmd.omnimarket.pr-landing-worker-release-requested.v1

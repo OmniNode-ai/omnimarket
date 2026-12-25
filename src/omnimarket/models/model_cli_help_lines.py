@@ -38,7 +38,9 @@ JOB_LOG_FILL = (
 )
 BUS_BINDING = "The bus binding a command used, and the outbox it holds while degraded."
 SECRET = "Manage the provider credentials this computer resolves references to."
-MODELS = "Set up the models delegation can use: Google Gemini, OpenRouter, OpenAI, Reflection AI, Anthropic, Z.AI, OpenCode, OpenCode Go, a Local Provider (a server you run, by its address, with no key) or OpenAI-Compatible (any hosted address that speaks the OpenAI API, with a key)."
+MODELS = (
+    "The models onex can use: a model server you run, or a provider with your own key."
+)
 SEED = "Seed labelled fixture delegations through the real projection."
 TENANT = "Create a tenant and mint and revoke its gateway keys, over the event bus."
 SCM = "GitHub work through the source-control nodes: one verb, one typed answer."
@@ -62,3 +64,4 @@ LOGIN = "Sign in to OmniNode with an API key (no browser), or with a code, or in
 LOGOUT = "Sign out of OmniNode on this computer and at the sign-in server."
 UPDATE = "Update onex in place; your settings and login stay."
 UNINSTALL = "Remove onex; --all also removes settings, --dry-run shows what would go."
+COMPLETION = "Print a script that lets Tab finish onex's commands."

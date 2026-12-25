@@ -126,6 +126,7 @@ class HandlerFloorBackfill:
                     merged_change=index.merged_change(ticket),
                     criteria=criteria,
                     unprovable=unprovable,
+                    ended_jobs=list(request.ended_jobs.get(ticket, ())),
                 )
             )
         return (

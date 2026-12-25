@@ -64,11 +64,14 @@ handler_routing:
 
 terminal_event: onex.evt.omnimarket.projection-dod-verdict-applied.v1
 
+# OMN-28271: the run row is one per run; dod_verify_criterion_verdicts holds one
+# per run and declared criterion, keyed on the run's three columns plus it.
 golden_path:
   - "node_dod_verify runs evidence checks against a ticket contract and reaches a terminal status"
   - "It publishes onex.evt.omnimarket.dod-verify-completed.v1 carrying the ticket, the correlation id, the status and the per-check class counts, on EVERY terminal outcome including failed and unresolved"
   - "This reducer folds the verdict, resolving the eval metric's done predicate from the counts alone"
   - "It upserts omninode_internal.dod_verify_runs keyed on ticket, correlation id and completion time, so a re-verification is a new row and a redelivery converges"
+  - "It inserts one row per criterion result into omninode_internal.dod_verify_criterion_verdicts; an event naming no criterion stores none, reported as no_criterion_results"
   - "Emit projection-applied event to onex.evt.omnimarket.projection-dod-verdict-applied.v1"
 
 dod_evidence:
@@ -103,6 +106,12 @@ db_io:
       migration: "0000_create_dod_verify_runs.sql"
       access: write
       role: dod_verdict
+    - name: dod_verify_criterion_verdicts
+      database_ref: application
+      schema: omninode_internal
+      migration: "0005_create_dod_verify_criterion_verdicts.sql"
+      access: write
+      role: dod_criterion_verdict
 
   # Idempotency, declared rather than assumed. The three components pin the
   # run completely: two payloads carrying the same ticket, correlation id and

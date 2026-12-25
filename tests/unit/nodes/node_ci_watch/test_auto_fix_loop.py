@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Unit tests for HandlerCiWatch auto-fix loop (OMN-12114).
+"""Unit tests for HandlerCiWatch with auto_fix (OMN-12114, OMN-28358).
 
-All tests are offline: subprocess calls are patched so no real gh CLI or
-dispatch-worker stack is invoked.
+All tests are offline: the status read is patched so no real gh CLI runs.
 """
 
 from __future__ import annotations
 
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -95,194 +95,30 @@ class TestAutoFixDisabled:
 
 
 # ---------------------------------------------------------------------------
-# auto_fix=True — green on first re-poll → FIXED
+# auto_fix=True — the cycle limit changes nothing
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.unit
-class TestAutoFixFixed:
-    """Failures cleared after one cycle returns FIXED."""
+class TestCycleLimitIgnored:
+    """max_fix_cycles is still accepted and never produces a cycle."""
 
-    def test_fixed_after_one_cycle(self) -> None:
+    @pytest.mark.parametrize("max_fix_cycles", [0, 1, 3])
+    def test_any_cycle_limit_ends_failed(self, max_fix_cycles: int) -> None:
         handler = HandlerCiWatch()
-        failing = _failed_checks(["mypy / check"])
+        checks = _failed_checks(["test / run", "mypy / check"])
 
-        dispatch_return: tuple[str, str, str] = (
-            "ci-fix-omninode-ai-omnimarket-42-c1",
-            "delegated:1",
-            "",
-        )
-
-        fetch_calls: list[ModelCiStatusFetch] = [
-            _fetch(failing, "mypy error"),  # initial fetch
-            _fetch([], ""),  # re-poll after fixer
-        ]
-
-        with (
-            patch.object(
-                handler,
-                "_fetch_ci_status",
-                side_effect=fetch_calls,
-            ),
-            patch.object(
-                handler,
-                "_dispatch_fix_worker",
-                return_value=dispatch_return,
-            ),
-            patch.object(
-                handler,
-                "_wait_and_repoll",
-                return_value=_fetch([], ""),
-            ),
+        with patch.object(
+            handler, "_fetch_ci_status", return_value=_fetch(checks, "tests failed")
         ):
-            result = handler.handle(_make_command(auto_fix=True, max_fix_cycles=3))
+            result = handler.handle(
+                _make_command(auto_fix=True, max_fix_cycles=max_fix_cycles)
+            )
 
-        assert result.terminal_status == EnumCiTerminalStatus.FIXED
-        assert "fixed_after_1" in result.auto_fix_status
-        assert len(result.cycles) == 1
-        cycle: ModelCiFixCycle = result.cycles[0]
-        assert cycle.cycle_number == 1
-        assert cycle.ci_green_after is True
-        assert cycle.failed_checks_before == failing
-        assert cycle.dispatch_status == "delegated:1"
-
-    def test_fixed_after_two_cycles(self) -> None:
-        handler = HandlerCiWatch()
-        failing1 = _failed_checks(["lint / check"])
-        failing2 = _failed_checks(["mypy / check"])
-
-        dispatch_return: tuple[str, str, str] = ("worker", "delegated:1", "")
-        repoll_side_effects = [
-            _fetch(failing2, "mypy error"),  # cycle 1: still failing
-            _fetch([], ""),  # cycle 2: green
-        ]
-
-        with (
-            patch.object(
-                handler,
-                "_fetch_ci_status",
-                return_value=_fetch(failing1, "lint error"),
-            ),
-            patch.object(
-                handler,
-                "_dispatch_fix_worker",
-                return_value=dispatch_return,
-            ),
-            patch.object(
-                handler,
-                "_wait_and_repoll",
-                side_effect=repoll_side_effects,
-            ),
-        ):
-            result = handler.handle(_make_command(auto_fix=True, max_fix_cycles=3))
-
-        assert result.terminal_status == EnumCiTerminalStatus.FIXED
-        assert "fixed_after_2" in result.auto_fix_status
-        assert len(result.cycles) == 2
-        assert result.cycles[0].ci_green_after is False
-        assert result.cycles[1].ci_green_after is True
-
-
-# ---------------------------------------------------------------------------
-# auto_fix=True — max cycles exhausted → UNFIXABLE
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.unit
-class TestAutoFixUnfixable:
-    """When max_fix_cycles exhausted without green: UNFIXABLE."""
-
-    def test_unfixable_after_max_cycles(self) -> None:
-        handler = HandlerCiWatch()
-        failing = _failed_checks(["test / run"])
-
-        dispatch_return: tuple[str, str, str] = ("worker", "delegated:1", "")
-        repoll_always_failing = _fetch(failing, "tests still failing")
-
-        with (
-            patch.object(
-                handler,
-                "_fetch_ci_status",
-                return_value=_fetch(failing, "test error"),
-            ),
-            patch.object(
-                handler,
-                "_dispatch_fix_worker",
-                return_value=dispatch_return,
-            ),
-            patch.object(
-                handler,
-                "_wait_and_repoll",
-                return_value=repoll_always_failing,
-            ),
-        ):
-            result = handler.handle(_make_command(auto_fix=True, max_fix_cycles=2))
-
-        assert result.terminal_status == EnumCiTerminalStatus.UNFIXABLE
-        assert "unfixable_after_2" in result.auto_fix_status
-        assert len(result.cycles) == 2
-        for cycle in result.cycles:
-            assert cycle.ci_green_after is False
-
-    def test_unfixable_single_cycle_limit(self) -> None:
-        handler = HandlerCiWatch()
-        failing = _failed_checks(["build / compile"])
-
-        with (
-            patch.object(
-                handler,
-                "_fetch_ci_status",
-                return_value=_fetch(failing, "build error"),
-            ),
-            patch.object(
-                handler,
-                "_dispatch_fix_worker",
-                return_value=("worker", "delegated:1", ""),
-            ),
-            patch.object(
-                handler,
-                "_wait_and_repoll",
-                return_value=_fetch(failing, "still failing"),
-            ),
-        ):
-            result = handler.handle(_make_command(auto_fix=True, max_fix_cycles=1))
-
-        assert result.terminal_status == EnumCiTerminalStatus.UNFIXABLE
-        assert len(result.cycles) == 1
-
-
-# ---------------------------------------------------------------------------
-# auto_fix=True — dispatch error → stops loop immediately
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.unit
-class TestAutoFixDispatchError:
-    """Dispatch error short-circuits the loop."""
-
-    def test_dispatch_error_stops_loop(self) -> None:
-        handler = HandlerCiWatch()
-        failing = _failed_checks(["lint / check"])
-
-        with (
-            patch.object(
-                handler,
-                "_fetch_ci_status",
-                return_value=_fetch(failing, "lint error"),
-            ),
-            patch.object(
-                handler,
-                "_dispatch_fix_worker",
-                return_value=("worker", "rejected", "dispatch rejected: bad scope"),
-            ),
-        ):
-            result = handler.handle(_make_command(auto_fix=True, max_fix_cycles=3))
-
-        # Should return UNFIXABLE with one cycle recording the error
-        assert result.terminal_status == EnumCiTerminalStatus.UNFIXABLE
-        assert len(result.cycles) == 1
-        assert result.cycles[0].error == "dispatch rejected: bad scope"
-        assert result.cycles[0].ci_green_after is False
+        assert result.terminal_status == EnumCiTerminalStatus.FAILED
+        assert result.auto_fix_status == "repair_not_sent: no repair was sent"
+        assert result.failed_checks == checks
+        assert result.cycles == []
 
 
 # ---------------------------------------------------------------------------
@@ -339,3 +175,58 @@ class TestModelRoundtrip:
             correlation_id="x",
         )
         assert cmd.auto_fix is False
+
+
+# ---------------------------------------------------------------------------
+# auto_fix=True — no repair is sent, and the run says so (OMN-28358)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestRepairNotSent:
+    """Failed checks with auto_fix end FAILED at once; no repair is claimed."""
+
+    def test_repair_not_sent_ends_failed(self) -> None:
+        handler = HandlerCiWatch()
+        checks = _failed_checks(["lint / check"])
+        # A second, green read is on offer: a run that waits and re-polls
+        # takes it and ends quickly, with the wrong status.
+        reads = [_fetch(checks, "lint failed"), _fetch([])]
+
+        with (
+            patch.object(handler, "_fetch_ci_status", side_effect=reads) as fetch,
+            patch("time.sleep") as sleep,
+        ):
+            result = handler.handle(_make_command(auto_fix=True))
+
+        assert result.terminal_status == EnumCiTerminalStatus.FAILED
+        assert result.failed_checks == checks
+        assert result.failure_summary == "lint failed"
+        assert result.cycles == []
+        assert result.auto_fix_status.startswith("repair_not_sent")
+        assert fetch.call_count == 1
+        sleep.assert_not_called()
+
+
+@pytest.mark.unit
+class TestNoRepairArtifacts:
+    """A run that asks for a fix leaves no spec, result or receipt behind."""
+
+    def test_no_repair_artifacts(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ONEX_STATE_DIR", str(tmp_path))
+        handler = HandlerCiWatch()
+        reads = [_fetch(_failed_checks(["lint / check"]), "lint failed"), _fetch([])]
+
+        with (
+            patch.object(handler, "_fetch_ci_status", side_effect=reads),
+            patch("time.sleep"),
+        ):
+            try:
+                handler.handle(_make_command(auto_fix=True))
+            finally:
+                # Checked even when the run raises: a repair request written
+                # before an error is still a leftover.
+                written = sorted(p.name for p in tmp_path.rglob("*") if p.is_file())
+                assert written == []

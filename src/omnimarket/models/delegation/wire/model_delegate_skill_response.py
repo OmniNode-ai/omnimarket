@@ -519,6 +519,20 @@ class ModelDelegateSkillResponseMetrics(BaseModel):
     )
     latency_ms: int = Field(default=0, ge=0)
 
+    @model_validator(mode="after")
+    def total_covers_the_reported_tokens(self) -> Self:
+        """OMN-27692: readers take total_tokens; a producer that sent none gets one.
+
+        An unset total is filled once, here, from input and output (a producer
+        with cache counts sends the total itself), so no reader adds input and
+        output on its own.
+        """
+        if self.total_tokens == 0 and self.input_tokens + self.output_tokens:
+            object.__setattr__(
+                self, "total_tokens", self.input_tokens + self.output_tokens
+            )
+        return self
+
 
 class ModelDelegateSkillResponse(BaseModel):
     """Typed delegation result returned to requesting adapters."""
@@ -1715,7 +1729,8 @@ def resolve_end_of_ladder_reason(
     3. the quality gate refused an answer and none was accepted,
        ``quality_veto``;
     4. every rung answered with a rate limit, ``every_rung_rate_limited``;
-    5. every rung was unreachable, ``no_rung_reachable``;
+    5. every rung was unreachable, ``no_rung_reachable``; a server that refused
+       the task (a 4xx) was reached (OMN-26620 AC208);
     6. anything else, ``every_rung_failed``.
     """
     if not attempts:
@@ -1730,7 +1745,10 @@ def resolve_end_of_ladder_reason(
         for cls, attempt in zip(classes, attempts, strict=True)
     ):
         return EnumDelegationEndOfLadderReason.EVERY_RUNG_RATE_LIMITED
-    if all(cls == _UNREACHABLE_CLASS for cls in classes):
+    if all(
+        cls == _UNREACHABLE_CLASS and (attempt.http_status or 0) // 100 != 4
+        for cls, attempt in zip(classes, attempts, strict=True)
+    ):
         return EnumDelegationEndOfLadderReason.NO_RUNG_REACHABLE
     return EnumDelegationEndOfLadderReason.EVERY_RUNG_FAILED
 
