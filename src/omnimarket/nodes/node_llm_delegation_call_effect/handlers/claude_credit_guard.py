@@ -187,6 +187,34 @@ class ClaudeCreditGuard:
         self._credits = credits
         self._admission = admission
 
+    def on_declared_accounts(
+        self, request: ModelLlmDelegationCallRequest
+    ) -> ModelLlmDelegationCallRequest:
+        """An ordered request on house Claude keys, on the setting's accounts in their order.
+
+        The setting is the one list of the operator's keys, so a backend row that still names
+        other slots spends the same accounts. With no readable setting the request is left as
+        it is, and ``run`` refuses each of its keys with the reason.
+        """
+        if not all(is_house_claude_ref(ref) for ref in request.credential_refs):
+            return request
+        try:
+            keys = self._credits().ordered_keys()
+        except Exception:
+            return request
+        if not keys:
+            return request
+        return request.model_copy(
+            update={
+                "credential_refs": tuple(k.key_ref for k in keys),
+                "credential_workspace_ids": {
+                    k.key_ref: k.workspace_id
+                    for k in keys
+                    if k.workspace_id is not None
+                },
+            }
+        )
+
     def run(
         self,
         request: ModelLlmDelegationCallRequest,

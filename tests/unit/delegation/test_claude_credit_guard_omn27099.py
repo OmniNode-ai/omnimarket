@@ -197,6 +197,13 @@ def test_a_full_account_hands_the_call_to_the_next_account(bench: Bench) -> None
     assert "claude_credit_limit: account two has 0.60 USD" in third.error_message
 
 
+def test_an_ordered_request_runs_on_the_settings_accounts(bench: Bench) -> None:
+    """A backend row that names slots of before the setting spends the declared accounts."""
+    assert bench.call("llm.anthropic.old_1", "llm.anthropic.old_2").success
+    assert bench.sent == [A1]
+    assert bench.held() == [("one", "settled")]
+
+
 def test_the_counter_holds_the_measured_cost(bench: Bench) -> None:
     bench.usage = {
         "input_tokens": 1000,

@@ -904,7 +904,7 @@ class HandlerLlmDelegationCall:
         if request.credential_refs:
             # OMN-27099: ordered keys for one backend, tried inside this request.
             return run_across_credentials(
-                request,
+                self._credit_guard.on_declared_accounts(request),
                 lambda slot_request: self._execute_call_attempts(
                     slot_request, endpoint_url, event_publisher, must_be_counted=True
                 ),
