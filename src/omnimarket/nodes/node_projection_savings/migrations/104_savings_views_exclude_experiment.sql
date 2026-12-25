@@ -4,8 +4,10 @@
 -- Each view below is the latest definition of its source migration with one change: every
 -- read of delegation_events skips experiment rows, and every read of savings_estimates
 -- skips the estimate of an experiment run, the rule the tenant totals reader applies.
--- IS DISTINCT FROM keeps a row whose data_source is NULL. Columns are unchanged, so
--- CREATE OR REPLACE VIEW applies; each source's security_invoker setting is restated.
+-- IS DISTINCT FROM keeps a row whose data_source is NULL. CREATE OR REPLACE VIEW cannot
+-- drop a column, so the series view keeps the shape a shipped database holds: the eight
+-- earlier columns and tenant_id, one row per day and tenant (OMN-17882). Each source's
+-- security_invoker setting is restated.
 
 BEGIN;
 
@@ -313,6 +315,10 @@ ALTER VIEW public.projection_delegation_savings SET (security_invoker = true);
 CREATE OR REPLACE VIEW public.projection_delegation_savings_series AS
 WITH savings_sessions AS (
     SELECT
+        CASE WHEN tenant_id = 'omninode'
+            THEN '820272f9-4aaf-5add-a2df-0af942852ab2'
+            ELSE tenant_id::text
+        END AS tenant_id,
         session_id,
         COALESCE(task_type, '') AS task_type,
         model_local AS model_name,
@@ -333,7 +339,8 @@ WITH savings_sessions AS (
         NULL::text AS response_text,
         NULL::text AS cost_tier_name
     FROM public.savings_estimates
-    WHERE NOT EXISTS (
+    WHERE tenant_id IS NOT NULL
+      AND NOT EXISTS (
         SELECT 1 FROM public.delegation_events AS excluded
         WHERE excluded.correlation_id = savings_estimates.session_id
           AND excluded.data_source = 'experiment'
@@ -341,6 +348,7 @@ WITH savings_sessions AS (
 ),
 event_sessions AS (
     SELECT
+        tenant_id::text AS tenant_id,
         COALESCE(NULLIF(session_id, ''), NULLIF(correlation_id, ''), id::text)
             AS session_id,
         COALESCE(task_type, '') AS task_type,
@@ -372,18 +380,21 @@ event_sessions AS (
         response_text,
         NULLIF(cost_tier_name, '') AS cost_tier_name
     FROM public.delegation_events
-    WHERE data_source IS DISTINCT FROM 'experiment'
+    WHERE tenant_id IS NOT NULL
+      AND data_source IS DISTINCT FROM 'experiment'
 ),
 event_tiers AS (
     SELECT
+        tenant_id,
         session_id,
         (array_agg(cost_tier_name ORDER BY created_at DESC)
             FILTER (WHERE cost_tier_name IS NOT NULL))[1] AS cost_tier_name
     FROM event_sessions
-    GROUP BY session_id
+    GROUP BY tenant_id, session_id
 ),
 combined_sessions AS (
     SELECT
+        savings_sessions.tenant_id,
         savings_sessions.session_id,
         savings_sessions.task_type,
         savings_sessions.model_name,
@@ -404,14 +415,17 @@ combined_sessions AS (
         COALESCE(event_tiers.cost_tier_name, savings_sessions.cost_tier_name)
             AS cost_tier_name
     FROM savings_sessions
-    LEFT JOIN event_tiers USING (session_id)
+    LEFT JOIN event_tiers
+      ON event_tiers.tenant_id = savings_sessions.tenant_id
+     AND event_tiers.session_id = savings_sessions.session_id
     UNION ALL
     SELECT event_sessions.*
     FROM event_sessions
     WHERE NOT EXISTS (
         SELECT 1
         FROM savings_sessions
-        WHERE savings_sessions.session_id = event_sessions.session_id
+        WHERE savings_sessions.tenant_id = event_sessions.tenant_id
+          AND savings_sessions.session_id = event_sessions.session_id
     )
       AND event_sessions.baseline_model IS NOT NULL
 ),
@@ -446,10 +460,11 @@ SELECT
         COUNT(*) FILTER (WHERE tier_bucket = 'premium')::float
         / NULLIF(COUNT(*) FILTER (WHERE tier_bucket IS NOT NULL), 0),
         0
-    )::float AS prem_pct
+    )::float AS prem_pct,
+    tenant_id
 FROM classified_sessions
-GROUP BY 1
-ORDER BY 1;
+GROUP BY 1, tenant_id
+ORDER BY 1, tenant_id;
 
 -- CREATE OR REPLACE VIEW resets omitted view options, so the replacement above has
 -- dropped security_invoker (OMN-19808: the same reset after 089 and 090). Without it

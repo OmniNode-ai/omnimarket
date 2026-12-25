@@ -367,3 +367,55 @@ async def test_postgres_totals_ignore_a_synthetic_run_and_runs_still_lists_it() 
         assert _changed(views_before, await _postgres_views(conn, schema)) == []
         # ... and the table the Runs listing reads still holds both runs.
         assert await conn.fetchval("SELECT COUNT(*) FROM delegation_events") == 2
+
+
+# The series view as a shipped database holds it: the forward-migration repository
+# adds a tenant_id column after the eight this chain creates (OMN-17882).
+_SHIPPED_SERIES_COLUMNS = (
+    ("bucket", "timestamptz"),
+    ("actual_cost_usd", "float8"),
+    ("baseline_cost_usd", "float8"),
+    ("savings_usd", "float8"),
+    ("task_count", "int"),
+    ("local_pct", "float8"),
+    ("cheap_pct", "float8"),
+    ("prem_pct", "float8"),
+    ("tenant_id", "text"),
+)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_postgres_migration_applies_over_the_shipped_series_view() -> None:
+    async with _provisioned_runner() as (_runner, conn, schema):
+        registry_migration = (
+            _MIGRATIONS_DIR.parent.parent
+            / "node_projection_tenant_registry/migrations/0000_create_tenant_registry_mirror.sql"
+        )
+        await conn.execute(registry_migration.read_text())
+        migrations = sorted(_SAVINGS_MIGRATIONS_DIR.glob("*.sql"))
+        earlier = [m for m in migrations if int(m.name.split("_", 1)[0]) < 104]
+        later = [m for m in migrations if m not in earlier]
+        for migration in earlier:
+            await conn.execute(for_isolated_schema(migration.read_text()))
+        shipped = ", ".join(
+            f"NULL::{kind} AS {name}" for name, kind in _SHIPPED_SERIES_COLUMNS
+        )
+        await conn.execute(
+            "CREATE OR REPLACE VIEW projection_delegation_savings_series AS "
+            f"SELECT {shipped} WHERE false"
+        )
+
+        for migration in later:
+            await conn.execute(for_isolated_schema(migration.read_text()))
+
+        columns = await conn.fetch(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = $1 "
+            "AND table_name = 'projection_delegation_savings_series' "
+            "ORDER BY ordinal_position",
+            schema,
+        )
+        assert [c["column_name"] for c in columns] == [
+            name for name, _ in _SHIPPED_SERIES_COLUMNS
+        ]
