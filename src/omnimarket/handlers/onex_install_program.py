@@ -331,7 +331,7 @@ def load_command(options: argparse.Namespace) -> int:
             _put_together(options, release.parts, from_installed, folder)
     except _NoListError as why:
         if installation_runs(tools):
-            return BUSY
+            return BUSY  # uv would load everything first
         _say("nolist", why)
         return NO_LIST
     except _FailedError as error:

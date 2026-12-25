@@ -26,7 +26,9 @@ Failure modes, listed before the code:
       takes long, the time stands still and nobody can stop it.
   V14 the person waits until every file of the old onex is deleted; or these files stay.
   V15 what stops the update is said only when everything has been loaded: a folder that
-      cannot be written, another installation that runs, sudo.
+      cannot be written, a launcher of another program, another installation that runs, sudo.
+  V16 everything is loaded, and this same update runs in another window at that moment: the
+      second one says that another installation runs, although it only has to wait.
 """
 
 from __future__ import annotations
@@ -313,7 +315,7 @@ def test_ac236_too_little_room_is_said_before_a_part_is_loaded(
     assert window.machine.onex() == f"onex {OLD}"
 
 
-@pytest.mark.parametrize("which", ["tools", "omninode-onex", "bin", ".onex"])
+@pytest.mark.parametrize("which", ["tools", "omninode-onex", "bin", ".onex", ".lock"])
 def test_ac236_a_folder_that_cannot_be_written_is_said_before_a_part_is_loaded(
     window: Window, which: str
 ) -> None:
@@ -326,8 +328,12 @@ def test_ac236_a_folder_that_cannot_be_written_is_said_before_a_part_is_loaded(
         "omninode-onex": machine.live,
         "bin": machine.launchers,
         ".onex": machine.home / ".onex",
+        ".lock": machine.live.parent / ".lock",
     }[which]
-    place.mkdir(exist_ok=True)
+    if which == ".lock":
+        place.touch()
+    else:
+        place.mkdir(exist_ok=True)
     if which == "bin":  # only a command that has no launcher needs that folder
         (place / "onex").unlink()
     mode = place.stat().st_mode
@@ -340,6 +346,32 @@ def test_ac236_a_folder_that_cannot_be_written_is_said_before_a_part_is_loaded(
     assert named, said
     assert which in Path(named[1]).parts, said
     assert f"onex {OLD} stays" in said or f"onex {OLD} still works" in said
+
+
+def test_ac236_a_launcher_of_another_program_is_said_before_a_part_is_loaded(
+    window: Window,
+) -> None:
+    """V15."""
+    taken = window.machine.launchers / "onex"
+    taken.unlink()
+    taken.write_text("#!/bin/sh\necho another program\n")
+    assert f"{taken} belongs to another program" in _refused(window)
+    assert "another program" in taken.read_text()
+
+
+def test_ac229_with_nothing_left_to_load_another_installation_is_waited_for(
+    window: Window,
+) -> None:
+    """V16."""
+    window.updater.load_ahead(window.look())
+    with (window.machine.live.parent / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        window.go.set()
+        window.start()
+        assert not window.ended(4), window.failed
+    assert window.ended()
+    assert window.failed is None
+    assert window.machine.onex() == f"onex {NEW}"
 
 
 def test_ac236_another_installation_is_said_before_a_part_is_loaded(
@@ -355,15 +387,21 @@ def test_ac236_another_installation_is_said_before_a_part_is_loaded(
     assert f"onex {OLD} stays" in said
 
 
-@pytest.mark.parametrize("who", ["someone", ""])
+@pytest.mark.parametrize("who", ["sudo", "root in a container", "root and its onex"])
 def test_ac236_sudo_is_said_before_a_part_is_loaded(
     window: Window, monkeypatch: pytest.MonkeyPatch, who: str
 ) -> None:
     """V15: with sudo the files would belong to root, and the next update could not change
-    them. Root itself may update, as in a container."""
-    monkeypatch.setenv("SUDO_USER", who)
-    monkeypatch.setattr(os, "geteuid", lambda: 0)
-    if who:
+    them. Root itself may update: in a container, and its own onex after ``sudo -i``."""
+    if who != "root in a container":
+        monkeypatch.setenv("SUDO_USER", "someone")
+    if who != "root and its onex":  # there the files belong to whoever runs the update
+        monkeypatch.setattr(
+            os, "geteuid", lambda: window.machine.live.stat().st_uid + 1
+        )
+    if who == "sudo":
+        with pytest.raises(OnexUpdateRefusedError, match="without sudo"):
+            window.updater.load_ahead(window.look())
         said = _refused(window)
         assert "without sudo" in said
         assert f"onex {OLD} still works" in said

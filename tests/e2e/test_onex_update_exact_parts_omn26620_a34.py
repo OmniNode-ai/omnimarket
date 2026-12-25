@@ -21,7 +21,8 @@ Failure modes, listed before the code:
   U10 a compiled file of the old onex stands for the new one: Python takes it when both
       sources have the same size and were written in the same second.
   U11 the update works, but another onex comes first in PATH: whoever types onex gets that
-      one, and nothing says why the version is the old one.
+      one, and nothing says why the version is the old one. Or a link to this onex is taken
+      for another one.
 """
 
 from __future__ import annotations
@@ -353,7 +354,9 @@ def test_ac229_an_onex_on_another_python_gets_all_parts(machine: Machine) -> Non
     assert loaded == {f"/files/{name}" for name in (_ONEX, _CHANGED, _SAME)}
 
 
-@pytest.mark.parametrize("first", ["another onex", "this onex"])
+@pytest.mark.parametrize(
+    "first", ["another onex", "another onex, not from the root", "a link", "this onex"]
+)
 def test_ac236_another_onex_that_comes_first_in_path_is_named(
     machine: Machine, first: str
 ) -> None:
@@ -361,17 +364,22 @@ def test_ac236_another_onex_that_comes_first_in_path_is_named(
     _publish(machine.index, NEW)
     other = machine.root / "other"
     other.mkdir()
-    (other / "onex").write_text("#!/bin/sh\n")
-    (other / "onex").chmod(0o755)
+    if first == "a link":
+        (other / "onex").symlink_to(machine.launchers / "onex")
+    else:
+        (other / "onex").write_text("#!/bin/sh\n")
+        (other / "onex").chmod(0o755)
     places = [str(other), str(machine.launchers)]
     if first == "this onex":
         places.reverse()
+    elif first.endswith("root"):
+        places[0] = os.path.relpath(other)
     path = ":".join([*places, machine.env["PATH"]])
     said = " ".join(_done(_update(machine, PATH=path)).split())
-    named = f"Another onex comes first in your PATH: {other / 'onex'}."
-    assert (named in said) is (first == "another onex"), said
-    own = f"This update is for {machine.launchers / 'onex'}."
-    assert (own in said) is (named in said), said
+    own = machine.launchers / "onex"
+    named = f"When you type onex, {other / 'onex'} starts, and not {own}, which this"
+    assert (named in said) is first.startswith("another onex"), said
+    assert ("When you type onex" in said) is (named in said), said
     assert machine.onex() == f"onex {NEW}"
 
 

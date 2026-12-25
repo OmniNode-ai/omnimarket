@@ -729,6 +729,42 @@ def test_ac236_an_update_says_that_another_installation_runs_before_the_parts(
     assert installed(machine) == OLD
 
 
+def test_ac229_with_nothing_left_to_load_another_installation_is_waited_for(
+    machine: Machine, terminal: Callable[..., Terminal]
+) -> None:
+    """E9: often it is this same installation, begun in two windows."""
+    publish(machine.index, NEW)
+    parts = machine.home / ".onex" / "parts"
+    parts.mkdir(parents=True)
+    for name in (_ONEX, _CHANGED, "same_part-1.0-py3-none-any.whl"):
+        shutil.copy(machine.index.folder / name, parts / name)
+    machine.live.parent.mkdir(parents=True)
+    with (machine.live.parent / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        line = terminal("-y")
+        line.wait("Loading 3 parts: done", 30)
+        line.stays(4)
+    assert line.end() == 0, line.shown()
+    assert installed(machine) == NEW
+
+
+def test_ac236_without_the_list_another_installation_is_said_too(
+    machine: Machine, terminal: Callable[..., Terminal]
+) -> None:
+    """E7, E9: uv itself loads every part before it sees the lock."""
+    publish(machine.index, NEW, listed="")
+    _uv_reads_from_here(machine)
+    machine.live.parent.mkdir(parents=True)
+    with (machine.live.parent / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        line = terminal("-y")
+        assert line.end(60) == 1, line.shown()
+    assert "another installation is running" in line.said()
+    assert "Nothing was installed." in line.said()
+    assert _files(machine.index) <= {f"/files/{_ONEX}"}, "it was seen after the load"
+    assert not machine.live.exists()
+
+
 def test_ac235_repair_loads_every_part_again(
     machine: Machine, terminal: Callable[..., Terminal]
 ) -> None:

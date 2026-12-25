@@ -749,7 +749,7 @@ words:
   update_uv_too_old: "The uv on your PATH is older than {minimum}. onex {now} still works. Run the installer to update onex: {line}"
   update_uv_missing: "uv was not found. onex {now} still works. Run the installer to update onex: {line}"
   update_sudo: "Update onex without sudo: with it the files of your onex would belong to root. Nothing was changed: onex {now} still works."
-  update_other_first: "Another onex comes first in your PATH: {path}. This update is for {own}. Remove the other one, or start this one with its full path."
+  update_other_first: "When you type onex, {path} starts, and not {own}, which this command updates. Remove the first one if you no longer need it."
   update_not_ours: "This onex was not installed by the onex installer, so onex update leaves it as it is. Update it the way you installed it, or remove it and run: {line}"
   # An onex that something else installed keeps its own way to update (OMN-26620 AC237).
   update_another_way: "This onex was installed with {tool}, so {tool} has to update it: {line}"

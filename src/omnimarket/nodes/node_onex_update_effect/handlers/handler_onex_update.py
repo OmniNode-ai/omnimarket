@@ -481,19 +481,26 @@ class HandlerOnexUpdate:
         own = (self._env / "bin").resolve()
         if first is None or Path(first).resolve().parent == own:
             return None
-        return Path(first)
+        return Path(os.path.abspath(first))
 
     def _look_first(self, now: str) -> None:
         """Say what would stop an update later, before anything is loaded (AC236)."""
-        if os.geteuid() == 0 and terminal_environment().get("SUDO_USER"):
+        if (
+            terminal_environment().get("SUDO_USER")
+            and self._env.stat().st_uid != os.geteuid()  # else it is root's own onex
+        ):
             raise OnexUpdateRefusedError(say("update_sudo", now=now))
-        tools = self._env.parent
+        tools, own = self._env.parent, (self._env / "bin").resolve()
         places = [tools, self._env]
         if (tools / ".lock").exists():
             places.append(tools / ".lock")
         for command in recorded_commands(self._env).values():
             if not os.path.lexists(command):  # an update puts it there again
                 places.append(next(x for x in command.parents if x.exists()))
+            elif command.resolve().parent != own:
+                raise OnexUpdateRefusedError(
+                    say("update_launcher_taken", path=command, now=now)
+                )
         for place in places:
             if not os.access(place, os.W_OK):
                 raise OnexUpdateRefusedError(
@@ -510,6 +517,7 @@ class HandlerOnexUpdate:
         """Load the files of a new version slowly, for an update later on (AC234). Nothing
         else is changed, and nothing is loaded where uv has to choose the files."""
         if plan.exact:
+            self._look_first(plan.installed)
             self._load(
                 plan, plan.exact, _Report(plan.installed, None), stop, ahead=True
             )

@@ -794,7 +794,16 @@ def test_ac236_another_onex_can_be_left_in_front(
     assert not (machine.home / ".bashrc").exists()
 
 
-@pytest.mark.parametrize("folder", [".local/bin", ".local/share", ".onex"])
+@pytest.mark.parametrize(
+    "folder",
+    [
+        ".local/bin",
+        ".local/share",
+        ".local/share/uv/tools",
+        ".local/share/uv/tools/.lock",
+        ".onex",
+    ],
+)
 def test_ac236_a_folder_that_cannot_be_written_is_seen_before_loading(
     machine: Machine, terminal: Callable[..., Terminal], folder: str
 ) -> None:
@@ -802,7 +811,11 @@ def test_ac236_a_folder_that_cannot_be_written_is_seen_before_loading(
     if os.geteuid() == 0:
         pytest.skip("root may write everywhere")
     place = machine.home / folder
-    place.mkdir(parents=True)
+    if place.name == ".lock":  # of root, after an installation with sudo
+        place.parent.mkdir(parents=True)
+        place.touch()
+    else:
+        place.mkdir(parents=True)
     place.chmod(0o500)
     try:
         line = terminal("-y")

@@ -2030,8 +2030,8 @@ nearest_folder() {
 }
 
 check_writable() {
-    local folder place name
-    set -- "$HOME/.onex" "${LIVE%/*/*}"
+    local folder place name tools="${LIVE%/*}"
+    set -- "$HOME/.onex" "${tools%/*}" "$tools" "$LIVE"
     for name in $ONEX_LAUNCHERS; do
         [ -e "$BIN_DIR/$name" ] || set -- "$@" "$BIN_DIR"
     done
@@ -2041,6 +2041,9 @@ check_writable() {
             cannot_write "$place"
         fi
     done
+    if [ -e "$tools/.lock" ] && [ ! -w "$tools/.lock" ]; then
+        cannot_write "$tools/.lock"
+    fi
 }
 
 # A first installation needs the whole of the list: said before anything is loaded.

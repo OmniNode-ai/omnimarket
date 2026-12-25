@@ -230,6 +230,8 @@ def installation_runs(tools: Path) -> bool:
             return False
     except BlockingIOError:
         return True
+    except OSError:  # it cannot be opened: what comes next says so
+        return False
 
 
 @contextlib.contextmanager
