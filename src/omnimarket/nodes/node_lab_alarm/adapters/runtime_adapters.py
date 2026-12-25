@@ -58,6 +58,39 @@ from omnimarket.nodes.node_lab_alarm.protocols import (
 )
 
 
+class SshConfigAddress:
+    """The address ssh would connect to for a lab host table target, read from the local ssh config; nothing is dialled.
+
+    A table target is an ssh alias, which does not resolve as a name on a host that only knows it from that config.
+    """
+
+    def __init__(
+        self,
+        timeout_seconds: float,
+        *,
+        run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    ) -> None:
+        self._timeout_seconds = timeout_seconds
+        self._run = run
+
+    def __call__(self, target: str) -> str:
+        try:
+            done = self._run(
+                ["ssh", "-G", "--", target],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=self._timeout_seconds,
+            )
+        except subprocess.SubprocessError as exc:
+            raise OSError(f"ssh -G refused the target ({type(exc).__name__})") from exc
+        for line in done.stdout.splitlines():
+            key, _, value = line.partition(" ")
+            if key == "hostname" and value:
+                return value
+        raise OSError("ssh -G answered with no hostname")
+
+
 class HttpHeartbeatSource:
     """One GET of the full URL, read as a JSON object: the deploy agent's heartbeat, or a registry's tag list.
 
@@ -1041,6 +1074,7 @@ __all__ = [
     "KafkaEffectsGroups",
     "KafkaLag",
     "LabRolloutHeartbeatSource",
+    "SshConfigAddress",
     "SshDevImageSource",
     "SshHygieneLastRunSource",
     "SshUserUnitStateSource",

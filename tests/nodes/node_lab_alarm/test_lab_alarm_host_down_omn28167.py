@@ -8,6 +8,7 @@ machine's monitoring, and the same verb runs on any number of observers.
 
 from __future__ import annotations
 
+import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -20,6 +21,9 @@ from omnimarket.nodes.node_host_down_compute.handlers.handler_host_down import (
 )
 from omnimarket.nodes.node_lab_alarm.adapters.inmemory_adapters import (
     InMemoryGrowthStreaks,
+)
+from omnimarket.nodes.node_lab_alarm.adapters.runtime_adapters import (
+    SshConfigAddress,
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_host_down_alarm import (
     CONDITION,
@@ -95,6 +99,8 @@ class _Rig:
     def __init__(self, *, deliver: bool = True, observer: str = "observer-1") -> None:
         self.now = _START
         self.prober = _Prober()
+        #: What the local ssh config answers for a table target.
+        self.addresses: dict[str, str] = {}
         self.failures = InMemoryGrowthStreaks()
         self.channel = InMemoryAlarmChannel()
         self.ledger = InMemoryAlarmLedger()
@@ -121,11 +127,17 @@ class _Rig:
             table_source=self._read_table,
             compute=HandlerHostDown(),
             prober=self.prober,
+            address_of=self._address_of,
             failures=self.failures,
             delivery=delivery if deliver else None,
             observer=observer,
             clock=lambda: self.now,
         )
+
+    def _address_of(self, target: str) -> str:
+        if target in self.addresses:
+            return self.addresses[target]
+        raise OSError("no address is configured for this alias")
 
     def _read_table(self) -> ModelLabHostsTable:
         if self.table is None:
@@ -256,3 +268,35 @@ def test_the_verb_exits_with_the_alarm_code_and_refuses_without_its_settings(
         == 1
     )
     assert "no host_down block" in capsys.readouterr().err
+
+
+def test_the_probe_dials_the_address_the_ssh_config_gives_the_table_target() -> None:
+    """A table target is an ssh alias, which does not resolve as a name on most observers."""
+    rig = _Rig()
+    rig.addresses["user@lab-host-a.invalid"] = "resolved-a.invalid"
+    rig.tick()
+    dialled = {name: address for name, address, _ in rig.prober.probed}
+    assert dialled["lab-host-a"] == "resolved-a.invalid"
+    # A target with no answer from the config is dialled by the name it carries, never skipped.
+    assert dialled["lab-host-b"] == "lab-host-b.invalid"
+
+
+def test_the_ssh_config_address_is_read_without_dialling() -> None:
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append(argv)
+        return subprocess.CompletedProcess(
+            argv, 0, stdout="user someone\nhostname resolved-a.invalid\nport 22\n"
+        )
+
+    assert SshConfigAddress(3, run=run)("user@alias-a") == "resolved-a.invalid"
+    assert calls == [["ssh", "-G", "--", "user@alias-a"]]
+
+
+def test_an_ssh_config_answer_with_no_hostname_is_refused() -> None:
+    def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(argv, 0, stdout="port 22\n")
+
+    with pytest.raises(OSError, match="no hostname"):
+        SshConfigAddress(3, run=run)("alias-a")

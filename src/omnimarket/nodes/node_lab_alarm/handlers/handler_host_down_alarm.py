@@ -74,6 +74,7 @@ class HandlerHostDownAlarm:
         table_source: Callable[[], ProtocolLabHostTable],
         prober: ProtocolHostProber,
         compute: ProtocolHostDownCompute,
+        address_of: Callable[[str], str],
         failures: ProtocolGrowthStreakStore,
         delivery: ProtocolAlarmDelivery | None,
         observer: str,
@@ -84,6 +85,8 @@ class HandlerHostDownAlarm:
         self._prober = prober
         #: The down rule, node_host_down_compute's.
         self._compute = compute
+        #: The address a table target is dialled at; raises OSError when the local config gives none.
+        self._address_of = address_of
         #: Each silent subject's first failed probe, in epoch seconds.
         self._failures = failures
         self._delivery = delivery
@@ -116,7 +119,10 @@ class HandlerHostDownAlarm:
 
         observations = []
         for row in rows:
-            address = row.target.split("@", 1)[-1]
+            try:
+                address = self._address_of(row.target)
+            except OSError:  # dialled by the name it carries, so an unknown host reads silent, never skipped
+                address = row.target.split("@", 1)[-1]
             try:
                 probe_ok = self._prober.probe(
                     row.name,

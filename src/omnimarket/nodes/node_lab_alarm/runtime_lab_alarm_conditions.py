@@ -98,6 +98,7 @@ from omnimarket.nodes.node_lab_alarm.adapters.runner_adapters import (
 from omnimarket.nodes.node_lab_alarm.adapters.runtime_adapters import (
     FileGrowthStreaks,
     FileRunRecords,
+    SshConfigAddress,
     SshDevImageSource,
     SshHygieneLastRunSource,
 )
@@ -1148,6 +1149,7 @@ def run_host_down(
             table_source=table_source,
             prober=prober,
             compute=HandlerHostDown(),
+            address_of=SshConfigAddress(settings.probe_timeout_seconds),
             failures=FileGrowthStreaks(Path(settings.state_path))
             if overlay.bus.backend == "runtime"
             else InMemoryGrowthStreaks(),
