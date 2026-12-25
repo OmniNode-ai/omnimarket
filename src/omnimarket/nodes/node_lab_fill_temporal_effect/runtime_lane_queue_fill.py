@@ -22,6 +22,8 @@ queue-read      print the count per state and, with ``--reasons``, the reason of
 queue-retire-gone-prs
                 close each waiting line whose pull request merged (done) and refuse each whose request closed, the plan step's
                 own read; ``--dry-run`` names them and writes nothing, ``--state-file`` reads another PR watcher state
+queue-retire    ``--lane`` one stored line, ``--reason`` what replaced it: end it refused as ``retired: <reason>``; a name
+                not stored, a done line and a line a lane holds claimed are refused; ``--dry-run`` changes no line
 
 The queue and its settings are rows of the floor fill's shared store, bound from the overlay roots. An input a pass cannot
 read (the CLAIM and TERMINAL rows, the settings) ends the step with exit 69 and the workflow tries it again. The fill keeps
@@ -105,6 +107,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     plan_tick,
     refusal_status_row,
     retire_gone_pr,
+    retire_line,
     split_lines,
     start_until,
     task_text,
@@ -171,6 +174,7 @@ VERBS = (
     "queue-read",
     "queue-scope",
     "queue-retire-gone-prs",
+    "queue-retire",
 )
 EXIT_INPUT_UNAVAILABLE = 69
 #: A line the queue refuses at load: the text names each line and its fix, and none of the file is stored.
@@ -1402,6 +1406,28 @@ def _has_claimed(
     return lane in _recent_lanes(config, queue, env, now).claimed
 
 
+def _holds_open_claim(
+    config: Mapping[str, Any],
+    queue: HandlerFloorFillWorkQueue,
+    lane: str,
+    env: Mapping[str, str],
+    now: datetime,
+) -> bool:
+    """Whether the ledger shows a CLAIM of ``lane`` with no TERMINAL after it.
+
+    A verb run by hand carries no step environment: the contract's own read command is the fallback."""
+    command_env = str(config["lane_rows"]["command_env"])
+    declared = str((config.get("step_environment") or {}).get(command_env, ""))
+    lanes = _recent_lanes(
+        config, queue, {**env, command_env: env.get(command_env) or declared}, now
+    )
+    claimed_at = lanes.claim_at.get(lane)
+    if claimed_at is None:
+        return False
+    ended_at = lanes.terminal_at.get(lane)
+    return ended_at is None or ended_at < claimed_at
+
+
 def _refuse_changed_delivers(
     config: Mapping[str, Any],
     queue: HandlerFloorFillWorkQueue,
@@ -1713,6 +1739,10 @@ def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
     if verb == "queue-retire-gone-prs":
         parser.add_argument("--dry-run", action="store_true")
         parser.add_argument("--state-file")
+    if verb == "queue-retire":
+        parser.add_argument("--lane", required=True)
+        parser.add_argument("--reason", required=True)
+        parser.add_argument("--dry-run", action="store_true")
 
 
 def _file_text(path: str) -> str:
@@ -1864,6 +1894,28 @@ def _answer(
                 "closed": closed,
                 "kept": len(queue.pending())
                 - (len(merged) + len(closed)) * bool(args.dry_run),
+                "dry_run": bool(args.dry_run),
+            }
+        )
+    if args.verb == "queue-retire":
+        if not args.reason.strip():
+            raise LaneQueueError(
+                f"{args.lane}: --reason is blank; name what replaced it"
+            )
+        reason = f"retired: {args.reason.strip()}"
+        was = retire_line(
+            queue,
+            args.lane,
+            f"queue-retire-{_stamp(now())}",
+            reason,
+            holds_claim=lambda lane: _holds_open_claim(config, queue, lane, env, now()),
+            dry_run=args.dry_run,
+        )
+        return json.dumps(
+            {
+                "retired": args.lane,
+                "was": was,
+                "reason": reason,
                 "dry_run": bool(args.dry_run),
             }
         )
