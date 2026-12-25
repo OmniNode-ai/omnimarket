@@ -124,6 +124,7 @@ from pathlib import Path
 
 import asyncpg
 from asyncpg.exceptions import (
+    CheckViolationError,
     DataError,
     InsufficientPrivilegeError,
     NotNullViolationError,
@@ -241,6 +242,12 @@ _RECOVERABLE_TYPES: tuple[type[BaseException], ...] = (
 
 # Exception types that are always POISON: the event payload is bad.
 #
+# OMN-27474: ``CheckViolationError`` is POISON for the same reason as
+# ``NotNullViolationError``: the row an event builds breaks the table's own
+# rule, and the same event builds the same row. Read as RECOVERABLE it held
+# the savings writer's one consumer on a single delegation terminal until the
+# process exited, so no topic of that writer advanced.
+#
 # DataError/NotNullViolationError/InsufficientPrivilegeError are ALL
 # subclasses of PostgresError (also in _RECOVERABLE_TYPES above) --
 # classify_projection_error() checks POISON first, so the more specific
@@ -271,6 +278,7 @@ _POISON_TYPES: tuple[type[BaseException], ...] = (
     PoisonEventError,
     DataError,
     NotNullViolationError,
+    CheckViolationError,
     InsufficientPrivilegeError,
     TenantRegistryResolutionError,
     UnmappedTenantIdentityError,

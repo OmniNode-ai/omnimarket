@@ -158,6 +158,14 @@ class TestClassifyProjectionError:
         )
         assert classify_projection_error(exc) is ProjectionErrorClass.POISON
 
+    def test_check_violation_is_poison(self) -> None:
+        # OMN-27474: the savings writer retried one refused row until it exited.
+        exc = asyncpg.exceptions.CheckViolationError(
+            'new row for relation "savings_estimates" violates check '
+            'constraint "savings_estimates_amounts_match"'
+        )
+        assert classify_projection_error(exc) is ProjectionErrorClass.POISON
+
     def test_not_null_violation_is_poison(self) -> None:
         exc = asyncpg.exceptions.NotNullViolationError(
             'null value in column "task_type" of relation "delegation_events" '

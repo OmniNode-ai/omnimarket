@@ -9,11 +9,13 @@ writer retried the same event until its process exited.
 
 The unit case drives the two amounts through the rounding Postgres applies. The
 integration case drives the same terminal through the real
-``SavingsProjectionRunner`` write against a migrated Postgres.
+``SavingsProjectionRunner`` write against a migrated Postgres: the owned
+cluster whose address the fixture publishes as ``INTEGRATION_POSTGRES_DSN``.
 """
 
 from __future__ import annotations
 
+import os
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
@@ -116,6 +118,8 @@ async def test_tie_cost_terminal_is_written(integration_postgres_dsn: str) -> No
         "cumulative_attempt_cost": _TIE_COST,
         "final_attempt_cost": _TIE_COST,
     }
+
+    assert os.environ["INTEGRATION_POSTGRES_DSN"] == integration_postgres_dsn
 
     async with _provisioned_runner(integration_postgres_dsn) as (runner, conn):
         assert await runner.project_event(

@@ -35,6 +35,9 @@ from omnimarket.nodes.node_projection_savings.handlers.handler_savings_run_ident
     ModelSavingsRunIdentity,
     ModelSavingsRunIdentityFoldRequest,
 )
+from omnimarket.nodes.node_projection_savings.savings_amounts import (
+    stored_savings_amounts,
+)
 from omnimarket.pricing import DEFAULT_BASELINE_MODEL, build_premium_counterfactual
 from omnimarket.projection.protocol_database import DatabaseAdapter
 from omnimarket.projection.tenant_registry_resolution import (
@@ -332,14 +335,17 @@ class HandlerProjectionSavings:
     ) -> ModelProjectionResult:
         """UPSERT savings_estimates from a typed delegate-skill terminal event."""
         now = datetime.now(tz=UTC).isoformat()
+        local_cost_usd, cloud_cost_usd, savings_usd = stored_savings_amounts(
+            projection.local_cost_usd, projection.cloud_cost_usd
+        )
         row: dict[str, object] = {
             "event_timestamp": projection.event_timestamp.astimezone(UTC).isoformat(),
             "session_id": str(projection.session_id),
             "model_local": projection.model_local,
             "model_cloud_baseline": projection.model_cloud_baseline,
-            "local_cost_usd": projection.local_cost_usd,
-            "cloud_cost_usd": projection.cloud_cost_usd,
-            "savings_usd": projection.savings_usd,
+            "local_cost_usd": local_cost_usd,
+            "cloud_cost_usd": cloud_cost_usd,
+            "savings_usd": savings_usd,
             "repo_name": projection.repo_name,
             "machine_id": (
                 str(projection.machine_id)
