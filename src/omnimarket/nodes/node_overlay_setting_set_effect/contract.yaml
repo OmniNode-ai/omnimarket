@@ -700,6 +700,11 @@ settable_settings:
     key: comment_author_logins
     path: comment_author_logins
     document_model: "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteOverlay"
+  # OMN-18257: where a repository keeps its lab parity manifest; with it pr_create and pr_edit supply the manifest's statements.
+  - overlay_id: node_github_repo_write_effect
+    key: lab_parity
+    path: lab_parity
+    document_model: "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteOverlay"
   # OMN-21947: the work-ledger parity receipt writer's database login (host, database, db_user and the secret store reference of
   # the password). The record holds the reference only, never the password. The writer's required keys have no default, so the value
   # is the whole document, and the first set creates the record.
@@ -1502,6 +1507,14 @@ settable_settings:
     key: model
     path: model
     document_model: "omnimarket.models.overlay_documents.model_own_model_check_overlay:ModelOwnModelCheckOverlay"
+    first_document: {}
+  # OMN-27955: the most the customer-key readiness check may spend on the organisation's provider key in one calendar
+  # month. The check reads it before its model call and refuses while it is absent. Not a secret.
+  - overlay_id: c29_customer_byo_key_check
+    loader_asserted: false
+    key: monthly_spend_limit_usd
+    path: monthly_spend_limit_usd
+    document_model: "omnimarket.models.overlay_documents.model_c29_customer_byo_key_check_overlay:ModelC29CustomerByoKeyCheckOverlay"
     first_document: {}
   - overlay_id: node_c28_check_trigger_effect
     loader_asserted: false
