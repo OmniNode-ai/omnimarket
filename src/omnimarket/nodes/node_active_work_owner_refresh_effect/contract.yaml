@@ -1,0 +1,62 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_active_work_owner_refresh_effect
+node_type: effect
+runtime_profiles: []
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: "1.0.0"
+description: >-
+  The hourly active-work refresh (OMN-27723). For each tracker row naming an open pull request it sends one landing PR
+  owner verdict command over the bus and writes the answer into the row's owner cell and action cell; a row whose PRs
+  all read controller loses a leading STALLED state. A stale or unanswered read leaves the row as it was.
+input_model:
+  name: ModelActiveWorkOwnerRefreshRequest
+  module: omnimarket.nodes.node_active_work_owner_refresh_effect.models.model_active_work_owner_refresh
+output_model:
+  name: ModelActiveWorkOwnerRefreshResult
+  module: omnimarket.nodes.node_active_work_owner_refresh_effect.models.model_active_work_owner_refresh
+handler:
+  module: omnimarket.nodes.node_active_work_owner_refresh_effect.handlers.handler_active_work_owner_refresh
+  class: HandlerActiveWorkOwnerRefresh
+  input_model: omnimarket.nodes.node_active_work_owner_refresh_effect.models.model_active_work_owner_refresh.ModelActiveWorkOwnerRefreshRequest
+  output_model: omnimarket.nodes.node_active_work_owner_refresh_effect.models.model_active_work_owner_refresh.ModelActiveWorkOwnerRefreshResult
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles: []
+  idempotent: true
+  # The wait for one verdict answer.
+  timeout_ms: 60000
+execution:
+  deterministic: false
+  side_effects: true
+  locus: host-local
+  prerequisites:
+    - The tracker and the tick log are files of the host that runs the refresh; no shared runtime subscribes to anything here.
+runtime_dispatch:
+  external_trigger: The hourly active-work refresh runs the command on the host that holds the tracker; nothing on the bus starts this node.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_active_work_owner_refresh_effect run --tracker <active-work.md> --ticks <ticks.jsonl> --open-prs <file>
+    owner: OmniNode Platform Team
+event_bus:
+  subscribe_topics: []
+  publish_topics:
+    - onex.cmd.omnimarket.landing-pr-owner-verdict-requested.v1
+# The rights the refresh's login needs: write the verdict command, read its terminal, under the run-node client's group.
+# Declared only; applying them to a login is a separate broker ACL step.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_HOST_RECONCILER_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.landing-pr-owner-verdict-requested.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.landing-pr-owner-verdict-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.landing-pr-owner-verdict-completed.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.landing-pr-owner-verdict-completed.v1, operation: DESCRIBE}
+      - {resource_type: GROUP, pattern: PREFIXED, name: local.omnibase_core.cli_run_node.consume.v1., operation: READ}
+      - {resource_type: GROUP, pattern: PREFIXED, name: local.omnibase_core.cli_run_node.consume.v1., operation: DESCRIBE}
+metadata:
+  transport_type: local
+  execution_locus: host-local
+  description: The active-work owner refresh
+  author: OmniNode Team
+  created: "2026-12-25"
+  related_tickets: [OMN-27723]
