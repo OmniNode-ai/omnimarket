@@ -35,7 +35,7 @@ dod_evidence:
         check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/ci/test_hostile_reviewer_standing_rules_omn20785.py -q --no-cov -n 0 -p no:randomly"
         cwd: "."
       - check_type: "command"
-        check_value: "uv run pre-commit run validate-review-rules --files .onex/review/standing_rules.yaml"
+        check_value: "uv run --no-project --python 3.12 --with pre-commit==4.5.1 pre-commit run validate-review-rules --files .onex/review/standing_rules.yaml"
         cwd: "."
       - check_type: "command"
         check_value: >-
