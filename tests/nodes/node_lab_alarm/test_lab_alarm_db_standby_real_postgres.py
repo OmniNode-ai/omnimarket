@@ -40,27 +40,19 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_db_standby import (
 )
 
 
-def _server_bin() -> Path | None:
-    """The first directory that holds all three server programs: a lone ``pg_ctl`` wrapper on PATH is not one."""
-    found = shutil.which("pg_ctl")
-    candidates = [Path(found).resolve().parent] if found else []
-    candidates.extend(
-        each.parent
-        for each in sorted(
-            Path("/usr/lib/postgresql").glob("*/bin/pg_ctl"), reverse=True
-        )
-    )
-    needed = ("initdb", "pg_ctl", "pg_basebackup")
-    return next(
-        (c for c in candidates if all((c / name).is_file() for name in needed)), None
-    )
+def _program(name: str) -> str | None:
+    """A server program from PATH, else from the newest installed server; some hosts carry them in two places."""
+    installed = sorted(Path("/usr/lib/postgresql").glob(f"*/bin/{name}"), reverse=True)
+    return shutil.which(name) or (str(installed[0]) if installed else None)
 
 
-_BIN = _server_bin()
+_PROGRAMS = {name: _program(name) for name in ("initdb", "pg_ctl", "pg_basebackup")}
 
 pytestmark = [
     pytest.mark.integration,
-    pytest.mark.skipif(_BIN is None, reason="no PostgreSQL server binaries"),
+    pytest.mark.skipif(
+        None in _PROGRAMS.values(), reason="no PostgreSQL server binaries"
+    ),
 ]
 
 _SLOT = "throwaway_standby"
@@ -74,9 +66,10 @@ def _free_port() -> int:
 
 
 def _run(*args: str) -> None:
-    assert _BIN is not None
+    program = _PROGRAMS[args[0]]
+    assert program is not None
     done = subprocess.run(
-        [str(_BIN / args[0]), *args[1:]], capture_output=True, text=True, check=False
+        [program, *args[1:]], capture_output=True, text=True, check=False
     )
     assert done.returncode == 0, f"{args[0]}: {done.stdout}{done.stderr}"
 
