@@ -164,11 +164,9 @@ command_topics_without_reader:
   - topic: onex.cmd.omnimarket.delegation-request.v1  # onex-topic-allow: list of unread topics
     senders:
       - omnimarket:build_loop_orchestrator
-      - omnimarket:dispatch_worker_execution_effect
-      - omnimarket:pr_polish
     owner: OMN-28278
     reason: lost
-    reading: "Sent at src/omnimarket/nodes/node_build_loop_orchestrator/handlers/handler_build_loop_orchestrator.py line 574 and src/omnimarket/nodes/node_pr_polish/workflow_runner.py line 572, which also sends the payload node_dispatch_worker_execution_effect builds. No contract subscribes, and no subscriber was found in the organisation repositories searched."
+    reading: "Sent at src/omnimarket/nodes/node_build_loop_orchestrator/handlers/handler_build_loop_orchestrator.py line 574. No contract subscribes, and no subscriber was found in the organisation repositories searched."
   - topic: onex.cmd.omnimarket.demo-inference-request.v1  # onex-topic-allow: list of unread topics
     senders:
       - omnimarket:node_demo_fanout_orchestrator

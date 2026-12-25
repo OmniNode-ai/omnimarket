@@ -145,23 +145,13 @@ def _refusal(action: Any) -> str:
     return str(raised.value.message)
 
 
-def _apply_with_uv_failing(
-    home: Path, monkeypatch: pytest.MonkeyPatch, still_installed: str | None
-) -> str:
+def _apply_with_uv_failing(home: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     handler = _handler(home)
     # A uv that cannot start, so no real uv runs here (the handler starts uv with Popen).
     missing_uv = str(home / "no-such-uv")
     monkeypatch.setattr(handler, "_uv", lambda: missing_uv)
     monkeypatch.setattr(handler, "_added_requirements", lambda: [])
     monkeypatch.setattr(handler, "_dashboard_running", lambda: False)
-    monkeypatch.setattr(handler, "_uv_dirs", lambda: {})
-    monkeypatch.setattr(
-        handler,
-        "_installed_versions",
-        lambda: (
-            {handler_onex_update.PACKAGE: still_installed} if still_installed else {}
-        ),
-    )
     monkeypatch.setattr(
         handler_onex_update.subprocess,
         "run",
@@ -174,18 +164,9 @@ def _apply_with_uv_failing(
 def test_a_failed_install_that_leaves_onex_in_place_says_so_and_the_fix(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    said = _apply_with_uv_failing(home, monkeypatch, "0.0.3")
+    said = _apply_with_uv_failing(home, monkeypatch)
     assert said == cli_failure.say(
         "update_install_failed_kept", target="0.0.4", now="0.0.3"
-    )
-
-
-def test_a_failed_install_that_leaves_no_onex_names_the_installer(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    said = _apply_with_uv_failing(home, monkeypatch, None)
-    assert said == cli_failure.say(
-        "update_install_failed_gone", target="0.0.4", line=INSTALL_LINE
     )
 
 
@@ -269,7 +250,10 @@ def test_every_new_update_and_local_sentence_ends_with_the_fix() -> None:
         "local_store_unreadable",
         "dashboard_overlay_unreadable",
         "update_install_failed_kept",
-        "update_install_failed_gone",
+        "update_new_cannot_start",
+        "update_launcher_taken",
+        "update_cannot_write",
+        "update_another_runs",
         "update_added_package_unsupported",
         "update_socks_proxy",
         "update_uv_too_old",

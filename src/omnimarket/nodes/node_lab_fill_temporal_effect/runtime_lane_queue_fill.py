@@ -5,7 +5,8 @@
 queue-plan      lease this run's lines (the plan step); its answer is the launch step's stdin
 queue-place     place each leased line with the remote-lane runner and settle it (the launch step)
 queue-load      load queue lines from a file, or ``-`` for stdin, each brief carrying a ``Read at: <ISO UTC>`` line, and store
-                the load time; ``--held`` stores them without making them placeable. A line the runner's brief check is sure
+                the load time; ``--held`` stores them without making them placeable until ``--until`` (a time with a UTC
+                offset), for ``--reason``; it is refused without both. A line the runner's brief check is sure
                 to refuse, or one with no Read at line, is refused here, named with its fix in the answer; the other lines are
                 stored, then exit 65. A brief with ``priority: P0`` on a line of its own goes before every line without it.
                 A line continuing a pull request takes its ``proves:`` labels from the ``delivers`` list of the contract
@@ -72,6 +73,8 @@ from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_w
     STATE_DONE,
     STATE_REFUSED,
     HandlerFloorFillWorkQueue,
+    HoldError,
+    NotBeforeError,
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
     ProtocolFloorStateStore,
@@ -307,9 +310,16 @@ def with_store_limits(
     environ: Mapping[str, str],
     store: ProtocolOverlayStore | None = None,
 ) -> dict[str, Any]:
-    """``config`` with the operating limits of a pass that places, read from the settings store into its bounds."""
+    """``config`` with the operating limits of a pass that places, read from the settings store.
+
+    ``max_parallel`` goes into its bounds; the floor and ceiling on running lanes, held or not, go beside them.
+    """
     limits = read_queue_limits(str(config["limits_overlay"]), environ, store=store)
-    return {**config, "bounds": {**config["bounds"], **limits.model_dump()}}
+    return {
+        **config,
+        "bounds": {**config["bounds"], "max_parallel": limits.max_parallel},
+        "lane_bounds": limits.model_dump(include={"min_lanes", "max_lanes"}),
+    }
 
 
 #: The most characters of rows one append carries: under the request's 65536, with room for each row's ``req`` cell.
@@ -1560,7 +1570,9 @@ def _with_repo_checks(
     out: dict[str, str] = {}
     for lane, raw in lines.items():
         cells = raw.split("\t")
-        if block := repo_checks_block(cells[5].replace("\\n", "\n"), read_config):
+        if block := repo_checks_block(
+            cells[5].replace("\\n", "\n"), read_config, cells[1]
+        ):
             cells[5] += "\\n" + block.replace("\t", " ").replace("\n", "\\n")
         out[lane] = "\t".join(cells)
     return out
@@ -1728,9 +1740,15 @@ def load_text(
     text: str,
     *,
     held: bool = False,
+    hold_reason: str = "",
+    held_until: datetime | None = None,
     read_ticket: TicketReader | None = None,
 ) -> tuple[dict[str, Any], tuple[ModelLineRefusal, ...]]:
     """The one load of queue lines, ``queue-load``'s: the intake checks, the store, the refusal rows."""
+    try:  # Refused before any line is read, so a bad hold writes no refusal row and stores nothing.
+        queue.hold_row(held, hold_reason, held_until)
+    except (HoldError, NotBeforeError) as exc:
+        raise LaneQueueError(f"queue-load --held --reason --until: {exc}") from exc
     clones = config["pr_state"]
     at_base = (Path(str(clones["clone_root"])), int(clones["git_timeout_seconds"]))
     text, from_head, head_unread = _with_head_delivers(
@@ -1756,7 +1774,9 @@ def load_text(
     refused = (*refused, *doubled)
     lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
     lines = _with_repo_checks(lines, base_config_reader(*at_base))
-    added = queue.enqueue_documents(lines, held=held)
+    added = queue.enqueue_documents(
+        lines, held=held, hold_reason=hold_reason, held_until=held_until
+    )
     loaded = _stamp(now())
     for lane in lines:
         queue.put_document(LOADED_AT_PREFIX + lane, loaded)
@@ -1864,6 +1884,8 @@ def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
         parser.add_argument("--file", required=True)
     if verb == "queue-load":
         parser.add_argument("--held", action="store_true")
+        parser.add_argument("--reason", default="")
+        parser.add_argument("--until")
     if verb == "queue-activate":
         parser.add_argument("--lane", action="append", default=[])
     if verb == "queue-scope":
@@ -1881,6 +1903,15 @@ def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
 
 def _file_text(path: str) -> str:
     return sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
+
+
+def _until(text: str | None) -> datetime | None:
+    if text is None:
+        return None
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise LaneQueueError(f"--until is not an ISO 8601 time: {text}") from exc
 
 
 def _place(
@@ -1997,7 +2028,14 @@ def _answer(
             batch.flush()
     if args.verb == "queue-load":
         loaded_answer, refused = load_text(
-            config, queue, env, now, _file_text(args.file), held=args.held
+            config,
+            queue,
+            env,
+            now,
+            _file_text(args.file),
+            held=args.held,
+            hold_reason=args.reason,
+            held_until=_until(args.until),
         )
         if refused:
             raise LoadRefusedError(json.dumps(loaded_answer), refused)
@@ -2072,6 +2110,7 @@ def _answer(
     if args.reasons:
         answer["reasons"] = {
             lane: f"{row.get('state')}: {row['reason']}"
+            + (f" (until {row['held_until']})" if "held_until" in row else "")
             for lane, row in queue.rows().items()
             if row.get("reason")
         }

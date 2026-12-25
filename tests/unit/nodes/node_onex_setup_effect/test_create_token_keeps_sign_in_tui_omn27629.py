@@ -32,6 +32,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     StaySignedInScreen,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
+from tests.unit.nodes.node_onex_setup_effect.dplus_support import choose
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui_sign_in_gate_omn25070 import (
     EMAIL,
     LOGIN,
@@ -104,7 +105,7 @@ def _rows(app: cli_tui.OnexTui, box: str) -> list[str]:
 async def _sign_in_from_the_gate(pilot: Pilot[int], app: cli_tui.OnexTui) -> None:
     await pilot.pause(0.4)
     assert isinstance(app.screen, SignInScreen)
-    await pilot.press("enter")
+    await choose(pilot, app, "sign-in")
     await pilot.pause(0.6)
 
 

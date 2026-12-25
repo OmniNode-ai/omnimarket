@@ -82,7 +82,7 @@ SUBTITLES = {
     "config": "keys, and the models they give",
     "model": "the order tasks try",  # AC73
     "delegation": "let Claude Code hand tasks to your models",
-    "dashboard": "what delegation saved you",  # AC77 page head.
+    "dashboard": "your tasks and savings, in the browser",  # AC206
     # AC78 describes the optional stack in the page heading.
     "docker": "optional: run the whole stack on this computer",
     "settings": "account, look and notifications",
@@ -167,8 +167,7 @@ async def test_every_page_uses_the_whole_width(
     [
         ("config", "#providers-panel", "#details-panel"),
         ("model", "#models-panel", "#model-details"),
-        # AC76 pairs Claude Code and Today above a full-width history.
-        ("delegation", "#claude-panel", "#today-panel"),
+        ("dashboard", "#local-panel", "#cloud-panel"),
     ],
 )
 async def test_both_columns_reach_the_same_line(
@@ -181,14 +180,10 @@ async def test_both_columns_reach_the_same_line(
         await command(pilot, page)
         a, b = one(the_app, left).region, one(the_app, right).region
         hint = one(the_app, "#hint").region
-        recent = one(the_app, "#recent-panel").region if page == "delegation" else a
     assert a.bottom == b.bottom, (a, b)
-    if page == "delegation":  # its history still takes the rest of the window
-        assert recent.bottom >= 40 - 2, recent
-    else:
-        # TB6 amended 2026-12-05 ("fit, pairs end together"): the pair ends
-        # where the taller panel's words end, above the key line.
-        assert a.bottom <= hint.y, (a, hint)
+    # TB6 amended 2026-12-05 ("fit, pairs end together"): the pair ends
+    # where the taller panel's words end, above the key line.
+    assert a.bottom <= hint.y, (a, hint)
 
 
 def _one_untested() -> ModelTuiSelection:

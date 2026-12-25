@@ -48,6 +48,9 @@ from tests.unit.nodes.node_onex_setup_effect.test_tui_cloud_sign_in_omn27629 imp
     _sign_in,
     _sign_out,
 )
+from tests.unit.nodes.node_onex_setup_effect.tui_parts import tasks_begin_at_once
+
+__all__ = ["tasks_begin_at_once"]
 
 pytestmark = pytest.mark.unit
 

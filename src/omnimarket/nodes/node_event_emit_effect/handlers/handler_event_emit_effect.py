@@ -48,10 +48,11 @@ import hashlib
 import json
 import logging
 import os
+import socket
 import threading
 import time
 from collections.abc import Callable, Coroutine, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import UUID, uuid4
@@ -61,6 +62,7 @@ from omnibase_infra.handlers.kafka_permanent_failure import (
     classify_permanent_kafka_failure,
 )
 
+from omnimarket.nodes.contract_topics import lab_alarm_delivery_requested_topic
 from omnimarket.nodes.node_event_emit_effect.enrichment import (
     apply_transform,
     content_event_id,
@@ -82,6 +84,9 @@ from omnimarket.nodes.node_event_emit_effect.spool.enum_publish_outcome import (
 )
 from omnimarket.nodes.node_event_emit_effect.spool.model_quarantine_reason import (
     ModelQuarantineReason,
+)
+from omnimarket.nodes.node_event_emit_effect.spool.quarantine_report import (
+    report_quarantine,
 )
 from omnimarket.nodes.node_event_emit_effect.spool.spool_outbox import (
     SpoolFile,
@@ -536,6 +541,12 @@ def _default_spool_dir() -> tuple[Path, bool]:
     return _SHARED_PLACE / "onex-event-emit-effect-spool", _HAS_RIGHTS
 
 
+def event_folder() -> tuple[Path, bool]:
+    """The folder of this computer in which each event is kept, and whether onex lets
+    only its owner read it (OMN-26620 AC220)."""
+    return _default_spool_dir()
+
+
 class HandlerEventEmitEffect:
     """Effect handler: resolve topic(s)+tier, spool, publish, opportunistically drain."""
 
@@ -961,6 +972,17 @@ class HandlerEventEmitEffect:
                     )
                 )
                 quarantined_count += backlog_quarantined
+            if not publish_failed:
+                report_quarantine(
+                    spool.quarantine_dir,
+                    spool.spool_dir / "alarms" / "quarantine.alarm.json",
+                    host=socket.gethostname(),
+                    topic=lab_alarm_delivery_requested_topic(),
+                    publish=adapter.publish,
+                    now=datetime.now(UTC),
+                    # A refused request waits as long as an unreachable broker does.
+                    retry_after=timedelta(seconds=self._unreachable_backoff_seconds),
+                )
         self._write_size_alarm(spool)
 
         failure_count: int | None = None
@@ -1319,6 +1341,20 @@ class HandlerEventEmitEffect:
             ),
         )
 
+    @classmethod
+    def message_server(cls) -> str:
+        """The message server that gets each event as well, "" when none is named
+        (OMN-26620 AC220): the one ``_build_default_adapter`` sends to."""
+        if cls._spool_only_opt_out():
+            return ""
+        from omnibase_infra.event_bus.models.config import ModelKafkaEventBusConfig
+
+        try:
+            config = ModelKafkaEventBusConfig().apply_environment_overrides()
+        except KeyError:  # none is named: the events stay in the folder
+            return ""
+        return config.bootstrap_servers
+
     @staticmethod
     def _spool_only_opt_out() -> bool:
         raw = os.environ.get(_SPOOL_ONLY_ENV_VAR, "")
@@ -1329,4 +1365,5 @@ __all__: list[str] = [
     "HandlerEventEmitEffect",
     "KafkaEventPublisher",
     "ProtocolPublishAdapter",
+    "event_folder",
 ]
