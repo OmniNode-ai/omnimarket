@@ -249,12 +249,10 @@ async def test_start_command_reaches_completed_with_files_on_disk(
     assert completed["status"] == "completed", completed
     written = [Path(str(p)) for p in cast("list[object]", completed["written_paths"])]
     # OMN-21152: the canonical node package layout — six files under
-    # <target>/omnimarket/nodes/node_upper_case_text/ plus the package-root
-    # __init__ files that make the tree a drop-in for a checkout's src/ tree.
+    # <target>/omnimarket/nodes/node_upper_case_text/ and the files that live
+    # outside the package; no package root, which is the target's own.
     pkg = target / "omnimarket" / "nodes" / "node_upper_case_text"
     assert {p.relative_to(target).as_posix() for p in written} == {
-        "omnimarket/__init__.py",
-        "omnimarket/nodes/__init__.py",
         "omnimarket/nodes/node_upper_case_text/__init__.py",
         "omnimarket/nodes/node_upper_case_text/contract.yaml",
         "omnimarket/nodes/node_upper_case_text/metadata.yaml",
@@ -357,6 +355,10 @@ async def test_generated_package_loads_through_contract_loader(
     assert run.arrived, "factory run did not complete; loader test has no tree"
 
     pkg_dir = target / "omnimarket" / "nodes" / "node_upper_case_text"
+    # The package roots are the target's own, never the factory's: a scratch
+    # target has none, so the loader probe writes them here.
+    for root in (target / "omnimarket", target / "omnimarket" / "nodes"):
+        (root / "__init__.py").write_text("", encoding="utf-8")
     manifest = discover_contracts_from_paths([pkg_dir / "contract.yaml"])
     assert not manifest.errors, manifest.errors
     assert len(manifest.contracts) == 1

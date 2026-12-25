@@ -11,6 +11,8 @@ import ast
 import keyword
 import re
 
+from pydantic import ValidationError
+
 from omnimarket.models.model_codegen_spec import (
     ModelCodegenDeclaredField,
     ModelCodegenSpec,
@@ -46,6 +48,9 @@ _RESERVED_NAMES = frozenset(
     {"str", "int", "bool", "float", "object", "dict", "list", "tuple"}
     | {"UUID", "datetime", "model_config"}
 )
+
+# A row may hold one list of rows of its own, and no deeper.
+_ROW_LEVELS = 2
 
 _CONTAINER_RE = re.compile(r"^(?P<outer>list|dict)\[(?P<inner>.+)\]$")
 
@@ -100,7 +105,9 @@ def _annotation(name: str, declared: str) -> str:
     raise UnknownFieldTypeError(name, declared)
 
 
-def _field_type(name: str, field: ModelCodegenDeclaredField) -> str:
+def _field_type(
+    name: str, field: ModelCodegenDeclaredField, row_class: str | None = None
+) -> str:
     """The annotation of one field, with its enum members, items and nullability."""
     declared = field.type
     nullable = field.nullable
@@ -112,7 +119,11 @@ def _field_type(name: str, field: ModelCodegenDeclaredField) -> str:
         declared = others[0]
     base = declared.removesuffix("| null").strip()
     nullable = nullable or base != declared.strip()
-    if base == _ENUM:
+    if row_class is not None:
+        if base not in ("list", "array"):
+            raise UnknownFieldTypeError(name, f"rows on {base}")
+        annotation = f"list[{row_class}]"
+    elif base == _ENUM:
         annotation = f"Literal[{', '.join(map(repr, field.enum))}]"
         if not field.enum:
             annotation = "str"
@@ -148,7 +159,11 @@ def _bound_arguments(
 
 
 def _field_line(
-    name: str, field: ModelCodegenDeclaredField, *, bounded: bool = False
+    name: str,
+    field: ModelCodegenDeclaredField,
+    *,
+    bounded: bool = False,
+    row_class: str | None = None,
 ) -> str:
     if (
         not name.isidentifier()
@@ -157,7 +172,7 @@ def _field_line(
         or name in _RESERVED_NAMES
     ):
         raise UnusableFieldNameError(name)
-    annotation = _field_type(name, field)
+    annotation = _field_type(name, field, row_class)
     required = field.required is True or (
         field.required is None and field.default is None
     )
@@ -173,23 +188,87 @@ def _field_line(
     return f"    {name}: {annotation} = {default}\n"
 
 
+def _class_source(class_name: str, docstring: str, config: str, lines: str) -> str:
+    return (
+        f"class {class_name}(BaseModel):\n"
+        f'    """{docstring}"""\n'
+        "\n"
+        f"    model_config = ConfigDict({config})\n"
+        "\n"
+        f"{lines}"
+    )
+
+
+def _row_class(
+    rows: dict[str, str],
+    prefix: str,
+    name: str,
+    field: ModelCodegenDeclaredField,
+    *,
+    bounded: bool,
+    level: int = 1,
+) -> str | None:
+    """The row model of a list field that names its row fields, added to ``rows``.
+
+    ``rows`` maps each class name to its source, nested classes first. Two lists that
+    declare the same rows share one class, so one helper of the decision takes both.
+    """
+    try:
+        declared = field.row_declaration()
+    except ValidationError as error:
+        raise UnknownFieldTypeError(name, f"rows {field.items}") from error
+    if declared is None:
+        return None
+    if level > _ROW_LEVELS:
+        raise UnknownFieldTypeError(name, "rows nested more than one level deep")
+    stem = prefix + "".join(part.capitalize() for part in name.split("_"))
+    lines = "".join(
+        _field_line(
+            sub_name,
+            sub_field,
+            bounded=bounded,
+            row_class=_row_class(
+                rows, stem, sub_name, sub_field, bounded=bounded, level=level + 1
+            ),
+        )
+        for sub_name, sub_field in declared.fields.items()
+    )
+    # Strict mode takes no text for a number or a flag. It would also refuse the
+    # text form of a UUID or a time, so a row that holds one is left lax.
+    config = 'frozen=True, extra="forbid"'
+    if not re.search(r"\b(UUID|datetime)\b", lines):
+        config = f"{config}, strict=True"
+    docstring = "One row of a declared list."
+    class_name = f"{stem}Row"
+    for known, source in rows.items():
+        if source == _class_source(known, docstring, config, lines):
+            return known
+    if class_name in rows:
+        raise UnusableFieldNameError(name)
+    rows[class_name] = _class_source(class_name, docstring, config, lines)
+    return class_name
+
+
 def _model_class(
     class_name: str,
     fields: dict[str, ModelCodegenDeclaredField],
     what: str,
     *,
     bounded: bool,
+    rows: dict[str, str],
+    prefix: str,
 ) -> str:
     lines = "".join(
-        _field_line(name, field, bounded=bounded) for name, field in fields.items()
+        _field_line(
+            name,
+            field,
+            bounded=bounded,
+            row_class=_row_class(rows, prefix, name, field, bounded=bounded),
+        )
+        for name, field in fields.items()
     )
-    return (
-        f"class {class_name}(BaseModel):\n"
-        f'    """{what} of the node."""\n'
-        "\n"
-        '    model_config = ConfigDict(frozen=True, extra="forbid")\n'
-        "\n"
-        f"{lines}"
+    return _class_source(
+        class_name, f"{what} of the node.", 'frozen=True, extra="forbid"', lines
     )
 
 
@@ -225,11 +304,18 @@ def render_decision_frame(spec: ModelCodegenSpec) -> ModelDecisionFrame:
     """
     request, result = model_names(spec)
     compute = spec.archetype == "compute"
-    classes = (
-        _model_class(request, spec.inputs, "The declared input", bounded=compute)
-        + "\n\n"
-        + _model_class(result, spec.outputs, "The declared output", bounded=compute)
-    )
+    rows: dict[str, str] = {}
+    prefix = f"Model{spec.node_name}"
+    declared = [
+        _model_class(
+            class_name, fields, what, bounded=compute, rows=rows, prefix=prefix
+        )
+        for class_name, fields, what in (
+            (request, spec.inputs, "The declared input"),
+            (result, spec.outputs, "The declared output"),
+        )
+    ]
+    classes = "\n\n".join((*rows.values(), *declared))
     models_source = _import_block(classes, compact=compute) + "\n\n" + classes
     stem = package_stem(spec.node_name)
     handler_imports = (
@@ -258,6 +344,7 @@ def render_decision_frame(spec: ModelCodegenSpec) -> ModelDecisionFrame:
         handler_imports=handler_imports,
         handler_class=handler_class,
         decide_signature=f"def decide(request: {request}) -> {result}:",
+        row_models=tuple(rows),
     )
 
 

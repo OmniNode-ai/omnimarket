@@ -111,7 +111,7 @@ PROVENANCE_PRODUCER_NODE = "node_hybrid_codegen_orchestrator"
 # lands under ``<target_root>/omnimarket/nodes/node_<x>/`` with the standard
 # package shape (``__init__.py``, ``contract.yaml``, ``metadata.yaml``,
 # ``handlers/__init__.py``, ``handlers/handler_<x>.py`` and the provenance
-# stamp), so a generated tree dropped into a checkout's ``src/`` tree is
+# stamp), so the package copied into a checkout's ``src/`` tree is
 # importable unchanged and the omnibase_core provenance gate can scan it with
 # ``--src-root <target_root> --package omnimarket``.
 GENERATED_PACKAGE_ROOT = ("omnimarket", "nodes")
@@ -186,17 +186,9 @@ def _generated_files(
     package = render_package(
         spec, state.contract_yaml, state.source_text, state.models_source
     )
+    # Only files that belong to the part are returned: the package roots above it
+    # are the target's own, and writing them would overwrite the repository's.
     package_files = package.files
-    # The package-root __init__ files make the emitted tree a drop-in for a
-    # checkout's ``src/`` tree (both levels are regular packages there), so a
-    # generated tree placed first on sys.path imports cleanly even beside an
-    # installed omnimarket.
-    root_files = {
-        f"{GENERATED_PACKAGE_ROOT[0]}/__init__.py": (
-            '"""OmniMarket - Portable ONEX workflow package registry."""\n'
-        ),
-        f"{GENERATED_PACKAGE_ROOT[0]}/{GENERATED_PACKAGE_ROOT[1]}/__init__.py": "",
-    }
     return tuple(
         ModelGeneratedFile(relative_path=f"{base}/{rel}", content=content)
         for rel, content in (
@@ -206,11 +198,8 @@ def _generated_files(
     ) + tuple(
         ModelGeneratedFile(relative_path=rel, content=content)
         for rel, content in (
-            *root_files.items(),
-            *(
-                (f"{REPOSITORY_ROOT}/{rel}", content)
-                for rel, content in package.repository_files.items()
-            ),
+            (f"{REPOSITORY_ROOT}/{rel}", content)
+            for rel, content in package.repository_files.items()
         )
     )
 

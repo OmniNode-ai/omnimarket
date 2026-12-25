@@ -7,8 +7,8 @@ summary: >-
   For a compute spec the generator writes the whole contract, the metadata, the file headers, a test naming the published
   topic, the test duration entry and the entry point line, names the handler class with the Handler prefix, writes no base
   class, puts a declared minimum and maximum on the model, and refuses a spec that lacks a declared fact before any model
-  call. AC5 stays open.
-delivers: [AC1, AC2, AC3, AC4]
+  call. A spec may declare the typed fields of a list's rows, which the generated input model holds. AC5 stays open.
+delivers: [AC1, AC2, AC3, AC4, AC6]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -24,6 +24,8 @@ requirements:
         statement: "AC3: the generator returns the entry point line, the test duration file and a topic test with the package, the same bytes on every run"
       - id: AC4
         statement: "AC4: a spec that declares no topics, no owner or no ticket for its caller is refused by the name of the missing fact before any model call"
+      - id: AC6
+        statement: "AC6: a spec may declare the named, typed fields of a list's rows, and a row with a missing, extra or wrongly typed field is refused before the decision runs"
 evidence_requirements:
   - kind: tests
     description: Run the package checks tests.
@@ -79,6 +81,17 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_hybrid_codegen_orchestrator/test_package_passes_repository_checks.py -q --no-cov -n 0 -p no:randomly -k missing_fact
+        cwd: .
+  - id: dod-omn28400-typed-rows
+    description: >-
+      A list field with declared row fields gives a frozen row model, a bad row is refused before the decision, and a
+      spec without row fields renders the same models bytes.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_hybrid_codegen_orchestrator/test_package_passes_repository_checks.py -q --no-cov -n 0 -p no:randomly -k typed_rows
         cwd: .
   - id: dod-omn28400-deploy-head-content
     description: >-

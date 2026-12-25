@@ -13,6 +13,7 @@ are not run here; they are run by hand on a real tree.
 from __future__ import annotations
 
 import ast
+import hashlib
 import importlib
 import json
 import shutil
@@ -47,9 +48,15 @@ from omnimarket.nodes.node_hybrid_codegen_orchestrator.handlers.program_structur
 )
 from omnimarket.nodes.node_llm_codegen_effect.handlers.decision_join import (
     join_answer,
+    undefined_names,
+)
+from omnimarket.nodes.node_llm_codegen_effect.handlers.handler_llm_codegen import (
+    _build_prompt,
 )
 
 _REPO = Path(__file__).resolve().parents[3]
+# The models of the spec without row fields, as rendered before row fields existed.
+_PLAIN_MODELS = "d80a3efef5236ee1bc1560e94dd4f80e1207ded6214d7ef96973bc6781384099"
 _NODE = "node_contract_bound_check_counts"
 _PACKAGE = f"omnimarket/nodes/{_NODE}"
 _COMMAND = "onex.cmd.omnimarket.contract-bound-check-counts-requested.v1"
@@ -426,3 +433,184 @@ def test_package_passes_checks_of_no_operating_number_in_the_contract() -> None:
     body = "metadata:\n  author: factory\nadvanced_features:\n  retry:\n    max_attempts: 3\n"
     contract = yaml.safe_load(render_contract(_spec(), body))
     assert "advanced_features" not in contract
+
+
+_CHECK_ROWS: dict[str, Any] = {
+    "type": "object",
+    "fields": {
+        "check_type": {"type": "string", "required": True},
+        "check_value": {"type": "string", "required": True},
+    },
+}
+_ITEM_ROWS: dict[str, Any] = {
+    "type": "object",
+    "fields": {
+        "id": {"type": "string", "required": True},
+        "binds_ac": {
+            "type": "list",
+            "items": {"type": "string"},
+            "required": False,
+        },
+        "checks": {"type": "list", "required": True, "items": _CHECK_ROWS},
+    },
+}
+_GOOD_ROW: dict[str, Any] = {
+    "id": "a",
+    "binds_ac": ["AC1"],
+    "checks": [{"check_type": "command", "check_value": "x"}],
+}
+
+
+def _row_spec(rows: dict[str, Any] = _ITEM_ROWS) -> ModelCodegenSpec:
+    return _spec(
+        inputs={
+            "before": {"type": "list", "items": rows},
+            "after": {"type": "list", "items": rows},
+        }
+    )
+
+
+def _row_models() -> dict[str, Any]:
+    namespace: dict[str, Any] = {}
+    exec(render_decision_frame(_row_spec()).models_source, namespace)
+    request = namespace["ModelContractBoundCheckCountsRequest"]
+    request.model_rebuild(_types_namespace=namespace)
+    return namespace
+
+
+def test_typed_rows_are_held_by_frozen_row_models() -> None:
+    request = _row_models()["ModelContractBoundCheckCountsRequest"]
+    built = request.model_validate({"before": [], "after": [_GOOD_ROW]})
+
+    row = built.after[0]
+    assert (row.id, row.binds_ac, row.checks[0].check_value) == ("a", ["AC1"], "x")
+    assert row.model_config == {"frozen": True, "extra": "forbid", "strict": True}
+    with pytest.raises(ValidationError):
+        row.id = "b"
+
+
+def test_typed_rows_optional_field_may_be_absent() -> None:
+    request = _row_models()["ModelContractBoundCheckCountsRequest"]
+    row = {k: v for k, v in _GOOD_ROW.items() if k != "binds_ac"}
+
+    assert request(before=[row], after=[]).before[0].binds_ac is None
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        pytest.param({"id": "a"}, id="checks_missing"),
+        pytest.param({**_GOOD_ROW, "checks": "x"}, id="checks_is_text"),
+        pytest.param({**_GOOD_ROW, "binds_ac": "AC1"}, id="binds_ac_is_text"),
+        pytest.param({**_GOOD_ROW, "id": 7}, id="id_is_a_number"),
+        pytest.param({**_GOOD_ROW, "description": "d"}, id="extra_key"),
+        pytest.param(
+            {**_GOOD_ROW, "checks": [{"check_type": "command"}]},
+            id="nested_field_missing",
+        ),
+        pytest.param(
+            {**_GOOD_ROW, "checks": [{**_GOOD_ROW["checks"][0], "cwd": "."}]},
+            id="nested_extra_key",
+        ),
+        pytest.param(
+            {**_GOOD_ROW, "checks": [{"check_type": 1, "check_value": "x"}]},
+            id="nested_wrong_type",
+        ),
+        pytest.param("a", id="row_is_text"),
+    ],
+)
+def test_typed_rows_bad_row_is_refused_before_the_decision(row: object) -> None:
+    namespace = _row_models()
+    request = namespace["ModelContractBoundCheckCountsRequest"]
+
+    with pytest.raises(ValidationError):
+        request.model_validate({"before": [], "after": [row]})
+
+
+def test_typed_rows_are_shown_in_the_prompt_and_imported_when_named() -> None:
+    frame = render_decision_frame(_row_spec())
+    result = HandlerHybridCodegenOrchestrator().handle(_row_spec())
+    assert isinstance(result, ModelLlmGenerateCommand)
+    prompt = _build_prompt(result.state.spec, result.frame)
+    for name in frame.row_models:
+        assert f"class {name}(BaseModel):" in prompt
+    assert len(frame.row_models) == 2
+
+    item_row = frame.row_models[-1]
+    answer = (
+        f"def _size(item: {item_row}) -> int:\n"
+        "    return len(item.checks)\n\n\n"
+        f"{frame.decide_signature}\n"
+        "    total = sum(_size(item) for item in request.after)\n"
+        "    return ModelContractBoundCheckCountsResult(bound_checks=total, items=[])\n"
+    )
+    source, refusals = join_answer(frame, answer)
+    assert refusals == ()
+    assert f"    {item_row},\n" in source
+    assert frame.row_models[0] not in source
+    assert undefined_names(source) == ()
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        pytest.param(
+            {"type": "object", "fields": {"a": {"type": "nothing"}}},
+            id="unknown_type",
+        ),
+        pytest.param(
+            {
+                "type": "object",
+                "fields": {
+                    "a": {
+                        "type": "list",
+                        "items": {
+                            "type": "object",
+                            "fields": {"b": {"type": "list", "items": _CHECK_ROWS}},
+                        },
+                    }
+                },
+            },
+            id="third_level",
+        ),
+        pytest.param({"type": "object", "fields": {}}, id="no_fields"),
+        pytest.param({"type": "string", "fields": {"a": {"type": "str"}}}, id="scalar"),
+    ],
+)
+def test_typed_rows_unusable_declaration_is_refused(rows: dict[str, Any]) -> None:
+    result = HandlerHybridCodegenOrchestrator().handle(_row_spec(rows))
+
+    assert isinstance(result, ModelCodegenCompleted)
+    assert result.status is EnumCodegenStatus.REJECTED_SPEC
+
+
+def test_typed_rows_package_holds_them_and_passes_the_contract_check(
+    tmp_path: Path,
+) -> None:
+    spec = _row_spec()
+    frame = render_decision_frame(spec)
+    contract = yaml.safe_load(render_contract(spec, "metadata:\n  author: factory\n"))
+
+    assert contract["inputs"]["after"]["items"]["fields"]["id"] == {
+        "type": "string",
+        "required": True,
+    }
+    travelled = ModelCodegenSpec.model_validate_json(spec.model_dump_json())
+    assert render_decision_frame(travelled) == frame
+
+
+def test_typed_rows_absent_leaves_the_bytes_as_they_were() -> None:
+    frame = render_decision_frame(_spec())
+
+    assert frame.row_models == ()
+    assert hashlib.sha256(frame.models_source.encode()).hexdigest() == _PLAIN_MODELS
+
+
+def test_typed_rows_package_returns_only_files_of_the_part() -> None:
+    paths = set(_files())
+
+    assert "omnimarket/__init__.py" not in paths
+    assert "omnimarket/nodes/__init__.py" not in paths
+    assert all(p.startswith((f"{_PACKAGE}/", "repository/")) for p in paths), sorted(
+        paths
+    )

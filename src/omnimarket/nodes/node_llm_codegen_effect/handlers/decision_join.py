@@ -22,7 +22,7 @@ _UNDEFINED_NAME_RULE = "F821"
 
 def _reserved_names(frame: ModelDecisionFrame) -> frozenset[str]:
     """The names the program's own module binds."""
-    names = {"BaseModel", _DECISION}
+    names = {"BaseModel", _DECISION, *frame.row_models}
     for node in ast.parse(frame.handler_imports + frame.handler_class).body:
         if isinstance(node, ast.ClassDef):
             names.add(node.name)
@@ -200,6 +200,22 @@ def _formatted(source: str) -> tuple[str, str]:
     return (completed.stdout, "")
 
 
+def _with_row_imports(
+    frame: ModelDecisionFrame, models_import: str, functions: tuple[str, ...]
+) -> str:
+    """Add to the models import each row model the answer's functions name."""
+    used = {
+        node.id
+        for function in functions
+        for node in ast.walk(ast.parse(function))
+        if isinstance(node, ast.Name)
+    }
+    rows = [name for name in frame.row_models if name in used]
+    if not rows:
+        return models_import
+    return f"{models_import.rstrip()}, {', '.join(rows)}\n"
+
+
 def join_answer(frame: ModelDecisionFrame, answer: str) -> tuple[str, tuple[str, ...]]:
     """The handler module with the answer joined in, or why it is refused."""
     imports, functions, refusals = read_answer(frame, answer)
@@ -209,7 +225,7 @@ def join_answer(frame: ModelDecisionFrame, answer: str) -> tuple[str, tuple[str,
     head = [future, ""]
     if imports:
         head += [*imports, ""]
-    head.append(models_import)
+    head.append(_with_row_imports(frame, models_import, functions))
     body = "\n\n\n".join((frame.handler_class.rstrip("\n"), *functions))
     # ``ast.unparse`` writes a form the repository's lint and format refuse.
     source, finding = _formatted("\n".join(head) + "\n\n" + body + "\n")

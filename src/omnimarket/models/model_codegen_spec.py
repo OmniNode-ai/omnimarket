@@ -8,6 +8,8 @@ follows from the declarations; the model writes one decision function from the r
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -26,6 +28,25 @@ class ModelCodegenDeclaredField(BaseModel):
     minimum: float | None = None
     maximum: float | None = None
     schema_ref: str = ""
+
+    def row_declaration(self) -> ModelCodegenRows | None:
+        """The declared rows of a list, when ``items`` names their fields.
+
+        Raises:
+            pydantic.ValidationError: ``items`` names fields and is not a usable row declaration.
+        """
+        if self.items is None or "fields" not in self.items:
+            return None
+        return ModelCodegenRows.model_validate(self.items)
+
+
+class ModelCodegenRows(BaseModel):
+    """The named, typed fields of each row of a list."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    type: Literal["object", "dict"]
+    fields: dict[str, ModelCodegenDeclaredField] = Field(min_length=1)
 
 
 class ModelCodegenSpec(BaseModel):
@@ -132,6 +153,15 @@ class ModelDecisionFrame(BaseModel):
     decide_signature: str = Field(
         min_length=1, description="The decision function's ``def`` line."
     )
+    row_models: tuple[str, ...] = Field(
+        default=(),
+        description="Row model names in the models module, nested ones first.",
+    )
 
 
-__all__ = ["ModelCodegenDeclaredField", "ModelCodegenSpec", "ModelDecisionFrame"]
+__all__ = [
+    "ModelCodegenDeclaredField",
+    "ModelCodegenRows",
+    "ModelCodegenSpec",
+    "ModelDecisionFrame",
+]
