@@ -11584,7 +11584,8 @@
     },
     {
       "accessor_nodes": [
-        "node_projection_skill_executions"
+        "node_projection_skill_executions",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_skill_executions/migrations/0001_create_skill_execution_snapshots.sql"
@@ -11601,6 +11602,7 @@
         "uq_skill_exec_skill_repo_window_minute"
       ],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_skill_executions/contract.yaml"
       ],
       "current_schema": [
@@ -11638,7 +11640,8 @@
       "readers": [],
       "target_schema": "public",
       "writers": [
-        "node_projection_skill_executions"
+        "node_projection_skill_executions",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
