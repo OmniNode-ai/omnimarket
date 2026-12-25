@@ -24,6 +24,7 @@ COPY ./pyproject.toml ./README.md ./uv.lock* ./
 COPY ./app ./app
 
 RUN uv sync --frozen
+RUN uv run python -c "import json, pathlib, yaml; doc = yaml.safe_load(pathlib.Path('app/contract.yaml').read_text()); pathlib.Path('app/agent.json').write_text(json.dumps({**doc['agent_card'], 'url': '{scheme}://{host}:{port}{path}'.format(**doc['agent_card_address'])}, indent=2))"
 RUN chown -R appuser:appuser /code
 
 ARG COMMIT_SHA=""

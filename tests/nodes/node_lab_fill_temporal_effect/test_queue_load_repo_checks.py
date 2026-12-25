@@ -34,11 +34,11 @@ RATCHET = "overlay-root-read-ratchet"
 CONFIG = Path(__file__).resolve().parents[3] / ".pre-commit-config.yaml"
 
 
-def _clone(root: Path, repo: str = "omnimarket") -> None:
-    """A clone under the registry root whose ``origin/dev`` carries this repository's own pre-commit config."""
+def _clone(root: Path, repo: str = "omnimarket", config: Path = CONFIG) -> None:
+    """A clone under the registry root whose ``origin/dev`` carries a pre-commit config, by default this repository's."""
     clone = root / repo
     clone.mkdir()
-    shutil.copy(CONFIG, clone / ".pre-commit-config.yaml")
+    shutil.copy(config, clone / ".pre-commit-config.yaml")
     for argv in (
         ["init", "-q"],
         ["add", ".pre-commit-config.yaml"],
@@ -114,6 +114,32 @@ def test_a_src_site_names_the_ratchet_and_an_uncovered_site_does_not(
     assert SENTENCE in lane_queue.parse_line(stored).brief
 
 
+def test_every_comment_line_of_the_block_is_quoted(tmp_path: Path) -> None:
+    """A ticket id in a hook comment sits on a quoted line, so no premise check reads it as the line's premise."""
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        "repos:\n"
+        "  - repo: local\n"
+        "    hooks:\n"
+        "      # OMN-99999: a shrink-only count.\n"
+        "      # Added by OMN-99999.\n"
+        "      - id: covered\n"
+        "        files: ^src/\n",
+        encoding="utf-8",
+    )
+    _clone(tmp_path, config=config)
+    store = InMemoryFloorStateStore()
+    src = _line("q-src", 1, "fix-site: omnimarket@dev:src/omnimarket/a.py")
+    assert _load(tmp_path, store, src) == 0
+
+    lines = _stored(store, "q-src").splitlines()
+    naming = [line for line in lines if "OMN-99999" in line]
+    assert len(naming) == 2
+    assert all(line.lstrip().startswith(">") for line in naming), naming
+    # The hook line itself is not quoted.
+    assert "- covered (omnimarket@dev:src/omnimarket/a.py)" in lines
+
+
 def test_loading_the_same_line_again_adds_the_block_once(tmp_path: Path) -> None:
     _clone(tmp_path)
     store = InMemoryFloorStateStore()
@@ -183,3 +209,78 @@ repos:
     )
     assert broken.unreadable
     assert broken.checks == ()
+
+
+def test_before_writing_selects_marked_commit_and_push_hooks(tmp_path: Path) -> None:
+    text = """
+repos:
+  - repo: local
+    hooks:
+      # before-writing: at commit.
+      - id: marked-commit
+        files: ^src/
+        stages: [pre-commit]
+      # A push check.
+      # before-writing: at push, no pattern.
+      - id: marked-push
+        stages: [pre-push]
+      # before-writing: other sites only.
+      - id: marked-elsewhere
+        files: ^docs/
+      # before-writing: run by hand.
+      - id: marked-manual
+        stages: [manual]
+      # A shrink-only count at push.
+      - id: unmarked-push
+        stages: [pre-push]
+"""
+    config = tmp_path / "config.yaml"
+    config.write_text(text, encoding="utf-8")
+    _clone(tmp_path, config=config)
+    store = InMemoryFloorStateStore()
+    src = _line("q-src", 1, "fix-site: omnimarket@dev:src/a.py")
+    assert _load(tmp_path, store, src) == 0
+
+    brief = _stored(store, "q-src")
+    block = brief[brief.index(SENTENCE) :].splitlines()[2:-1]
+    assert block == [
+        "- marked-commit (omnimarket@dev:src/a.py)",
+        "  > # before-writing: at commit.",
+        "- marked-push (omnimarket@dev:src/a.py)",
+        "  > # A push check.",
+        "  > # before-writing: at push, no pattern.",
+    ]
+
+
+def test_marked_hooks_of_this_repository_are_told_to_a_queued_line(
+    tmp_path: Path,
+) -> None:
+    _clone(tmp_path)
+    store = InMemoryFloorStateStore()
+    line = _line(
+        "q-marked",
+        1,
+        "creates: omnimarket@dev:src/omnimarket/nodes/node_x/contract.yaml",
+        "creates: omnimarket@dev:tests/nodes/test_x.py",
+        "creates: omnimarket@dev:contracts/OMN-1.yaml",
+    )
+    assert _load(tmp_path, store, line) == 0
+
+    lines = _stored(store, "q-marked").splitlines()
+    for hook_id in (
+        "contract-lab-surface",
+        "test-duration-record-check",
+        "lab-boundary",
+        "ticket-contract-prerequisite",
+        "dod-evidence-binds-listed-criterion",
+    ):
+        named = [n for n, t in enumerate(lines) if t.startswith(f"- {hook_id} (")]
+        assert named, f"{hook_id} is not named"
+        comment = []
+        for text in lines[named[0] + 1 :]:
+            if not text.startswith("  > "):
+                break
+            comment.append(text)
+        assert any(t.startswith("  > # before-writing: ") for t in comment), (
+            f"{hook_id} carries no quoted marker sentence"
+        )

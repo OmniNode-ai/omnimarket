@@ -182,6 +182,21 @@ def test_unstaged_send_cannot_rescue_index(
         ),
         ("cli_skill.py", "node_name=mapping.node_name,", "node_name=other,"),
         (
+            "cli_skill.py",
+            "node_name=mapping.node_name,",
+            "node_name=mapping.node_name,\n        runtime_factory=other,",
+        ),
+        (
+            "receipt_mode.py",
+            "(runtime_factory or _runtime_factory(phase_stopwatch))(",
+            "other(",
+        ),
+        (
+            "skill_mapping.yaml",
+            "node_name: node_create_ticket",
+            "node_name: node_create_ticket\n    remote_dispatch: {lane: dev}",
+        ),
+        (
             "runtime_local.py",
             "await bus.publish(\n            subscribe_topics[0],",
             "await bus.preview(\n            subscribe_topics[0],",

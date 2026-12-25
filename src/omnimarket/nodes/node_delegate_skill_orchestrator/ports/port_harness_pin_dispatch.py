@@ -9,6 +9,9 @@ stale key), and the harness handler and its ``claude_harness_tiers`` row were ne
 This port wraps the injected one: a pin the routing overlay declares as ``kind: harness`` is
 produced through :class:`HarnessDelegationDispatch`; every other call, and every other argument,
 goes to the injected port unchanged.
+
+OMN-18925: the injected port is also the one that waits for a bus run's terminal, so the
+run's routing decision is read around it, and an ending with no terminal names that model.
 """
 
 from __future__ import annotations
@@ -22,8 +25,18 @@ from omnimarket.handlers.routing import routing_tiers_path as rtp
 from omnimarket.models.delegation.model_delegation_routing_overlay import (
     ModelDelegationRoutingOverlay,
 )
+from omnimarket.nodes.node_delegate_skill_orchestrator.dispatch_progress import (
+    current_dispatch_progress,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_delegation_dispatch_progress import (
+    ModelDelegationDispatchProgress,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_harness_delegation_dispatch import (
     HarnessDelegationDispatch,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_routing_evidence import (
+    routed_model_read,
+    with_routed_model,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_runtime_delegation_dispatch import (
     RuntimeDelegationDispatchPort,
@@ -59,6 +72,9 @@ class HarnessPinDispatchPort:
         self._inner = inner
         self._event_bus = event_bus
         self._harness_overlay = harness_overlay
+        self._routing_topic = (
+            load_runtime_delegation_dispatch_config().topics.routing_decision
+        )
         # The handler offers a dispatch argument only when the port's signature takes it, so
         # this port declares exactly the arguments the injected port does.
         self.dispatch = _with_signature_of(inner.dispatch, self._dispatch)
@@ -98,7 +114,19 @@ class HarnessPinDispatchPort:
                 backend_id=backend_id,
                 attribution=attribution,
             )
-        return cast("dict[str, object]", await self._inner.dispatch(**kwargs))
+        if not kwargs.get("wait"):
+            return cast("dict[str, object]", await self._inner.dispatch(**kwargs))
+        # OMN-18925: the injected port waits for the terminal alone, so the run's
+        # routing decision is read here for the endings that get none.
+        progress = current_dispatch_progress.get() or ModelDelegationDispatchProgress()
+        async with routed_model_read(
+            self._event_bus,
+            topic=self._routing_topic,
+            correlation_id=kwargs["correlation_id"],
+            progress=progress,
+        ):
+            result = await self._inner.dispatch(**kwargs)
+        return with_routed_model(result, progress)
 
 
 def with_harness_pin(inner: Any) -> Any:

@@ -14,6 +14,9 @@ from __future__ import annotations
 
 import urllib.parse
 from collections.abc import Callable, Mapping, Sequence
+from importlib.resources import files
+
+import yaml
 
 from omnimarket.models.lab_alarm_delivery import (
     EnumDeliveryCondition,
@@ -39,7 +42,12 @@ from omnimarket.nodes.node_lab_alarm.protocols import (
 )
 
 CONDITION = "house_route_drift"
-_DETAIL_LIMIT = 300
+_BOUNDS = yaml.safe_load(
+    (files("omnimarket.nodes.node_lab_alarm") / "contract.yaml").read_text(
+        encoding="utf-8"
+    )
+)["house_route_bounds"]
+_DETAIL_LIMIT: int = _BOUNDS["alarm_detail_chars"]
 
 
 def _base_address(url: str) -> str:

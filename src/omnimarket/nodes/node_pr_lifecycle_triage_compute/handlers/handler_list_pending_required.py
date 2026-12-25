@@ -4,11 +4,12 @@
 
 A red PR whose required contexts are still running gets no worker yet (worker 2945 on omnibase_infra#4576 found only
 ``CI Summary`` pending). An unread required set fails closed (any pending check holds); a context pending longer than
-``PENDING_STUCK_HOURS`` holds nothing.
+the contract's ``pending_required.bound_minutes`` holds nothing.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from datetime import datetime
 from typing import Any
@@ -16,11 +17,33 @@ from typing import Any
 from omnimarket.nodes.node_pr_lifecycle_triage_compute.models.model_pending_required_facts import (
     ModelPendingRequiredFacts,
 )
+from omnimarket.nodes.node_pr_lifecycle_triage_compute.models.model_pending_required_policy import (
+    ModelPendingRequiredPolicy,
+)
 from omnimarket.nodes.node_pr_lifecycle_triage_compute.models.model_pending_required_verdict import (
     ModelPendingRequiredVerdict,
 )
 
-PENDING_STUCK_HOURS = 2.0
+# The controller's decision runtime holds pydantic and this node's files only, so the one setting is read from
+# the contract through the module's own loader, with no YAML parser.
+_BOUND_RE = re.compile(
+    r"^pending_required:[ \t]*\n(?:[ \t]*#.*\n)*[ \t]+bound_minutes:[ \t]*([0-9.]+)[ \t]*$",
+    re.MULTILINE,
+)
+
+
+def load_pending_required_policy(
+    contract_text: str | None = None,
+) -> ModelPendingRequiredPolicy:
+    """``pending_required.bound_minutes`` of the node's packaged contract, or of ``contract_text``; absent refuses."""
+    if contract_text is None:
+        loader: Any = globals()["__loader__"]
+        node_dir = __file__.rpartition("handlers")[0]
+        contract_text = loader.get_data(f"{node_dir}contract.yaml").decode("utf-8")
+    found = _BOUND_RE.search(contract_text)
+    if found is None:
+        raise ValueError("contract declares no pending_required.bound_minutes")
+    return ModelPendingRequiredPolicy(bound_minutes=float(found.group(1)))
 
 
 def _hours_between(earlier: str, later: str) -> float | None:
@@ -33,12 +56,18 @@ def _hours_between(earlier: str, later: str) -> float | None:
 
 
 def pending_required_of(
-    ci: Mapping[str, Any], head: str, required: Iterable[str] | None, *, now: str
+    ci: Mapping[str, Any],
+    head: str,
+    required: Iterable[str] | None,
+    *,
+    now: str,
+    bound_minutes: float,
 ) -> list[str]:
     """The required contexts still running on ``head`` (sorted), from the watcher record at that head.
 
-    ``required`` None (unread) counts every pending check. A context whose newest copy started more than
-    ``PENDING_STUCK_HOURS`` before ``now`` holds nothing, so a stuck run never parks a PR for good."""
+    ``required`` None (unread) counts every pending check. A context's age starts at its newest
+    run-row stamp, or at the record's ``last_red_completed_at`` when no copy has one; a context
+    strictly past ``bound_minutes`` holds nothing, so a stuck run never parks a PR for good."""
     if not head or ci.get("sha") != head:
         return []
     started: dict[str, str] = {}
@@ -56,10 +85,12 @@ def pending_required_of(
                 started[n] = stamp
     if required is not None:
         names &= {str(n) for n in required}
+    fallback = str(ci.get("last_red_completed_at") or "")
     out = []
     for n in sorted(names):
-        age = _hours_between(started[n], now) if started.get(n) else None
-        if age is not None and age >= PENDING_STUCK_HOURS:
+        stamp = started.get(n) or fallback
+        age = _hours_between(stamp, now) if stamp else None
+        if age is not None and age > bound_minutes / 60.0:
             continue
         out.append(n)
     return out
@@ -76,13 +107,14 @@ class HandlerListPendingRequired:
                     request.head,
                     request.required,
                     now=request.now,
+                    bound_minutes=load_pending_required_policy().bound_minutes,
                 )
             )
         )
 
 
 __all__: list[str] = [
-    "PENDING_STUCK_HOURS",
     "HandlerListPendingRequired",
+    "load_pending_required_policy",
     "pending_required_of",
 ]

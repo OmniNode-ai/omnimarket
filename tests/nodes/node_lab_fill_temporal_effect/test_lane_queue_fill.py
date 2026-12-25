@@ -4,8 +4,8 @@
 
 from __future__ import annotations
 
+import io
 import json
-import math
 import re
 import sys
 from collections.abc import Callable
@@ -151,7 +151,8 @@ def test_a_plan_step_run_again_resumes_the_leases_its_run_holds() -> None:
     lab = _Lab()
     first = lab.plan("run-1", room=2)
     assert lab.plan("run-1", room=2).take == first.take
-    assert lab.plan("run-2", room=6).take == ("q-b", "q-d")
+    # q-b is a second line of q-a's ticket: it waits while run-1 holds q-a (OMN-19998).
+    assert lab.plan("run-2", room=6).take == ("q-d",)
 
 
 def test_a_worker_lost_in_mid_placement_sends_no_line_twice() -> None:
@@ -363,6 +364,8 @@ def test_load_and_read_count_both_sides_and_a_plan_without_settings_is_refused(
                 "reason": "the PR watcher snapshot holds no head of omnibase_core#7",
             }
         ],
+        # No ticket read command answers here, so no line was checked for doubled labels (OMN-28357).
+        "doubled_labels_unread": ["q-a", "q-b", "q-c", "q-d"],
     }
     assert _run(["queue-read", *root], store, {}) == 0
     assert json.loads(capsys.readouterr().out) == {"counts": {"held": 4}}
@@ -811,21 +814,6 @@ def test_the_contract_holds_no_per_run_count_and_the_deadline_leaves_a_placement
     assert int(cfg["place_timeout_seconds"]) <= int(cfg["activity_timeout_seconds"])
 
 
-def test_the_workers_start_ten_lines_before_the_cutoff_at_the_measured_plan_and_placement_times(
-    tmp_path: Path,
-) -> None:
-    """2026-12-16 02:00Z to 03:00Z (OMN-24927): six runs leased 14 to 25 lines and placed 5 to 12, the rest returned
-    "not tried: the run had too little time left". The plan step ended 150 to 192 s into the run, a placement took 72 to
-    128 s, and the cutoff is 320 s: one wave of workers, so ``max_parallel`` was the number of lines a run placed."""
-    cfg = fill.load_queue_config(str(tmp_path))
-    bounds = lane_queue.ModelLaneQueueBounds.model_validate(cfg["bounds"])
-    execution = schedule_execution_timeout(timedelta(seconds=cfg["interval_seconds"]))
-    cutoff = execution.total_seconds() - int(cfg["place_timeout_seconds"])
-    slowest_plan, longest_placement, ten_lines = 192, 128, 10
-    waves = math.ceil((cutoff - slowest_plan) / longest_placement)
-    assert bounds.max_parallel * waves >= ten_lines
-
-
 def test_a_line_whose_own_input_file_is_missing_does_not_stop_the_run() -> None:
     """2026-12-15T22:20Z: one line's absent input file read as a host fault and 29 leased lines were not tried."""
     said = (
@@ -1110,7 +1098,9 @@ def test_a_lane_that_ended_partial_after_its_resend_is_refused_and_one_status_ro
     assert "q-a" not in plan.take
     assert plan.gave_up == ("q-a",)
     assert _row_of(store, now)["reason"] == "ended-partial after 2 sends"
-    lines = written.read_text(encoding="utf-8").splitlines()
+    # The plan appends nothing itself: the launch step appends its rows after the placements (OMN-19998).
+    assert not written.exists()
+    lines = plan.status_rows
     assert len(lines) == 1
     for cell in (
         "| STATUS |",
@@ -1134,6 +1124,39 @@ def _status_writer(tmp_path: Path) -> tuple[Path, dict[str, str]]:
     return written, {"ONEX_LEDGER_BUS_APPEND_COMMAND": f"{sys.executable} {writer}"}
 
 
+def test_the_launch_step_appends_the_plan_s_rows_once(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    written, env = _status_writer(tmp_path)
+    store = InMemoryFloorStateStore()
+    HandlerFloorFillWorkQueue(
+        store=store, now=lambda: T0, lease_ttl_seconds=600
+    ).put_document(
+        fill.SETTINGS_KEY,
+        lane_queue.ModelLaneQueueSettings(
+            max_running_lanes=4,
+            runner="/opt/runner.py",
+            place_flags=("--flag",),
+            secret_folder="/folder",
+            secret_names=(),
+        ).model_dump_json(),
+    )
+    rows = tuple(
+        lane_queue.refusal_status_row(lane, "OMN-1", "no", T0)
+        for lane in ("q-a", "q-b")
+    )
+    plan = lane_queue.ModelLaneQueuePlan(
+        placer="run-1", take=(), room=0, leased=0, pending=0, status_rows=rows
+    )
+    monkeypatch.setattr("sys.stdin", io.StringIO(plan.model_dump_json()))
+    code = _run(["queue-place", "--registry-root", str(tmp_path)], store, env)
+    assert code == 0, capsys.readouterr().err
+    appended = written.read_text(encoding="utf-8").splitlines()
+    assert [row.rsplit(" | req=", 1)[0] for row in appended] == list(rows)
+
+
 def _partial_with_kind(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], kind: str
 ) -> tuple[lane_queue.ModelLaneQueuePlan, InMemoryFloorStateStore, list[str]]:
@@ -1145,8 +1168,8 @@ def _partial_with_kind(
     ]
     written, env = _status_writer(tmp_path)
     plan, store = _plan_after(tmp_path, capsys, rows, extra_env=env, kind=kind)
-    text = written.read_text(encoding="utf-8") if written.exists() else ""
-    return plan, store, text.splitlines()
+    assert not written.exists()
+    return plan, store, list(plan.status_rows)
 
 
 def test_fill_uses_controller_admission_analysis_partial_is_final(

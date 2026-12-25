@@ -19,6 +19,8 @@ cause and reads the settings again at most once in 60 seconds (OMN-28229). It ne
 
 The runtime's shared tick arrives every second, so the contract-built handler scans once per the settings'
 ``scan_interval_seconds`` of tick time; the ticks between return nothing and read neither GitHub nor the ledger (OMN-28211).
+The same interval must also have passed on this process's monotonic clock: a consumer behind on the tick topic reads hours
+of tick time in minutes, and without this it scanned at the speed it consumed (OMN-28211).
 
 A tick with no ledger route cannot scan. It returns every watched check as unread with the missing setting named, and hands
 one alarm that says the scan cannot run to the same delivery path; the next tick that reads the ledger ends that episode.
@@ -477,7 +479,8 @@ class HandlerDelegationCheckRegression:
         self._topics = topics
         self._refused_at: float | None = None
         self._refusals: ScheduledOverlayRefusalLatch | None = None
-        self._scanned_at: datetime | None = None
+        #: Tick time and monotonic time of the last scan.
+        self._scanned: tuple[datetime, float] | None = None
         given = (settings, runs, changes, claims, seen, publisher)
         if any(p is not None for p in given):
             if (
@@ -509,13 +512,14 @@ class HandlerDelegationCheckRegression:
         settings = self._loaded_settings()
         if settings is None or settings.registry_root is None:
             return None
-        if (
-            self._scanned_at is not None
-            and (request.now - self._scanned_at).total_seconds()
-            < settings.scan_interval_seconds
-        ):
-            return None
-        self._scanned_at = request.now
+        if self._scanned is not None:
+            tick_at, clock_at = self._scanned
+            since_last = min(
+                (request.now - tick_at).total_seconds(), time.monotonic() - clock_at
+            )
+            if since_last < settings.scan_interval_seconds:
+                return None
+        self._scanned = (request.now, time.monotonic())
         try:
             with open_ports(
                 settings,
