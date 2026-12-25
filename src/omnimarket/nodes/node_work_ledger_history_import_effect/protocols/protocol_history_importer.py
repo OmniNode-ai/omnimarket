@@ -31,6 +31,8 @@ class AsyncpgHistoryImporter:
         return {
             "inserted_rows": report.inserted_rows,
             "parity_exact": report.parity is not None and report.parity.exact,
+            "database_rows": report.parity.database.count if report.parity else None,
+            "database_sha256": report.parity.database.sha256 if report.parity else "",
         }
 
 
