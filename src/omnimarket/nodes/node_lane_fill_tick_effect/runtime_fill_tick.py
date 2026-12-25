@@ -551,7 +551,8 @@ def main(
 
     config = load_queue_config(str(state_dir))
     hosts = read_hosts or (lambda: lane_hosts(env))
-    deliver = deliver_alarm or HandlerLabAlarmDeliverRoute().handle
+    # The pod declares no state root, so the delivery keeps its state under the pass's own directory (OMN-28116).
+    deliver = deliver_alarm or HandlerLabAlarmDeliverRoute(state_root=state_dir).handle
     placer_id = f"fill-tick-{clock():%Y-%m-%dT%H:%M:%SZ}"
     report: WaitingReport | None = None
 
@@ -694,6 +695,8 @@ def main(
             keep_previous=lambda mark: keep_pass(queue, mark),
             stage=stage_writer(memory, clock),
             runner_fit=lambda: runners_that_fit(memory),
+            stored_min_lanes=config["lane_bounds"]["min_lanes"],
+            stored_max_lanes=config["lane_bounds"]["max_lanes"],
         )
         try:
             result = handler.handle(request)

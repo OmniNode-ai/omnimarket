@@ -173,6 +173,15 @@ def codex_topic(key: str) -> str:
     return contract_topic(_NODES / node / "contract.yaml", section, suffix)
 
 
+def lab_alarm_delivery_requested_topic() -> str:
+    """The command topic the lab alarm's delivery subscribes, from its contract (OMN-28236)."""
+    return contract_topic(
+        _NODES / "node_lab_alarm_deliver_effect" / "contract.yaml",
+        "subscribe_topics",
+        ".lab-alarm-delivery-requested.v1",
+    )
+
+
 def code_job_topic(role: str) -> str:
     """Return the code job ``planned`` or ``ended`` topic from its node's contract."""
     contract = _NODES / "node_delegated_code_edit_orchestrator" / "contract.yaml"
@@ -203,4 +212,5 @@ __all__ = [
     "contract_subscribe_topics",
     "contract_topic",
     "contract_topic_of_payload",
+    "lab_alarm_delivery_requested_topic",
 ]
