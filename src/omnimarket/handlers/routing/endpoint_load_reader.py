@@ -22,11 +22,15 @@ takes it out of selection by order too.
 
 from __future__ import annotations
 
+import functools
+import inspect
 import json
 import re
 from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from typing import TYPE_CHECKING, cast
 from urllib.parse import urlsplit
 
 import httpx
@@ -35,6 +39,14 @@ from omnimarket.models.delegation.model_endpoint_load import ModelEndpointLoad
 from omnimarket.models.delegation.model_endpoint_load_snapshot import (
     ModelEndpointLoadSnapshot,
 )
+
+if TYPE_CHECKING:
+    from omnimarket.nodes.node_delegation_routing_reducer.models.model_delegation_config import (
+        ModelDelegationConfig,
+    )
+    from omnimarket.nodes.node_delegation_routing_reducer.models.model_tier_model import (
+        ModelTierModel,
+    )
 
 #: The scrape's own read budget. A server that does not answer inside it is
 #: recorded unreadable, so one hung host cannot delay a decision by more.
@@ -103,6 +115,66 @@ def status_url(endpoint_url: str) -> str:
     """The server's ``/api/status`` URL: the endpoint's own origin, the status path."""
     parts = urlsplit(endpoint_url)
     return f"{parts.scheme}://{parts.netloc}/api/status"
+
+
+def skipping_silent[**P](
+    select_by_order: Callable[P, ModelTierModel | None],
+) -> Callable[P, ModelTierModel | None]:
+    """Wrap a selection by order so it never takes a silent server over a read one.
+
+    OMN-19215: when the pick is a backend ``load_state`` reads as not answering
+    and another eligible backend of this tier can be read, the selection runs
+    again without the silent ones. With none readable the pick is kept.
+    """
+    signature = inspect.signature(select_by_order)
+    select_again = cast("Callable[..., ModelTierModel | None]", select_by_order)
+
+    @functools.wraps(select_by_order)
+    def select(*args: P.args, **kwargs: P.kwargs) -> ModelTierModel | None:
+        selected = select_by_order(*args, **kwargs)
+        call = signature.bind(*args, **kwargs)
+        call.apply_defaults()
+        load_state: ModelEndpointLoadSnapshot | None = call.arguments["load_state"]
+        if selected is None or load_state is None:
+            return selected
+        silent = load_state.unanswering()
+        if selected.backend_ref not in silent:
+            return selected
+        tier_models: tuple[ModelTierModel, ...] = call.arguments["tier_models"]
+        excluded: frozenset[str] = call.arguments["exclude_backend_refs"]
+        call.arguments["tier_models"] = tuple(
+            model
+            for model in tier_models
+            if (reading := load_state.load_of(model.backend_ref)) is not None
+            and reading.readable
+        )
+        if select_again(*call.args, **call.kwargs) is None:
+            return selected
+        call.arguments["tier_models"] = tier_models
+        call.arguments["exclude_backend_refs"] = excluded | silent
+        return select_again(*call.args, **call.kwargs) or selected
+
+    return select
+
+
+def ordered_refs(
+    config: ModelDelegationConfig,
+    placements: tuple[ModelDelegationConfig, object, bool] | None,
+    tier_names: AbstractSet[str],
+) -> tuple[str, ...]:
+    """Every rung and entry of ``tier_names``; none unless a backend was placed.
+
+    ``placements`` is the loader's record for the config it built: the config,
+    its spread groups, and whether any backend was placed into it.
+    """
+    if placements is None or placements[0] is not config or not placements[2]:
+        return ()
+    return tuple(
+        model.backend_ref
+        for tier in config.tiers
+        if tier.name in tier_names
+        for model in tier.models
+    )
 
 
 def parse_status_counts(body: str) -> tuple[int | None, int | None]:
@@ -221,9 +293,11 @@ __all__: list[str] = [
     "MetricsFetch",
     "endpoint_load_targets",
     "metrics_url",
+    "ordered_refs",
     "parse_running_count",
     "parse_status_counts",
     "parse_waiting_count",
     "read_endpoint_load",
+    "skipping_silent",
     "status_url",
 ]

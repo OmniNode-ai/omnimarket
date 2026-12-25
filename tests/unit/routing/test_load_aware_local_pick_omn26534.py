@@ -803,7 +803,7 @@ def test_an_unanswering_free_but_unreadable_entry_keeps_its_order() -> None:
 
 @pytest.mark.usefixtures("_fallbacks")
 def test_the_unanswering_read_covers_fallback_entries() -> None:
-    assert routing.routing_load_targets() == {
+    assert routing.spread_load_targets(ordered=True) == {
         _RUNG: _RUNG_URL,
         _PEER: _PEER_URL,
         _SECOND: _SECOND_URL,

@@ -24,7 +24,6 @@ from omnimarket.models.delegation.model_endpoint_load_snapshot import (
     ModelEndpointLoadSnapshot,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegation_routing import (
-    routing_load_targets,
     spread_load_targets,
 )
 
@@ -39,7 +38,7 @@ def read_spread_load_snapshot(
     A deployment that declares no placement has one lab endpoint per rung and
     nothing to choose between, so nothing is read and routing is unchanged.
     """
-    targets = routing_load_targets()
+    targets = spread_load_targets(ordered=True)
     if not targets:
         return None
     snapshot = read_endpoint_load(targets, as_of=datetime.now(UTC), fetch=fetch)
