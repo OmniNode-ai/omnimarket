@@ -25,6 +25,9 @@ descriptor:
   timeout_ms: 30000
   runtime_profiles: [effects]
 runtime_dispatch:
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_work_ledger_seq_gap_effect.gap_check
+    owner: OmniNode Platform Team
   external_trigger: true
 event_bus:
   subscribe_topics: []

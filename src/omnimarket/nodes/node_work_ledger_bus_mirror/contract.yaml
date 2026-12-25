@@ -36,6 +36,8 @@ descriptor:
   idempotent: true
   timeout_ms: 500
 runtime_dispatch:
+  callers:
+    - path: src/omnimarket/work_ledger_bus/bus.py
   command_topic: onex.evt.omnimarket.lab-work-unit-completed.v1
   terminal_events:
     success: onex.cmd.omnimarket.work-ledger-append-requested.v1
