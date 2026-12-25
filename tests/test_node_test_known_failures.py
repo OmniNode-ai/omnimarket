@@ -240,3 +240,109 @@ def test_a_planted_node_test_file_in_no_shard_is_reported(tmp_path: Path) -> Non
     assert _in_no_shard(_node_test_files(tmp_path), {"tests/test_a.py"}) == [
         f"{_NODES}/node_planted/tests/test_planted.py: in no shard of a full run"
     ]
+
+
+# --- the skip baseline records every known failure ------------------------------------
+
+# junit reports an expected failure as a skip, so config/skip_count_baseline.yaml names
+# each known failure. These seven node tests are the other node names it holds: real
+# skips that wait for a live service (or, for the docs tree, a folder that does not exist).
+_REAL_SKIPS: frozenset[str] = frozenset(
+    {
+        "src.omnimarket.nodes.node_adr_document_ingestion_effect.tests.test_handler_document_ingestion::test_integration_real_docs_tree",
+        "src.omnimarket.nodes.node_antipattern_index_effect.tests.test_handler_antipattern_index_effect::test_integration_collection_exists_after_run",
+        "src.omnimarket.nodes.node_antipattern_match_effect.tests.test_handler_antipattern_match_effect::test_integration_match_returns_results",
+        "src.omnimarket.nodes.node_code_embedding_effect.tests.test_handler_code_embedding_effect::test_integration_real_embedding_probe",
+        "src.omnimarket.nodes.node_code_enrichment_effect.tests.test_handler_code_enrichment_effect::test_integration_real_llm_probe",
+        "src.omnimarket.nodes.node_hook_delegate_effect.tests.test_hook_live::test_installed_hook_answers_with_a_local_model_and_missing_cli_passes_through",
+        "src.omnimarket.nodes.node_session_orchestrator.tests.test_session_orchestrator_silent_zero.TestLiveLinearProbe::test_live_workspace_query_returns_results",
+    }
+)
+
+
+def _junit_name(node_id: str) -> str:
+    """The name a junit report, and so the skip ratchet, gives ``node_id``."""
+    path, bracket, parameter = node_id.partition("[")
+    file, *classes, name = path.split("::")
+    module = ".".join([file.removesuffix(".py").replace("/", "."), *classes])
+    return f"{module}::{name}{bracket}{parameter}"
+
+
+def _list_drift(
+    known_ids: list[str],
+    baseline_ids: list[str],
+    real_skips: frozenset[str],
+) -> list[str]:
+    """Return a list of drift problem strings between known failures and baseline.
+
+    Each known failure whose junit name is not in baseline_ids gives
+    '<name>: a known failure missing from the skip baseline'.
+    Each baseline name starting 'src.omnimarket.nodes.' that is neither a
+    known failure junit name nor in real_skips gives
+    '<name>: in the skip baseline, but neither a known failure nor a named real skip'.
+    Sorted within each group.
+    """
+    known_junit_names = {_junit_name(nid) for nid in known_ids}
+    baseline_set = set(baseline_ids)
+
+    missing = sorted(name for name in known_junit_names if name not in baseline_set)
+    extra = sorted(
+        name
+        for name in baseline_ids
+        if name.startswith("src.omnimarket.nodes.")
+        and name not in known_junit_names
+        and name not in real_skips
+    )
+
+    problems = [
+        f"{name}: a known failure missing from the skip baseline" for name in missing
+    ]
+    problems += [
+        f"{name}: in the skip baseline, but neither a known failure nor a named real skip"
+        for name in extra
+    ]
+    return problems
+
+
+def test_junit_name_with_class_and_bracket_containing_slash_and_colons():
+    """_junit_name correctly handles a class and a bracket containing '/' and '::'."""
+    node_id = "src/omnimarket/nodes/node_a/tests/test_x.py::TestC::test_y[a/b::c]"
+    result = _junit_name(node_id)
+    assert result == "src.omnimarket.nodes.node_a.tests.test_x.TestC::test_y[a/b::c]"
+
+
+def test_the_known_failures_and_the_skip_baseline_agree():
+    """The real tree has no drift between known failures and the skip baseline."""
+    known = load_known_failures(_LIST)
+    known_ids = [entry["id"] for entry in known]
+
+    baseline_path = _REPO / "config" / "skip_count_baseline.yaml"
+    baseline_data = yaml.safe_load(baseline_path.read_text(encoding="utf-8"))
+    baseline_ids = baseline_data["suites"]["omnimarket/test"]["node_ids"]
+
+    problems = _list_drift(known_ids, baseline_ids, _REAL_SKIPS)
+    assert problems == []
+
+
+def test_planted_known_failure_missing_from_baseline():
+    """A known failure absent from the baseline is reported."""
+    known_ids = [
+        "src/omnimarket/nodes/node_a/tests/test_x.py::TestC::test_y[a/b]",
+    ]
+    baseline_ids: list[str] = []
+    problems = _list_drift(known_ids, baseline_ids, _REAL_SKIPS)
+    assert problems == [
+        "src.omnimarket.nodes.node_a.tests.test_x.TestC::test_y[a/b]: a known failure missing from the skip baseline"
+    ]
+
+
+def test_planted_extra_node_name_in_baseline():
+    """An extra node name in the baseline that is neither known nor real skip is reported."""
+    known_ids: list[str] = []
+    baseline_ids = [
+        "src.omnimarket.nodes.node_a.tests.test_x.TestC::test_y[a/b]",
+    ]
+    problems = _list_drift(known_ids, baseline_ids, _REAL_SKIPS)
+    assert problems == [
+        "src.omnimarket.nodes.node_a.tests.test_x.TestC::test_y[a/b]: in the skip baseline, but neither a known failure nor a named real skip"
+    ]
