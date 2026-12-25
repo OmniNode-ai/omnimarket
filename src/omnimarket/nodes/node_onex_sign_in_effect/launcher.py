@@ -16,6 +16,11 @@ that cannot be read or renewed refuses with the same sentence, never a traceback
 The contract's ``require_browser_login`` (default false, OMN-26044) makes an API key a complete sign-in: with
 it false the key sign-in commands run signed out and a stored key or the contract's variable passes the check.
 ``python -m omnibase_core.cli.cli_commands`` does not pass through here and stays as it was.
+
+Before the check, the line is read by ``handlers/front_door.py`` (OMN-26620 AC193): a task
+in quotes becomes ``delegate``, which the check then covers, and the help page is onex's own.
+``onex doctor`` and ``onex health`` show their result through ``omnimarket.handlers.doctor_view``.
+A ``-`` beside the task asks for the text that is piped in (AC208).
 """
 
 from __future__ import annotations
@@ -34,6 +39,13 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice impor
     EnvironmentFlagError,
     badge_for,
     take_environment_flags,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.front_door import (
+    OwnHelp,
+    help_page,
+    meant,
+    refuse_unknown_word,
+    without_dash,
 )
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_settings import (
     browser_login_required,
@@ -75,6 +87,7 @@ ALLOWED_SIGNED_OUT: Final[frozenset[tuple[str, ...]]] = frozenset(
         ("settings",),
         ("stack", "stop"),
         ("dashboard", "stop"),
+        ("completion",),
     }
 )
 
@@ -82,7 +95,11 @@ ALLOWED_SIGNED_OUT: Final[frozenset[tuple[str, ...]]] = frozenset(
 def _core_cli() -> click.Group:
     from omnibase_core.cli.cli_commands import cli
 
-    return cli
+    from omnimarket.handlers.doctor_view import with_own_checks
+
+    group = with_own_checks(cli)
+    group.context_class = OwnHelp
+    return group
 
 
 def _answers_alone(command: click.Command, ctx: click.Context) -> frozenset[str | None]:
@@ -219,6 +236,52 @@ def _person_reads_stderr() -> bool:
         return False
 
 
+def _runs_a_task(args: Sequence[str]) -> bool:
+    """Whether the line runs a task, as far as it shows before the commands are loaded:
+    ``delegate``, a task in quotes, for no command's name has a space in it, or a ``-``,
+    which asks for the piped text."""
+    if "--help" in args:
+        return False
+
+    def quoted(word: str) -> bool:
+        return len(word.split()) > 1
+
+    # A task may itself start with a dash.
+    first = next((word for word in args if quoted(word) or word[:1] != "-"), "")
+    return "delegate" in args[:2] or quoted(first) or "-" in args
+
+
+def _with_piped_text(args: list[str], group: click.Group) -> list[str]:
+    """The line to run. A ``-`` beside the task asks for the piped text, which then goes
+    along with it (OMN-26620 AC208). Without one it stays behind, and a person is told.
+
+    Raises:
+        click.UsageError: the text cannot go along.
+    """
+    from omnimarket.handlers import piped_text
+
+    person = _person_reads_stderr()
+    line = without_dash(args, group)
+    if line is not None:
+        piped_text.take(line, person=person)
+        return line
+    reads_it = {"-", "--prompt-file=-"} & set(args)  # the task itself
+    if person and not reads_it and piped_text.waits():
+        click.echo(piped_text.NOT_SENT, err=True)
+    return args
+
+
+def _say_too_long(args: Sequence[str]) -> None:
+    """Why no model answered, when the task was too long for each one (OMN-26620 AC208).
+    The commands of delegation say that it failed, and not this."""
+    from omnimarket.handlers import piped_text, task_context
+
+    if task_context.was_too_long() and (
+        _person_reads_stderr() or not piped_text.READ_BY_A_PROGRAM & set(args)
+    ):
+        click.echo(piped_text.TOO_LONG, err=True)
+
+
 def hand_over(args: list[str]) -> None:
     """Run omnibase_core's cli with ``args`` as the command line."""
     _core_cli().main(args=args, prog_name="onex")
@@ -232,20 +295,45 @@ def main(argv: Sequence[str] | None = None) -> None:
     except EnvironmentFlagError as exc:
         click.echo(str(exc), err=True)
         sys.exit(2)
+    a_task = _runs_a_task(args)
+    if a_task:
+        from omnimarket.handlers import task_context
+
+        task_context.connect()  # what the onex TUI gives with a task (AC201)
+        if args[0] != "cloud":
+            # Loading onex takes seconds; the code of the model call loads beside it (OMN-26620 AC198).
+            from omnimarket.handlers import model_process, run_progress
+
+            run_progress.connect()
+            model_process.load_ahead()
     group = _core_cli()
+    args = meant(args, group)
+    page = help_page(args, group)
+    if page is not None:
+        click.echo(page)
+        return
     if _gate_applies() and not _runs_signed_out(args, group) and not _signed_in():
         path, _ = resolve(args, group)
-        if path == CLOUD_DELEGATE and _cloud_delegate_credential_present():
-            hand_over(args)
-            return
-        if (
-            _api_key_signs_in()
-        ):  # OMN-26044: an API key is a complete sign-in, no browser
-            hand_over(args)
-            return
-        click.echo(SIGN_IN_FIRST, err=True)
-        sys.exit(1)
-    hand_over(args)
+        cloud = path == CLOUD_DELEGATE and _cloud_delegate_credential_present()
+        # OMN-26044: an API key is a complete sign-in, no browser
+        if not cloud and not _api_key_signs_in():
+            click.echo(SIGN_IN_FIRST, err=True)
+            sys.exit(1)
+    try:
+        refuse_unknown_word(args, group)
+        if a_task:
+            args = _with_piped_text(args, group)
+    except click.UsageError as refused:
+        refused.show()
+        sys.exit(refused.exit_code)
+    except KeyboardInterrupt:  # while it waited for the piped text
+        sys.exit(130)
+    try:
+        hand_over(args)
+    except SystemExit as ended:
+        if a_task and ended.code:
+            _say_too_long(args)
+        raise
 
 
 if __name__ == "__main__":

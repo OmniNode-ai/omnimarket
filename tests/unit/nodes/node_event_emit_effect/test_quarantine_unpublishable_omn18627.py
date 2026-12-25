@@ -26,6 +26,12 @@ from pathlib import Path
 
 import pytest
 from aiokafka.errors import TopicAuthorizationFailedError
+from omnibase_infra.enums.enum_kafka_permanent_failure import (
+    EnumKafkaPermanentFailure,
+)
+from omnibase_infra.handlers.kafka_permanent_failure import (
+    classify_permanent_kafka_failure,
+)
 
 from omnimarket.nodes.node_event_emit_effect.handlers.handler_event_emit_effect import (
     HandlerEventEmitEffect,
@@ -236,20 +242,19 @@ def test_classifier_reads_the_cause_chain_not_the_message(tmp_path: Path) -> Non
     silently the first time a broker rewords a response, and the transport
     sanitizes its messages before they reach this node.
     """
-    from omnimarket.nodes.node_event_emit_effect.handlers import (
-        handler_event_emit_effect as module,
-    )
-
     nested = RuntimeError("outer")
     nested.__cause__ = RuntimeError("middle")
     nested.__cause__.__cause__ = TopicAuthorizationFailedError("deep")
-    assert module._is_topic_authorization_refusal(nested) is True
+    assert (
+        classify_permanent_kafka_failure(nested)
+        is EnumKafkaPermanentFailure.TOPIC_AUTHORIZATION_REFUSED
+    )
 
     # The words are present; the type is not.
     lookalike = RuntimeError(
         "TopicAuthorizationFailedError: not authorized for this client"
     )
-    assert module._is_topic_authorization_refusal(lookalike) is False
+    assert classify_permanent_kafka_failure(lookalike) is None
 
     # A self-referential chain must terminate rather than spin inside the
     # drain's publish budget.
@@ -257,7 +262,7 @@ def test_classifier_reads_the_cause_chain_not_the_message(tmp_path: Path) -> Non
     loop_b = RuntimeError("b")
     loop_a.__cause__ = loop_b
     loop_b.__cause__ = loop_a
-    assert module._is_topic_authorization_refusal(loop_a) is False
+    assert classify_permanent_kafka_failure(loop_a) is None
 
 
 def test_outcome_enum_separates_owed_from_departed() -> None:

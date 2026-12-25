@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
+from datetime import time
 from pathlib import Path
 
 import yaml
@@ -23,6 +24,8 @@ NODE_MODULE = f"omnimarket.nodes.{NODE_NAME}"
 CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
 _SAFE_PATH = re.compile(r"^[A-Za-z0-9_@+=:,./~-]+$")
 _SAFE_VALUE = re.compile(r"^[^\"\\%$\n\r]*$")
+#: The one calendar shape a tick-driven run can honor: every day at one wall-clock time.
+_DAILY_CALENDAR = re.compile(r"^\*-\*-\* (\d{2}):(\d{2}):(\d{2})$")
 
 Runner = Callable[[Sequence[str]], "subprocess.CompletedProcess[str]"]
 
@@ -51,6 +54,16 @@ class ModelDailyLineSchedule(BaseModel):
     def calendar(self) -> str:
         """The ``OnCalendar`` value: the wall-clock spec followed by its time zone."""
         return f"{self.cadence.on_calendar} {self.cadence.time_zone}"
+
+    def local_time(self) -> time:
+        """The daily wall-clock time of ``on_calendar``, in the cadence's time zone; any other shape is refused."""
+        match = _DAILY_CALENDAR.match(self.cadence.on_calendar)
+        if match is None:
+            raise ValueError(
+                f"on_calendar {self.cadence.on_calendar!r} is not one daily time"
+            )
+        hour, minute, second = (int(part) for part in match.groups())
+        return time(hour, minute, second)
 
 
 def load_schedule(path: Path = CONTRACT_PATH) -> ModelDailyLineSchedule:

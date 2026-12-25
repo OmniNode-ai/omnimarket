@@ -39,6 +39,12 @@ class ModelRegistryUnitsRequest(BaseModel):
     source_root: str = ""
     ledger_path: str = ""
     project_path: str = ""
+    # A pushed branch of the unit's registry project: the installer makes its own standalone checkout of it under
+    # .onex_state/branch-installs and installs the unit from that (OMN-22171). Exclusive with project_path.
+    branch: str = Field(
+        default="",
+        pattern=r"^(?:[A-Za-z0-9_][A-Za-z0-9_-]*(?:[./][A-Za-z0-9_-]+)*)?$",
+    )
     expected_revision: str = ""
     path_overrides: dict[str, str] = Field(default_factory=dict)
     # Persisted in units that declare this input; launchd does not inherit the
@@ -77,6 +83,9 @@ class ModelRegistryUnitsRequest(BaseModel):
     dev_readiness_host: str = Field(
         default="", pattern=r"^(?:[A-Za-z0-9][A-Za-z0-9_.-]*)?$"
     )
+    # The port dev answers /ready on, persisted beside dev_readiness_host (OMN-27963): no contract types it, and the tick
+    # exits 65 when it is unset. Empty defers to the installing shell's ONEX_DEV_READINESS_PORT.
+    dev_readiness_port: str = Field(default="", pattern=r"^(?:[1-9][0-9]{0,4})?$")
     # The lab_hosts row this install is for; names the declared overlays clone. Empty defers to
     # ledger_host_name, then to the installing shell's ONEX_LEDGER_HOST_NAME.
     host_name: str = Field(default="", pattern=r"^(?:[A-Za-z0-9][A-Za-z0-9_.-]*)?$")
@@ -96,6 +105,11 @@ class ModelRegistryUnitsRequest(BaseModel):
     # ONEX_ALARM_LAB_WIDE_SENDER_HOST, then to the last install; with none, every host sends.
     alarm_lab_wide_sender_host: str = Field(
         default="", pattern=r"^(?:[A-Za-z0-9][A-Za-z0-9_.-]*)?$"
+    )
+    # The lab copy of the landing controller's state, '<ssh host>:<directory>', persisted in a unit that declares this
+    # input (the landing state mirror pulls from it). Empty defers to the installing shell's ONEX_LANDING_STATE_SOURCE.
+    landing_state_source: str = Field(
+        default="", pattern=r"^(?:[A-Za-z0-9][A-Za-z0-9_.@-]*:[^\s]+)?$"
     )
     # The path of the operator's bootstrap env file the lab-state alarm reads two named keys from (the Slack bot token
     # and the alert channel id) when the unit's environment does not hold them. Only the path is persisted, never a value.
@@ -135,8 +149,16 @@ class ModelRegistryUnitsRequest(BaseModel):
         default="",
         pattern=r"^(?:secret://onex/(?:[A-Za-z0-9][A-Za-z0-9_.-]*/)*[A-Za-z0-9][A-Za-z0-9_.-]*)?$",
     )
+    # The host file of the agent wake unit (OMN-28238): the agent hosts, how each is reached and what it runs.
+    agent_hosts_file: str = Field(default="", pattern=r"^(?:/[^\s]+)?$")
     # Set only with mode "dry-run": the verb the dry run was asked about; the handler returns its plan and touches nothing.
     plan_verb: Literal["kickstart", "uninstall", "rollback"] | None = None
+
+    @model_validator(mode="after")
+    def _refuse_two_projects(self) -> ModelRegistryUnitsRequest:
+        if self.branch and self.project_path:
+            raise ValueError("branch and project_path are exclusive; name one")
+        return self
 
     @model_validator(mode="after")
     def _refuse_plan_verb_outside_dry_run(self) -> ModelRegistryUnitsRequest:

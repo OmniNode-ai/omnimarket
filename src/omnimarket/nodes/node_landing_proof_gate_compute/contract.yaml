@@ -46,6 +46,8 @@ runtime_dispatch:
   on_demand:
     command: uv run python -m omnimarket.nodes.node_landing_proof_gate_compute
     owner: OmniNode Platform Team
+  callers:
+    - path: .github/workflows/auto-merge.yml
 descriptor:
   node_archetype: compute
   purity: pure

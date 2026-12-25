@@ -114,6 +114,36 @@ def queue_request(state_dir: Path, request: ModelWorkLedgerAppendRequest) -> Pat
     return target
 
 
+def unanswered(
+    state_dir: Path, sent: ModelWorkLedgerAppendRequest, asked_id: UUID
+) -> tuple[dict[str, object], int]:
+    """The answer and exit code for an append that got no receipt in time (OMN-20275).
+
+    A first attempt is pending: its caller queues it under the id both know. A reused attempt is queued here,
+    because the caller would queue its own copy under the asked id, which appends a second time once the first
+    attempt settles.
+    """
+    if sent.request_id == asked_id:
+        return {"status": "pending", "request_id": str(asked_id)}, 75
+    queued = queue_request(state_dir, sent)
+    return {
+        "status": "spooled",
+        "exit_code": 0,
+        "outbox": queued.name,
+        "message": "no receipt yet; the first attempt is spooled for replay under its request id",
+    }, 0
+
+
+def receipt_line(receipt: dict[str, object], asked_id: UUID, sent_id: UUID) -> str:
+    """One receipt as printed: under the asked id, naming the id it was sent under when that differs."""
+    if sent_id != asked_id:
+        receipt = receipt | {
+            "request_id": str(asked_id),
+            "reused_request_id": str(sent_id),
+        }
+    return json.dumps(receipt, sort_keys=True)
+
+
 def pending(state_dir: Path) -> list[tuple[Path, ModelWorkLedgerAppendRequest]]:
     """Queued requests, oldest first. An unreadable file is left out and left alone."""
     directory = outbox_dir(state_dir)

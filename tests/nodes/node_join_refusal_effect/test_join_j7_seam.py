@@ -2,14 +2,16 @@
 # SPDX-License-Identifier: MIT
 """The seam of join J7 (piece 7 to piece 8): the row the stop drill writes is the row the J7 refusal rule reads (OMN-23420).
 
-The producer side is the real stop drill's ``ledger_row``. The consumer side is the join refusal node over the J7 entry of the
-join refusal overlay (spelled here, as it stands in the overlays repository: this repository never reads that one), and the
-floor's own receipt fold judges the join. Neither side is stubbed: the test changes the shape of the producer's row and reads
-what the consumer does.
+The producer side is the real stop drill's ``ledger_row``. The consumer side is the join refusal node, and for the golden row
+the J7 run caller, over the J7 entry of the join refusal overlay (spelled here as deployed; this repository never reads the
+deployed copy), and the floor's own receipt fold judges the join. Neither side is stubbed: the test changes the shape of the
+producer's row and reads what the consumer does.
 
 * golden: a NOT_WORKING stop drill row that is no drill is answered once with piece 8's typed ``upstream_`` refusal and the
   fold reads J7 as an error join with no finding (before the node runs it reads ``downstream_missing_typed_failure``);
 * error: the planted fault (drill=yes), a WORKING row and an unreadable ledger are never answered;
+* golden send: a WORKING stop drill row that is no drill is owed to piece 8, the J7 run caller lands it and J7 reads passed;
+  a planted rename of its src, verdict, drill or outcome cell leaves it unread;
 * control: a planted rename of the verdict, drill or reason cell turns the golden expectation red, and a journal that drops
   piece 8 leaves J7 broken;
 * parity: the same row crosses a bus (in-memory always, Redpanda when ``JOIN_J7_PARITY_BOOTSTRAP`` names a lab broker) and the
@@ -39,6 +41,10 @@ from omnimarket.models.floor_17a import (
     ModelNodeEmission,
     ModelPieceDef,
 )
+from omnimarket.models.model_lab_check_run_join_j7_run import (
+    EnumJoinJ7RunOutcome,
+    ModelJoinJ7RunCommand,
+)
 from omnimarket.nodes.node_floor_emission_compute.handlers.handler_floor_receipt import (
     HandlerFloorReceipt,
 )
@@ -48,6 +54,13 @@ from omnimarket.nodes.node_floor_simple_effect.handlers.ledger_reads import (
 from omnimarket.nodes.node_join_refusal_effect import HandlerJoinRefusal
 from omnimarket.nodes.node_join_refusal_effect.models import ModelJoinRefusalCommand
 from omnimarket.nodes.node_join_refusal_effect.overlay import ModelJoinRefusalOverlay
+from omnimarket.nodes.node_lab_check_run_effect import runtime_join_j7
+from omnimarket.nodes.node_lab_check_run_effect.handlers.handler_lab_check_run_join_j7_run import (
+    HandlerLabCheckRunJoinJ7Run,
+)
+from omnimarket.nodes.node_lab_check_run_effect.overlay_join_j7 import (
+    ModelJoinJ7Overlay,
+)
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     FileLedgerRowSource,
 )
@@ -220,6 +233,47 @@ def codes(found: ModelFloorReceipts) -> list[str]:
     return [f.code for f in found.findings]
 
 
+def run_caller(source: Any, sink: InMemoryEmissionSink) -> Any:
+    """The J7 run caller over the same upstream rule the join refusal node reads."""
+    overlay = ModelJoinJ7Overlay.model_validate(
+        yaml.safe_load(
+            (
+                NODES / "node_lab_check_run_effect/overlay_join_j7.example.yaml"
+            ).read_text(encoding="utf-8")
+        )
+    )
+    return HandlerLabCheckRunJoinJ7Run(
+        source=source,
+        sink=sink,
+        upstream=refusal_overlay().joins[0].upstream,
+        overlay=overlay,
+        golden_rig=lambda: runtime_join_j7.build_rig(overlay),
+        drill_rig=lambda: runtime_join_j7.build_rig(overlay),
+        window_hours=48,
+        to_piece=8,
+        backend="in_memory",
+        clock=lambda: NOW,
+    ).handle(ModelJoinJ7RunCommand())
+
+
+def working_row() -> str:
+    return drill_row("WORKING", reason="none")
+
+
+def golden_send_expectation(tmp_path: Path, row: str) -> None:
+    """The seam's golden send: piece 7's working row is owed to piece 8, landed, and the join reads passed."""
+    source = ledger(tmp_path, row)
+    sink = InMemoryEmissionSink()
+    result = run_caller(source, sink)
+    assert result.read_ok
+    assert result.owed == 1
+    landed = [i for i in result.items if not i.drill and not i.control]
+    assert [i.outcome for i in landed] == [EnumJoinJ7RunOutcome.LANDED]
+    found = receipts(source, sink)
+    assert codes(found) == []
+    assert found.joins[0].state == "passed"
+
+
 def golden_expectation(tmp_path: Path, row: str) -> None:
     """The seam's golden reading: the failure of piece 7 is answered once and the join reads as an error join."""
     source = ledger(tmp_path, row)
@@ -337,6 +391,32 @@ def test_control_a_journal_that_drops_piece_8_leaves_join_j7_broken(
     assert found.joins[0].state == "broken"
 
 
+# ---- golden send: piece 7's working row reaches piece 8 through the J7 run caller ----
+
+
+def test_golden_a_real_piece_7_working_row_is_landed_by_piece_8(
+    tmp_path: Path,
+) -> None:
+    golden_send_expectation(tmp_path, working_row())
+
+
+@pytest.mark.parametrize(
+    ("cell", "new"),
+    [
+        ("src", "source"),
+        ("verdict", "state"),
+        ("drill", "dry_run"),
+        ("outcome", "result"),
+    ],
+)
+def test_control_a_planted_rename_of_a_cell_of_the_working_row_turns_the_golden_send_red(
+    tmp_path: Path, cell: str, new: str
+) -> None:
+    row = renamed(working_row(), cell, new)
+    with pytest.raises(AssertionError):
+        golden_send_expectation(tmp_path, row)
+
+
 # ---- parity: the row crosses a bus and the consumer answers the same ----
 
 
@@ -347,11 +427,20 @@ def consume(payload: dict[str, Any]) -> dict[str, Any]:
     directory.mkdir(parents=True, exist_ok=True)
     source = ledger(directory, row)
     sink = InMemoryEmissionSink()
-    answer(source, sink)
+    if payload.get("send"):
+        # Run ids of the drill and the control are minted per run, so only the landed chain is compared.
+        items = run_caller(source, sink).items
+        landed = [i.outcome.value for i in items if not i.drill and not i.control]
+    else:
+        landed = []
+        answer(source, sink)
     found = receipts(source, sink)
     return {
         "id": payload["id"],
-        "refusals": [[e.piece, e.phase, e.failure_code, e.node] for e in sink.events],
+        "refusals": []
+        if payload.get("send")
+        else [[e.piece, e.phase, e.failure_code, e.node] for e in sink.events],
+        "landed": landed,
         "findings": codes(found),
         "state": found.joins[0].state,
     }
@@ -473,14 +562,21 @@ class RedpandaBus(Bus):
         await self.producer.stop()
 
 
-def request(tmp_path: Path, row: str) -> dict[str, Any]:
-    return {"id": uuid.uuid4().hex, "row": row, "dir": str(tmp_path / uuid.uuid4().hex)}
+def request(tmp_path: Path, row: str, *, send: bool = False) -> dict[str, Any]:
+    return {
+        "id": uuid.uuid4().hex,
+        "row": row,
+        "dir": str(tmp_path / uuid.uuid4().hex),
+        "send": send,
+    }
 
 
-async def over(bus: Bus, tmp_path: Path, row: str) -> dict[str, Any]:
+async def over(
+    bus: Bus, tmp_path: Path, row: str, *, send: bool = False
+) -> dict[str, Any]:
     await bus.start()
     try:
-        return await bus.call(request(tmp_path, row))
+        return await bus.call(request(tmp_path, row, send=send))
     finally:
         await bus.stop()
 
@@ -493,8 +589,16 @@ EXPECTED = {
     "refusals": [
         [8, "failure", f"upstream_{REASON}", "node_lab_check_run_effect:join_j7"]
     ],
+    "landed": [],
     "findings": [],
     "state": "error_only",
+}
+
+EXPECTED_SEND = {
+    "refusals": [],
+    "landed": ["landed"],
+    "findings": [],
+    "state": "passed",
 }
 
 
@@ -519,6 +623,21 @@ def test_parity_a_renamed_cell_crossing_the_in_memory_bus_is_not_answered(
     assert settled(reply) != EXPECTED
 
 
+@pytest.mark.join_j7_parity
+def test_parity_in_memory_bus_lands_the_working_row(tmp_path: Path) -> None:
+    reply = asyncio.run(over(InmemoryBus(), tmp_path, working_row(), send=True))
+    assert settled(reply) == EXPECTED_SEND
+
+
+@pytest.mark.join_j7_parity
+def test_parity_a_renamed_working_row_crossing_the_in_memory_bus_is_not_landed(
+    tmp_path: Path,
+) -> None:
+    row = renamed(working_row(), "outcome", "result")
+    reply = asyncio.run(over(InmemoryBus(), tmp_path, row, send=True))
+    assert settled(reply)["landed"] == []
+
+
 @pytest.mark.kafka
 @pytest.mark.integration
 @pytest.mark.join_j7_parity
@@ -531,3 +650,18 @@ def test_parity_redpanda_bus_answers_what_the_in_memory_bus_answers(
     broker = asyncio.run(over(RedpandaBus(os.environ[BOOTSTRAP_ENV]), tmp_path, row))
     memory = asyncio.run(over(InmemoryBus(), tmp_path, row))
     assert settled(broker) == settled(memory) == EXPECTED
+
+
+@pytest.mark.kafka
+@pytest.mark.integration
+@pytest.mark.join_j7_parity
+def test_parity_redpanda_bus_lands_the_working_row_as_the_in_memory_bus_does(
+    tmp_path: Path,
+) -> None:
+    if not os.environ.get(BOOTSTRAP_ENV):
+        pytest.skip(f"Kafka not reachable: {BOOTSTRAP_ENV} names no lab broker")
+    row = working_row()
+    bus = RedpandaBus(os.environ[BOOTSTRAP_ENV])
+    broker = asyncio.run(over(bus, tmp_path, row, send=True))
+    memory = asyncio.run(over(InmemoryBus(), tmp_path, row, send=True))
+    assert settled(broker) == settled(memory) == EXPECTED_SEND

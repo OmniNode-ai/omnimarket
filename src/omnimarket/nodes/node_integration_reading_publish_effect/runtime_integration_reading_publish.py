@@ -29,13 +29,15 @@ from omnimarket.handlers.emission_sink import (
     JsonlEmissionSink,
     ProtocolEmissionSink,
 )
-from omnimarket.handlers.floor_projection import ProtocolSnapshotSource
+from omnimarket.handlers.floor_projection import (
+    ProtocolSnapshotSource,
+    fold_publications,
+)
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     load_structured_overlay,
 )
 from omnimarket.models.floor_projection import (
-    ModelFloorProjectionEnvelope,
     ModelFloorProjectionPublishOverlay,
     ModelFloorProjectionPublishResult,
     ModelFloorProjectionReadOverlay,
@@ -148,13 +150,14 @@ async def retain_previous_readings(
     projection_id: str,
 ) -> ModelIntegrationReadingBatch:
     """Merge the new readings with the latest bus snapshot before replacing it."""
-    latest = None
-    for payload in await source.publications(topic):
-        item = ModelFloorProjectionEnvelope.model_validate_json(payload)
-        if item.projection_id == projection_id and (
-            latest is None or item.as_of >= latest.as_of
-        ):
-            latest = item
+    folded = fold_publications(await source.publications(topic), projection_id)
+    latest = folded.envelope
+    if folded.unparsable:
+        raise ValueError(
+            f"{folded.unparsable} integration publications are not projection envelopes"
+        )
+    if folded.incomplete:
+        raise ValueError(folded.incomplete)
     if latest is None:
         raise ValueError(
             "no existing integration snapshot was readable for incremental publication"

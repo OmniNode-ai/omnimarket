@@ -27,11 +27,13 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import fcntl
 import io
 import json
 import os
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TextIO
@@ -40,6 +42,9 @@ from omnibase_spi.contracts.services import ModelLaneHostPoolRequest
 from omnibase_spi.protocols.storage import ProtocolOverlayStore
 from pydantic import ValidationError
 
+from omnimarket.handlers.adapter_work_ledger_rows_reader import (
+    SubprocessLedgerRowsReader,
+)
 from omnimarket.handlers.floor_projection.integration_rows import (
     read_integration_publications,
 )
@@ -84,6 +89,7 @@ from omnimarket.nodes.node_lab_fill_effect.models.model_lab_fill_select import (
 )
 from omnimarket.nodes.node_lab_fill_effect.models.model_lab_fill_tick import (
     ModelLabFillTickHost,
+    ModelLabFillTickRequest,
 )
 from omnimarket.nodes.node_lab_fill_effect.models.model_lab_fill_tick_overlay import (
     OVERLAY_FILE_ENV,
@@ -95,6 +101,12 @@ from omnimarket.nodes.node_lab_fill_effect.models.model_lab_fill_work_sources im
     ModelLabFillWorkSource,
     ModelLabFillWorkSources,
 )
+from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_adapters import (
+    LocalLiveChecks,
+)
+from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_ledger_snapshot import (
+    write_ledger_snapshot,
+)
 from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_live_work import (
     SOURCE_INTEGRATION,
     LiveWorkRead,
@@ -102,6 +114,19 @@ from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_live_work im
     LiveWorkSourceError,
     read_live_work,
 )
+from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_open_claims import (
+    StateTableOwnerReader,
+)
+from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_ticket_read_command import (
+    ticket_facts_reader,
+)
+from omnimarket.nodes.node_lab_fill_effect.protocols.protocol_lab_fill_effect import (
+    LabFillPortError,
+)
+from omnimarket.nodes.node_lab_fill_effect.protocols.protocol_lab_fill_ledger_rows import (
+    ProtocolLabFillLedgerRows,
+)
+from omnimarket.nodes.node_lab_fill_effect.select_entry import bus_ledger_rows
 from omnimarket.nodes.node_lab_fill_effect.select_entry import main as run_select_entry
 from omnimarket.nodes.node_lab_fill_effect.tick_entry import main as run_tick_entry
 from omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_lane_priority import (
@@ -123,6 +148,10 @@ from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.snapshot_erro
 PROBE_FLAG = "--probe"
 PROBE_STATUS = "probe_ok"
 EVIDENCE_FILE = "last-run.json"
+#: Held by the pass that is launching lanes, beside its briefs.
+PASS_LOCK = "launch.lock"
+#: The seconds the scheduler gives this step (the schedule's activity bound); unset, the pass has no end of its own.
+PASS_SECONDS_ENV = "ONEX_LAB_FILL_PASS_SECONDS"
 _EXIT_INPUT_UNAVAILABLE = 69
 _EXIT_OVERLAY = 78
 _EXIT_SELECT_FAILED = 3
@@ -163,8 +192,8 @@ def load_lab_fill_overlay(
 ) -> ModelLabFillTickOverlay:
     """The unit's overlay file with the settings store's work sources laid over it (OMN-27693).
 
-    The store holds two settable keys, not the document: ``work_sources.integration_rows`` replaces the file's and a null
-    ``work_sources.integration_ledger`` removes the retired ledger source. A store with no record leaves the file; a store
+    The store holds three settable keys, not the document: ``operator_id`` and ``work_sources.integration_rows`` replace the
+    file's and a null ``work_sources.integration_ledger`` removes the retired ledger source. A store with no record leaves the file; a store
     that does not answer, or holds an invalid record, refuses and never reads as absent. ``store`` injects one; otherwise
     the process's declared store is read when ``declared_store`` is true.
     """
@@ -188,6 +217,8 @@ def load_lab_fill_overlay(
         raise NodeOverlayError(
             f"settings store overlay {OVERLAY_ID} is invalid (ValidationError)"
         ) from None
+    if held.operator_id is not None:
+        overlay = overlay.model_copy(update={"operator_id": held.operator_id})
     sources = overlay.work_sources
     if sources is None:
         return overlay
@@ -301,7 +332,6 @@ def _integration_publications(
             kafka_bootstrap=declared.kafka_bootstrap,
             root=workspace_root(environ),
             window_s=declared.read_window_s,
-            group_prefix="node_lab_fill_effect.integration_rows",
             source=snapshot_source,
         )
     except Exception as exc:  # a broker that cannot be reached is the source's refusal, never an empty read
@@ -446,6 +476,7 @@ def run_once(
     stderr: TextIO,
     refusals: list[_RefusedError] | None = None,
     red_check_readers: Mapping[str, RedCheckSource] | None = None,
+    ledger_rows: ProtocolLabFillLedgerRows | None = None,
 ) -> int:
     """One pass: the exit code. The tick runs only when every input was read.
 
@@ -493,11 +524,94 @@ def run_once(
     if plan_only:
         stdout.write(request.model_dump_json() + "\n")
         return 0
+    with _only_pass(Path(request.brief_dir).parent) as alone:
+        if not alone:
+            detail = "another pass is still launching on this host"
+            stderr.write(
+                f"lab-fill unit: step={_STEP} REFUSED reason=pass-running detail={detail}\n"
+            )
+            if refusals is not None:
+                refusals.append(
+                    _RefusedError("pass-running", detail, _EXIT_INPUT_UNAVAILABLE)
+                )
+            return _EXIT_INPUT_UNAVAILABLE
+        return _launch_pass(
+            overlay,
+            request,
+            rows,
+            environ=environ,
+            started=now,
+            ticker=ticker,
+            stdout=stdout,
+            stderr=stderr,
+            refusals=refusals,
+            ledger_rows=ledger_rows,
+        )
+
+
+@contextmanager
+def _only_pass(state_dir: Path) -> Iterator[bool]:
+    """Whether this is the host's only launching pass, held until it ends.
+
+    A scheduler that loses its worker starts the step again and leaves the first one running: two passes that each read a
+    ticket as free would each place a lane on it (OMN-19998). The kernel drops the lock with the process that holds it.
+    """
+    state_dir.mkdir(parents=True, exist_ok=True)
+    with (state_dir / PASS_LOCK).open("a", encoding="utf-8") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+
+
+def _launch_pass(
+    overlay: ModelLabFillTickOverlay,
+    request: ModelLabFillTickRequest,
+    rows: Sequence[Mapping[str, object]],
+    *,
+    environ: Mapping[str, str],
+    started: datetime,
+    ticker: HandlerLabFillTick | None,
+    stdout: TextIO,
+    stderr: TextIO,
+    refusals: list[_RefusedError] | None,
+    ledger_rows: ProtocolLabFillLedgerRows | None,
+) -> int:
+    """Launch the planned request's lanes and print the tick's result."""
     if ticker is None:
+        try:
+            snapshot = write_ledger_snapshot(
+                ledger_rows if ledger_rows is not None else bus_ledger_rows(environ),
+                overlay.selection_ledger_reader,
+                overlay.selection_ledger_window_hours,
+                Path(request.brief_dir).parent,
+            )
+        except (LabFillPortError, NodeOverlayError) as exc:
+            stderr.write(
+                f"lab-fill unit: step={_STEP} REFUSED reason=ledger-snapshot detail={exc}\n"
+            )
+            if refusals is not None:
+                refusals.append(
+                    _RefusedError("ledger-snapshot", str(exc), _EXIT_INPUT_UNAVAILABLE)
+                )
+            return _EXIT_INPUT_UNAVAILABLE
+        request = request.model_copy(
+            update={
+                "ledger_path": snapshot,
+                "pass_end_epoch_s": _pass_end(environ, started),
+            }
+        )
         live = LiveWorkRows(rows)
         ticker = HandlerLabFillTick(
             approved=live,
-            launch=HandlerLabFillLaunch(approved=live, appender=appender_or_unwired()),
+            owners=StateTableOwnerReader(SubprocessLedgerRowsReader(environ)),
+            launch=HandlerLabFillLaunch(
+                approved=live,
+                checks=LocalLiveChecks(ticket_facts_reader(environ)),
+                appender=appender_or_unwired(),
+            ),
         )
     return run_tick_entry(
         stdin=io.StringIO(request.model_dump_json()),
@@ -505,6 +619,12 @@ def run_once(
         stderr=stderr,
         ticker=ticker,
     )
+
+
+def _pass_end(environ: Mapping[str, str], started: datetime) -> int | None:
+    """When the scheduler ends this step, from the bound it declares in the step's environment; None when it names none."""
+    declared = environ.get(PASS_SECONDS_ENV, "")
+    return int(started.timestamp()) + int(declared) if declared else None
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -615,6 +735,7 @@ def main(
     overlay_store: ProtocolOverlayStore | None = None,
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
+    ledger_rows: ProtocolLabFillLedgerRows | None = None,
 ) -> int:
     """--probe exits 0 after one status line, before loading the overlay or running the pass."""
     args = _parser().parse_args(argv)
@@ -645,6 +766,7 @@ def main(
             stdout=out,
             stderr=err,
             refusals=refused,
+            ledger_rows=ledger_rows,
         )
     _write_heartbeat(
         args.state_dir, code, clock(), refused[0] if refused else None, err

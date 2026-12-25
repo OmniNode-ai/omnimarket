@@ -10,7 +10,7 @@ summary: 'The unit reader of node_worktree_reconcile_effect raised UnitSnapshotE
   the declared installer when needed, durable wait and read running up to a declared limit and deadline, then a ledger STATUS row or an alarm row through the ledger CLI; a starter starts one workflow per
   NOT RUNNING line of an integration pass batch.'
 delivers:
-- AC1
+- AC11
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -46,6 +46,15 @@ requirements:
       with their read_at values'
   - id: AC7
     statement: 'AC7: the draft pull request body carries a Lab: line and the lane handed off nothing -- falsifier: `onex scm pr-view <repo>#<n>` body read for the Lab: line'
+  - id: AC9
+    statement: 'AC9: one hourly pass over 2000 NOT RUNNING lines completes: no step result passes the server payload limit, and the pass starts no more child workflows than the contract declares, oldest first, each other line ending in its row without a start -- falsifier: uv run pytest tests/nodes/node_prove_running_workflow/test_prove_running_pass_size.py -q, failing at the merge base'
+  - id: AC11
+    statement: 'AC11: a pass writes its own row only for a line whose proof failed or was proven, and one summary row per pass carrying the count of each other case (start cap, unresolved, budget spent, still running), so a pass of 2000 lines writes at most the declared start cap plus one rows; this replaces the clause of AC9 that ends every unstarted line in its own row -- falsifier: uv run pytest tests/nodes/node_prove_running_workflow/test_prove_running_pass_size.py -q -k summary_row'
+- id: req-omn24901-step-interpreter
+  statement: A stored plan keeps the {python} placeholder and the serving worker substitutes its own interpreter when it runs a step.
+  acceptance:
+  - id: AC8
+    statement: 'AC8: the scheduled batch runs every step with the interpreter of the worker that serves it, never a path written into the schedule, and a schedule made from another checkout changes no step code -- falsifier: uv run pytest tests/nodes/node_prove_running_workflow/test_prove_running_step_interpreter.py -q, failing at the merge base'
 evidence_requirements:
 - kind: tests
   description: The gone-environment-file tests and the existing worktree reconcile tests.
@@ -122,6 +131,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest -m unit tests/nodes/node_prove_running_workflow/test_prove_running_workflow.py -q --no-cov -p no:randomly -k 'never_runs or proves_running'
+    cwd: .
+- id: dod-omn24901-ac4-pass-budget
+  description: The hourly batch pass ends inside its period and a pass that cannot finish writes a row naming its lines. The read step stops asking for merge shas when its read budget is spent, the workflow ends itself before its execution timeout and counts the lines it did not finish in the pass summary row (a pass that read no line writes one pass-budget-spent row), and the recorded 03:00Z run (one step whose three 1800 s attempts could not fit a 3240 s run) ends COMPLETED with its alarm row at the recorded ratios.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -m unit tests/nodes/node_prove_running_workflow/test_prove_running_pass_budget.py tests/nodes/node_prove_running_workflow/test_prove_running_starter.py -q --no-cov -p no:randomly -k 'pass_budget or recorded or read_budget_spent or changes_still_open'
     cwd: .
 - id: dod-omn24901-ac5
   description: a starter feeds the workflow the integration ledger's bottom-layer NOT RUNNING lines, one start per line
@@ -228,4 +246,31 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest -m unit tests/unit/nodes/node_overlay_setting_set/test_setting_set_prove_running_first_document_omn24901.py -q --no-cov -p no:randomly -n 0
+    cwd: .
+- id: dod-omn24901-ac8-step-interpreter
+  description: Every stored step argv keeps {python}, a schedule made under another interpreter stores the same plan, and both step activities run {python} as the serving worker's interpreter.
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_prove_running_workflow/test_prove_running_step_interpreter.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn24901-ac9-pass-size
+  description: A pass over 2000 lines keeps every payload under the server limit and starts no more than the declared number of child workflows, oldest first. The row clause for unstarted lines is replaced by AC11, so they are counted in one summary row.
+  source: manual
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_prove_running_workflow/test_prove_running_pass_size.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn24901-ac11-summary-row
+  description: A pass over 2000 lines writes a row only for a proof that failed or was proven and one summary row counting every other line, never more than the declared start cap plus one rows.
+  source: manual
+  binds_ac:
+  - AC11
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_prove_running_workflow/test_prove_running_pass_size.py -q --no-cov -p no:randomly -k summary_row
     cwd: .

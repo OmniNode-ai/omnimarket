@@ -50,6 +50,7 @@ from omnimarket.events.provider_quota import (
     EnumProviderQuotaSource,
     ModelProviderQuotaObserved,
 )
+from omnimarket.handlers import answer_parts
 from omnimarket.handlers import openai_compatible_endpoint as endpoints
 from omnimarket.handlers.model_catalog import (
     SHIPPED_PRICE_SOURCE,
@@ -100,6 +101,7 @@ from omnimarket.inference.secret_store_resolver import (
     SecretResolutionError,
     resolve_api_key_with_source_loop_safe,
 )
+from omnimarket.models.delegation.delegation_attempt_lineage import NOT_THERE
 from omnimarket.models.delegation.llm_cost_routing.model_llm_delegation_all_tiers_failed_event import (
     ModelLlmDelegationAllTiersFailedEvent,
 )
@@ -121,6 +123,9 @@ from omnimarket.models.provider_payload_digest import provider_payload_sha256
 from omnimarket.nodes.contract_topics import (
     contract_publish_topics,
     contract_subscribe_topics,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.customer_reserved_slots import (
+    with_reserved_slot,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
     anthropic_messages,
@@ -152,6 +157,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.models.model_llm_delegatio
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.models.model_llm_delegation_call_result import (
     ModelLlmDelegationCallResult,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.provider_usage_cost import (
+    provider_reported_cost,
 )
 from omnimarket.tenant_credential_ref import is_tenant_credential_ref
 
@@ -417,21 +425,7 @@ def _token_usage_source(
     return EnumUsageSource.UNKNOWN
 
 
-def _provider_reported_cost(response_json: dict[str, Any]) -> Decimal | None:
-    """The cost the provider reported in its own usage accounting, or ``None``.
-
-    OMN-23756: OpenRouter states each call's charge as ``usage.cost`` (USD).
-    A missing, non-numeric or negative figure is ``None``, never zero.
-    """
-    usage = response_json.get("usage") or {}
-    raw = usage.get("cost") if isinstance(usage, dict) else None
-    if raw is None or isinstance(raw, bool):
-        return None
-    try:
-        value = Decimal(str(raw))
-    except InvalidOperation:
-        return None
-    return value if value.is_finite() and value >= 0 else None
+_provider_reported_cost = provider_reported_cost
 
 
 class _PricedCost(NamedTuple):
@@ -814,7 +808,7 @@ class HandlerLlmDelegationCall:
             result = self._failure_result(
                 request,
                 EnumDelegationFailureClass.MODEL_UNAVAILABLE,
-                f"endpoint {request.endpoint_ref} failed health probe",
+                f"endpoint {request.endpoint_ref} {NOT_THERE}",
                 endpoint_healthy=False,
             )
             self._emit_all_tiers_failed(request, event_publisher)
@@ -1247,6 +1241,20 @@ class HandlerLlmDelegationCall:
                         request.max_tokens, model_entry.max_output_tokens
                     )
 
+            # OMN-28167: this request carries no tenant; a tenant-shaped
+            # credential is a customer's, and a pinned body is sent as pinned.
+            if (
+                not native
+                and request.expected_payload_sha256 is None
+                and not is_tenant_credential_ref(request.secret_ref)
+            ):
+                payload = with_reserved_slot(
+                    payload,
+                    endpoint_url=endpoint_url,
+                    tenant_id=None,
+                    correlation_id=request.correlation_id,
+                )
+
             # OMN-16419: fail-closed model-attribution guard. A live GET
             # /v1/models reconciliation runs BEFORE the chat-completion POST —
             # never after — because the response body's echoed ``model`` field is
@@ -1351,12 +1359,17 @@ class HandlerLlmDelegationCall:
                         raise ValueError(
                             "provider payload differs from the pinned request"
                         )
-                return transport.post_chat_completion(
-                    endpoint_url=endpoint_url,
-                    payload=body,
-                    timeout_seconds=request.timeout_seconds,
-                    extra_headers=outbound_headers,
-                )
+                try:
+                    return transport.post_chat_completion(
+                        endpoint_url=endpoint_url,
+                        payload=body,
+                        timeout_seconds=request.timeout_seconds,
+                        extra_headers=outbound_headers,
+                    )
+                except answer_parts.PartsRefusedError:
+                    # OMN-26620 AC196: it is asked once more, for the whole answer.
+                    answer_parts.listener.set(None)
+                    return _post(body)
 
             file_tool_calls: tuple[dict[str, Any], ...] = ()
             if request.file_tools_root and not native:

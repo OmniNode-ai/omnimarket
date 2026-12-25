@@ -226,6 +226,10 @@ def _plain_name(raw: str) -> str:
     return said[:1].upper() + said[1:]
 
 
+#: What a check says once it has looked. Any other word means it had nothing to look at.
+_TOLD = ("healthy", "unhealthy", "degraded")
+
+
 def _rank(status: str) -> int:
     """0 for a row that needs attention, 1 skipped, 2 passed."""
     if status in ("unhealthy", "degraded"):
@@ -257,7 +261,7 @@ def render_doctor_page(
     ``models`` are the models set up, when read: each provider gets a row, and
     the checks that wait for a model are left out while there is none. The
     checks delegation does not need are listed apart and not counted (A23
-    item 25, AC137)."""
+    item 25, AC137); those of them with nothing to say are one line (AC222)."""
     report = _coerce(payload if payload is not None else text)
     from .plain_messages import plain_message
 
@@ -297,6 +301,8 @@ def render_doctor_page(
         )
     if models:
         needed.extend(provider_rows(models, label))
+    unused = [row for row in apart if row[0] not in _TOLD]
+    apart = [row for row in apart if row[0] in _TOLD]
     # What needs attention first, then what was skipped, then what passed, so
     # the first screen holds the problems (A23 f3, item 1).
     needed.sort(key=lambda row: _rank(row[0]))
@@ -347,6 +353,19 @@ def render_doctor_page(
         ] or [""]
         lines.append((head + pieces[0]).rstrip())
         lines.extend(" " * indent + piece for piece in pieces[1:])
+    if unused:
+        said = _g("unused_one" if len(unused) == 1 else "unused")
+        edge = "  "
+        lines.append("")
+        lines.extend(
+            piece.replace("\u00a0", " ")
+            for piece in textwrap.wrap(
+                said.format(count=len(unused)),
+                width,
+                initial_indent=edge,
+                subsequent_indent=edge,
+            )
+        )
 
     return lines
 

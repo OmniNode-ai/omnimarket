@@ -5,6 +5,10 @@
 ``... runtime_lab_rollout_check --smoke-script PATH NAMESPACE`` prints one ``ModelRolloutCheck`` as JSON. It runs with
 the deploy kubeconfig in ``KUBECONFIG`` (the check port sets it).
 
+With ``--overlay-clone CLONE --ref REF`` the smoke script is the one committed at ``REF``, read from the clone's objects
+into a file of this run's own. The clone's checked-out files are never read: a clone with local changes stops following
+its branch, and the check then runs an old script against a new build (OMN-28151).
+
 * ``signin_ok``: the sign-in server and onex-api finished their rollout, so their readiness probes (onex-api
   ``/health``) pass, and the smoke script's workflow submission with the lane's own API key reached 202.
 * ``answer_ok``: the runtime finished its rollout (``/ready``) and the delegation the smoke script submitted has its
@@ -21,6 +25,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -163,16 +168,54 @@ def check(
     )
 
 
-def main(argv: list[str] | None = None) -> int:
+def check_at_ref(
+    namespace: str,
+    overlay_clone: Path,
+    ref: str,
+    smoke_script: Path,
+    rollout_timeout: str,
+    run: Run = _run,
+) -> ModelRolloutCheck:
+    """:func:`check` with the smoke script as committed at ``ref``; a script that cannot be read passes nothing."""
+    shown = run(
+        ("git", "-C", str(overlay_clone), "show", f"{ref}:{smoke_script}"), None
+    )
+    if shown.returncode != 0 or not shown.stdout.strip():
+        return ModelRolloutCheck(
+            signin_ok=False,
+            answer_ok=False,
+            detail=f"the smoke script {smoke_script} could not be read at {ref}: git exited {shown.returncode}",
+        )
+    with tempfile.TemporaryDirectory(prefix="lab-rollout-check-") as scratch:
+        script = Path(scratch) / smoke_script.name
+        script.write_text(shown.stdout, encoding="utf-8")
+        return check(namespace, script, rollout_timeout, run)
+
+
+def main(argv: list[str] | None = None, *, run: Run = _run) -> int:
     parser = argparse.ArgumentParser(
         prog="omnimarket.nodes.node_lab_rollout_scheduled_effect.runtime_lab_rollout_check",
         description=__doc__,
     )
     parser.add_argument("--smoke-script", required=True, type=Path)
+    parser.add_argument("--overlay-clone", type=Path)
+    parser.add_argument("--ref")
     parser.add_argument("--rollout-timeout", required=True)
     parser.add_argument("namespace")
     args = parser.parse_args(argv)
-    result = check(args.namespace, args.smoke_script, args.rollout_timeout)
+    if (args.overlay_clone is None) != (args.ref is None):
+        parser.error("--overlay-clone and --ref are given together or not at all")
+    if args.overlay_clone is None:
+        result = check(args.namespace, args.smoke_script, args.rollout_timeout, run)
+    else:
+        result = check_at_ref(
+            args.namespace,
+            args.overlay_clone,
+            args.ref,
+            args.smoke_script,
+            args.rollout_timeout,
+            run,
+        )
     sys.stdout.write(json.dumps(result.model_dump()) + "\n")
     return 0
 

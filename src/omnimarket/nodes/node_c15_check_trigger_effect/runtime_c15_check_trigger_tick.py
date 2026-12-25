@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: MIT
 """One timer tick of the C15 check trigger, the unit the host installer renders (OMN-26963).
 
-The unit passes ``--omni-home`` and ``--state-dir`` and its environment file supplies ONEX_C15_PROBE_URL and ONEX_C15_TENANT, and
-optionally ONEX_C15_TASK_TYPE, ONEX_C15_BUDGET_MS, ONEX_C15_TERMINAL_BOOTSTRAP_SERVERS, ONEX_C15_QUARANTINE_BOOTSTRAP_SERVERS,
-ONEX_C15_PROJECTION_DSN_ENV and ONEX_C15_LEDGER_DSN_ENV (the NAMES of the variables holding the DSNs), ONEX_C15_EXPECTED_LEDGER_HOPS,
-ONEX_C15_DEPLOY_AGENT_URL, ONEX_C15_DEPLOY_WAIT_SECONDS and ONEX_C15_TIMEOUT_SECONDS. A tick publishes one check command on the contract's
+The unit passes ``--omni-home`` and ``--state-dir``. The three required inputs, ``probe_url``, ``tenant`` and ``terminal_bootstrap_servers``, are settings of the
+store's ``node_c15_check_trigger_effect`` record (OMN-27062, OMN-28023); the environment file supplies only the optional ones, ONEX_C15_TASK_TYPE,
+ONEX_C15_BUDGET_MS, ONEX_C15_QUARANTINE_BOOTSTRAP_SERVERS, ONEX_C15_PROJECTION_DSN_ENV and
+ONEX_C15_LEDGER_DSN_ENV (the NAMES of the variables holding the DSNs), ONEX_C15_EXPECTED_LEDGER_HOPS, ONEX_C15_DEPLOY_AGENT_URL,
+ONEX_C15_DEPLOY_WAIT_SECONDS and ONEX_C15_TIMEOUT_SECONDS. A tick publishes one check command on the contract's
 topic and writes ``<state-dir>/last-run.json``.
 
 Exit codes: 0 the command was accepted by the bus; 1 the bus refused it; 3 a required input is missing or malformed, and
@@ -28,6 +29,10 @@ from pydantic import ValidationError
 from omnimarket.handlers.bus_binding.declared_broker_publisher import (
     DeclaredBrokerPublisher,
 )
+from omnimarket.models.overlay_documents.model_c15_check_trigger_overlay import (
+    C15_CHECK_TRIGGER_OVERLAY_ID,
+    ModelC15CheckTriggerOverlay,
+)
 from omnimarket.nodes.node_c15_check_trigger_effect.handlers.handler_c15_check_trigger import (
     HandlerC15CheckTrigger,
 )
@@ -37,6 +42,11 @@ from omnimarket.nodes.node_c15_check_trigger_effect.models.model_c15_check_trigg
 from omnimarket.nodes.node_c15_check_trigger_effect.protocols.protocol_c15_command_publisher import (
     ProtocolC15CommandPublisher,
 )
+from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_settings_source import (
+    SettingsSource,
+    bootstrap_file_document,
+    live_store_document,
+)
 
 NODE = "node_c15_check_trigger_effect"
 EVIDENCE_FILE = "last-run.json"
@@ -44,14 +54,10 @@ PROBE_FLAG = "--probe"
 PROBE_STATUS = "probe_ok"
 EXIT_REFUSED = 1
 EXIT_MISSING_INPUT = 3
-_REQUIRED = {
-    "ONEX_C15_PROBE_URL": "probe_url",
-    "ONEX_C15_TENANT": "tenant",
-}
+_REQUIRED = ("probe_url", "tenant", "terminal_bootstrap_servers")
 _OPTIONAL = {
     "ONEX_C15_TASK_TYPE": "task_type",
     "ONEX_C15_BUDGET_MS": "budget_ms",
-    "ONEX_C15_TERMINAL_BOOTSTRAP_SERVERS": "terminal_bootstrap_servers",
     "ONEX_C15_QUARANTINE_BOOTSTRAP_SERVERS": "quarantine_bootstrap_servers",
     "ONEX_C15_PROJECTION_DSN_ENV": "projection_dsn_env",
     "ONEX_C15_LEDGER_DSN_ENV": "ledger_dsn_env",
@@ -62,16 +68,27 @@ _OPTIONAL = {
 }
 
 
-def request_from_environment(
-    environ: Mapping[str, str],
+def declared_settings() -> ModelC15CheckTriggerOverlay:
+    """The tick's required inputs from the settings store, the last document read, then the bootstrap file the overlay refresh keeps."""
+    return SettingsSource(
+        lambda: live_store_document(C15_CHECK_TRIGGER_OVERLAY_ID),
+        lambda: bootstrap_file_document(overlay_id=C15_CHECK_TRIGGER_OVERLAY_ID),
+        ModelC15CheckTriggerOverlay,
+        C15_CHECK_TRIGGER_OVERLAY_ID,
+    ).read()
+
+
+def request_from_inputs(
+    environ: Mapping[str, str], settings: ModelC15CheckTriggerOverlay
 ) -> tuple[ModelC15CheckTriggerRequest | None, str]:
-    """The request the environment names, or None and the reason it cannot be built."""
-    missing = [name for name in _REQUIRED if not environ.get(name, "").strip()]
+    """The request the settings and the environment name, or None and the reason it cannot be built."""
+    declared = settings.model_dump(include=set(_REQUIRED))
+    missing = [name for name in _REQUIRED if not str(declared.get(name) or "").strip()]
     if missing:
-        return None, "missing " + ", ".join(missing)
-    fields: dict[str, str] = {
-        field: environ[name].strip() for name, field in _REQUIRED.items()
-    }
+        return None, f"missing setting of {C15_CHECK_TRIGGER_OVERLAY_ID}: " + ", ".join(
+            missing
+        )
+    fields: dict[str, str] = {name: str(declared[name]).strip() for name in _REQUIRED}
     fields.update(
         {
             field: environ[name].strip()
@@ -97,6 +114,7 @@ def main(
     *,
     environ: Mapping[str, str] | None = None,
     publisher: ProtocolC15CommandPublisher | None = None,
+    settings: ModelC15CheckTriggerOverlay | None = None,
 ) -> int:
     parser = argparse.ArgumentParser(prog=f"{NODE}.tick", description=__doc__)
     parser.add_argument("--omni-home", dest="registry_root", type=Path)
@@ -110,7 +128,9 @@ def main(
         parser.error("--state-dir is required")
     env = os.environ if environ is None else environ
     ran_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    request, reason = request_from_environment(env)
+    request, reason = request_from_inputs(
+        env, declared_settings() if settings is None else settings
+    )
     if request is None:
         reading: dict[str, object] = {
             "node": NODE,

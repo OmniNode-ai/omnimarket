@@ -19,9 +19,12 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import UUID
 
 import yaml
 
+from omnimarket.enums.enum_pr_landing_goal_verdict import EnumPrLandingGoalVerdict
+from omnimarket.models.goal_scope_admission import ModelGoalCandidate
 from omnimarket.models.landing_decision import (
     SHA_PATTERN,
     EnumLandingCi,
@@ -32,10 +35,12 @@ from omnimarket.models.landing_decision import (
     ModelLandingLabLineFact,
     ModelLandingPrFacts,
 )
+from omnimarket.models.pr_landing_goal import ModelPrLandingGoalJudged
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_errors import (
     WatcherFactsSourceError,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_ports import (
+    GoalRuleOff,
     InMemoryLandingFactsSink,
     InMemoryWatcherFactsPublisher,
     InMemoryWatcherStateSource,
@@ -52,6 +57,7 @@ from omnimarket.nodes.node_pr_landing_watcher_facts_effect.models.model_watcher_
     ModelWatcherFactsOverlay,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.protocols.protocol_watcher_facts import (
+    ProtocolGoalAdmissionSource,
     ProtocolLandingFactsSink,
     ProtocolWatcherFactsPublisher,
     ProtocolWatcherStateSource,
@@ -133,11 +139,116 @@ def _lab_line_fact(
     return ModelLandingLabLineFact(named_head=named)
 
 
+_FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
+
+
+def _login_key(login: object) -> str:
+    """A login as compared: an App's ``app/`` prefix and ``[bot]`` suffix dropped."""
+    text = str(login or "").strip().lower().removeprefix("app/")
+    return text.removesuffix("[bot]")
+
+
+def _base_tip(branches: Mapping[str, object], repo: object, base: str) -> str | None:
+    """The base branch's head from the same state read as the PR's head; None when unread."""
+    row = branches.get(f"{repo}@{base}")
+    sha = row.get("sha") if isinstance(row, dict) else None
+    return sha if isinstance(sha, str) and _FULL_SHA.match(sha) else None
+
+
+def _pr_key(facts: Mapping[str, object], overlay: ModelWatcherFactsOverlay) -> str:
+    return f"{overlay.owner}/{facts.get('repo')}#{facts.get('number')}"
+
+
+def goal_verdicts(
+    state: object,
+    overlay: ModelWatcherFactsOverlay,
+    source: ProtocolGoalAdmissionSource,
+) -> dict[str, str | None]:
+    """What the goal-scope rule answered for each open pull request (OMN-28008).
+
+    None is admitted; a string is why it is kept out. An empty map is the rule
+    off, which is no answer (OMN-20866).
+
+    A person's pull request and a declared write login's are judged by the one rule, alike.
+    A bot under any other login gets no writer treatment: it is never admitted. With no rule
+    or scope installed the rule is off and nothing is kept out.
+    """
+    _, table = _table(state)
+    writers = {_login_key(x) for x in source.declared_write_logins()} - {""}
+    candidates: dict[str, ModelGoalCandidate] = {}
+    undeclared: dict[str, str] = {}
+    for entry in table.values():
+        facts = entry.get("facts") if isinstance(entry, dict) else None
+        if not isinstance(facts, dict):
+            continue
+        if (
+            facts.get("repo") not in overlay.repositories
+            or facts.get("state") != "OPEN"
+        ):
+            continue
+        author = facts.get("author")
+        key = _pr_key(facts, overlay)
+        if facts.get("author_is_bot") and _login_key(author) not in writers:
+            undeclared[key] = f"bot login {author} is not a declared write login"
+            continue
+        candidates[key] = ModelGoalCandidate(
+            title=str(facts.get("title") or ""), body=str(facts.get("body") or "")
+        )
+    request = source.admission_request(candidates)
+    if request is None:
+        return {}
+    verdict = source.admit(request)
+    return {
+        **dict.fromkeys(candidates),
+        **undeclared,
+        **verdict.not_admitted,
+        **verdict.unread,
+    }
+
+
+def _goal_judgments(
+    state: object,
+    overlay: ModelWatcherFactsOverlay,
+    verdicts: Mapping[str, str | None],
+    correlation_id: UUID,
+    at: datetime,
+) -> list[ModelPrLandingGoalJudged]:
+    """One judgment per judged pull request whose head the state names (OMN-20866)."""
+    _, table = _table(state)
+    judged: list[ModelPrLandingGoalJudged] = []
+    for entry in table.values():
+        facts = entry.get("facts") if isinstance(entry, dict) else None
+        if not isinstance(facts, dict):
+            continue
+        key = _pr_key(facts, overlay)
+        head, number = facts.get("head_sha"), facts.get("number")
+        if key not in verdicts or not isinstance(number, int):
+            continue
+        if not isinstance(head, str) or not _FULL_SHA.match(head):
+            continue
+        reason = verdicts[key]
+        judged.append(
+            ModelPrLandingGoalJudged(
+                correlation_id=correlation_id,
+                repository=key.partition("#")[0],
+                pr_number=number,
+                head_sha=head,
+                verdict=EnumPrLandingGoalVerdict.ADMITTED
+                if reason is None
+                else EnumPrLandingGoalVerdict.HELD,
+                reason=reason or "",
+                observed_at=at,
+            )
+        )
+    return judged
+
+
 def _pr_facts(
     entry: Mapping[str, object],
     overlay: ModelWatcherFactsOverlay,
     required: Mapping[str, Sequence[str]] | None = None,
     lab_comments: Mapping[str, Sequence[str]] | None = None,
+    branches: Mapping[str, object] | None = None,
 ) -> ModelLandingPrFacts | None:
     facts = entry.get("facts")
     if not isinstance(facts, dict):
@@ -162,7 +273,12 @@ def _pr_facts(
     red = verdict is EnumLandingCi.RED
     node_id = facts.get("node_id")
     contexts = None if required is None else required.get(f"{repo}:{facts.get('base')}")
-    pr_key = f"{overlay.owner}/{repo}#{facts.get('number')}"
+    pr_key = _pr_key(facts, overlay)
+    base_ref = str(facts.get("base") or "") or None
+    base_sha = None if base_ref is None else _base_tip(branches or {}, repo, base_ref)
+    suspensions = (EnumLandingSuspension.DRAFT,) if facts.get("draft") else ()
+    if base_sha is None:
+        suspensions = (*suspensions, EnumLandingSuspension.BASE_UNREAD)
     return ModelLandingPrFacts(
         pr=pr_key,
         lab_line=_lab_line_fact(
@@ -171,6 +287,8 @@ def _pr_facts(
             head,
         ),
         head_sha=head,
+        base_ref=base_ref,
+        base_sha=base_sha,
         state=EnumLandingPrState.OPEN,
         ci=verdict,
         red_class=overlay.unclassified_red_class if red else None,
@@ -179,7 +297,7 @@ def _pr_facts(
         required_contexts=None if contexts is None else tuple(contexts),
         passed_checks=_passed_checks(ci),
         merge_state=merge_state,
-        suspensions=(EnumLandingSuspension.DRAFT,) if facts.get("draft") else (),
+        suspensions=suspensions,
         merge_queue=bool(entry.get("queued")),
         created_at=_stamp(facts.get("created_at")),
         pr_node_id=str(node_id) if node_id else None,
@@ -192,6 +310,7 @@ def map_watcher_state(
     overlay: ModelWatcherFactsOverlay,
     required: Mapping[str, Sequence[str]] | None = None,
     lab_comments: Mapping[str, Sequence[str]] | None = None,
+    held: Mapping[str, str] | None = None,
 ) -> ModelLandingFacts:
     """The watcher state's open pull requests of the overlay's repositories, as one tick of landing facts.
 
@@ -202,11 +321,15 @@ def map_watcher_state(
     newest Lab line; a PR it does not name has its comments unread.
     """
     at, table = _table(state)
+    raw = state.get("branches") if isinstance(state, dict) else None
+    branches = raw if isinstance(raw, dict) else {}
     prs = [
         pr
         for entry in table.values()
         if isinstance(entry, dict)
-        and (pr := _pr_facts(entry, overlay, required, lab_comments)) is not None
+        and (pr := _pr_facts(entry, overlay, required, lab_comments, branches))
+        is not None
+        and pr.pr not in (held or {})
     ]
     return ModelLandingFacts(
         tick=int(at.timestamp()),
@@ -227,6 +350,9 @@ def default_overlay() -> ModelWatcherFactsOverlay:
     )
 
 
+_RULE_OFF = GoalRuleOff()
+
+
 class HandlerPrLandingWatcherFacts:
     """One pass: read the watcher's state, write the overlay's repositories' landing facts."""
 
@@ -238,7 +364,9 @@ class HandlerPrLandingWatcherFacts:
         publisher: ProtocolWatcherFactsPublisher | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         required_contexts: Mapping[str, Sequence[str]] | None = None,
+        goal_admission: ProtocolGoalAdmissionSource = _RULE_OFF,
     ) -> None:
+        self._goal = goal_admission
         self._required = required_contexts
         self._overlay = default_overlay() if overlay is None else overlay
         self._source = state_source or InMemoryWatcherStateSource({})
@@ -282,7 +410,14 @@ class HandlerPrLandingWatcherFacts:
                 f"{self._overlay.watcher_max_age_seconds}s",
             )
         try:
-            facts = map_watcher_state(state, self._overlay, self._required)
+            verdicts = goal_verdicts(state, self._overlay, self._goal)
+        except WatcherFactsSourceError as exc:
+            return self._fail(
+                request, EnumWatcherFactsFailureReason.GOAL_UNREADABLE, str(exc)
+            )
+        held = {key: why for key, why in verdicts.items() if why is not None}
+        try:
+            facts = map_watcher_state(state, self._overlay, self._required, held=held)
             where = self._sink.write(facts)
         except (OSError, WatcherFactsSourceError) as exc:
             return self._fail(
@@ -296,8 +431,14 @@ class HandlerPrLandingWatcherFacts:
             prs=len(facts.prs),
             repositories=self._overlay.repositories,
             facts_path=where,
+            goal_held=held,
         )
         self._publisher.publish(self._overlay.written_topic, written)
+        if self._overlay.goal_judged_topic is not None:
+            for judged in _goal_judgments(
+                state, self._overlay, verdicts, request.correlation_id, at
+            ):
+                self._publisher.publish(self._overlay.goal_judged_topic, judged)
         return ModelWatcherFactsResult(
             status=EnumWatcherFactsStatus.WRITTEN,
             correlation_id=request.correlation_id,

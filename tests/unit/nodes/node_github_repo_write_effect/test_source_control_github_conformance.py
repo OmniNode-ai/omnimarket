@@ -253,7 +253,7 @@ async def test_create_pr_goes_through_the_write_effect() -> None:
                         "type": "file",
                         "encoding": "base64",
                         "content": base64.b64encode(
-                            b'ticket_id: OMN-20864\ndod_evidence: [{id: probe, checks: [{check_type: test_passes, check_value: "uv run pytest tests/ci/test_ticket_contract_prerequisite_omn20864.py -q"}]}]\n'
+                            b'ticket_id: OMN-20864\ndod_evidence: [{id: probe, binds_ac: [AC1], checks: [{check_type: test_passes, check_value: "uv run pytest tests/ci/test_ticket_contract_prerequisite_omn20864.py -q"}]}]\n'
                         ).decode(),
                     }
                 ),

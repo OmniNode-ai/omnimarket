@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27999"
+title: "Claude API delegation answers every task type from deployed lanes"
+summary: >-
+  The native Messages body for an anthropic_messages request drops the local-server sampling and thinking-budget keys the
+  Messages API rejects and maps a class's thinking-off setting to the native thinking field. A failed terminal whose attempt
+  carries a provider error body keeps the provider's error type and message, secrets removed. The run against the deployed
+  dev lane is not delivered here.
+delivers: ["AC1", "AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27999-ac1"
+    statement: "a request to an anthropic_messages backend builds a body with none of the rejected keys and the native thinking field"
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a request to a backend whose inference protocol is `anthropic_messages` builds a body with no `chat_template_kwargs`, `top_p`, `top_k`, `min_p`, `presence_penalty`, `repetition_penalty` or thinking-budget key, and maps a class's thinking-off setting to the native `thinking` field -- falsifier: a unit test that builds the body for task types `review` and `summarization` and asserts the key set, run with `uv run pytest` over the new test file"
+  - id: "req-omn27999-ac2"
+    statement: "a provider 400 keeps its error type and message in the failed terminal's reason"
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: a terminal failure from a provider 400 carries the provider's error type and message (secrets removed) in its failure reason on the deployed-lane route, never a bare `provider_error` with provider none -- falsifier: a unit test that feeds a recorded 400 `invalid_request_error` body through the wire response builder and asserts the reason text, run with `uv run pytest`"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27999-ac1-native-body"
+    description: >-
+      The body built for task types review and summarization against a claude model holds only model, max_tokens, messages
+      and thinking disabled. At the merge base it still carries the rejected keys.
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_llm_delegation_call_effect/test_anthropic_messages_options_omn27999.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27999-ac2-provider-reason"
+    description: >-
+      A recorded 400 invalid_request_error body fed through the wire terminal builder yields a reason naming the error type and
+      message with a key shape replaced. At the merge base the reason is empty.
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/models/delegation/test_provider_400_failure_reason_omn27999.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27999-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the two new test files run through the lab work unit. It binds no acceptance
+      criterion; the Lab line carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27999 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/models/delegation/test_provider_400_failure_reason_omn27999.py tests/unit/nodes/node_llm_delegation_call_effect/test_anthropic_messages_options_omn27999.py -q --no-cov -p no:randomly"
+        cwd: "."

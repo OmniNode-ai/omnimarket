@@ -1,4 +1,4 @@
-"""node_ci_watch — CI polling, failure classification, and auto-fix loop."""
+"""node_ci_watch — CI status read and failure classification; sends no repair."""
 
 from omnimarket.nodes.node_ci_watch.handlers.handler_ci_watch import (
     EnumCiTerminalStatus,

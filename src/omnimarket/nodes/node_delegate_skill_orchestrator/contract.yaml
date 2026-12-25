@@ -362,8 +362,8 @@ runtime_dispatch:
   # result uses; published only on runs this node's in-process port serves.
   quality_gate_result_event: onex.evt.omnibase-infra.quality-gate-result.v1
   # OMN-27504: the skill's time budget is declared once, in
-  # configs/delegation_limits.v1.yaml (delegate_skill.time_budget_seconds), and
-  # this value mirrors it; a test holds the two equal. max_timeout_ms is the
+  # configs/delegation_limits.v1.yaml (delegate_skill, derived from measured run
+  # times; a settings record replaces it), and this value mirrors its default; a test holds the two equal. max_timeout_ms is the
   # bus join window only, never a cap on a call: a call's own timeout follows
   # from the model and the requested output.
   default_timeout_ms: 300000
@@ -383,6 +383,9 @@ delegation_runtime_dispatch:
     # harness handler of node_llm_delegation_call_effect, and answered on the completed topic.
     harness_command: onex.cmd.omnimarket.delegation-harness-execute.v1
     harness_completed: onex.evt.omnimarket.delegation-harness-completed.v1
+    # OMN-18925: node_delegation_orchestrator subscribes to this routing decision. The port
+    # reads it, joining no group, so a run that gets no terminal still names its routed model.
+    routing_decision: onex.evt.omnibase-infra.routing-decision.v1
   request_message_type: omnibase-infra.delegation-request
   source_tool: delegate-skill-runtime-port
   consumer_group_prefix: delegate-skill-runtime-port
@@ -393,6 +396,14 @@ delegation_runtime_dispatch:
 #
 # The runtime tick arrives about once a second; a scan reads every claim with no
 # terminal, so the handler scans at most once per scan_interval_seconds.
+#
+# The bound on a picked-up command is its task class's execution ceiling plus
+# grace_seconds. These values are the default: a settings store record
+# `delegation_reaper` holding all three replaces them at the next runtime start
+# (OMN-18296). Sizing, read from delegation receipts on the dev lane for
+# 2026-12-09 to 2026-12-22: 4932 successful deployed-lane runs, waited p50 27 s,
+# p99 169 s, max 254.4 s. A default-class bound is 240 + 60 = 300 s, a margin of
+# 45.6 s (18%) over the slowest success.
 delegation_reaper:
   grace_seconds: 60
   max_reaps_per_tick: 25
@@ -803,3 +814,8 @@ shrink_retry:
   policy_node: node_delegation_shrink_retry_compute
   caps_source: configs/task_class_contracts.v1.yaml
   formal_model: formal/delegation_shrink_retry
+
+# OMN-19260: a failed record is delivered again. The reason names what removes the double.
+failed_delivery:
+  redeliver: true
+  reason: "A second run claims by the record's delivery id (delegate_skill_command_claims): the claim is lost, so no second model call is made and at most the held answer is published again."

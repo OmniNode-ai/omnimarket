@@ -24,14 +24,20 @@ pytestmark = pytest.mark.unit
 HELP_GROUP = "onex.cli.help"
 
 
-def test_the_pinned_core_names_the_help_entry_point_group() -> None:
-    """The resolved omnibase_core reads the group, so the declared lines are live."""
-    module = importlib.import_module("omnibase_core.cli.cli_commands")
-    source = inspect.getsource(module)
-    assert HELP_GROUP in source, (
-        f"the resolved omnibase_core does not name {HELP_GROUP!r} in "
-        f"{module.__name__}, so the help lines this package declares are dead "
-        "metadata; move the omnibase-core pin to a tag that carries the reader"
+def test_the_pinned_core_reads_the_help_entries_as_references() -> None:
+    """The resolved omnibase_core loads the string each entry names (OMN-24239).
+
+    A core that reads the entry value as the help text itself prints the reference
+    as the help line, and importlib_metadata 8.x rejects help text as a value, so the
+    declared references and the reader must come from the same core.
+    """
+    module = importlib.import_module("omnibase_core.models.cli.model_cli_help_lines")
+    assert module.HELP_GROUP == HELP_GROUP
+    source = inspect.getsource(module.declared_help_lines)
+    assert "load()" in source, (
+        "the resolved omnibase_core does not load the string a help entry names, so "
+        "the help lines this package declares print as references; move the "
+        "omnibase-core pin to a tag that carries the reference reader"
     )
 
 

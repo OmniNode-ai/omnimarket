@@ -32,6 +32,8 @@ EnumTuiAction = Literal[
     "update",
     "resume",
     "settings",
+    "privacy",
+    "feedback",
     "login",
     "logout",
     "debug",
@@ -169,6 +171,58 @@ class ModelTuiWordmark(BaseModel):
         if len({len(row) for row in self.rows}) != 1:
             raise ValueError("wordmark rows differ in width")
         return self
+
+
+class ModelTuiGoesAlong(BaseModel):
+    """What starts a follow-up, and how many bytes go to the model with a task
+    (OMN-26620 AC201)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    mark: str = Field(min_length=1)
+    most: int = Field(gt=0)
+    earlier: int = Field(gt=0)
+
+
+class ModelTuiPasted(BaseModel):
+    """The marks that stand for pasted texts in a task (OMN-26620 AC207)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    line: int = Field(gt=0)
+    lines: str = Field(min_length=1)
+    characters: str = Field(min_length=1)
+    again: str = Field(min_length=1)
+
+
+class ModelTuiFiles(BaseModel):
+    """What an ``@`` lists (OMN-26620 AC202)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    most: int = Field(gt=0)
+    offered: int = Field(gt=0)
+    more: str = Field(min_length=1)
+    #: The first task the empty prompt offers (AC217), and the one for a project
+    #: without a file that could go along.
+    example: str = Field(min_length=1)
+    example_without_file: str = Field(min_length=1)
+
+
+class ModelTuiKept(BaseModel):
+    """The files that hold what the TUI keeps for its next start."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    theme: Path
+    status: Path
+    agents: Path
+    launches: Path
+
+    @field_validator("*")
+    @classmethod
+    def _of_this_person(cls, place: Path) -> Path:
+        return place.expanduser()
 
 
 class ModelTuiShortcut(BaseModel):
@@ -345,6 +399,8 @@ class ModelTuiModelTable(BaseModel):
     search_placeholder: str
     #: After a row's provider, once that provider's kept list has expired (AC4).
     listing_expired: str = Field(min_length=1)
+    #: Beside a model written in the settings file, not added in onex (AC189).
+    kept: str = Field(min_length=1)
     #: The line above the table: how many shown, the filter and the sort.
     bar: str
     #: The same line where there is one model in all.
@@ -476,10 +532,6 @@ class ModelTuiDashboard(BaseModel):
     note_stopped: str
     could_not: str
     could_not_read: str
-    #: The window rows from which the week shows tiles (2026-12-05).
-    tiles_min_height: int = Field(ge=24)
-    #: A figure's characters drawn large in the week's tiles (2026-12-05).
-    digits: dict[str, tuple[str, ...]] = Field(min_length=1)
 
 
 class ModelTuiDocker(BaseModel):
@@ -504,6 +556,22 @@ class ModelTuiDocker(BaseModel):
     failed: str
 
 
+class ModelTuiSteps(BaseModel):
+    """What the live line says at each step of a task (OMN-26620 AC197)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: Until the task tells its first step, and while a cloud task runs.
+    starting: str = Field(min_length=1)
+    cloud: str = Field(min_length=1)
+    #: The steps a task tells; ``{model}`` is the model that the step is about.
+    choosing: str = Field(min_length=1)
+    asking: str = Field(min_length=1)
+    thinking: str = Field(min_length=1)
+    writing: str = Field(min_length=1)
+    checking: str = Field(min_length=1)
+
+
 class ModelTuiActivity(BaseModel):
     """The live line while a task runs, as coding agents' CLIs show (OMN-23413)."""
 
@@ -512,11 +580,17 @@ class ModelTuiActivity(BaseModel):
     #: Spinner frames, shown in turn every ``frame_seconds``.
     frames: tuple[str, ...] = Field(min_length=2)
     frame_seconds: float = Field(gt=0)
-    #: Words for what is happening, shown in turn every ``verb_seconds``.
-    verbs: tuple[str, ...] = Field(min_length=1)
-    verb_seconds: float = Field(gt=0)
+    steps: ModelTuiSteps
     #: ``{frame}``, ``{verb}`` and ``{seconds}`` are filled in.
     line: str = Field(min_length=1)
+    #: The same line once the model writes, with its ``{tokens}``.
+    line_tokens: str = Field(min_length=1)
+    tokens: str
+    tokens_one: str
+    #: Around the tokens while they are an estimate.
+    tokens_about: str
+    #: Stands over an answer that has not passed its quality check yet.
+    unchecked: str = Field(min_length=1)
     #: The task's path drawn after the line, a dot travelling it; ``{model}``
     #: is the model tried first, or ``flow_auto`` when Auto picks.
     flow: tuple[str, ...] = ()
@@ -751,7 +825,12 @@ class ModelTuiDoctorPage(BaseModel):
     #: not counted; and the checks left out until a model is set up.
     heading_optional: str = Field(min_length=1)
     optional: list[str] = Field(default_factory=list)
+    #: How many of them are for parts that nobody uses here (AC222).
+    unused_one: str = Field(min_length=1)
+    unused: str = Field(min_length=1)
     wait_for_model: list[str] = Field(default_factory=list)
+    #: The check that says whether a model is set up (AC195).
+    model_check: str = Field(min_length=1)
 
 
 class ModelTuiMeteringPage(BaseModel):
@@ -788,6 +867,8 @@ class ModelTuiDiagram(BaseModel):
     compact_outcomes: tuple[str, str, str]
     pulse: bool = True
     pulse_seconds: float = Field(default=0.3, gt=0.05, le=2.0)
+    #: How long it moves before it is still (OMN-26620 AC200: within 10 s).
+    pulse_for_seconds: float = Field(gt=0.0, lt=10.0)
 
 
 class ModelTuiGuideStep(BaseModel):
@@ -827,6 +908,9 @@ class ModelTuiWelcome(BaseModel):
 
     min_width: int = Field(ge=60)
     min_height: int = Field(ge=20)
+    logo_min_width: int = Field(ge=60)
+    logo_min_height: int = Field(ge=20)
+    start_logo_min_height: int = Field(ge=20)
     headline: str = Field(min_length=1)
     subline: str = Field(min_length=1)
     brand: str = Field(min_length=1)
@@ -869,14 +953,12 @@ class ModelTuiKeyGroup(BaseModel):
 
 
 class ModelTuiSpacing(BaseModel):
-    """Shared panel insets and gaps, in terminal cells."""
+    """Shared panel insets, in terminal cells."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     panel_vertical: int = Field(ge=0)
     panel_horizontal: int = Field(ge=0)
-    row_gap: int = Field(ge=0)
-    column_gap: int = Field(ge=0)
 
 
 class ModelTuiDesign(BaseModel):
@@ -925,6 +1007,14 @@ class ModelTuiDesign(BaseModel):
     glyphs: ModelTuiGlyphs
     drawing: ModelTuiDrawing
     prompt_placeholder: str
+    #: The same with a first task that the down key puts in (OMN-26620 AC217).
+    prompt_example: str
+    #: The same once a task was answered: it says how to follow it up.
+    prompt_follow_up: str
+    goes_along: ModelTuiGoesAlong
+    pasted: ModelTuiPasted
+    files: ModelTuiFiles
+    kept: ModelTuiKept
     help: str
     auto_find_seconds: float = Field(gt=0)
     #: Passed by the Dashboard page; ``feedback`` holds the times used.

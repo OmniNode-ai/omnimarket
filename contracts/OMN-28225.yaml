@@ -1,0 +1,119 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28225"
+title: "The direct lab placer uses the shared admission limits and refuses a host with an out-of-date test environment"
+summary: >-
+  The direct lab placer kept its own load bar and memory floor. It now takes them, with the CPU and I/O pressure bars and the
+  swap-out bar, from the settings store's record of overlay id node_host_capability_compute and from nowhere else; a store
+  that cannot give a key refuses the placement, naming it. A request can say it needs a current test environment for a
+  repository; a host that reads stale or has no reading is refused. AC1 is not delivered here: the lab's admission rule
+  outside this repository still carries its own copy of the values.
+delivers: ["AC2", "AC3", "AC4", "AC5"]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched:
+  - "public_api"
+requirements:
+  - id: "req-omn28225-shared-limits-and-environment"
+    statement: >-
+      the direct placer chooses no host over the shared admission limits and no host whose needed test environment is stale
+      or unread
+    acceptance:
+      - id: "AC2"
+        statement: >-
+          AC2: a placement request that needs a current test environment refuses a host that reads out of date and refuses one
+          whose reading is missing, each with its own typed reason, and a request without that need is judged as before --
+          falsifier: uv run pytest tests/unit/lab_work -q -k environment_drift, failing with the check removed
+      - id: "AC3"
+        statement: >-
+          AC3: the replay of the 287 recorded items chooses no host over the shared limit and lists every item whose answer got
+          worse -- falsifier: the replay output names a chosen host over the limit, or an item that got worse is missing from
+          the list
+      - id: "AC4"
+        statement: >-
+          AC4: integrated: at the pushed revision a lab host runs the shared-limit and out-of-date-environment cases through
+          the dev lab work runner, from a real capacity reading to the placer's answer, and reports success -- falsifier: onex
+          lab-work run --bus-lane dev --kind test -- uv run pytest tests/unit/lab_work -q -k "shared_admission_limits or
+          environment_drift" exits nonzero or has no matching terminal on the lab host
+      - id: "AC5"
+        statement: >-
+          AC5: a serve process older than the merged checkout it runs from is restarted only while it holds no unit, through a
+          declared step -- falsifier: a unit test of that step restarts a busy process or leaves an idle stale one
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28225-environment-drift"
+    description: >-
+      A stale or missing test environment reading refuses a request that states the need, each with its own typed cause, from
+      the advertising effect's reading of a clone on disk to the placement.
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/lab_work/test_environment_drift_omn28225.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28225-recorded-replay"
+    description: >-
+      The recorded items with a capacity reading, judged at the test's own limit values: no chosen host is over a limit, none
+      the old answer placed is lost or moved, and the item that got worse is named.
+    source: "manual"
+    binds_ac: ["AC3"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/lab_work/test_shared_admission_limits_omn28225.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28225-seam-cases"
+    description: >-
+      The shared-limit and test environment cases, among them the ones that go from a real capacity reading to the placer's
+      answer. The lab runner repeats them at the pushed revision in the integration proof below.
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/lab_work -q -k 'shared_admission_limits or environment_drift' --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28225-deploy-head-content"
+    description: >-
+      Deploy-gate evidence, read from the checked-out head: the advertising effect reports each clone's test environment and
+      the placer reads the shared limits. No topic, migration or image is added.
+    source: "manual"
+    binds_ac: ["AC2", "AC3"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/lab_work/test_shared_admission_limits_omn28225.py tests/unit/lab_work/test_environment_drift_omn28225.py -q --no-cov -p no:randomly"
+        cwd: "."
+      - check_type: "command"
+        check_value: "grep -F 'read_environment_tools(registry_root, environment_layout())' src/omnimarket/nodes/node_lab_work_unit_effect/handlers/handler_host_capacity_advertise_effect.py"
+        cwd: "."
+      - check_type: "command"
+        check_value: "grep -F 'self._bars_source(self._environ)' src/omnimarket/nodes/node_lab_placement_compute/handlers/handler_lab_pool_place.py"
+        cwd: "."
+  - id: "dod-omn28225-idle-serve-restart"
+    description: >-
+      The declared serve-unit install step holds a busy serve, including after it restarted an idle one and when the unit
+      files differ, and restarts an idle serve that is older than its checkout.
+    source: "manual"
+    binds_ac: ["AC5"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_host_installer_serve_units/test_host_serve_units_idle_restart.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28225-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the shared-limit and test environment cases pass, two of them over that host's own
+      capacity reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28225 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/lab_work -q -k 'shared_admission_limits or environment_drift' --no-cov -n 0 -p no:randomly"
+        cwd: "."

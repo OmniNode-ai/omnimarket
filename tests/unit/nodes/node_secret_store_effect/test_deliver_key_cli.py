@@ -45,6 +45,9 @@ from omnimarket.nodes.node_secret_store_effect.handlers.handler_generate_key imp
     HandlerGenerateKey,
 )
 from omnimarket.nodes.node_secret_store_effect.runtime_deliver_key_cli import main
+from tests.unit.nodes.node_secret_store_effect.delivery_contract import (
+    delivery_contract,
+)
 from tests.unit.nodes.node_secret_store_effect.fake_infisical import (
     CLIENT_ID,
     CLIENT_SECRET,
@@ -89,6 +92,7 @@ def _delivery_handler(tmp_path: Path, home: Path) -> HandlerDeliverKeyToEnvFile:
     return HandlerDeliverKeyToEnvFile(
         onex_home=tmp_path / "onex_home",
         home=home,
+        contract_path=delivery_contract(tmp_path / "declared"),
     )
 
 

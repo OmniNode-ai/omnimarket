@@ -5,8 +5,8 @@
 Golden chain: a pull request's merge ref and a branch each send exactly the
 recorded GitHub request, page inside the node, honour the limit, and return the
 typed alerts. Error chain: no analysis, scanning off and a token that cannot
-read alerts are typed ``available=False`` answers with a reason; any other
-failure raises. Failing control: a request naming neither or both of a pull
+read alerts are typed ``available=False`` answers with a reason, and so is any
+other failed answer or no answer at all; a quota refusal is ``rate_limited``. Failing control: a request naming neither or both of a pull
 request and a branch is refused by the request model.
 """
 
@@ -18,12 +18,16 @@ import pytest
 from pydantic import BaseModel, ValidationError
 
 from omnimarket.models.github_landing.model_transport_error import GitHubTransportError
-from omnimarket.nodes.node_github_repo_gateway_effect.dispatcher import dispatch
+from omnimarket.nodes.node_github_repo_gateway_effect.dispatcher import (
+    dispatch,
+    dispatch_typed,
+)
 from omnimarket.nodes.node_github_repo_gateway_effect.models.model_gateway_io import (
     EnumGithubGatewayOperation,
     ModelCodeScanningAlertsResult,
     ModelGithubGatewayRequest,
     ModelGithubGatewayResponse,
+    ModelRateLimitedResult,
 )
 from tests.nodes.node_github_repo_gateway_effect.recorded_transport import (
     REPO,
@@ -236,26 +240,46 @@ def test_code_scanning_error_chain_unavailable_answers_name_their_reason(
     assert len(transport.sent) == 1
 
 
-def test_code_scanning_error_chain_other_statuses_raise() -> None:
+@pytest.mark.parametrize("status", [401, 500, 502])
+def test_code_scanning_error_chain_other_statuses_are_typed_refusals(
+    status: int,
+) -> None:
     transport = RecordedGatewayTransport(
         [
             JsonExchange(
                 get(f"{_OPEN}&{_PR_REF}&per_page=30"),
-                json_response({"message": "Server Error"}, status=500),
+                json_response({"message": "Server Error"}, status=status),
             )
         ]
     )
-    with pytest.raises(GitHubTransportError, match="HTTP 500"):
-        dispatch(_req(pr_number=6096), transport)
+    result = dispatch_typed(_req(pr_number=6096), transport)
+    assert isinstance(result, ModelCodeScanningAlertsResult)
+    assert (result.available, result.unavailable_reason) == (False, "transport_failure")
+    assert result.alerts == []
 
 
-def test_code_scanning_error_chain_a_transport_failure_propagates() -> None:
+def test_code_scanning_error_chain_a_transport_failure_is_a_typed_refusal() -> None:
     class Broken:
         def send_sync(self, request: object) -> object:
             raise GitHubTransportError("GitHub request failed: connection reset")
 
-    with pytest.raises(GitHubTransportError, match="connection reset"):
-        dispatch(_req(pr_number=6096), cast(Any, Broken()))
+    result = dispatch_typed(_req(pr_number=6096), cast(Any, Broken()))
+    assert isinstance(result, ModelCodeScanningAlertsResult)
+    assert (result.available, result.unavailable_reason) == (False, "transport_failure")
+    assert (result.alerts, result.truncated) == ([], False)
+
+
+def test_code_scanning_error_chain_a_quota_403_is_rate_limited_not_forbidden() -> None:
+    refused = json_response({"message": "API rate limit exceeded"}, status=403)
+    refused = refused.model_copy(
+        update={"headers": {**refused.headers, "x-ratelimit-remaining": "0"}}
+    )
+    transport = RecordedGatewayTransport(
+        [JsonExchange(get(f"{_OPEN}&{_PR_REF}&per_page=30"), refused)]
+    )
+    result = dispatch_typed(_req(pr_number=6096), transport)
+    assert isinstance(result, ModelRateLimitedResult)
+    assert result.requested_operation == "code_scanning_alerts"
 
 
 @pytest.mark.parametrize(

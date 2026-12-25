@@ -5,8 +5,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
 
+from omnimarket.handlers.rules_frozen_repo import frozen_destination
 from omnimarket.handlers.rules_lab_fill_closer import closer_route, gate_blocked
 
 from ..models.model_lab_fill_send_gate import (
@@ -44,18 +44,6 @@ def brief_mac_terms(brief: str, patterns: tuple[str, ...]) -> tuple[str, ...]:
         if m and m.group(0) not in found:
             found.append(m.group(0))
     return tuple(found)
-
-
-def frozen_destination(
-    brief: str, repo: str, frozen_repos: Mapping[str, str]
-) -> str | None:
-    """The destination of a frozen repo's new work, or None when the repo is not frozen or the brief continues a PR or is patch-only."""
-    short = repo.split("/")[-1]
-    if not short or short not in frozen_repos:
-        return None
-    if "continues-pr=" in brief or "patch-only=" in brief:
-        return None
-    return frozen_repos[short]
 
 
 def _reaches(

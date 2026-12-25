@@ -21,18 +21,21 @@ from typing import Any
 
 import yaml
 
+from omnimarket.handlers.container.container_bus_record_reader import (
+    bind_bus_record_reader,
+)
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     load_structured_overlay,
 )
 from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspace_root
-from omnimarket.handlers.overlay_store.keep_list import stored_keep_ids
 from omnimarket.handlers.overlay_store.ring_receipts_bus import BusRingReceipts
 from omnimarket.handlers.overlay_store.snapshot_root import (
     FileOverlaySnapshot,
-    OverlaySnapshotError,
 )
-from omnimarket.handlers.overlay_store.store_bus_snapshot import BusSnapshotOverlayStore
+from omnimarket.handlers.overlay_store.store_bus_to_end import (
+    BusEndOffsetOverlayStore,
+)
 from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
 from omnimarket.models.overlay_store import (
     EnumOverlayReadState,
@@ -41,6 +44,7 @@ from omnimarket.models.overlay_store import (
     ModelOverlayStoreReadOverlay,
 )
 from omnimarket.nodes.node_overlay_store_read_effect.handlers import (
+    NOT_REPLACED,
     HandlerOverlayStoreRead,
     compare_documents,
 )
@@ -51,9 +55,10 @@ from omnimarket.nodes.node_overlay_store_read_effect.handlers.source_head import
 NODE = "node_overlay_store_read_effect"
 EXIT_UNREADABLE = 65
 EXIT_DIFFERS = 1
-# What one tick may spend listening on past its first window for the record of overlays main (OMN-26432). The tick's own
-# deadline is the contract's timeout_ms (120 s) and the fleet read takes a window after the refresh, so this leaves both room.
-CATCH_UP_BUDGET_S = 60.0
+# What one refresh may spend reading the snapshot topic to its end (OMN-28081). The tick's own deadline is the contract's
+# timeout_ms (120 s) and the fleet read takes a window after the refresh, so this leaves both room.
+READ_TO_END_BUDGET_S = 60.0
+CURSOR_FILE = ".snapshot-topic-cursor.json"
 
 
 def _contract() -> dict[str, Any]:
@@ -67,6 +72,18 @@ def _contract() -> dict[str, Any]:
 
 def _snapshot(overlay: ModelOverlayStoreReadOverlay) -> FileOverlaySnapshot:
     return FileOverlaySnapshot(Path(os.path.expanduser(overlay.snapshot_root)))
+
+
+def host_snapshot_root(environ: Mapping[str, str]) -> Path | None:
+    """Where this host keeps its copy of the store, or None when its overlay home declares no reader."""
+    try:
+        # The reader mirrors the store: its own overlay is a bootstrap pointer, read from the file only.
+        overlay = load_structured_overlay(
+            NODE, ModelOverlayStoreReadOverlay, environ, store=None
+        )
+    except NodeOverlayError:
+        return None
+    return _snapshot(overlay).root
 
 
 class _BusReporter:
@@ -110,14 +127,6 @@ def _postgres_store(
     )
 
 
-def _readable(snapshot: FileOverlaySnapshot, overlay_id: str) -> bool:
-    try:
-        snapshot.read_stamp(overlay_id)
-    except OverlaySnapshotError:
-        return False
-    return True
-
-
 def _bus_snapshot_store(
     overlay: ModelOverlayStoreReadOverlay,
     host: str,
@@ -153,23 +162,15 @@ def _bus_snapshot_store(
             root=workspace_root(env),
         )
 
-    # A stable group resumes where the last window stopped, so a link too slow to replay the whole topic in one window
-    # still reaches its newest record in a few ticks. A host whose snapshot is missing or unreadable listens under a
-    # fresh group instead, which replays from the earliest offset and so fills it, whatever the stable group's position.
     snapshot = _snapshot(overlay)
-    resume = all(_readable(snapshot, overlay_id) for overlay_id in overlay.overlays)
-    # A store-kept overlay with no snapshot yet fills from a replay, which a stable group's position has already passed.
-    resume = resume and all(
-        _readable(snapshot, overlay_id) for overlay_id in stored_keep_ids(snapshot)
-    )
     return (
-        BusSnapshotOverlayStore(
+        BusEndOffsetOverlayStore(
             open_bus=open_snapshot_bus,
+            reader_of=bind_bus_record_reader,
             topic=contract["snapshot_read"]["topic"],
-            group_prefix=f"{NODE}.{host}",
-            window_s=overlay.read_window_s,
-            group_id=f"{NODE}.{host}.snapshot" if resume else None,
-            catch_up_budget_s=CATCH_UP_BUDGET_S,
+            cursor_path=snapshot.root / CURSOR_FILE,
+            source=f"{snapshot_lane or ''}|{snapshot_bootstrap or ''}",
+            budget_s=READ_TO_END_BUDGET_S,
         ),
         _BusReporter(open_bus, contract["event_bus"]["publish_topics"][0]),
     )
@@ -279,8 +280,12 @@ def _print(payload: Any) -> None:
 
 
 def exit_for(readings: tuple[ModelOverlayStoreReading, ...]) -> int:
-    unreadable = any(r.state is EnumOverlayReadState.UNREADABLE for r in readings)
-    return EXIT_UNREADABLE if unreadable else 0
+    failed = any(
+        r.state is EnumOverlayReadState.UNREADABLE
+        or (r.store_error or "").startswith(NOT_REPLACED)
+        for r in readings
+    )
+    return EXIT_UNREADABLE if failed else 0
 
 
 async def fleet(
@@ -380,6 +385,7 @@ __all__ = [
     "build_handler",
     "exit_for",
     "fleet",
+    "host_snapshot_root",
     "main",
     "read_overlay",
 ]

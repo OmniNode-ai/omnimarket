@@ -165,7 +165,8 @@ def test_all_repositories_ratchet_runtime_code_is_counted_apart_in_every_reposit
     for name in _REGISTRY:
         assert len(runtime[name]) <= len(tables[name]), name
     assert runtime["omnibase_core"] == []
-    assert runtime["omnibase_infra"], "omnibase_infra holds runtime readers"
+    # cleared by OMN-26584: a runtime reader that comes back into the table fails here
+    assert runtime["omnibase_infra"] == []
     assert runtime["omniclaude"], "omniclaude holds runtime readers"
     assert runtime["omnimarket"], "omnimarket holds runtime readers"
 

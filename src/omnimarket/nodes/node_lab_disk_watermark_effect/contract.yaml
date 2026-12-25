@@ -39,6 +39,9 @@ execution:
 overlay:
   file: overlay.yaml
   environment_pin: ONEX_LAB_DISK_WATERMARK_OVERLAY
+  # OMN-28081: the hosts, their watched volumes and the reading settings are store settings (the settings door declares `hosts`,
+  # `reading` and `hosts.{name}.volumes`); this host's snapshot of the store, under this folder, is read before the file.
+  store_snapshot_root: ~/.local/state/onex/overlay-store
 schedule:
   unit_name: onex-disk-watermark
   cadence:
@@ -54,6 +57,17 @@ schedule:
     # The unit's CPU ceiling, in percent of one CPU: a reading is one single-threaded walk.
     cpu_quota_percent: 100
     description: a first reading at install, then every 300 s
+# OMN-28047: the measurement behind timeout_start_seconds. Two hosts still end runs on it, and the interval above caps it.
+run_limit_basis:
+  longest_run_s: 225.11
+  finished_runs: 2401
+  margin: 1.19
+  limit_cuts_runs: true
+  measured: >-
+    Four lab hosts, user journals over the 8 days to 2026-12-22T18:10Z. On the two hosts where no run ended on the limit
+    (one of them had a 600 s limit installed) 2,401 runs finished, at most 225.11 s. The other two hosts ended 37 and 30
+    runs on the 270 s limit, the latest on 2026-12-22, and finished runs up to 270.19 s: their need is above this limit
+    and is not measured. A limit of 300 s or more needs a longer interval, which each host's reading settings declare.
 # OMN-24562: a volume below this free share of inodes alarms (the byte share alone never saw h053 at 95% of its inodes).
 # The alarm is the lab stack reaper's route: a FRICTION row and a STATUS row with `alarms=<n>`, appended through the bus
 # append command named here; each row names the owner.
@@ -65,6 +79,42 @@ inode_alarm:
   repeat_minutes: 60
   ledger_append_command_env: ONEX_LEDGER_BUS_APPEND_COMMAND
   ledger_append_timeout_seconds: 60
+# OMN-28171: a volume past its page mark, a volume that passes it within the horizon at its growth over the span, and a dead
+# cleanup unit each append one FRICTION row naming the owner and the folder class that grew most, once until the fault clears.
+# The page used to reach only the host's own journal: on 2026-12-22 one host had paged for over 24 hours unseen. The horizon is
+# three days, the longest a weekend leaves a row unread; the span is one day, so the nightly builds do not read as a trend.
+disk_alarm:
+  min_span_minutes: 1440
+  horizon_hours: 72
+  quiet_hours: 24
+  owner: orchestrator-31d9-swarm
+  lane: lab-disk-watermark
+  ticket: OMN-28171
+  ledger_append_command_env: ONEX_LEDGER_BUS_APPEND_COMMAND
+  ledger_append_timeout_seconds: 60
+  # OMN-28174: each alarm is also posted once to the alert channel and once more when it has cleared, because a ledger row reaches
+  # lanes and not people. A fault that comes back within the hour is the same one.
+  post_timeout_seconds: 30
+  post_quiet_minutes: 60
+# OMN-28174: every run notes the day in a file beside the reading, before the class scan, so a run the start timeout ends still counts: the highest use of each volume, the volumes past their mark, the dead
+# cleanup units, and which scheduled cleanup units ended a run well. The host whose settings row carries `day_verdict` judges the day before
+# from every host's file: red for a volume past its mark, an upkeep unit without a good run, a host that was not read or was read for less than
+# half of its 288 readings. The week is red until seven days in a row were green.
+disk_day:
+  min_readings: 144
+  week_days: 7
+  keep_days: 9
+  # The verdict waits this long after midnight UTC, so that every host's last reading of the day is in its file.
+  settle_minutes: 10
+# OMN-28174: the drill makes three faults on a volume and a timer of its own: a volume this small fills in a moment and its marks
+# are those of a real one. Its state and its unit files are removed when it ends.
+disk_drill:
+  size_mib: 64
+  warn_percent: 80
+  page_percent: 85
+  state_folder: ~/.local/state/onex/disk-drill
+  unit_folder: ~/.config/systemd/user
+  command_timeout_seconds: 120
 event_bus:
   publish_topics:
     - onex.evt.omnimarket.host-disk-read.v1
@@ -78,6 +128,14 @@ externally_produced_topics:
     producer: "the host disk orchestrator of the next ticket"
 runtime_dispatch:
   external_trigger: "The onex-disk-watermark systemd timer on each pool host runs the node every 300 s, with its first reading at install."
+# Where the lab can see this node run (OMN-28118).
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "The onex-disk-watermark timer on each pool host runs the node every 300 s; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one scheduled reading file read back on that host"
+    host_classes: [lab]
+
 descriptor:
   node_archetype: effect
   purity: effectful
