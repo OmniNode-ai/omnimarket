@@ -178,7 +178,7 @@ def test_ac229_a_damaged_list_is_never_used(machine: Machine) -> None:
     running = _update(machine)
     said = running.communicate(timeout=120)[0]
     assert running.returncode == 1, said
-    assert "Nothing was changed." in said, said
+    assert f"onex {OLD} still works." in said, said
     assert machine.onex() == f"onex {OLD}"
 
 

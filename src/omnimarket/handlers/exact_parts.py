@@ -71,6 +71,8 @@ _FINAL = {
     410: "gone",
     451: "refused",
 }
+#: What Python says when an address, or the one of a proxy, is none.
+_NO_ADDRESS = (ValueError, http.client.InvalidURL)
 #: Where a system may keep the certificates it trusts, when Python finds none.
 _CERTIFICATES = (
     "/etc/ssl/cert.pem",
@@ -451,7 +453,7 @@ class _Work:
                         self.over.wait(len(piece) / self._speed)
                 if there < part.size:
                     raise http.client.IncompleteRead(b"", part.size - there)
-        except (urllib.error.URLError, http.client.HTTPException, OSError) as error:
+        except (http.client.HTTPException, OSError, ValueError) as error:
             if isinstance(error, OSError) and error.errno in _FULL:
                 raise
             self._again(error, part)
@@ -519,6 +521,8 @@ def _for_good(error: Exception) -> bool:
     also when there is a proxy between."""
     if isinstance(error, urllib.error.HTTPError):
         return error.code in _FINAL
+    if isinstance(error, _NO_ADDRESS):
+        return True
     seen = getattr(error, "reason", error)
     return isinstance(seen, ssl.SSLCertVerificationError) or "407" in str(seen)
 
@@ -535,7 +539,7 @@ def reason(error: Exception, address: str) -> str:
         parts.hostname or ""
     ):
         return "proxy"
-    return "offline"
+    return "list" if isinstance(error, _NO_ADDRESS) else "offline"
 
 
 def _of_the_disk(error: OSError) -> PartsError:

@@ -556,6 +556,44 @@ def test_ac229_an_address_that_leads_elsewhere_is_refused(
     assert refused.value.kind == "list"
 
 
+def _ends(part: Part, folder: Path) -> str:
+    """Why the load ended by itself. Whatever is still at work after 20 seconds is stopped."""
+    stop = threading.Event()
+    late = threading.Timer(20, stop.set)
+    late.start()
+    try:
+        with pytest.raises(PartsError) as refused:
+            load([part], folder, stop=stop)
+    finally:
+        late.cancel()
+    return refused.value.kind
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        f"http://{'a' * 70}.invalid/a-1-py3-none-any.whl",
+        "http://127..0.1/a-1-py3-none-any.whl",
+        "http://127.0.0.1:9/\u00e9/a-1-py3-none-any.whl",
+    ],
+    ids=["too long", "a gap", "a letter"],
+)
+def test_ac229_an_address_that_nobody_can_have_ends_the_load(
+    folder: Path, address: str
+) -> None:
+    """L10: Python refuses to ask for it, and there is nothing to wait for."""
+    assert _ends(Part("a", "1", address, 10, "0" * 64), folder) == "list"
+
+
+def test_ac236_a_proxy_that_is_written_wrong_is_named(
+    index: PackageIndex, folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """L7."""
+    monkeypatch.setenv("http_proxy", "http://proxy..corp:8080")
+    monkeypatch.setenv("no_proxy", "")
+    assert _ends(_part(index), folder) == "proxy"
+
+
 def test_ac229_a_link_in_the_folder_is_not_followed(
     index: PackageIndex, folder: Path, tmp_path: Path
 ) -> None:

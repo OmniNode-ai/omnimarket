@@ -729,11 +729,16 @@ class HandlerOnexUpdate:
         stop: threading.Event | None,
     ) -> None:
         """Make the new environment from the loaded files, without any network."""
-        report.step(95, say("update_step_installing"))
+
+        def look() -> None:
+            self._go_on(plan, stop)
+            report.step(95, say("update_step_installing"))
+
+        look()
         new = aside / "tools" / PACKAGE
         uv = command[0]
         if exact.from_installed:
-            second_name(self._env, new)
+            second_name(self._env, new, look)
             command = sync_command(uv, new, self.parts_folder, exact.parts)
         else:
             self._have_python(uv, plan, stop)
@@ -999,8 +1004,12 @@ class HandlerOnexUpdate:
             return str(self._page(f"{base}/json")["info"]["version"])
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
             raise OnexUpdateRefusedError(
-                say("update_latest_unread"), detail=f"{base}/json: {error!r}"
+                say("update_latest_unread", now=self._now()),
+                detail=f"{base}/json: {error!r}",
             ) from error
+
+    def _unread(self, target: str) -> str:
+        return say("update_target_unread", target=target, now=self._now())
 
     def _release(self, base: str, target: str) -> dict[str, Any]:
         """What the package index says about the target."""
@@ -1009,7 +1018,7 @@ class HandlerOnexUpdate:
             return self._page(url)
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
             raise OnexUpdateRefusedError(
-                say("update_target_unread", target=target), detail=f"{url}: {error!r}"
+                self._unread(target), detail=f"{url}: {error!r}"
             ) from error
 
     def _exact(
@@ -1056,7 +1065,7 @@ class HandlerOnexUpdate:
             TypeError,
         ) as error:
             raise OnexUpdateRefusedError(
-                say("update_target_unread", target=target), detail=repr(error)
+                self._unread(target), detail=repr(error)
             ) from error
         if found is None or found.python != PYTHON:
             return None
@@ -1074,8 +1083,7 @@ class HandlerOnexUpdate:
             news=found.news,
         )
 
-    @staticmethod
-    def _pins(release: dict[str, Any], target: str) -> dict[str, str]:
+    def _pins(self, release: dict[str, Any], target: str) -> dict[str, str]:
         """The exact pins the target release declares."""
         try:
             declared = release["info"].get("requires_dist") or []
@@ -1084,7 +1092,7 @@ class HandlerOnexUpdate:
             requirements = [Requirement(str(item)) for item in declared]
         except (ValueError, InvalidRequirement) as error:
             raise OnexUpdateRefusedError(
-                say("update_target_unread", target=target), detail=repr(error)
+                self._unread(target), detail=repr(error)
             ) from error
         return {
             canonicalize_name(requirement.name): specifier.version

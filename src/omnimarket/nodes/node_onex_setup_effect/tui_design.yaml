@@ -727,8 +727,8 @@ words:
   update_slow_download: "The download takes a while from here."
   update_keeps_working: "You can stop at any time: onex {now} keeps working until the new one is ready."
   update_not_a_release: "The version you named is not a release version. Run onex update --to with a version such as 0.0.4, or leave --to out for the latest."
-  update_latest_unread: "Could not read the latest onex version from the package index. Check your connection, then run onex update again. Nothing was changed."
-  update_target_unread: "Could not read onex {target} from the package index. Check the version and your connection, then run onex update again. Nothing was changed."
+  update_latest_unread: "Could not read the latest onex version from the package index. Check your connection, then try again. onex {now} still works."
+  update_target_unread: "Could not read onex {target} from the package index. Check the version and your connection, then try again. onex {now} still works."
   update_install_failed_kept: "uv could not install onex {target}, and onex {now} is still installed. Check your connection, then run onex update again."
   update_withdrawn: "onex {target} was withdrawn after its release, so onex {now} stays. Update again when a newer version is out."
   # Why the files of a new version did not arrive (OMN-26620 AC236).

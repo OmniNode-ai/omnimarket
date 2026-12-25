@@ -353,6 +353,85 @@ def test_ac231_no_time_is_claimed_while_nothing_arrives(
     assert line.end(30) == 130, line.shown()
 
 
+def test_ac228_a_long_load_is_explained_by_what_takes_long(
+    machine: Machine, terminal: Callable[..., Terminal]
+) -> None:
+    """F5: the list is there, so it is the load that takes long and not the index."""
+    _had(machine)
+    publish(machine.index, NEW)
+    machine.index.rate = 200_000
+    line = terminal("-y", script=render(LONG_SECONDS="8"))
+    line.wait("The download takes a while from here.")
+    line.wait(f"You can stop at any time: onex {OLD} keeps working until")
+    machine.index.rate = None
+    assert line.end() == 0, line.shown()
+    said = line.said()
+    assert said.count("takes a while from here") == 1, said
+    assert "answers slowly" not in said, said
+    assert installed(machine) == NEW
+
+
+def test_ac228_nothing_that_is_no_longer_true_stands_below_the_steps(
+    machine: Machine, terminal: Callable[..., Terminal]
+) -> None:
+    """F5: a minute is over when the new onex is put together."""
+    publish(machine.index, NEW)
+    line = terminal(script=render(LONG_SECONDS="1"))
+    line.wait("esc cancel")
+    line.press(ENTER)
+    line.wait("esc close")
+    _, steps, after = line.said().partition("Read the exact list of parts")
+    assert steps, line.shown()
+    assert "answers slowly" not in after, after
+    assert "Installing" not in line.shown(), line.shown()
+    line.press(ESC)
+    assert line.end() == 0, line.shown()
+    assert "Successfully added onex to $PATH" in line.shown()
+    assert "For more information" in line.shown()
+    rows = [row for row in line.shown().splitlines() if row]
+    assert [row for row in rows if not row.startswith(" ")] == [], line.shown()
+
+
+def test_ac231_python_is_named_while_it_is_loaded(
+    machine: Machine, terminal: Callable[..., Terminal]
+) -> None:
+    """E5: uv brings the Python that onex runs on, and it is not "1 large file"."""
+    publish(machine.index, NEW)
+    uv = next(
+        Path(entry) / "uv"
+        for entry in machine.env["PATH"].split(os.pathsep)
+        if (Path(entry) / "uv").exists()
+    )
+    real, there, go_on = uv.resolve(), machine.root / "there", machine.root / "go-on"
+    file = "cpython-3.12.16-any-none (download)"
+    uv.unlink()
+    uv.write_text(
+        "#!/bin/sh\n"
+        f'if [ ! -e "{there}" ]; then case "$1 $2" in\n'
+        '"python find") echo "error: No interpreter found" >&2; exit 2 ;;\n'
+        f'"run --no-project") echo "Downloading {file} (24.1MiB)" >&2\n'
+        f'while [ ! -e "{go_on}" ]; do sleep 0.1; done\n'
+        f'echo " Downloaded {file}" >&2; : > "{there}"; exit 0 ;;\n'
+        "esac; fi\n"
+        f'exec "{real}" "$@"\n'
+    )
+    uv.chmod(0o755)
+    line = terminal()
+    line.wait("esc cancel")
+    line.press(ENTER)
+    try:
+        line.until(
+            lambda: bool(re.search(r"Downloading Python, 0:0[2-9]", line.shown()))
+        )
+        assert "large file" not in line.said(), line.shown()
+    finally:
+        go_on.touch()
+    line.wait("esc close")
+    line.press(ESC)
+    assert line.end() == 0, line.shown()
+    assert installed(machine) == NEW
+
+
 def test_ac228_a_lost_connection_keeps_the_onex_that_works(
     machine: Machine, terminal: Callable[..., Terminal]
 ) -> None:

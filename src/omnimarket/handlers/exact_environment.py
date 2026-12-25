@@ -3,10 +3,10 @@
 """Make the environment of a new onex out of the installed one and the files that differ
 (OMN-26620 AC229, AC230).
 
-A new version of onex changes a few of its parts. The new environment starts as a second name
-for every file of the installed one, which takes seconds and no space, and uv then puts the
-new parts into it, without any network. The installed one is not touched: put_in_place in
-tool_environment_swap makes the new one the installed one later.
+A new version of onex changes a few of its parts. The new environment starts with the files of
+the installed one, as a clone or as second names for them, which takes seconds and no space,
+and uv then puts the new parts into it, without any network. The installed one is not touched:
+put_in_place in tool_environment_swap makes the new one the installed one later.
 
 Standard library only, and no backticks: see exact_parts.
 """
@@ -14,11 +14,14 @@ Standard library only, and no backticks: see exact_parts.
 from __future__ import annotations
 
 import contextlib
+import ctypes
+import ctypes.util
 import json
 import os
 import shutil
+import sys
 import tomllib
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -92,20 +95,38 @@ def room_needed(
     return [(kept, load), (tools, unpacked)]
 
 
-def second_name(live: Path, new: Path) -> None:
-    """Make new a second environment with the files of live.
+def _clone(live: Path, new: Path) -> bool:
+    """Whether the disk made new a copy of live in one step. That of a Mac can, and it needs
+    many times as long for a second name of every file."""
+    if sys.platform != "darwin":
+        return False
+    libc = ctypes.CDLL(ctypes.util.find_library("c") or None, use_errno=True)
+    return bool(libc.clonefile(os.fsencode(live), os.fsencode(new), 0) == 0)
+
+
+def second_name(live: Path, new: Path, look: Callable[[], None] = lambda: None) -> None:
+    """Make new a second environment with the files of live. look is called before each folder
+    and may raise to end it.
 
     uv never writes into a file that is there: it takes the name away and gives it to a new
-    file. So the packages are shared. What is changed in place, the scripts and the files
-    beside the packages, is copied. The compiled files of single modules stay behind, because
-    uv does not remove them with a module: Python would take the old one for the new module
-    when both have the same size and second.
+    file. So the packages are shared where the disk cannot clone them. What is changed in
+    place, the scripts and the files beside the packages, is copied. The compiled files of
+    single modules stay behind, because uv does not remove them with a module: Python would
+    take the old one for the new module when both have the same size and second.
     """
+    look()
+    new.parent.mkdir(parents=True, exist_ok=True)
+    if _clone(live, new):
+        for compiled in new.glob("lib/python*/site-packages/__pycache__"):
+            shutil.rmtree(compiled)
+        return
 
     def without_packages(folder: str, _names: list[str]) -> list[str]:
+        look()
         return ["lib"] if Path(folder) == live else []
 
     def without_compiled(folder: str, _names: list[str]) -> list[str]:
+        look()
         return ["__pycache__"] if Path(folder).name == "site-packages" else []
 
     shutil.copytree(live, new, symlinks=True, ignore=without_packages)

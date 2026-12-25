@@ -22,6 +22,8 @@ Failure modes, listed before the code:
   V11 too little room is seen only when the disk is full.
   V12 files are named although uv has to choose them, and an added package is lost, or
       parts are loaded that do not run on this computer.
+  V13 the second onex is made file by file where the disk could clone it; or while that
+      takes long, the time stands still and nobody can stop it.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.handlers import exact_environment
 from omnimarket.handlers.update_record import keep, kept
 from omnimarket.models.onex_update import (
     EnumOnexUpdateStatus,
@@ -350,6 +353,88 @@ def test_ac231_the_speed_of_a_load_tells_how_long_the_next_takes(
     assert plan.takes is not None
     last_steps = handler_onex_update._FINISH_SECONDS
     assert plan.takes == pytest.approx(plan.exact.size / speed + last_steps, rel=0.01)
+
+
+def _slow_links(monkeypatch: pytest.MonkeyPatch) -> threading.Event:
+    """Each file of the second onex takes a moment, as on a Mac whose disk cannot clone."""
+    began, link = threading.Event(), exact_environment._link
+
+    def slow(source: str, target: str) -> None:
+        began.set()
+        time.sleep(0.2)
+        link(source, target)
+
+    monkeypatch.setattr(exact_environment, "_clone", lambda *_: False, raising=False)
+    monkeypatch.setattr(exact_environment, "_link", slow)
+    return began
+
+
+def test_ac231_the_time_goes_on_while_the_second_onex_is_made(
+    window: Window, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """V13."""
+    _slow_links(monkeypatch)
+    window.go.set()
+    window.start()
+    assert window.ended()
+    assert window.failed is None
+    said = [step.seconds for step in window.steps if step.percent == 95]
+    assert len(said) > 2, said
+
+
+def test_ac232_making_the_second_onex_can_be_stopped(
+    window: Window, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """V13."""
+    began = _slow_links(monkeypatch)
+    window.start()
+    assert began.wait(60)
+    window.stop.set()
+    assert window.ended(3), "it goes on although it was stopped"
+    assert window.failed is not None
+    assert window.machine.onex() == f"onex {OLD}"
+    assert window.machine.leftovers() == []
+
+
+def test_ac230_a_disk_that_clones_makes_the_second_onex_in_one_step(
+    window: Window, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """V13: a copy stands in for the clone, which only the disk of a Mac can make. What
+    Python has compiled for a single module does not come along: it may be of an older one."""
+    packages = Path("lib") / f"python{PYTHON}" / "site-packages"
+    old = window.machine.live / packages / "__pycache__" / "module.pyc"
+    old.parent.mkdir(exist_ok=True)
+    old.write_bytes(b"of an older one")
+
+    def clone(live: Path, new: Path) -> bool:
+        shutil.copytree(live, new, symlinks=True)
+        return True
+
+    linked: list[str] = []
+    monkeypatch.setattr(exact_environment, "_clone", clone, raising=False)
+    monkeypatch.setattr(
+        exact_environment, "_link", lambda source, _target: linked.append(source)
+    )
+    window.go.set()
+    window.start()
+    assert window.ended()
+    assert (window.failed, linked) == (None, [])
+    assert not old.exists()
+    assert window.machine.onex() == f"onex {NEW}"
+
+
+def test_ac230_a_disk_that_cannot_clone_says_so_and_leaves_nothing(
+    tmp_path: Path,
+) -> None:
+    """V13: on a Mac the copy is a second one; elsewhere there is none."""
+    live, new = tmp_path / "live", tmp_path / "new"
+    live.mkdir()
+    (live / "file").write_text("old", encoding="utf-8")
+    if exact_environment._clone(live, new):
+        (new / "file").write_text("new", encoding="utf-8")
+    else:
+        assert not new.exists()
+    assert (live / "file").read_text(encoding="utf-8") == "old"
 
 
 def _forget(window: Window) -> None:

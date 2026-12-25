@@ -325,6 +325,14 @@ out() {
     done
 }
 
+# tell LINE...: the same, with the margin of the menu where there is one.
+tell() {
+    local line
+    for line in "$@"; do
+        if [ "$ASK" = "1" ]; then line "$line"; else out "$line"; fi
+    done
+}
+
 # log LINE: a detail for ~/.onex/install.log, and the screen with --verbose.
 log() {
     if [ -n "$LOG" ]; then
@@ -486,7 +494,7 @@ start_bar() {
 # draw_bar PERCENT [STEP]: the one bar, with the step and the time since the start. It never
 # goes backwards; in a terminal it redraws in place, anywhere else it is printed once, at 100%.
 draw_bar() {
-    local filled beside="" done_part rest_part
+    local filled beside="" margin="" done_part rest_part
     if [ "$1" -gt "$BAR_SHOWN" ]; then
         BAR_SHOWN="$1"
     fi
@@ -510,7 +518,8 @@ draw_bar() {
     filled=$((BAR_SHOWN * BAR_WIDTH / 100))
     set_repeated done_part "$BAR_FULL" "$filled"
     set_repeated rest_part "$BAR_EMPTY" $((BAR_WIDTH - filled))
-    printf '\r%s%s%s%s%s%s %s%3d%%%s %-*s' "$PRIMARY" "$done_part" "$RESET" \
+    [ "$ASK" = "0" ] || margin=" "
+    printf '\r%s%s%s%s%s%s%s %s%3d%%%s %-*s' "$margin" "$PRIMARY" "$done_part" "$RESET" \
         "$GREY" "$rest_part" "$RESET" "$PRIMARY" "$BAR_SHOWN" "$RESET" \
         "$BESIDE_WIDTH" "$beside"
     BAR_OPEN=1
@@ -529,11 +538,11 @@ explain_wait() {
     esac
     EXPLAINED=1
     if [ "$BAR_OPEN" = "1" ]; then
-        printf '\r%*s\r' $((BAR_WIDTH + 6 + BESIDE_WIDTH)) ""
+        printf '\r%*s\r' $((BAR_WIDTH + 7 + BESIDE_WIDTH)) ""
     fi
-    out "$why"
+    tell "$why"
     if [ -n "$PREVIOUS" ]; then
-        out "You can stop at any time: onex $PREVIOUS keeps working until the new one is ready."
+        tell "You can stop at any time: onex $PREVIOUS keeps working until the new one is ready."
     fi
 }
 
@@ -2199,8 +2208,8 @@ get_python() {
     local began=$SECONDS
     find_python && return 0
     log "Loading Python $ONEX_PYTHON"
-    draw_bar 15 "Loading Python"
-    run_with_bar 15 22 "$UV" run --no-project --no-build --python "$ONEX_PYTHON" python -c "" ||
+    draw_bar 15 "Downloading Python"
+    run_with_bar 15 22 env "$UV" run --no-project --no-build --python "$ONEX_PYTHON" python -c "" ||
         return 1
     find_python || return 1
     said "Loading Python $ONEX_PYTHON: done ($(clock $((SECONDS - began))))"
@@ -2209,7 +2218,7 @@ get_python() {
 # Takes the bar's line away again.
 clear_bar() {
     if [ "$BAR_OPEN" = "1" ]; then
-        printf '\r%*s\r' $((BAR_WIDTH + 6 + BESIDE_WIDTH)) ""
+        printf '\r%*s\r' $((BAR_WIDTH + 7 + BESIDE_WIDTH)) ""
         BAR_OPEN=0
     fi
 }
@@ -2373,6 +2382,7 @@ follow_program() {
         PHASE="load"
         LOAD_BEGAN=$SECONDS
         LOAD_PARTS="$count"
+        STEP="Downloading"
         set_clock READ_TOOK $((SECONDS - RUN_BEGAN))
         said "Reading the exact list of parts: done ($READ_TOOK)"
         if [ "$ASK" = "1" ]; then
@@ -2395,6 +2405,7 @@ follow_program() {
     esac
     if [ "${together:-0}" = "1" ] && [ "$PHASE" = "load" ]; then
         PHASE="check"
+        STEP=""
         set_clock LOAD_TOOK $((SECONDS - LOAD_BEGAN))
         said "Loading $LOAD_PARTS parts: done ($LOAD_TOOK)"
         CHECK_BEGAN=$SECONDS
@@ -2437,7 +2448,11 @@ install_by_list() {
         BG_PID=$!
         while kill -0 "$BG_PID" 2>/dev/null; do
             follow_program "$progress"
-            screen_running
+            if [ "$PHASE" = "read" ] || [ "$ASK" = "0" ]; then
+                draw_bar 22
+            else
+                screen_running
+            fi
             if command -v sleep >/dev/null 2>&1; then
                 pause
             else
@@ -2749,21 +2764,21 @@ EOF
     fi
 
     case "$PATH_RESULT" in
-        added) out "Successfully added ${BOLD}onex${RESET} to \$PATH in $(tildify "$PATH_FILE")" ;;
+        added) tell "Successfully added ${BOLD}onex${RESET} to \$PATH in $(tildify "$PATH_FILE")" ;;
         told)
-            out "Add this line to $(tildify "$PATH_FILE"), then open a new terminal:" \
+            tell "Add this line to $(tildify "$PATH_FILE"), then open a new terminal:" \
                 "    $PATH_LINE"
             ;;
     esac
     if [ -n "$OTHER_ONEX" ] && [ "$FIRST_IN_PATH" = "0" ]; then
-        out "onex still starts $OTHER_ONEX. The new one is $(tildify "$BIN_DIR/onex")."
+        tell "onex still starts $OTHER_ONEX. The new one is $(tildify "$BIN_DIR/onex")."
     fi
     if [ -n "$DASHBOARD_WARNING" ]; then
-        out "Your dashboard could not be restarted: $DASHBOARD_WARNING" \
+        tell "Your dashboard could not be restarted: $DASHBOARD_WARNING" \
             "Run:  onex dashboard start"
     fi
     if [ -n "${ADDED_WARNING:-}" ]; then
-        out "Packages added to the earlier onex could not be read; add them again."
+        tell "Packages added to the earlier onex could not be read; add them again."
     fi
     if [ "$ASK" = "1" ]; then
         printf '\n'
@@ -2772,9 +2787,9 @@ EOF
         line "To start:  ${BOLD}onex${RESET}"
     fi
     case "$PATH_RESULT" in
-        added | present) out "Open a new terminal first so onex is on your PATH." ;;
+        added | present) tell "Open a new terminal first so onex is on your PATH." ;;
     esac
-    out "For more information visit $DOCS_URL"
+    tell "For more information visit $DOCS_URL"
 }
 
 main() {
