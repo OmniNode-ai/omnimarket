@@ -19,6 +19,8 @@ being overwritten; and (opt-in, real network) a clean install, reinstall or
 upgrade that leaves anything but onex on PATH, or an
 ``onex update`` that does not move a real install, loses a setting or leaves
 the older dashboard serving.
+
+Amended 2026-12-25 (OMN-26620 AC235): the last lines are "To start:  onex" and the address of the docs.
 """
 
 from __future__ import annotations
@@ -782,4 +784,4 @@ def test_the_last_line_sends_the_customer_to_the_docs() -> None:
         if "For more information visit" in line
     ]
     assert last == ['    out "For more information visit $DOCS_URL"'], last
-    assert "# Sign in and start" in SCRIPT_TEXT
+    assert "To start:  onex" in SCRIPT_TEXT

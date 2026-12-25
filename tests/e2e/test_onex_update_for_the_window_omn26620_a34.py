@@ -1,0 +1,440 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""What the window of /update asks of the update (OMN-26620 AC231 to AC234 and AC237).
+
+The real uv, a package index on this computer and tiny packages, as in the tests of the update
+itself. The handler is asked directly, as the onex TUI asks it.
+
+Failure modes, listed before the code:
+  V1  the new onex takes its place before the person has said so, or after they took it back.
+  V2  it takes its place while a task runs with the installed files.
+  V3  an update that waits for the word cannot be stopped, or leaves its folder behind.
+  V4  what is loaded already is not known, so a long load is promised that is none; or a
+      damaged file counts as loaded, and "already loaded" is not true.
+  V5  the speed of the last load is lost, or keeping it wipes the time of the last look; a
+      record that cannot be read ends the update.
+  V6  the bar goes back, says 100 before the end, or the time left forgets the last steps.
+  V7  an onex that pip, pipx or uv pip installed, or a developer copy, is told the wrong
+      command, or is changed.
+  V8  loading ahead takes the whole connection, or changes the installed onex.
+  V10 files of a version that nobody wants any more take the room of the new ones, or an
+      update takes away what another installation of the same version loads.
+  V11 too little room is seen only when the disk is full.
+  V12 files are named although uv has to choose them, and an added package is lost, or
+      parts are loaded that do not run on this computer.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import shutil
+import threading
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+import pytest
+
+from omnimarket.handlers.update_record import keep, kept
+from omnimarket.models.onex_update import (
+    EnumOnexUpdateStatus,
+    ModelOnexUpdateRequest,
+    ModelOnexUpdateStep,
+)
+from omnimarket.nodes.node_onex_update_effect.handlers import handler_onex_update
+from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update import (
+    PYTHON,
+    HandlerOnexUpdate,
+    OnexUpdateRefusedError,
+)
+from omnimarket.nodes.node_onex_update_effect.models.model_onex_update import (
+    ModelOnexUpdatePlan,
+)
+from tests.e2e.test_onex_update_exact_parts_omn26620_a34 import (
+    _CHANGED,
+    _LARGE,
+    _publish,
+    machine,
+)
+from tests.e2e.test_onex_update_keeps_onex_omn26620_e2e import (
+    NEW,
+    OLD,
+    Machine,
+    _python,
+    _until,
+)
+
+pytestmark = [pytest.mark.e2e, pytest.mark.timeout(300)]
+
+__all__ = ["machine", "pytestmark"]
+
+
+class Window:
+    """What the window of the onex TUI does with the update."""
+
+    def __init__(self, machine: Machine) -> None:
+        self.machine = machine
+        self.updater = HandlerOnexUpdate(tool_env=machine.live, home=machine.home)
+        self.request = ModelOnexUpdateRequest(index_url=f"{machine.index.url}/pypi")
+        self.steps: list[ModelOnexUpdateStep] = []
+        self.stop, self.go = threading.Event(), threading.Event()
+        self.failed: OnexUpdateRefusedError | None = None
+        self._thread: threading.Thread | None = None
+
+    def look(self) -> ModelOnexUpdatePlan:
+        return self.updater.plan(self.request)
+
+    def start(self) -> None:
+        plan = self.look()
+
+        def run() -> None:
+            try:
+                self.updater.apply(
+                    self.request, plan, self.steps.append, self.stop, self.go
+                )
+            except OnexUpdateRefusedError as error:
+                self.failed = error
+
+        self._thread = threading.Thread(target=run)
+        self._thread.start()
+
+    @property
+    def ready(self) -> bool:
+        return any(step.ready for step in self.steps)
+
+    def ended(self, seconds: float = 60) -> bool:
+        assert self._thread is not None
+        self._thread.join(seconds)
+        return not self._thread.is_alive()
+
+
+@pytest.fixture
+def window(machine: Machine, monkeypatch: pytest.MonkeyPatch) -> Iterator[Window]:
+    machine.env.pop("UV_DEFAULT_INDEX", None)
+    for name, value in machine.env.items():
+        monkeypatch.setenv(name, value)
+    _publish(machine.index, NEW)
+    machine.index.asked.clear()
+    machine.index.sent.clear()
+    made = Window(machine)
+    yield made
+    made.stop.set()
+    made.go.set()
+    if made.steps:
+        assert made.ended(), "the update goes on for ever"
+
+
+def _task(live: Path) -> int:
+    """A task that runs with the files in live, as onex holds them for it."""
+    folder = os.open(live, os.O_RDONLY)
+    fcntl.flock(folder, fcntl.LOCK_SH)
+    return folder
+
+
+def _stays(condition: Callable[[], bool], seconds: float = 1.5) -> bool:
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        if not condition():
+            return False
+        time.sleep(0.1)
+    return True
+
+
+def test_ac233_the_new_onex_waits_for_the_word(window: Window) -> None:
+    """V1."""
+    window.start()
+    assert _until(lambda: window.ready, 60)
+    assert _stays(lambda: window.machine.onex() == f"onex {OLD}")
+    window.go.set()
+    assert window.ended()
+    assert window.failed is None
+    assert window.machine.onex() == f"onex {NEW}"
+    assert window.machine.leftovers() == []
+
+
+def test_ac233_a_task_that_runs_keeps_its_files(window: Window) -> None:
+    """V1, V2: the word is given while a task runs, taken back, and given again."""
+    task = _task(window.machine.live)
+    assert window.updater.task_runs()
+    window.start()
+    assert _until(lambda: window.ready, 60)
+    window.go.set()
+    assert _stays(lambda: window.machine.onex() == f"onex {OLD}")
+    window.go.clear()
+    time.sleep(1)  # the update has seen it
+    os.close(task)
+    assert not window.updater.task_runs()
+    assert _stays(lambda: window.machine.onex() == f"onex {OLD}")
+    window.go.set()
+    assert window.ended()
+    assert window.machine.onex() == f"onex {NEW}"
+
+
+def test_ac235_tab_knows_the_commands_of_the_new_onex(window: Window) -> None:
+    """V9: the installer added it for one shell; a file that nobody added is not made."""
+    kept = window.machine.home / ".onex" / "completion.zsh"
+    kept.parent.mkdir(exist_ok=True)
+    kept.write_text("of the old onex\n")
+    window.go.set()
+    window.start()
+    assert window.ended()
+    assert window.failed is None
+    assert kept.read_text() == f"onex {NEW}\n"
+    assert not (kept.parent / "completion.bash").exists()
+
+
+def test_ac232_an_update_that_waits_can_be_stopped(window: Window) -> None:
+    """V3, V4: what was loaded is kept, and the next look knows it."""
+    window.start()
+    assert _until(lambda: window.ready, 60)
+    window.stop.set()
+    assert window.ended(10)
+    assert window.failed is not None
+    assert f"onex {OLD} is still installed" in window.failed.message
+    assert window.machine.onex() == f"onex {OLD}"
+    assert window.machine.leftovers() == []
+    plan = window.look()
+    assert plan.exact
+    assert plan.here == plan.exact.size
+
+
+@pytest.mark.parametrize("damage", ["none", "half", "wrong bytes"])
+def test_ac230_the_plan_says_what_is_loaded_already(
+    window: Window, damage: str
+) -> None:
+    """V4."""
+    plan = window.look()
+    assert (plan.status, plan.here) == (EnumOnexUpdateStatus.UPDATE, 0)
+    assert plan.released
+    assert plan.released.isoformat() == "2026-12-25T08:00:00+00:00"
+    window.updater.load_ahead(plan, window.stop)
+    plan = window.look()
+    assert plan.exact
+    assert plan.here == plan.exact.size
+    large = window.updater.parts_folder / _CHANGED
+    if damage == "half":
+        large.rename(half := large.with_name(f"{large.name}.part"))
+        os.truncate(half, 1_000_000)
+        assert window.look().here == plan.exact.size - large_size(plan) + 1_000_000
+    elif damage == "wrong bytes":
+        large.write_bytes(b"x" * large.stat().st_size)
+        assert window.look().here == plan.exact.size - large_size(plan)
+
+
+def large_size(plan: ModelOnexUpdatePlan) -> int:
+    assert plan.exact
+    return next(part.size for part in plan.exact.missing if part.file == _CHANGED)
+
+
+def test_ac234_loading_ahead_is_slow_and_changes_nothing(
+    window: Window, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """V8: two megabytes at one megabyte a second."""
+    monkeypatch.setattr(handler_onex_update, "_QUIET_SPEED", 1_000_000)
+    plan = window.look()
+    began = time.monotonic()
+    window.updater.load_ahead(plan, window.stop)
+    assert time.monotonic() - began > _LARGE / 1_000_000 * 0.8
+    assert window.machine.onex() == f"onex {OLD}"
+    assert window.machine.leftovers() == []
+
+
+def test_ac236_what_an_older_version_left_makes_room(
+    window: Window, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """V10: the disk is full until the old file is gone."""
+    plan = window.look()
+    assert plan.exact
+    old = window.updater.parts_folder / "omnimarket-0.0.1-py3-none-any.whl"
+    old.parent.mkdir(parents=True, exist_ok=True)
+    old.write_bytes(bytes(1_000_000))
+    disk = shutil.disk_usage(old.parent)
+    monkeypatch.setattr(
+        shutil,
+        "disk_usage",
+        lambda _: disk._replace(free=0 if old.exists() else disk.free),
+    )
+    window.updater.load_ahead(plan)
+    assert (old.parent / _CHANGED).exists()
+
+
+def test_ac236_too_little_room_is_said_before_a_part_is_loaded(
+    window: Window, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """V11."""
+    disk = shutil.disk_usage(window.machine.home)
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: disk._replace(free=1_000))
+    window.start()
+    assert window.ended()
+    assert window.failed is not None
+    said = window.failed.message
+    assert "There is not enough room on the disk." in said
+    assert f"Nothing was changed: onex {OLD} still works" in said
+    assert not [one for one in window.machine.index.asked if _CHANGED in one]
+    assert window.machine.onex() == f"onex {OLD}"
+
+
+@pytest.mark.parametrize(
+    "why",
+    [
+        "no list",
+        "another system",
+        "too old a system",
+        "another Python",
+        "added",
+        "own index",
+    ],
+)
+def test_ac237_where_the_list_cannot_be_used_no_files_are_named(
+    window: Window, monkeypatch: pytest.MonkeyPatch, why: str
+) -> None:
+    """V12: each reason alone, for any of them hides the others."""
+    assert window.look().exact is not None
+    machine, own = window.machine, f"{window.machine.index.url}/simple"
+    if why == "added":
+        machine.index.add("added-part", "3.0", {"added_part.py": ""})
+        machine.uv("tool", "uninstall", "omninode-onex")
+        machine.env["UV_DEFAULT_INDEX"] = own
+        machine.install(_python(PYTHON), "--with", "added-part")
+    elif why == "own index":
+        monkeypatch.setenv("UV_DEFAULT_INDEX", own)
+    elif why == "too old a system":
+        _publish(machine.index, NEW, oldest="999.0")
+    elif why == "another Python":
+        _publish(machine.index, NEW, python="3.99")
+    else:
+        _publish(machine.index, NEW, listed="" if why == "no list" else why)
+    plan = window.look()
+    assert (plan.status, plan.exact) == (EnumOnexUpdateStatus.UPDATE, None)
+
+
+def test_ac229_what_a_repair_of_the_same_version_loads_stays(window: Window) -> None:
+    """V10: it takes also the parts that do not differ."""
+    plan = window.look()
+    assert plan.exact
+    [same] = set(plan.exact.parts) - set(plan.exact.missing)
+    there = window.updater.parts_folder / same.file
+    there.parent.mkdir(parents=True, exist_ok=True)
+    there.touch()
+    window.updater.load_ahead(plan)
+    assert there.exists()
+
+
+def test_ac231_the_speed_of_a_load_tells_how_long_the_next_takes(
+    window: Window,
+) -> None:
+    """V5: before the first load no time is claimed."""
+    keep(window.machine.home / ".onex", checked_at=17.0)
+    window.machine.index.rate = 1_000_000
+    assert window.look().takes is None
+    window.updater.load_ahead(window.look(), window.stop)
+    assert "speed" not in kept(window.machine.home / ".onex"), (
+        "a slow load ahead is no measure"
+    )
+    _forget(window)
+    window.start()
+    assert _until(lambda: window.ready, 60)
+    window.stop.set()
+    assert window.ended(10)
+    told = kept(window.machine.home / ".onex")
+    assert told["checked_at"] == 17.0
+    speed = told["speed"]
+    assert isinstance(speed, float)
+    assert 300_000 < speed < 1_300_000
+    assert window.look().takes == handler_onex_update._FINISH_SECONDS
+    _forget(window)
+    plan = window.look()
+    assert plan.exact
+    assert plan.takes is not None
+    last_steps = handler_onex_update._FINISH_SECONDS
+    assert plan.takes == pytest.approx(plan.exact.size / speed + last_steps, rel=0.01)
+
+
+def _forget(window: Window) -> None:
+    for part in window.updater.parts_folder.iterdir():
+        part.unlink()
+
+
+@pytest.mark.parametrize("text", ["", "not json", "[1]", '{"speed": "fast"}'])
+def test_ac231_a_record_that_cannot_be_read_claims_nothing(
+    window: Window, text: str
+) -> None:
+    """V5."""
+    record = window.machine.home / ".onex" / "update_check.json"
+    record.parent.mkdir(exist_ok=True)
+    record.write_text(text)
+    assert window.look().takes is None
+    keep(window.machine.home / ".onex", speed=5.0)
+    assert kept(window.machine.home / ".onex")["speed"] == 5.0
+
+
+def test_ac231_the_bar_only_goes_on(window: Window) -> None:
+    """V6."""
+    window.machine.index.rate = 1_000_000
+    window.go.set()
+    window.start()
+    assert window.ended()
+    percents = [step.percent for step in window.steps]
+    assert percents == sorted(percents)
+    assert percents[-1] == 100
+    assert percents.count(100) == 1
+    assert [step.phase for step in window.steps] == sorted(
+        step.phase for step in window.steps
+    )
+    assert {step.phase for step in window.steps[:-1]} >= {0, 1, 2}
+    loading = [step for step in window.steps if step.everything]
+    assert loading[-1].there == loading[-1].everything
+    known = [step for step in loading if step.left is not None]
+    assert known, "the time left is never said"
+    assert min(step.left or 0 for step in known) >= handler_onex_update._FINISH_SECONDS
+
+
+def _env(folder: Path, installer: str, *, editable: bool = False) -> Path:
+    """An environment with an onex that uv's tools did not install."""
+    packages = folder / "lib/python3.12/site-packages"
+    info = packages / f"omninode_onex-{OLD}.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text(f"Name: omninode-onex\nVersion: {OLD}\n")
+    (info / "INSTALLER").write_text(f"{installer}\n")
+    if editable:
+        (info / "direct_url.json").write_text(
+            json.dumps({"url": "file:///work/onex", "dir_info": {"editable": True}})
+        )
+    (folder / "bin").mkdir()
+    return folder
+
+
+@pytest.mark.parametrize("way", ["pipx", "pip", "another pip", "uv pip", "a copy"])
+def test_ac237_another_way_to_install_is_named_with_its_command(
+    window: Window, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, way: str
+) -> None:
+    """V7."""
+    env = _env(
+        tmp_path / "other", "uv" if way == "uv pip" else "pip", editable=way == "a copy"
+    )
+    if way == "pipx":
+        (env / "pipx_metadata.json").write_text("{}")
+    if "pip" in way:
+        (env / "bin/pip").write_text("#!/bin/sh\n")
+        (env / "bin/pip").chmod(0o755)
+    if way == "pip":
+        monkeypatch.setenv("PATH", f"{env}/bin:{os.environ['PATH']}")
+    before = sorted(env.rglob("*"))
+    updater = HandlerOnexUpdate(tool_env=env, home=window.machine.home)
+    with pytest.raises(OnexUpdateRefusedError) as refused:
+        updater.plan(window.request)
+    assert (
+        refused.value.command
+        == {
+            "pipx": "pipx upgrade omninode-onex",
+            "pip": "pip install --upgrade omninode-onex",
+            "another pip": f"{env}/bin/python -m pip install --upgrade omninode-onex",
+            "uv pip": f"uv pip install --python {env} --upgrade omninode-onex",
+            "a copy": "",
+        }[way]
+    )
+    assert refused.value.command in refused.value.message
+    assert ("/work/onex" in refused.value.message) is (way == "a copy")
+    assert sorted(env.rglob("*")) == before

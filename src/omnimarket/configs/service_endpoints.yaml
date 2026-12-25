@@ -48,6 +48,8 @@ pypi:
   base_url: "https://pypi.org"
   # Governance-plane read of the package index; format with distribution and version.
   release_json_template: "https://pypi.org/pypi/{distribution}/{version}/json"
+  # Where the index keeps the files; onex names it on its /privacy page (OMN-26620 AC234).
+  files_url: "https://files.pythonhosted.org"
 
 claude:
   # Claude web origin; cloud-session pages live under /code/.

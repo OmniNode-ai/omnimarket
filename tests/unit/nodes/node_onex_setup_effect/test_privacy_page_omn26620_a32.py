@@ -547,7 +547,7 @@ async def test_ac220_the_whole_window_is_on_the_screen(size: tuple[int, int]) ->
             "History",
             "~/.omninode/delegation",
             "Updates",
-            "PyPI",
+            "pypi.org",
             "Use only my models",
             "enter switch · esc back · ? keys",
         ):
