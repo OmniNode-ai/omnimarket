@@ -10,10 +10,12 @@ E3  a task, an answer, a path, a model, a server, an account or a key stands in 
 E4  onex sends something itself, or takes /feedback for a task
 E5  where no browser opens, the person is left without the address
 E6  the prompt is stuck until the browser has opened
+E7  a browser that answers while onex is quitting ends onex with an error
 """
 
 from __future__ import annotations
 
+import asyncio
 import platform
 import sys
 import threading
@@ -137,6 +139,32 @@ async def test_ac226_a_slow_browser_does_not_hold_the_prompt_up(
             assert not opened.is_set()
         finally:
             opened.set()
+
+
+async def test_ac226_a_browser_that_answers_while_onex_quits_is_no_error(
+    browser: _Browser, models: _Models, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """E7."""
+    asked, opened = threading.Event(), threading.Event()
+
+    def slow(_: str) -> bool:
+        asked.set()
+        return opened.wait(30)
+
+    monkeypatch.setattr(system_programs, "open_page", slow)
+    the_app = _app(models)
+    close_screens = the_app._close_all
+
+    async def answer_once_the_screens_are_gone() -> None:
+        await close_screens()
+        opened.set()
+        await asyncio.sleep(0.2)  # the answer reaches the worker before it is stopped
+
+    monkeypatch.setattr(the_app, "_close_all", answer_once_the_screens_are_gone)
+    async with the_app.run_test(size=(100, 30)) as pilot:
+        await settle(pilot, 6)
+        await _ask(pilot, "/feedback", asked.is_set)
+    assert opened.is_set()
 
 
 async def test_ac226_the_menu_lists_it(browser: _Browser, models: _Models) -> None:
