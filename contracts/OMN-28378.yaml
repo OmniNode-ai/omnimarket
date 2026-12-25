@@ -6,7 +6,8 @@ title: "A job whose commit check fails at a new place each time goes on, and one
 summary: >-
   A compute node answers, from the failed checks of each finished commit round and a ceiling the caller passes,
   whether a job goes on or stops and at which check. A program writes the node's structure and a lab model writes
-  the one decision function from the written rule. The calling commit check and the integrated run stay open.
+  the one decision function from the written rule. AC3 and AC4 of the ticket are left out of the requirements
+  because this change does not deliver them: the calling commit check and the integrated run stay open.
 delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
@@ -19,10 +20,6 @@ requirements:
         statement: "AC1: a compute node in omnimarket answers from the failed checks of each round whether the job goes on or stops, and at which check: it stops when one check failed in two rounds in a row or when the ceiling the caller passes is reached, otherwise it goes on; it gives the right answer after every round of the four recorded jobs"
       - id: AC2
         statement: "AC2: four planted wrong decisions, one that always stops at the third round, one that never stops, one that stops on a check that failed earlier but not in the last two rounds and one that ignores the ceiling, are each refused by the same test"
-      - id: AC3
-        statement: "AC3: the commit check of the calling plugin asks that node, its own limit of three rounds is deleted, and the ceiling is read from the settings store, where an unread value refuses"
-      - id: AC4
-        statement: "AC4: integrated: on a lab host one real job whose first three rounds failed on different checks goes on to a commit, and one that failed twice in a row on the same check is stopped with that check named"
 evidence_requirements:
   - kind: tests
     description: Run the commit round verdict tests.
