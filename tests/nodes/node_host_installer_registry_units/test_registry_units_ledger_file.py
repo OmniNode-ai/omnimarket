@@ -53,7 +53,8 @@ def declared_units_handler(
             monkeypatch.delenv(variable)
     monkeypatch.setattr(installer, "declared_overlay_root", lambda *_: "/srv/roots")
     table = SimpleNamespace(model_dump=lambda **_: {})
-    return installer.HandlerRegistryUnits(hosts=lambda: table)  # type: ignore[arg-type,return-value]
+    monkeypatch.setattr(installer, "default_hosts", lambda: table)
+    return installer.HandlerRegistryUnits()
 
 
 def rendered_environment(
