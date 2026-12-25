@@ -93,6 +93,8 @@ class InMemoryWorkLedgerQueryReader:
         latest_row_types: frozenset[str] = frozenset(),
     ) -> None:
         self._records: dict[str, ModelWorkLedgerRowRecord] = {}
+        # When each row arrived here, the in-memory form of the table's ingested_at column.
+        self._arrived: dict[str, datetime] = {}
         # The newest row per lane or ticket and row type (OMN-23694), kept by the same pure fold the projection writer
         # applies; no tracked row type (the default) keeps nothing and the latest-state read answers no entries.
         self._latest_row_types = latest_row_types
@@ -127,6 +129,7 @@ class InMemoryWorkLedgerQueryReader:
             projected_at=self._now(),
         )
         record = self._records[row_id]
+        self._arrived[row_id] = self._now()
         try:
             folded = fold_row(
                 ModelWorkLedgerFoldRequest(raw_row=record.raw_row, source=record.source)
@@ -210,6 +213,24 @@ class InMemoryWorkLedgerQueryReader:
                 since=since, until=until, kinds=kinds, contains=contains, term=term
             )
             if r.projected_at is not None and r.projected_at >= after
+        )
+
+    def read_rows_arrived_since(
+        self,
+        *,
+        arrived_since: datetime,
+        since: datetime | None,
+        until: datetime,
+        kinds: tuple[str, ...],
+        contains: str | None,
+        term: str | None = None,
+    ) -> tuple[ModelWorkLedgerRowRecord, ...]:
+        return tuple(
+            r
+            for r in self.read_rows_matching(
+                since=since, until=until, kinds=kinds, contains=contains, term=term
+            )
+            if self._arrived[r.row_id] >= arrived_since
         )
 
     def read_latest_page(

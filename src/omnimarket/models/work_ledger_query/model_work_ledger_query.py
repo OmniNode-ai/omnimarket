@@ -143,6 +143,12 @@ class ModelWorkLedgerQueryRequest(BaseModel):
     since: datetime | None = None
     until: datetime | None = None
     now: datetime | None = None
+    # A paged rows read cut to the rows that reached the database at or after this instant (OMN-28310),
+    # whatever their stamp. Left out of a dump when unset, so a request from a newer caller that does not
+    # use it is still accepted by an older answerer.
+    arrived_since: AwareDatetime | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     lane: str | None = Field(default=None, pattern=_LANE)
     lanes: tuple[Annotated[str, Field(pattern=_LANE)], ...] = ()
     ticket: str | None = Field(default=None, pattern=_TICKET)
@@ -265,6 +271,8 @@ class ModelWorkLedgerQueryRequest(BaseModel):
             raise ValueError("page_size applies to the point queries and to rows only")
         if self.page_size is not None and self.history is not None:
             raise ValueError("history pages by ledger_seq, not page_size")
+        if self.arrived_since is not None and not paged_rows:
+            raise ValueError("arrived_since applies to a paged rows query only")
         if self.history is not None:
             if self.query is not EnumWorkLedgerQueryKind.ROWS:
                 raise ValueError("history requires query=rows")

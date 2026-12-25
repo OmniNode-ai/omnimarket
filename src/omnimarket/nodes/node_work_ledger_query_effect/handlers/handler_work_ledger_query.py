@@ -52,6 +52,7 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_latest_
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_query_reader import (
     PostgresWorkLedgerQueryReader,
     ProtocolWorkLedgerAppendedRowReader,
+    ProtocolWorkLedgerArrivalRowReader,
     ProtocolWorkLedgerFilteredRowReader,
     ProtocolWorkLedgerLatestReader,
     ProtocolWorkLedgerNarrowedNewestRowReader,
@@ -466,6 +467,7 @@ class HandlerWorkLedgerQuery:
             request.row_ref,
             request.term,
             request.principal,
+            request.arrived_since,
         )
 
     def _read_window(
@@ -480,6 +482,8 @@ class HandlerWorkLedgerQuery:
         is the one held from an earlier read, cut to the asked bounds (OMN-26152); a changed
         watermark reads and parses again. The parity receipts are read every time.
         """
+        if request.arrived_since is not None:
+            return self._read_arrived(request, until, effective_since)
         newest_limit = self._newest_limit(request, effective_since)
         if newest_limit is not None:
             return self._read_newest(request, until, effective_since, newest_limit)
@@ -562,6 +566,54 @@ class HandlerWorkLedgerQuery:
             oldest_held,
             parsed,
             rows_read,
+            newest_ts,
+            newest_projected,
+        )
+
+    def _read_arrived(
+        self,
+        request: ModelWorkLedgerQueryRequest,
+        until: datetime,
+        effective_since: datetime | None,
+    ) -> _WindowRead:
+        """The window's rows that arrived at or after ``request.arrived_since``, never from a held read.
+
+        A held read is extended by projection time and cut by row stamp, neither of which names
+        what arrived, so this read always goes to the store (OMN-28310).
+        """
+        reader = self._reader
+        if not isinstance(reader, ProtocolWorkLedgerArrivalRowReader):
+            raise WorkLedgerReadError("this reader keeps no arrival times")
+        assert request.arrived_since is not None
+        newest_ts, newest_projected = self._reader.freshness(until=until)
+        kinds, contains, term = self._narrowing(request, effective_since)
+        records = reader.read_rows_arrived_since(
+            arrived_since=request.arrived_since,
+            since=effective_since,
+            until=until,
+            kinds=kinds,
+            contains=contains,
+            term=term,
+        )
+        if len(records) > self._rows_read_bound:
+            raise WorkLedgerRowBoundError(
+                bound=self._rows_read_bound, store_rows=len(records)
+            )
+        parsed = replay.parse_rows(records)
+        if request.principal is not None:
+            parsed = [r for r in parsed if r.token("principal") == request.principal]
+        _LOG.info(
+            "work ledger window read path=arrived rows=%d query=%s",
+            len(records),
+            request.query.value,
+        )
+        return self._with_parity(
+            request,
+            until,
+            effective_since,
+            min((r.row_ts for r in records), default=None),
+            parsed,
+            len(records),
             newest_ts,
             newest_projected,
         )

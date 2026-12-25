@@ -188,10 +188,10 @@ def main(argv: list[str] | None = None) -> int:
                 command,
                 settings.read_timeout_seconds,
                 stream.kinds,
-                # A stream with no earlier state is a snapshot: only its lines are written.
-                snapshot_page_size=None
-                if state_path.exists()
-                else settings.snapshot_page_size,
+                # A read of the whole window is a snapshot: only its lines are written.
+                snapshot_page_size=settings.snapshot_page_size
+                if HandlerWorkLedgerHostMirror.reads_a_window(state_path)
+                else None,
             )
         )
         result = handler.handle(

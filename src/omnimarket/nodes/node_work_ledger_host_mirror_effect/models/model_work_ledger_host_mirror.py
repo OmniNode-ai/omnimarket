@@ -41,7 +41,8 @@ class ModelHostMirrorRequest(BaseModel):
     state_path: Path
     # The first tick reads this far back; later ticks resume from the watermark.
     window_seconds: int = Field(default=604800, gt=0)
-    # A later tick re-reads this far behind the watermark, so a row projected late is not skipped.
+    # A later tick asks for the rows that arrived since its last complete read began, less this: it covers a
+    # row committed out of order and the clock difference between this host and the database.
     overlap_seconds: int = Field(default=600, ge=0)
     # The read node refuses an answer over about 900 KB; 200 rows of about 2 KB each stay well under it.
     page_size: int = Field(default=200, ge=1, le=5000)
