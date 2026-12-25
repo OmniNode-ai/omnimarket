@@ -18,7 +18,8 @@ node_version: "0.1.0"
 description: >
   Takes one accepted ledger row; for a MSG row with needs=pr-open it opens the pull request
   for the repo and branch the row names through onex scm pr-create, unless a pull request for
-  that head is already open. Every row is answered: opened, already_open, refused, failed or
+  that head is already open. It opens none while a ledger HOLD on the repository is in force,
+  or while the holds cannot be read (OMN-20548). Every row is answered: opened, already_open, refused, failed or
   not_needs_pr_open.
 input_model:
   name: "ModelLanePrOpenRequest"

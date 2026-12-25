@@ -37,6 +37,8 @@ description: >
   the branch head and checked through node_dod_verify's static prerequisites.
   Missing or invalid evidence is refused with contract_required, naming the
   contract file. A moved head during preflight is refused with head_moved.
+  pr_create is also refused before the POST with repo_held while a ledger HOLD on the
+  repository is in force, and with holds_unread when the holds were not read (OMN-20548).
   check_run_create posts a check name, immutable head_sha, status, optional
   conclusion and typed output (title and summary) through the same transport.
   completed requires conclusion; queued and in_progress omit it. Its replay

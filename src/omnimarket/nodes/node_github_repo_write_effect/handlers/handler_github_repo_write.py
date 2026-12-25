@@ -85,6 +85,10 @@ Rules this handler enforces:
 - **Claim.** pr_close is refused with ``claim_not_held`` unless the requesting
   lane and run hold a live claim on the PR in node_pr_claim_registry_effect.
   The claim is checked in dry_run too, since it needs no GitHub call.
+- **Holds (OMN-20548).** pr_create is refused before the POST ``repo_held`` while the
+  ledger reader's repo-rows answer holds a HOLD in force naming the repository, the
+  detail carrying its id and whole text, and ``holds_unread`` when that read is not
+  answered. An open pull request already on the head is answered with no read.
 - **Lease fence (OMN-21425).** A command carrying a lease is refused before any
   GitHub call, in either mode, unless the fence port answers ok: stale is
   lease_fence_stale, expired is lease_expired, unknown, a port error or no port
@@ -95,6 +99,7 @@ Rules this handler enforces:
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import hashlib
@@ -148,6 +153,7 @@ from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubHttpRequest,
     ModelGithubHttpResponse,
 )
+from omnimarket.handlers import pr_open_hold_check
 from omnimarket.handlers.github_app_installation_token import (
     EnumGithubIdentity,
     GithubCredential,
@@ -261,6 +267,7 @@ from omnimarket.nodes.node_github_repo_write_effect.services.runner_registration
     list_runner_group_runners_request,
     list_runners_request,
 )
+from omnimarket.protocols.protocol_ledger_rows_reader import LedgerReadError
 
 _log = logging.getLogger(__name__)
 _CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
@@ -1296,6 +1303,7 @@ async def _pr_create(run: _Run) -> ModelRepoWriteCompleted:
             html_url=_str_at(pr, "html_url"),
             head_sha=_str_at(pr, "head", "sha"),
         )
+    await _refuse_on_hold(run)
     notes: tuple[str, ...] = ()
     if await _repo_runs_hosted_gate(run, base):
         notes = await _pr_create_contract_precondition(run)
@@ -1327,6 +1335,26 @@ async def _pr_create(run: _Run) -> ModelRepoWriteCompleted:
         head_sha=_str_at(created, "head", "sha"),
         notes=notes,
     )
+
+
+async def _refuse_on_hold(run: _Run) -> None:
+    """Refuse before the POST while a HOLD on the repository is in force, or unread (OMN-20548)."""
+    repo = run.command.repo
+    reader = pr_open_hold_check.default_repo_rows_reader()
+    try:
+        holds = await asyncio.to_thread(
+            pr_open_hold_check.read_holds, repo, reader, datetime.now(UTC)
+        )
+    except LedgerReadError as exc:
+        raise run.refused(
+            EnumRepoWriteRefusal.HOLDS_UNREAD,
+            pr_open_hold_check.refusal_for_unread(repo, exc),
+        ) from None
+    if holds:
+        raise run.refused(
+            EnumRepoWriteRefusal.REPO_HELD,
+            pr_open_hold_check.refusal_for_holds(repo, holds),
+        )
 
 
 async def _repo_runs_hosted_gate(run: _Run, base: str) -> bool:

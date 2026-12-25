@@ -13,3 +13,8 @@ ticket_io:
   # transition to a completed state: reads of the new state and history, and the delay between them (OMN-28270).
   readback_attempts: 5
   readback_delay_s: 2.0
+pr_open_hold_check:
+  # The read of the ledger's holds before a pull request is opened (OMN-20548). A hold in force is
+  # answered whatever its age, so the window only bounds the other rows the same answer carries.
+  window_hours: 1
+  timeout_seconds: 15

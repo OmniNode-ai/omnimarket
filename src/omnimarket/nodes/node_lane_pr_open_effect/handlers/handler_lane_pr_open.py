@@ -4,7 +4,8 @@
 
 A lane on another host pushes its branch and the closeout cannot open the PR from
 there; it sends one MSG (needs=pr-open, repo=, branch=, body=). This consumer reads
-that row, asks the duplicate check (a listed head_ref) and opens the PR through
+that row, asks the duplicate check (a listed head_ref), refuses while a HOLD on the repository
+is in force or unread (OMN-20548), and opens the PR through
 ``onex scm pr-create``, whose own duplicate guard runs again. A row of another kind,
 a row that names no repo, branch or body, a PR already open and a failed create are
 each answered, never dropped.
@@ -13,10 +14,16 @@ each answered, never dropped.
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from omnimarket.handlers import pr_open_hold_check
 from omnimarket.handlers.declared_repositories import landing_branch
+from omnimarket.protocols.protocol_ledger_rows_reader import (
+    LedgerReadError,
+    ProtocolLedgerRepoRowsReader,
+)
 
 from ..models import (
     EnumLanePrOpenOutcome,
@@ -50,6 +57,23 @@ def row_cells(raw_row: str) -> tuple[str, dict[str, str]]:
 class HandlerLanePrOpen:
     def __init__(self, container: ModelONEXContainer) -> None:
         self._container = container
+
+    def _hold_reader(self) -> ProtocolLedgerRepoRowsReader:
+        """The container's ledger reader; a host with none registered reads through the reader module."""
+        key: type[Any] = ProtocolLedgerRepoRowsReader
+        registered = self._container.get_service_optional(key)
+        if isinstance(registered, ProtocolLedgerRepoRowsReader):
+            return registered
+        return pr_open_hold_check.default_repo_rows_reader()
+
+    def _held(self, repo: str) -> str:
+        """Why this repository takes no new pull request now; empty when none (OMN-20548)."""
+        reader = self._hold_reader()
+        try:
+            holds = pr_open_hold_check.read_holds(repo, reader, datetime.now(UTC))
+        except LedgerReadError as exc:
+            return pr_open_hold_check.refusal_for_unread(repo, exc)
+        return pr_open_hold_check.refusal_for_holds(repo, holds) if holds else ""
 
     def _opener(self) -> ProtocolPrOpener:
         """The container's PR opener; a host with none registered opens through ``onex scm``."""
@@ -115,6 +139,13 @@ class HandlerLanePrOpen:
                 repo=repo,
                 branch=branch,
                 detail=str(exc)[-300:],
+            )
+        if held := self._held(repo):
+            return ModelLanePrOpenResult(
+                outcome=EnumLanePrOpenOutcome.REFUSED,
+                repo=repo,
+                branch=branch,
+                detail=held,
             )
         rc, output = opener.create_pr(repo, branch, base, title, body, lane)
         if rc == 0:

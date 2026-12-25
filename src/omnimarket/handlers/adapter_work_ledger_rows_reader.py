@@ -17,6 +17,7 @@ import os
 import shlex
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -128,6 +129,26 @@ class SubprocessLedgerRowsReader:
             argv += ["--row-lane", lane]
         return self._answer(reader, argv)
 
+    def repo_rows(
+        self, *, reader: str, repo: str, window_hours: int
+    ) -> tuple[str, ...]:
+        """The ``repo-rows`` point query, taken to a file so no stdout bound cuts it (OMN-20548).
+
+        A stale answer is refused: it can lack the newest HOLD.
+        """
+        with tempfile.TemporaryDirectory() as scratch:
+            out = Path(scratch) / "repo-rows.txt"
+            argv = self._argv(reader, "repo-rows", window_hours)
+            argv += ["--repo", repo, "--out", str(out)]
+            self._answer(reader, argv, stale_ok=False)
+            try:
+                text = out.read_text(encoding="utf-8")
+            except OSError as exc:
+                raise LedgerReadError(
+                    f"reader {reader} wrote no rows file ({type(exc).__name__})"
+                ) from exc
+        return tuple(line for line in text.splitlines() if line.strip())
+
     def open_claims(self, *, reader: str, window_hours: int) -> tuple[str, ...]:
         """The point query ``open-claims`` of the window: one small answer from the state table, never the window queue."""
         return self._answer(reader, self._argv(reader, "open-claims", window_hours))
@@ -145,7 +166,9 @@ class SubprocessLedgerRowsReader:
             str(window_hours),
         ]
 
-    def _answer(self, reader: str, argv: list[str]) -> tuple[str, ...]:
+    def _answer(
+        self, reader: str, argv: list[str], *, stale_ok: bool = True
+    ) -> tuple[str, ...]:
         limit = _LIMIT_SECONDS.get()
         timeout = self._timeout if limit is None else min(self._timeout, limit)
         try:
@@ -166,7 +189,7 @@ class SubprocessLedgerRowsReader:
                 f"reader {reader} could not run ({type(exc).__name__})"
             ) from exc
         stderr = str(done.stderr or "")
-        stale = done.returncode == 1 and _STALE in stderr
+        stale = stale_ok and done.returncode == 1 and _STALE in stderr
         if done.returncode != 0 and not stale:
             tail = " ".join(stderr.split())[-200:]
             raise LedgerReadError(f"reader {reader} exited {done.returncode}: {tail}")

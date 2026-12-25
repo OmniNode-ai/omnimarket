@@ -11,7 +11,11 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Protocol, runtime_checkable
 
-__all__ = ["LedgerReadError", "ProtocolLedgerRowsReader"]
+__all__ = [
+    "LedgerReadError",
+    "ProtocolLedgerRepoRowsReader",
+    "ProtocolLedgerRowsReader",
+]
 
 
 class LedgerReadError(RuntimeError):
@@ -40,3 +44,13 @@ class ProtocolLedgerRowsReader(Protocol):
 
     def open_claims(self, *, reader: str, window_hours: int) -> tuple[str, ...]:
         """The open-claims point query's answer lines (its ``open-claims since=`` heading and one ``OPEN-CLAIM`` line per open CLAIM opened inside the window); raises LedgerReadError."""
+
+
+@runtime_checkable
+class ProtocolLedgerRepoRowsReader(Protocol):
+    """One named reader's ``repo-rows`` read: the pause rows and the rows naming one repository (OMN-20548)."""
+
+    def repo_rows(
+        self, *, reader: str, repo: str, window_hours: int
+    ) -> tuple[str, ...]:
+        """Every row of the answer; raises LedgerReadError for a read that was not answered fresh."""
