@@ -8,6 +8,7 @@ import hashlib
 import json
 from typing import Any
 
+from omnibase_core.enums.enum_credential_source import EnumCredentialSource
 from omnibase_core.models.delegation.wire.model_quality_gate import (
     ModelQualityRuleEvaluation,
 )
@@ -22,7 +23,7 @@ from omnimarket.nodes.node_workflow_gateway_effect.models.model_workflow_envelop
 from omnimarket.nodes.node_workflow_gateway_effect.models.model_workflow_store import (
     ModelWorkflowRow,
 )
-from omnimarket.pricing import compute_tier_cost_usd, resolve_tier_cost
+from omnimarket.pricing import compute_tier_cost_usd, resolve_route_cost
 
 _TERMINAL_STATUSES = frozenset({"completed", "failed"})
 
@@ -43,20 +44,25 @@ def decode_rule_evaluations(raw: object) -> tuple[ModelQualityRuleEvaluation, ..
 
 
 def priced_cost(row: ModelWorkflowRow) -> tuple[float | None, str]:
-    """Cost of one terminal row from the serving tier's declared price, or None.
+    """Cost of one terminal row from the serving route's declared price, or None.
 
+    The route is a backend id (or a tier name); a run on the tenant's own key is
+    not the platform's spend and stays unpriced.
     Derived at read time from the typed cost model and the measured tokens; it is not
     stored and is outside both pinned hashes. A row with no stored usage split prices
     its total as prompt tokens, as it always has; a stored split prices each side.
     """
-    if row.terminal_route is None:
+    if (
+        row.terminal_route is None
+        or row.terminal_credential_source == EnumCredentialSource.CUSTOMER_KEY
+    ):
         return None, "no_cost_model"
     split_known = (
         row.terminal_prompt_tokens is not None
         and row.terminal_completion_tokens is not None
     )
     priced = compute_tier_cost_usd(
-        cost=resolve_tier_cost(row.terminal_route),
+        cost=resolve_route_cost(row.terminal_route),
         prompt_tokens=(
             int(row.terminal_prompt_tokens or 0)
             if split_known
