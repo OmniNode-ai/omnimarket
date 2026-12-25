@@ -58,6 +58,7 @@ import pytest
 from omnibase_core.models.delegation.wire import EnumTierCostType, ModelTierCost
 
 from omnimarket.adapters.asyncpg_adapter import AsyncpgAdapter
+from omnimarket.handlers.overlay_store import customer_path_settings
 from omnimarket.nodes.node_projection_delegation.handlers.delegation_runtime_coalescing import (
     CoalescingProjectionBase,
 )
@@ -1270,14 +1271,26 @@ class TestRuntimeDeliveryCoalescesTheAggregateRepublish:
     """A runtime delivery commits before the four whole-table views are read.
 
     The runtime delivery host keeps the runner for the process, so the republish
-    is deferred to the contract window and published when the writer closes. The
+    is deferred to the interval the settings store records and published when the writer closes. The
     views are real migrated Postgres views, and the snapshot a real row yields
     must survive the serializer on that deferred path as well.
     """
 
     async def test_delivery_writes_the_row_and_the_window_publishes_the_aggregates(
-        self,
+        self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        asked: list[str] = []
+
+        class _Store:
+            async def read_current(self, overlay_id: str) -> dict[str, Any]:
+                asked.append(overlay_id)
+                return {"document": {"interval_seconds": 30.0}}
+
+        monkeypatch.setattr(
+            customer_path_settings,
+            "declared_store_from_inputs",
+            lambda *_: _Store(),
+        )
         published: list[tuple[str, bytes | None, bytes | None]] = []
 
         class _CapturingProducer:
@@ -1296,7 +1309,6 @@ class TestRuntimeDeliveryCoalescesTheAggregateRepublish:
             seam._close_standalone_databases = _noop_async
             seam._producer = _CapturingProducer()
             assert isinstance(runner, CoalescingProjectionBase)
-            runner._coalescer.window_s = 30.0
             correlation_id = str(uuid4())
             data = _real_delegation_completed_payload(
                 correlation_id=correlation_id, tenant_id="beta-business-proof"
@@ -1324,6 +1336,7 @@ class TestRuntimeDeliveryCoalescesTheAggregateRepublish:
             )
 
             await runner.close_runtime_resources()
+            assert asked == ["delegation_aggregate_republish"]
             assert {topic for topic, _key, _value in published} >= expected
             expected_tenant = str(resolve_tenant_uuid("beta-business-proof"))
             for topic, key, value in published:
