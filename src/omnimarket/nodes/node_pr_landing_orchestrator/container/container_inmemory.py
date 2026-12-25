@@ -7,6 +7,12 @@ The handler never constructs the store itself: it takes the one this module bind
 
 from __future__ import annotations
 
+from omnimarket.nodes.node_pr_arm_gate_compute.handlers.handler_arm_gate import (
+    HandlerPrArmGate,
+)
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.ports import (
+    ProtocolPrLandingArmGate,
+)
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.row_store import (
     InMemoryPrLandingRowStore,
 )
@@ -23,3 +29,8 @@ def bind_row_store() -> InMemoryPrLandingRowStore:
 def bind_reducer() -> HandlerPrLandingReducer:
     """Bind the pure node_pr_landing_reducer handler; the orchestrator handler never builds it itself (OMN-23600)."""
     return HandlerPrLandingReducer()
+
+
+def bind_arm_gate() -> ProtocolPrLandingArmGate:
+    """Bind the pure arm gate for revalidation of recovered dispatches."""
+    return HandlerPrArmGate()

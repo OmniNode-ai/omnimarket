@@ -38,6 +38,15 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/delegation -q -k harness_pin_without_sign_in_refused --no-cov"
         cwd: "."
+  - id: "dod-omn28300-refusal-reaches-the-caller"
+    description: "The refusal reaches the caller as refused before dispatch and names the backend, not as a validation error."
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation -q -k harness_pin_without_sign_in_refused_reaches_the_caller --no-cov"
+        cwd: "."
   - id: "dod-omn28300-signed-in-host"
     description: "A pin runs on a declared signed-in host and is not published to a runtime declared signed out."
     source: "manual"

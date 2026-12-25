@@ -637,6 +637,7 @@ def cloud_delegate(
         onex cloud delegate "summarize this changelog for the team"
         onex cloud delegate "write a retry helper" --task-type code_generation --max-tokens 2048
     """
+    cloud_credential.refuse_own_models_only()
     resolved_base_url, api_key = _resolve_credential(
         onex_home=onex_home, base_url=base_url, api_key_file=api_key_file
     )
@@ -654,8 +655,7 @@ def cloud_delegate(
     transport_factory = _transport_factory_from_context(ctx)
 
     if timeout is None:
-        declared_bound = read_declared_completion_bound()
-        budget_seconds = declared_bound.max_wall_seconds
+        budget_seconds = read_declared_completion_bound().max_wall_seconds
         budget_source = (
             "the completion bound declared by node_delegation_orchestrator and "
             "enforced by the runtime"

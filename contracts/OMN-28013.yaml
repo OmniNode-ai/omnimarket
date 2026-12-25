@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28013"
+title: "The lab hook forwarder posts several batches at once, sends a large record alone and takes its limits from the settings store"
+summary: >-
+  This change delivers AC3 in code: sender lanes posting side by side, a record larger than one batch posted alone and unchanged, records
+  parked as too large taken back once they can be sent, and no limit written in code. A record whose own door body is larger than the
+  door's byte limit is still parked; no client change can send it unchanged. AC1 and AC2 belong to the deployment repository and are not
+  delivered here.
+delivers: ["AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28013-ac3-send-rate:
+      - label: AC3
+        criterion_hash: "402ccaf863046b2a392ceacf8b5cd619f96fadc35afb6aafc89492799f6bbc1c"
+        proposed_by: lane=q-hookrate28013-0135
+requirements:
+  - id: "req-omn28013-send-rate"
+    statement: "the lab hook forwarder keeps up with a machine's events and a record larger than one batch arrives unchanged"
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: under the lab route the hook forwarder confirms at least 400 events a minute with its outbox at 0, and a record larger than one batch arrives unchanged -- falsifier: a measured run on the lab that confirms fewer than 400 a minute, ends with a record in the outbox, or parks a large record"
+evidence_requirements:
+  - kind: "tests"
+    description: "The number of posts the settings name are in flight together, a large record arrives byte for byte, and a refused one is parked."
+    command: "uv run pytest tests/unit/nodes/node_hook_cloud_forward_effect/test_forward_send_rate_omn28013.py -q --no-cov"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28013-ac3-send-rate"
+    description: >-
+      The forwarder tick has the configured number of posts in flight together, sends a record larger than one batch alone and byte for
+      byte, parks one the door refuses for size, and takes a parked record back once it fits. Fails at the merge base. This is also the
+      deploy-gate evidence: the change adds no topic, migration or image, and these tests run at the checkout on a hosted runner.
+    source: "manual"
+    binds_ac: ["AC3"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_hook_cloud_forward_effect/test_forward_send_rate_omn28013.py tests/unit/nodes/node_hook_cloud_forward_effect/test_handler_hook_cloud_forward.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28013-integration-proof"
+    description: >-
+      Run the send-rate test on a lab host at the pushed head; the local Done gate runs this check, which binds no acceptance criterion.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28013 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_hook_cloud_forward_effect/test_forward_send_rate_omn28013.py -q --no-cov"
+        cwd: "."

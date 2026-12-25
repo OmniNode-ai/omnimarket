@@ -72,7 +72,7 @@ def overlay(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
         yaml.safe_dump({"execution_budgets": {TASK_CLASS: entry}}), encoding="utf-8"
     )
     monkeypatch.setenv(OVERLAY_ROOTS_ENV, str(tmp_path))
-    return f"overlay:{path}#execution_budgets.{TASK_CLASS}"
+    return f"overlay:settings_store:delegation_budgets#execution_budgets.{TASK_CLASS}"
 
 
 class _RuntimeKilled(BaseException):
