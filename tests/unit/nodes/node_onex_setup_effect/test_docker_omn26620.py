@@ -84,8 +84,9 @@ async def test_docker_plain_names(size: tuple[int, int]) -> None:
             assert lines[2].startswith("│  ")
         info = " ".join(text_in(made, right).replace("│", "").split())
         assert "You don't need this to delegate." in info
+        # Amended 2026-12-24 (OMN-26620 AC223): the services as the page names them; the history is not kept there.
         assert (
-            "Start it to keep task history and events on this computer instead of OmniNode's cloud."
+            "It runs a message server and a database on this computer, for teams that host OmniNode themselves. Your tasks work the same without it."
             in info
         )
         assert "Needs Docker running." in info
@@ -93,7 +94,7 @@ async def test_docker_plain_names(size: tuple[int, int]) -> None:
         offsets = []
         for name, status in (
             ("Database", "● Ready"),
-            ("Event bus", "○ Starting"),
+            ("Message server", "○ Starting"),
             ("Worker", "○ Stopped"),
         ):
             row = next(line for line in rows if name in line)
@@ -164,7 +165,7 @@ async def test_docker_s_starts_and_stops(monkeypatch) -> None:
         assert ("stack", "stop", "--json") in backend.calls
         assert "○ Stopped" in screen_text(made)
         assert "Database" in screen_text(made)
-        assert "Event bus" in screen_text(made)
+        assert "Message server" in screen_text(made)
         await pilot.press("enter")
         await settle(pilot)
         assert "Stack started successfully." in screen_text(made)
@@ -359,7 +360,8 @@ async def test_engine_error_names_its_fix(engine_error, size):
 @pytest.fixture
 def failed_start(monkeypatch):
     async def failed(cmd):
-        return 1, "Event bus could not start. token=fixture-value", "Database started."
+        said = "Message server could not start. token=fixture-value"
+        return 1, said, "Database started."
 
     monkeypatch.setattr(cli_stack, "run_compose", failed)
 
@@ -376,7 +378,7 @@ async def test_failed_start_retains_both_streams(failed_start):
         await pilot.press("enter")
         await settle(pilot)
         assert "Database started." in screen_text(made)
-        assert "Event bus could not start." in screen_text(made)
+        assert "Message server could not start." in screen_text(made)
         assert "fixture-value" not in screen_text(made)
 
 

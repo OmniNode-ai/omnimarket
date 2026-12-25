@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from omnimarket.handlers.task_context import Exchange, TaskContext
+from omnimarket.handlers.task_context import Exchange, TaskContext, with_texts
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 
 __all__ = ["Sending", "Talk", "asked"]
@@ -51,7 +51,8 @@ class Sending:
         """What a follow-up goes on from once ``at`` gave ``answer``."""
         before = self.talk.answers if self.follows else ()
         same = not before or at == self.talk.answered_at
-        return Talk((*before, Exchange(self.task, answer)), cloud, at if same else "")
+        now = Exchange(with_texts(self.task, self.along), answer)
+        return Talk((*before, now), cloud, at if same else "")
 
 
 def asked(typed: str) -> tuple[str, bool]:
