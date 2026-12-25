@@ -4,6 +4,7 @@
 
 The waker starts one agent turn for a message addressed to the agent and sends the answer back. Every name and
 limit comes from the ``agent_wake`` block of the node contract, overridden by the file ``--settings`` names.
+A message whose sender did not verify starts no turn, whatever ``accept_legacy`` says.
 """
 
 from __future__ import annotations
@@ -66,6 +67,7 @@ class ModelAgentWakeConfig(BaseModel):
 
 class EnumAgentWakeRefusal(StrEnum):
     SENDER_NOT_ALLOWED = "sender_not_allowed"
+    UNVERIFIED_SENDER = "unverified_sender"
     NOT_A_WAKE_KIND = "not_a_wake_kind"
     TOO_LONG = "too_long"
     EXCHANGE_LIMIT = "exchange_limit"

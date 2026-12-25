@@ -364,6 +364,8 @@ def test_load_and_read_count_both_sides_and_a_plan_without_settings_is_refused(
                 "reason": "the PR watcher snapshot holds no head of omnibase_core#7",
             }
         ],
+        # No ticket read command answers here, so no line was checked for doubled labels (OMN-28357).
+        "doubled_labels_unread": ["q-a", "q-b", "q-c", "q-d"],
     }
     assert _run(["queue-read", *root], store, {}) == 0
     assert json.loads(capsys.readouterr().out) == {"counts": {"held": 4}}

@@ -1550,7 +1550,6 @@ src/omnimarket/nodes/node_pr_landing_liveness_read_effect/__init__.py 1
 src/omnimarket/nodes/node_pr_landing_liveness_read_effect/handlers/handler_pr_landing_liveness_read.py 1
 src/omnimarket/nodes/node_pr_landing_orchestrator/handlers/handler_pr_landing_orchestrator.py 10
 src/omnimarket/nodes/node_pr_landing_orchestrator/orchestration/contract_config.py 1
-src/omnimarket/nodes/node_pr_landing_orchestrator/orchestration/gate_facts_reader.py 1
 src/omnimarket/nodes/node_pr_landing_orchestrator/orchestration/head_checks.py 1
 src/omnimarket/nodes/node_pr_landing_orchestrator/orchestration/ports.py 2
 src/omnimarket/nodes/node_pr_landing_snapshot_effect/__init__.py 1

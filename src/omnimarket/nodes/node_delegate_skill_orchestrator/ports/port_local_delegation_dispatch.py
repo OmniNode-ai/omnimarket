@@ -176,6 +176,7 @@ from omnimarket.handlers.handler_capability_start import (
     resolve_capability_cell_reader,
 )
 from omnimarket.handlers.handler_size_band_measurement import measure_size_band
+from omnimarket.handlers.judge_measured_counts import with_measured_counts
 from omnimarket.handlers.local_snapshot_publisher import (
     LocalEvidenceNoRepublishPublisher as _LocalEvidenceNoRepublishPublisher,
 )
@@ -6850,8 +6851,12 @@ class LocalDelegationDispatchPort:
         selected = select_independent_judge(producer_model_id, load_bifrost_backends())
         if selected is None:
             return None
-        system_prompt, user_prompt = render_judge_prompt(
-            instruction="", source=source, answer=answer, task_type=task_type
+        system_prompt, user_prompt = with_measured_counts(
+            render_judge_prompt(
+                instruction="", source=source, answer=answer, task_type=task_type
+            ),
+            source=source,
+            task_type=task_type,
         )
         call = ModelAnswerJudgeCall(
             backend_id=str(selected["backend_id"]),

@@ -34,7 +34,7 @@ READERS = frozenset({"load_store_setting", "load_structured_overlay"})
 DECIDES_WORDS = frozenset({"no-row-yet", "before-the-store", "protected"})
 
 # The entry counts may fall and may not rise. A new reader gets a settable_settings row, never an entry.
-MAX_RECORDS = 287
+MAX_RECORDS = 283
 MAX_UNRESOLVED = 45
 
 
