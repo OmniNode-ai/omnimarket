@@ -131,12 +131,6 @@ runtime_dispatch:
     command: onex run-node node_ci_watch --input '<request json>' --timeout <seconds>
     owner: OmniNode Platform Team
 
-# contract-lab-surface does not read the declared start above yet. The named criterion makes it read and verify such a
-# declaration, and takes this block out again (OMN-28118).
-caller_owed:
-  ticket: OMN-28363
-  criterion: AC4
-
 # OMN-18013 -- explicit SINK declaration (contract topic graph closure).
 # No node contract subscribes to these; they leave the ONEX node graph here.
 externally_consumed_topics:

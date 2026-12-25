@@ -889,6 +889,7 @@ repos:
       # (or anything but FOUND). Scoped to change contracts; contracts with no
       # `provisioning:` cell pass without a read. The refusal controls run in CI with
       # the tests/handlers shard.
+      # before-writing: a ticket contract that declares provisioning: lists only {key, read_command} entries, and each read command answers FOUND on its first line
       - id: provisioning-ratchet
         name: Declared store keys are provisioned on the target (OMN-27465)
         language: system
@@ -2094,6 +2095,7 @@ repos:
 
       # OMN-17427: every ticket contract loads as omnibase_core's ModelTicketContract.
       # SYNC with ci.yml "Contract Compliance Check" and contract-validation.yml.
+      # before-writing: the ticket contract loads as omnibase_core ModelTicketContract: a dod_evidence id is at most 50 characters, and delivers names only criteria a dod_evidence item binds
       - id: ticket-contract-schema
         name: Ticket contracts load as omnibase_core ModelTicketContract (OMN-17427)
         language: system

@@ -79,6 +79,11 @@ requirements:
     acceptance:
       - id: "AC30"
         statement: "AC30: isolated: a lab host that stops answering raises an alarm from any observer host that runs the check, with no metrics server and no other host state -- falsifier: uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_host_down_omn28167.py -q in omnimarket fails at the merge base and passes on the change"
+  - id: "req-omn28167-volume-walk-kept"
+    statement: "A lab host's disk reading does not read every finished lab run again on each run."
+    acceptance:
+      - id: "DoD1"
+        statement: "DoD1: isolated: the disk watermark keeps the walk of a lab_run folder no process holds, walks it again when it is held or its top levels change, and its unit reads at the idle io class -- falsifier: uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_lab_run_walk_kept_omn28167.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -244,4 +249,12 @@ dod_evidence:
           tests/nodes/node_host_installer_net_units/test_host_net_units_service_slice.py
           tests/nodes/node_failure_alarm_router_effect/test_host_unit_restarts_omn28167.py tests/nodes/node_host_installer_net_units/test_host_net_units_card_budget_omn28167.py
           tests/nodes/node_host_installer_net_units/test_host_net_units_service_dropin_omn28167.py -q --no-cov
+        cwd: "."
+  - id: "dod-omn28167-volume-walk-kept"
+    description: "A finished run folder is walked once; a held or changed one again; the unit reads at the idle io class."
+    source: "manual"
+    binds_ac: ["DoD1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_lab_run_walk_kept_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."
