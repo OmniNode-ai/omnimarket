@@ -19,6 +19,10 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_chain_can
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_consumer_live import (
     ModelTopicConsumers,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_queue_wait import (
+    ModelDelegationPickupPage,
+    ModelDelegationReceiptReading,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_effects_held import (
     ModelEffectsGroupReading,
     ModelEscalationBrief,
@@ -111,6 +115,24 @@ class ProtocolTopicConsumerReader(Protocol):
     def read(self, topic: str, owner: str) -> ModelTopicConsumers:
         """How many groups are listed, and the owner's groups on the topic with their members, or raise TopicConsumersUnreadableError."""
         ...
+
+
+class DelegationReceiptsUnreadableError(Exception):
+    """The delegation runs directory could not be listed; the message names it and the cause's type."""
+
+
+class ProtocolDelegationReceiptSource(Protocol):
+    def recent(self, since: float) -> Sequence[ModelDelegationReceiptReading]:
+        """The receipts modified at or after ``since`` (epoch seconds), or raise DelegationReceiptsUnreadableError."""
+
+
+class DelegationPickupUnreadableError(Exception):
+    """The delegation runs of the window could not be read; the message names only the kind of failure."""
+
+
+class ProtocolDelegationPickupSource(Protocol):
+    def read(self, since: datetime) -> ModelDelegationPickupPage:
+        """The newest delegation runs of every machine, back to ``since`` where one page reaches, or raise."""
 
 
 class EffectsGroupReadError(Exception):
