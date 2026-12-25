@@ -15,6 +15,7 @@ import yaml
 
 from omnimarket.nodes.node_topic_archive_effect.handlers.handler_topic_archive import (
     HandlerTopicArchive,
+    contract_source_topics,
 )
 from omnimarket.topic_archive.codec import (
     decode_lines,
@@ -176,6 +177,62 @@ async def test_request_encryption_requirement_refuses_plaintext() -> None:
     ).handle(ModelTopicArchiveRequest(topics=[T], require_encryption=True))
     assert result.verdict is EnumArchiveVerdict.REFUSED
     assert sink.objects == {}
+
+
+FULL_TEXT_TOPICS = [
+    "onex.evt.omniclaude.hook-event.v1",
+    "onex.cmd.omniintelligence.content-captured.v1",
+]
+
+
+@pytest.mark.parametrize("requested", FULL_TEXT_TOPICS)
+async def test_full_text_capture_topics_refuse_a_plaintext_cipher(
+    requested: str,
+) -> None:
+    declared = contract_source_topics()
+    assert set(FULL_TEXT_TOPICS) <= set(declared)
+    reader = FakeTopic({t: [rec(t, 1, DAY1, b"full text")] for t in declared})
+    sink = MemorySink()
+    result = await HandlerTopicArchive(
+        reader=reader, sink=sink, cipher=NoArchiveCipher()
+    ).handle(ModelTopicArchiveRequest(topics=[requested]))
+    assert result.verdict is EnumArchiveVerdict.REFUSED
+    assert sink.objects == {}
+    assert reader.reads == 0
+
+
+async def test_full_text_capture_topics_archive_with_a_cipher() -> None:
+    reader = FakeTopic({t: [rec(t, 1, DAY1, b"full text")] for t in FULL_TEXT_TOPICS})
+    result = await HandlerTopicArchive(
+        reader=reader, sink=MemorySink(), cipher=XorCipher()
+    ).handle(ModelTopicArchiveRequest(topics=FULL_TEXT_TOPICS))
+    assert result.verdict is EnumArchiveVerdict.VERIFIED
+    assert [f.manifest.topic for f in result.files] == FULL_TEXT_TOPICS
+
+
+async def test_default_plaintext_request_leaves_out_the_full_text_topics() -> None:
+    declared = contract_source_topics()
+    reader = FakeTopic({t: [rec(t, 1, DAY1, b"full text")] for t in declared})
+    result = await HandlerTopicArchive(
+        reader=reader, sink=MemorySink(), cipher=NoArchiveCipher()
+    ).handle(ModelTopicArchiveRequest())
+    assert result.verdict is EnumArchiveVerdict.VERIFIED
+    assert result.topics == [t for t in declared if t not in FULL_TEXT_TOPICS]
+    assert {f.manifest.topic for f in result.files} == set(result.topics)
+    assert all(t in result.detail for t in FULL_TEXT_TOPICS)
+
+
+def test_daily_lab_schedule_is_declared_encrypted_with_no_key_value() -> None:
+    text = (NODES / "node_topic_archive_effect" / "contract.yaml").read_text()
+    contract = yaml.safe_load(text)
+    schedule = contract["schedule"]
+    assert schedule["cadence"]["on_calendar"].startswith("*-*-* ")
+    assert schedule["sink"] == "local_dir"
+    assert schedule["cipher"] == "age-x25519"
+    sink = contract["config"]["topic_archive"]["sinks"][schedule["sink"]]
+    assert schedule["recipient_ref"] == sink["age_recipient_ref"]
+    assert "age1" not in text
+    assert "AGE-SECRET-KEY" not in text
 
 
 async def test_day_filter_archives_only_requested_days() -> None:
