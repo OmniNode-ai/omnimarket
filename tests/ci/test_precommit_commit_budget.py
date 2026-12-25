@@ -254,9 +254,6 @@ MOVED: Mapping[str, Home] = {
             "--delta-mode",
         ),
     ),
-    "canonical-file-shape": Home(
-        "ci.yml", "canonical-file-shape", ("--rules file-shape",)
-    ),
     "check-url-authority": Home(
         "url-authority-gate.yml",
         "url-authority-gate",

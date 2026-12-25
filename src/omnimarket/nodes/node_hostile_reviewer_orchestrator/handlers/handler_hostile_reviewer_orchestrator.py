@@ -568,6 +568,14 @@ class HandlerHostileReviewerOrchestrator:
                 f"{parsed.error_message}",
                 served.provenance,
             )
+        if not parsed.findings and parsed.dropped_items:
+            return (
+                model_key,
+                [],
+                f"unparseable review output: none of {parsed.dropped_items} "
+                "array item(s) is a finding",
+                served.provenance,
+            )
         return model_key, list(parsed.findings), None, served.provenance
 
     async def _build_prompt(

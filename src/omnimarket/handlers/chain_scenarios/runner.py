@@ -15,8 +15,10 @@ break is injected at that same seam (a dropped terminal publish, a rewritten
 correlation id) or at the reducer-state binding (a skipped update), never in the test.
 
 A handler that answers with several events sends each in an envelope. The event judged is
-the envelope's payload; the correlation id on the envelope and the one in the payload must
-both be the chain's.
+the envelope's payload. The correlation id on the envelope must be the chain's. An id in
+the payload is kept beside it: it is a node's own id when the case states it, and must be
+the chain's otherwise. The dropped-terminal break also drops the last topic the case
+states, so a case that ends on a command is broken too.
 
 The ledger failure row and the reading come from the observation relay below. It is the
 reference of the observability contract: any event that matches a declared failure
@@ -50,6 +52,7 @@ from omnibase_core.enums.enum_chain_scenario_fault_kind import (
     EnumChainScenarioFaultKind,
 )
 from omnibase_core.enums.enum_chain_scenario_reading import EnumChainScenarioReading
+from omnibase_core.enums.enum_execution_shape import EnumMessageCategory
 from omnibase_core.models.contracts.subcontracts.model_chain_scenario_case import (
     ModelChainScenarioCase,
 )
@@ -281,9 +284,11 @@ class ChainScenarioNode:
         injected_break: EnumChainScenarioBreak | None,
     ) -> ModelChainScenarioRun:
         scenario = self.scenario
-        terminal_topics = {scenario.success_topic} | {
-            f.topic for f in scenario.failures
-        }
+        terminal_topics = (
+            {scenario.success_topic}
+            | {f.topic for f in scenario.failures}
+            | {event.topic for event in case.expected_events[-1:]}
+        )
         bus = _SeamBus(create_bus(self.overlay))
         original_publish = bus.deliver
         done = asyncio.Event()
@@ -327,6 +332,12 @@ class ChainScenarioNode:
                 (i for i in ids if i != correlation),
                 correlation if ids else seen_correlation,
             )
+            enveloped = [
+                str(c.get("correlation_id")) for c in carriers if c is envelope
+            ]
+            stated_in_payload = (
+                str(payload.get("correlation_id")) if source == "payload" else None
+            )
             failure = next(
                 (
                     f.name
@@ -340,6 +351,8 @@ class ChainScenarioNode:
                     topic=topic,
                     payload=payload,
                     correlation_id=carried,
+                    envelope_correlation_id=next(iter(enveloped), None),
+                    payload_correlation_id=stated_in_payload,
                     correlation_source=source,
                     failure=failure,
                 )
@@ -429,6 +442,13 @@ class ChainScenarioNode:
             ),
             handler_error=handler_error[0] if handler_error else None,
             timed_out=timed_out,
+            command_topics=tuple(
+                topic
+                for topic in (self.contract.get("event_bus") or {}).get(
+                    "publish_topics", ()
+                )
+                if EnumMessageCategory.from_topic(topic) is EnumMessageCategory.COMMAND
+            ),
         )
 
 

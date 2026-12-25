@@ -65,7 +65,9 @@ judge_prompt_by_task_class:
 
       REVIEW:
       {answer}
-  # OMN-28295: every other text class. The judge checks every rule the request
+  # OMN-28295: every other text class but summarization, which keeps the answer
+  # gate contract's prompt: the prompt below rejected 14 of 101 good recorded
+  # summaries against 3, and caught 1 of 19 bad ones against 2. The judge checks every rule the request
   # states, word counts and exclusions included, then the content. Measured
   # 2026-12-25 on gemini-2.5-flash: it rejects more good answers than the
   # answer gate contract's own prompt, and its own word and sentence counts are
@@ -103,6 +105,16 @@ judge_prompt_by_task_class:
 
       ANSWER:
       {answer}
+    # Sent only when the source holds texts delimited by <<< and >>> lines: a
+    # program counts their words and the judge applies the request's rule.
+    measured_counts:
+      system: >-
+        The MEASURED block after the ANSWER gives the word count of each
+        delimited text in the SOURCE, counted by a program. Those counts are
+        exact: use them in place of your own. For every text a word rule
+        applies to, compare its MEASURED number with the rule's range and
+        reject the answer if its verdict for that text disagrees.
+      header: "MEASURED (word counts of the delimited texts in SOURCE):"
   code_review: *stated_rules
   complex_reasoning: *stated_rules
   context_compaction: *stated_rules
@@ -115,7 +127,6 @@ judge_prompt_by_task_class:
   planning: *stated_rules
   reasoning: *stated_rules
   research: *stated_rules
-  summarization: *stated_rules
   tail_summary: *stated_rules
 
 # Model families, matched as lower-case substrings of the concrete model id, in
