@@ -55,21 +55,34 @@ class ModelDbStandbyPorts(NamedTuple):
     streaks: Callable[[Path], ProtocolGrowthStreakStore]
 
 
-def db_standby_ports(
-    overlay: ModelLabAlarmOverlay,
-) -> ModelDbStandbyPorts:
-    """The store and the primary on the runtime backends, unread fixtures in memory."""
-    if overlay.bus.backend == "inmemory":
-        return ModelDbStandbyPorts(
-            InMemoryDbStandbySettings(),
-            InMemoryDbPrimaryReader(),
-            lambda _path: InMemoryGrowthStreaks(),
-        )
+def _inmemory_ports() -> ModelDbStandbyPorts:
+    return ModelDbStandbyPorts(
+        InMemoryDbStandbySettings(),
+        InMemoryDbPrimaryReader(),
+        lambda _path: InMemoryGrowthStreaks(),
+    )
+
+
+def _runtime_ports() -> ModelDbStandbyPorts:
     return ModelDbStandbyPorts(
         StoreDbStandbySettings(),
         PostgresDbPrimaryReader(),
         lambda path: FileGrowthStreaks(Path(path)),
     )
+
+
+_PORT_BUILDERS: dict[str, Callable[[], ModelDbStandbyPorts]] = {
+    "inmemory": _inmemory_ports,
+    "runtime": _runtime_ports,
+    "runtime_admin": _runtime_ports,
+}
+
+
+def db_standby_ports(
+    overlay: ModelLabAlarmOverlay,
+) -> ModelDbStandbyPorts:
+    """The store and the primary on the runtime backends, unread fixtures in memory."""
+    return _PORT_BUILDERS[overlay.bus.backend]()
 
 
 def run_db_standby(
