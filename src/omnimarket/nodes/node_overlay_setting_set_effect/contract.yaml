@@ -270,6 +270,25 @@ settable_settings:
     path: lane_miss_fill_max
     document_model: "omnimarket.nodes.node_github_repo_gateway_effect.models.model_job_log_cache:ModelJobLogCachePolicy"
     first_document: {}
+  # OMN-28290: the lab alarm's delivery settings, where the repeat interval and the owner routes are set. Write
+  # repeat_interval_minutes only after every reader of the document runs a build that knows the key.
+  - overlay_id: node_lab_alarm_deliver_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_lab_alarm_deliver_effect.overlay:ModelDeliveryOverlay"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_lab_alarm_deliver_effect
+    loader_asserted: false
+    key: repeat_interval_minutes
+    path: repeat_interval_minutes
+    document_model: "omnimarket.nodes.node_lab_alarm_deliver_effect.overlay:ModelDeliveryOverlay"
+  - overlay_id: node_lab_alarm_deliver_effect
+    loader_asserted: false
+    key: owner_routes
+    path: owner_routes
+    document_model: "omnimarket.nodes.node_lab_alarm_deliver_effect.overlay:ModelDeliveryOverlay"
   # OMN-23936: the repository whose scheduled chain canary the delegation-chain-canary alarm reads. The canary moved to another
   # repository and the alarm kept reading the switched-off copy; the first record is set as the whole ``document``.
   - overlay_id: node_lab_alarm
