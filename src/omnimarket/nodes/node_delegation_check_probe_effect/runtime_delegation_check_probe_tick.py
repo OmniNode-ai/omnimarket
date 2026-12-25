@@ -244,6 +244,15 @@ def check_line(result: ModelDelegationCheckResult) -> str:
     )
 
 
+def missing_lines(result: ModelDelegationCheckResult) -> list[str]:
+    """One journal line per part a check could not be read without: the check reads red and the part is named (OMN-28022)."""
+    return [
+        f"check={result.check_id} result=red missing={p.name} reason={' '.join(p.detail.split())}"
+        for p in result.preconditions
+        if not p.present
+    ]
+
+
 def _write_atomically(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     held = path.with_suffix(path.suffix + ".tmp")
@@ -550,7 +559,7 @@ def main(
     }
     _write_atomically(evidence_path, json.dumps(readings, sort_keys=True) + "\n")
     for r in results:
-        sys.stdout.write(check_line(r) + "\n")
+        sys.stdout.write("\n".join([check_line(r), *missing_lines(r)]) + "\n")
         if not r.emitted:
             sys.stderr.write(
                 f"{NODE}: check={r.check_id} NOT PUBLISHED correlation_id={r.correlation_id}\n"
