@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import subprocess
 from collections.abc import Sequence
+from typing import Any
 
 from omnimarket.handlers.ledger_row_grammar import parse_row
 from omnimarket.models.silent_failure_alarm.model_daily_backup_alarm import (
@@ -21,6 +22,9 @@ from omnimarket.models.silent_failure_alarm.model_failed_units_alarm import (
 )
 from omnimarket.models.silent_failure_alarm.ticket_cell import ticket_cell
 
+from ..models.model_silent_failure_alarm_options import (
+    ModelSilentFailureAlarmOptions,
+)
 from .alarm_io import one_line
 
 #: One class per host: the name carries the host, so one host's open alarm never holds another's back.
@@ -135,6 +139,59 @@ def decide_failed_units(
         friction_cells=cells,
         alert_text=f"FAILED UNITS {finding}; fix: {_UNITS_FIX}",
     )
+
+
+def observe_failed_units(
+    options: ModelSilentFailureAlarmOptions, warnings: list[str]
+) -> tuple[str, tuple[str, ...] | None, ModelFailedUnitsResult]:
+    """This host's alarm class, its failed units and their decision; an unreadable list adds a warning."""
+    units, problem = read_failed_units(
+        options.failed_units_command, options.hook_events_timeout_seconds
+    )
+    if problem:
+        warnings.append(
+            f"silent_failure_alarm: failed units could not be read: {problem}"
+        )
+    decision = decide_failed_units(
+        options.host_id or "unnamed",
+        units,
+        options.alarm_class_tickets.get(FAILED_UNITS),
+    )
+    return f"{FAILED_UNITS}-{options.host_id or 'unnamed'}", units, decision
+
+
+def track_open_alarm(
+    current: dict[str, Any] | None,
+    units: tuple[str, ...] | None,
+    options: ModelSilentFailureAlarmOptions,
+    healthy_reads: int,
+) -> tuple[tuple[str, ...], dict[str, Any], ModelFailedUnitsResult | None]:
+    """The newly failed units, the state the open alarm keeps, and the message that names only the new ones.
+
+    One alarm per unit and state change (OMN-28112): the open alarm holds the units it already said. ``units`` is None
+    for every other alarm and for an unreadable list, which changes nothing.
+    """
+    if units is None:
+        return (), {}, None
+    known = (current or {}).get("units")
+    absent = sorted(set(known) - set(units)) if isinstance(known, dict) else []
+    new, held = track_failed_units(
+        known,
+        units,
+        read_recovered_units(
+            options.unit_state_command, absent, options.hook_events_timeout_seconds
+        ),
+        healthy_reads,
+    )
+    fresh = None
+    if current is not None and new:
+        fresh = decide_failed_units(
+            options.host_id or "unnamed",
+            units,
+            options.alarm_class_tickets.get(FAILED_UNITS),
+            new=new,
+        )
+    return new, {"units": held} if held else {}, fresh
 
 
 def decide_daily_backup(
