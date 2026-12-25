@@ -17,8 +17,15 @@ from omnimarket.models.model_host_down import (
     ModelHostDownRequest,
 )
 from omnimarket.models.model_repo_write_io import ModelRepoWriteRunner
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_db_standby import (
+    ModelDbPrimaryReading,
+    ModelDbStandbySettings,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_chain_canary import (
     ModelCanaryRun,
+)
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_consumer_live import (
+    ModelTopicConsumers,
 )
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_queue_wait import (
     ModelDelegationPickupPage,
@@ -106,6 +113,16 @@ class ProtocolGrowthStreakStore(Protocol):
 class ProtocolRunRecordStore(Protocol):
     def append(self, record: Mapping[str, Any]) -> None:
         """Add one finished run to the record the floor reads, or raise RunRecordUnwritableError."""
+
+
+class TopicConsumersUnreadableError(Exception):
+    """The broker's consumer groups could not be read whole."""
+
+
+class ProtocolTopicConsumerReader(Protocol):
+    def read(self, topic: str, owner: str) -> ModelTopicConsumers:
+        """How many groups are listed, and the owner's groups on the topic with their members, or raise TopicConsumersUnreadableError."""
+        ...
 
 
 class DelegationReceiptsUnreadableError(Exception):
@@ -408,6 +425,20 @@ class ProtocolServedModelReader(Protocol):
         ...
 
 
+class DbStandbyUnreadableError(RuntimeError):
+    """The db-standby settings or the primary could not be read."""
+
+
+class ProtocolDbStandbySettingsSource(Protocol):
+    def read(self) -> ModelDbStandbySettings:
+        """The login and limits; raise DbStandbyUnreadableError when they cannot be read."""
+
+
+class ProtocolDbPrimaryReader(Protocol):
+    def read(self, settings: ModelDbStandbySettings) -> ModelDbPrimaryReading:
+        """One reading of the primary; raise DbStandbyUnreadableError when it cannot be read."""
+
+
 class ProtocolAlarmDelivery(Protocol):
     def handle(
         self, request: ModelLabAlarmDeliveryRequest
@@ -482,6 +513,7 @@ __all__ = [
     "CanaryRunsUnreadableError",
     "CensusUnreadableError",
     "ContainerUnreadableError",
+    "DbStandbyUnreadableError",
     "DevImageSourceUnreadableError",
     "EffectsGroupReadError",
     "GroupNeverCommittedError",
@@ -505,6 +537,8 @@ __all__ = [
     "ProtocolCaptureQueueDepth",
     "ProtocolCensusSource",
     "ProtocolContainerRestartReader",
+    "ProtocolDbPrimaryReader",
+    "ProtocolDbStandbySettingsSource",
     "ProtocolDeliveredShaSource",
     "ProtocolDevImageSource",
     "ProtocolDigestStore",
@@ -537,6 +571,7 @@ __all__ = [
     "ProtocolRunnerReader",
     "ProtocolSampleStore",
     "ProtocolServedModelReader",
+    "ProtocolTopicConsumerReader",
     "ProtocolUnitStateSource",
     "QueuedJobsUnreadableError",
     "ReceiptAbsentError",
@@ -549,5 +584,6 @@ __all__ = [
     "RunnersUnreadableError",
     "ServedModelsUnreadableError",
     "ShaUnresolvedError",
+    "TopicConsumersUnreadableError",
     "UnitStateUnreadableError",
 ]
