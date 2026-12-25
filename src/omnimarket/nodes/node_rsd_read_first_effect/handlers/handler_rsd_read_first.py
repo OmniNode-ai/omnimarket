@@ -4,8 +4,8 @@
 
 A run that executed a test's own handler in place of a node handler is not met either (``rsd_stand_in_watch``).
 Every doubt answers PROCEED: the job then does its work as it would have. So does a pass that could not prove the
-criterion: a line that places its test in another repository than the worktree's, and a command that selects a whole
-file or folder that neither a merged contract of the ticket nor a merged commit naming it ties to the work. A command is never given to a shell; it is
+criterion: a line that places its test in another repository than the worktree's, and, whatever its command selects,
+a criterion that the ticket's contract on the default branch does not bind, live, with the quoted words. A command is never given to a shell; it is
 split into an argv that must start with an allowed pytest runner and carry only the arguments listed here.
 A command written without backticks ends at the first word a pytest command cannot hold, and one that cannot be cut
 without doubt is not run. Every known spelling of pytest is run with an allowed runner, never with the written one.
@@ -349,7 +349,7 @@ def _git(worktree: Path, deadline: float, *args: str) -> str | None:
             env=scrub_git_location_env(),
             timeout=seconds,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
     return done.stdout.strip() if done.returncode == 0 else None
 
@@ -428,96 +428,56 @@ def _criterion_words(text: str, label: str) -> str:
     return words.strip(":-\u2013\u2014.;,(")
 
 
-def _contract_binds(document: str, criterion: _Criterion) -> bool:
-    """Whether a contract binds the label, live, and holds the quoted criterion's words for it."""
-    wanted = canonical_ac_label(criterion.label)
+def _refuse_unbound(
+    ticket: str, criterion: _Criterion, worktree: Path, deadline: float
+) -> None:
+    """Raise unless the contract at this head binds the label, live, and holds the quoted criterion's words for it."""
+    label = criterion.label
+
+    def doubt(cause: str) -> _ProceedError:
+        return _ProceedError(f"{label}: {cause}, so {_WOULD_NOT_PROVE}")
+
+    unbound = "no contract binds the requirement"
+    path = f"contracts/{ticket}.yaml"
+    listed = _git(worktree, deadline, "ls-tree", "--full-tree", "HEAD", "--", path)
+    if listed == "":
+        raise doubt(unbound)
+    document = _git(worktree, deadline, "show", f"HEAD:{path}") if listed else None
+    wanted = canonical_ac_label(label)
     try:
-        contract = yaml.safe_load(document)
+        contract = yaml.safe_load(document or "")
         items = [i for i in contract["dod_evidence"] if isinstance(i, dict)]
         retired = resolve_retirements(items).pairs
-        bound = any(
-            canonical_ac_label(str(raw)) == wanted
-            and (item["id"], wanted) not in retired
+        live = {
+            bound
             for item in items
             for raw in item.get("binds_ac") or ()
-        )
+            if (bound := canonical_ac_label(str(raw)))
+            and (item["id"], bound) not in retired
+        }
         held = [
             entry if isinstance(entry, str) else str(entry["statement"])
-            for requirement in contract["requirements"]
+            for requirement in contract.get("requirements") or ()
             for entry in requirement["acceptance"]
             if canonical_ac_label(entry if isinstance(entry, str) else str(entry["id"]))
             == wanted
         ]
     except (yaml.YAMLError, AttributeError, KeyError, TypeError, ValueError):
-        return False
-    words = _criterion_words(criterion.text, criterion.label)
-    return bool(wanted and words and bound and held) and all(
-        _criterion_words(one, criterion.label) == words for one in held
-    )
-
-
-def _ticket_changed(
-    ticket: str, paths: tuple[str, ...], worktree: Path, deadline: float
-) -> bool:
-    """Whether a commit of this head that names the ticket as a whole word changed a file the paths select."""
-    if not re.fullmatch(r"[A-Za-z]+-\d+", ticket):
-        return False
-    log = _git(
-        worktree,
-        deadline,
-        "-c",
-        "core.quotePath=false",
-        "log",
-        "--extended-regexp",
-        f"--grep=(^|[^A-Za-z0-9_]){ticket}($|[^A-Za-z0-9_])",
-        "--diff-merges=off",
-        "--diff-filter=d",
-        "--name-only",
-        "--relative",
-        "--format=",
-        "HEAD",
-    )
-    changed = (log or "").splitlines()
-    for path in paths:
-        selected = PurePosixPath(path).as_posix()
-        if not (worktree / path).is_dir():
-            if selected in changed:
-                return True
-            continue
-        folder = "" if selected == "." else f"{selected}/"
-        # A folder selects its test modules, not every file it holds.
-        for name in changed:
-            file = PurePosixPath(name).name
-            tested = file.startswith("test_") or file.endswith("_test.py")
-            if name.startswith(folder) and file.endswith(".py") and tested:
-                return True
-    return False
-
-
-def _refuse_unproven(
-    ticket: str,
-    criterion: _Criterion,
-    runners: tuple[tuple[str, ...], ...],
-    worktree: Path,
-    deadline: float,
-) -> None:
-    """Raise when a command selects a whole file or folder and nothing merged ties its pass to the criterion."""
-    whole = [
-        (command, paths)
-        for command in criterion.commands
-        if (paths := _whole_paths(command, runners))
-    ]
-    if not whole:
-        return
-    document = _git(worktree, deadline, "show", f"HEAD:contracts/{ticket}.yaml")
-    if document is not None and _contract_binds(document, criterion):
-        return
-    for command, paths in whole:
-        if not _ticket_changed(ticket, paths, worktree, deadline):
-            raise _ProceedError(
-                f"{criterion.label}: `{command}` selects a whole file or folder that no merged contract "
-                f"or commit of {ticket} ties to it, so {_WOULD_NOT_PROVE}"
-            )
+        raise doubt("the contract could not be read") from None
+    if wanted not in live:
+        others = ", ".join(sorted(live))
+        raise doubt(
+            f"the contract binds only other requirements ({others})"
+            if others
+            else unbound
+        )
+    words = _criterion_words(criterion.text, label)
+    if (
+        not words
+        or not held
+        or any(_criterion_words(one, label) != words for one in held)
+    ):
+        raise doubt("the contract holds other words for it")
 
 
 def _argv(
@@ -701,7 +661,7 @@ class HandlerRsdReadFirst:
                     )
                     for command in (_as_run(c, allowed) for c in criterion.commands)
                 ]
-                _refuse_unproven(request.ticket, criterion, allowed, worktree, deadline)
+                _refuse_unbound(request.ticket, criterion, worktree, deadline)
             with tempfile.TemporaryDirectory(prefix="rsd-read-first-") as scratch:
                 plugin = resources.files(_PACKAGE).joinpath(f"{_WATCH_PLUGIN}.py")
                 Path(scratch, f"{_WATCH_PLUGIN}.py").write_bytes(plugin.read_bytes())
