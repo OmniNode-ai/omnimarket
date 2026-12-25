@@ -32,6 +32,8 @@ dod_evidence:
     description: >-
       A planted contract that marks a sent command topic as read elsewhere, with no reader, is refused; the same with a reader
       passes; an event topic passes; a new or stale list entry is refused; this repository's contracts agree with the list.
+      Deploy-gate evidence, read from the checked-out head: the new compute node declares its command topic and is
+      registered as a node entry point. No migration or image is added.
     source: "manual"
     binds_ac: ["AC3"]
     execution_scope: "hosted_and_local"
@@ -39,6 +41,10 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/validators/test_contract_topic_graph.py -q -k command_topic_without_reader --no-cov -p no:randomly"
         cwd: "."
+      - check_type: "command"
+        check_value: "grep -F 'node_command_topic_reader_check_compute = ' pyproject.toml"
+      - check_type: "command"
+        check_value: "grep -F 'command_topic: onex.cmd.omnimarket.command-topic-reader-check-requested.v1' src/omnimarket/nodes/node_command_topic_reader_check_compute/contract.yaml"
   - id: "dod-omn28278-ceiling-shrinks-with-the-list"
     description: >-
       The ceiling of the list holds only pairs that are still listed, so an entry that was removed cannot come back; an entry
@@ -50,18 +56,6 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/validators/test_contract_topic_graph.py -q -k 'command_topic_without_reader_ceiling or command_topic_without_reader_entry' --no-cov -p no:randomly"
         cwd: "."
-  - id: "dod-omn28278-deploy-head-content"
-    description: >-
-      Deploy-gate evidence, read from the checked-out head: the new compute node declares its command topic and is registered
-      as a node entry point. No migration or image is added.
-    source: "manual"
-    binds_ac: ["AC3"]
-    execution_scope: "hosted_and_local"
-    checks:
-      - check_type: "command"
-        check_value: "grep -F 'node_command_topic_reader_check_compute = ' pyproject.toml"
-      - check_type: "command"
-        check_value: "grep -F 'command_topic: onex.cmd.omnimarket.command-topic-reader-check-requested.v1' src/omnimarket/nodes/node_command_topic_reader_check_compute/contract.yaml"
   - id: "dod-omn28278-integration-proof"
     description: >-
       At the pushed revision a lab host runs the planted cases and the list comparison of this repository through the dev lab
