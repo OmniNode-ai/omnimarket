@@ -160,7 +160,10 @@ def main(
         "--query", required=True, choices=[q.value for q in EnumReaderQuery]
     )
     parser.add_argument("--lane")
-    parser.add_argument("--ticket")
+    parser.add_argument(
+        "--ticket",
+        help="an open-rulings read: its ticket; a rows read: keep the rows naming this ticket",
+    )
     parser.add_argument("--parity", action="store_true")
     parser.add_argument("--window-hours", type=int)
     parser.add_argument(

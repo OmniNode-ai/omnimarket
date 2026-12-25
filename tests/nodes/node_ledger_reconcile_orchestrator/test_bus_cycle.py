@@ -60,7 +60,6 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         f"open({str(appended)!r}, 'a').write(json.dumps([sys.argv[1:], sys.stdin.read()]) + '\\n')\n"
     )
     monkeypatch.setenv("OMNI_HOME", str(registry))
-    monkeypatch.delenv("ONEX_LEDGER_PATH", raising=False)
     monkeypatch.setattr(adapters, "read_ledger_rows_via_node", rows_over_the_bus)
     monkeypatch.setenv(adapters.OVERLAY_ENV, str(overlay))
     monkeypatch.setenv(

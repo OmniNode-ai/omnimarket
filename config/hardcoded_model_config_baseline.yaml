@@ -1955,18 +1955,6 @@ entries:
     content_sha1: d2272fd33291ed98c90e2529ce811844c60d3ad8
   - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
     family: M
-    content_sha1: dcfbdb59528b0dca2cfc8043a774dcd0537ad3e6
-  - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
-    family: M
-    content_sha1: dcfbdb59528b0dca2cfc8043a774dcd0537ad3e6
-  - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
-    family: M
-    content_sha1: e4d04612a4f6520ec6bfe1da134184094cefdd3d
-  - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
-    family: M
-    content_sha1: e4d04612a4f6520ec6bfe1da134184094cefdd3d
-  - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
-    family: M
     content_sha1: e69318f5c4fccf1b6828444a36c7e693e184cf3f
   - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
     family: M
@@ -12780,9 +12768,6 @@ entries:
   - path: src/omnimarket/nodes/node_pr_lifecycle_triage_compute/handlers/handler_count_reviewer_runs_in_flight.py
     family: O
     content_sha1: 670ceb28c9e8923f3fd59cc56a3c2e520aca1dc1
-  - path: src/omnimarket/nodes/node_pr_lifecycle_triage_compute/handlers/handler_list_pending_required.py
-    family: O
-    content_sha1: 0efbd11705f8f2518586e9d663b37c21a3a7e309
   - path: src/omnimarket/nodes/node_pr_lifecycle_triage_compute/handlers/handler_next_stale_step.py
     family: O
     content_sha1: 18fd8cc06be73bd0550e358e69fd65355974d28a

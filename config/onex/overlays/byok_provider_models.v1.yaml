@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# OMN-28165: model ids and prices of BYOK catalogue rows. They sit in the contract
+# overlay tree, the sanctioned home of model ids (OMN-26651). The catalogue loader
+# adds each entry to the row of the same provider and plan in
+# src/omnimarket/configs/byok_provider_backends.v1.yaml; the wheel ships this file.
+#
+# Ids: platform.claude.com/docs/en/models/overview, read 2026-12-22.
+# default_models is what onboarding offers as the key's "Default", cheapest first.
+# Haiku 5.5 has no price row: its price depends on the prompt length and the
+# price field is flat.
+
+rows:
+  - provider: anthropic
+    plan: api
+    model_preference:
+      - pattern: 'claude-opus-(?P<generation>[0-9]+(?:-[0-9]{1,2})?)(?:-[0-9]{8})?'
+        tags: [opus]
+    default_models:
+      - "claude-haiku-5-5"
+      - "claude-sonnet-5-6"
+      - "claude-opus-5-6"
+    model_prices:
+      - model_name: "claude-sonnet-5-6"
+        input_per_1m_usd: 2
+        output_per_1m_usd: 10
+        source: >-
+          platform.claude.com/docs/en/about-claude/pricing, read 2026-12-22:
+          Claude Sonnet 5.6, base input $2 / MTok, output $10 / MTok.
+      - model_name: "claude-opus-5-6"
+        input_per_1m_usd: 4
+        output_per_1m_usd: 20
+        source: >-
+          platform.claude.com/docs/en/about-claude/pricing, read 2026-12-22:
+          Claude Opus 5.6, base input $4 / MTok, output $20 / MTok.
+  - provider: anthropic
+    plan: api_native
+    model_preference:
+      - pattern: 'claude-opus-(?P<generation>[0-9]+(?:-[0-9]{1,2})?)(?:-[0-9]{8})?'
+        tags: [opus]
+    default_models:
+      - "claude-haiku-5-5"
+      - "claude-sonnet-5-6"
+      - "claude-opus-5-6"
+    model_prices:
+      - model_name: "claude-sonnet-5-6"
+        input_per_1m_usd: 2
+        output_per_1m_usd: 10
+        source: >-
+          platform.claude.com/docs/en/about-claude/pricing, read 2026-12-22:
+          Claude Sonnet 5.6, base input $2 / MTok, output $10 / MTok.
+      - model_name: "claude-opus-5-6"
+        input_per_1m_usd: 4
+        output_per_1m_usd: 20
+        source: >-
+          platform.claude.com/docs/en/about-claude/pricing, read 2026-12-22:
+          Claude Opus 5.6, base input $4 / MTok, output $20 / MTok.
