@@ -86,7 +86,7 @@ stores:
   #   lanes:
   #     - lane: example-lane
   #       namespace: example-lane-namespace
-  #       pod: example-lane-pg-0
+  #       pod: example-lane-pg-0  # or deployment/<name>: the one running pod of that deployment
   #       copy_databases: [example_database]
   #       throwaway_databases: [example_throwaway_database]
 timeout_seconds: 900

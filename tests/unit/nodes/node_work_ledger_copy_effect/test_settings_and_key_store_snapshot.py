@@ -66,7 +66,12 @@ def rows(pod, which):
     for name, value in state[which].get(pod, state["tables"]).items():
         print(f"T|{name}|{value}", flush=True)
 
-if args[0] == "get":
+if args[:2] == ["get", "pods"]:
+    print("\n".join(f"pod/{name}" for name in state.get("pods", [])))
+elif args[0] == "get":
+    # a workload reference names no pod, as ``kubectl get pod`` refuses it
+    if "/" in args[2]:
+        sys.exit(1)
     print(state["node"], end="")
 elif args[0] in ("run", "delete"):
     pass

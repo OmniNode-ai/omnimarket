@@ -645,3 +645,60 @@ def test_a_lane_database_in_both_lists_is_refused(lane_lab: _Lab) -> None:
     lanes = _lanes(lane_lab, lanes=[lane])
     with pytest.raises(ValueError, match="both"):
         lane_lab.settings(lane_databases=lanes)
+
+
+def _deployment_lane() -> dict[str, object]:
+    return {
+        "lane": "dev",
+        "namespace": "lane-ns",
+        "pod": "deployment/lane-pg",
+        "copy_databases": ["main_db"],
+        "throwaway_databases": [],
+    }
+
+
+@pytest.mark.parametrize("pod", ["lane-pg-6d9f7c8b5-abcde", "lane-pg-77c4b9f6d-zz9qk"])
+def test_a_lane_database_on_a_deployment_is_copied_from_whichever_pod_runs(
+    lane_lab: _Lab, pod: str
+) -> None:
+    lane_lab.state["pods"] = ["other-pg-0", "lane-pg-exporter-5b7d8-qqqqq", pod]
+    lane_lab.state["databases"] = {pod: ["main_db"]}
+    lanes = _lanes(lane_lab, lanes=[_deployment_lane()])
+    lane_lab.state_file.write_text(json.dumps(lane_lab.state))
+    overlay = _overlay().model_copy(
+        update={"stores": lane_lab.settings(lane_databases=lanes)}
+    )
+    handler = create_handler_work_ledger_store_snapshot(overlay)
+    handler._reporter = FakeStoreReporter()
+    result = handler.handle(
+        ModelDailyRequest(run_id="20261214T210000Z", started_at=NOW)
+    )
+    assert _by_store(result)["dev.main_db"] == "store-verified"
+    assert "dev.*" not in _by_store(result)
+    run_dir = lane_lab.directory / "lanes" / "dev.main_db" / "20261214T210000Z"
+    assert (run_dir / "store.dump").read_text().startswith(f"dump of {pod}: ")
+
+
+@pytest.mark.parametrize(
+    "pods",
+    [[], ["lane-pg-6d9f7c8b5-abcde", "lane-pg-77c4b9f6d-zz9qk"]],
+    ids=["no-running-pod", "two-running-pods"],
+)
+def test_a_lane_database_deployment_without_exactly_one_pod_raises_the_alert(
+    lane_lab: _Lab, pods: list[str]
+) -> None:
+    lane_lab.state["pods"] = pods
+    lane_lab.state["databases"] = {p: ["main_db"] for p in pods}
+    lanes = _lanes(lane_lab, lanes=[_deployment_lane()])
+    lane_lab.state_file.write_text(json.dumps(lane_lab.state))
+    overlay = _overlay().model_copy(
+        update={"stores": lane_lab.settings(lane_databases=lanes)}
+    )
+    handler = create_handler_work_ledger_store_snapshot(overlay)
+    handler._reporter = FakeStoreReporter()
+    result = handler.handle(
+        ModelDailyRequest(run_id="20261214T210000Z", started_at=NOW)
+    )
+    got = _by_store(result)
+    assert got["dev.main_db"] == got["dev.*"] == "store-unread"
+    assert result.alert

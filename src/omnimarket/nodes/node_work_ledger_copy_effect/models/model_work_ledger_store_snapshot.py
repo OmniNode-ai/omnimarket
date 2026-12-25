@@ -97,7 +97,8 @@ class ModelLane(BaseModel):
 
     lane: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
     namespace: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
-    pod: str = Field(pattern=r"^[a-z0-9][a-z0-9.-]*$")
+    # a pod name, or ``deployment/<name>``: its pod's name changes at every restart, so the run looks it up
+    pod: str = Field(pattern=r"^(deployment/)?[a-z0-9][a-z0-9.-]*$")
     copy_databases: tuple[_DatabaseName, ...] = ()
     # declared throwaway test stores: never copied, never raise the alert
     throwaway_databases: tuple[_DatabaseName, ...] = ()

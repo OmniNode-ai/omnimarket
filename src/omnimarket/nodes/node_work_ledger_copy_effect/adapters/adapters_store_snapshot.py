@@ -28,6 +28,7 @@ from omnimarket.nodes.node_work_ledger_copy_effect.adapters.adapters_real import
 from omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_store_snapshot import (
     SQLITE_STORE,
     ModelDailyStoreDumps,
+    ModelLane,
     ModelLaneDatabases,
     ModelLaneListing,
     ModelSqliteStore,
@@ -119,6 +120,8 @@ with tempfile.TemporaryDirectory(dir=dump.parent) as work:
 )
 
 
+_DEPLOYMENT = "deployment/"
+
 _DATABASES_SQL = "select datname from pg_database where not datistemplate order by 1"
 
 #: Runs on the second host: a throwaway server in its container engine, restored from the dump and counted. Its data
@@ -177,7 +180,44 @@ class KubeStoreDumps:
         if self._lanes is None:
             return self._s.database(store)
         lane, database = self._lanes.lane_of(store)
-        return ModelStoreDatabase(pod=lane.pod, database=database)
+        return ModelStoreDatabase(
+            pod=lane.pod.removeprefix(_DEPLOYMENT), database=database
+        )
+
+    def _pod(self, store: str) -> str:
+        """The name of the pod that holds one store."""
+        if self._lanes is None:
+            return self._s.database(store).pod
+        return self._lane_pod(self._lanes.lane_of(store)[0])
+
+    def _lane_pod(self, lane: ModelLane) -> str:
+        """The lane's pod; for a deployment, the one running pod it owns now. ``CopyStepError`` otherwise."""
+        name = lane.pod.removeprefix(_DEPLOYMENT)
+        if name == lane.pod:
+            return name
+        done = self._shell(
+            "lane-pod",
+            self._kube(
+                "get",
+                "pods",
+                "--field-selector=status.phase=Running",
+                "-o",
+                "name",
+                namespace=lane.namespace,
+            ),
+        )
+        # a deployment's pod is <name>-<replica set hash>-<five characters>
+        owned = re.compile(rf"pod/({re.escape(name)}-[a-z0-9]+-[a-z0-9]{{5}})")
+        pods = [
+            found[1]
+            for line in done.stdout.splitlines()
+            if (found := owned.fullmatch(line.strip()))
+        ]
+        if len(pods) != 1:
+            raise CopyStepError(
+                "lane-pod", f"the lane deployment has {len(pods)} running pods"
+            )
+        return pods[0]
 
     def _namespace(self, store: str) -> str:
         if self._lanes is None:
@@ -197,7 +237,10 @@ class KubeStoreDumps:
                 done = self._shell(
                     "list",
                     self._inside(
-                        lane.pod, script, stdin=False, namespace=lane.namespace
+                        self._lane_pod(lane),
+                        script,
+                        stdin=False,
+                        namespace=lane.namespace,
                     ),
                 )
             except CopyStepError:
@@ -264,7 +307,7 @@ class KubeStoreDumps:
     # -- reads ------------------------------------------------------------
     def holder_node(self, store: str) -> str:
         sqlite = self._sqlite(store)
-        pod = sqlite.pod if sqlite else self._database(store).pod
+        pod = sqlite.pod if sqlite else self._pod(store)
         done = self._shell(
             "holder",
             self._kube(
@@ -389,7 +432,7 @@ class KubeStoreDumps:
         sqlite = self._sqlite(store)
         if sqlite:
             return self._dump_sqlite(sqlite, store, run_id)
-        pod = self._database(store).pod
+        pod = self._pod(store)
         namespace = self._namespace(store)
         run_dir = self._run_dir(store, run_id)
         login = self._login(store)
