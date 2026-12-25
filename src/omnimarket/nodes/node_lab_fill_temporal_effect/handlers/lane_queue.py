@@ -44,6 +44,7 @@ from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_w
     END_MARK,
     STATE_DONE,
     STATE_LEASED,
+    STATE_QUEUED,
     STATE_REFUSED,
     HandlerFloorFillWorkQueue,
 )
@@ -506,6 +507,38 @@ def retire_gone_pr(
     if gone.state == MERGED:
         return gone if queue.complete(lane, placer, gone.reason) else None
     return gone if queue.refuse(lane, placer, gone.reason) else None
+
+
+def retire_line(
+    queue: HandlerFloorFillWorkQueue,
+    lane: str,
+    placer: str,
+    reason: str,
+    *,
+    holds_claim: Callable[[str], bool],
+    dry_run: bool = False,
+) -> str:
+    """Close the one stored line ``lane`` as refused with ``reason``; answers the state it was in.
+
+    Raises ``LaneQueueError`` for a name that is not stored and for a line a lane holds: one already done (sent to a lane
+    or finished), one a placer has a live lease on, or one ``holds_claim`` answers for. With ``dry_run`` the same checks
+    run and no line is changed."""
+    rows = queue.rows()
+    if lane not in rows:
+        raise LaneQueueError(f"{lane}: not a stored line")
+    row = rows[lane]
+    state = str(row.get("state", STATE_QUEUED))
+    if state == STATE_DONE:
+        raise LaneQueueError(f"{lane}: already done, it was sent to a lane or finished")
+    if (holder := queue.live_holder(row)) is not None:
+        raise LaneQueueError(f"{lane}: {holder} holds it claimed")
+    if holds_claim(lane):
+        raise LaneQueueError(
+            f"{lane}: a lane holds it claimed (CLAIM with no TERMINAL)"
+        )
+    if not dry_run and not queue.retire(lane, placer, reason):
+        raise LaneQueueError(f"{lane}: the line changed while it was read; run again")
+    return state
 
 
 def _told(
