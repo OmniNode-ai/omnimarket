@@ -2668,8 +2668,10 @@ def _curl_uv_archive(target: str, cache: Path) -> Path:
 
 
 def _curl_wheel(tmp_path: Path) -> tuple[Path, Path, str]:
-    """The candidate wheel, a directory holding it and its version; the journey
-    needs ONEX_TEST_ONEX_WHEEL, so a missing one skips, or fails when required."""
+    """The candidate wheel, a directory holding all wheels of its build and its
+    version: it may pin the omnimarket built beside it, which PyPI gets first. The
+    journey needs ONEX_TEST_ONEX_WHEEL, so a missing one skips, or fails when
+    required."""
     supplied = os.environ.get("ONEX_TEST_ONEX_WHEEL")
     if supplied is None:
         message = "the curl installer journey needs ONEX_TEST_ONEX_WHEEL"
@@ -2680,7 +2682,8 @@ def _curl_wheel(tmp_path: Path) -> tuple[Path, Path, str]:
     assert wheel.is_file(), wheel
     links = tmp_path / "links"
     links.mkdir()
-    shutil.copy2(wheel, links / wheel.name)
+    for built in wheel.parent.glob("*.whl"):
+        shutil.copy2(built, links / built.name)
     return wheel, links, wheel.name.split("-")[1]
 
 

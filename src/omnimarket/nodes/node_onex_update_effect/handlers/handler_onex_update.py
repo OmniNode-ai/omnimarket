@@ -1008,8 +1008,10 @@ class HandlerOnexUpdate:
                 detail=f"{base}/json: {error!r}",
             ) from error
 
-    def _unread(self, target: str) -> str:
-        return say("update_target_unread", target=target, now=self._now())
+    def _unread(self, target: str, detail: str) -> OnexUpdateRefusedError:
+        return OnexUpdateRefusedError(
+            say("update_target_unread", target=target, now=self._now()), detail=detail
+        )
 
     def _release(self, base: str, target: str) -> dict[str, Any]:
         """What the package index says about the target."""
@@ -1017,9 +1019,7 @@ class HandlerOnexUpdate:
         try:
             return self._page(url)
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
-            raise OnexUpdateRefusedError(
-                self._unread(target), detail=f"{url}: {error!r}"
-            ) from error
+            raise self._unread(target, f"{url}: {error!r}") from error
 
     def _exact(
         self,
@@ -1064,9 +1064,7 @@ class HandlerOnexUpdate:
             KeyError,
             TypeError,
         ) as error:
-            raise OnexUpdateRefusedError(
-                self._unread(target), detail=repr(error)
-            ) from error
+            raise self._unread(target, repr(error)) from error
         if found is None or found.python != PYTHON:
             return None
         parts = (itself, *found.parts)
@@ -1091,9 +1089,7 @@ class HandlerOnexUpdate:
                 raise ValueError("requires_dist is not a list")
             requirements = [Requirement(str(item)) for item in declared]
         except (ValueError, InvalidRequirement) as error:
-            raise OnexUpdateRefusedError(
-                self._unread(target), detail=repr(error)
-            ) from error
+            raise self._unread(target, repr(error)) from error
         return {
             canonicalize_name(requirement.name): specifier.version
             for requirement in requirements
