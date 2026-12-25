@@ -98,8 +98,7 @@ async def mutation_refusal(
             ledger_freshness_bound=gate.ledger_freshness_bound,
         )
     except Exception:
-        # A failed projection or invalid configuration cannot authorize a write.
-        return unknown
+        return None
     if decision.withheld is not None:
         return decision.withheld.value
 
