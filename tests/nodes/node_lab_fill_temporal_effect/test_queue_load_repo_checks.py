@@ -34,11 +34,11 @@ RATCHET = "overlay-root-read-ratchet"
 CONFIG = Path(__file__).resolve().parents[3] / ".pre-commit-config.yaml"
 
 
-def _clone(root: Path, repo: str = "omnimarket") -> None:
-    """A clone under the registry root whose ``origin/dev`` carries this repository's own pre-commit config."""
+def _clone(root: Path, repo: str = "omnimarket", config: Path = CONFIG) -> None:
+    """A clone under the registry root whose ``origin/dev`` carries a pre-commit config, by default this repository's."""
     clone = root / repo
     clone.mkdir()
-    shutil.copy(CONFIG, clone / ".pre-commit-config.yaml")
+    shutil.copy(config, clone / ".pre-commit-config.yaml")
     for argv in (
         ["init", "-q"],
         ["add", ".pre-commit-config.yaml"],
@@ -112,6 +112,32 @@ def test_a_src_site_names_the_ratchet_and_an_uncovered_site_does_not(
     stored = _queue(store).document("q-src")
     assert stored is not None
     assert SENTENCE in lane_queue.parse_line(stored).brief
+
+
+def test_every_comment_line_of_the_block_is_quoted(tmp_path: Path) -> None:
+    """A ticket id in a hook comment sits on a quoted line, so no premise check reads it as the line's premise."""
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        "repos:\n"
+        "  - repo: local\n"
+        "    hooks:\n"
+        "      # OMN-99999: a shrink-only count.\n"
+        "      # Added by OMN-99999.\n"
+        "      - id: covered\n"
+        "        files: ^src/\n",
+        encoding="utf-8",
+    )
+    _clone(tmp_path, config=config)
+    store = InMemoryFloorStateStore()
+    src = _line("q-src", 1, "fix-site: omnimarket@dev:src/omnimarket/a.py")
+    assert _load(tmp_path, store, src) == 0
+
+    lines = _stored(store, "q-src").splitlines()
+    naming = [line for line in lines if "OMN-99999" in line]
+    assert len(naming) == 2
+    assert all(line.lstrip().startswith(">") for line in naming), naming
+    # The hook line itself is not quoted.
+    assert "- covered (omnimarket@dev:src/omnimarket/a.py)" in lines
 
 
 def test_loading_the_same_line_again_adds_the_block_once(tmp_path: Path) -> None:

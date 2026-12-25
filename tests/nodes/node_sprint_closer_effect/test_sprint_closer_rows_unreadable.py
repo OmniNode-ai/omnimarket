@@ -26,6 +26,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models import (
     ModelSprintCloserPlan,
     ModelTicketOutcome,
 )
+from tests.nodes.node_sprint_closer_effect.closer_seam import AllowingCloseout
 
 pytestmark = pytest.mark.unit
 
@@ -88,7 +89,10 @@ def _run(
 ) -> tuple[ModelTicketOutcome, _Linear]:
     linear = _Linear()
     sources = LiveSprintCloserSources(
-        linear=cast(Any, linear), dod=cast(Any, _Dod(status)), integration_rows=_refused
+        linear=cast(Any, linear),
+        dod=cast(Any, _Dod(status)),
+        integration_rows=_refused,
+        closeout=AllowingCloseout(),
     )
     return sources.run_ticket(PLAN, "OMN-1"), linear
 
@@ -131,6 +135,7 @@ def test_a_wrapped_refusal_names_the_broker_error() -> None:
         linear=cast(Any, _Linear()),
         dod=cast(Any, _Dod(EnumCheckStatus.PASS)),
         integration_rows=wrapped,
+        closeout=AllowingCloseout(),
     )
     outcome = sources.run_ticket(PLAN, "OMN-1")
     assert outcome.integration_rows_error == (

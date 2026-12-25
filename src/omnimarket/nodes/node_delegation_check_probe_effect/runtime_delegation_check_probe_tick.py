@@ -341,7 +341,19 @@ def _fall_through_key(
 
 
 def _resolve_secret(secret_ref: str) -> str | None:
-    """The OpenRouter tier's own read on dev: the canonical secret store by reference, no fallback (never a new secret)."""
+    """The key by reference, never a new secret: the lab store entry the contract declares for this ref, else the ref."""
+    declared = contract_fall_through()
+    if (
+        declared is not None
+        and declared.secret_ref == secret_ref
+        and declared.store_folder is not None
+        and declared.store_key is not None
+    ):
+        value = DevTenantCredential().declared_secret(
+            declared.store_folder, declared.store_key
+        )
+        if value:
+            return value
     resolved = resolve_api_key_loop_safe(secret_ref, required=False)
     return resolved.get_secret_value() if resolved else None
 
