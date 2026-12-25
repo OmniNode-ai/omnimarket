@@ -21,7 +21,8 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_empty_endings i
     ModelJobEnding,
 )
 
-_CRITERION = re.compile(r"^>\s*-\s*\[[ xX]?\]\s*(AC\d+)\b")
+#: A quoted criterion: after a checkbox, or plain with its colon.
+_CRITERION = re.compile(r"^>\s*(?:-\s*\[[ xX]?\]\s*(AC\d+)\b|(AC\d+)\s*:)")
 _NOTHING_TO_CHANGE = "NO-CHANGE"
 
 
@@ -34,7 +35,9 @@ def _criterion_lines(block: str, labels: Sequence[str]) -> dict[str, str] | None
     for raw in block.splitlines():
         line = " ".join(raw.split())
         if match := _CRITERION.match(line):
-            found[match[1]] = line
+            label = match[1] or match[2]
+            # Every line of a label is compared: a later quoted line never hides an earlier one.
+            found[label] = f"{found[label]}\n{line}" if label in found else line
     if not labels:
         return found or None
     if any(label not in found for label in labels):

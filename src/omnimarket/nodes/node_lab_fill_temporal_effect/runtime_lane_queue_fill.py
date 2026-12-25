@@ -132,6 +132,11 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     with_head_delivers,
     without_head_delivers,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.sent_criteria import (
+    SENT_PREFIX,
+    note_sent,
+    sent_block,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.step_runner import (
     ENV_STEP_KEY,
 )
@@ -505,7 +510,7 @@ def _empty_ticket_counts(
 
 def _job_endings(
     rows: Sequence[Mapping[str, Any]],
-    brief_of: Callable[[str], str | None],
+    brief_of: Callable[[str, datetime | None], str | None],
 ) -> tuple[ModelJobEnding, ...]:
     """A ticket's endings, newest first: one a job, which is a lane's CLAIM and every TERMINAL it wrote after it."""
     claims: dict[str, tuple[datetime, str]] = {}
@@ -533,7 +538,7 @@ def _job_endings(
             labels=tuple(
                 label.strip() for label in delivers.split(",") if label.strip()
             ),
-            criteria=brief_of(lane),
+            criteria=brief_of(lane, claimed_at),
         )
     return tuple(sorted(closed.values(), key=lambda j: j.ended_at, reverse=True))
 
@@ -546,8 +551,9 @@ def empty_endings_reader(
 ) -> EmptyEndings | None:
     """What queue-place asks before it sends a line; None while the store holds no whole record of the rule.
 
-    The ledger is read once for the pass and once more for each ticket with enough empty endings in it. A read that
-    fails, is cut short or runs past the last moment a placement may start sends the line.
+    Each line asked about has its quoted block noted first. The ledger is read once for the pass and once more for
+    each ticket with enough empty endings in it. A read or a note that fails, is cut short or runs past the last moment
+    a placement may start sends the line.
     """
     try:
         settings = load_store_setting(
@@ -582,9 +588,13 @@ def empty_endings_reader(
             raise LaneQueueInputError("no time is left to read")
         return {**rows_config, "timeout_seconds": left}
 
-    def brief_of(ticket: str, lane: str, asking: str) -> str | None:
-        # The asking line's own name holds its own brief now, never an earlier job's.
-        if lane == asking or not (brief := _brief_of(queue, lane)):
+    def brief_of(
+        ticket: str, lane: str, claimed_at: datetime | None, asking: str
+    ) -> str | None:
+        # The asking line's own name holds its own brief now, never an earlier job's: only its notes answer for it.
+        if lane == asking or queue.document(SENT_PREFIX + lane) is not None:
+            return sent_block(queue, lane, claimed_at) if claimed_at else None
+        if not (brief := _brief_of(queue, lane)):
             return None
         return _quoted_block(ticket, brief) or None
 
@@ -597,6 +607,9 @@ def empty_endings_reader(
             continues=named_prs(line.pr, line.brief),
             in_a_row=in_a_row,
         )
+        # Before any ending is looked for: a later job can only be judged against what this send noted.
+        keep = timedelta(seconds=lookback)
+        note_sent(queue, line.lane, waiting.criteria, now(), keep)
         if handler.handle(waiting).exempt:
             return None
         with first:
@@ -621,7 +634,8 @@ def empty_endings_reader(
             }
             rows = _ask(asked, argv, query)["rows"]
         endings = _job_endings(
-            rows, lambda lane: brief_of(line.ticket, lane, line.lane)
+            rows,
+            lambda lane, claimed_at: brief_of(line.ticket, lane, claimed_at, line.lane),
         )
         if now() > start_by:
             raise LaneQueueInputError("the read ran past the last placement time")
