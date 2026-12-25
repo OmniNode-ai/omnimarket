@@ -38,6 +38,11 @@ class ModelEndpointLoad(BaseModel):
         ge=0,
         description="Requests the server is working on, or None when it does not say.",
     )
+    house_places: int | None = Field(
+        default=None,
+        ge=1,
+        description="Slots a house request can use (slot count less the customer reserve), or None when none is taken off.",
+    )
     reason: str = Field(
         default="",
         description="Why the server was unreadable; empty when it was read.",
@@ -46,6 +51,14 @@ class ModelEndpointLoad(BaseModel):
     @property
     def readable(self) -> bool:
         return self.waiting is not None
+
+    @property
+    def full(self) -> bool:
+        """Whether every house place is taken by a running or waiting request (OMN-18925)."""
+        return (
+            self.house_places is not None
+            and (self.running or 0) + (self.waiting or 0) >= self.house_places
+        )
 
 
 __all__: list[str] = ["ModelEndpointLoad"]

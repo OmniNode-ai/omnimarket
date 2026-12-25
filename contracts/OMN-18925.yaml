@@ -3,7 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-18925"
 title: "A delegation whose provider returns nothing is an unscored typed failure"
 summary: "Hand-authored OCC companion for OmniNode-ai/omnimarket#3444."
-delivers: ["AC1", "AC2", "AC3", "AC4"]
+delivers: ["AC10"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -36,6 +36,13 @@ requirements:
       - id: "AC4"
         statement: |-
           AC4: 50 queued probe-provenance requests for one check start one run through HandlerDelegateSkill, and organic requests are never gated -- falsifier: uv run pytest tests/unit/delegation/test_probe_single_flight_omn18925.py -q fails at the merge base (module absent)
+  - id: "req-spread-counts-house-places"
+    statement: |-
+      The model spread ranks a server by the places a house request can use, its slot count less the customer reserve.
+    acceptance:
+      - id: "AC10"
+        statement: |-
+          AC10: isolated: the model spread ranks a server by the places a house request can use, its slot count less the customer reserve -- falsifier: uv run pytest tests -k spread_reserve fails when a 2 slot server with reserve 1 and 1 running call ranks as free
 evidence_requirements:
   - kind: "tests"
     description: "The blank-provider-output regression file passes at the PR head."
@@ -154,3 +161,18 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-probe-omn18925 --kind test -- uv run --frozen pytest tests/unit/delegation/test_probe_single_flight_omn18925.py -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn18925-spread-counts-house-places"
+    description: "A 2 slot server with a customer reserve of 1 and 1 running call reads as full and ranks behind a server with a free house place."
+    source: "manual"
+    binds_ac: ["AC10"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/routing/test_spread_reserve_omn18925.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn18925-spread-house-places-deploy-check"
+    description: "The load read at the PR head counts house places: the spread read calls house_places and the pick ranks on the full flag."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "grep -q 'house_places(targets' src/omnimarket/handlers/routing/spread_load_snapshot.py && grep -q 'reading.full' src/omnimarket/handlers/routing/endpoint_load_pick.py"
+        cwd: "${OMNI_HOME}/omnimarket"
