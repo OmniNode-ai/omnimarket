@@ -176,7 +176,8 @@ def test_bus_binding_reappend_drops_request_cell(tmp_path: Path, req_cell: str) 
     body = ports.refused_rows(str(path))
     assert body is not None
 
-    assert ports.append(body) is True
+    appended = ports.append(body)
+    assert appended is True
 
     (queued,) = outbox.outbox_dir(tmp_path).glob("*.json")
     request = ModelWorkLedgerAppendRequest.model_validate_json(
@@ -202,5 +203,6 @@ def test_bus_binding_reappend_drops_request_cell_and_refuses_rows_it_cannot_stam
     """Rows with no row line cannot carry the cell, so nothing is queued and the case stays open."""
     ports = local_guard_ports(tmp_path, env={})
 
-    assert ports.append("not a ledger row") is False
+    appended = ports.append("not a ledger row")
+    assert appended is False
     assert not list(outbox.outbox_dir(tmp_path).glob("*.json"))
