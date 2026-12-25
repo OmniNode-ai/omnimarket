@@ -26,7 +26,7 @@ requirements:
       - id: "AC3"
         statement: "AC3: the lane queue fill retires a line whose pull request is merged or closed at plan time, before it leases -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_gone_pr_lines.py fails at the merge base and passes on the change"
       - id: "AC7"
-        statement: "AC7: isolated: the landing state mirror handler declares its runtime ownership and the change adds no ssh use above the effect bypass baseline -- falsifier: uv run pytest tests/validation/test_runtime_profile_contract_ownership.py -q"
+        statement: "AC7: isolated: every landing state file a declared reader reads is a file the landing state mirror pulls -- falsifier: uv run pytest tests/nodes/node_host_installer_landing_state_mirror_effect/test_reader_files_declared.py fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -160,13 +160,14 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_effect_bypass_scan_effect -k landing_state_mirror -q --no-cov -p no:randomly"
         cwd: "."
-  - id: "dod-omn27594-mirror-reader-files-ownership-and-ssh"
+  - id: "dod-omn27594-mirror-reader-files"
     description: >-
-      With the mirror also pulling last-facts.json and sidecar.json, the runtime ownership test passes for the mirror
-      handler and the effect bypass scan of the tree stays at or under its baseline.
+      The files the declared readers read (the cutover snapshot overlay, the silent failure alarm and the landing
+      scorecard) are all in the mirror's declared set. At the merge base last-facts.json and sidecar.json are missing
+      and the test fails.
     source: "manual"
     binds_ac: ["AC7"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/validation/test_runtime_profile_contract_ownership.py tests/ci/test_omn24432_effect_bypass_ratchet_wiring.py -q --no-cov -p no:randomly"
+        check_value: "uv run pytest tests/nodes/node_host_installer_landing_state_mirror_effect/test_reader_files_declared.py -q --no-cov -p no:randomly"
         cwd: "."
