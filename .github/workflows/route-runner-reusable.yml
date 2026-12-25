@@ -110,6 +110,9 @@ on:
 permissions:
   contents: read
 
+env:
+  UV_VERSION: "0.8.3"
+
 jobs:
   route:
     name: route
@@ -163,6 +166,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
         with:
+          version: ${{ env.UV_VERSION }}
           enable-cache: false
 
       # KEPT AS ITS OWN STEP so a dependency failure is diagnosed as one. The

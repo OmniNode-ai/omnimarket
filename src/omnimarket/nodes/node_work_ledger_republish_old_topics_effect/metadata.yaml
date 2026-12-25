@@ -1,0 +1,23 @@
+name: node_work_ledger_republish_old_topics_effect
+version: "0.1.0"
+description: "Republishes the accepted-row topic into the 22 old row topics for rollback."
+pack: work_ledger
+node_role: effect
+display_name: "Work Ledger Republish Old Topics Effect"
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_work_ledger_republish_old_topics_effect: "omnimarket.nodes.node_work_ledger_republish_old_topics_effect"
+capabilities:
+  standalone: false
+  full_runtime: true
+  requires_network: true
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: write
+dependencies:
+  - "omnibase-infra>=0.38.3,<0.39.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["effect", "work-ledger", "rollback", "OMN-25630"]

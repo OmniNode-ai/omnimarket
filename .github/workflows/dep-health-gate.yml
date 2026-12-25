@@ -13,6 +13,8 @@ name: dep-health-gate
 
 "on":
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    branches: [dev, main]
   merge_group:
 
 # OMN-19643: cancel only superseded pull request runs.
@@ -21,8 +23,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 
+env:
+  UV_VERSION: "0.8.3"
+
 jobs:
   occ-preflight:
+    if: ${{ !github.event.pull_request.draft }}
     name: Repo Evidence Dependency
     runs-on: ubuntu-latest
     permissions:
@@ -161,6 +167,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5
         with:
+          version: ${{ env.UV_VERSION }}
           enable-cache: true
 
       - name: Install dependencies

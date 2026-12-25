@@ -121,3 +121,25 @@ def test_verifier_leaves_other_commands_without_a_lane(
     }
     ok, message = EvidenceCollector()._run_command_check(check, "OMN-26725")
     assert ok, message
+
+
+def test_verifier_resolves_onex_for_a_lab_work_item_on_a_minimal_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OMN-26878: ``onex`` beside the verifier's interpreter is found on a minimal PATH."""
+    bin_dir = _fake_onex(tmp_path)
+    interpreter = bin_dir / "python3"
+    interpreter.write_text("", encoding="utf-8")
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_dod_verify.services.evidence_collector.sys.executable",
+        str(interpreter),
+    )
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setenv("EXPECTED_LANE", "dev")
+    monkeypatch.delenv(LANE_ENV, raising=False)
+    check = {
+        "check_type": "command",
+        "check_value": "onex lab-work run --repo OmniNode-ai/omnimarket --kind test -- true",
+    }
+    ok, message = EvidenceCollector()._run_command_check(check, "OMN-26878")
+    assert ok, message

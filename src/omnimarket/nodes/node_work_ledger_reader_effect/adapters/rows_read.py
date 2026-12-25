@@ -30,7 +30,9 @@ from omnimarket.nodes.node_work_ledger_reader_effect.models import (
     EnumReaderStatus,
     ModelReaderRequest,
 )
-from omnimarket.nodes.node_work_ledger_reader_effect.overlay import load_overlay
+from omnimarket.nodes.node_work_ledger_reader_effect.overlay import (
+    load_declared_overlay,
+)
 from omnimarket.nodes.node_work_ledger_reader_effect.protocols import (
     ProtocolLedgerPointRead,
     ProtocolReaderEventSink,
@@ -52,7 +54,7 @@ def _read(
     """Run one rows-shaped request through the reader handler; only a fresh ``ok`` answers."""
     env = os.environ if environ is None else environ
     try:
-        overlay = load_overlay(env)
+        overlay = load_declared_overlay(env)
     except NodeOverlayError as exc:
         raise LedgerRowsUnreadableError(f"reader overlay: {exc}") from exc
     journal = env.get(overlay.events.journal_env, "").strip()

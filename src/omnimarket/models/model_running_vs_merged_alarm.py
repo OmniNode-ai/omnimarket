@@ -107,6 +107,9 @@ class ModelRunningVsMergedRequest(BaseModel):
     # The OMNI_HOME each host declares, for the fix lines that run a tool from a host's registry
     # root; a host with no row here reads its own environment.
     host_homes: tuple[ModelHostOmniHome, ...] = ()
+    # Hosts the deployment overlay declares read-only: they run no drift job, so their open items
+    # are never judged (OMN-27878).
+    read_only_hosts: tuple[str, ...] = ()
     # The dev deploy agent's /branch-installs readback. False when nobody asked for it, so a host
     # that does not run the dev lane reads no agent and raises nothing.
     branch_installs_requested: bool = False
@@ -120,6 +123,9 @@ class ModelRunningVsMergedRequest(BaseModel):
     branch_installs_max_age_minutes: int = Field(default=15, gt=0)
     bound_minutes: int = Field(default=60, gt=0)
     fleet_max_age_minutes: int = Field(default=45, gt=0)
+    # A declared branch hold ending within this many minutes is a finding before it lapses
+    # (OMN-26951): its pull request is open until it merges, so extend the hold or land it.
+    hold_lapse_warn_minutes: int = Field(default=90, gt=0)
 
 
 class ModelRunningVsMergedFinding(BaseModel):

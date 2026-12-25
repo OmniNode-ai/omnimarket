@@ -182,3 +182,23 @@ def test_local_tier_sibling_chain_terminates_after_its_live_backends() -> None:
         prompt="",
     )
     assert sibling is None
+
+
+@pytest.mark.unit
+def test_backend_id_for_tier_skips_an_excluded_dead_backend_omn26775() -> None:
+    """OMN-26775: the local rung names a dead backend and gets the next live one, never the dead one."""
+    first = backend_id_for_tier("local", "code_generation", prompt="")
+    assert first == "local-coder"
+    second = backend_id_for_tier(
+        "local", "code_generation", prompt="", exclude_backend_refs=frozenset({first})
+    )
+    assert second != first, "the excluded backend must not be selected again"
+    assert (
+        backend_id_for_tier(
+            "local",
+            "code_generation",
+            prompt="",
+            exclude_backend_refs=frozenset({"local-coder", "local-fixture-sibling"}),
+        )
+        is None
+    )

@@ -1,0 +1,34 @@
+# OMN-25070 AC11: the environments `onex login` can sign a person in to.
+#
+# One file, read by `onex login`, `onex logout` and `onex settings`; no command
+# code names an address. Each environment gives the sign-in issuer (a Keycloak
+# realm), the public client the CLI signs in with, the dashboard address and the
+# gateway address.
+#
+# OMN-27629 AC12 (operator ruling 2026-12-15): plain `onex` uses prod;
+# `onex --staging` and `onex --dev` pick staging and dev for that run. Each
+# environment keeps its own sign-in. The three realms and their onex-cli client
+# were read live on 2026-12-15 before prod became the default.
+default_environment: prod
+environments:
+  dev:
+    label: the OmniNode development service
+    issuer: https://dev.auth.omninode.ai/realms/omninode
+    client_id: onex-cli
+    dashboard: https://dev.dash.omninode.ai
+    dashboard_sign_in: https://dev.dash.omninode.ai/auth/login
+    gateway: https://dev.api.omninode.ai
+  staging:
+    label: the OmniNode staging service
+    issuer: https://staging.auth.omninode.ai/realms/omninode
+    client_id: onex-cli
+    dashboard: https://staging.dash.omninode.ai
+    dashboard_sign_in: https://staging.dash.omninode.ai/auth/login
+    gateway: https://staging.api.omninode.ai
+  prod:
+    label: OmniNode
+    issuer: https://auth.omninode.ai/realms/omninode
+    client_id: onex-cli
+    dashboard: https://dash.omninode.ai
+    dashboard_sign_in: https://dash.omninode.ai/auth/login
+    gateway: https://api.omninode.ai

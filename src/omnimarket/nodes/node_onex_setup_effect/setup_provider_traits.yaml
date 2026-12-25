@@ -3,7 +3,7 @@
 # the choice. Routing never reads it, and no code compares a provider name
 # (deployment-fact gate). Loaded by models/model_setup_provider_traits.py.
 url_required: [local, openai_compatible]
-# The user's own server, a Local Model: keyless unless they say it needs a key
+# The user's own server, a Local Provider: keyless unless they say it needs a key
 # (OMN-23413: any model server, by its endpoint URL).
 endpoint_auth: [local]
 # The credential owner a provider's key is stored under, when not its own.
@@ -32,9 +32,50 @@ picker:
   - provider: reflection
     label: Reflection AI
     hint: Create a key under API Keys at platform.reflection.ai.
-  - provider: local
-    label: Local Model
+  # Operator 2026-11-26: more providers. Both are already set up and listed by
+  # the same code as the rest (onex models add; byok_provider_backends key_page
+  # and models_url); the hints name those key pages.
+  - provider: anthropic
+    label: Anthropic
+    hint: Create a key at platform.claude.com/settings/keys.
+  # docs.z.ai (read 2026-11-26): the provider is Z.AI, GLM its model family; a
+  # Standard API Key is created on its API Keys page.
+  - provider: glm
+    label: Z.AI
+    hint: Create a Standard API Key at z.ai/manage-apikey/apikey-list.
+  # opencode.ai/docs (read 2026-11-26): pay as you go, per request, from credits;
+  # a key is made in the Console at opencode.ai/console (Account, Personal API
+  # keys) and shown once; the base URL is opencode.ai/inference with
+  # /openai/v1/chat/completions. Free-tier models answer only OpenCode itself.
+  # OMN-26688, operator 2026-11-26: "add https://opencode.ai/ as a provider".
+  - provider: opencode
+    label: OpenCode
     hint: >-
-      Any model server you run that speaks the OpenAI API. Enter its endpoint
-      URL; its models load on their own and the server is named from its
-      answer.
+      Create a key in the OpenCode Console at opencode.ai/console: Account, then
+      Personal API keys. Paid models only; the free ones answer only OpenCode.
+  # opencode.ai/docs/go (read 2026-11-26): a subscription ($10, $40, or $20 a
+  # member a month); subscribe, then copy the Console key. The base URL is
+  # opencode.ai/inference/go; every request carries the client's own user agent
+  # and an x-opencode-session id (provider_client_headers.py); a key with no Go
+  # subscription is refused. OMN-26688, operator 2026-11-26: "add both".
+  - provider: opencode-go
+    label: OpenCode Go
+    hint: >-
+      Needs a Go subscription: subscribe at opencode.ai/console, then create a
+      key there under Account, Personal API keys.
+  # OMN-27629 AC16 (operator 2026-12-16): renamed from Local Model; any server
+  # speaking the OpenAI API, near or on a tailnet, with or without a key.
+  - provider: local
+    label: Local Provider
+    hint: >-
+      Any server that speaks the OpenAI API, on this computer, your network or
+      your tailnet. No key needed; for a server that needs one, choose
+      OpenAI-Compatible.
+  # Operator 2026-12-17 (YES PROVIDERS-10-A, "two separate"): any hosted address
+  # that speaks the OpenAI API, with a key. url_required and not endpoint_auth,
+  # so /config asks for its address and its key.
+  - provider: openai_compatible
+    label: OpenAI-Compatible
+    hint: >-
+      Any hosted provider that speaks the OpenAI API, such as Groq, Together,
+      Mistral or DeepSeek. Your key is sent only to this address.

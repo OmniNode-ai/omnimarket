@@ -17,11 +17,21 @@ class ModelPointQuery(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    query: Literal["inbox", "holds", "open-claims", "open-rulings", "rows"]
+    query: Literal[
+        "inbox",
+        "holds",
+        "open-claims",
+        "open-rulings",
+        "rows",
+        "window-digest",
+        "repo-rows",
+    ]
     lanes: tuple[str, ...] = ()
     lane: str | None = None
     #: The ticket whose open rulings an ``open-rulings`` read lists (OMN-19609).
     ticket: str | None = None
+    #: The ruling key (``<stamp>`` or ``<stamp>:<lane>``) of an ``open-rulings`` lookup by key (OMN-18645).
+    row_ref: str | None = None
     since: datetime | None = None
     #: The window's exclusive end; the node answers up to its own now when none is sent (OMN-23606).
     until: datetime | None = None
@@ -35,3 +45,5 @@ class ModelPointQuery(BaseModel):
     lines_only: bool = False
     #: An ``open-claims`` read lists only the claims stamped at or after this time (the node's own claims_since); the open set before it is not sent.
     claims_since: datetime | None = None
+    #: The repository a ``repo-rows`` read names (OMN-27896).
+    repo: str | None = None

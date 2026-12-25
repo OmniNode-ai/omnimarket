@@ -30,16 +30,20 @@ import socket
 import subprocess
 import sys
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Protocol
 
+import yaml
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.handlers.ledger_row_grammar import Row, parse_row
 from omnimarket.handlers.node_overlay_reader import (
-    NodeOverlayNotFoundError,
     load_structured_overlay,
+)
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    SETTINGS_UNLOADABLE_ERRORS,
 )
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
 from omnimarket.models.model_runtime_tick_schedule import (
@@ -70,6 +74,20 @@ from omnimarket.nodes.node_failure_alarm_router_effect.detectors import (
 from omnimarket.nodes.node_failure_alarm_router_effect.detectors import (
     resolution as extra_resolution,
 )
+from omnimarket.nodes.node_failure_alarm_router_effect.host_units import (
+    declared_host_units,
+)
+from omnimarket.nodes.node_failure_alarm_router_effect.job_failures import (
+    DEFAULT_JOB_RUNS_COMMAND,
+    JOB_CLASSES,
+    JobRun,
+    UnitEvent,
+    job_failure_causes,
+    job_resolution,
+    parse_job_runs,
+    parse_unit_events,
+    unit_restart_causes,
+)
 from omnimarket.nodes.node_failure_alarm_router_effect.models import (
     ModelAlarmGap,
     ModelCauseAlarm,
@@ -79,10 +97,13 @@ from omnimarket.nodes.node_failure_alarm_router_effect.models import (
 )
 from omnimarket.nodes.node_failure_alarm_router_effect.rules import (
     ModelFailureAlarmRules,
+    ModelJobFailureRules,
     load_rules,
 )
 
 TICKET = "OMN-26483"
+JOB_GAP = "job-failure"
+UNIT_GAP = "unit-restart-loop"
 NODE_NAME = "node_failure_alarm_router_effect"
 ACTOR = "node:node_failure_alarm_router_effect"
 COMMAND_TIMEOUT_S = 60
@@ -128,10 +149,28 @@ def _absent_host_venv_python(executable: str) -> bool:
     )
 
 
+@dataclass(frozen=True)
+class HostJournal:
+    """The journal lines of one host's declared units, or why they could not be read."""
+
+    host: str
+    lines: list[str]
+    error: str = ""
+
+
 class FailureAlarmPorts(Protocol):
     def read_rows(self) -> list[str]: ...
     def read_ticks(self) -> list[str] | None:
         """The controller's tick lines, or None when no ticks source is configured."""
+
+    def read_job_runs(self) -> list[str] | None:
+        """The scheduled workflow runs, one JSON object per line, or None when no source is configured."""
+
+    def read_unit_restarts(self) -> list[str] | None:
+        """The worker unit's journal, one JSON object per line, or None when no source is configured."""
+
+    def read_host_units(self, rules: ModelJobFailureRules) -> list[HostJournal] | None:
+        """One journal read per host of the declared units, or None when no units document is configured."""
 
     def append(self, request_id: str, rows: list[str]) -> None: ...
     def push(self, text: str) -> None: ...
@@ -208,6 +247,52 @@ class CommandPorts:
         )
         return lines[-request.controller_tick_tail :]
 
+    def _read_command(self, command: str, what: str) -> list[str] | None:
+        if not command.strip():
+            return None
+        done = self._run(self._argv(command))
+        if done.returncode:
+            raise RuntimeError(
+                f"{what} command exited {done.returncode}: {cell(done.stderr, 160)}"
+            )
+        return done.stdout.splitlines()
+
+    def read_job_runs(self) -> list[str] | None:
+        command = self._request.job_runs_command.strip() or DEFAULT_JOB_RUNS_COMMAND
+        return self._read_command(command, "job runs")
+
+    def read_unit_restarts(self) -> list[str] | None:
+        return self._read_command(self._request.unit_journal_command, "unit journal")
+
+    def read_host_units(self, rules: ModelJobFailureRules) -> list[HostJournal] | None:
+        request = self._request
+        if not request.host_units_files:
+            return None
+        command = (
+            request.host_unit_journal_command.strip() or rules.host_unit_journal_command
+        )
+        # Twice the alarm window: a loop that stopped must still be seen, so its open cause can be resolved.
+        since = f"--since=-{2 * rules.restart_window_minutes}min"
+        found: list[HostJournal] = []
+        for host, units in declared_host_units(request.host_units_files).items():
+            argv = [part.replace("{host}", host) for part in self._argv(command)]
+            argv += [since, *(part for unit in units for part in ("-u", unit))]
+            try:
+                done = self._run(argv)
+            except (subprocess.TimeoutExpired, InterpreterMissingError) as exc:
+                found.append(HostJournal(host, [], cell(exc, 160)))
+                continue
+            # journalctl exits 0 and reads nothing for a user that may not read the system journal.
+            if done.returncode or "not seeing messages from other users" in done.stderr:
+                found.append(
+                    HostJournal(
+                        host, [], f"exit {done.returncode}: {cell(done.stderr, 160)}"
+                    )
+                )
+                continue
+            found.append(HostJournal(host, done.stdout.splitlines()))
+        return found
+
     def append(self, request_id: str, rows: list[str]) -> None:
         command = self._request.ledger_append_command
         if not command.strip():
@@ -253,6 +338,15 @@ class _MemoryPorts:
     def read_ticks(self) -> list[str] | None:
         return []
 
+    def read_job_runs(self) -> list[str] | None:
+        return None
+
+    def read_unit_restarts(self) -> list[str] | None:
+        return None
+
+    def read_host_units(self, rules: ModelJobFailureRules) -> list[HostJournal] | None:
+        return None
+
     def append(self, request_id: str, rows: list[str]) -> None:
         self.appended.extend(rows)
         self.rows.extend(rows)
@@ -284,8 +378,8 @@ def _alarm_rows(
     if orchestrator is not None:
         rows.append(
             f"{at} | MSG | from={ROUTER_LANE} | to={orchestrator} | id={at}-{ROUTER_LANE}-{request_id[:8]}"
-            f" | req={request_id} | {orchestrator}: {cause.failure_class} on {cell(cause.subject, 120)}:"
-            f" {cell(cause.kind)}; first {cause.first_at}"
+            f" | req={request_id} | {orchestrator}: {'BLOCKER ' if cause.blocker else ''}{cause.failure_class} on"
+            f" {cell(cause.subject, 120)}: {cell(cause.kind)}; first {cause.first_at}"
         )
     return rows
 
@@ -314,6 +408,79 @@ def _resolved_row(
         f" | first_at={first_at} | resolved_at={stamp_of(resolved)} | lasted_minutes={minutes}"
         f" | {failure_class} {cell(subject, 120)} ended after {minutes} minutes"
     )
+
+
+def _recovered_msg(
+    orchestrator: str,
+    failure_class: str,
+    subject: str,
+    minutes: int,
+    now: datetime,
+    request_id: str,
+) -> str:
+    at = stamp_of(now)
+    return (
+        f"{at} | MSG | from={ROUTER_LANE} | to={orchestrator} | id={at}-{ROUTER_LANE}-{request_id[:8]}"
+        f" | req={request_id} | {orchestrator}: RECOVERED {failure_class} on {cell(subject, 120)}"
+        f" after {minutes} minutes"
+    )
+
+
+def _read_host_units(
+    ports: FailureAlarmPorts, rules: ModelJobFailureRules
+) -> tuple[list[UnitEvent], list[ModelAlarmGap]]:
+    """Restarts of every declared host unit; an unconfigured, unreadable or partly unread source is a named gap."""
+    try:
+        journals = ports.read_host_units(rules)
+    except (OSError, RuntimeError, ValueError, yaml.YAMLError) as exc:
+        reason = f"declared host units unreadable: {cell(exc, 160)}"
+        return [], [ModelAlarmGap(failure_class=UNIT_GAP, reason=reason)]
+    if journals is None:
+        reason = "no declared host units document is configured, so a restarting host unit is not read"
+        return [], [ModelAlarmGap(failure_class=UNIT_GAP, reason=reason)]
+    events: list[UnitEvent] = []
+    gaps: list[ModelAlarmGap] = []
+    for journal in journals:
+        if journal.error:
+            reason = f"unit journal of host {journal.host} unreadable: {journal.error}"
+            gaps.append(ModelAlarmGap(failure_class=UNIT_GAP, reason=reason))
+        events.extend(parse_unit_events(journal.lines, journal.host))
+    events.sort(key=lambda event: event.at)
+    return events, gaps
+
+
+def _read_job_sources(
+    ports: FailureAlarmPorts,
+) -> tuple[list[JobRun], list[UnitEvent], list[ModelAlarmGap]]:
+    """The scheduled workflow runs and the worker unit journal; a source that is missing or fails is a named gap."""
+    gaps: list[ModelAlarmGap] = []
+    runs: list[JobRun] = []
+    events: list[UnitEvent] = []
+    for name, reader in (
+        ("scheduled workflow runs", ports.read_job_runs),
+        ("worker unit journal", ports.read_unit_restarts),
+    ):
+        try:
+            lines = reader()
+        except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
+            gaps.append(
+                ModelAlarmGap(
+                    failure_class=JOB_GAP, reason=f"{name} unreadable: {cell(exc, 160)}"
+                )
+            )
+            continue
+        if lines is None:
+            gaps.append(
+                ModelAlarmGap(
+                    failure_class=JOB_GAP,
+                    reason=f"no {name} source is configured, so a failing job there is not read",
+                )
+            )
+        elif name.startswith("scheduled"):
+            runs = parse_job_runs(lines)
+        else:
+            events = parse_unit_events(lines)
+    return runs, events, gaps
 
 
 def _parse_rows(lines: list[str]) -> list[Row]:
@@ -417,11 +584,18 @@ class HandlerFailureAlarmRouter:
                     f"positive control failed: zero controller tick lines parsed of {len(nonblank)}"
                 )
 
+        job_runs, unit_events, job_gaps = _read_job_sources(ports)
+        gaps.extend(job_gaps)
+        host_events, host_gaps = _read_host_units(ports, self._rules.job_failure)
+        unit_events = [*unit_events, *host_events]
+        gaps.extend(host_gaps)
         open_causes, resolved_at = open_and_resolved(rows)
         since = now - timedelta(hours=request.lookback_hours)
         active = [
             *row_causes(rows, since),
             *extra_causes(rows, since, now, self._rules),
+            *job_failure_causes(job_runs, self._rules.job_failure),
+            *unit_restart_causes(unit_events, now, self._rules.job_failure),
         ]
         controller = controller_cause(
             ticks, request.controller_subject, request.consecutive_refusals
@@ -484,8 +658,12 @@ class HandlerFailureAlarmRouter:
 
         resolved: list[ModelCauseResolved] = []
         for key, opened in open_causes.items():
-            ended_at = resolution(opened, rows, ticks) or extra_resolution(
-                opened, rows, self._rules
+            ended_at = (
+                resolution(opened, rows, ticks)
+                or extra_resolution(opened, rows, self._rules)
+                or job_resolution(
+                    opened, job_runs, unit_events, now, self._rules.job_failure
+                )
             )
             if ended_at is None:
                 continue
@@ -503,8 +681,20 @@ class HandlerFailureAlarmRouter:
                     f"onex:failure-alarm-resolved:{key}:{opened.first_at}",
                 )
             )
+            resolved_rows = [row]
+            if opened.failure_class in JOB_CLASSES and orchestrator is not None:
+                resolved_rows.append(
+                    _recovered_msg(
+                        orchestrator,
+                        opened.failure_class,
+                        opened.subject,
+                        lasted_minutes(opened.first_at, ended_at),
+                        now,
+                        request_id,
+                    )
+                )
             try:
-                ports.append(request_id, [row])
+                ports.append(request_id, resolved_rows)
             except (
                 OSError,
                 RuntimeError,
@@ -563,7 +753,7 @@ class HandlerFailureAlarmRouterScheduled:
             settings = self._request or load_structured_overlay(
                 NODE_NAME, ModelFailureAlarmRequest
             )
-        except NodeOverlayNotFoundError as exc:
+        except SETTINGS_UNLOADABLE_ERRORS as exc:
             self._refusals.refuse(exc)
             return None
         try:

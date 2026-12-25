@@ -84,7 +84,10 @@ def _scan_node_contracts() -> tuple[dict[str, object], ...]:
     """Scan every in-repo node contract once.
 
     Returns a tuple of per-node dicts: ``{node, text, tables, handler_module,
-    handler_class}``. Tuple (not list) so the result is hashable for the cache.
+    handler_class, non_closing}``. Tuple (not list) so the result is hashable for
+    the cache. ``non_closing`` is the node's own
+    ``metadata.golden_chain_non_closing_topics``: topics it consumes but never
+    projects a row for (OMN-27474).
     """
     out: list[dict[str, object]] = []
     for cpath in sorted(_NODES_ROOT.glob("*/contract.yaml")):
@@ -100,6 +103,8 @@ def _scan_node_contracts() -> tuple[dict[str, object], ...]:
             if name:
                 tables.append(str(name))
         handler = c.get("handler", {}) or {}
+        metadata = c.get("metadata", {}) or {}
+        non_closing = metadata.get("golden_chain_non_closing_topics", []) or []
         out.append(
             {
                 "node": node,
@@ -107,6 +112,7 @@ def _scan_node_contracts() -> tuple[dict[str, object], ...]:
                 "tables": tables,
                 "handler_module": handler.get("module", ""),
                 "handler_class": handler.get("class", ""),
+                "non_closing": tuple(str(t) for t in non_closing),
             }
         )
     return tuple(out)
@@ -140,7 +146,9 @@ def _closing_projection(
     A node closes the chain when it writes the chain's ``tail_table`` and its
     contract text references the chain's ``head_topic`` (the source topic the
     projection consumes). Both facts come from the node's own contract, so this
-    is contract-derived, not a hand-list.
+    is contract-derived, not a hand-list. A head topic the node declares in
+    ``metadata.golden_chain_non_closing_topics`` is consumed without a row of its
+    own, so it never closes a chain there (OMN-27474).
     """
     tail = chain.tail_table
     if tail.startswith("event_bus:"):
@@ -150,6 +158,9 @@ def _closing_projection(
     for node in _scan_node_contracts():
         tables = node["tables"]
         if not isinstance(tables, list):
+            continue
+        non_closing = node.get("non_closing", ())
+        if isinstance(non_closing, tuple) and chain.head_topic in non_closing:
             continue
         if tail in tables and chain.head_topic in str(node["text"]):
             return node

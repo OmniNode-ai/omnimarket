@@ -9,6 +9,7 @@ The declared ids are the node's overlay (``codex_models``); the node holds none 
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -21,6 +22,10 @@ from ..models.model_codex_model import (
 )
 
 NODE = "node_codex_model_compute"
+_SECURITY_SCOPE = re.compile(
+    r"^\s*Security scope:\s*yes\b", re.IGNORECASE | re.MULTILINE
+)
+_ROUND = re.compile(r"^\s*Round:\s*(\d+)\b", re.IGNORECASE | re.MULTILINE)
 CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
 
 
@@ -39,10 +44,9 @@ class HandlerCodexModel:
         declared = self.declaration.codex_models
         asked = (request.codex_model or "").strip()
         if not asked:
+            model, why = self._from_facts(request)
             return ModelCodexModelResult(
-                accepted=True,
-                reason="no model asked: the account default runs (no -m)",
-                declared=declared,
+                accepted=True, model=model, reason=why, declared=declared
             )
         if request.codex_model in declared:
             return ModelCodexModelResult(
@@ -57,3 +61,31 @@ class HandlerCodexModel:
             + ", ".join(declared),
             declared=declared,
         )
+
+    def _from_facts(self, request: ModelCodexModelRequest) -> tuple[str | None, str]:
+        """The overlay's model for a lane that asked for none: escalation on security scope or a late round.
+
+        The typed fields win; a fact the request omits is read from the brief's metadata lines.
+        """
+        d = self.declaration
+        if d.escalation_model is not None:
+            scope = request.security_scope
+            if scope is None:
+                scope = _SECURITY_SCOPE.search(request.brief) is not None
+            rounds = request.round_count
+            if rounds is None:
+                found = _ROUND.search(request.brief)
+                rounds = int(found.group(1)) if found else None
+            late = (
+                d.escalation_round_threshold is not None
+                and rounds is not None
+                and rounds >= d.escalation_round_threshold
+            )
+            if scope or late:
+                return (
+                    d.escalation_model,
+                    "security scope or round at the threshold",
+                )
+        if d.initial_model is not None:
+            return d.initial_model, "no model asked: the overlay's initial model"
+        return None, "no model asked: the account default runs (no -m)"

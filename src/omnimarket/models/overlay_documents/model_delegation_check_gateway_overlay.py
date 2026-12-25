@@ -15,7 +15,7 @@ import ipaddress
 from typing import Literal
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from omnimarket.models.secret_store.model_secret_store_overlay import (
     ModelSecretStoreOverlay,
@@ -40,6 +40,36 @@ class ModelDelegationCheckGatewayOverlay(BaseModel):
     credential_kind: Literal["api_key", "jwt"]
     # The secret name of the tenant's credential in the dev secret store; with none the dev tenant node's overlay names it.
     secret_name: str | None = Field(default=None, min_length=1)
+    # The provider the tenant's own key reaches; the own-key check reads the receipt's provider against it. With none the
+    # own-key check reads PRECONDITION-ABSENT.
+    chosen_provider: Literal["local", "openrouter", "claude_api"] | None = None
+    # The model the tenant chose for that provider, as the provider names it (OMN-27115). Named only with a provider: a model
+    # with no provider to run it on is refused. A tenant's own key with no chosen model is refused BYOK_MODEL_NOT_CHOSEN by the gateway.
+    chosen_model: str | None = Field(
+        default=None, pattern=r"^[A-Za-z0-9._:/-]+$", max_length=200
+    )
+    # The keyless tenant the chain-routed checks act as: a tenant with no own provider key, so the gateway walks the responder
+    # chain for it. Both cells are named together or neither is; with neither the chain-routed checks act as ``tenant_slug``.
+    chain_tenant_slug: str | None = Field(default=None, min_length=1)
+    chain_secret_name: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def _chosen_model_named_with_provider(
+        self,
+    ) -> ModelDelegationCheckGatewayOverlay:
+        if self.chosen_model is not None and self.chosen_provider is None:
+            raise ValueError(
+                "chosen_provider and chosen_model are named together or not at all"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _chain_tenant_named_whole(self) -> ModelDelegationCheckGatewayOverlay:
+        if (self.chain_tenant_slug is None) != (self.chain_secret_name is None):
+            raise ValueError(
+                "chain_tenant_slug and chain_secret_name are named together or not at all"
+            )
+        return self
 
     @field_validator("gateway_url")
     @classmethod
@@ -47,7 +77,7 @@ class ModelDelegationCheckGatewayOverlay(BaseModel):
         parsed = urlparse(value)
         if parsed.scheme not in ("http", "https") or not parsed.hostname:
             raise ValueError("gateway_url is an http or https base URL with a host")
-        if parsed.port is None:
+        if parsed.port is None and parsed.scheme != "https":
             raise ValueError("gateway_url names an explicit port")
         if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
             raise ValueError(
@@ -62,6 +92,9 @@ class ModelDelegationCheckGatewayOverlay(BaseModel):
             address = None
         if address is not None and address.is_loopback:
             raise ValueError("gateway_url names a loopback address")
+        if parsed.port is None:
+            # An https address with no port is the scheme's own port (cloud dev serves the gateway on 443).
+            return f"{parsed.scheme}://{parsed.hostname}"
         return f"{parsed.scheme}://{parsed.hostname}:{parsed.port}"
 
 

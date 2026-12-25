@@ -31,6 +31,16 @@ or one failed result. Each operation replaces one ``gh`` verb a lane ran:
 - runner_group_get replaces ``gh api --method GET /orgs/{o}/actions/runner-groups/{id}``:
   it reads one runner group's settings and repositories. The organization and
   group id it may read are only the overlay's runner_group_reads entries.
+- runner_group_member_add moves one named runner into a runner group (PUT
+  /orgs/{o}/actions/runner-groups/{id}/runners/{runner_id}) and reads the
+  group's members back; only an overlay runner_group_moves (organization,
+  group id, runner name) entry is served. runner_group_member_list reads a
+  group's members, for a runner_group_reads pair.
+- org_secret_set sets one organization Actions secret with PUT
+  /orgs/{o}/actions/secrets/{name}. The request names the secret and carries no
+  value: the value is read from the secret store by the reference the node's
+  overlay declares, sealed with a libsodium sealed box to the organization's
+  public key, and sent only in that sealed form, which no result records.
 - check_run_create posts a check result to /check-runs.
 - commit_status_create posts one commit status to /statuses/{sha} for the single
   declared review-gate context, with a state of success or failure and the
@@ -92,6 +102,10 @@ _VARIABLE_NAME = r"^[A-Za-z_][A-Za-z0-9_]{0,99}$"
 _RUNNER_NAME = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$"
 
 
+#: The ``github_identity`` key of a pr_edit that toggles draft; not an operation.
+PR_EDIT_DRAFT_CREDENTIAL: Final = "pr_edit_draft"
+
+
 class EnumRepoWriteOperation(StrEnum):
     """The write operations, named for the gh verb each replaces."""
 
@@ -109,6 +123,9 @@ class EnumRepoWriteOperation(StrEnum):
     RUNNER_LIST = "runner_list"
     RUNNER_REMOVE = "runner_remove"
     RUNNER_GROUP_GET = "runner_group_get"
+    RUNNER_GROUP_MEMBER_ADD = "runner_group_member_add"
+    RUNNER_GROUP_MEMBER_LIST = "runner_group_member_list"
+    ORG_SECRET_SET = "org_secret_set"
     WORKFLOW_DISPATCH = "workflow_dispatch"
     CHECK_RUN_CREATE = "check_run_create"
     COMMIT_STATUS_CREATE = "commit_status_create"
@@ -144,7 +161,19 @@ _OPERATION_ONLY_FIELDS: Final[dict[EnumRepoWriteOperation, tuple[str, ...]]] = {
     EnumRepoWriteOperation.PR_LABEL: ("add_labels", "remove_labels"),
     EnumRepoWriteOperation.RUNNER_REMOVE: ("runner_name",),
     EnumRepoWriteOperation.RUNNER_GROUP_GET: ("runner_group_id",),
+    EnumRepoWriteOperation.RUNNER_GROUP_MEMBER_ADD: ("runner_group_id", "runner_name"),
+    EnumRepoWriteOperation.RUNNER_GROUP_MEMBER_LIST: ("runner_group_id",),
+    EnumRepoWriteOperation.ORG_SECRET_SET: ("secret_name",),
 }
+
+
+def _field_owners() -> dict[str, tuple[EnumRepoWriteOperation, ...]]:
+    """Each operation-only field with every operation that reads it."""
+    owners: dict[str, tuple[EnumRepoWriteOperation, ...]] = {}
+    for operation, names in _OPERATION_ONLY_FIELDS.items():
+        for name in names:
+            owners[name] = (*owners.get(name, ()), operation)
+    return owners
 
 
 class EnumRepoWriteMode(StrEnum):
@@ -164,6 +193,7 @@ class EnumRepoWriteRefusal(StrEnum):
     LEASE_EXPIRED = "lease_expired"
     LEASE_UNREADABLE = "lease_unreadable"
     CONTRACT_REQUIRED = "contract_required"
+    LAB_PARITY_UNREADABLE = "lab_parity_unreadable"
     NOT_FOUND = "not_found"
     THREAD_NOT_REPLIED = "thread_not_replied"
     LABEL_NOT_ALLOWED = "label_not_allowed"
@@ -173,6 +203,8 @@ class EnumRepoWriteRefusal(StrEnum):
     RUNNER_NOT_ALLOWED = "runner_not_allowed"
     RUNNER_ONLINE = "runner_online"
     SECRET_REFUSED = "secret_refused"
+    ORG_SECRET_NOT_ALLOWED = "org_secret_not_allowed"
+    ORG_SECRET_SOURCE_UNREADABLE = "org_secret_source_unreadable"
     GITHUB_REFUSED = "github_refused"
     CREDENTIAL_UNAVAILABLE = "credential_unavailable"
     TRANSPORT_ERROR = "transport_error"
@@ -276,6 +308,9 @@ class ModelRepoWriteRunner(BaseModel):
         description="GitHub's registration status: online, offline, ...",
     )
     busy: bool = Field(description="True while the runner is running a job.")
+    labels: tuple[str, ...] = Field(
+        default=(), description="The names of the labels the runner registered with."
+    )
 
 
 class ModelRepoWriteRequest(BaseModel):
@@ -431,14 +466,26 @@ class ModelRepoWriteRequest(BaseModel):
         description="runner_remove: the runner's registered name; the pair "
         "(repository's organization, runner_name) must be an entry of the "
         "overlay's runner_removals, and the runner must be offline and idle "
-        "before it is deleted.",
+        "before it is deleted. runner_group_member_add: the runner to move; "
+        "(organization, runner_group_id, runner_name) must be a "
+        "runner_group_moves entry.",
+    )
+    secret_name: str | None = Field(
+        default=None,
+        pattern=_VARIABLE_NAME,
+        description="org_secret_set: the organization Actions secret's name; "
+        "the pair (repository's organization, secret_name) must be an entry of "
+        "the overlay's org_secret_sets. The request carries no value: it is "
+        "read from the secret store by the entry's declared reference.",
     )
     runner_group_id: int | None = Field(
         default=None,
         gt=0,
-        description="runner_group_get: the runner group's id; the pair "
-        "(repository's organization, runner_group_id) must be an entry of the "
-        "overlay's runner_group_reads.",
+        description="runner_group_get, runner_group_member_list: the runner "
+        "group's id; the pair (repository's organization, runner_group_id) "
+        "must be an entry of the overlay's runner_group_reads. "
+        "runner_group_member_add: the group the runner is moved into, bounded "
+        "by runner_group_moves.",
     )
     replaces: tuple[str, ...] | None = Field(
         default=None,
@@ -543,17 +590,18 @@ class ModelRepoWriteRequest(BaseModel):
             raise ValueError(
                 "variable_name is read only by repo_variable_set and repo_variable_get"
             )
+        if op is EnumRepoWriteOperation.ORG_SECRET_SET and self.secret_name is None:
+            missing.append("secret_name")
         if (
-            op is not EnumRepoWriteOperation.RUNNER_GROUP_GET
-            and self.runner_group_id is not None
+            op
+            in (
+                EnumRepoWriteOperation.RUNNER_REMOVE,
+                EnumRepoWriteOperation.RUNNER_GROUP_MEMBER_ADD,
+            )
+            and self.runner_name is None
         ):
-            raise ValueError("runner_group_id is read only by runner_group_get")
-        if op is EnumRepoWriteOperation.RUNNER_REMOVE and self.runner_name is None:
             missing.append("runner_name")
-        if (
-            op is EnumRepoWriteOperation.RUNNER_GROUP_GET
-            and self.runner_group_id is None
-        ):
+        if op in _field_owners()["runner_group_id"] and self.runner_group_id is None:
             missing.append("runner_group_id")
         if op is EnumRepoWriteOperation.WORKFLOW_DISPATCH:
             missing += [
@@ -597,9 +645,12 @@ class ModelRepoWriteRequest(BaseModel):
                 )
                 if v is None
             ]
-        for owner, names in _OPERATION_ONLY_FIELDS.items():
-            if op is not owner and any(getattr(self, n) is not None for n in names):
-                raise ValueError(f"{', '.join(names)} are read only by {owner.value}")
+        for field_name, owners in _field_owners().items():
+            if op not in owners and getattr(self, field_name) is not None:
+                raise ValueError(
+                    f"{field_name} is read only by "
+                    f"{', '.join(owner.value for owner in owners)}"
+                )
         if missing:
             raise ValueError(f"operation {op.value!r} requires {', '.join(missing)}")
         if op is EnumRepoWriteOperation.PR_EDIT and all(
@@ -629,16 +680,28 @@ class ModelRepoWriteRequest(BaseModel):
             EnumRepoWriteOperation.REPO_VARIABLE_GET,
         ):
             data.pop("variable_name", None)
-        for owner, names in _OPERATION_ONLY_FIELDS.items():
-            if owner is not self.operation:
-                for name in names:
-                    data.pop(name, None)
+        for field_name, owners in _field_owners().items():
+            if self.operation not in owners:
+                data.pop(field_name, None)
         return data
 
     @property
     def pr_key(self) -> str:
         """The claim registry's canonical key, lowercase org/repo#number."""
         return f"{self.repo.lower()}#{self.pr_number}"
+
+    @property
+    def credential_operation(self) -> str:
+        """The key ``github_identity`` is read with to pick this write's identity.
+
+        The operation's own name, except a ``pr_edit`` that toggles draft: that
+        mutation is GraphQL and needs a permission the writer App lacks, so it
+        carries ``pr_edit_draft`` (OMN-27927) and a title, body or base edit stays
+        on the App.
+        """
+        if self.operation is EnumRepoWriteOperation.PR_EDIT and self.draft is not None:
+            return PR_EDIT_DRAFT_CREDENTIAL
+        return self.operation.value
 
 
 class _ModelRepoWriteResultBase(BaseModel):
@@ -667,7 +730,7 @@ class ModelRepoWriteRunnerGroup(BaseModel):
     id: int
     name: str
     allows_public_repositories: bool
-    restricted_to_selected_workflows: bool
+    restricted_to_workflows: bool
     selected_workflows: tuple[str, ...]
     repositories: tuple[str, ...]
 
@@ -716,17 +779,44 @@ class ModelRepoWriteCompleted(_ModelRepoWriteResultBase):
     )
     runner_name: str | None = Field(
         default=None,
-        description="runner_remove only: the name the command asked to remove.",
+        description="runner_remove, runner_group_member_add: the runner name "
+        "the command asked to remove or move.",
     )
     runner_removed: bool | None = Field(
         default=None,
         description="runner_remove only: False (with replayed) when no runner "
         "of that name was registered, True after the DELETE.",
     )
+    runner_group_members: tuple[ModelRepoWriteRunner, ...] | None = Field(
+        default=None,
+        description="runner_group_member_add and runner_group_member_list: "
+        "the group's members as read from GitHub.",
+    )
+    runner_moved: bool | None = Field(
+        default=None,
+        description="runner_group_member_add only: False (with replayed) when "
+        "the runner was already a member, True after the PUT and the read back.",
+    )
     runner_group: ModelRepoWriteRunnerGroup | None = Field(
         default=None,
         description="runner_group_get only: the runner group, its settings and "
         "its repositories, as the organization reports them.",
+    )
+    secret_name: str | None = Field(
+        default=None,
+        description="org_secret_set only: the name of the organization secret "
+        "set. Never its value, its sealed form or a digest of either.",
+    )
+    secret_key_id: str | None = Field(
+        default=None,
+        description="org_secret_set only: the id of the organization public key "
+        "the value was sealed to; GitHub returns no value, so this and the "
+        "idempotency key are the replay record.",
+    )
+    notes: tuple[str, ...] = Field(
+        default=(),
+        description="pr_create only: what the contract precondition could not judge "
+        "and let pass, for example an unreadable parent ticket list.",
     )
 
 
@@ -764,6 +854,7 @@ __all__: list[str] = [
     "MAX_BODY_CHARS",
     "MAX_DISPATCH_INPUTS",
     "MAX_VARIABLE_CHARS",
+    "PR_EDIT_DRAFT_CREDENTIAL",
     "EnumRepoWriteMode",
     "EnumRepoWriteOperation",
     "EnumRepoWriteRefusal",

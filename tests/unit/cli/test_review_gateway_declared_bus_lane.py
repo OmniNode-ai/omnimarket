@@ -175,7 +175,7 @@ def test_an_unopenable_lane_is_refused_by_name(
     monkeypatch.setattr(lane_bus, "open_lab_run_bus", broken)
     result = _invoke(gateway_env)
     assert result.exit_code != 0
-    assert "declared bus lane 'dev' could not be opened" in result.output
+    assert "The onex CLI could not open the bus lane dev" in result.output
 
 
 def test_seam_the_real_lane_opener_still_matches_the_helper_binding() -> None:

@@ -31,6 +31,9 @@ from pydantic import (
 )
 
 from omnimarket.config.settings import Settings
+from omnimarket.handlers.projection_consumer_builder import (
+    build_projection_consumer,
+)
 from omnimarket.handlers.projection_dlq_source import build_envelope_with_source
 from omnimarket.handlers.runtime_delivery_host import KeptPools
 from omnimarket.models.model_message_meta import MessageMeta as MessageMeta
@@ -47,7 +50,6 @@ from omnimarket.projection.snapshot_publisher import (
 )
 from omnimarket.topic_namespace import (
     apply_topic_namespace,
-    apply_topic_namespace_all,
     strip_topic_namespace,
 )
 
@@ -958,11 +960,6 @@ class BaseProjectionRunner(ABC):
 
     async def run(self) -> None:
         """Main entry point -- connect to DB and Kafka, consume events."""
-        # Lazy import (OMN-15800 AC6): see the note in _ensure_producer().
-        from omnibase_infra.event_bus.kafka_auth import (
-            build_aiokafka_auth_kwargs_from_env,
-        )
-
         from omnimarket.projection.error_classification import ProjectionSchemaError
 
         loop = asyncio.get_event_loop()
@@ -985,34 +982,13 @@ class BaseProjectionRunner(ABC):
 
         while attempts < MAX_RETRY_ATTEMPTS and not self._shutdown_requested:
             try:
-                self._consumer = AIOKafkaConsumer(
-                    # PHYSICAL names. ``self.topics`` stays CANONICAL because
-                    # it is the contract-declared list every log line, handler
-                    # lookup and watermark is expressed in (OMN-18891).
-                    *apply_topic_namespace_all(self.topics),
+                self._consumer = build_projection_consumer(
+                    AIOKafkaConsumer,
+                    self.topics,
+                    getattr(self, "topic_pattern", None),
                     bootstrap_servers=brokers,
                     group_id=self._group_id,
                     client_id=self._client_id,
-                    auto_offset_reset="earliest",
-                    # OMN-13350 (fail-loud): auto-commit was the data-loss
-                    # mechanism. When enabled, the offset advanced on the timer
-                    # regardless of whether the DB write succeeded, so a failed
-                    # INSERT (e.g. UndefinedColumn on a schema-drifted projection
-                    # table) was committed-and-dropped while the group reported
-                    # Stable / LAG=0. The offset is now committed explicitly ONLY
-                    # after a row is successfully projected (or the message is a
-                    # genuine non-event); a projection error propagates and leaves
-                    # the offset uncommitted so the message is re-read, never
-                    # silently skipped.
-                    enable_auto_commit=False,
-                    value_deserializer=None,
-                    # OMN-15816: onex-dev's managed Kafka listener is
-                    # SASL_SSL/AWS_MSK_IAM-only -- a client built without
-                    # these kwargs defaults to PLAINTEXT and the broker
-                    # closes the connection immediately. Same idiom as
-                    # omnibase_infra's own consumers, e.g. AgentActionsConsumer
-                    # (services/observability/agent_actions/consumer.py).
-                    **build_aiokafka_auth_kwargs_from_env(),
                 )
                 await self._consumer.start()
                 self._running = True

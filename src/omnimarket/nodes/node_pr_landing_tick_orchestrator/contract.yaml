@@ -99,7 +99,7 @@ externally_produced_topics:
 # OMN-23830: any lane's request to re-run one failed job on the current head. The request is a fact the tick
 # reads (read from command_topic by the unit's topic reader under the overlay's rerun_requests section, never a
 # handler subscription), the rerun decision node answers it, and the tick publishes the answer: completed for a
-# re-run or a duplicate, failed for limit_reached, head_moved or job_not_failed. The per-head limit is the
+# re-run or a duplicate, failed for limit_reached, pr_not_read, head_moved or job_not_failed. The per-head limit is the
 # overlay's. onex scm rerun-request publishes the command and reads the answer.
 rerun_request:
   command_topic: "onex.cmd.omnimarket.pr-landing-rerun-requested.v1"

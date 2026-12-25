@@ -57,6 +57,9 @@ descriptor:
   runtime_profiles: []
 runtime_dispatch:
   external_trigger: "Every root builder (omnimarket node_overlay_path, the run-node resolver in omnibase_infra, the remote-lane runner) calls the local node in process with the declared roots, the registry root and the home directory, because the overlay roots are needed before any overlay, runtime or bus is reachable."
+  callers:
+    - path: src/omnimarket/handlers/node_overlay_resolved_roots.py
+    - path: src/omnimarket/handlers/node_overlay_reader.py
 event_bus:
   subscribe_topics: []
   publish_topics: []

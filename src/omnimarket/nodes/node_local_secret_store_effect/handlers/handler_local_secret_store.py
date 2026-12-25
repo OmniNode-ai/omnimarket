@@ -47,11 +47,16 @@ from omnimarket.inference.local_byok_credential_adapter import (
 from omnimarket.local_deployment.tenant_identity import (
     resolve_or_mint_local_deployment_tenant_id,
 )
+from omnimarket.models.model_provider_name import RETIRED_PROVIDERS
 from omnimarket.nodes.node_local_secret_store_effect.models.model_local_secret_request import (
     ModelLocalSecretRequest,
 )
 from omnimarket.nodes.node_local_secret_store_effect.models.model_local_secret_result import (
     ModelLocalSecretResult,
+)
+from omnimarket.nodes.node_secret_store_effect.handlers.delegation_key_store import (
+    machine_store_declared,
+    node_reference_for,
 )
 from omnimarket.projection.credential_publisher import (
     ModelCredentialRegisteredEvent,
@@ -113,6 +118,13 @@ class HandlerLocalSecretStore:
         self._now = now
 
     def handle(self, request: ModelLocalSecretRequest) -> ModelLocalSecretResult:
+        if request.operation == "set" and machine_store_declared():
+            raise LocalSecretStoreRefusedError(
+                "This machine reads keys from its declared secret store, so "
+                f"{request.secret_ref} is not stored on it. Put the value in the store "
+                f"(store reference {node_reference_for(request.secret_ref) or request.secret_ref}). "
+                "Nothing was stored."
+            )
         if request.operation == "set":
             return self._set(request)
         if request.operation == "set_models":
@@ -218,7 +230,10 @@ class HandlerLocalSecretStore:
     def _delete(self, request: ModelLocalSecretRequest) -> ModelLocalSecretResult:
         ref = request.secret_ref
         store = LocalByokCredentialStore()
-        provider = offered_provider(ref)
+        # Retired providers no longer resolve to a backend, but deleting their
+        # key must still revoke the registered copy alongside the declared ref.
+        slug = house_provider_slug(ref)
+        provider = slug if slug in RETIRED_PROVIDERS else offered_provider(ref)
         live = (
             resolve_local_byok_credential_ref(provider, db_path=store.db_path)
             if provider is not None

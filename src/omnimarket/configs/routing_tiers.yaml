@@ -47,18 +47,11 @@
 tiers:
   - name: local
     cost_per_1k_tokens: 0.0
-    # Input bound per member (not declared here): the endpoint meters real
-    # tokens, not the characters-over-four estimate (digit-named generated code
-    # meters 2.0 characters per token, digits and floats 1.0), so a prompt inside
-    # the overlay input ceiling can still fill the window. The router drops a member
-    # whose bound is below the prompt's token upper bound
-    # (omnimarket.handlers.routing.input_token_bound, LOCAL_MEMBER_INPUT_BOUNDS):
-    # local-coder and local-heavy-reasoning read a 131072-token window with
-    # 65536 reserved for output (131072 - 65536 - 1024 wrapper margin = 64512);
-    # the spread peer local-omnipc2-chat has 65536 tokens per slot and a 16384
-    # output reserve (65536 - 16384 - 1024 = 48128). The bound lives in code, not
-    # in this file, so a ladder mounted without it is still bounded, and a local
-    # member the table does not list takes the smallest bound.
+    # Input bound per member (not declared here): each member's server states
+    # its window per place and counts the prompt's tokens, and the settings
+    # declaration above it is the other limit
+    # (omnimarket.handlers.routing.input_token_bound). A member whose server
+    # cannot be read is skipped with a logged reason (OMN-23885).
     # OMN-13234: typed per-tier cost model. local is served on owned GPUs
     # (.201/.200) — no marginal API cost. The dollar figure for a local call,
     # when surfaced, comes from the pricing manifest's GPU compute_cost
@@ -108,6 +101,15 @@ tiers:
           - validator_generation
           # OMN-16442: restored — see the block comment above.
           - test
+          # OMN-21344: the summarization family is short prose with a short answer.
+          # It was served on local-heavy-reasoning only, so default routing sent a
+          # one-sentence summary to the reasoning rung (289 s wall, 236.7 s of
+          # model time) while local-coder answered the same task in 43 s. The
+          # classes moved here from local-heavy-reasoning below (the registry
+          # check refuses two same-id entries declaring one class); a local-coder
+          # miss retries on its same-model sibling like every other class here.
+          - summarization
+          - tail_summary
         # OMN-13599: AI-PC local-coder is the preferred local code backend when
         # its Tailscale hostname overlay is present. OMN-23631: the packaged
         # fast-path threshold is gone; the overlay's per-class ceiling is the one input limit.
@@ -191,12 +193,10 @@ tiers:
           # (`document` and `documentation` are DISTINCT classes with distinct
           # contracts) rather than a tier accident.
           - documentation
-          - summarization
           # OMN-17427: lane brief drafting, the same prose profile as `document`.
           - brief_drafting
           # OMN-17427: context-pack model roles share summarization's local Qwen rung.
           - extraction_proposer
-          - tail_summary
           - context_selection
           - context_compaction
     eval_before_accept: true

@@ -651,10 +651,12 @@ class TestRealPostgresRoutingOverlayWritePath:
                 assert "/api/coding/" not in row["endpoint_url"]
                 assert row["model_name"] == event["metadata"]["model"]
                 assert row["secret_ref"] == ref
-                # The general-API row's declared budgets land in their own
-                # integer columns, typed by the same INSERT ... SELECT.
-                assert row["timeout_ms"] == 300000
-                assert row["max_tokens"] == 65536
+                # OMN-27504: the row declares no budget; the model catalogue and
+                # delegation_limits.v1.yaml supply both at routing, so the
+                # nullable integer columns stay null through the same
+                # INSERT ... SELECT.
+                assert row["timeout_ms"] is None
+                assert row["max_tokens"] is None
 
     async def test_redelivery_converges_to_one_row(self) -> None:
         async with _provisioned_runner() as (runner, admin_conn, _schema):
@@ -1155,7 +1157,9 @@ class TestRealPostgresKeyPoolSelection:
                     {
                         "tenant_id": BYOK_TENANT,
                         "provider": "openrouter",
-                        "name": "pool-key",
+                        # OMN-26730: a later registration under the same name replaces the
+                        # earlier one, so keys that spread together carry their own names.
+                        "name": f"pool-key-{offset}",
                         "api_key_ref": ref,
                         "expires_at": (
                             "2001-01-01T00:00:00+00:00"

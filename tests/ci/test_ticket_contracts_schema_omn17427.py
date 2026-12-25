@@ -65,6 +65,37 @@ def test_id_over_50_chars_is_refused(tmp_path: Path) -> None:
     assert "at most 50 characters" in reason
 
 
+def test_contract_with_top_level_delivers_loads(tmp_path: Path) -> None:
+    """OMN-26961: the pinned core accepts a top-level `delivers` list."""
+    text = (REPO_ROOT / "contracts/OMN-26958.yaml").read_text(encoding="utf-8")
+    delivering = text.replace(
+        "is_seam_ticket: false\n", 'delivers: ["AC2"]\nis_seam_ticket: false\n', 1
+    )
+    assert delivering != text
+    path = tmp_path / "OMN-26958.yaml"
+    path.write_text(delivering, encoding="utf-8")
+
+    assert _refusal(path) is None
+    contract = ModelTicketContract.from_yaml(delivering)
+    assert contract.delivers == ("AC2",)
+
+
+def test_delivers_naming_an_unbound_criterion_is_refused(tmp_path: Path) -> None:
+    """Positive control for the delivers test: a label no dod_evidence binds fails."""
+    text = (REPO_ROOT / "contracts/OMN-26958.yaml").read_text(encoding="utf-8")
+    path = tmp_path / "OMN-26958.yaml"
+    path.write_text(
+        text.replace(
+            "is_seam_ticket: false\n", 'delivers: ["AC3"]\nis_seam_ticket: false\n', 1
+        ),
+        encoding="utf-8",
+    )
+
+    reason = _refusal(path)
+    assert reason is not None
+    assert "delivers names criteria no dod_evidence item binds" in reason
+
+
 def test_precommit_hook_wired() -> None:
     config = yaml.safe_load(
         (REPO_ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")

@@ -144,7 +144,12 @@ def _examples(value: object) -> tuple[ModelHandlerExample, ...]:
     return tuple(found)
 
 
-def _operation(entry: Mapping[str, object], handler_name: str) -> str:
+def _operation(entry: Mapping[str, object], handler_name: str, position: int) -> str:
+    """The operation an entry names, else its handler, else ``entry-<position>``: never empty.
+
+    A contract entry that names no operation, event type, event model or handler would otherwise
+    give a row an empty operation, and the whole build would fail on that one row.
+    """
     event_model = entry.get("event_model")
     candidates = (
         entry.get("operation"),
@@ -152,7 +157,8 @@ def _operation(entry: Mapping[str, object], handler_name: str) -> str:
         event_model.get("name") if isinstance(event_model, dict) else None,
         handler_name,
     )
-    return next((c for c in candidates if isinstance(c, str) and c), "")
+    named = next((c for c in candidates if isinstance(c, str) and c.strip()), None)
+    return named if named is not None else f"entry-{position}"
 
 
 def _rows_of_contract(
@@ -193,7 +199,7 @@ def _rows_of_contract(
     )
     terminal = document.get("terminal_event")
     rows: list[ModelHandlerRow] = []
-    for entry in entries:
+    for position, entry in enumerate(entries):
         if not isinstance(entry, dict):
             continue
         handler = entry.get("handler")
@@ -250,7 +256,7 @@ def _rows_of_contract(
             ModelHandlerRow(
                 contract=path,
                 node=node_id,
-                operation=_operation(entry, handler_name),
+                operation=_operation(entry, handler_name, position),
                 handler_class=handler_class,
                 handler_module=handler_module,
                 handler_path=placed[EnumHandlerReference.HANDLER][1][0],

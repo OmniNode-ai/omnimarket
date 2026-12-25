@@ -36,6 +36,12 @@ dharma:
   # effect builds only the paths Dharma's published OpenAPI document names.
   api_url: "https://www.dharma-ai.io"
 
+omninode:
+  # The onex installer's address and the customer docs (OMN-25070 0.0.4).
+  # packages/omninode-onex/installer.json pins the same two; tests hold them equal.
+  install_script_url: "https://dev.omninode.ai/install.sh"
+  docs_url: "https://dev.omninode.ai/docs"
+
 pypi:
   # Package index origin; the dod-verify release check appends the JSON API path
   # (governance-plane read, no model routing authority).

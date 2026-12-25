@@ -126,9 +126,10 @@ _PULLS_PATH = re.compile(r"/pulls\b", _A)
 _LEADING_PATH = re.compile(r"^.*/")
 _REPO_NAME = re.compile(r"[a-z][a-z0-9_-]*")
 _OWNER_SLUG = re.compile(r"omninode-ai/([^/\s]+)", re.IGNORECASE)
-_TEST_SELECTOR = re.compile(
-    r"[A-Za-z0-9_./-]+\.py(::[A-Za-z0-9_./-]+(\[[^\]`$;&|<>\n\\]*\])?)*"
-)
+_TEST_ID = r"[A-Za-z0-9_./-]+\.py(?:::[A-Za-z0-9_./-]+(?:\[[^\]`$;&|<>\n\\]*\])?)*"
+# One node id, or a list of them separated by single spaces (a dod_evidence command that binds
+# two test modules); an option such as -k, a separator or a substitution is not a node id.
+_TEST_SELECTOR = re.compile(rf"{_TEST_ID}(?: {_TEST_ID})*")
 _FULL_SHA = re.compile(r"[0-9a-f]{40}")
 _LANE_TOKEN = re.compile(r"\blane=(\S+)", _A)
 _TIMEOUT_DURATION = re.compile(r"\d+[smhd]?", _A)

@@ -49,3 +49,11 @@ event_bus:
 
 metadata:
   transport_type: kafka
+
+runtime_dispatch:
+  external_trigger: "The `onex secret set` / `onex secret delete` shim runs this node in process through the model-keys handler."
+  callers:
+    - path: src/omnimarket/handlers/handler_model_keys.py
+  on_demand:
+    command: onex secret set <name>
+    owner: OmniNode Platform Team

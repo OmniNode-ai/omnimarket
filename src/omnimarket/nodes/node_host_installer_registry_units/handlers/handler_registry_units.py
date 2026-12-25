@@ -42,12 +42,41 @@ from omnimarket.handlers.rules_unit_roots import (
     UnitRootPinnedError,
     UnitRootRefusedError,
     pinned_plugin_cache_version,
+    under_branch_installs,
     under_worktrees,
 )
+from omnimarket.handlers.scm.scm_branch_checkout import (
+    checkout_path,
+    default_expiry,
+    make_checkout,
+    pushed_revision,
+    require_entry_file,
+)
+from omnimarket.handlers.venv_build_aside import fingerprint, refresh_aside
 from omnimarket.models.overlay_keys import ModelLabHostsTable
+from omnimarket.nodes.node_host_installer_registry_units.handlers.agent_wake_unit import (
+    run_agent_wake,
+)
+from omnimarket.nodes.node_host_installer_registry_units.handlers.dev_host_unit import (
+    Applier,
+    bootstrap_apply,
+    run_dev_host_config,
+)
+from omnimarket.nodes.node_host_installer_registry_units.handlers.installed_inputs import (
+    with_installed_inputs,
+)
 from omnimarket.nodes.node_host_installer_registry_units.handlers.node_schedule_unit import (
     default_overlay,
     run_node_schedule,
+)
+from omnimarket.nodes.node_host_installer_registry_units.handlers.required_inputs import (
+    missing_required_inputs,
+)
+from omnimarket.nodes.node_host_installer_registry_units.handlers.serve_front_unit import (
+    run_serve_fronts,
+)
+from omnimarket.nodes.node_host_installer_registry_units.handlers.watcher_state_sync_unit import (
+    run_state_sync,
 )
 from omnimarket.nodes.node_host_installer_registry_units.models.model_registry_units import (
     ModelCopiedUnitPayload,
@@ -179,6 +208,12 @@ def interpreter_present(path: str) -> bool:
     return os.path.isfile(path) and os.access(path, os.X_OK)
 
 
+def read_command_executable(command: str) -> bool:
+    """Whether the first word of a ledger read command is an executable file on this host."""
+    words = command.split()
+    return bool(words) and os.path.isfile(words[0]) and os.access(words[0], os.X_OK)
+
+
 def host_platform() -> str:
     """The platform this host's scheduler belongs to: ``darwin`` for the Mac's launchd, ``linux`` for a lab host's systemd."""
     return "darwin" if sys.platform == "darwin" else "linux"
@@ -218,8 +253,8 @@ def run_command(argv: list[str]) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(argv, 127, "", str(exc))
 
 
-# launchd's ProcessType of a tick unit that declares none: Background throttles its CPU and disk reads.
-DEFAULT_PROCESS_TYPE = "Background"
+# launchd's ProcessType of a tick unit that declares none: Standard; Background (opt-in) clamps CPU and disk.
+DEFAULT_PROCESS_TYPE = "Standard"
 PROCESS_TYPES = frozenset({"Background", "Standard", "Adaptive", "Interactive"})
 # launchd has no run limit for a StartInterval job, so a hung run holds the job and no tick follows (the overlay store
 # refresh hung 40 minutes at 0% CPU on 2026-11-06 and the alarm opened a missed-interval episode). A unit that declares
@@ -259,6 +294,9 @@ def default_hosts() -> ModelLabHostsTable:
     return resolve_lab_hosts_table()
 
 
+SECONDS_PER_DAY = 86400
+
+
 class HandlerRegistryUnits:
     """``handle(request) -> result``. ``run`` runs one command; tests inject it."""
 
@@ -268,8 +306,10 @@ class HandlerRegistryUnits:
         units: dict[str, dict[str, Any]] | None = None,
         hosts: Callable[[], ModelLabHostsTable] | None = None,
         schedule_overlay: Callable[[], ModelLabAlarmOverlay] | None = None,
+        apply: Applier = bootstrap_apply,
     ) -> None:
         self.run = run
+        self.apply = apply
         self.schedule_overlay = (
             schedule_overlay if schedule_overlay is not None else default_overlay
         )
@@ -345,10 +385,29 @@ class HandlerRegistryUnits:
                 "nothing was written, loaded, unloaded or run\n"
             )
             return self.result(request, 0, out=plan_text)
+        if request.mode in ("dry-run", "install"):
+            request = with_installed_inputs(request, unit)
         try:
             with self.install_lock(request, unit):
+                if request.branch:
+                    self.refuse_branch(request, unit)
                 if unit.get("kind") == "copied_tree":
                     return self.copied_unit(request, unit)
+                if unit.get("kind") == "dev_host_config":
+                    return run_dev_host_config(
+                        request,
+                        unit,
+                        environment=self.environment(request, unit),
+                        apply=self.apply,
+                    )
+                if unit.get("kind") == "tailnet_serve_fronts":
+                    return run_serve_fronts(
+                        request, unit, run=lambda command: self.run(list(command))
+                    )
+                if unit.get("kind") == "watcher_state_sync":
+                    return run_state_sync(
+                        request, unit, run=lambda command: self.run(list(command))
+                    )
                 if unit.get("kind") == "node_schedule":
                     return run_node_schedule(
                         request,
@@ -356,6 +415,19 @@ class HandlerRegistryUnits:
                         run=lambda command: self.run(list(command)),
                         overlay_root=self.overlays_root,
                         overlay=self.schedule_overlay,
+                    )
+                if request.branch:
+                    planned = self.branch_checkout(request, unit)
+                    if isinstance(planned, ModelRegistryUnitsResult):
+                        return planned
+                    request = planned
+                if unit.get("kind") == "agent_wake_units":
+                    project, _ = self.project_for(request, unit)
+                    return run_agent_wake(
+                        request,
+                        unit,
+                        run=lambda command: self.run(list(command)),
+                        project=project,
                     )
                 if unit.get("platform") == "systemd":
                     return self.dispatch_systemd(request, unit)
@@ -393,7 +465,7 @@ class HandlerRegistryUnits:
             handle.seek(0)
             handle.truncate()
             handle.write(
-                f"pid={os.getpid()} mode={request.mode} project={request.project_path or 'canonical'} "
+                f"pid={os.getpid()} mode={request.mode} project={request.project_path or request.branch or 'canonical'} "
                 f"since={datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}\n"
             )
             handle.flush()
@@ -496,13 +568,60 @@ class HandlerRegistryUnits:
                 f"project_path {request.project_path!r} is not an absolute path"
             )
         # OMN-26549: a unit that runs a worktree dies when the worktree is removed (uv exits 2 on every fire).
-        if under_worktrees(str(project)):
+        # A branch install with no declared expiry goes the same way. The installer's own --branch checkout carries
+        # one, which the host reconcile honours (OMN-22171), so it is not refused.
+        if under_worktrees(str(project)) or (
+            under_branch_installs(str(project))
+            and not request.branch_install_expires_at
+        ):
             raise UnitRootRefusedError(request.unit, [str(project)])
         # A lane's tree outside omni_worktrees (a remote lane's run directory) is removed the same way: the
         # silent-failure alarm unit on a lab host died on 2026-11-16 from one, so git is asked, not the path.
         if self.is_linked_worktree(project):
             raise UnitProjectWorktreeError(request.unit, str(project))
         return project, project.resolve() == canonical.resolve()
+
+    @staticmethod
+    def refuse_branch(request: ModelRegistryUnitsRequest, unit: dict[str, Any]) -> None:
+        if not unit.get("project_path_override"):
+            raise ValueError(f"{request.unit} declares no project path override")
+        if request.mode not in ("dry-run", "install"):
+            raise ValueError(
+                f"branch applies to install or dry-run, not {request.mode}; the install record names the checkout"
+            )
+
+    def branch_checkout(
+        self, request: ModelRegistryUnitsRequest, unit: dict[str, Any]
+    ) -> ModelRegistryUnitsRequest | ModelRegistryUnitsResult:
+        """The request with ``branch`` turned into the installer's own checkout; a dry run returns its plan."""
+        root = Path(request.registry_root)
+        source = root / str(unit["registry_project"])
+        revision = pushed_revision(
+            self.run, source, request.branch, request.expected_revision
+        )
+        require_entry_file(self.run, source, revision, str(unit["entry_file"]))
+        target = checkout_path(
+            root, request.unit, str(unit["registry_project"]), revision
+        )
+        if request.mode == "dry-run":
+            return self.result(
+                request,
+                0,
+                out=f"dry-run: would check out origin/{request.branch} at {revision} into {target} and install "
+                f"{request.unit} from it; nothing was written\n",
+                project=target,
+                revision=revision,
+                canonical=False,
+            )
+        make_checkout(self.run, source, target, revision)
+        return request.model_copy(
+            update={
+                "project_path": str(target),
+                "expected_revision": revision,
+                "branch_install_expires_at": request.branch_install_expires_at
+                or default_expiry(),
+            }
+        )
 
     def is_linked_worktree(self, project: Path) -> bool:
         """True when ``project`` is a linked worktree: its git directory is not the common one of its repository.
@@ -555,13 +674,28 @@ class HandlerRegistryUnits:
     def environment(
         self, request: ModelRegistryUnitsRequest, unit: dict[str, Any]
     ) -> dict[str, str]:
-        declared = dict(unit.get("environment") or {})
+        declared: dict[str, Any] = {}
+        donor = unit.get("environment_from")
+        if donor is not None:
+            if donor not in self.units:
+                raise ValueError(
+                    f"{request.unit} takes its environment from {donor!r}, which is not a declared unit"
+                )
+            declared.update(self.units[donor].get("environment") or {})
+        declared.update(unit.get("environment") or {})
         values = {"home": request.home, "registry_root": request.registry_root}
         if request.workspace_config_root:
             values["workspace_config_root"] = request.workspace_config_root
-        for key in ("plans_path", "marketplace_root"):
+        for key in ("plans_path", "marketplace_root", "host_name"):
             if getattr(request, key):
                 values[key] = getattr(request, key)
+        ledger_host = request.ledger_host_name.strip()
+        if ledger_host:
+            values["ledger_host_name"] = ledger_host
+        elif any("{ledger_host_name}" in str(t) for t in declared.values()):
+            raise ValueError(
+                "{ledger_host_name}: the install needs ledger_host_name (the row's ONEX_LEDGER_HOST_NAME input) to resolve it"
+            )
         needs = any(
             "{overlays_root}" in str(t) and name not in request.path_overrides
             for name, t in declared.items()
@@ -587,25 +721,37 @@ class HandlerRegistryUnits:
                     f"{name} names {left.group(0)}, which this request does not set"
                 )
             filled[str(name)] = request.path_overrides.get(str(name), text)
-        for name, tails in (unit.get("environment_append_roots") or {}).items():
-            if str(name) not in filled:
-                raise ValueError(
-                    f"{request.unit} appends roots to {name}, which it does not declare"
-                )
-            if str(name) in request.path_overrides:
-                continue
-            appended: list[str] = []
-            for tail in tails:
-                text = str(tail)
-                for key, value in values.items():
-                    text = text.replace("{" + key + "}", value)
-                left = PLACEHOLDER.search(text)
-                if left is not None:
+        # A root listed under environment_prepend_roots is read before the declared roots, one under
+        # environment_append_roots after them (OMN-26097: the host's snapshot of the settings store answers before the
+        # bootstrap root for a unit whose overlay that root also holds, so a store value wins over the bootstrap default).
+        for key_name, verb, first in (
+            ("environment_append_roots", "appends", False),
+            ("environment_prepend_roots", "prepends", True),
+        ):
+            for name, roots in (unit.get(key_name) or {}).items():
+                if str(name) not in filled:
                     raise ValueError(
-                        f"{name} appends {left.group(0)}, which this request does not set"
+                        f"{request.unit} {verb} roots to {name}, which it does not declare"
                     )
-                appended.append(text)
-            filled[str(name)] = os.pathsep.join([filled[str(name)], *appended])
+                if str(name) in request.path_overrides:
+                    continue
+                added: list[str] = []
+                for root in roots:
+                    text = str(root)
+                    for key, value in values.items():
+                        text = text.replace("{" + key + "}", value)
+                    left = PLACEHOLDER.search(text)
+                    if left is not None:
+                        raise ValueError(
+                            f"{name} {verb} {left.group(0)}, which this request does not set"
+                        )
+                    added.append(text)
+                parts = (
+                    [*added, filled[str(name)]]
+                    if first
+                    else [filled[str(name)], *added]
+                )
+                filled[str(name)] = os.pathsep.join(parts)
         for name, field in (unit.get("environment_inputs") or {}).items():
             if not NAME.fullmatch(str(name)):
                 raise ValueError(f"invalid unit environment name {name!r}")
@@ -617,6 +763,15 @@ class HandlerRegistryUnits:
                 supplied = self.host_table_ledger_path(request)
             if supplied:
                 filled[str(name)] = supplied
+        read_command = request.ledger_read_command.strip()
+        if (
+            read_command
+            and request.mode in ("dry-run", "install")
+            and not read_command_executable(read_command)
+        ):
+            raise ValueError(
+                f"ledger_read_command {read_command!r}: its first word is not an executable file on this host"
+            )
         for name in unit.get("environment_refuse_worktree_paths") or []:
             offending = [
                 entry
@@ -635,10 +790,25 @@ class HandlerRegistryUnits:
             if pinned:
                 raise UnitRootPinnedError(request.unit, pinned)
         if request.mode == "install":
+            for name in unit.get("directory_environment_inputs") or []:
+                value = filled.get(str(name), "")
+                if value and not Path(value).is_dir():
+                    raise ValueError(
+                        f"{name} {value!r} is not an existing directory: create the folder or leave the input unset"
+                    )
             for name in unit.get("required_environment_inputs") or []:
                 if not filled.get(str(name)):
                     raise ValueError(
                         f"{name} is unset: supply the unit's declared request input or export it before installing"
+                    )
+            # OMN-26412: a command the unit's tick runs names an interpreter this host must hold; refuse the install
+            # once, here, and not at every tick.
+            for name in unit.get("executable_environment") or []:
+                value = filled.get(str(name), "")
+                if not read_command_executable(value):
+                    raise ValueError(
+                        f"{name} {value!r}: its first word is not an executable file on this host; "
+                        "provision that interpreter or declare another before installing"
                     )
         return filled
 
@@ -684,8 +854,13 @@ class HandlerRegistryUnits:
         uv: str,
         python: str,
         project: Path,
+        canonical: bool = False,
     ) -> subprocess.CompletedProcess[str]:
         """Run ``<module> <probe_argv>`` with the environment the rendered unit carries (OMN-23514 child).
+
+        On the canonical clone, whose live ``.venv`` other processes import from, an existing environment is read as it
+        stands (``--no-sync``): a sync here is an in-place, non-atomic write that races those readers (OMN-19998), and
+        the clone's environment is changed only by its declared reconcile path. An absent environment is still built.
 
         The check is what the unit will do at its first tick, so the rendered environment, the request's path overrides
         included, is applied over the installing shell's: an overlay root that only the request names is then present.
@@ -694,24 +869,43 @@ class HandlerRegistryUnits:
         rendered = [
             f"{name}={value}" for name, value in self.environment(request, unit).items()
         ]
-        return self.run(
-            [
-                "env",
-                *rendered,
-                uv,
-                "run",
-                "--frozen",
-                "--python",
-                python,
-                "--project",
-                str(project),
-                "python",
-                "-m",
-                str(unit["module"]),
-                *self.tick_arguments(request, unit),
-                *self.probe_argv(unit),
-            ]
-        )
+        # OMN-19998: ``uv run`` syncs <project>/.venv in place, and a process importing mid-sync fails with
+        # ModuleNotFoundError. A project with a lock gets its environment built beside the live one and swapped in; the
+        # probe then runs against it without syncing.
+        managed = fingerprint(project, python) is not None
+        if managed:
+            failed = refresh_aside(self.run, uv, python, project)
+            if failed is not None:
+                return failed
+        live = canonical and (project / ".venv" / "bin" / "python").exists()
+
+        def check(argv: list[str]) -> subprocess.CompletedProcess[str]:
+            return self.run(
+                [
+                    "env",
+                    *rendered,
+                    uv,
+                    "run",
+                    "--frozen",
+                    *(["--no-sync"] if managed or live else []),
+                    "--python",
+                    python,
+                    "--project",
+                    str(project),
+                    "python",
+                    "-m",
+                    str(unit["module"]),
+                    *self.tick_arguments(request, unit),
+                    *argv,
+                ]
+            )
+
+        probe = check(self.probe_argv(unit))
+        pass_argv = unit.get("proof_pass_argv")
+        if probe.returncode or not pass_argv:
+            return probe
+        # The unit's install proof is also one pass that must exit 0: a unit whose inputs do not exist on this host is not loaded.
+        return check(list(pass_argv))
 
     def config_target(
         self, request: ModelRegistryUnitsRequest, unit: dict[str, Any]
@@ -761,6 +955,15 @@ class HandlerRegistryUnits:
                     del document[key]
         return json.dumps(fill(document), indent=1) + "\n"
 
+    @staticmethod
+    def branch_install(
+        request: ModelRegistryUnitsRequest, canonical: bool
+    ) -> dict[str, str] | None:
+        """The branch-install entry of an install record: a non-canonical project with an expiry, else None."""
+        if canonical or not request.branch_install_expires_at:
+            return None
+        return {"expires_at": request.branch_install_expires_at}
+
     def config_inputs(
         self, request: ModelRegistryUnitsRequest, unit: dict[str, Any]
     ) -> dict[str, str]:
@@ -783,6 +986,9 @@ class HandlerRegistryUnits:
                 str(getattr(request, str(source["field"]), "")).strip()
                 or os.environ.get(str(source.get("env") or ""), "").strip()
                 or str(recorded.get(str(name)) or "")
+                or str(source.get("default") or "")
+                .replace("{home}", request.home)
+                .replace("{registry_root}", request.registry_root)
             )
             if value:
                 found[str(name)] = value
@@ -889,6 +1095,11 @@ class HandlerRegistryUnits:
             raise ValueError(
                 f"{unit['label']} declares kill_mode {unit['kill_mode']!r}; "
                 "launchd units do not support a kill mode, keep every process in the job's own care"
+            )
+        if unit.get("exec_condition_active_unit"):
+            raise ValueError(
+                f"{unit['label']} declares exec_condition_active_unit {unit['exec_condition_active_unit']!r}; "
+                "launchd units do not support an exec condition, declare it on a systemd unit"
             )
         if unit.get("service_type"):
             raise ValueError(
@@ -1042,7 +1253,7 @@ class HandlerRegistryUnits:
                 config=config,
                 config_path=str(config_path or ""),
             )
-        proof = self.start_check(request, unit, uv, python, project)
+        proof = self.start_check(request, unit, uv, python, project, canonical)
         if proof.returncode:
             raise ValueError(
                 f"{unit['module']} does not start from {project} (start check: {' '.join([*self.tick_arguments(request, unit), *self.probe_argv(unit)])}); {label} was not loaded:\n{proof.stdout}{proof.stderr}"
@@ -1085,6 +1296,9 @@ class HandlerRegistryUnits:
                     "label": label,
                     "project": str(project),
                     "project_is_canonical": canonical,
+                    "held": request.held,
+                    "branch_install": self.branch_install(request, canonical),
+                    "branch": request.branch,
                     "revision": revision,
                     "config_inputs": self.config_inputs(request, unit),
                     "installed_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -1157,6 +1371,58 @@ class HandlerRegistryUnits:
             )
         return f"EnvironmentFile=-{self.systemd_value(path)}"
 
+    def store_reader(
+        self, request: ModelRegistryUnitsRequest, unit: dict[str, Any]
+    ) -> str:
+        """The words that start the unit's program through the host store reader, else an empty string (OMN-27054).
+
+        A unit declaring ``store_environment`` takes the names it asks for from store keys under the host prefix and
+        starts its program only when every name answers; it carries no value and no environment file, so one that
+        declares both is refused. The prefix is the request's ``host_name`` upper-cased, and an install naming none is
+        refused rather than guessed.
+        """
+        store = unit.get("store_environment")
+        if not store:
+            return ""
+        if unit.get("environment_file"):
+            raise ValueError(
+                f"{unit['label']} declares store_environment and an environment_file; the store names replace the file"
+            )
+        prefix = re.sub(r"[^A-Z0-9]+", "_", request.host_name.upper()).strip("_")
+        if not prefix:
+            raise ValueError(
+                f"{unit['label']} reads its settings from store keys under the host prefix: the request names no host_name"
+            )
+        folder = str(store["folder"])
+        if "{snapshot_store_folder}" in folder:
+            if not request.snapshot_store_folder:
+                raise ValueError(
+                    f"{unit['label']} reads its key from a store folder the request must name: "
+                    "set ONEX_LINEAR_SNAPSHOT_STORE_FOLDER or pass --snapshot-store-folder"
+                )
+            folder = folder.replace(
+                "{snapshot_store_folder}", request.snapshot_store_folder
+            )
+        words = [
+            str(store["interpreter"]),
+            str(store["reader"]).replace("{registry_root}", request.registry_root),
+            f"{request.home}/{store['identity_file']}",
+            "--folder",
+            folder,
+            "--timeout-seconds",
+            str(store["timeout_s"]),
+            *(
+                f"{name}={str(key).replace('{host_prefix}', prefix)}"
+                for name, key in store["names"].items()
+            ),
+            "--",
+        ]
+        if any(
+            not NAME.fullmatch(w.split("=")[0]) for w in words[7:-1]
+        ) or PLACEHOLDER.search(" ".join(words)):
+            raise ValueError(f"{unit['label']} store_environment names are malformed")
+        return " ".join(f'"{self.systemd_value(w)}"' for w in words) + " "
+
     def kill_mode(self, unit: dict[str, Any]) -> str:
         """The KillMode line of a systemd unit that declares one, else nothing.
 
@@ -1173,6 +1439,43 @@ class HandlerRegistryUnits:
                 f"{unit['label']} declares kill_mode {declared!r}; it must be one of: mixed, process"
             )
         return f"\nKillMode={declared}"
+
+    @staticmethod
+    def exec_condition(unit: dict[str, Any]) -> str:
+        """The ExecCondition line of a systemd unit that declares ``exec_condition_active_unit``, else nothing.
+
+        The service runs a pass only while that user unit is active, so a tick that reads another unit's output
+        runs only on the host where that unit runs; a non-zero answer skips the pass without a failed mark
+        (exit 1 to 254 is a skipped start, 255 and above a failure).
+        """
+        declared = unit.get("exec_condition_active_unit")
+        if declared is None:
+            return ""
+        if not isinstance(declared, str) or not re.fullmatch(
+            r"[A-Za-z0-9_.@:-]+\.service", declared
+        ):
+            raise ValueError(
+                f"{unit['label']} declares exec_condition_active_unit {declared!r}; "
+                "it must name a .service unit"
+            )
+        return f"\nExecCondition=/usr/bin/systemctl --user -q is-active {declared}"
+
+    @staticmethod
+    def cpu_quota(unit: dict[str, Any]) -> str:
+        """The CPUQuota line of a systemd unit that declares ``cpu_quota_percent``, else nothing.
+
+        The percent of one CPU the unit's whole cgroup may use (800 is eight cores); the value is the unit's own
+        declared setting, never written by the renderer. A value that is not a positive integer is refused rather than
+        written as a line systemd would reject.
+        """
+        declared = unit.get("cpu_quota_percent")
+        if declared is None:
+            return ""
+        if isinstance(declared, bool) or not isinstance(declared, int) or declared < 1:
+            raise ValueError(
+                f"{unit['label']} declares cpu_quota_percent {declared!r}; it must be a positive integer"
+            )
+        return f"\nCPUQuota={declared}%"
 
     @staticmethod
     def service_type(unit: dict[str, Any]) -> str:
@@ -1198,6 +1501,39 @@ class HandlerRegistryUnits:
         return (
             "# A long-running service: Type=simple, started again on failure; the timer starts it at load.\n"
             f"Type=simple\nRestart=on-failure\nRestartSec={delay}"
+        )
+
+    @staticmethod
+    def calendar_expression(label: str, interval: int) -> str:
+        """The OnCalendar slot grid of a start interval that divides a day, on the wall clock (OMN-26097).
+
+        OnActiveSec measures from the moment the timer unit loads, so every daemon-reload moves the first run a full
+        interval out and a host that reloads more often than the interval never runs the unit. A calendar slot does
+        not move. An interval that does not divide a day has no stable slot grid and is refused.
+        """
+        if interval <= 0 or SECONDS_PER_DAY % interval != 0:
+            raise ValueError(
+                f"{label} start_interval {interval} does not divide a day ({SECONDS_PER_DAY} s): "
+                "a run_at_load false timer is a calendar slot grid and needs an interval that divides a day"
+            )
+        if interval % 3600 == 0:
+            return (
+                f"*-*-* 00/{interval // 3600}:00:00"
+                if interval < SECONDS_PER_DAY
+                else "*-*-* 00:00:00"
+            )
+        if interval % 60 == 0 and 3600 % interval == 0:
+            return f"*-*-* *:00/{interval // 60}:00"
+        if interval < 60 and 60 % interval == 0:
+            return f"*-*-* *:*:00/{interval}"
+        raise ValueError(
+            f"{label} start_interval {interval} divides a day but is not a whole step of an hour, a minute or a second: "
+            "no calendar slot grid expresses it"
+        )
+
+    def calendar_lines(self, label: str, interval: int) -> str:
+        return (
+            f"OnCalendar={self.calendar_expression(label, interval)}\nPersistent=true"
         )
 
     def render_systemd(
@@ -1245,7 +1581,11 @@ class HandlerRegistryUnits:
         service = service.replace(
             "__ENVIRONMENT_FILE__", self.environment_file(request, unit)
         )
-        service = service.replace("__KILL_MODE__", self.kill_mode(unit))
+        service = service.replace("__STORE_READER__", self.store_reader(request, unit))
+        service = service.replace(
+            "__KILL_MODE__",
+            self.kill_mode(unit) + self.cpu_quota(unit) + self.exec_condition(unit),
+        )
         service = service.replace("__SERVICE_TYPE__", self.service_type_lines(unit))
         service = service.replace(
             "__TICK_SYNC_ARGS__", '"--no-sync"' if unit.get("tick_no_sync") else ""
@@ -1254,7 +1594,7 @@ class HandlerRegistryUnits:
             "__RUN_AT_LOAD__",
             "OnActiveSec=1s"
             if unit["schedule"]["run_at_load"]
-            else f"OnActiveSec={interval}",
+            else self.calendar_lines(str(unit["label"]), interval),
         )
         left = re.search(r"__[A-Z_]+__", service + timer)
         if (
@@ -1352,7 +1692,7 @@ class HandlerRegistryUnits:
                 config=config,
                 config_path=str(config_path or ""),
             )
-        proof = self.start_check(request, unit, uv, python, project)
+        proof = self.start_check(request, unit, uv, python, project, canonical)
         if proof.returncode:
             raise ValueError(
                 f"{unit['module']} does not start from {project} (start check: {' '.join([*self.tick_arguments(request, unit), *self.probe_argv(unit)])}); {label} was not loaded:\n{proof.stdout}{proof.stderr}"
@@ -1386,16 +1726,26 @@ class HandlerRegistryUnits:
             staged.write_text(body, encoding="utf-8")
             staged.chmod(0o644)
             staged.replace(path)
-        steps = [
-            [*systemctl, "daemon-reload"],
-            [*systemctl, "enable", f"{label}.timer"],
-            [*systemctl, "restart", f"{label}.timer"],
-        ]
+        steps = [[*systemctl, "daemon-reload"]]
+        # A held unit whose timer is stopped stays stopped: its files are current, its timer is neither enabled nor started.
+        held = (
+            request.held
+            and self.run([*systemctl, "is-active", f"{label}.timer"]).returncode != 0
+        )
+        if not held:
+            steps += [
+                [*systemctl, "enable", f"{label}.timer"],
+                [*systemctl, "restart", f"{label}.timer"],
+            ]
         # A changed unit file does not reach a process that already runs, and a timer start does not touch an active
         # service: a long-running unit is restarted here, when its text changed or it is not active.
-        if self.service_type(unit) == "simple" and (
-            changed
-            or self.run([*systemctl, "is-active", f"{label}.service"]).returncode
+        if (
+            not held
+            and self.service_type(unit) == "simple"
+            and (
+                changed
+                or self.run([*systemctl, "is-active", f"{label}.service"]).returncode
+            )
         ):
             steps.append([*systemctl, "restart", f"{label}.service"])
         for step in steps:
@@ -1431,6 +1781,9 @@ class HandlerRegistryUnits:
                     "platform": "systemd",
                     "project": str(project),
                     "project_is_canonical": canonical,
+                    "held": request.held,
+                    "branch_install": self.branch_install(request, canonical),
+                    "branch": request.branch,
                     "revision": revision,
                     "config_inputs": self.config_inputs(request, unit),
                     "installed_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -1445,7 +1798,8 @@ class HandlerRegistryUnits:
             request,
             0,
             out=f"installed {label}.timer: {unit['schedule']['description']}, runs {unit['module']} from {project} at "
-            f"{revision}, heartbeat {evidence}, logs in {state}\n",
+            f"{revision}, heartbeat {evidence}, logs in {state}\n"
+            + (f"{label}.timer is held: left stopped\n" if held else ""),
             rendered=text,
             project=project,
             revision=revision,
@@ -1453,6 +1807,20 @@ class HandlerRegistryUnits:
             record=str(record),
             config=config,
             config_path=str(config_path or ""),
+        )
+
+    @staticmethod
+    def missing_input_line(
+        request: ModelRegistryUnitsRequest, unit: dict[str, Any]
+    ) -> str:
+        """The status line naming each required input the installed unit lacks; empty when it lacks none."""
+        label = str(unit["label"])
+        missing = missing_required_inputs(Path(request.home), unit, label)
+        if not missing:
+            return ""
+        return (
+            f"{label} MISSING INPUT: {', '.join(missing)} unset in the installed unit; its next run will refuse. "
+            f"Install {request.unit} again with the input declared\n"
         )
 
     def status_systemd(
@@ -1485,6 +1853,10 @@ class HandlerRegistryUnits:
             out += f"installed revision {recorded.get('revision')} of {recorded.get('project')}\n"
         except (OSError, ValueError):
             out += f"no install record at {record}\n"
+        line = self.missing_input_line(request, unit)
+        if line:
+            out += line
+            failed = 1
         text, differs = self.unit_text_lines(request, unit, record)
         out += text
         if differs:
@@ -1581,6 +1953,10 @@ class HandlerRegistryUnits:
             out += f"installed revision {recorded.get('revision')} of {recorded.get('project')}\n"
         except (OSError, ValueError):
             out += f"no install record at {record}\n"
+        line = self.missing_input_line(request, unit)
+        if line:
+            out += line
+            failed = 1
         return self.result(request, failed, out=out)
 
     @staticmethod
@@ -1721,9 +2097,15 @@ class HandlerRegistryUnits:
                     sha.update(hashlib.sha256(path.read_bytes()).digest())
                 digest = sha.hexdigest()
                 schedule = unit["schedule"]
-                ledger = request.ledger_path or str(
-                    Path(request.registry_root) / "docs/tracking/ROLLING_WORK_LEDGER.md"
-                )
+                # OMN-28309: only a payload whose arguments name {ledger} is handed the file.
+                ledger_environment: dict[str, str] = {}
+                ledger = ""
+                if any("{ledger}" in str(arg) for arg in payload.arguments):
+                    ledger = request.ledger_path or str(
+                        Path(request.registry_root)
+                        / "docs/tracking/ROLLING_WORK_LEDGER.md"
+                    )
+                    ledger_environment = {"ONEX_LEDGER_PATH": ledger}
                 arguments = [
                     str(arg).format(state=str(state), ledger=ledger)
                     for arg in payload.arguments
@@ -1739,7 +2121,7 @@ class HandlerRegistryUnits:
                             *arguments,
                         ],
                         "WorkingDirectory": request.registry_root,
-                        "ProcessType": "Background",
+                        "ProcessType": unit.get("process_type") or DEFAULT_PROCESS_TYPE,
                         "StartInterval": schedule["start_interval"],
                         "RunAtLoad": schedule["run_at_load"],
                         "EnvironmentVariables": {
@@ -1747,7 +2129,7 @@ class HandlerRegistryUnits:
                             "OMNI_HOME": request.registry_root,
                             "USER": user,
                             "LOGNAME": user,
-                            "ONEX_LEDGER_PATH": ledger,
+                            **ledger_environment,
                             "ONEX_STATE_DIR": str(
                                 Path(request.registry_root) / ".onex_state"
                             ),

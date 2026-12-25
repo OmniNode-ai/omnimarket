@@ -22,6 +22,7 @@ from omnimarket.models.model_host_profile import (
     ModelHostMeasurement,
     ModelHostProfile,
     ModelHostProfileDeriveRequest,
+    ModelProfileOverlayClone,
 )
 from omnimarket.nodes.node_host_drift_check_effect.handlers.handler_host_drift_check import (
     HandlerHostDriftCheck,
@@ -193,3 +194,65 @@ def test_host_drift_check_unreadable_units_never_report_in_sync() -> None:
     assert [(f.kind.value, f.subject) for f in result.findings] == [
         ("measurement_unavailable", "user unit inventory unavailable")
     ]
+
+
+OVERLAY_PATH = "/srv/settings-clone"
+
+
+def overlay_profile() -> ModelHostProfile:
+    return load_host("host-a").model_copy(
+        update={"overlay_clone": ModelProfileOverlayClone(path=OVERLAY_PATH)}
+    )
+
+
+def test_host_drift_check_overlay_clone_at_main_passes() -> None:
+    profile = overlay_profile()
+    seen = matching(profile).model_copy(
+        update={"overlay_clone_measured": True, "overlay_clone_behind": 0}
+    )
+    assert check(profile, seen).ok
+
+
+def test_host_drift_check_overlay_clone_behind_main_fails() -> None:
+    profile = overlay_profile()
+    seen = matching(profile).model_copy(
+        update={"overlay_clone_measured": True, "overlay_clone_behind": 72}
+    )
+    result = check(profile, seen)
+    assert not result.ok
+    assert kinds(result) == {(EnumDriftKind.OVERLAY_CLONE_BEHIND, f"{OVERLAY_PATH}:72")}
+
+
+def test_host_drift_check_overlay_clone_dirty_fails() -> None:
+    profile = overlay_profile()
+    seen = matching(profile).model_copy(
+        update={"overlay_clone_measured": True, "overlay_clone_dirty": True}
+    )
+    result = check(profile, seen)
+    assert kinds(result) == {(EnumDriftKind.OVERLAY_CLONE_DIRTY, OVERLAY_PATH)}
+
+
+def test_host_drift_check_overlay_clone_unmeasured_fails() -> None:
+    profile = overlay_profile()
+    result = check(profile, matching(profile))
+    assert kinds(result) == {(EnumDriftKind.OVERLAY_CLONE_UNMEASURED, OVERLAY_PATH)}
+
+
+def test_overlay_measure_script_reads_dirty_and_behind_and_parses() -> None:
+    profile = overlay_profile()
+    script = measure_script(profile)
+    assert "status --porcelain --untracked-files=no" in script
+    assert "rev-list --count HEAD..origin/main" in script
+    seen = parse_measurement(profile, "O\tbehind\t72\nO\tdirty\n")
+    assert seen.overlay_clone_measured
+    assert seen.overlay_clone_behind == 72
+    assert seen.overlay_clone_dirty
+    clean = parse_measurement(profile, "O\tbehind\t0\n")
+    assert clean.overlay_clone_measured
+    assert not clean.overlay_clone_dirty
+
+
+def test_profile_without_overlay_clone_measures_nothing() -> None:
+    profile = load_host("host-a")
+    assert "origin/main" not in measure_script(profile)
+    assert not parse_measurement(profile, "").overlay_clone_measured

@@ -9,9 +9,7 @@ Catches these failure modes:
 """
 
 import json
-import types
 from pathlib import Path
-from uuid import UUID
 
 import pytest
 from click.testing import CliRunner
@@ -31,11 +29,6 @@ _PLANTED_TENANT = "9c4b7e21-5d3a-4f68-b0e2-7a1c3d5e9f08"
 
 @pytest.fixture
 def patched_dashboard(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(
-        cli_dashboard,
-        "read_local_tenant_identity",
-        lambda *_args: types.SimpleNamespace(tenant_uuid=UUID(_PLANTED_TENANT)),
-    )
     monkeypatch.setattr(HandlerSetupDashboard, "apply", lambda *_args: None)
     monkeypatch.setattr(
         HandlerSetupDashboard,

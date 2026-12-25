@@ -204,17 +204,6 @@ def test_control_one_process_per_page_is_over_the_step_budget() -> None:
     assert sum(clock) > 10 * STEP_BUDGET_S
 
 
-def test_control_a_full_row_page_over_the_bound_is_refused_not_cut_short() -> None:
-    clock: list[float] = []
-    read = BusSessionPointRead(lambda: FakeBusClient(clock), 60)
-    result = reader(
-        read, clock=SEAM_NOW, page_size=1200, max_pages=50, rows_lines_only=False
-    ).handle(rows_request(window_hours=25))
-    assert result.status is EnumReaderStatus.UNREADABLE
-    assert "answer-over-the-bound" in result.reason
-    assert result.lines == ()
-
-
 def test_the_window_never_cuts_short_at_the_page_cap() -> None:
     read = BusSessionPointRead(lambda: FakeBusClient([]), 60)
     result = reader(

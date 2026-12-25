@@ -107,6 +107,9 @@ def render_units(
     environment = {
         "HOME": user_home,
         "PATH": f"{user_home}/.local/bin:/usr/local/bin:/usr/bin:/bin",
+        # The lane declaration resolves from the registry root, so a unit without it cannot read
+        # the broker: the census fails with DelegateLaneSelectionError.
+        "OMNI_HOME": root,
         "ONEX_CONSUMER_GROUP_GUARD_BUS_LANE": row.bus_lane,
         "ONEX_WORKSPACE_CONFIG_ROOT": row.workspace_config_root,
     }

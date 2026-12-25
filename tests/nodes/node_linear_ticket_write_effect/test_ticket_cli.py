@@ -190,13 +190,13 @@ def test_missing_bus_config_names_its_fix(monkeypatch):
     [
         ("read", ["OMN-20570"], 60.0),
         ("comment", ["OMN-20570", "--body", "x"], 60.0),
-        ("transition", ["OMN-20570", "--state", "Done"], 330.0),
+        ("transition", ["OMN-20570", "--state", "Done"], 570.0),
     ],
 )
 def test_default_wait_covers_the_done_gate_verifier_run(
     monkeypatch, operation, args, expected
 ):
-    """A Done transition runs a verifier of up to 300 s; the default wait outlasts it."""
+    """A Done transition runs a verifier of up to 540 s (done_write_verify_seconds, OMN-26927); the default wait outlasts it."""
     waits: list[float] = []
 
     class Caller:
@@ -220,3 +220,38 @@ def test_default_wait_covers_the_done_gate_verifier_run(
     )
     assert explicit.exit_code == 75
     assert waits[-1] == 7.0
+
+
+def test_append_criteria_verb(monkeypatch, tmp_path: Path):
+    line = "- [ ] AC7: a verb sends the criterion -- falsifier: uv run pytest -q"
+    line_file = tmp_path / "line.txt"
+    line_file.write_text(line, encoding="utf-8")
+    base = ["append-criteria", "OMN-20570", "--label", "AC7", "--lane", "lane-a"]
+
+    bus = Bus()
+    install(monkeypatch, bus)
+    result = CliRunner().invoke(ticket_cli.ticket_group, [*base, "--line", line])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["receipt"]["terminal_offset"] == "42"
+    command = bus.commands[0]
+    assert command.operation == "append_criteria"
+    assert command.ticket_id == "OMN-20570"
+    assert command.criterion_label == "AC7"
+    assert command.criterion_line == line
+    assert command.requesting_principal == ""
+
+    bus = Bus()
+    install(monkeypatch, bus)
+    result = CliRunner().invoke(
+        ticket_cli.ticket_group,
+        [*base, "--line-file", str(line_file), "--requesting-principal", "alice"],
+    )
+    assert result.exit_code == 0, result.output
+    assert bus.commands[0].criterion_line == line
+    assert bus.commands[0].requesting_principal == "alice"
+
+    bus = Bus(fail=True)
+    install(monkeypatch, bus)
+    result = CliRunner().invoke(ticket_cli.ticket_group, [*base, "--line", line])
+    assert result.exit_code == 1, result.output
+    assert bus.commands[0].operation == "append_criteria"

@@ -225,3 +225,89 @@ def test_launch_validity_handler_holds_no_mode_or_limit_literal() -> None:
     }
     assert not forbidden & strings
     assert numbers <= {0, 1}
+
+
+@pytest.mark.parametrize("outcome", ["done", "handed-off"])
+def test_launch_validity_precondition_lane_done_or_handed_off_passes(
+    outcome: str,
+) -> None:
+    reads = good_reads() | {EnumRead.PRECONDITION_LANE: fresh(outcome=outcome)}
+    assert codes(request(reads)) == []
+
+
+@pytest.mark.parametrize("outcome", ["blocked", "partial", None])
+def test_launch_validity_precondition_lane_not_done_refuses(
+    outcome: str | None,
+) -> None:
+    reads = good_reads() | {EnumRead.PRECONDITION_LANE: fresh(outcome=outcome)}
+    result = NODE.handle(request(reads))
+    (refusal,) = result.refusals
+    assert refusal.code is EnumRefusalCode.PRECONDITION_UNMET
+    assert refusal.read is EnumRead.PRECONDITION_LANE
+    assert "lane-pre" in refusal.detail
+
+
+def test_launch_validity_precondition_ruling_row_must_exist() -> None:
+    assert codes(request()) == []
+    reads = good_reads() | {EnumRead.PRECONDITION_RULING: fresh(found=False)}
+    result = NODE.handle(request(reads))
+    (refusal,) = result.refusals
+    assert refusal.code is EnumRefusalCode.PRECONDITION_UNMET
+    assert refusal.read is EnumRead.PRECONDITION_RULING
+
+
+def test_launch_validity_read_failure_precondition_read_refuses_naming_it() -> None:
+    reads = good_reads() | {
+        EnumRead.PRECONDITION_LANE: ModelStateRead(
+            ok=False, detail="ledger read exit 1"
+        )
+    }
+    (refusal,) = NODE.handle(request(reads)).refusals
+    assert refusal.code is EnumRefusalCode.READ_FAILED
+    assert refusal.read is EnumRead.PRECONDITION_LANE
+    assert "ledger read exit 1" in refusal.detail
+
+
+def test_launch_validity_precondition_not_asked_when_brief_names_none() -> None:
+    target = ModelLaunchTarget(lane="lane-a", ticket="EX-1")
+    reads = {EnumRead.TICKET: fresh(state="In Progress"), EnumRead.OWNER: fresh()}
+    assert codes(request(reads, target=target)) == []
+
+
+def test_launch_validity_ac_not_in_ticket_refuses_each_missing_id() -> None:
+    target = ModelLaunchTarget(lane="lane-a", ticket="EX-1", delivers=("AC1", "AC4"))
+    reads = good_reads() | {EnumRead.TICKET_CRITERIA: fresh(criteria=("AC1",))}
+    (refusal,) = NODE.handle(request(reads, target=target)).refusals
+    assert refusal.code is EnumRefusalCode.AC_NOT_IN_TICKET
+    assert "AC4" in refusal.detail
+    assert "AC1," not in refusal.detail.split("does not carry")[1].split(";")[0]
+
+
+def test_launch_validity_ac_in_ticket_passes() -> None:
+    target = ModelLaunchTarget(lane="lane-a", ticket="EX-1", delivers=("AC1", "AC2"))
+    assert codes(request(target=target)) == []
+
+
+def test_launch_validity_recorded_retro_lanes_would_be_refused() -> None:
+    blocked = fresh(outcome="blocked")
+    for lane in ("q-retroparity-2100c", "q-retrobumps-2100c"):
+        target = ModelLaunchTarget(lane=lane, precondition_lane="q-retroscope-2100c")
+        reads = {EnumRead.PRECONDITION_LANE: blocked, EnumRead.OWNER: fresh()}
+        assert codes(request(reads, target=target)) == [
+            EnumRefusalCode.PRECONDITION_UNMET
+        ]
+    keymint = ModelLaunchTarget(
+        lane="q-retrokeymint-2100c", ticket="OMN-26958", delivers=("AC2",)
+    )
+    reads = {
+        EnumRead.TICKET: fresh(state="In Progress"),
+        EnumRead.OWNER: fresh(),
+        EnumRead.TICKET_CRITERIA: fresh(criteria=("AC1",)),
+    }
+    assert codes(request(reads, target=keymint)) == [EnumRefusalCode.AC_NOT_IN_TICKET]
+    good = ModelLaunchTarget(lane="q-retrogood", precondition_lane="q-retroscope-2100c")
+    reads_good = {
+        EnumRead.PRECONDITION_LANE: fresh(outcome="handed-off"),
+        EnumRead.OWNER: fresh(),
+    }
+    assert codes(request(reads_good, target=good)) == []

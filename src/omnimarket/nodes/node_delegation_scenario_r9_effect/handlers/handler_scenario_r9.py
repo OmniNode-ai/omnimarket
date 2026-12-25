@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import shlex
 import socket
+import time
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -46,6 +47,9 @@ from omnimarket.handlers.delegation_scenario_settings import load_tenant_read_ov
 from omnimarket.models.model_delegation_scenario import (
     EnumScenarioTrigger,
     ModelScenarioResult,
+)
+from omnimarket.nodes.node_delegation_scenario_r8_effect.handlers.adapter_r8_bus_request import (
+    build_responder_probe,
 )
 from omnimarket.nodes.node_delegation_scenario_r8_effect.handlers.adapter_r8_lane import (
     LaneReadError,
@@ -176,6 +180,9 @@ class HandlerScenarioR9(ReadinessScenarioBase):
         clock: Clock = lambda: datetime.now(UTC),
         inputs_path: Path | None = None,
         check_dev_ready: bool = False,
+        responders_present: Callable[[], bool] | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         super().__init__(
             runtime,
@@ -189,10 +196,14 @@ class HandlerScenarioR9(ReadinessScenarioBase):
             trigger=trigger,
             clock=clock,
             check_dev_ready=check_dev_ready,
+            responders_present=responders_present,
         )
         self._inputs_path = inputs_path or NODE_DIR / runtime.inputs_relpath
         self._request = request
         self._control = control
+        self._sleep = sleep
+        self._responder_deadline: float | None = None
+        self._monotonic = monotonic
 
     def handle(self, request: ModelScenarioR9RunCommand) -> ModelScenarioResult:
         return self.run()
@@ -223,9 +234,41 @@ class HandlerScenarioR9(ReadinessScenarioBase):
         assertions.append("+control_read_completed")
 
         for case in inputs.cases:
-            answer = self._request(case.payload, inputs.wait_timeout_seconds)
+            answer = self._answer(case, inputs)
             self._check_case(case, inputs, answer, check)
         return "; ".join(problems) or "every assertion held"
+
+    def _answer(self, case: ModelR9Case, inputs: ModelR9Inputs) -> ModelCorpusAnswer:
+        """Publish one case; a case that got no terminal at all is published once more after the responders are back.
+
+        The dev runtime leaves and rejoins its consumer groups while it redeploys, and a command published into that
+        window is never consumed, so its refusal terminal is never written (R9, 2026-12-13 00:52Z and 01:52Z: one case of
+        seven answered nothing while the other six held). A refusal is idempotent, so one more publish is safe. The
+        retry waits for the responders inside the readiness budget the contract already declares, and each publish keeps
+        the case's own wait limit: nothing is widened. A case that answers with the wrong terminal is never retried, and
+        a second silence is the failure the run records.
+        """
+        answer = self._request(case.payload, inputs.wait_timeout_seconds)
+        if answer.answered:
+            return answer
+        self._wait_for_responders(inputs.wait_timeout_seconds)
+        return self._request(case.payload, inputs.wait_timeout_seconds)
+
+    def _wait_for_responders(self, budget_seconds: float) -> None:
+        """Poll the responder probe until it holds; the whole run spends at most ``budget_seconds`` here, once."""
+        readiness = self._runtime.dev_readiness
+        if self._responders_present is None or readiness is None:
+            return
+        if self._responder_deadline is None:
+            self._responder_deadline = self._monotonic() + budget_seconds
+        while not self._responders_present():
+            delay = min(
+                float(readiness.poll_seconds),
+                self._responder_deadline - self._monotonic(),
+            )
+            if delay <= 0:
+                return
+            self._sleep(delay)
 
     @staticmethod
     def _check_case(
@@ -308,6 +351,16 @@ def build_runner(
         if tenant_read is not None
         else _no_overlay_request
     )
+    responders_present = (
+        build_responder_probe(
+            tenant_read,
+            nodes=(r8_settings.bus.savings_node, settings.command_node),
+            workspace_env=settings.workspace_env,
+            environment=environment,
+        )
+        if check_dev_ready and tenant_read is not None and r8_settings.bus is not None
+        else None
+    )
     return HandlerScenarioR9(
         runtime,
         home=home,
@@ -329,4 +382,5 @@ def build_runner(
         control=control,
         trigger=trigger,
         check_dev_ready=check_dev_ready,
+        responders_present=responders_present,
     )

@@ -1,0 +1,12 @@
+# The environment a spawned worker's hooks read (OMN-26027). Declared here, never typed in the handler.
+#
+# The variable that names the ledger file is read from the ledger file census's own declaration
+# (its path_variables), so the name has one home. A host that writes through the bus runs the
+# bus append command, which is then required as well. Measured 2026-11-19: a worker started
+# without the ledger path burned two workers before anyone saw it.
+always_from_census_overlay: path_variables
+when:
+  - variable: ONEX_LEDGER_WRITE_VIA
+    equals: bus
+    requires:
+      - ONEX_LEDGER_BUS_APPEND_COMMAND

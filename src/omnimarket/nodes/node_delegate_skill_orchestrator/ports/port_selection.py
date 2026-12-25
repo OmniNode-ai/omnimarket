@@ -37,6 +37,9 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_runtime_delega
     ProtocolDelegationEventBus,
     RuntimeDelegationDispatchPort,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.read_only_file_tools import (
+    file_tools_root as _file_tools_root,
+)
 
 
 def select_delegation_dispatch_port(
@@ -60,6 +63,7 @@ def select_delegation_dispatch_port(
     if event_bus is None or isinstance(event_bus, EventBusInmemory):
         # Imported lazily so compile-only / payload-building paths and unit tests
         # do not require the local effect + projection stack.
+        from omnimarket.models.delegation.wire import allow_lane_overlay_files
         from omnimarket.nodes.node_delegate_skill_orchestrator.ports.evidence_db_resolution import (
             resolve_local_delegation_evidence_db,
         )
@@ -67,6 +71,11 @@ def select_delegation_dispatch_port(
             LocalDelegationDispatchPort,
         )
         from omnimarket.routing import dod_overlay
+
+        # OMN-19215: this is the lane's `onex delegate` caller, not the customer
+        # runtime. A lane process declares no settings store, so its packaged
+        # local rungs take their window from the overlay files it names.
+        allow_lane_overlay_files()
 
         # OMN-19528: the OMN-14001 overlay seam now reads the per-(task type,
         # model) DoD pass rate, the same signal the deployed-lane routing
@@ -77,6 +86,9 @@ def select_delegation_dispatch_port(
         dod_reader = dod_overlay.resolve_dod_outcome_reader()
         return LocalDelegationDispatchPort(
             evidence_db=resolve_local_delegation_evidence_db(),
+            # OMN-19998: the in-process CLI and setup screen run from the user's
+            # folder; the model may read it, read-only, and nothing outside it.
+            file_tools_root=_file_tools_root(),
             roi_overlay_reader=(
                 dod_overlay.dod_roi_overlay_reader(
                     dod_reader, dod_overlay.resolve_eval_line_reader()
@@ -85,7 +97,15 @@ def select_delegation_dispatch_port(
                 else None
             ),
         )
-    return RuntimeDelegationDispatchPort(event_bus=event_bus)
+    # OMN-28300: a client on a declared signed-in host runs a harness pin itself.
+    from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_delegation import (
+        HandlerHarnessDelegation,
+    )
+
+    return RuntimeDelegationDispatchPort(
+        event_bus=event_bus,
+        local_harness=HandlerHarnessDelegation(in_process=True),
+    )
 
 
 def select_delegation_idempotency_port() -> ProtocolDelegationIdempotencyPort:

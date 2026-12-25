@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_apr_packaging_effect
+version: "0.1.0"
+description: Build and verify the lightweight APR wheel and render its installer.
+omnibase_core_compat: ">=0.47.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_apr_packaging_effect: "omnimarket.nodes.node_apr_packaging_effect"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: true
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: filesystem_write
+dependencies:
+  - "click"
+  - "packaging"
+  - "pydantic>=2"
+authors: ["OmniNode Platform Team"]
+license: MIT
+tags: [release, packaging, OMN-25636]
+pack: pipeline
+display_name: APR Packaging
+node_role: effect

@@ -5,6 +5,14 @@ summary: The pool snapshot node's accounts source walks a remote host row's decl
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn23905-ac1:
+    - label: AC1
+      criterion_hash: 733d3d69f65f8b57b4dd370ed82461058831b612cddb523099806d0ced49274e
+      proposed_by: lane=dod-closeout-bind-2026-12-01T1945Z-c3
+      accepted_by: lane=dod-closeout-accept-2026-12-01T1945Z-c3
+      accepted_at: '2026-12-01T20:18:41Z'
 requirements:
 - id: req-omn23905-far-reach
   statement: The pool snapshot's far accounts read honours a lab host row's declared fallback destinations, and the second PC's tick reads every host.
@@ -66,4 +74,25 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_lane_host_pool_snapshot_effect/test_pool_snapshot_sources.py -q -n 0 --no-cov -p no:cacheprovider -k fallback
+    cwd: .
+- id: dod-omn23905-ac-binding-provenance
+  description: The accepted AC1 binding in context.ac_binding_provenance carries the sha256 of the criterion statement as the contract states it now, was accepted by a lane other than the proposer, and the fallback walk tests still pass.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: command
+    check_value: |
+      python3 -I - <<'PY'
+      import hashlib, yaml
+      c = yaml.safe_load(open('contracts/OMN-23905.yaml'))
+      stmt = {a['id']: a['statement'] for r in c['requirements'] for a in r['acceptance']}
+      rec = [r for r in c['context']['ac_binding_provenance']['dod-omn23905-ac1'] if r['label'] == 'AC1']
+      assert rec
+      assert rec[0]['criterion_hash'] == hashlib.sha256(stmt['AC1'].encode()).hexdigest()
+      assert rec[0]['accepted_by'] and rec[0]['accepted_by'] != rec[0]['proposed_by']
+      PY
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lane_host_pool_snapshot_effect/test_pool_snapshot_sources.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .

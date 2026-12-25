@@ -29,7 +29,9 @@ from omnimarket.nodes.node_gateway_batch_ingest_effect.record_admission import (
     AdmissionRefusedError,
     admit_batch,
 )
-from omnimarket.nodes.node_gateway_batch_ingest_effect.topic_rules import slug_is_valid
+from omnimarket.nodes.node_gateway_batch_ingest_effect.topic_rules import (
+    tenant_binding_refusal,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -57,27 +59,12 @@ class HandlerGatewayBatchIngest:
         self._bindings = bindings
         self._publisher = publisher
 
-    def _tenant_refusal(
-        self, request: ModelBatchIngestRequest
-    ) -> ModelBatchIngestResponse | None:
-        claims = request.claims
-        binding = self._bindings.binding_for(claims.tenant_id)
-        if (
-            binding is None
-            or not slug_is_valid(claims.tenant_slug)
-            or binding.tenant_slug != claims.tenant_slug
-        ):
-            return _refusal(403, "tenant-binding-mismatch")
-        if binding.status == "retired":
-            return _refusal(403, "tenant-retired")
-        return None
-
     async def handle(
         self, request: ModelBatchIngestRequest
     ) -> ModelBatchIngestResponse:
-        refused = self._tenant_refusal(request)
+        refused = tenant_binding_refusal(request.claims, self._bindings)
         if refused is not None:
-            return refused
+            return _refusal(403, refused)
         if (
             self._publisher.message_max_bytes
             != self._overlay.kafka.producer_max_request_bytes

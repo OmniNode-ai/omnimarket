@@ -14,6 +14,7 @@ from uuid import uuid4
 
 import pytest
 
+from omnimarket.inference.task_class_authority import load_task_class_authority
 from omnimarket.nodes.node_delegation_orchestrator.enums import EnumDelegationState
 from omnimarket.nodes.node_delegation_orchestrator.handlers import (
     handler_delegation_workflow as workflow_module,
@@ -51,6 +52,7 @@ async def test_contract_read_failure_returns_unscored_terminal(
         request = request.model_copy(update={"response_contract": {"type": "object"}})
     handler = HandlerDelegationWorkflow(workflows={})
     original = Path.read_text
+    load_task_class_authority.cache_clear()  # the authority is read once per revision (OMN-27598)
 
     def unreadable(path: Path, *args: object, **kwargs: object) -> str:
         if path.name == "task_class_contracts.v1.yaml":
@@ -118,6 +120,7 @@ import os
 import resource
 from datetime import UTC, datetime
 from uuid import uuid4
+from omnimarket.inference.task_class_authority import load_task_class_authority
 from omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_workflow import HandlerDelegationWorkflow
 from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_request import ModelDelegationRequest
 from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_result import ModelDelegationFailed
@@ -127,6 +130,7 @@ def request():
         prompt="Write a PR body.", emitted_at=datetime.now(UTC), tenant_id="probe")
 async def run():
     await handler.handle(request())
+    load_task_class_authority.cache_clear()
     failed_request = request()
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
     resource.setrlimit(resource.RLIMIT_NOFILE, (min(64, soft), hard))

@@ -10,7 +10,7 @@ description: >-
   (OMN-20536). From the not-before time it runs the parity check of node_projection_work_ledger for the previous UTC day
   with --receipt and appends the one STATUS row it prints through an injected appender. A day whose newest receipt shows
   missing=0 and unexplained=0 is skipped; a day with no receipt, or whose newest receipt shows missing or unexplained above
-  0, gets a fresh one. Exit codes: 0 nothing owed or receipt appended, 1 failed or not configured. Every setting is in
+  0, gets a fresh one. It then appends the previous day's exact table-to-topic receipt once (OMN-23153), after the day's parity receipt exists. Exit codes: 0 nothing owed or receipt appended, 1 failed or not configured. Every setting is in
   overlay.example.yaml.
 input_model:
   name: ModelParityReceiptRequest
@@ -43,8 +43,6 @@ inputs:
   ledger_path: {type: str, required: true, description: The rolling work ledger to read and append to.}
   parity_python: {type: str, required: false, description: Interpreter that runs the parity check.}
   verb_command: {type: str, required: false, description: Command prefix of the ledger readers; passed to the parity check as --verb-command.}
-  dsn_overlay_path: {type: str, required: false, description: Overlay file holding the host variable name, database and user.}
-  dsn_env_file: {type: str, required: false, description: Env file holding the host and the password.}
   pg_port: {type: str, required: false, description: Port of the projection database.}
   now: {type: str, required: false, description: UTC timestamp used instead of the clock.}
   dry_run: {type: bool, required: false, description: Decide whether a receipt is owed and write nothing.}
@@ -60,6 +58,9 @@ outputs:
 terminal_event: onex.evt.omnimarket.work-ledger-parity-receipt-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.work-ledger-parity-receipt-requested.v1
+  # The hourly host unit declared in the host installer's contract runs the node's tick module (OMN-26490).
+  host_unit:
+    unit: work-ledger-parity-receipt
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.work-ledger-parity-receipt-requested.v1

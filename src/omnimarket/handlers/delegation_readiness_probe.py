@@ -28,11 +28,12 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import TracebackType
 from typing import Literal, Protocol
-from uuid import UUID, uuid4, uuid5
+from uuid import uuid4
 
 from omnibase_core.enums.enum_delegation_traffic_class import (
     EnumDelegationTrafficClass,
@@ -44,11 +45,18 @@ from omnimarket.enums.enum_cost_basis import EnumCostBasis
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
 from omnimarket.enums.enum_probe_rung_credential import EnumProbeRungCredential
 from omnimarket.enums.enum_usage_source import EnumUsageSource
+from omnimarket.handlers.delegation_readiness_loopback import (
+    STUB_TOKEN_HEADER,
+    free_refusing_port,
+    start_verified_server,
+)
 from omnimarket.handlers.execution_budget_overlay import EXECUTION_BUDGET_OVERLAY_ID
 from omnimarket.handlers.node_overlay_reader import (
     OVERLAY_FILE_NAME,
     OVERLAY_ROOTS_ENV,
 )
+from omnimarket.handlers.tenant_mirror_requirement import require_tenant_mirrored
+from omnimarket.inference.provider_response_error import failure_class_for_status
 from omnimarket.models.delegation.model_execution_budget_overlay import (
     ModelExecutionBudgetOverlay,
 )
@@ -71,7 +79,10 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegati
 from omnimarket.nodes.node_llm_delegation_call_effect import (
     ModelLlmDelegationCallRequest,
     ModelLlmDelegationCallResult,
+    forget_endpoint_health,
 )
+from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
+from omnimarket.projection.tenant_isolation import HOUSE_TENANT_UUID
 
 Behaviour = Literal["answer", "status", "stopped", "killed", "slow"]
 CostClass = Literal["free", "paid"]
@@ -135,6 +146,8 @@ class ModelAttemptFact(BaseModel):
     size_band: str | None = None
     #: The host that served the attempt, from the attempt record's lineage; None when the record names none.
     host: str | None = None
+    #: The model the attempt's record names as the one that answered; None when the record names none.
+    model_id: str | None = None
 
 
 class ModelLegOutcome(BaseModel):
@@ -152,6 +165,8 @@ class ModelLegOutcome(BaseModel):
     attempts: tuple[ModelAttemptFact, ...]
     #: The run's total spend as the terminal's metrics report it.
     cost_usd: float = 0.0
+    #: The model the terminal names as the one that answered; None when it names none.
+    model_name: str | None = None
     #: Budget evidence of the terminal: where the ceiling came from, the ceiling the run was held to, what was asked and, on a
     #: refusal before dispatch, the refusal's reason.
     budget_source: str | None = None
@@ -184,24 +199,23 @@ class ProtocolLegTransport(Protocol):
     def close(self) -> None: ...
 
 
-_STATUS_CLASS: dict[int, EnumDelegationFailureClass] = {
-    429: EnumDelegationFailureClass.RATE_LIMITED,
-    500: EnumDelegationFailureClass.MODEL_UNAVAILABLE,
-    502: EnumDelegationFailureClass.MODEL_UNAVAILABLE,
-    503: EnumDelegationFailureClass.MODEL_UNAVAILABLE,
-    504: EnumDelegationFailureClass.MODEL_UNAVAILABLE,
-}
+def _class_for_scripted_status(status_code: int) -> EnumDelegationFailureClass:
+    """The class the real delegation effect gives this status: the one shared classifier, else the outage fallback.
+
+    A scripted rung used to carry its own status table (429 and the 5xx only), so a rung scripted as a 401 or 403 raised a
+    KeyError where the real effect refuses on a rejected credential, and a scenario could not express a rejected key.
+    """
+    return (
+        failure_class_for_status(status_code)
+        or EnumDelegationFailureClass.MODEL_UNAVAILABLE
+    )
+
+
 _FAILURE_FOR_BEHAVIOUR: dict[str, EnumDelegationFailureClass] = {
     "stopped": EnumDelegationFailureClass.MODEL_UNAVAILABLE,
     "killed": EnumDelegationFailureClass.MODEL_UNAVAILABLE,
     "slow": EnumDelegationFailureClass.TIMEOUT,
 }
-
-
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
 
 
 class ScriptedLegTransport:
@@ -238,9 +252,11 @@ class ScriptedLegTransport:
                     request,
                     content=self._answers[request.endpoint_ref],
                     cost_usd=rung.scripted_cost_usd,
+                    # A real endpoint names the model that served the answer; the scripted one names the rung's model.
+                    served_model_id=rung.model_id,
                 )
             failure = (
-                _STATUS_CLASS[rung.status_code or 503]
+                _class_for_scripted_status(rung.status_code or 503)
                 if rung.behaviour == "status"
                 else _FAILURE_FOR_BEHAVIOUR[rung.behaviour]
             )
@@ -262,6 +278,7 @@ def _result(
     failure: EnumDelegationFailureClass | None = None,
     status: int | None = None,
     cost_usd: Decimal = Decimal("0"),
+    served_model_id: str | None = None,
 ) -> ModelLlmDelegationCallResult:
     failed = failure is not None
     return ModelLlmDelegationCallResult(
@@ -281,6 +298,7 @@ def _result(
         if cost_usd > 0
         else EnumCostBasis.UNKNOWN,
         http_status=status,
+        served_model_id=served_model_id,
         failure_class=failure,
         error_message=f"scripted {failure.value}" if failure is not None else None,
     )
@@ -298,15 +316,12 @@ class LoopbackStubServers:
         urls: dict[str, str] = {}
         for rung in leg.rungs:
             if rung.behaviour == "stopped":
-                port = _free_port()
+                port = free_refusing_port(self._host)
             else:
-                server = ThreadingHTTPServer(
-                    (self._host, 0), _stub_handler(rung, leg.answer)
+                server, thread, port = start_verified_server(
+                    self._host,
+                    partial(_stub_handler, rung, leg.answer),
                 )
-                server.daemon_threads = True
-                port = int(server.server_address[1])
-                thread = threading.Thread(target=server.serve_forever, daemon=True)
-                thread.start()
                 self._servers.append(server)
                 self._threads.append(thread)
             urls[rung.backend_id] = f"http://{self._host}:{port}/v1/chat/completions"
@@ -328,7 +343,9 @@ class LoopbackStubServers:
         self._threads.clear()
 
 
-def _stub_handler(rung: ModelRungScript, answer: str) -> type[BaseHTTPRequestHandler]:
+def _stub_handler(
+    rung: ModelRungScript, answer: str, token: str
+) -> type[BaseHTTPRequestHandler]:
     class Stub(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: object) -> None:
             return None
@@ -338,6 +355,7 @@ def _stub_handler(rung: ModelRungScript, answer: str) -> type[BaseHTTPRequestHan
             try:
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
+                self.send_header(STUB_TOKEN_HEADER, token)
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
                 self.wfile.write(raw)
@@ -400,10 +418,18 @@ def seed_probe_tenant(db_path: Path, slug: str) -> None:
     _ensure_tables_on(adapter)
     write_mirror_row(
         adapter,
-        tenant_uuid=uuid5(UUID(int=0), slug),
+        tenant_uuid=HOUSE_TENANT_UUID,
         tenant_slug=slug,
         now=datetime.now(tz=UTC),
     )
+
+
+def probe_wire_tenant_id() -> str:
+    """The tenant a readiness run is stamped with on the shared bus: the house tenant's UUID (OMN-23371).
+
+    The probe slug stays in the local mirror only; the registry on the shared bus knows the house tenant, not the slug.
+    """
+    return str(HOUSE_TENANT_UUID)
 
 
 def run_leg(
@@ -419,7 +445,11 @@ def run_leg(
     work_dir.mkdir(parents=True, exist_ok=True)
     db_path = work_dir / f"{leg.name}.sqlite"
     seed_probe_tenant(db_path, tenant_slug)
+    # OMN-23371: refuse at the sender a tenant the registry mirror cannot resolve.
+    require_tenant_mirrored(SqliteDatabaseAdapter(db_path), probe_wire_tenant_id())
     urls = transport.endpoints(leg)
+    # OMN-27706: the endpoints are fresh; a verdict cached for a reused loopback port belongs to an earlier leg's rung.
+    forget_endpoint_health(urls.values())
     ladder = ModelProbeLadderCredentialed(
         rungs=tuple(
             ModelProbeRungCredentialed(
@@ -444,7 +474,7 @@ def run_leg(
         task_type=leg.task_type,
         source="claude-code",
         correlation_id=uuid4(),
-        tenant_id=tenant_slug,
+        tenant_id=probe_wire_tenant_id(),
         provenance=ModelDelegationProvenance(
             source="claude-code",
             traffic_class=EnumDelegationTrafficClass.SYNTHETIC,
@@ -493,10 +523,12 @@ def run_leg(
                     else None
                 ),
                 host=attempt.host,
+                model_id=attempt.model_id or None,
             )
             for attempt in response.attempts
         ),
         cost_usd=response.metrics.cost_usd,
+        model_name=response.model_name or None,
         budget_source=response.budget_source,
         budget_ceiling_seconds=(
             evidence.task_class_timeout_ceiling_seconds

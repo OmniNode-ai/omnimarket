@@ -5,6 +5,20 @@ summary: The floor emissions publish handler read its three emission topics one 
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn24045-ac1-accepted-20261202t1145z:
+      - label: AC1
+        criterion_hash: e3fd6117f6b1d566f8e28a970ea6e9efe2c70a8bfcf806e918f6d24b78764d2b
+        proposed_by: lane=dod-closeout-bind-2026-12-02T1145Z-c3
+        accepted_by: lane=dod-closeout-accept-2026-12-02T1145Z-c3
+        accepted_at: '2026-12-02T12:14:22Z'
+    dod-omn24045-ac2-accepted-20261202t1145z:
+      - label: AC2
+        criterion_hash: b0164804da36493239f94ba7084bd1ec8574aebd0aa0156dd61c43ef5a69caec
+        proposed_by: lane=dod-closeout-bind-2026-12-02T1145Z-c3
+        accepted_by: lane=dod-closeout-accept-2026-12-02T1145Z-c3
+        accepted_at: '2026-12-02T12:14:22Z'
 requirements:
 - id: req-omn24045-concurrent-reads
   statement: A pass of the floor emissions publish node costs one read window, not one per emission topic, and a topic that cannot be read still publishes nothing.
@@ -58,3 +72,22 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24045 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_floor_emissions_publish_effect -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn24045-ac1-accepted-20261202t1145z
+  description: 'Accepted binding by an independent lane: AC1 re-run at origin/dev e6b5f20c2a passed (2 passed, 4 deselected); with the handler change of a04bc8adb8 reverted at dev, test_failing_control_all_topics_are_read_at_once failed with TimeoutError; at the parent of a04bc8adb8 the test module does not exist.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_floor_emissions_publish_effect/test_floor_emissions_concurrent_reads.py -q -n 0 --no-cov -p no:cacheprovider -k "failing_control or golden_chain"
+    cwd: .
+- id: dod-omn24045-ac2-accepted-20261202t1145z
+  description: 'Accepted binding by an independent lane: AC2 re-run at origin/dev e6b5f20c2a passed (2 passed, 4 deselected); with the handler change of a04bc8adb8 reverted at dev, both error_chain tests failed with TimeoutError; at the parent of a04bc8adb8 the test module does not exist.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_floor_emissions_publish_effect/test_floor_emissions_concurrent_reads.py -q -n 0 --no-cov -p no:cacheprovider -k error_chain
+    cwd: .

@@ -287,7 +287,13 @@ def _assert_refusal_names_what_the_customer_needs(
     assert refusal.backend_ref == backend_ref
     assert refusal.remediation
     assert refusal.remediation in refusal.message
-    assert credential_ref in refusal.message
+    if reason is EnumLocalCredentialRefusalReason.CREDENTIAL_REJECTED:
+        # OMN-18925: the rejected-key line crosses the receipt sanitizer, which
+        # withholds a message naming the reference; the typed field carries it.
+        assert credential_ref not in refusal.message
+        assert "key_rejected" in refusal.message
+    else:
+        assert credential_ref in refusal.message
     assert refusal.retryable is False
     return refusal
 
@@ -379,7 +385,8 @@ async def test_error_chain_a_rejected_key_is_typed_and_does_not_climb(
         backend_ref=provider_stub.completions_url,
     )
     # The provider's own words reach the customer, attributed to the provider.
-    assert "Incorrect API key provided." in refusal.message
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, operator ruling 2026-12-06): onex shows only its own plain line.
+    assert "Incorrect API key provided." not in refusal.message
 
     # The value WAS presented -- that is what distinguishes a rejection from an
     # absence -- and it was the customer's.

@@ -48,6 +48,21 @@ REASON_CLASSES = (
     (re.compile(r"dod_verify did not run"), "verify-not-run"),
     (re.compile(r"no contract:"), "no-contract"),
     (re.compile(r"waiting on"), "waiting-on-condition"),
+    (re.compile(r"no acceptance criterion could be read"), "no-readable-criteria"),
+    (
+        re.compile(r"an unchecked acceptance box names no criterion label"),
+        "box-unlabelled",
+    ),
+    (
+        re.compile(r"its acceptance box has no verified bound check"),
+        "box-not-verified",
+    ),
+    (re.compile(r"not adjudicated:"), "not-adjudicated"),
+    (re.compile(r"this chunk returned nothing"), "not-adjudicated"),
+    (
+        re.compile(r"dod_verify bound no check to any criterion"),
+        "verify-bound-nothing",
+    ),
 )
 # The one line every unverified run shares; its class carries the error code, else the
 # status, so the shared line no longer outvotes every unique reason by repeating itself.
@@ -60,6 +75,7 @@ class Receipt:
     run: str
     flipped: int
     reason: str
+    deferred: int = 0
 
 
 @dataclass(frozen=True)
@@ -114,8 +130,13 @@ def read_receipts(ledger_rows: Sequence[str]) -> list[Receipt]:
             continue
         if count is None or not count.isdecimal():
             raise ValueError(f"malformed closer completion at {row.stamp}")
+        deferred = row.token("deferred")
         receipt = Receipt(
-            row.stamp, run, int(count), row.value("top_deferral_reason") or "unknown"
+            row.stamp,
+            run,
+            int(count),
+            row.value("top_deferral_reason") or "unknown",
+            int(deferred) if deferred and deferred.isdecimal() else 0,
         )
         if run not in runs or receipt.stamp >= runs[run].stamp:
             runs[run] = receipt
@@ -136,14 +157,17 @@ def cell(value: str) -> str:
     return " ".join(value.replace("|", "/").split())
 
 
-def reason_class(reason: str) -> str:
+def reason_class(reason: str, label: str = "") -> str:
     """The class an unmet criterion's reason counts under (OMN-19998).
 
     A refused binding keeps its refusal class, the first REASON_CLASSES pattern that
     matches the start of the reason names its class and the shared verify line carries
     the verifier's error code or status. Unknown prose keeps today's behaviour: its
-    ledger-safe cell.
+    ledger-safe cell. A reason under the ``criteria`` label is the binder's own free
+    prose, so it counts as no-readable-criteria.
     """
+    if label == "criteria":
+        return "no-readable-criteria"
     stripped = reason.strip()
     refused = _REFUSED_BINDING.match(stripped)
     if refused:
@@ -166,7 +190,7 @@ def top_reason(summary: ModelRunSummary) -> str:
     counts: Counter[str] = Counter()
     for ticket in summary.open:
         for unmet in ticket.unmet:
-            counts[reason_class(unmet.reason)] += 1
+            counts[reason_class(unmet.reason, unmet.label)] += 1
     if not counts:
         counts.update(f"binding-refused:{r.refused}" for r in summary.refused_bindings)
     if counts:
@@ -190,7 +214,7 @@ def held_reason_counts(summary: ModelRunSummary) -> dict[str, int]:
     counts: Counter[str] = Counter()
     for ticket in summary.open:
         for unmet in ticket.unmet:
-            counts[reason_class(unmet.reason)] += 1
+            counts[reason_class(unmet.reason, unmet.label)] += 1
     if not counts:
         counts.update(f"binding-refused:{r.refused}" for r in summary.refused_bindings)
     if summary.flip_refused:
@@ -200,6 +224,29 @@ def held_reason_counts(summary: ModelRunSummary) -> dict[str, int]:
     if summary.deferred_count:
         counts["candidate-budget"] += summary.deferred_count
     return dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+def is_read_failure(receipts: Sequence[Receipt], summary: ModelRunSummary) -> bool:
+    """OMN-20521: a run that selected nothing after a deferred backlog read nothing it should
+    have. The backlog is this run's deferred count or the previous run's (a run that read no
+    candidates also reports no deferral). A dry run is never judged."""
+    if summary.selected or not summary.apply:
+        return False
+    previous = [r for r in receipts if r.run != summary.run_key]
+    return summary.deferred_count > 0 or bool(previous and previous[-1].deferred > 0)
+
+
+def read_failure_row(
+    summary: ModelRunSummary, stamp: str, previous_deferred: int
+) -> str:
+    """The STATUS row of a read-failure run: the closer ran and read no candidate."""
+    return (
+        f"{stamp} | STATUS | lane={LANE} | run={summary.run_key} | "
+        f"actor=launchd:{LANE} | ticket=OMN-20521 | state=read-failure | exit=1 | "
+        f"selected=0 | deferred={summary.deferred_count} | "
+        f"previous_deferred={previous_deferred} | "
+        "this run selected no ticket after a deferred backlog: a read failure, not a clean run"
+    )
 
 
 def zero_flip_reading(
@@ -261,7 +308,13 @@ def completion_rows(
     common = f"lane={LANE} | run={run} | actor=launchd:{LANE}"
     health = f"zero_flip_streak={length} | top_deferral_reason={reason}"
     rows: list[str] = []
-    reading = zero_flip_reading(summary, stamp)
+    failure = is_read_failure(receipts, summary)
+    previous = [r for r in receipts if r.run != run]
+    if failure:
+        rows.append(
+            read_failure_row(summary, stamp, previous[-1].deferred if previous else 0)
+        )
+    reading = None if failure else zero_flip_reading(summary, stamp)
     if reading is not None:
         rows.append(zero_flip_row(reading))
     friction = "none"
@@ -274,6 +327,7 @@ def completion_rows(
         )
     rows.append(
         f"{stamp} | TERMINAL | {common} | ticket=OMN-17427 | worktree=none | "
+        f"{'outcome=read-failure | ' if failure else ''}"
         f"selected={len(summary.selected)} | flipped={flipped} | "
         f"open={len(summary.open)} | deferred={summary.deferred_count} | "
         f"held={len(summary.held_for_amendment)} | {health} | friction={friction} | "

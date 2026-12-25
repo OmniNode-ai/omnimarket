@@ -48,6 +48,15 @@ handler_routing:
       handler:
         name: HandlerTenantOutboxFlush
         module: omnimarket.nodes.node_tenant_outbox_flush_effect.handlers.handler_tenant_outbox_flush
+    # The declared trigger (see build_trigger): every successful dev rebuild is one flush pass.
+    - operation: tenant_outbox_flush_on_build
+      topic: onex.evt.deploy.rebuild-completed.v1
+      message_category: event
+      event_model: omnimarket.nodes.node_tenant_outbox_flush_effect.models.model_tenant_outbox_flush.ModelRebuildCompletedObserved
+      handler_module: omnimarket.nodes.node_tenant_outbox_flush_effect.handlers.handler_tenant_outbox_flush
+      handler:
+        name: HandlerTenantOutboxFlushOnBuild
+        module: omnimarket.nodes.node_tenant_outbox_flush_effect.handlers.handler_tenant_outbox_flush
 topics:
   tenant_outbox_flush:
     requested: onex.cmd.omnimarket.tenant-outbox-flush-requested.v1
@@ -63,11 +72,23 @@ runtime_dispatch:
   on_demand:
     command: onex node node_tenant_outbox_flush_effect --operation tenant_outbox_flush
     owner: OmniNode Platform Team
+# Why the tenant registry mirror stopped at 2026-11-25T06:58Z: nothing ran this flush after the one hand run, so every later
+# TENANT_CREATED row stayed unpublished and node_projection_tenant_registry never saw it. On each successful rebuild of the
+# declared lane the runtime runs one pass (the deploy agent's rebuild-completed event); the pass is the same flush, so a row
+# is sent once and a failed send is retried by the next build.
+build_trigger:
+  topic: onex.evt.deploy.rebuild-completed.v1
+  lane: dev
+  batch_limit: 100
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.tenant-outbox-flush-requested.v1
+    - onex.evt.deploy.rebuild-completed.v1
   publish_topics:
     - onex.evt.omnimarket.tenant-outbox-flush-completed.v1
+externally_produced_topics:
+  - topic: onex.evt.deploy.rebuild-completed.v1
+    producer: "the deploy agent (scripts/deploy-agent), not a node contract"
 externally_consumed_topics:
   - onex.evt.omnimarket.tenant-outbox-flush-completed.v1
 broker_acl_grants:
@@ -80,6 +101,8 @@ broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
     grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.tenant-outbox-flush-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.deploy.rebuild-completed.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.deploy.rebuild-completed.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.tenant-outbox-flush-requested.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.tenant-outbox-flush-completed.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.tenant-outbox-flush-completed.v1, operation: DESCRIBE}

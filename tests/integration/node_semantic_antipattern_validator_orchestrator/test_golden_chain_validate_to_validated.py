@@ -225,7 +225,6 @@ class _Chain:
             output_topic=output_topic,
             bus=self.bus,
             published_events=published_events,
-            multi_event_seam_enabled=bool(published_events),
         )
         await self.bus.subscribe(
             topic, on_message=adapter.on_message, group_id=f"chain-{name}"

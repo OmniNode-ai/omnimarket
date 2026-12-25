@@ -140,7 +140,12 @@ def test_lane_toolchain_parity_contract_data_the_toolchain_is_declared_not_coded
     raw = yaml.safe_load(TABLE_PATH.read_text(encoding="utf-8"))
     for name, spec in raw["tools"].items():
         assert spec["probe"], name
-        assert spec["repair"]["kind"] in {"lane-link", "clear-empty-tree", "install"}
+        assert spec["repair"]["kind"] in {
+            "lane-link",
+            "clear-empty-tree",
+            "install",
+            "corepack",
+        }
     # No tool name or host name is a literal of the judging code.
     source = inspect.getsource(handler_lane_toolchain)
     for literal in (*raw["tools"], *raw["hosts"]):

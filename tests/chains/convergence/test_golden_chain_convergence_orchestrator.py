@@ -56,6 +56,12 @@ def _overlay_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[N
     root.mkdir(parents=True)
     (root / "overlay.yaml").write_text(yaml.safe_dump(OVERLAY))
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path / "overlays"))
+    # The overlay resolver ranks a host's overlay store (under HOME) and the clone beside the registry root (OMNI_HOME,
+    # OMNIBASE_PATH) ahead of the declared roots, so on a lab host that holds them the deployed host table shadows this
+    # node's in-memory profile. Point the three away so the declared root is the only source.
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("OMNI_HOME", raising=False)
+    monkeypatch.delenv("OMNIBASE_PATH", raising=False)
     return
 
 

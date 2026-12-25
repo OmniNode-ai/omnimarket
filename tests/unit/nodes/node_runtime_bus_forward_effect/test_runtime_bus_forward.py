@@ -192,6 +192,28 @@ class TestErrorChain:
         assert refusal.topic == UNTRUSTED
         assert refusal.reason == "topic outside allowed_topic_prefixes"
 
+    def test_the_receipt_detail_names_every_distinct_refusal_reason_not_only_the_first(
+        self,
+    ) -> None:
+        """OMN-25549: a command topic outside the allow-list hid the sender's own refusal of the event behind it."""
+        publisher = RecordedPublisher(refuse_topics=(VERDICT, RETRY))
+        result = _handler(publisher).handle(
+            _command(
+                _event(VERDICT, "one"),
+                _event(UNTRUSTED, "two"),
+                _event(RETRY, "three"),
+                _event(UNTRUSTED, "four"),
+            )
+        )
+        assert result.failed == 4
+        # The whole string: each reason once, in the order met (OMN-27004 AC1). The
+        # allow-list reason sits between the publisher's two, so no sort gives this order.
+        assert result.detail == (
+            f"4 event(s) refused: {REFUSED_MESSAGE}: {VERDICT}; "
+            "topic outside allowed_topic_prefixes; "
+            f"{REFUSED_MESSAGE}: {RETRY}"
+        )
+
     def test_a_publish_the_client_refuses_counts_failed_and_the_others_land(
         self,
     ) -> None:

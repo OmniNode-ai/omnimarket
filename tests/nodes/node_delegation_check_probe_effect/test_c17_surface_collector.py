@@ -10,12 +10,16 @@ fake runner standing in for ``uv``, and canned sources.
 
 from __future__ import annotations
 
+import importlib.metadata
 import json
 import stat
+import sys
+import types
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import click
 import pytest
 from _gateway_fake import FakeClock, FakeGateway
 
@@ -201,6 +205,53 @@ def _fake_onex(tmp_path: Path, *, honours_switch: bool) -> tuple[Path, Path]:
     return exe, purelib
 
 
+def _onex_console_script(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    """The installed tool's one ``onex`` console script, pointed at ``value``."""
+    script = importlib.metadata.EntryPoint(
+        name="onex", value=value, group="console_scripts"
+    )
+    monkeypatch.setattr(driver.md, "entry_points", lambda **_: (script,))
+
+
+def test_the_walk_reads_the_click_group_behind_a_launcher_function(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """omninode-onex points ``onex`` at a function; walking it read AttributeError and C17 failed parameter_audit."""
+    group = click.Group(
+        "onex", commands=[click.Command(name) for name in ("delegate", "info", "local")]
+    )
+    launcher = types.ModuleType("c17_fake_launcher")
+    vars(launcher)["main"] = lambda: None
+    setattr(launcher, driver.LAUNCHER_GROUP, lambda: group)
+    monkeypatch.setitem(sys.modules, launcher.__name__, launcher)
+    _onex_console_script(monkeypatch, "c17_fake_launcher:main")
+    surface = driver.cli_surface()
+    assert surface["error"] is None
+    assert [command["path"] for command in surface["commands"]] == [
+        "onex",
+        "onex delegate",
+        "onex info",
+        "onex local",
+    ]
+
+
+def test_the_shipped_launcher_still_builds_its_group_under_the_name_the_walk_reads() -> (
+    None
+):
+    from omnimarket.nodes.node_onex_sign_in_effect import launcher
+
+    assert isinstance(getattr(launcher, driver.LAUNCHER_GROUP)(), click.Group)
+
+
+def test_a_console_script_that_builds_no_group_is_a_named_walk_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _onex_console_script(monkeypatch, "json:dumps")
+    surface = driver.cli_surface()
+    assert surface["commands"] == []
+    assert "json:dumps is no click command and builds none" in surface["error"]
+
+
 def test_the_driver_plants_each_broken_command_with_the_switch_on_and_restores_onex(
     tmp_path: Path,
 ) -> None:
@@ -283,9 +334,16 @@ def _document(**over: Any) -> dict[str, Any]:
 
 
 class _Runner:
-    def __init__(self, document: dict[str, Any], *, install_rc: int = 0) -> None:
+    def __init__(
+        self,
+        document: dict[str, Any],
+        *,
+        install_rc: int = 0,
+        launcher: bool = True,
+    ) -> None:
         self._document = document
         self._install_rc = install_rc
+        self._launcher = launcher
         self.calls: list[tuple[list[str], dict[str, str], str | None]] = []
 
     def run(
@@ -299,6 +357,10 @@ class _Runner:
     ) -> CommandResult:
         self.calls.append((list(argv), dict(env), stdin))
         if argv[0] == "uv":
+            if self._install_rc == 0 and self._launcher:
+                bin_dir = Path(env["UV_TOOL_BIN_DIR"])
+                bin_dir.mkdir(parents=True, exist_ok=True)
+                (bin_dir / "onex").write_text("#!/bin/sh\n")
             return CommandResult(self._install_rc, "", "resolution failed")
         return CommandResult(0, json.dumps(self._document), "")
 
@@ -408,6 +470,20 @@ def test_an_install_that_exits_nonzero_reads_fail_and_never_runs_the_driver(
     assert "install rc 1" in next(
         c.detail for c in result.clauses if c.name == "clean_install_named_interpreter"
     )
+
+
+def test_an_install_that_puts_no_onex_on_the_path_reads_fail_naming_the_install_line(
+    tmp_path: Path,
+) -> None:
+    """The guide's line exited 0 but its package declares no ``onex`` launcher (core dropped it): one named cause, never a driver run."""
+    runner = _Runner(_document(), launcher=False)
+    result = _handler(_machine(tmp_path, runner)).handle(_c17())
+    assert result.verdict is EnumCheckVerdict.FAIL
+    assert len(runner.calls) == 1
+    failed = {c.name: c.detail for c in result.clauses if not c.ok}
+    detail = failed["clean_install_named_interpreter"]
+    assert detail.startswith("install rc 0")
+    assert "linked no onex" in detail
 
 
 def test_an_unreadable_guide_reads_precondition_absent_and_installs_nothing(

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import os
 import shutil
-from collections.abc import Sequence
+from collections.abc import Collection, Iterator, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
@@ -19,6 +19,8 @@ from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports i
     HostRetentionPorts,
     LaneLedgerState,
     ReceiptReading,
+    ScanIncompleteError,
+    copy_evidence,
 )
 from omnimarket.nodes.node_host_retention_effect.models.model_host_retention import (
     ModelDiskReading,
@@ -54,6 +56,9 @@ class FakeRunnerState:
             return False
         return self.idle
 
+    def between_jobs(self, container: str, setup_seconds: int) -> bool:
+        return self.is_idle(container) is True
+
 
 class FakeRunnerRemove:
     """Removes the host copy of the container path it is given, as a bind mount would."""
@@ -62,14 +67,38 @@ class FakeRunnerRemove:
         self.host_root = host_root
         self.fail = fail
         self.calls: list[tuple[str, str]] = []
+        self.requests: list[tuple[str, str, tuple[str, ...], str]] = []
 
-    def remove(self, container: str, user: str, home_relative_path: str) -> None:
+    def remove(
+        self,
+        container: str,
+        user: str,
+        home_relative_path: str,
+        timeout_s: float | None = None,
+    ) -> None:
         container_path = home_relative_path
         self.calls.append((container, container_path))
         if self.fail:
             raise OSError("exec refused")
         assert self.host_root is not None
         shutil.rmtree(self.host_root / Path(container_path).name)
+
+    def set_aside(
+        self,
+        container: str,
+        user: str,
+        container_root: str,
+        names: Sequence[str],
+        aside: str,
+    ) -> None:
+        if self.fail:
+            raise OSError("exec refused")
+        self.requests.append((container, container_root, tuple(names), aside))
+        assert self.host_root is not None
+        evicted = self.host_root / ".evicted"
+        evicted.mkdir()
+        for name in names:
+            (self.host_root / name).rename(evicted / name)
 
 
 class FakeUv:
@@ -89,8 +118,8 @@ class FakeUv:
 
 class FakeUvArchive:
     """The uv archive port. ``entries`` is a list (the ``archive-v0`` bucket) or a dict bucket -> list; the port records each scan
-    (bucket folder, depth) and each removed ``bucket/name``, can fail a scan (all, or the buckets named in ``fail_buckets``) or a
-    remove, and really deletes the folder when given a cache ``root``."""
+    (bucket folder, depth) and each removed ``bucket/name`` with its marker suffix (``removed_markers``), can fail a scan (all,
+    or the buckets named in ``fail_buckets``) or a remove, and really deletes the folder when given a cache ``root``."""
 
     def __init__(
         self,
@@ -112,6 +141,7 @@ class FakeUvArchive:
         self.root = root
         self.scans: list[tuple[str, int]] = []
         self.removed: list[str] = []
+        self.removed_markers: list[str | None] = []
 
     def _bucket(self, bucket_dir: str) -> str:
         for bucket in self.entries:
@@ -120,7 +150,11 @@ class FakeUvArchive:
         return ""
 
     def scan(
-        self, bucket_dir: str, depth: int, timeout_s: float
+        self,
+        bucket_dir: str,
+        depth: int,
+        timeout_s: float,
+        marker_suffix: str | None = None,
     ) -> list[ModelUvArchiveEntry]:
         self.scans.append((bucket_dir, depth))
         bucket = self._bucket(bucket_dir)
@@ -132,10 +166,32 @@ class FakeUvArchive:
             raise OSError("scan refused")
         return list(self.entries.get(bucket, []))
 
-    def remove(self, bucket_dir: str, name: str) -> None:
+    def walk(
+        self,
+        bucket_dir: str,
+        depth: int,
+        timeout_s: float,
+        marker_suffix: str | None = None,
+    ) -> Iterator[ModelUvArchiveEntry]:
+        """The streaming port over ``scan``: the entries a scan read, then its error."""
+        try:
+            entries = (
+                self.scan(bucket_dir, depth, timeout_s)
+                if marker_suffix is None
+                else self.scan(bucket_dir, depth, timeout_s, marker_suffix)
+            )
+        except ScanIncompleteError as exc:
+            yield from sorted(exc.entries, key=lambda e: e.newest_mtime)
+            raise
+        yield from sorted(entries, key=lambda e: e.newest_mtime)
+
+    def remove(
+        self, bucket_dir: str, name: str, marker_suffix: str | None = None
+    ) -> None:
         if self.fail_remove:
             raise OSError("remove refused")
         self.removed.append(f"{self._bucket(bucket_dir)}/{name}")
+        self.removed_markers.append(marker_suffix)
         if self.root is not None:
             shutil.rmtree(self.root / name, ignore_errors=True)
 
@@ -205,7 +261,7 @@ class FakeArchive:
         self.archived: list[tuple[Path, Path]] = []
         self.verified: list[tuple[Path, Path]] = []
 
-    def root(self) -> Path | None:
+    def root(self, host: str) -> Path | None:
         return self._root
 
     def archive(self, source: Path, dest: Path) -> int:
@@ -222,6 +278,11 @@ class FakeArchive:
 
     def synced(self, dest: Path) -> bool:
         return self._synced
+
+    def save_evidence(
+        self, source: Path, dest_dir: Path, globs: Sequence[str], max_bytes: int
+    ) -> int:
+        return copy_evidence(source, dest_dir, globs, max_bytes)
 
     def archivable(self, source: Path) -> bool:
         if source.is_symlink():
@@ -241,6 +302,31 @@ class FakeMounts:
 
     def mount_sources(self) -> set[str] | None:
         return self.sources
+
+
+class FakeSuperseded:
+    """The superseded folder port: ``mounts`` of every container, ``holder`` for a host process of the owner; records each
+    emptying and really empties the folder."""
+
+    def __init__(
+        self, mounts: Collection[str] | None = (), holder: bool | None = False
+    ) -> None:
+        self.mounts = mounts
+        self.holder = holder
+        self.emptied: list[tuple[str, int, str]] = []
+
+    def mount_sources(self) -> set[str] | None:
+        return None if self.mounts is None else set(self.mounts)
+
+    def unseen_holder(self, owner_uid: int) -> bool | None:
+        return self.holder
+
+    def empty_as(
+        self, folder: str, uid: int, gid: int, image: str, timeout_s: float
+    ) -> None:
+        self.emptied.append((folder, uid, image))
+        for child in Path(folder).iterdir():
+            shutil.rmtree(child) if child.is_dir() else child.unlink()
 
 
 class FakeUnits:
@@ -305,6 +391,7 @@ def make_ports(
     receipts: Any = None,
     archive: Any = None,
     disk: Any = None,
+    superseded: Any = None,
 ) -> HostRetentionPorts:
     return HostRetentionPorts(
         runner_state=runner_state or FakeRunnerState(),
@@ -320,6 +407,7 @@ def make_ports(
         lane_closure=closure if closure is not None else FakeClosure({}),
         lane_receipts=receipts or FakeReceipts(),
         archive=archive or FakeArchive(),
+        superseded=superseded or FakeSuperseded(),
     )
 
 
@@ -431,6 +519,7 @@ def run(
     refs: Any = None,
     dry_run: bool = False,
     classes: tuple[Any, ...] = (),
+    lane_run_roots_only: bool = False,
     uid: int = UID,
 ) -> ModelHostRetentionResult:
     references = ProcessReferences() if refs is None else refs
@@ -446,5 +535,6 @@ def run(
             overlay_file=overlay_file(tmp_path, **host_fields),
             dry_run=dry_run,
             classes=classes,
+            lane_run_roots_only=lane_run_roots_only,
         )
     )

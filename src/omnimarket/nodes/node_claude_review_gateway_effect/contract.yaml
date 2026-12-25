@@ -121,6 +121,13 @@ externally_consumed_topics:
   - onex.evt.omnimarket.review-gateway-key-set-aside.v1
   - onex.evt.omnimarket.review-gateway-key-retry.v1
 
+runtime_dispatch:
+  external_trigger: true
+  # A lab host operator starts the gateway with the CLI; no topic, timer or host unit does.
+  on_demand:
+    command: onex models review-gateway, which builds the handler in process and serves the voter endpoint on the lab host
+    owner: OmniNode Platform Team
+
 handler:
   name: HandlerClaudeReviewGateway
   module: omnimarket.nodes.node_claude_review_gateway_effect.handlers.handler_claude_review_gateway

@@ -14,9 +14,16 @@ from omnimarket.delegated_test_loop.lane_bus import open_lab_run_bus
 
 
 def workspace_root(environ: Mapping[str, str]) -> Path | None:
-    """The workspace root that holds the lane declaration, as the rest of the lab tools name it."""
-    value = environ.get("OMNIBASE_PATH")
-    return Path(value) if value else None
+    """The workspace root that holds the lane declaration, as the rest of the lab tools name it.
+
+    ``$OMNIBASE_PATH`` wins; a host that declares only ``$ONEX_WORKSPACE_CONFIG_ROOT`` (the landing controller) is given that
+    root, which the lane declaration resolver reads first anyway. Which broker is never taken from the environment.
+    """
+    for name in ("OMNIBASE_PATH", "ONEX_WORKSPACE_CONFIG_ROOT"):
+        value = environ.get(name, "").strip()
+        if value:
+            return Path(value)
+    return None
 
 
 def open_lane_bus(

@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# Synthetic values: the shape of the node_ci_red_shadow_report_effect record in the settings store.
+projection_path: "/tmp/ci-red-shadow/projection.sqlite"
+case_link_template: "https://code.example.invalid/{repo}/pull/{pr}/commits/{head_sha}"

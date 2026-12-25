@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import hashlib
 import os
 import sys
 import time
-from collections.abc import AsyncGenerator, Callable, Generator
+from collections.abc import AsyncGenerator, Callable, Generator, Mapping
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote_plus
@@ -28,13 +29,14 @@ from omnimarket.handlers.routing.task_class_contract_path import (
     TASK_CLASS_CONTRACT_PACKAGED_DEFAULT_PATH,
 )
 from omnimarket.handlers.runtime_delivery_host import RuntimeDeliveryHost
-
-# OMN-19987: the --refuse-skips option, for evidence checks that must not pass
-# when their proof skipped. Importing the hooks here loads them for every run.
 from tests.bus_lane_guard import (
     assert_broker_in_declared_lane,
     resolve_test_bus_broker,
 )
+
+# OMN-19987: the --refuse-skips option, for evidence checks that must not pass
+# when their proof skipped. Importing the hooks here loads them for every run.
+from tests.helpers.admit_limits import ADMIT_LIMITS
 from tests.refuse_skips import (
     pytest_addoption as pytest_addoption,
 )
@@ -221,6 +223,74 @@ def fake_omni_home(tmp_path: Path) -> Path:
 
 
 @pytest.fixture(autouse=True)
+def _no_github_usage_rows_from_tests(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Keep the suite out of the real GitHub usage log (OMN-26906).
+
+    Every GitHub call the runtime's transports make appends a row to
+    ``$XDG_CACHE_HOME/omni/gh-usage``, the file the lane budget reads. A test that
+    drives a transport with a fake ``urlopen`` must not add fixture calls to it, so the
+    cache home is a temporary directory; the tests of the log itself read that directory.
+    """
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
+
+
+@pytest.fixture(autouse=True)
+def _no_live_admit_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reads the real settings store's admission limits (OMN-28225).
+
+    A test that places work or computes host capacity names its own values with ``lab_admit_limits``.
+    """
+
+    def _refuse() -> object:
+        raise ConnectionError("tests read no live settings store")
+
+    monkeypatch.setattr(
+        "omnimarket.handlers.admit_bars_overlay._snapshot_document", _refuse
+    )
+
+
+@pytest.fixture
+def lab_admit_limits(
+    _no_live_admit_limits: None, monkeypatch: pytest.MonkeyPatch
+) -> dict[str, float]:
+    """The store's admission limits for one test, at the test's own values."""
+    monkeypatch.setattr(
+        "omnimarket.handlers.admit_bars_overlay._snapshot_document",
+        lambda: {"admit": dict(ADMIT_LIMITS)},
+    )
+    return dict(ADMIT_LIMITS)
+
+
+@pytest.fixture(autouse=True)
+def _no_live_model_servers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test asks a real model server for its window or token count (OMN-23885).
+
+    The process's reader answers like a server that states nothing, so only the
+    settings declaration bounds a member. A test of the reading builds its own reader.
+    """
+    from omnimarket.handlers.routing import served_window_reader
+
+    def _states_nothing(*_args: object) -> object:
+        raise ValueError("tests read no live model server")
+
+    monkeypatch.setattr(
+        served_window_reader,
+        "_DEFAULT_READER",
+        served_window_reader.ServedWindowReader(
+            get_json=_states_nothing, post_json=_states_nothing
+        ),
+    )
+
+
+@pytest.fixture(autouse=True)
+def _no_live_exception_runner(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test starts a real repair lane through the host's configured exception runner (OMN-27505)."""
+    monkeypatch.delenv("ONEX_EXCEPTION_RUNNER", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _ensure_omni_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Set OMNI_HOME to a tmp dir for any test that runs without it in the env.
 
@@ -319,6 +389,19 @@ def _no_real_byok_model_list_reads(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_real_model_servers_of_this_machine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No unit test looks for the model servers of the machine it runs on (OMN-26620).
+
+    The Providers page and ``onex models add local`` ask the usual ports of Ollama, LM
+    Studio, llama.cpp and vLLM on 127.0.0.1, and one may answer on a developer's machine.
+    A test about them names its own ports (``test_find_local_servers_omn26620_a30.py``).
+    """
+    from omnimarket.nodes.node_model_setup_effect.handlers import local_server_search
+
+    monkeypatch.setattr(local_server_search, "known_servers", lambda: ())
+
+
+@pytest.fixture(autouse=True)
 def _ensure_delegation_routing_tiers_path(monkeypatch: pytest.MonkeyPatch) -> None:
     """Bind DELEGATION_ROUTING_TIERS_PATH to the canonical packaged file,
     UNCONDITIONALLY (OMN-16435, tightening OMN-15628).
@@ -377,6 +460,21 @@ def _paid_rung_size_band_rule_off(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
     monkeypatch.setattr(port_mod, "resolve_paid_from_size_band", lambda _t: None)
+
+
+@pytest.fixture(autouse=True)
+def _bus_binding_backoff_does_not_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The bus binding's health-read backoff costs no wall time in tests (OMN-27122).
+
+    A fake bus that stays down is read ``health_read_attempts`` times with doubling sleeps between; the retry
+    window tests inject their own fake clock through ``open_bound_bus(sleep=...)``.
+    """
+    from omnimarket.handlers.bus_binding import select as bus_select
+
+    async def _no_sleep(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(bus_select, "backoff_sleep", _no_sleep)
 
 
 @pytest.fixture(autouse=True)
@@ -471,6 +569,44 @@ def _scrub_inherited_git_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GIT_EDITOR", "true")
 
 
+# OMN-26911: prefixes under which a host binds its own deployment (overlay paths,
+# workspace roots, routing pins). Unit tests run against the committed contracts.
+_AMBIENT_BINDING_PREFIXES: tuple[str, ...] = (
+    "ONEX_",
+    "OMNIBASE_",
+    "DELEGATION_",
+    "BIFROST_",
+)
+# The names under those prefixes the suite itself sets for every test (above and in
+# the fixtures that run beside ``_isolate_unit_env``), so the strip must leave them.
+_SUITE_BOUND_ENV_NAMES: frozenset[str] = frozenset(
+    {
+        "BIFROST_CONTRACT_PATH",
+        "DELEGATION_ROUTING_TIERS_PATH",
+        "ONEX_SKILL_OVERLAY_ROOTS",
+        "ONEX_STATE_DIR",
+    }
+)
+# Amended 2026-12-07 (OMN-26620): the run's own switches are not host bindings.
+# The installer workflow and the local Done gate set ONEX_E2E_REQUIRE_COMPLETE=1
+# and ONEX_TEST_ONEX_WHEEL so a skip fails the release proof; stripped, those
+# runs skipped and passed.
+_RUN_SWITCH_PREFIXES: tuple[str, ...] = ("ONEX_E2E_", "ONEX_TEST_")
+_RUN_SWITCH_NAMES: frozenset[str] = frozenset({"ONEX_COMBINED_HOOK_SOURCE"})
+
+
+def _ambient_binding_names(environ: Mapping[str, str]) -> list[str]:
+    """Names in ``environ`` a host bound that a unit test must not inherit."""
+    return [
+        name
+        for name in environ
+        if name.startswith(_AMBIENT_BINDING_PREFIXES)
+        and name not in _SUITE_BOUND_ENV_NAMES
+        and not name.startswith(_RUN_SWITCH_PREFIXES)
+        and name not in _RUN_SWITCH_NAMES
+    ]
+
+
 @pytest.fixture(autouse=True)
 def _isolate_unit_env(
     request: pytest.FixtureRequest,
@@ -535,6 +671,18 @@ def _isolate_unit_env(
     # is set (OMN-21099); a lane shell exports the host's live journal, which
     # the resident drainer publishes, so a test falls back to ONEX_STATE_DIR.
     monkeypatch.delenv("ONEX_HOOK_EMIT_JOURNAL_DIR", raising=False)
+
+    # OMN-26911: a lab host's shell binds DELEGATION_ROUTING_OVERLAY_PATH and
+    # ONEX_WORKSPACE_CONFIG_ROOT at its own deployment; an enumeration of those
+    # names goes stale at the next binding, so strip the whole prefix families.
+    for name in _ambient_binding_names(os.environ):
+        monkeypatch.delenv(name, raising=False)
+    # Both directories exist (handlers launch children with ``cwd=Path.home()``) and sit
+    # beside ``tmp_path``, so a test that lists its own directory finds only its own files.
+    env_root = tmp_path.parent / f"{tmp_path.name}_env"
+    for variable, directory in (("HOME", "home"), ("OMNI_HOME", "registry_root")):
+        (env_root / directory).mkdir(parents=True, exist_ok=True)
+        monkeypatch.setenv(variable, str(env_root / directory))
 
 
 @pytest.fixture(autouse=True)
@@ -792,16 +940,19 @@ async def postgres_fixture(
         pytest.skip("postgres_fixture requires @pytest.mark.integration")
     if not _POSTGRES_PASSWORD:
         pytest.skip("POSTGRES_PASSWORD not set — skipping integration postgres fixture")
+    # Amended 2026-12-07 (OMN-26620, CodeQL py/uninitialized-local-variable on
+    # #7450): the connection is used only on the branch where it was made.
     try:
         conn: asyncpg.Connection = await asyncpg.connect(_integration_dsn())
     except (TimeoutError, OSError) as exc:
         pytest.skip(
             f"no reachable Postgres at {_POSTGRES_HOST}:{_POSTGRES_PORT}: {exc}"
         )
-    try:
-        yield conn
-    finally:
-        await conn.close()
+    else:
+        try:
+            yield conn
+        finally:
+            await conn.close()
 
 
 @pytest.fixture
@@ -1188,6 +1339,50 @@ def _session_local_deployment_identity(
 
 
 # =============================================================================
+# No dashboard in the developer's real home (OMN-26620)
+# =============================================================================
+# A test whose stand-in stops holding would otherwise start a real dashboard
+# server over the real store, or write its record and log under ~/.onex.
+_REAL_ONEX_HOME = Path.home() / ".onex"
+
+
+@pytest.fixture(autouse=True)
+def _no_dashboard_in_the_real_home(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """Fail a start or a record against the real home; keep its log elsewhere."""
+    from omnimarket.nodes.node_local_dashboard_serve_effect.handlers import (
+        handler_local_dashboard_serve as serving,
+    )
+    from omnimarket.nodes.node_onex_setup_effect.handlers import (
+        handler_setup_dashboard as lifecycle,
+    )
+
+    def guarded(name: str) -> None:
+        real = getattr(lifecycle.HandlerSetupDashboard, name)
+
+        def check(self: Any, *args: Any) -> Any:
+            if self._home == _REAL_ONEX_HOME:
+                raise AssertionError(f"a test reached dashboard {name} in ~/.onex")
+            return real(self, *args)
+
+        monkeypatch.setattr(lifecycle.HandlerSetupDashboard, name, check)
+
+    for name in ("start", "stop", "record_foreground"):
+        guarded(name)
+    log_home = serving._log_home
+    monkeypatch.setattr(
+        serving,
+        "_log_home",
+        lambda onex_home: (
+            tmp_path_factory.getbasetemp() / "dashboard-log-home"
+            if log_home(onex_home) == _REAL_ONEX_HOME
+            else log_home(onex_home)
+        ),
+    )
+
+
+# =============================================================================
 # Local secret store isolation (OMN-18695)
 # =============================================================================
 # A provider ``secret_ref`` now resolves from this machine's own SQLite store
@@ -1254,19 +1449,58 @@ def code_budget_overlay_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return root
 
 
+class _RootsBackedStore:
+    """A settings store whose records are the overlay documents of the roots the test environment names (OMN-27465).
+
+    The customer-path readers open no overlay root; a test that brings its own overlay file therefore reaches them as the
+    store's record of it, which is what a deployment's loaded store holds.
+    """
+
+    async def write_version(self, record: Any) -> bool:
+        raise AssertionError("a reader never writes the store")
+
+    async def read_current(self, overlay_id: str) -> dict[str, Any] | None:
+        import yaml
+
+        for root in os.environ.get("ONEX_SKILL_OVERLAY_ROOTS", "").split(os.pathsep):
+            path = Path(root) / overlay_id / "overlay.yaml" if root else None
+            if path is not None and path.is_file():
+                return {
+                    "overlay_id": overlay_id,
+                    "document": yaml.safe_load(path.read_text(encoding="utf-8")),
+                }
+        return None
+
+
+@pytest.fixture(autouse=True)
+def _customer_path_store_from_test_roots(monkeypatch: pytest.MonkeyPatch) -> None:
+    """OMN-27465: a customer-path read in a process that declares no store gets the roots-backed store.
+
+    A test that declares its own store kind keeps the real declared source.
+    """
+    from omnimarket.handlers.overlay_store import declared_source
+    from omnimarket.handlers.overlay_store.store_wiring import KIND_INPUT
+
+    real = declared_source.resolve_declared_overlay_store
+
+    @functools.wraps(real)
+    def _resolve(environ: Any, **kwargs: Any) -> Any:
+        if str(environ.get(KIND_INPUT, "")).strip():
+            return real(environ, **kwargs)
+        # Only the customer-path read (no bootstrap overlay) is given the store; the file readers keep their roots.
+        return _RootsBackedStore() if kwargs.get("bootstrap_overlay") is False else None
+
+    monkeypatch.setattr(declared_source, "resolve_declared_overlay_store", _resolve)
+
+
 @pytest.fixture(autouse=True)
 def _code_budget_overlay_in_roots(
     monkeypatch: pytest.MonkeyPatch, code_budget_overlay_root: Path
 ) -> None:
     # OMN-23826: load_delegation_routing_overlay reads the delegation_routing document under these roots before the
     # DELEGATION_ROUTING_OVERLAY_PATH pin, so a host whose roots hold the house document would route every test through
-    # it; the ambient roots that hold one are left out. A test that wants one names its own root.
-    ambient = [
-        root
-        for root in os.environ.get("ONEX_SKILL_OVERLAY_ROOTS", "").split(os.pathsep)
-        if root and not (Path(root) / "delegation_routing" / "overlay.yaml").is_file()
-    ]
-    roots = [str(code_budget_overlay_root), *ambient]
+    # it; no ambient root is kept (a bootstrap root names the host store). A test that wants one names its own root.
+    roots = [str(code_budget_overlay_root)]
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", os.pathsep.join(roots))
 
 
@@ -1435,8 +1669,15 @@ def compaction_bus():
 
 
 @pytest.fixture
-def host_capacity_overlay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    """The ``host_capacity`` overlay at the starting values the node ships as its example (OMN-23337)."""
+def host_capacity_overlay(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    lab_admit_limits: dict[str, float],
+) -> Path:
+    """The ``host_capacity`` overlay at the node's example values and this test's own load bar (OMN-23337).
+
+    The pressure bars come from the settings store, which ``lab_admit_limits`` stands in for.
+    """
     example = (
         Path(__file__).resolve().parents[1]
         / "src/omnimarket/nodes/node_host_capacity_compute/overlay.example.yaml"
@@ -1444,6 +1685,23 @@ def host_capacity_overlay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Pa
     root = tmp_path / "overlay_roots"
     target = root / "host_capacity" / "overlay.yaml"
     target.parent.mkdir(parents=True)
-    target.write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
+    target.write_text(
+        example.read_text(encoding="utf-8") + "max_load_per_core: 0.25\n",
+        encoding="utf-8",
+    )
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(root))
     return target
+
+
+@pytest.fixture
+def operator_command_surface(monkeypatch: pytest.MonkeyPatch) -> None:
+    """OMN-26706: list and run the operator commands (`onex setup`, `onex models`).
+
+    omnibase_core#2362 hides the INTERNAL command groups unless
+    ``ONEX_CLI_SHOW_ALL_COMMANDS`` is on, and a locked core that carries it
+    answers ``No such command 'setup'`` to every test that drives the setup walk.
+    A test that needs the operator surface names it through this fixture instead
+    of inheriting whatever the host environment carries; a subprocess it starts
+    inherits the switch too.
+    """
+    monkeypatch.setenv("ONEX_CLI_SHOW_ALL_COMMANDS", "1")

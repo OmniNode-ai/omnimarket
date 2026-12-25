@@ -16,6 +16,7 @@ name: Contract Validation
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [main, dev]
   merge_group:
   workflow_dispatch:
@@ -29,6 +30,9 @@ concurrency:
   group: contract-validation-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  UV_VERSION: "0.8.3"
+
 jobs:
   contract-validation:
     name: contract-validation
@@ -36,6 +40,15 @@ jobs:
     timeout-minutes: 10
 
     steps:
+      # OMN-26815: a required context may not be skipped, so this job runs on a
+      # draft and stops here (tests/ci/test_draft_runs_nothing_omn26815.py).
+      - name: Refuse a draft
+        id: draft-refusal
+        if: github.event.pull_request.draft
+        run: |
+          echo "::error::This pull request is a draft. Mark it ready for review to run the tests."
+          exit 1
+
       - name: Resolve branch name
         id: resolve-branch
         env:
@@ -74,7 +87,7 @@ jobs:
         if: steps.resolve-branch.outputs.skip_validation != 'true'
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
 
       - name: Install Python 3.12
         if: steps.resolve-branch.outputs.skip_validation != 'true'
@@ -155,7 +168,7 @@ jobs:
           fi
 
       - name: Report validation result
-        if: always()
+        if: ${{ !github.event.pull_request.draft && always() }}
         env:
           TICKET_ID: ${{ steps.validate-contract.outputs.ticket-id }}
           VALIDATION_STATUS: ${{ steps.validate-contract.outputs.validation-status }}
@@ -188,6 +201,7 @@ jobs:
   # OMN-26489: a node the event bus never starts must declare what runs it. The context name is stable so branch
   # protection can require it; the job has no condition, so the context reports on every pull request and merge group.
   node-trigger-declaration-check:
+    if: ${{ !github.event.pull_request.draft }}
     name: Node Trigger Declaration Check
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -203,7 +217,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
 
       - name: Install Python 3.12
         run: uv python install 3.12

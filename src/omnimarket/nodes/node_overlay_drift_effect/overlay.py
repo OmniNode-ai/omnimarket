@@ -38,30 +38,49 @@ class ModelOverlayHomeSettings(BaseModel):
     pins_file: str = Field(min_length=1)
 
 
-class ModelRuntimeRevisionSource(BaseModel):
-    """Where the running runtime says which omnimarket revision it was built from.
-
-    The runtime's build provenance file names that revision. The read asks the runtime host for
-    the file over ssh (the container found by its compose labels), takes the revision at
-    ``ref_path``, and exports omnimarket's source tree at exactly that revision from the clone
-    named by ``clone_env``. The overlays are then judged through that tree, so the reading is
-    about the code the runtime runs and not about whichever interpreter the unit holds.
-    """
+class _ModelProvenanceSource(BaseModel):
+    """What both revision reads need: the provenance file, the revision in it and the clone."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    ssh_host_env: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
-    compose_project: str = Field(pattern=r"^[A-Za-z0-9_.-]+$")
-    service: str = Field(pattern=r"^[A-Za-z0-9_.-]+$")
     provenance_path: str = Field(pattern=r"^/[A-Za-z0-9_./-]+$")
     #: Keys from the top of the provenance document to the revision string.
     ref_path: tuple[str, ...] = Field(min_length=1)
     #: The variable naming the omnimarket clone the revision's tree is exported from.
     clone_env: str = Field(min_length=1)
-    #: The ssh read's bound.
+    #: The provenance read's bound.
     read_timeout_seconds: int = Field(ge=1)
     #: Each git call's bound (revision check and tree export).
     git_timeout_seconds: int = Field(ge=1)
+
+
+class ModelRuntimeRevisionSource(_ModelProvenanceSource):
+    """A Compose runtime says which omnimarket revision it was built from.
+
+    The runtime's build provenance file names that revision. The read asks the runtime host for
+    the file over ssh (the container found by its compose labels), takes the revision at
+    ``ref_path``, and exports omnimarket's source tree at exactly that revision from the clone
+    named by ``clone_env``. Each pinned file is then judged through that tree, so the reading is
+    about the code the runtime runs and not about whichever interpreter the unit holds.
+    """
+
+    ssh_host_env: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    compose_project: str = Field(pattern=r"^[A-Za-z0-9_.-]+$")
+    service: str = Field(pattern=r"^[A-Za-z0-9_.-]+$")
+
+
+class ModelKubernetesRevisionSource(_ModelProvenanceSource):
+    """A Kubernetes runtime says which omnimarket revision it was built from.
+
+    The same provenance file and revision as the Compose source, read with
+    ``<kubectl_command> -n <namespace> exec deploy/<deployment> -- cat <provenance_path>``.
+    ``kubectl_command`` is the argv that reaches the cluster (a wrapper, or ssh to a host that
+    runs kubectl); its login needs ``create`` on ``pods/exec`` in the namespace.
+    """
+
+    kubectl_command: tuple[str, ...] = Field(min_length=1)
+    namespace: str = Field(pattern=r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
+    deployment: str = Field(pattern=r"^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$")
 
 
 class ModelRuntimeSettings(BaseModel):
@@ -77,7 +96,24 @@ class ModelRuntimeSettings(BaseModel):
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")
     python_env: str = Field(min_length=1)
     timeout_seconds: int = Field(ge=1)
-    revision_source: ModelRuntimeRevisionSource | None = None
+    revision_source: (
+        ModelRuntimeRevisionSource | ModelKubernetesRevisionSource | None
+    ) = None
+
+
+class ModelOverlayDriftStore(BaseModel):
+    """Where the settings store's current documents are read: its snapshot topic and the group that reads it.
+
+    With this block set, each overlay whose setting declares a document_model (node_overlay_setting_set_effect's contract) has
+    its current store document judged through that model, in the same runtime as each pinned file. The broker is the one
+    node_overlay_store_load_effect's overlay names. Absent: the store is not read.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    snapshot_topic: str = Field(min_length=1)
+    group_prefix: str = Field(min_length=1)
+    read_window_s: float = Field(gt=0)
 
 
 class ModelOverlayDriftPublish(BaseModel):
@@ -164,6 +200,8 @@ class ModelOverlayDriftOverlay(BaseModel):
     emission: ModelOverlayDriftEmission | None = None
     #: The upstream piece this read answers; absent means the row never names an upstream chain.
     upstream: ModelOverlayDriftUpstream | None = None
+    #: The settings store whose documents are judged beside the pinned files; absent means the store is not read.
+    store: ModelOverlayDriftStore | None = None
 
     @model_validator(mode="after")
     def _shape(self) -> ModelOverlayDriftOverlay:
@@ -184,6 +222,7 @@ class ModelOverlayDriftOverlay(BaseModel):
                     if self.pin_history
                     else {}
                 ),
+                **({"store": self.store.model_dump(mode="json")} if self.store else {}),
                 **(
                     {"emission": self.emission.model_dump(mode="json")}
                     if self.emission
@@ -202,10 +241,12 @@ def load_overlay(environ: Mapping[str, str] | None = None) -> ModelOverlayDriftO
 
 __all__ = [
     "NODE_NAME",
+    "ModelKubernetesRevisionSource",
     "ModelOverlayDriftEmission",
     "ModelOverlayDriftOverlay",
     "ModelOverlayDriftPublish",
     "ModelOverlayDriftScheduleHost",
+    "ModelOverlayDriftStore",
     "ModelOverlayHomeSettings",
     "ModelRuntimeRevisionSource",
     "ModelRuntimeSettings",

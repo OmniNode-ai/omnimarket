@@ -244,7 +244,7 @@ def test_register_tenant_key_refuses_a_workspace_id_for_another_provider(
     intake: tuple[LocalByokCredentialStore, _Bus, _Models],
 ) -> None:
     store, bus, _ = intake
-    result = _register("glm", "--workspace-id", _WORKSPACE)
+    result = _register("glm", "--model", _MODEL, "--workspace-id", _WORKSPACE)
     assert result.exit_code != 0
     assert "workspace" in result.output.lower()
     assert _KEY not in result.output

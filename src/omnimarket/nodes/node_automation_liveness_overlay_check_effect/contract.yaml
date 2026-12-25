@@ -52,6 +52,10 @@ terminal_event: onex.evt.omnimarket.automation-liveness-overlay-check-run-comple
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.automation-liveness-overlay-check-run-requested.v1
   external_trigger: "The onex-automation-liveness-check console script builds the request from its flags and prints the result."
+  # CI runs the console script in its automation-liveness-overlay job and a person runs it by hand; nothing on the bus starts this node.
+  on_demand:
+    command: onex-automation-liveness-check, which builds the request from its flags, runs the handler in process and prints the result
+    owner: OmniNode Platform Team
 externally_consumed_topics: [onex.evt.omnimarket.automation-liveness-overlay-check-run-completed.v1]
 
 metadata:

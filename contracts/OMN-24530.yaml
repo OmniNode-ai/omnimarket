@@ -4,6 +4,14 @@ title: Join J2 failed line names the lab machine's own reason
 summary: The join J2 step sends a canary job to each pooled lab host and judges the receipt. When a host answered with infra_error and its own reason in the receipt detail, the judge wrote only "status infra_error, exit None, nonce not seen" and dropped the reason. Measured on the real broker on 2026-11-15 against h202 from origin/dev, 3 of 4 hosts golden; the h202 receipt detail read "worktree add failed ... Permission denied" because its run folder had no write bit (mode 555 since 2026-11-14 22:00 UTC), and on other runs placement refused it as hot (82.5 C over its 80 C bar). The judge now ends the failure text with the receipt detail when there is one; a receipt with no detail reads as before.
 is_seam_ticket: true
 interface_change: false
+context:
+  ac_binding_provenance:
+    dod-omn24530-ac1-accepted-20261205t1545z:
+    - label: AC1
+      criterion_hash: 328aadffecdadb12a2cbfecd627adfeee0fae3e5e85539dffec402f4ca1d0b06
+      proposed_by: lane=dod-closeout-bind-2026-12-05T1545Z-c3
+      accepted_by: lane=dod-closeout-accept-2026-12-05T1545Z-c3
+      accepted_at: '2026-12-05T16:13:57Z'
 requirements:
 - id: req-omn24530-receipt-detail-in-failure
   statement: The J2 failure text of a host that answered the canary with a failed receipt ends with that receipt's own detail, folded to one line, so the floor names the cause; a receipt with no detail keeps the text it had.
@@ -31,6 +39,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_host_reading_effect/test_join_j2_receipt_detail_omn24036.py tests/unit/nodes/node_host_reading_effect/test_join_j2.py -q --no-cov
+    cwd: .
+- id: dod-omn24530-ac1-accepted-20261205t1545z
+  description: AC1 accepted binding. The AC1 acceptance record is keyed to this item and pins the criterion hash, and the acceptance test also drives the join J2 handler, so it fails with the merged fix 865a9a44 reverted.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omn24530_contract_acceptance.py -q --no-cov
     cwd: .
 - id: dod-omn24530-ac2-real-broker
   description: Hosted CI cannot reach the lab broker, so only the local Done gate runs this unbound check. The join J2 run on the real broker from the branch is read from the lab comment on the pull request (host, head, command, the h202 failed line).

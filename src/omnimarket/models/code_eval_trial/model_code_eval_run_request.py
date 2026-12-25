@@ -3,15 +3,19 @@
 """The run command of the code eval trial (OMN-23627, plan revision 44, task E1).
 
 Exemplar: ``nodes/node_pr_landing_orchestrator/models/``. Field names say what
-is measured: model arms and candidates. Every number the run uses comes from the
-overlay or the contract, never from this request.
+is measured: model arms and candidates. The run freezes one context and replicate
+from the experimental design. Attempt budgets still come from the overlay.
 """
 
 from __future__ import annotations
 
+from typing import Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from omnimarket.enums.enum_eval_engine import EnumEvalEngine
+from omnimarket.models.model_factor_arm import EnumArmLabel
 
 
 class ModelCodeEvalCandidate(BaseModel):
@@ -31,6 +35,7 @@ class ModelCodeEvalArm(BaseModel):
 
     model: str = Field(min_length=1)
     backend_id: str = Field(min_length=1)
+    engine: EnumEvalEngine | None = None
 
 
 class ModelCodeEvalRunRequest(BaseModel):
@@ -44,6 +49,22 @@ class ModelCodeEvalRunRequest(BaseModel):
     publish_cells: bool
     candidates: tuple[ModelCodeEvalCandidate, ...] = Field(min_length=1)
     arms: tuple[ModelCodeEvalArm, ...] = Field(min_length=1)
+    context_arm: EnumArmLabel = EnumArmLabel.OFF
+    context_pack_hash: str = Field(default="", pattern=r"^(?:[a-f0-9]{64})?$")
+    replicate: int = Field(default=0, ge=0, strict=True)
+    replicate_count: int = Field(default=1, ge=1, strict=True)
+
+    @model_validator(mode="after")
+    def check_assignment(self) -> Self:
+        if self.replicate >= self.replicate_count:
+            raise ValueError("replicate must be smaller than replicate_count")
+        if (self.context_arm != EnumArmLabel.OFF) != bool(self.context_pack_hash):
+            raise ValueError(
+                "context_pack_hash is required exactly for non-off contexts"
+            )
+        if len({arm.model for arm in self.arms}) != len(self.arms):
+            raise ValueError("model arms must be unique within a run")
+        return self
 
 
 __all__ = ["ModelCodeEvalArm", "ModelCodeEvalCandidate", "ModelCodeEvalRunRequest"]

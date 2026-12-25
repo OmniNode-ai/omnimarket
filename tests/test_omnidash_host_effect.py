@@ -14,44 +14,57 @@ import os
 import re
 import subprocess
 import tarfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 
 import pytest
 import yaml
+from omnibase_core.types import JsonType
 from omnibase_core.validators.no_unguarded_git_subprocess import (
     scrub_git_location_env,
 )
 
+from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
 from omnimarket.models.model_omnidash_host import (
     ModelOmnidashBranchTip,
     ModelOmnidashHostOverlay,
     ModelOmnidashHostRow,
     ModelOmnidashHostSchedule,
+    ModelOmnidashHostStatus,
     ModelOmnidashHostUpdateCommand,
+    contract_local_text,
+    declared_env_file_of,
 )
 from omnimarket.models.overlay_keys import ModelLabHostRow, ModelLabHostsTable
 from omnimarket.nodes.node_omnidash_host_effect.handlers import (
     adapter_omnidash_host_install as install_module,
 )
 from omnimarket.nodes.node_omnidash_host_effect.handlers.adapter_omnidash_host_install import (
+    OVERLAY_FILE_ENV,
     OmnidashHostInstaller,
     host_gaps,
     interval_of,
+    load_overlay,
     load_schedule,
     provision_node,
     render_units,
 )
 from omnimarket.nodes.node_omnidash_host_effect.handlers.adapter_omnidash_host_system import (
     SystemOmnidashHostPorts,
+    build_dir_name,
+    health_path_of,
     node_archive,
+    serve_candidate,
 )
 from omnimarket.nodes.node_omnidash_host_effect.handlers.handler_omnidash_host_effect import (
     HandlerOmnidashHostEffect,
     OmnidashPollError,
     newest_branch,
     read_status,
+    write_status,
 )
 
 pytestmark = pytest.mark.unit
@@ -514,6 +527,97 @@ def test_omnidash_host_install_refuses_an_undeclared_host_and_missing_linger(
     assert "enable-linger" in refused.stderr
 
 
+def _units_dir(tmp_path: Path) -> Path:
+    return tmp_path / "home/.config/systemd/user"
+
+
+def _installed_host(tmp_path: Path, systemd: FakeSystemd) -> OmnidashHostInstaller:
+    """A host with its three units installed, a build, a tools root and a status file in place."""
+    target = installer(tmp_path, systemd)
+    assert target.install("host-a").exit_code == 0
+    (tmp_path / "root/build-x").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "root/build-x/served.txt").write_text("a build", encoding="utf-8")
+    (tmp_path / "status.json").write_text('{"served_sha": "x"}', encoding="utf-8")
+    return target
+
+
+def test_omnidash_host_uninstall_removes_the_three_units_and_keeps_builds_tools_and_status(
+    tmp_path: Path,
+) -> None:
+    systemd = FakeSystemd()
+    target = _installed_host(tmp_path, systemd)
+    before = len(systemd.commands)
+    reloads = systemd.reloads
+    result = target.uninstall("host-a")
+    assert result.exit_code == 0
+    assert result.changed
+    assert "uninstall host-a: removed" in result.stdout
+    assert sorted(p.name for p in _units_dir(tmp_path).iterdir()) == []
+    ran = [tuple(c[2:]) for c in systemd.commands[before:]]
+    assert ("disable", "--now", "omnidash-host-update.timer") in ran
+    assert ("stop", "omnidash-host-update.service") in ran
+    assert ("disable", "--now", "omnidash-host.service") in ran
+    assert ran.index(("disable", "--now", "omnidash-host-update.timer")) < ran.index(
+        ("disable", "--now", "omnidash-host.service")
+    )
+    assert systemd.reloads == reloads + 1
+    assert (tmp_path / "root/build-x/served.txt").read_text() == "a build"
+    assert (tmp_path / "tools").is_dir()
+    assert (tmp_path / "status.json").read_text() == '{"served_sha": "x"}'
+
+
+def test_omnidash_host_uninstall_with_the_units_already_gone_exits_zero_and_says_so(
+    tmp_path: Path,
+) -> None:
+    systemd = FakeSystemd()
+    target = _installed_host(tmp_path, systemd)
+    assert target.uninstall("host-a").exit_code == 0
+    before = len(systemd.commands)
+    again = target.uninstall("host-a")
+    assert again.exit_code == 0
+    assert not again.changed
+    assert "uninstall host-a: units already gone" in again.stdout
+    assert systemd.commands[before:] == []
+
+
+def test_omnidash_host_uninstall_refuses_a_host_that_is_not_in_the_overlay(
+    tmp_path: Path,
+) -> None:
+    systemd = FakeSystemd()
+    target = _installed_host(tmp_path, systemd)
+    result = target.uninstall("elsewhere")
+    assert result.exit_code == 1
+    assert "not in the node_omnidash_host_effect overlay" in result.stderr
+    assert len(list(_units_dir(tmp_path).iterdir())) == 3
+
+
+def test_omnidash_host_uninstall_keeps_the_unit_files_when_systemd_refuses_to_stop(
+    tmp_path: Path,
+) -> None:
+    systemd = FakeSystemd()
+    target = _installed_host(tmp_path, systemd)
+
+    def refuses(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        argv = list(command)
+        if argv[2:3] == ["disable"]:
+            return subprocess.CompletedProcess(argv, 1, "", "stop refused\n")
+        return systemd(command)
+
+    target.run = refuses
+    result = target.uninstall("host-a")
+    assert result.exit_code == 1
+    assert "stop refused" in result.stderr
+    assert len(list(_units_dir(tmp_path).iterdir())) == 3
+
+
+def test_omnidash_host_uninstall_is_a_verb_of_the_command_line() -> None:
+    from omnimarket.nodes.node_omnidash_host_effect.__main__ import _parser
+
+    parsed = _parser().parse_args(["uninstall", "--host", "host-a"])
+    assert parsed.verb == "uninstall"
+    assert parsed.host == "host-a"
+
+
 def test_omnidash_host_node_provision_checks_the_published_checksum(
     tmp_path: Path,
 ) -> None:
@@ -702,3 +806,585 @@ def test_omnidash_host_node_archive_refuses_an_unknown_system(
     monkeypatch.setattr(platform, "machine", lambda: "x86_64")
     with pytest.raises(ValueError, match="no node distribution for system"):
         node_archive(row(tmp_path))
+
+
+# -- serve mode: a pinned ref, the server entry, the declared env files and port --------------
+def serve_row(tmp_path: Path, **overrides: object) -> ModelOmnidashHostRow:
+    values: dict[str, object] = {
+        "mode": "serve",
+        "serve_ref": SHA_A,
+        "env_files": [str(tmp_path / "a.env"), str(tmp_path / "b.env")],
+    }
+    values.update(overrides)
+    return row(tmp_path, **values)
+
+
+def test_omnidash_host_serve_unit_runs_the_server_entry_with_env_files_and_port(
+    tmp_path: Path,
+) -> None:
+    schedule = load_schedule()
+    host = serve_row(tmp_path)
+    service, _updater, _timer = render_units(
+        schedule, host, overlay_path=tmp_path / "overlay.yaml", home=tmp_path
+    )
+    assert f"ExecStart=/{schedule.current_link}" not in service
+    assert (
+        f"ExecStart={host.build_root}/{schedule.current_link}/{schedule.serve_runner} "
+        f"{schedule.serve_entry}\n" in service
+    )
+    assert f"EnvironmentFile={tmp_path / 'a.env'}\n" in service
+    assert f"EnvironmentFile={tmp_path / 'b.env'}\n" in service
+    assert service.index("a.env") < service.index("b.env")
+    assert 'Environment="PORT=18080"' in service
+    assert "npm run dev" not in service
+    assert "--strictPort" not in service
+
+
+def test_omnidash_host_dev_unit_is_unchanged_by_serve_mode(tmp_path: Path) -> None:
+    service = render_units(
+        load_schedule(), row(tmp_path), overlay_path=tmp_path / "o.yaml", home=tmp_path
+    )[0]
+    assert "npm run dev" in service
+    assert "EnvironmentFile" not in service
+    assert "PORT=" not in service
+
+
+def test_omnidash_host_serve_row_needs_a_ref_and_absolute_env_files(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ValueError, match="serve_ref"):
+        serve_row(tmp_path, serve_ref="")
+    with pytest.raises(ValueError, match="absolute"):
+        serve_row(tmp_path, env_files=["relative.env"])
+    with pytest.raises(ValueError, match="serve mode"):
+        row(tmp_path, serve_ref="dev")
+
+
+class RefPorts(FakePorts):
+    """Resolves a ref name the way the mirror does: a branch name or a commit."""
+
+    def resolve_commit(
+        self,
+        host: ModelOmnidashHostRow,
+        schedule: ModelOmnidashHostSchedule,
+        sha: str,
+    ) -> ModelOmnidashBranchTip | None:
+        self.calls.append(("resolve", sha))
+        return next((t for t in self.tips if sha in (t.sha, t.branch)), None)
+
+
+def test_omnidash_host_serve_mode_serves_its_ref_not_the_newest_branch(
+    tmp_path: Path,
+) -> None:
+    ports = RefPorts([tip("pr-branch", SHA_A, 100), tip("newer", SHA_B, 900)])
+    host = serve_row(tmp_path, serve_ref="pr-branch")
+    result = HandlerOmnidashHostEffect(ports, clock=Clock()).handle(
+        ModelOmnidashHostUpdateCommand(host=host, schedule=load_schedule())
+    )
+    assert result.outcome == "switched"
+    assert ports.serving == SHA_A
+    assert ("build", SHA_B) not in ports.calls
+
+
+def test_omnidash_host_serve_mode_unresolvable_ref_changes_nothing_served(
+    tmp_path: Path,
+) -> None:
+    ports = RefPorts([tip("newer", SHA_B, 900)])
+    host = serve_row(tmp_path, serve_ref="gone")
+    result = HandlerOmnidashHostEffect(ports, clock=Clock()).handle(
+        ModelOmnidashHostUpdateCommand(host=host, schedule=load_schedule())
+    )
+    assert result.outcome == "no-branches"
+    assert ports.serving is None
+
+
+def test_omnidash_host_serve_candidate_runs_the_server_entry_on_the_scratch_port(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "a.env").write_text("# note\nFIRST=1\nexport SECOND='two'\n")
+    (tmp_path / "b.env").write_text('FIRST="override"\n\nTHIRD=3\n')
+    schedule = load_schedule()
+    host = serve_row(tmp_path)
+    argv, env = serve_candidate(host, schedule, tmp_path / "build")
+    assert argv == [
+        str(tmp_path / "build" / schedule.serve_runner),
+        schedule.serve_entry,
+    ]
+    assert env["PORT"] == "18081"
+    assert (env["FIRST"], env["SECOND"], env["THIRD"]) == ("override", "two", "3")
+
+
+def test_omnidash_host_serve_contract_declares_the_server_entry_and_runner() -> None:
+    contract = yaml.safe_load((NODE_DIR / "contract.yaml").read_text(encoding="utf-8"))
+    assert contract["schedule"]["serve_entry"] == "server/index.ts"
+    assert contract["schedule"]["serve_runner"].endswith("tsx")
+
+
+def test_omnidash_host_row_may_take_over_a_named_service_unit(tmp_path: Path) -> None:
+    host = serve_row(tmp_path, service_unit="taken-over")
+    assert (
+        "SyslogIdentifier=taken-over\n"
+        in render_units(
+            load_schedule(), host, overlay_path=tmp_path / "o.yaml", home=tmp_path
+        )[0]
+    )
+    systemd = FakeSystemd()
+    blob, sums = node_tarball("22.13.0")
+    adopter = OmnidashHostInstaller(
+        schedule=load_schedule(),
+        overlay=ModelOmnidashHostOverlay(hosts=(host,)),
+        home=tmp_path / "home",
+        overlay_path=tmp_path / "overlay.yaml",
+        run=systemd,
+        fetch=lambda url: sums.encode() if url.endswith("SHASUMS256.txt") else blob,
+        user="tester",
+    )
+    assert adopter.install("host-a").exit_code == 0
+    units = tmp_path / "home/.config/systemd/user"
+    assert "taken-over.service" in {p.name for p in units.iterdir()}
+    assert "omnidash-host.service" not in {p.name for p in units.iterdir()}
+    assert ["systemctl", "--user", "enable", "taken-over.service"] in systemd.commands
+
+
+def test_omnidash_host_serve_mode_health_reads_the_probe_route_not_the_signed_in_page(
+    tmp_path: Path,
+) -> None:
+    schedule = load_schedule()
+    contract = yaml.safe_load((NODE_DIR / "contract.yaml").read_text(encoding="utf-8"))
+    assert contract["schedule"]["serve_health_path"] == "/api/health-probe"
+    assert health_path_of(serve_row(tmp_path), schedule) == "/api/health-probe"
+    assert health_path_of(row(tmp_path), schedule) == schedule.health_path == "/"
+
+
+def test_omnidash_host_serve_mode_retries_a_refused_pin_on_the_next_poll(
+    tmp_path: Path,
+) -> None:
+    ports = RefPorts([tip("pr-branch", SHA_A, 100)], health_fails={SHA_A})
+    host = serve_row(tmp_path, serve_ref="pr-branch")
+    handler = HandlerOmnidashHostEffect(ports, clock=Clock())
+    command = ModelOmnidashHostUpdateCommand(host=host, schedule=load_schedule())
+    assert handler.handle(command).outcome == "refused-health"
+    ports.health_fails = set()
+    assert handler.handle(command).outcome == "switched"
+    assert ports.serving == SHA_A
+
+
+# -- serve mode: the declared env the node writes (OMN-25104) --------------------------------
+def test_omnidash_host_serve_unit_reads_the_declared_env_file_last(
+    tmp_path: Path,
+) -> None:
+    schedule = load_schedule()
+    host = serve_row(tmp_path, env={"OMNIDASH_DATA_SOURCE": "http"})
+    service, _updater, _timer = render_units(
+        schedule, host, overlay_path=tmp_path / "overlay.yaml", home=tmp_path
+    )
+    declared = declared_env_file_of(host)
+    assert service.rstrip().count(f"EnvironmentFile={declared}\n") == 1
+    assert service.index("b.env") < service.index(declared)
+    assert service.index(declared) < service.index("ExecStart")
+
+
+def test_omnidash_host_serve_unit_without_declared_env_has_no_declared_file(
+    tmp_path: Path,
+) -> None:
+    host = serve_row(tmp_path)
+    service = render_units(
+        load_schedule(), host, overlay_path=tmp_path / "o.yaml", home=tmp_path
+    )[0]
+    assert ".declared.env" not in service
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["KEYCLOAK_CLIENT_SECRET", "SOME_PASSWORD", "API_TOKEN", "DB_DSN", "lower_case"],
+)
+def test_omnidash_host_declared_env_refuses_a_secret_looking_or_malformed_name(
+    tmp_path: Path, name: str
+) -> None:
+    with pytest.raises(ValueError, match="declared env name"):
+        serve_row(tmp_path, env={name: "x"})
+
+
+def test_omnidash_host_declared_env_accepts_a_secret_store_path(tmp_path: Path) -> None:
+    host = serve_row(tmp_path, env={"OMNIDASH_SECRET_STORE_PATH": "/shared/env"})
+    assert host.env == {"OMNIDASH_SECRET_STORE_PATH": "/shared/env"}
+
+
+@pytest.mark.parametrize("value", ["hunter2-literal-secret", "relative/path", "/a b"])
+def test_omnidash_host_declared_env_refuses_a_literal_value_for_the_store_path_name(
+    tmp_path: Path, value: str
+) -> None:
+    with pytest.raises(ValueError, match="store path"):
+        serve_row(tmp_path, env={"OMNIDASH_SECRET_STORE_PATH": value})
+
+
+def test_omnidash_host_declared_env_belongs_to_serve_mode_only(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="serve mode only"):
+        row(tmp_path, env={"OMNIDASH_DATA_SOURCE": "http"})
+
+
+def test_omnidash_host_serve_candidate_applies_the_declared_env_over_the_files(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "a.env").write_text("OMNIDASH_DATA_SOURCE=postgres\n")
+    host = serve_row(
+        tmp_path,
+        env_files=[str(tmp_path / "a.env")],
+        env={"OMNIDASH_DATA_SOURCE": "http"},
+    )
+    _argv, env = serve_candidate(host, load_schedule(), tmp_path / "build")
+    assert env["OMNIDASH_DATA_SOURCE"] == "http"
+
+
+def test_omnidash_host_install_writes_the_declared_env_file_and_restarts_once(
+    tmp_path: Path,
+) -> None:
+    schedule = load_schedule()
+    host = serve_row(
+        tmp_path,
+        build_root=str(tmp_path / "root"),
+        status_path=str(tmp_path / "root" / "status.json"),
+        env={
+            "OMNIDASH_DATA_SOURCE": "http",
+            "KEYCLOAK_ISSUER": "http://kc.example.test/realms/r",
+        },
+    )
+    calls: list[list[str]] = []
+
+    def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        calls.append(list(argv))
+        out = {"show-user": "Linger=yes", "is-active": "active"}.get(
+            argv[1] if argv[0] == "loginctl" else argv[2], "enabled"
+        )
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+    installer = OmnidashHostInstaller(
+        schedule=schedule,
+        overlay=ModelOmnidashHostOverlay(hosts=(host,)),
+        home=tmp_path / "home",
+        overlay_path=tmp_path / "o.yaml",
+        run=run,
+        fetch=lambda _url: b"",
+    )
+    # the pinned node is already unpacked
+    node_dir = Path(host.tools_root) / node_archive(host) / "bin"
+    node_dir.mkdir(parents=True)
+    (node_dir / "node").write_text("")
+    first = installer.install(host.name)
+    assert first.exit_code == 0, first.stderr
+    text = Path(declared_env_file_of(host)).read_text()
+    assert text == (
+        "KEYCLOAK_ISSUER=http://kc.example.test/realms/r\nOMNIDASH_DATA_SOURCE=http\n"
+    )
+    restarts = [c for c in calls if c[:3] == ["systemctl", "--user", "restart"]]
+    assert len(restarts) == 1
+    calls.clear()
+    second = installer.install(host.name)
+    assert second.changed is False
+    assert not [c for c in calls if c[:3] == ["systemctl", "--user", "restart"]]
+
+
+# -- serve mode: the Keycloak client secret by store reference (OMN-25104) --------------------
+def test_omnidash_host_contract_local_names_the_store_ref_never_a_value(
+    tmp_path: Path,
+) -> None:
+    host = serve_row(
+        tmp_path, keycloak_client_secret_ref="store:KEYCLOAK_CLIENT_SECRET"
+    )
+    written = yaml.safe_load(contract_local_text(host))
+    assert written["auth"] == {
+        "keycloak_client_secret_ref": "store:KEYCLOAK_CLIENT_SECRET"
+    }
+    assert written["data_source"]["url"] == host.projection_api_url
+
+
+def test_omnidash_serve_contract_local_reads_projection_same_origin_when_bridge_is_declared(
+    tmp_path: Path,
+) -> None:
+    # The browser cannot read the projection API cross-origin (no CORS headers), so a serve row that declares the
+    # server's upstream (OMNIDASH_BRIDGE_URL) bakes an empty, same-origin browser URL into the build.
+    host = serve_row(
+        tmp_path,
+        env={"OMNIDASH_BRIDGE_URL": "http://projection.example:8085/projection-api"},
+    )
+    written = yaml.safe_load(contract_local_text(host))
+    assert written["data_source"]["url"] == ""
+    assert written["data_source"]["projection_tenant_id"] == host.projection_tenant_id
+
+
+def test_omnidash_serve_contract_local_empty_url_is_a_double_quoted_empty_string(
+    tmp_path: Path,
+) -> None:
+    # The dashboard's own generate:config reads contract.local.yaml line by line with
+    # /^\s+(\w+):\s+"?([^"]*)"?\s*$/ and strips only double quotes: a single-quoted empty string ('') is read as
+    # the two characters '' and the built page fetched "''/projections" (read live on h201, 2026-11-30).
+    host = serve_row(
+        tmp_path,
+        env={"OMNIDASH_BRIDGE_URL": "http://projection.example:8085/projection-api"},
+    )
+    text = contract_local_text(host)
+    url_line = next(
+        line for line in text.splitlines() if line.lstrip().startswith("url:")
+    )
+    match = re.match(r'^\s+(\w+):\s+"?([^"]*)"?\s*$', url_line)
+    assert match is not None
+    assert match.group(2) == ""
+    assert yaml.safe_load(text)["data_source"]["url"] == ""
+
+
+def test_omnidash_serve_contract_local_keeps_the_url_without_a_declared_bridge(
+    tmp_path: Path,
+) -> None:
+    host = serve_row(tmp_path)
+    written = yaml.safe_load(contract_local_text(host))
+    assert written["data_source"]["url"] == host.projection_api_url
+
+
+def test_omnidash_host_contract_local_has_no_auth_block_without_a_ref(
+    tmp_path: Path,
+) -> None:
+    assert "auth" not in yaml.safe_load(contract_local_text(serve_row(tmp_path)))
+
+
+@pytest.mark.parametrize("ref", ["plainvalue", "file:X", "store:", "store:lower"])
+def test_omnidash_host_secret_ref_refuses_anything_but_a_named_store_or_env_ref(
+    tmp_path: Path, ref: str
+) -> None:
+    with pytest.raises(ValueError, match="secret ref"):
+        serve_row(tmp_path, keycloak_client_secret_ref=ref)
+
+
+def test_omnidash_host_secret_ref_belongs_to_serve_mode_only(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="serve mode only"):
+        row(tmp_path, keycloak_client_secret_ref="store:KEYCLOAK_CLIENT_SECRET")
+
+
+def test_omnidash_host_install_rewrites_the_served_builds_contract_and_restarts(
+    tmp_path: Path,
+) -> None:
+    schedule = load_schedule()
+    host = serve_row(
+        tmp_path,
+        build_root=str(tmp_path / "root"),
+        status_path=str(tmp_path / "root" / "status.json"),
+        keycloak_client_secret_ref="store:KEYCLOAK_CLIENT_SECRET",
+    )
+    served = tmp_path / "root" / "builds" / "abc"
+    served.mkdir(parents=True)
+    (served / "contract.local.yaml").write_text("data_source: {}\n")
+    (tmp_path / "root" / schedule.current_link).symlink_to(served)
+    calls: list[list[str]] = []
+
+    def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        calls.append(list(argv))
+        out = {"show-user": "Linger=yes", "is-active": "active"}.get(
+            argv[1] if argv[0] == "loginctl" else argv[2], "enabled"
+        )
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+    installer = OmnidashHostInstaller(
+        schedule=schedule,
+        overlay=ModelOmnidashHostOverlay(hosts=(host,)),
+        home=tmp_path / "home",
+        overlay_path=tmp_path / "o.yaml",
+        run=run,
+        fetch=lambda _url: b"",
+    )
+    node_dir = Path(host.tools_root) / node_archive(host) / "bin"
+    node_dir.mkdir(parents=True)
+    (node_dir / "node").write_text("")
+    assert installer.install(host.name).exit_code == 0
+    assert (served / "contract.local.yaml").read_text() == contract_local_text(host)
+    assert [c for c in calls if c[:3] == ["systemctl", "--user", "restart"]]
+    calls.clear()
+    assert installer.install(host.name).changed is False
+    assert not [c for c in calls if c[:3] == ["systemctl", "--user", "restart"]]
+
+
+# -- a changed rendered contract rebuilds even when the source sha is the same ---------------------
+def test_omnidash_host_changed_rendered_contract_rebuilds_the_same_sha(
+    tmp_path: Path,
+) -> None:
+    # Five whys: the page still fetched the absolute projection URL -> the build kept the old contract.local.yaml ->
+    # the updater answered "unchanged" because the sha equalled served_sha -> its only key was the sha -> a
+    # rendered-config change was never part of the key. The digest of the rendered contract is part of it now.
+    clock = Clock()
+    ports = RefPorts([tip("pr-branch", SHA_A, 100)])
+    before = serve_row(tmp_path, serve_ref="pr-branch")
+    after = serve_row(
+        tmp_path,
+        serve_ref="pr-branch",
+        env={"OMNIDASH_BRIDGE_URL": "http://projection.example:8085/projection-api"},
+    )
+    schedule = load_schedule()
+
+    def run(host: ModelOmnidashHostRow) -> str:
+        return (
+            HandlerOmnidashHostEffect(ports, clock=clock)
+            .handle(ModelOmnidashHostUpdateCommand(host=host, schedule=schedule))
+            .outcome
+        )
+
+    assert run(before) == "switched"
+    assert run(before) == "unchanged"
+    ports.calls.clear()
+    assert run(after) == "switched"
+    assert ("build", SHA_A) in ports.calls
+    assert ("switch", SHA_A) in ports.calls
+    assert run(after) == "unchanged"
+
+
+def test_omnidash_host_status_without_a_contract_digest_rebuilds_once(
+    tmp_path: Path,
+) -> None:
+    # A status written before the digest existed cannot say what contract the served build holds.
+    ports = RefPorts([tip("pr-branch", SHA_A, 100)])
+    host = serve_row(tmp_path, serve_ref="pr-branch")
+    write_status(
+        Path(host.status_path),
+        ModelOmnidashHostStatus(served_branch="pr-branch", served_sha=SHA_A),
+    )
+    result = HandlerOmnidashHostEffect(ports, clock=Clock()).handle(
+        ModelOmnidashHostUpdateCommand(host=host, schedule=load_schedule())
+    )
+    assert result.outcome == "switched"
+    assert result.status.served_contract_digest is not None
+
+
+def test_omnidash_host_build_directory_follows_the_rendered_contract(
+    tmp_path: Path,
+) -> None:
+    plain = serve_row(tmp_path)
+    bridged = serve_row(
+        tmp_path, env={"OMNIDASH_BRIDGE_URL": "http://projection.example:8085/p"}
+    )
+    assert build_dir_name(plain, SHA_A) != build_dir_name(bridged, SHA_A)
+    assert build_dir_name(plain, SHA_A) == build_dir_name(plain, SHA_A)
+    assert build_dir_name(plain, SHA_A).startswith(SHA_A)
+
+
+# OMN-28085 (parent OMN-24239): the updater reads its hosts from the settings store first.
+STORE_ROW = {
+    "name": "host-a",
+    "ssh_target": "host-a",
+    "bind_address": "192.0.2.10",
+    "port": 18080,
+    "scratch_port": 18081,
+    "serve_url": "http://host-a.example.test:18080/",
+    "repo_url": "https://example.test/org/dashboard.git",
+    "build_root": "/example/omnidash-host",
+    "node_version": "22.13.0",
+    "tools_root": "/example/omnidash-host/tools",
+    "node_dist_base": "https://example.test/node-dist",
+    "status_path": "/example/omnidash-host/status.json",
+    "bus_lane": "dev",
+    "projection_tenant_id": "00000000-0000-0000-0000-000000000000",
+    "python": "/example/venv/bin/python",
+}
+
+
+class FakeOverlayStore(InMemoryOverlayStore):
+    """The one method the reader calls: the store's current record of an overlay, or none."""
+
+    def __init__(self, document: dict[str, object] | None) -> None:
+        super().__init__()
+        self.document = document
+        self.read: list[str] = []
+
+    async def read_current(self, overlay_id: str) -> Mapping[str, JsonType] | None:
+        self.read.append(overlay_id)
+        if self.document is None:
+            return None
+        return {"document": cast("dict[str, JsonType]", self.document)}
+
+
+def overlay_file_with(tmp_path: Path, url: str) -> dict[str, str]:
+    path = tmp_path / "overlay.yaml"
+    path.write_text(
+        yaml.safe_dump({"hosts": [{**STORE_ROW, "projection_api_url": url}]}),
+        encoding="utf-8",
+    )
+    return {OVERLAY_FILE_ENV: str(path)}
+
+
+def test_omnidash_host_projection_api_url_store_value_wins_over_the_file(
+    tmp_path: Path,
+) -> None:
+    environ = overlay_file_with(tmp_path, "http://192.0.2.1:3002")
+    store = FakeOverlayStore(
+        {"hosts": [{**STORE_ROW, "projection_api_url": "http://192.0.2.2:33002"}]}
+    )
+    loaded = load_overlay(environ, store=store)
+    assert [h.projection_api_url for h in loaded.hosts] == ["http://192.0.2.2:33002"]
+    assert store.read == ["node_omnidash_host_effect"]
+
+
+def test_omnidash_host_projection_api_url_store_without_a_record_leaves_the_file(
+    tmp_path: Path,
+) -> None:
+    environ = overlay_file_with(tmp_path, "http://192.0.2.1:3002")
+    loaded = load_overlay(environ, store=FakeOverlayStore(None))
+    assert [h.projection_api_url for h in loaded.hosts] == ["http://192.0.2.1:3002"]
+
+
+def test_omnidash_host_projection_api_url_store_record_makes_the_file_literal_unneeded(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "overlay.yaml"
+    path.write_text(yaml.safe_dump({"hosts": [STORE_ROW]}), encoding="utf-8")
+    store = FakeOverlayStore(
+        {"hosts": [{**STORE_ROW, "projection_api_url": "http://192.0.2.2:33002"}]}
+    )
+    loaded = load_overlay({OVERLAY_FILE_ENV: str(path)}, store=store)
+    assert loaded.hosts[0].projection_api_url == "http://192.0.2.2:33002"
+
+
+def test_omnidash_host_projection_api_url_store_file_without_it_refuses_when_no_store(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "overlay.yaml"
+    path.write_text(yaml.safe_dump({"hosts": [STORE_ROW]}), encoding="utf-8")
+    with pytest.raises(NodeOverlayError):
+        load_overlay({OVERLAY_FILE_ENV: str(path)}, store=None)
+
+
+def test_omnidash_host_updater_unit_declares_the_store_it_reads_first(
+    tmp_path: Path,
+) -> None:
+    declared = row(
+        tmp_path,
+        settings_bootstrap_file="/example/settings-store.bootstrap",
+        store_env_command=(
+            "/usr/bin/python3",
+            "/example/store_env.py",
+            "/example/identity.env",
+            "--",
+        ),
+    )
+    _, updater, _ = render_units(
+        load_schedule(), declared, overlay_path=tmp_path / "o.yaml", home=tmp_path
+    )
+    assert "EnvironmentFile=/example/settings-store.bootstrap\n" in updater
+    assert (
+        "ExecStart=/usr/bin/python3 /example/store_env.py /example/identity.env -- "
+        "/opt/venv/bin/python -m omnimarket.nodes.node_omnidash_host_effect update "
+        "--host host-a\n"
+    ) in updater
+    _, plain, _ = render_units(
+        load_schedule(), row(tmp_path), overlay_path=tmp_path / "o.yaml", home=tmp_path
+    )
+    assert "EnvironmentFile=" not in plain
+    assert "ExecStart=/opt/venv/bin/python -m omnimarket.nodes" in plain
+
+
+def test_omnidash_host_store_declaration_is_all_or_nothing(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="together or not at all"):
+        row(tmp_path, settings_bootstrap_file="/example/settings-store.bootstrap")
+    with pytest.raises(ValueError, match="together or not at all"):
+        row(tmp_path, store_env_command=("/usr/bin/python3",))
+    with pytest.raises(ValueError, match="absolute path"):
+        row(
+            tmp_path,
+            settings_bootstrap_file="relative.bootstrap",
+            store_env_command=("/usr/bin/python3",),
+        )

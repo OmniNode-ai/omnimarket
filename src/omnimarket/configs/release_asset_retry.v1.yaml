@@ -11,7 +11,10 @@
 # cannot recover, so the delays below add up to more than the longest window read.
 release_asset_retry:
   # HTTP statuses that are retried; any other status ends the download at once.
-  statuses: [502, 503, 504]
+  # 618 is the release host's edge replaying an expired signed-redirect token
+  # ("jwt:expired"), read on 2026-12-01 from a hosted runner; it clears on a
+  # later cold request like the gateway failures.
+  statuses: [502, 503, 504, 618]
   # Seconds slept before each further attempt; the attempt count is one more
   # than the number of delays.
   delays_seconds: [30, 60, 90]

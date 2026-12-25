@@ -1,0 +1,41 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-26918"
+title: "Criteria drift is re-accepted by one command, not by hand on every PR"
+summary: "The handoff refusal for a criterion the PR itself introduced tells the owner to send operation=append_criteria to node_linear_ticket_write_effect, an operation the node did not declare. The node now declares it: it reads the ticket description, appends the given labelled criterion line exactly as given under the acceptance criteria section, does nothing when label and line are present, and refuses when the label exists with different text. This change delivers AC4 only; AC1, AC2 and AC3 of the ticket stay unbound."
+delivers: ["AC4"]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: ["public_api"]
+requirements:
+  - id: "req-omn26918-append-criteria"
+    statement: |-
+      The ticket writer node declares every operation the criteria-drift refusal names.
+    acceptance:
+      - id: "AC4"
+        statement: |-
+          AC4: node_linear_ticket_write_effect declares an append_criteria operation that appends a labelled criterion line exactly as given under the ticket's acceptance criteria, changes nothing when label and line are present, and refuses when the label exists with different text -- falsifier: a second identical send changes the ticket description, or a send with an existing label and different text writes
+evidence_requirements:
+  - kind: "tests"
+    description: "append_criteria appends, is idempotent, refuses a label with different text; every operation the refusal quotes is declared by the node contract."
+    command: "uv run pytest tests/nodes/node_create_ticket/test_append_criteria.py -q -n 0 --no-cov"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26918-append-criteria-operation"
+    description: "tests/nodes/node_create_ticket/test_append_criteria.py: the line is appended exactly under the criteria section with every existing line untouched; a second identical send changes nothing; a label with different text is refused with no write; and every operation name the handoff refusal quotes is declared by node_linear_ticket_write_effect's contract and the operation enum."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_create_ticket/test_append_criteria.py -q -n 0 --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC4"]
+  - id: "dod-omn26918-integration-proof-append-criteria"
+    description: "Run the append_criteria tests at the PR head on a lab host through onex lab-work: the line is appended once under the criteria section, a second identical send changes nothing, and a label with different text is refused. Hosted CI cannot reach the lab, so this unbound check runs only at the local Done gate."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane \"${ONEX_LAB_BUS_LANE:?set the lab bus lane}\" --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-26918 --kind test -- uv run --frozen pytest tests/nodes/node_create_ticket/test_append_criteria.py -q -n 0 --no-cov"
+        cwd: "."

@@ -31,7 +31,6 @@ import json
 import os
 import re
 import subprocess
-import sys
 from pathlib import Path
 from uuid import uuid4
 
@@ -44,6 +43,7 @@ from omnimarket.handlers.routing.byok_provider_backends import (
     resolve_byok_provider_backend,
     token_limit_field_for_endpoint,
 )
+from tests.onex_cli import ONEX_ARGV
 
 pytestmark = pytest.mark.unit
 
@@ -66,19 +66,21 @@ def test_reflection_is_in_the_customer_catalogue() -> None:
 
 def test_onex_models_add_accepts_reflection() -> None:
     """P1: the installed `onex`, whose provider choice is built from the catalogue."""
-    onex = Path(sys.executable).parent / "onex"
     shown = subprocess.run(
-        [str(onex), "models", "add", "--help"],
+        [*ONEX_ARGV, "models", "add", "--help"],
+        # omnibase_core hides the `models` group (undecided surface) unless the operator switch is on.
+        env={**os.environ, "ONEX_CLI_SHOW_ALL_COMMANDS": "1"},
         capture_output=True,
         text=True,
         check=False,
         timeout=120,
     )
     assert shown.returncode == 0, shown.stderr
-    # Click wraps the choice list mid-word, so read it with all spaces removed.
-    choice = re.search(r"\{([a-z_|]+)\}", "".join(shown.stdout.split()))
-    assert choice is not None, shown.stdout
-    assert "reflection" in choice.group(1).split("|")
+    # OMN-26688: the usage says PROVIDER and the help names each provider.
+    said = " ".join(shown.stdout.split())
+    providers = re.search(r"PROVIDER is ([a-z_, -]+? or openai_compatible):", said)
+    assert providers is not None, shown.stdout
+    assert "reflection" in re.split(r",\s*|\s+or\s+", providers.group(1))
 
 
 def test_the_row_posts_to_reflections_openai_endpoint() -> None:
@@ -198,7 +200,7 @@ def test_registered_model_budget_follows_the_known_limit(
     assert capped is not None
     assert capped.max_tokens == 4096
     assert token_limit_field_for_endpoint(_ENDPOINT) == "max_completion_tokens"
-    assert row.timeout_ms >= 300000
+    assert row.timeout_ms is None  # follows from the output (OMN-27504)
 
 
 def test_retry_budget_uses_the_next_models_own_metadata(
@@ -403,7 +405,7 @@ def test_config_offers_reflection_before_local() -> None:
     traits = yaml.safe_load((_SETUP / "setup_provider_traits.yaml").read_text())
     order = [entry["provider"] for entry in traits["picker"]]
     assert "reflection" in order
-    assert order[-1] == "local"
+    assert order[-2:] == ["local", "openai_compatible"]
 
 
 def test_the_table_reads_reflection_from_models_dev_and_no_key_prefix() -> None:

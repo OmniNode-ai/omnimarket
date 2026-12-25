@@ -69,6 +69,9 @@ event_bus:
 terminal_event: onex.evt.omnimarket.broker-acl-overlay-rendered.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.broker-acl-overlay-render-requested.v1
+  # OMN-26490: the merge check (check_broker_acl_coverage) runs on every pull request in this workflow.
+  callers:
+    - path: .github/workflows/ci.yml
 externally_consumed_topics:
 - onex.evt.omnimarket.broker-acl-overlay-rendered.v1
 metadata:
@@ -92,6 +95,9 @@ config:
   # second dot-separated part of the topic name; an event topic it reacts to) refuses, so a login is never granted a write on an
   # event topic other consumers trust.
   derive_caller_command_segment: cmd
+  # A caller is granted a read only on an event topic (the second dot-separated segment of the topic name): a node whose
+  # terminal_event is a command or snapshot topic refuses, so no login reads another node's commands.
+  derive_caller_terminal_segment: evt
   scm_command_topics:
   - onex.cmd.omnimarket.github-repo-write-requested.v1
   - onex.cmd.omnimarket.github-git-credential-requested.v1

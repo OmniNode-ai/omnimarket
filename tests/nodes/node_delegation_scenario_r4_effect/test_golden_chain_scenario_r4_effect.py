@@ -31,10 +31,14 @@ from omnimarket.handlers.delegation_scenario_runtime import (
 from omnimarket.models.model_delegation_scenario import (
     EnumScenarioConclusion,
     EnumScenarioTrigger,
+    ModelScenarioResult,
     from_status_row,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
     port_local_delegation_dispatch as port_mod,
+)
+from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
+    handler_delegation_routing as routing,
 )
 from omnimarket.nodes.node_delegation_scenario_r4_effect.handlers.handler_scenario_r4 import (
     CONTRACT_PATH,
@@ -141,6 +145,30 @@ def failed_assertions(assertions: tuple[str, ...]) -> list[str]:
     return [item for item in assertions if item.startswith("-")]
 
 
+def read_back(
+    result: ModelScenarioResult, rows: Rows, events: InMemoryScenarioEventSink
+) -> None:
+    """Assert the emitted result can be fully read back from the STATUS row and bus event."""
+    assert len(rows.rows) == 1, "expected exactly one STATUS row"
+    assert len(events.events) == 1, "expected exactly one event"
+
+    parsed = from_status_row(rows.rows[0])
+    assert parsed is not None, "from_status_row returned None"
+    assert parsed.scenario_id == result.scenario_id
+    assert parsed.slot_start == result.slot_start
+    assert parsed.trigger == result.trigger
+    assert parsed.conclusion == result.conclusion
+    assert parsed.assertions == result.assertions
+
+    topic, payload = events.events[0]
+    assert topic == TERMINAL
+    try:
+        round_tripped = ModelScenarioResult.model_validate_json(json.dumps(payload))
+    except ValueError as exc:
+        raise AssertionError(f"payload does not validate: {exc}") from exc
+    assert round_tripped == result
+
+
 def test_golden_chain_inmemory_every_assertion_held(
     tmp_path: Path,
 ) -> None:
@@ -165,6 +193,7 @@ def test_golden_chain_inmemory_every_assertion_held(
     assert [(topic, payload["scenario_id"]) for topic, payload in events.events] == [
         (TERMINAL, "R4")
     ]
+    read_back(result, rows, events)
 
 
 def test_golden_chain_real_loopback_stubs_classify_stopped_killed_and_slow_rungs(
@@ -191,6 +220,31 @@ def test_golden_chain_real_loopback_stubs_classify_stopped_killed_and_slow_rungs
     assert "+every_down_savings_zero" in result.assertions
     assert len(rows.rows) == 1
     assert len(events.events) == 1
+    read_back(result, rows, events)
+
+
+def test_golden_chain_a_host_routing_config_the_tiers_refuse_leaves_the_run_green(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The legs name their own rungs: a host bifrost overlay the packaged tiers refuse must not end a leg before its first rung.
+
+    The lab host's overlay named a fallback rung its local tier did not declare, the routing config refused to load, and
+    every leg ended ``provider_error`` with no attempt (the R4 red of 2026-11-19 on).
+    """
+
+    def refused() -> object:
+        raise routing.ProtocolConfigurationError(
+            "Bifrost backend 'local-omnipc2-chat' declares an invalid tier placement: fallback rung 'local-coder' is not "
+            "declared in tier 'local' (rungs: []) (OMN-19215)."
+        )
+
+    monkeypatch.setattr(routing, "_get_config", refused)
+    handler, _rows, _events = build(tmp_path, LoopbackStubServers)
+
+    result = handler.run()
+
+    assert failed_assertions(result.assertions) == [], result.detail
+    assert result.conclusion is EnumScenarioConclusion.SUCCESS
 
 
 def test_golden_chain_manual_trigger_is_recorded_as_manual(tmp_path: Path) -> None:
@@ -354,6 +408,51 @@ def test_error_chain_a_bus_emit_that_fails_raises_after_the_row_is_written(
     with pytest.raises(RuntimeError, match="bus emit"):
         handler.run()
     assert len(rows.rows) == 1
+
+
+def test_error_chain_a_bus_payload_that_cannot_be_read_back_fails_the_golden_chain(
+    tmp_path: Path,
+) -> None:
+    class StrippedSink(InMemoryScenarioEventSink):
+        def emit(self, topic: str, payload: Mapping[str, object]) -> None:
+            super().emit(topic, {"scenario_id": payload["scenario_id"]})
+
+    handler, rows, events = build(tmp_path, ScriptedLegTransport, sink=StrippedSink())
+    result = handler.run()
+    with pytest.raises(AssertionError):
+        read_back(result, rows, events)
+
+
+def test_error_chain_a_status_row_that_cannot_be_read_back_fails_the_golden_chain(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        ModelScenarioResult, "to_status_row", lambda _self, **_: "unreadable"
+    )
+    handler, rows, events = build(tmp_path, ScriptedLegTransport)
+    result = handler.run()
+    with pytest.raises(AssertionError):
+        read_back(result, rows, events)
+
+
+def test_error_chain_a_probe_that_does_not_answer_on_the_real_backend_turns_the_chain_red(
+    tmp_path: Path,
+) -> None:
+    raw = yaml.safe_load(INPUTS.read_text(encoding="utf-8"))
+    for entry in raw["recover_legs"]:
+        entry["rungs"][-1]["behaviour"] = "stopped"
+    raw["credential_absent_leg"]["rungs"][-1]["behaviour"] = "stopped"
+    broken = tmp_path / "broken.yaml"
+    broken.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    handler, rows, events = build(tmp_path, LoopbackStubServers, inputs_path=broken)
+    result = handler.run()
+    assert result.conclusion is EnumScenarioConclusion.FAILURE
+    assert "-stopped_then_healthy_completed" in result.assertions
+    assert "-killed_then_healthy_completed" in result.assertions
+    assert "-slow_then_healthy_completed" in result.assertions
+    assert "-credential_absent_leg" in result.assertions
+    read_back(result, rows, events)
 
 
 def test_the_schedule_block_renders_a_six_hourly_user_timer() -> None:

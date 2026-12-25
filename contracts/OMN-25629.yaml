@@ -2,9 +2,18 @@ schema_version: 1.0.0
 ticket_id: OMN-25629
 title: The reducer's guards replay the last 14 days of ledger rows and the logged refusals, and every verdict matches the file judge's
 summary: The work-ledger reducer node gains a window_replay operation and its command form. Every row the live judge accepted in the last N days is re-judged with the ledger as it stood before the row and must be accepted, and every request the serve refused in the same window is re-judged against the ledger at its time and must be refused under the rule name the file judge gave. The command prints differences=<n> and exits non-zero when the list is not empty; a planted guard break shows a non-empty list.
+delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn25629-ac3-accepted-20261206t1945z:
+    - label: AC3
+      criterion_hash: 8f5a5b0a311c276e51cf465298035e4f54618dbf0ba19163fe0b823d9b85dcc6
+      proposed_by: lane=dod-closeout-bind-2026-12-06T1945Z-c0
+      accepted_by: lane=dod-closeout-accept-2026-12-06T1945Z-c0
+      accepted_at: '2026-12-06T20:21:42Z'
 requirements:
 - id: req-omn25629-window-replay
   statement: The reducer's guards replay a trailing window of accepted rows and the window's refused requests, and list every changed verdict or rule name.
@@ -33,7 +42,7 @@ dod_evidence:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_reducer_compute -k guard_replay_14_days -q --no-cov -n 0 -p no:randomly
+    check_value: uv run pytest tests/unit/nodes/node_work_ledger_reducer_compute -k guard_replay_14_days -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn25629-ac2
   description: Each refused request of the window is refused under the file judge's rule name, judged on the ledger at its time.
@@ -42,7 +51,7 @@ dod_evidence:
   - AC2
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_reducer_compute -k refused_request_replay -q --no-cov -n 0 -p no:randomly
+    check_value: uv run pytest tests/unit/nodes/node_work_ledger_reducer_compute -k refused_request_replay -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn25629-ac3
   description: An altered guard makes the list non-empty and the command exits 1.
@@ -51,7 +60,7 @@ dod_evidence:
   - AC3
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_reducer_compute/test_window_replay.py -k "failing_control or planted_guard" -q --no-cov -n 0 -p no:randomly
+    check_value: uv run pytest tests/unit/nodes/node_work_ledger_reducer_compute/test_window_replay.py -k "failing_control or planted_guard" -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn25629-ac4-hosted-proxy
   description: 'hosted proxy for AC4. It proves only that the replay command prints its difference count on the first line and exits 0 when the count is zero, on a recorded fixture. It does not read the dev bus projection and does not prove differences=0 for the real window; that reading is the unbound local_done_gate item dod-omn25629-ac4-integration-proof, which stays red until the real-window differences are resolved.'
@@ -60,7 +69,7 @@ dod_evidence:
   - AC4
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_reducer_compute/test_window_replay.py -k "guard_replay_14_days_command_prints_zero_differences" -q --no-cov -n 0 -p no:randomly
+    check_value: uv run pytest tests/unit/nodes/node_work_ledger_reducer_compute/test_window_replay.py -k "guard_replay_14_days_command_prints_zero_differences" -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn25629-ac4-integration-proof
   description: The replay command runs on a lab host over the host's ledger rows for the 14-day window and prints its difference count; the dev bus projection source is not wired, so this reads the host's ledger copy and the check stays red until the real-window differences are resolved. It is unbound because the hosted check runs a local_done_gate item neither at the head nor at the merge base.
@@ -69,4 +78,22 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25629 --kind test -- sh -c 'uv run --frozen python -m omnimarket.nodes.node_work_ledger_reducer_compute --ledger "$REPLAY_LEDGER_FILE" --archive-dir "$REPLAY_LEDGER_ARCHIVE" --days 14 | tee /dev/stderr | grep -q "^differences=0 "'
+    cwd: .
+- id: dod-omn25629-replay-host-independent
+  description: The window replay judges with the judging host's disk reads off and indexes cited RULING rows. The three cases fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_reducer_compute/test_window_replay.py -k "citing_a_ruling or judging_hosts or one_worktree_spelled" -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25629-ac3-accepted-20261206t1945z
+  description: Second-lane accepted binding for AC3. The failing control with an altered guard lists differences, and the command run with a planted guard break prints a non-empty difference count and exits non-zero. Both tests fail at the parent of the implementing merge, where the test module is absent.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_work_ledger_reducer_compute/test_window_replay.py -k "failing_control or planted_guard" -q --no-cov
     cwd: .

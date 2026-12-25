@@ -246,7 +246,7 @@ def test_setting_names_are_the_schedule_names_plus_the_key_the_environment_file_
         for name in load_schedule().unit_environment
         if name.startswith("ONEX_SCENARIO_R2_")
     }
-    assert len(names) == 7
+    assert len(names) == 6
     assert names == scheduled | {RUNTIME.onboarding.key_env}
     assert RUNTIME.onboarding.key_env not in scheduled
 

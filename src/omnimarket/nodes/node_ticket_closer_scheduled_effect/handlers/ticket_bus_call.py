@@ -16,7 +16,7 @@ import asyncio
 import contextlib
 import inspect
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import cast
@@ -29,12 +29,37 @@ from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_done_w
     ProtocolTicketWriteCall,
 )
 
+CONFIG_ROOT_ENV = "ONEX_WORKSPACE_CONFIG_ROOT"
+
 
 class TicketBusCallError(Exception):
     """The ticket write node's terminal event never arrived, or the bus could not open."""
 
 
-def bus_ticket_call(*, bus_lane: str, timeout_s: float) -> ProtocolTicketWriteCall:
+@contextlib.contextmanager
+def config_root_declared(declared: str | None) -> Iterator[None]:
+    """Name the overlay's mounted config root for the lane resolver while the bus opens.
+
+    The dev runtime mounts the lane declaration but exports no ONEX_WORKSPACE_CONFIG_ROOT, so the resolver found no
+    config/lab/ci_bus_lanes.yaml and every ticket read failed. A root the environment already names wins; the
+    variable is put back as it was once the bus is open, because only the open reads it.
+    """
+    if declared is None or os.environ.get(CONFIG_ROOT_ENV, "").strip():
+        yield
+        return
+    os.environ[CONFIG_ROOT_ENV] = declared
+    try:
+        yield
+    finally:
+        os.environ.pop(CONFIG_ROOT_ENV, None)
+
+
+def bus_ticket_call(
+    *,
+    bus_lane: str,
+    timeout_s: float,
+    workspace_config_root: str | None = None,
+) -> ProtocolTicketWriteCall:
     """A :class:`ProtocolTicketWriteCall` that publishes on the declared lane and awaits the terminal."""
     # Imported here: a test with a fake opener must not need a bus client.
     from omnibase_infra.errors import InfraConnectionError
@@ -64,7 +89,11 @@ def bus_ticket_call(*, bus_lane: str, timeout_s: float) -> ProtocolTicketWriteCa
 
     def call(request: ModelTicketWriteRequest) -> ModelScmTerminal:
         async def run() -> ModelScmTerminal:
-            async with opener(**dict(zip(names, values, strict=True))) as bus:
+            async with contextlib.AsyncExitStack() as stack:
+                with config_root_declared(workspace_config_root):
+                    bus = await stack.enter_async_context(
+                        opener(**dict(zip(names, values, strict=True)))
+                    )
                 return await ScmBusCaller(bus).call_topics(
                     topics=load_ticket_topics(),
                     request=request,

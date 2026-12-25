@@ -35,6 +35,7 @@ from omnimarket.events.topics import (
     DEV_HEAD_RED_DECIDED_TOPIC_V1,
     DEV_HEAD_RED_TOPIC_V1,
 )
+from omnimarket.handlers.libyaml_loader import YAML_LOADER
 from omnimarket.models.dev_head_red import (
     EnumDevHeadRedAction,
     ModelDevCauseLaneRequest,
@@ -100,7 +101,7 @@ class HandlerDevHeadRedDispatch:
             with (
                 Path(__file__).resolve().parents[1] / "contract.yaml"
             ).open() as stream:
-                raw = yaml.safe_load(stream)
+                raw = yaml.load(stream, Loader=YAML_LOADER)
             block = raw["dev_head_red_dispatch"]
             seconds = block["lease_seconds"]
             if type(seconds) is not int or seconds <= 0:

@@ -46,6 +46,15 @@ _LEAD_REF = "llm.local_small.api_key"
 _LEAD_URL = "http://198.51.100.30:8110/v1/chat/completions"
 _LEAD_MODEL = "small-local-model-q4"
 _TIER_RUNG = "local-heavy-reasoning"
+# OMN-21344: the summarization family is served first by the fast local rung.
+_FAST_TIER_RUNG = "local-coder"
+_FAST_CLASSES = ("summarization", "tail_summary")
+
+
+def _tier_rung(task_type: str) -> str:
+    return _FAST_TIER_RUNG if task_type in _FAST_CLASSES else _TIER_RUNG
+
+
 _SERVED = ("summarization", "evidence_comment", "tail_summary")
 _GPU = "http://198.51.100.10:8000/v1/chat/completions"
 _GPU_MODEL = "fixture-rung-model"
@@ -189,7 +198,7 @@ def test_local_rung_route_local_endpoints_unresolved_secret_is_not_routed(
     _bind(monkeypatch, tmp_path, _rows(), credential=False)
     try:
         decision = routing.delta(_request("summarization"))
-        assert decision.selected_backend_ref == _TIER_RUNG
+        assert decision.selected_backend_ref == _tier_rung("summarization")
     finally:
         _reset()
 
@@ -203,7 +212,7 @@ def test_local_rung_route_local_endpoints_without_the_row_leads_nothing(
         assert routing.lead_backend_refs() == frozenset()
         for task_type in _SERVED:
             decision = routing.delta(_request(task_type))
-            assert decision.selected_backend_ref == _TIER_RUNG
+            assert decision.selected_backend_ref == _tier_rung(task_type)
             assert decision.selected_model != _LEAD_MODEL
     finally:
         _reset()

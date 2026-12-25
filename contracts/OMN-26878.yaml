@@ -1,0 +1,90 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: "1.0.0"
+ticket_id: OMN-26878
+title: "The ticket closer reads its candidates from merged changes"
+summary: The scheduled ticket closer lists candidate tickets from the PR watcher's recorded merges, deduped by ticket, and not from contract or lane text.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn26878-watcher-merges
+    statement: The closer's candidate ids come from the merges list of the PR watcher state, so a ticket merged after its lane ended is offered.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the closer lists a ticket whose change merged after its lane ended, taking candidates from the PR watcher merges and not from lane report text -- falsifier: uv run pytest tests/nodes/node_ticket_closer_scheduled_effect -k merged_after_lane_end -q fails when candidates are read from lane text"
+      - id: AC2
+        statement: "AC2: a dry run on dev names at least one ticket from the 2026-12-03 merges that lane text never offered -- falsifier: onex skill dod_verify dry run on the dev lane after the branch install lists no ticket from the 2026-12-03 merges"
+evidence_requirements:
+  - kind: tests
+    description: The watcher merge index tests pass at the pushed head.
+    command: uv run pytest tests/nodes/node_ticket_closer_scheduled_effect/test_watcher_merge_index.py -q --no-cov -n 0
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn26878-ac1-merged-after-lane-end
+    description: "AC1: a ticket named only by a watcher merge is listed, deduped across merges, outside the lookback it is not, and a stale or absent state lists nothing."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_ticket_closer_scheduled_effect -k merged_after_lane_end -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn26878-ac2-dev-dry-run-merges
+    description: "AC2: the merge index names the tickets of recorded 2026-12-03 merges that no lane text offered; the dev dry run after the branch install is read on the Lab line of the pull request."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_ticket_closer_scheduled_effect/test_watcher_merge_index.py -k dry_run_2026_12_03 -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn26878-sibling-contract-lookup
+    description: "AC2: the done gate's contract lookup also consults the product clone beside the registry root, so a contract that exists there is found; a registry without that clone keeps today's empty list and the CONTRACT_MISSING verdict."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_dod_verify/test_omn26878_sibling_contract_lookup.py -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn26878-onex-minimal-path
+    description: "AC2: a command check that runs onex finds it beside the verifier's interpreter when the verifier's PATH does not carry it, so the integration proof item no longer fails with onex unresolvable."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/lab_work/test_bus_lane_env.py -k minimal_path -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn26878-per-repository-unread
+    description: "AC2: a timeout reading one repository's merges marks that repository unread in the run output and the closer goes on with the rest; every repository unread is an unread run, never no candidates."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_ticket_closer_scheduled_effect/test_contract_candidate_source.py -k "unread" -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn26878-lab-value-gate-green
+    description: "The stage-two memory pilot bar carries no lab model name, so the lab-values-in-product-source gate passes on this branch (Tests split 15 was red on it); the freeze listing is regenerated in the same change and the freeze check still passes."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_no_lab_values_in_product_source_omn19184.py -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn26878-bound-profile-watcher-wiring
+    description: "AC1: the bound closer profile builds its candidate source on the watcher merge index beside the gateway open-pull-request source, so a merge the watcher recorded is offered; the gateway golden chain reads through the same wiring."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_ticket_closer_scheduled_effect/test_bound_profile.py tests/nodes/node_ticket_closer_scheduled_effect/test_gateway_open_prs.py -k "merged_after_lane_end or gateway_double" -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn26878-integration-proof
+    description: "The change runs on a lab host at the pushed head through the node's own tests and the sibling contract lookup, and the watcher merge index names the 2026-12-03 merge tickets from the live watcher state; hosted CI cannot reach the lab, so the local Done gate runs this unbound check after the branch install on dev."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26878 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_ticket_closer_scheduled_effect/test_watcher_merge_index.py tests/unit/nodes/node_dod_verify/test_omn26878_sibling_contract_lookup.py -q --no-cov -n 0
+        cwd: .

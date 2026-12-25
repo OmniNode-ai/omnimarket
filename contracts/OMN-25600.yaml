@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-25600"
+title: "Lane placement probe after a plugin install (read-only, no PR)"
+summary: >-
+  The probe job spec an install places carries the repository and the exact commit of the tree under test, and a spec
+  without either is refused by name. The wait for a probe still placing is a bound read from the node's own config. This
+  change adds the node that owns both parts; it proves neither acceptance criterion of the ticket, which are about a
+  probe lane's own ledger rows.
+delivers: ["AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn25600-probe-spec"
+    statement: >-
+      The install probe job spec carries the repository and the exact commit of the tree under test, a spec without either is
+      refused by name, and the placement wait is a bound read from the node's own config.
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: the node refuses a probe job spec lacking repo or ref by name and carries the configured placement wait -- falsifier: uv run pytest tests/unit/nodes/node_install_probe_spec_compute -q, red at the merge base where the node does not exist"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn25600-probe-spec-node"
+    description: >-
+      The install probe job spec node refuses a spec without repo or ref by name, and carries the placement wait read from
+      its own config (900 s by default, never 90 s); the tests fail at the merge base, where the node does not exist.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_install_probe_spec_compute -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn25600-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the node's tests run through the lab work unit. It binds no acceptance criterion; the
+      Lab line carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-25600 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_install_probe_spec_compute -q --no-cov -p no:randomly"
+        cwd: "."

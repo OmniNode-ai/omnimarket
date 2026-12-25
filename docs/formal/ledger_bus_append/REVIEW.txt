@@ -1,0 +1,57 @@
+# Review note: ledger bus append (ledger_seq, the synchronous serve emit, the writer spool)
+
+Verdict: PENDING. This note is the modelling lane's hand-over, not a verdict. The modelling lane does not review its own model.
+A reviewer lane that is neither the modelling lane (q-5wledgermodel-0520ch) nor the 2026-10-04 reviewer of the earlier model
+returns the verdict below, by editing the line `Verdict:` and appending its own CLAIM and TERMINAL ledger rows.
+
+Model: LedgerBusAppend.tla, run by tests/formal/ledger_bus_append_tlc.py, results in results/ (SUMMARY.txt binds the sha256 of
+the model, each config and each output). The model extends the earlier file model with SeqMatchesEventOrder,
+PrincipalInterleavingSerial, GuardSeesAllPriorRows, a lagging-guard control and three reachability witnesses; `events` is now an
+ordered sequence (it was a set) so that order can be stated at all.
+
+## What the reviewer must check
+
+1. The three added invariants say what the plan means, not what is easy to check.
+   - SeqMatchesEventOrder: each projected event repeats a seq already received or carries a seq above every seq received. Check
+     that "a republish repeats an event" is the contract the projection really offers (idempotent by seq); if the projection
+     applies events in arrival order without a seq check, the first-occurrence rule is too weak and a duplicate answer that
+     republishes behind a later row is a defect, not a repeat.
+   - PrincipalInterleavingSerial: in this model there is one appender at a time because the lock has one holder, so the
+     invariant is close to structural. Check that it still binds the build: the row under the lock must be the ledger's last row
+     at seq = length. Say whether a per-tenant consumer (two serve workers) needs its own model; this one has a single serve.
+   - GuardSeesAllPriorRows: the guard's read set is compared with the ledger at the moment the row is written, not with the
+     rules the guard applies. The model has no conflict rule, so it proves the read set, not the decision.
+2. The lagging-guard control (mut_guard_lagging_projection) fails for the right reason. It needs a local writer whose event a
+   crash drops, then a serve row whose guard read the projection. Check that a lagging projection is reachable in the real design
+   (the projection consumes the row events, so it trails the ledger by definition) and not only after a crash.
+3. mut_two_appenders: a local writer beside the serve lets the local event overtake the serve event (the serve publishes after it
+   released the lock). That is a finding, not a modelling artefact. Check the cutover task that refuses local appends keeps the
+   adopted configuration (LocalRows empty) true in the build; the adopted run passes only because of it.
+4. mut_commit_before_event and mut_transitional_local leave SeqMatchesEventOrder off. A dropped row event that a later spool
+   replay republishes behind its successor violates the order invariant before the liveness property is checked, so those two
+   configs would name the wrong property. Check that dropping that one invariant there is the right isolation and that
+   mut_two_appenders still covers the order invariant.
+5. The ticket's three named controls fail on the named property: commit_before_event on EveryAcceptedRowProjected,
+   seq_outside_lock on SeqGapless, spool_new_id on NoDuplicateRow. Read each counterexample trace in results/, not the
+   SUMMARY line, and confirm the trace is the failure the ticket describes.
+6. The bounds. The adopted run has two accepted rows, one crash in any gap, one replay and one lost receipt. Check that this
+   reaches the paths the invariants guard (the witnesses wit_NeverBothRowsLanded, wit_NeverDuplicateReceipt and
+   wit_NeverRepublished are violated, which shows two landed rows, a duplicate receipt and a republished event are reachable) and
+   say whether two crashes (chk_two_crashes, passes) are enough.
+7. Abstractions to confirm or reject: the counter file is written after the row under the lock and a crash between them is
+   allowed; the ledger file's last seq, not the counter, is the base (SeqFromFile); the broker acknowledgement of a row event is
+   atomic; a crash releases the lock; the receipt is lost only between the serve and the writer. Anything else the real serve does
+   between fetch and commit that the model does not have is a finding.
+8. Reproduce: run tests/formal/ledger_bus_append_tlc.py on a host with java and compare the regenerated SUMMARY.txt with the
+   committed one, then run `uv run pytest tests/formal/test_ledger_bus_append_model.py`. The hosted check reads the recorded
+   results only; it has no java.
+
+## What the modelling lane found while adding the invariants
+
+- The first draft of SeqMatchesEventOrder required event seqs to be non-decreasing. The adopted configuration violated it: a
+  spool replay answered "duplicate" after a later row had been appended republishes the earlier row's event behind the later
+  one. The invariant was relaxed to "repeats a seq already received or exceeds every seq received", which holds in the adopted
+  configuration; the reviewer decides whether the projection really tolerates the repeat (item 1).
+- The same invariant fails in the two-appenders shape (item 3).
+
+Verdict: PENDING (no reviewer lane has run).

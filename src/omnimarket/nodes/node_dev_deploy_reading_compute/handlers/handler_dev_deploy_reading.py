@@ -21,6 +21,9 @@ Deploy-agent rule (OMN-23655): when ``deploy_source`` is present, it judges the 
 receipts: a queued merge reads UNKNOWN with its queue position, a failed roll reads NOT WORKING with its job id,
 and the lab pass receipt rule stands when ``deploy_source`` is absent.
 
+Probe rule while a deploy rolls: a not-ok newest probe taken at or after the start of the in-flight deploy job
+reads UNKNOWN with ``deploy-settling:<probe id>:job-<job>``, never ``probe-failed``; with no job in flight it fails.
+
 A failure of a readable source reads NOT_WORKING. A source that could not be read reads UNKNOWN only
 when nothing readable already fails.
 """
@@ -28,7 +31,7 @@ when nothing readable already fails.
 from __future__ import annotations
 
 import math
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from omnimarket.models.model_dev_deploy_reading import (
     ModelDevDeployReading,
@@ -50,6 +53,7 @@ DEPLOY_NOT_STARTED = "deploy-not-started:"
 DEPLOY_QUEUE_UNREAD = "deploy-queue-unread:"
 DEPLOY_SOURCE_UNREAD = "deploy-source-unread:"
 DEPLOY_LINEAGE_UNREAD = "deploy-lineage-unread:"
+DEPLOY_APPLIED_PROOF_UNPROVEN = "deploy-applied-proof-unproven:"
 _UNREAD_PREFIXES = (
     RECEIPT_LINEAGE_UNREAD,
     PROBE_LINEAGE_UNREAD,
@@ -206,6 +210,23 @@ def _probe_sha_failures(
     return []
 
 
+def _job_in_flight_at(
+    request: ModelDevDeployReadingRequest, probed_at: datetime
+) -> str | None:
+    """The in-flight deploy job id when it started at or before ``probed_at``, else None."""
+    source = request.deploy_source
+    if source is None or source.facts is None:
+        return None
+    facts = source.facts
+    if (
+        facts.in_flight_job_id is not None
+        and facts.in_flight_started_at is not None
+        and facts.in_flight_started_at <= probed_at
+    ):
+        return facts.in_flight_job_id
+    return None
+
+
 def judge_probe(
     request: ModelDevDeployReadingRequest,
     check_sha: bool = True,
@@ -226,7 +247,12 @@ def judge_probe(
             f"-over-{request.probe_max_age_seconds}s"
         )
     if not newest.ok:
-        failures.append(f"probe-failed:{newest.probe_id}")
+        job = _job_in_flight_at(request, newest.probed_at)
+        if job is None:
+            failures.append(f"probe-failed:{newest.probe_id}")
+        else:
+            # A deploy job recreates the runtime, so a not-ok probe taken during it is a roll, not an outage.
+            failures.append(f"{DEPLOY_SETTLING}{newest.probe_id}:job-{job}")
     if newest.observed_sha is None:
         failures.append(f"probe-sha-unobserved:{newest.probe_id}")
     elif check_sha and newest.observed_sha != newest.expected_sha:
@@ -275,6 +301,15 @@ def judge_deploy_agent(
                 unread.append(f"{DEPLOY_SETTLING}{tag}:job-{facts.in_flight_job_id}")
                 continue
             if facts.last_job_status == "failed":
+                # The job applied the build and only its ledger proof timed out: the merge is in the running build.
+                if (
+                    facts.last_job_proof == "ledger_unproven"
+                    and facts.last_job_applied_revision is not None
+                ):
+                    unread.append(
+                        f"{DEPLOY_APPLIED_PROOF_UNPROVEN}{tag}:job-{facts.last_job_id}"
+                    )
+                    continue
                 failures.append(f"deploy-failed:{tag}:job-{facts.last_job_id}")
                 continue
             if facts.last_job_status == "success":

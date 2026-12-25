@@ -30,6 +30,14 @@ handler:
 # Not a runtime-dispatched handler: HandlerScenarioR8 takes its contract runtime block, lane, ledger append route,
 # event sink and clock as constructor parameters, so the node runs through its own CLI and schedule.
 
+# Where the lab can see this node run (OMN-28118).
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "The onex-delegation-scenario-r8 systemd user unit on a lab host runs the node's own tick module every six hours; no runtime container consumes for it."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one tick of the installed unit read from its last-run record"
+    host_classes: [lab]
+
 descriptor:
   node_archetype: effect
   runtime_profiles: [effects]
@@ -63,7 +71,7 @@ externally_consumed_topics:
 runtime:
   dev_readiness:
     host_env: ONEX_DEV_READINESS_HOST
-    port: 8085
+    port_env: ONEX_DEV_READINESS_PORT
     wait_seconds: 850
     poll_seconds: 5
   home_env: OMNI_HOME
@@ -115,6 +123,16 @@ lane:
   delegate_failed_status: failed
   # Dotted paths in the `onex delegate --json` answer; the deployed lane's refusal text is the terminal payload's error_message (measured 2026-11-15).
   delegate_reason_keys: [result.terminal_payload.payload.error_message, failure_reason, terminal_failure_reason]
+  # The delegate skill refuses a synthetic probe run that starts inside its check's minimum interval (probe_admission.min_interval_seconds in node_delegate_skill_orchestrator's contract, 300 s) with this typed reason; the send step waits that interval and retries once. A test pins the wait at or above the declared interval.
+  probe_not_admitted_marker: probe_not_admitted
+  probe_retry_wait_seconds: 300
+  # The admission rule also refuses a synthetic probe run while any organic request is in flight (reason organic_work_in_flight), and lane
+  # work is in flight most of the time: 16 of 39 runs from 2026-12-15 18:00Z ended red on that refusal with one attempt (OMN-27757). That
+  # refusal is a retry, not a reading: the send step sends again every poll interval until the flight ends, for at most the wait below,
+  # and only then names the refusal as a failure. The wait is inside the unit's run_timeout_s (a test pins the sum).
+  probe_organic_flight_marker: organic_work_in_flight
+  probe_organic_flight_poll_seconds: 15
+  probe_organic_flight_wait_seconds: 600
   totals_keys:
     runs: delegation_runs
     tokens: total_tokens

@@ -19,7 +19,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.handlers.node_overlay_reader import (
@@ -29,6 +28,9 @@ from omnimarket.handlers.node_overlay_reader import (
 from omnimarket.models.work_ledger_query import (
     ModelWorkLedgerParity,
     ModelWorkLedgerRowRecord,
+)
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_contract import (
+    read_contract,
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_rows_bound import (
     NODE_NAME,
@@ -43,6 +45,8 @@ class ModelRowsWindowCacheSettings(BaseModel):
 
     ttl_seconds: int = Field(ge=1)
     max_windows: int = Field(ge=1)
+    # Held whole-window reads, one per request shape (OMN-26152): more shapes poll than max_windows.
+    max_read_windows: int = Field(ge=1)
 
 
 class ModelRowsWindowCacheOverlay(BaseModel):
@@ -52,18 +56,18 @@ class ModelRowsWindowCacheOverlay(BaseModel):
 
     rows_window_cache_ttl_seconds: int | None = Field(default=None, ge=1)
     rows_window_cache_max_windows: int | None = Field(default=None, ge=1)
+    rows_window_cache_max_read_windows: int | None = Field(default=None, ge=1)
 
 
 def _contract_rows_window_cache(contract_path: Path) -> ModelRowsWindowCacheSettings:
     """The contract's ``work_ledger_query.rows_window_cache`` (positive ints)."""
-    with contract_path.open(encoding="utf-8") as handle:
-        contract = yaml.safe_load(handle)
+    contract = read_contract(contract_path)
     section = contract.get("work_ledger_query") or {}
     cache = section.get("rows_window_cache")
     if not isinstance(cache, dict):
         raise ValueError("work_ledger_query.rows_window_cache must be a mapping")
     values: dict[str, int] = {}
-    for key in ("ttl_seconds", "max_windows"):
+    for key in ("ttl_seconds", "max_windows", "max_read_windows"):
         value = cache.get(key)
         if not isinstance(value, int) or isinstance(value, bool) or value < 1:
             raise ValueError(
@@ -90,9 +94,15 @@ def load_rows_window_cache_settings(
         return settings
     ttl = overlay.rows_window_cache_ttl_seconds
     max_windows = overlay.rows_window_cache_max_windows
+    max_read_windows = overlay.rows_window_cache_max_read_windows
     return ModelRowsWindowCacheSettings(
         ttl_seconds=ttl if ttl is not None else settings.ttl_seconds,
         max_windows=max_windows if max_windows is not None else settings.max_windows,
+        max_read_windows=(
+            max_read_windows
+            if max_read_windows is not None
+            else settings.max_read_windows
+        ),
     )
 
 

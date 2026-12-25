@@ -16,6 +16,12 @@ every command under an environment built from nothing -- ``HOME``, ``PATH``,
 The local model is an OpenAI-compatible stub on loopback that records every
 request, so "the delegation reached the customer's model" is a measurement.
 
+A customer's local commands need no cloud sign-in unless the sign-in node's contract
+setting says so (OMN-27282), so the probe runs the whole way signed out:
+
+0. Signed out, ``onex delegate`` does not print the sign-in sentence. The run stops
+   here if it does.
+
 It asserts, in order:
 
 1. ``onex local init`` mints the install's identity.
@@ -94,6 +100,8 @@ FORBIDDEN_ENV_KEYS: Final[frozenset[str]] = frozenset(
 )
 
 UNDECLARED_MODEL_MARKER: Final[str] = "No local model is declared"
+
+SIGN_IN_SENTENCE: Final[str] = "Sign in first: run onex login."
 
 
 class ProbeError(RuntimeError):
@@ -271,25 +279,28 @@ def probe(onex: Path, *, timeout: int) -> list[str]:
         if leaked:
             raise ProbeError(f"probe env carries {leaked}; it must not")
 
+        def run(*args: str) -> subprocess.CompletedProcess[str]:
+            return _run([str(onex), *args], env=env, cwd=work, timeout=timeout)
+
         with _StubModel() as model:
-            init = _run(
-                [str(onex), "local", "init", "--json"],
-                env=env,
-                cwd=work,
-                timeout=timeout,
-            )
+            signed_out = run("delegate", PROMPT, "--json")
+            if (
+                SIGN_IN_SENTENCE in signed_out.stdout + signed_out.stderr
+                or model.requests
+            ):
+                return [
+                    f"signed out, onex delegate asked for a cloud sign-in ({SIGN_IN_SENTENCE!r});"
+                    " a local command needs none unless the contract setting says so"
+                    f" (exit {signed_out.returncode}, model requests {model.requests})"
+                ]
+            init = run("local", "init", "--json")
             if init.returncode != 0:
                 failures.append(
                     f"onex local init exited {init.returncode}: {init.stderr[-800:]}"
                 )
                 return failures
 
-            refused = _run(
-                [str(onex), "delegate", PROMPT, "--json"],
-                env=env,
-                cwd=work,
-                timeout=timeout,
-            )
+            refused = run("delegate", PROMPT, "--json")
             overlay = home / ".omninode" / "delegation" / "bifrost_overrides.yaml"
             refusal_text = refused.stdout + refused.stderr
             if refused.returncode == 0:
@@ -310,12 +321,7 @@ def probe(onex: Path, *, timeout: int) -> list[str]:
 
             overlay.parent.mkdir(parents=True, exist_ok=True)
             overlay.write_text(customer_overlay_yaml(model.port), encoding="utf-8")
-            done = _run(
-                [str(onex), "delegate", PROMPT, "--json"],
-                env=env,
-                cwd=work,
-                timeout=timeout,
-            )
+            done = run("delegate", PROMPT, "--json")
             terminal = _terminal(done.stdout)
             if done.returncode != 0:
                 failures.append(
@@ -343,12 +349,7 @@ def probe(onex: Path, *, timeout: int) -> list[str]:
                 encoding="utf-8",
             )
             posts_before = len(model.chat_posts())
-            short = _run(
-                [str(onex), "delegate", TWO_WORD_PROMPT, "--json"],
-                env=env,
-                cwd=work,
-                timeout=timeout,
-            )
+            short = run("delegate", TWO_WORD_PROMPT, "--json")
             short_terminal = _terminal(short.stdout)
             if short.returncode != 0:
                 failures.append(
@@ -381,29 +382,8 @@ def probe(onex: Path, *, timeout: int) -> list[str]:
                     f"than an unauthenticated call to the declared model: "
                     f"{short_posts}"
                 )
-            print(
-                json.dumps(
-                    {
-                        "model_requests": model.requests,
-                        "terminal_status": terminal.get("status"),
-                        "quality_gate_passed": terminal.get("quality_gate_passed"),
-                        "quality_gates_failed": terminal.get("quality_gates_failed"),
-                        "error_message": terminal.get("error_message"),
-                        "cost_usd": (terminal.get("metrics") or {}).get("cost_usd"),
-                        "two_word": {
-                            "exit_code": short.returncode,
-                            "task_type": short_terminal.get("task_type"),
-                            "terminal_status": short_terminal.get("status"),
-                            "response": short_terminal.get("response"),
-                            "quality_gates_failed": short_terminal.get(
-                                "quality_gates_failed"
-                            ),
-                            "error_message": short_terminal.get("error_message"),
-                        },
-                    },
-                    indent=2,
-                )
-            )
+            summary = {"model_requests": model.requests, "terminal": terminal}
+            print(json.dumps({**summary, "two_word": short_terminal}, indent=2))
     return failures
 
 

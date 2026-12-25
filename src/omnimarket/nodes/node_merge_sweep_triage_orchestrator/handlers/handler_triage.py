@@ -38,8 +38,18 @@ from omnibase_core.models.dispatch.model_handler_output import ModelHandlerOutpu
 
 from omnimarket.config.env_flags import env_flag
 from omnimarket.handlers.model_binding_reader import model_binding_section
+from omnimarket.handlers.scm.handler_gateway_read_client import (
+    GatewayReadError,
+    HandlerGatewayReadClient,
+)
 from omnimarket.models.merge_sweep.enum_pr_track import EnumPRTrack
 from omnimarket.models.merge_sweep.model_classified_pr import ModelClassifiedPR
+from omnimarket.models.model_github_gateway_io import (
+    EnumGithubGatewayOperation,
+    ModelCommitCheckRunsResult,
+    ModelGithubGatewayRequest,
+    ModelMergedPrResult,
+)
 from omnimarket.nodes.contract_topics import contract_topic
 from omnimarket.nodes.node_merge_sweep_triage_orchestrator.models.model_triage_request import (
     ModelAutoMergeArmCommand,
@@ -89,7 +99,8 @@ FAILED_CHECK_CONCLUSIONS = {
 }
 
 # Default routing policy for Phase 2 LLM commands. It must match
-# omnibase_compat.routing.model_routing_policy.ModelRoutingPolicy because effect
+# ModelRoutingPolicy in omnibase_core
+# (src/omnibase_core/models/routing/model_routing_policy.py) because effect
 # handlers fail-loud on malformed command routing.
 _DEFAULT_ROUTING_POLICY: dict[str, Any] = model_binding_section("triage_routing_policy")
 
@@ -124,6 +135,11 @@ def _has_terminal_check_failure(pr: ModelClassifiedPR) -> bool:
     )
 
 
+# PR facts and check runs are read through node_github_repo_gateway_effect, never
+# the ``gh`` CLI. A module attribute so a test can substitute a recorded gateway.
+_default_gateway_client = HandlerGatewayReadClient
+
+
 class HandlerTriageOrchestrator:
     """ORCHESTRATOR — fans out N typed command events per 14-row decision table.
 
@@ -132,6 +148,56 @@ class HandlerTriageOrchestrator:
     Resolution failures are tracked in run_metadata but do NOT count toward total_prs
     (only actionable PRs count).
     """
+
+    def __init__(self, gateway: HandlerGatewayReadClient | None = None) -> None:
+        self._gateway = gateway if gateway is not None else _default_gateway_client()
+
+    async def _gateway_merged_pr(
+        self, repo: str, pr_number: int
+    ) -> ModelMergedPrResult | None:
+        """One PR's head/base refs and head sha from the gateway, or None."""
+        try:
+            result = await asyncio.to_thread(
+                self._gateway.read,
+                ModelGithubGatewayRequest(
+                    operation=EnumGithubGatewayOperation.MERGED_PR,
+                    repo=repo,
+                    pr_number=pr_number,
+                ),
+            )
+        except GatewayReadError as exc:
+            _log.error("gateway merged_pr failed for %s#%s: %s", repo, pr_number, exc)
+            return None
+        if not isinstance(result, ModelMergedPrResult):
+            _log.error(
+                "gateway answered %r for merged_pr %s#%s",
+                result.operation,
+                repo,
+                pr_number,
+            )
+            return None
+        return result
+
+    async def _gateway_check_runs(
+        self, repo: str, head_sha: str
+    ) -> ModelCommitCheckRunsResult | None:
+        """The check runs at one commit from the gateway, or None."""
+        try:
+            result = await asyncio.to_thread(
+                self._gateway.read,
+                ModelGithubGatewayRequest(
+                    operation=EnumGithubGatewayOperation.COMMIT_CHECK_RUNS,
+                    repo=repo,
+                    head_sha=head_sha,
+                ),
+            )
+        except GatewayReadError as exc:
+            _log.error("gateway check runs failed for %s@%s: %s", repo, head_sha, exc)
+            return None
+        if not isinstance(result, ModelCommitCheckRunsResult):
+            _log.error("gateway answered %r for commit_check_runs", result.operation)
+            return None
+        return result
 
     async def handle(self, request: ModelTriageRequest) -> ModelHandlerOutput:  # type: ignore[type-arg]
         """Classify each PR and emit the appropriate command event."""
@@ -571,51 +637,17 @@ class HandlerTriageOrchestrator:
     async def _resolve_pr_refs(
         self, repo: str, pr_number: int
     ) -> tuple[str, str, str] | None:
-        """Resolve headRefName, baseRefName, headRefOid for rebase command.
+        """Resolve head ref, base ref and head sha for a rebase command.
 
         Returns (head_ref, base_ref, head_oid) or None on failure.
         """
-        proc = await asyncio.create_subprocess_exec(
-            "gh",
-            "pr",
-            "view",
-            str(pr_number),
-            "--repo",
-            repo,
-            "--json",
-            "headRefName,baseRefName,headRefOid",
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        try:
-            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=30.0)
-        except TimeoutError:
-            with contextlib.suppress(ProcessLookupError):
-                proc.kill()
-            _log.error("gh pr view refs timed out for %s#%s", repo, pr_number)
+        pr = await self._gateway_merged_pr(repo, pr_number)
+        if pr is None:
             return None
-        if proc.returncode != 0:
-            _log.error(
-                "gh pr view refs failed for %s#%s: %s",
-                repo,
-                pr_number,
-                stderr.decode(errors="replace"),
-            )
+        if not pr.head_ref or not pr.base_ref or not pr.head_sha:
+            _log.error("Missing ref fields for %s#%s: %r", repo, pr_number, pr)
             return None
-        try:
-            data: dict[str, Any] = json.loads(stdout)
-            head_ref = data.get("headRefName", "")
-            base_ref = data.get("baseRefName", "")
-            head_oid = data.get("headRefOid", "")
-            if not head_ref or not base_ref or not head_oid:
-                _log.error("Missing ref fields for %s#%s: %r", repo, pr_number, data)
-                return None
-            return head_ref, base_ref, head_oid
-        except (json.JSONDecodeError, AttributeError) as exc:
-            _log.error(
-                "Failed to parse gh pr view refs for %s#%s: %s", repo, pr_number, exc
-            )
-            return None
+        return pr.head_ref, pr.base_ref, pr.head_sha
 
     async def _resolve_failing_run_id(self, repo: str, pr_number: int) -> str | None:
         """Find the most recent failing GitHub Actions run ID for a PR.
@@ -682,55 +714,22 @@ class HandlerTriageOrchestrator:
         Fail-soft: any gh error or unknown required set returns
         ``((), "", "")`` so the caller never re-triggers blindly.
         """
-        proc = await asyncio.create_subprocess_exec(
-            "gh",
-            "pr",
-            "view",
-            str(pr_number),
-            "--repo",
-            repo,
-            "--json",
-            "statusCheckRollup,headRefName,headRefOid,baseRefName",
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        try:
-            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=30.0)
-        except TimeoutError:
-            with contextlib.suppress(ProcessLookupError):
-                proc.kill()
-            _log.error("gh pr view gap-probe timed out for %s#%s", repo, pr_number)
+        pr = await self._gateway_merged_pr(repo, pr_number)
+        if pr is None:
             return (), "", ""
-        if proc.returncode != 0:
-            _log.info(
-                "gh pr view gap-probe failed for %s#%s: %s",
-                repo,
-                pr_number,
-                stderr.decode(errors="replace")[:160],
-            )
-            return (), "", ""
-        try:
-            data: dict[str, Any] = json.loads(stdout)
-        except json.JSONDecodeError:
-            return (), "", ""
-        if not isinstance(data, dict):
-            return (), "", ""
-
-        head_branch = str(data.get("headRefName") or "")
-        head_sha = str(data.get("headRefOid") or "")
-        resolved_base_branch = base_branch or str(data.get("baseRefName") or "")
+        head_branch = pr.head_ref
+        head_sha = pr.head_sha
+        resolved_base_branch = base_branch or pr.base_ref
         if not resolved_base_branch:
             return (), "", ""
         required = await self._fetch_required_contexts(repo, resolved_base_branch)
         if not required:
             return (), "", ""
 
-        rollup = data.get("statusCheckRollup") or []
-        reported = {
-            str(entry.get("name") or entry.get("context"))
-            for entry in rollup
-            if isinstance(entry, dict) and (entry.get("name") or entry.get("context"))
-        }
+        runs = await self._gateway_check_runs(repo, head_sha)
+        if runs is None:
+            return (), "", ""
+        reported = {run.name for run in runs.check_runs if run.name}
         missing = tuple(c for c in required if c not in reported)
         return missing, head_branch, head_sha
 
@@ -778,54 +777,16 @@ class HandlerTriageOrchestrator:
 
         Returns the job name string or None if none found.
         """
-        proc = await asyncio.create_subprocess_exec(
-            "gh",
-            "pr",
-            "view",
-            str(pr_number),
-            "--repo",
-            repo,
-            "--json",
-            "statusCheckRollup",
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        try:
-            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=30.0)
-        except TimeoutError:
-            with contextlib.suppress(ProcessLookupError):
-                proc.kill()
-            _log.error(
-                "gh pr view statusCheckRollup (job name) timed out for %s#%s",
-                repo,
-                pr_number,
-            )
+        pr = await self._gateway_merged_pr(repo, pr_number)
+        if pr is None:
             return None
-        if proc.returncode != 0:
-            _log.error(
-                "gh pr view statusCheckRollup (job name) failed for %s#%s: %s",
-                repo,
-                pr_number,
-                stderr.decode(errors="replace"),
-            )
+        runs = await self._gateway_check_runs(repo, pr.head_sha)
+        if runs is None:
             return None
-        try:
-            data: dict[str, Any] = json.loads(stdout)
-            checks = data.get("statusCheckRollup") or []
-            for check in checks:
-                conclusion = str(check.get("conclusion") or "").upper()
-                if conclusion in FAILED_CHECK_CONCLUSIONS:
-                    name: str | None = check.get("name") or check.get("context")
-                    return name
-            return None
-        except (json.JSONDecodeError, AttributeError) as exc:
-            _log.error(
-                "Failed to parse statusCheckRollup (job name) for %s#%s: %s",
-                repo,
-                pr_number,
-                exc,
-            )
-            return None
+        for run in runs.check_runs:
+            if str(run.conclusion or "").upper() in FAILED_CHECK_CONCLUSIONS:
+                return run.name
+        return None
 
     async def _resolve_open_thread_comment_ids(
         self, repo: str, pr_number: int

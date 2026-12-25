@@ -656,7 +656,7 @@ def _smoke_pr_polish() -> ModelCommandResult:
         command = [
             sys.executable,
             "-m",
-            "omnimarket.nodes.node_pr_polish",
+            "omnimarket.nodes.node_pr_polish.smoke_gateway_bootstrap",
             "--repo",
             "OmniNode-ai/omnimarket",
             "--pr-number",
@@ -672,10 +672,6 @@ def _smoke_pr_polish() -> ModelCommandResult:
         scripts = {
             "gh": """#!/usr/bin/env bash
 if [[ "$1" == "pr" && "$2" == "view" ]]; then
-  if [[ "$7" == "headRefName" ]]; then
-    printf '{"headRefName":"feature/market-baseline"}'
-    exit 0
-  fi
   printf '{}'
   exit 0
 fi

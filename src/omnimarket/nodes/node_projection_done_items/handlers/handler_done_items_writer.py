@@ -30,6 +30,10 @@ from omnimarket.handlers.done_items_fold import fold_done_items
 from omnimarket.handlers.ledger_row_parser import parse_ledger_row
 from omnimarket.models.done_items import ModelDoneItem, ModelDoneItemsRequest
 from omnimarket.models.model_projection_request import ModelProjectionRequest
+from omnimarket.models.model_work_ledger_accepted_row import (
+    EnumAcceptedRowSource,
+    ModelAcceptedRowEvent,
+)
 from omnimarket.models.model_work_ledger_projection_inbound import (
     ModelWorkLedgerProjectionInbound,
 )
@@ -56,6 +60,7 @@ SCHEMA = "omninode_internal"
 TABLE = "done_items"
 COLUMNS = ("ticket", "done_at", "done_row_id", "lane", "pr", "closes", "projected_at")
 _V2_ROW_SCHEMA = "work-ledger-event/2"
+_ACCEPTED_ROW_SOURCES = frozenset(source.value for source in EnumAcceptedRowSource)
 
 _T = TypeVar("_T")
 
@@ -113,7 +118,12 @@ def done_items_from_payload(payload: dict[str, Any]) -> tuple[ModelDoneItem, ...
 
 
 def _done_items_from_payload(payload: dict[str, Any]) -> tuple[ModelDoneItem, ...]:
-    if payload.get("row_schema") == _V2_ROW_SCHEMA:
+    if payload.get("source") in _ACCEPTED_ROW_SOURCES and "row_id" in payload:
+        accepted = ModelAcceptedRowEvent.model_validate(payload)
+        event = parse_ledger_row(
+            accepted.raw_row, ledger_id=accepted.ledger_id, source=accepted.source.value
+        )
+    elif payload.get("row_schema") == _V2_ROW_SCHEMA:
         inbound = ModelWorkLedgerProjectionInbound.model_validate(payload)
         event = parse_ledger_row(
             inbound.raw_row, ledger_id=inbound.ledger_id, source=inbound.source

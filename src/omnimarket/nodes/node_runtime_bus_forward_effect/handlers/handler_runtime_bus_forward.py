@@ -110,7 +110,10 @@ class HandlerRuntimeBusForward:
             if reason := self._publisher.failure_detail():
                 detail += f": {reason}"
         elif refusals:
-            detail = f"{len(refusals)} event(s) refused: {refusals[0].reason}"
+            # Every distinct reason, in the order met: naming only the first hid the sender's own refusal behind the
+            # command topic's allow-list refusal in the first lab run (OMN-25549).
+            reasons = "; ".join(dict.fromkeys(r.reason for r in refusals))
+            detail = f"{len(refusals)} event(s) refused: {reasons}"
         return ModelRuntimeBusForwardResult(
             forwarded=published - undelivered,
             failed=len(refusals) + undelivered,

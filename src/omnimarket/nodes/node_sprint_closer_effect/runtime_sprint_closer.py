@@ -26,15 +26,52 @@ import yaml
 if TYPE_CHECKING:
     from temporalio.client import Client
 
+from omnimarket.models.runtime_proof.model_runtime_proof_close import (
+    ModelProofCloseRequest,
+)
+from omnimarket.models.temporal_run_bounds import (
+    DEFAULT_EXECUTION_TIMEOUT,
+    schedule_execution_timeout,
+)
+from omnimarket.models.ticket_closer import (
+    ModelCloserCandidate,
+    ModelCloserVerifyReading,
+)
+from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.handler_dod_closeout_sweep import (
+    HandlerDodCloseoutSweep,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
+    LiveSprintCloserSources,
     live_sources_from_env,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     ModelSprintCloserPlan,
     ModelSprintCloserRunResult,
 )
+from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.handler_ticket_closer_scheduled import (
+    HandlerTicketCloserScheduled,
+)
 
 CONTRACT = Path(__file__).with_name("contract.yaml")
+
+
+class _ScheduledCloserProof(HandlerTicketCloserScheduled):
+    """The scheduled closer, asked only for the receipt a clean verifier pass adds to a proof request."""
+
+    def verifier_receipt(
+        self, candidate: ModelCloserCandidate, reading: ModelCloserVerifyReading
+    ) -> ModelProofCloseRequest | None:
+        return self._runtime_proof(candidate, reading)
+
+
+def live_sources(home_root: Path) -> LiveSprintCloserSources:
+    """The closer as it runs: its live readers, with the closeout decision node asked before every Done."""
+    decision_node = HandlerDodCloseoutSweep()
+    return live_sources_from_env(
+        home_root,
+        closeout_node=decision_node,
+        verifier_receipt=_ScheduledCloserProof().verifier_receipt,
+    )
 
 
 def load_config() -> dict[str, object]:
@@ -80,15 +117,19 @@ async def run_worker(target: str, namespace: str, queue: str, home_root: Path) -
         SprintCloserWorkflow,
     )
 
-    acts = SprintCloserActivities(live_sources_from_env(home_root))
+    sources = live_sources(home_root)
+    acts = SprintCloserActivities(sources)
     client = await _client(target, namespace)
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    # One slot per ticket of a batch: a ticket waiting for a slot spends its schedule-to-start limit.
+    width = sources.batch_width
+    with ThreadPoolExecutor(max_workers=width) as pool:
         await Worker(
             client,
             task_queue=queue,
             workflows=[SprintCloserWorkflow],
             activities=[acts.list_tickets, acts.run_ticket],
             activity_executor=pool,
+            max_concurrent_activities=width,
         ).run()
 
 
@@ -134,6 +175,7 @@ async def create_schedule(
             plan.model_dump_json(),
             id=f"{schedule_id}-run",
             task_queue=queue,
+            execution_timeout=schedule_execution_timeout(every),
         ),
         spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=every, offset=offset)]),
         policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
@@ -168,6 +210,7 @@ async def start_seen_running(
         id=wf_id,
         task_queue=queue,
         id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
+        execution_timeout=DEFAULT_EXECUTION_TIMEOUT,
         start_signal=SEEN_RUNNING_SIGNAL,
         start_signal_args=[change],
     )
@@ -271,8 +314,9 @@ def main(argv: list[str] | None = None) -> int:
             + "\n"
         )
         return 0
-    sources = live_sources_from_env(_home_root(ap, args.home_root))
+    sources = live_sources(_home_root(ap, args.home_root))
     outcomes = []
+    failed: list[str] = []
     for tid in sources.list_ticket_ids(plan):
         try:
             outcome = sources.run_ticket(plan, tid)
@@ -282,6 +326,7 @@ def main(argv: list[str] | None = None) -> int:
             sys.stderr.write(
                 json.dumps({"ticket_id": tid, "error": str(exc)[:500]}) + "\n"
             )
+            failed.append(tid)
             continue
         outcomes.append(outcome)
         line = outcome.model_dump_json()
@@ -296,4 +341,5 @@ def main(argv: list[str] | None = None) -> int:
         ).model_dump_json()
         + "\n"
     )
-    return 0
+    # a ticket whose close attempt raised or that was not read stays open: the run says so in its exit code
+    return 1 if failed or any(o.unread_reason for o in outcomes) else 0

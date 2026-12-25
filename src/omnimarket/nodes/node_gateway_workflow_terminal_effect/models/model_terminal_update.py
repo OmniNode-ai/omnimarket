@@ -22,6 +22,10 @@ class ModelTerminalUpdate(BaseModel):
     status: Literal["completed", "failed"]
     model_used: str
     total_tokens: int
+    # The provider's usage split when the terminal carries it (OMN-27553); the store writes
+    # it once the gateway_workflows columns exist.
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
     latency_ms: int
     route: str | None = None
     provider: str | None = None

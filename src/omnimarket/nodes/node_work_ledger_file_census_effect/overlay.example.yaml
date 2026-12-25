@@ -22,6 +22,8 @@ document_suffixes: [.md, .rst, .txt, .adoc]
 code_suffixes: [.py, .sh, .bash, .zsh, .yaml, .yml, .json, .toml, .plist, .service, .timer, .cfg, .ini, .js, .ts, .mjs, .cjs, .tmpl, .j2, .env]
 code_names: [Makefile, Dockerfile, Justfile]
 skip_dirs: [.git, node_modules, .venv, venv, __pycache__, .mypy_cache, .ruff_cache, .pytest_cache, .tox]
+# A ticket contract quotes its ticket's criteria and falsifier commands verbatim: no mention in one is a reader or writer.
+quotation_paths: ['^contracts/OMN-[0-9]+\.yaml$']
 max_file_bytes: 1000000
 hash_comment_suffixes: [.sh, .bash, .zsh, .yaml, .yml, .toml, .cfg, .ini, .env, .tmpl, .j2]
 slash_comment_suffixes: [.js, .ts, .mjs, .cjs]

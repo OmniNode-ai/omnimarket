@@ -44,7 +44,9 @@ async def _publish(topic: str, value: bytes) -> None:
     return
 
 
-def _delivery(correlation_id: str, payload_type: str | None) -> dict[str, Any]:
+def _delivery(
+    correlation_id: str, payload_type: str | None, *, failure_code: bool = True
+) -> dict[str, Any]:
     """The boundary terminal in the runner's wire shape: payload unwrapped,
     whole envelope under ``_envelope`` (the record read from the sink)."""
     payload = {
@@ -57,6 +59,9 @@ def _delivery(correlation_id: str, payload_type: str | None) -> dict[str, Any]:
         "origin_topic": "onex.cmd.omnimarket.delegate-skill.v1",
         "terminalized_at": "2026-10-19T03:46:46.332820Z",
     }
+    if not failure_code:
+        # OMN-27557: a failure_code with no task_type is acknowledged too.
+        del payload["failure_code"]
     envelope: dict[str, Any] = {
         "payload": payload,
         "envelope_id": str(uuid4()),
@@ -122,7 +127,7 @@ class TestBoundaryFailureTerminalIsNotMalformed:
 
         await runner.project_event(
             runner._topic_delegate_skill_failed,
-            _delivery(correlation_id, None),
+            _delivery(correlation_id, None, failure_code=False),
             MessageMeta(partition=0, offset=1, fallback_id=correlation_id),
         )
 
@@ -140,7 +145,7 @@ class TestBoundaryFailureTerminalIsNotMalformed:
 
         await runner.project_event(
             runner._topic_delegate_skill_failed,
-            _delivery(correlation_id, "ModelSomethingElse"),
+            _delivery(correlation_id, "ModelSomethingElse", failure_code=False),
             MessageMeta(partition=0, offset=2, fallback_id=correlation_id),
         )
 

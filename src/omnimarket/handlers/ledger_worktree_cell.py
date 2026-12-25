@@ -27,6 +27,9 @@ Exempt from the two REQUIRED cells, as for the TERMINAL delegation cell: a row w
 identity is ``actor=script:*``, ``actor=launchd:*`` or ``model=none``. A script lane has no
 worktree of its own to dispose of. Such a row that does carry a cell is still judged.
 
+A row another host wrote (OMN-20275): the worktree is on that host's disk, so the judging host
+reads none of its own. Shape and the match with the CLAIM's spelling are judged; absence is not.
+
 THE HONEST LIMIT. This is shape plus one filesystem fact. ``removed:<path>`` while the path
 is absent proves the tree is gone; it does not prove it was archived first. That half is
 ``onex-lane-closeout``, which prints the cell only after it has archived, verified and
@@ -45,6 +48,7 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 
+from omnimarket.handlers.ledger_host_reads import worktree_disk_readable
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.handlers.overlay_keys import resolve_clone_home
 
@@ -132,6 +136,18 @@ class Disposition:
         self.path = path
         self.archive = archive
         self.reason = reason
+
+
+def claimed_path(value: str) -> str:
+    """The path a CLAIM's ``worktree=`` value names, whatever its spelling (OMN-22196).
+
+    A CLAIM carries a bare path, and nothing refuses one that carries a TERMINAL-shaped disposition
+    instead. Compared raw against the TERMINAL cell's parsed path, ``kept:<path>:<reason>`` never
+    matched ``<path>`` and no legal TERMINAL could close that CLAIM. A bare path parses as no
+    disposition and is returned unchanged.
+    """
+    disposition, _ = parse_disposition(value)
+    return value if disposition is None else disposition.path
 
 
 def parse_disposition(value: str) -> tuple[Disposition | None, str | None]:
@@ -234,10 +250,20 @@ def exists(raw: str, env: Mapping[str, str] | None = None) -> tuple[bool, str | 
     return any(os.path.lexists(p) for p in locations), None
 
 
+def _below_worktrees_dir(raw: str) -> tuple[str, ...] | None:
+    parts = Path(raw.rstrip("/")).parts
+    if WORKTREES_DIR not in parts:
+        return None
+    return parts[parts.index(WORKTREES_DIR) + 1 :]
+
+
 def same_worktree(a: str, b: str, env: Mapping[str, str] | None = None) -> bool:
     """Whether two spellings name one worktree."""
     if a.rstrip("/") == b.rstrip("/"):
         return True
+    if not worktree_disk_readable():
+        # A replay, or a row another host wrote, cannot be placed on this host's roots; the tree is what follows omni_worktrees.
+        return _below_worktrees_dir(a) == _below_worktrees_dir(b) is not None
     first, why_a = resolve(a, env)
     second, why_b = resolve(b, env)
     if why_a is not None or why_b is not None:
@@ -264,7 +290,7 @@ def disposition_refusal(
             f"TERMINAL worktree={disposition.kind}:{disposition.path} is not the worktree the "
             f"CLAIM it closes named ({claimed}) (OMN-20148)"
         )
-    if disposition.kind in {REMOVED, PINNED_REMOVED}:
+    if disposition.kind in {REMOVED, PINNED_REMOVED} and worktree_disk_readable():
         present, why = exists(disposition.path, env)
         if why is not None:
             return f"TERMINAL says worktree={disposition.kind} but {why} (OMN-20148)"

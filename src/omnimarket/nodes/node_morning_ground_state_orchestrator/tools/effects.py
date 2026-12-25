@@ -12,6 +12,7 @@ from the overlay. Publishing (push, PR, handoff) refuses in a dry run.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import time
@@ -22,11 +23,15 @@ from typing import Annotated, Literal, cast
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints
 
 from omnimarket.config.service_endpoints import service_endpoint_url
+from omnimarket.handlers.handler_packaged_contract_loader import (
+    load_packaged_contract_section,
+)
 
 from .base import (
     ArtifactKey,
     ModelNoInput,
     MorningTool,
+    MorningToolFactMissingError,
     MorningToolRefusalError,
     Result,
     _command,
@@ -37,7 +42,7 @@ from .base import (
     _worktree_ready,
     _writable,
 )
-from .context import ModelMorningToolContext
+from .context import START_BUDGET_ENV, ModelMorningToolContext
 from .local_reads import ModelTicketInput, TicketId
 
 #: Line caps of the format contract, per artifact (reported, and refused past them).
@@ -51,8 +56,19 @@ LINE_CAPS = {
 CELL_TEXT = r"^[^|\n\r\x00]+$"
 CellText = Annotated[str, StringConstraints(pattern=CELL_TEXT)]
 SLUG = r"^[a-z][a-z0-9-]{1,40}$"
-#: Verifier runs per phase session: each takes up to minutes, and the phase has an hour.
-DOD_VERIFY_BUDGET = 20
+_NODE = "node_morning_ground_state_orchestrator"
+
+
+def _timeout_s(name: str) -> int:
+    """The named time bound, in seconds, from the node's contract ``timeouts`` section (OMN-28038)."""
+    timeouts = cast("dict[str, int]", load_packaged_contract_section(_NODE, "timeouts"))
+    return int(timeouts[name])
+
+
+def _dod_verify_budget() -> int:
+    """Verifier runs per phase session: each takes up to minutes, and the phase has an hour (the contract's budget)."""
+    budgets = cast("dict[str, int]", load_packaged_contract_section(_NODE, "budgets"))
+    return int(budgets["dod_verify_runs_per_phase"])
 
 
 def _now() -> str:
@@ -165,7 +181,7 @@ def delegate_prose(ctx: ModelMorningToolContext, params: BaseModel) -> Result:
             "OMN-17009",
         ],
         cwd=ctx.root,
-        timeout=700,
+        timeout=_timeout_s("delegation_draft_s"),
     )
     text = str(done["stdout"])
     receipts = re.findall(r"^RECEIPT (\S+)$", text, re.M)
@@ -307,7 +323,7 @@ def delegate_dispose(ctx: ModelMorningToolContext, params: BaseModel) -> Result:
                 "artifact this run already wrote"
             )
         argv += ["--final-file", str(final)]
-    done = _proc(argv, cwd=ctx.root, timeout=120)
+    done = _proc(argv, cwd=ctx.root, timeout=_timeout_s("publish_step_s"))
     # The receipt is disposed once the step prints DISPOSED; a failed publish of the
     # disposition event afterwards (DISPOSITION-NOT-PUBLISHED) does not undo that.
     recorded = done["exit"] == 0 or str(done["stdout"]).startswith("DISPOSED ")
@@ -329,7 +345,9 @@ def _cells(ctx: ModelMorningToolContext) -> Result:
     if claim:
         args += ["--since", claim]
     done = _proc(
-        [*ctx.command("delegation_step_command"), *args], cwd=ctx.root, timeout=120
+        [*ctx.command("delegation_step_command"), *args],
+        cwd=ctx.root,
+        timeout=_timeout_s("delegation_cells_s"),
     )
     line = str(done["stdout"]).strip().splitlines()
     first = line[0] if line else ""
@@ -405,7 +423,9 @@ def _refusal(done: Result) -> str:
 
 def _append(ctx: ModelMorningToolContext, row: str) -> Result:
     done = _proc(
-        [*ctx.command("ledger_append_command"), row], cwd=ctx.root, timeout=330
+        [*ctx.command("ledger_append_command"), row],
+        cwd=ctx.root,
+        timeout=_timeout_s("ledger_append_s"),
     )
     if done["exit"] != 0:
         raise MorningToolRefusalError(_refusal(done))
@@ -548,7 +568,12 @@ def delegation_accounting(ctx: ModelMorningToolContext, _: BaseModel) -> Result:
     command = "onex-delegation-accounting " + " ".join(
         a if not a.startswith("/") else "<" + Path(a).name + ">" for a in args
     )
-    whole = _whole(ctx, "delegation_accounting_command", args, timeout=900)
+    whole = _whole(
+        ctx,
+        "delegation_accounting_command",
+        args,
+        timeout=_timeout_s("delegation_accounting_s"),
+    )
     if whole.returncode != 0:
         return {
             "status": "UNREADABLE",
@@ -600,7 +625,7 @@ def closeout_scope_verify(ctx: ModelMorningToolContext, _: BaseModel) -> Result:
             "hosted",
         ],
         cwd=ctx.root,
-        timeout=ctx.closure_probe_ceiling_s + 120,
+        timeout=ctx.closure_probe_ceiling_s + _timeout_s("closure_probe_grace_s"),
     )
     wall = round(time.monotonic() - started, 1)
     return {
@@ -614,13 +639,19 @@ def closeout_scope_verify(ctx: ModelMorningToolContext, _: BaseModel) -> Result:
 
 
 def _whole(
-    ctx: ModelMorningToolContext, name: str, args: list[str], *, timeout: int
+    ctx: ModelMorningToolContext,
+    name: str,
+    args: list[str],
+    *,
+    timeout: int,
+    env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run an overlay program and keep its whole stdout (a reader whose output is the data)."""
     try:
         return subprocess.run(
             [*ctx.command(name), *args],
             cwd=ctx.root,
+            env=env,
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -635,7 +666,10 @@ def _whole(
 def triage_fences(ctx: ModelMorningToolContext, _: BaseModel) -> Result:
     """The fence list, derived mechanically from the ledger and the watcher's open PRs."""
     done = _whole(
-        ctx, "triage_fences_command", [str(ctx.ledger_path), "--open-prs"], timeout=300
+        ctx,
+        "triage_fences_command",
+        [str(ctx.ledger_path), "--open-prs"],
+        timeout=_timeout_s("triage_fences_s"),
     )
     parsed: JsonValue = None
     try:
@@ -689,7 +723,7 @@ def triage_started(ctx: ModelMorningToolContext, params: BaseModel) -> Result:
         ctx,
         "triage_started_command",
         [*p.tickets, "--no-prs", "--metadata", str(meta_file)],
-        timeout=600,
+        timeout=_timeout_s("triage_started_s"),
     )
     try:
         report = json.loads(done.stdout)
@@ -751,11 +785,19 @@ def dod_verify(ctx: ModelMorningToolContext, params: BaseModel) -> Result:
             f"{p.ticket} has no merged PR in the watcher record or the integration branches' "
             "history, so it is not CLOSABLE; hold it"
         )
+    start_budget = ctx.facts.get(START_BUDGET_ENV, "").strip()
+    if not start_budget:
+        raise MorningToolFactMissingError(
+            START_BUDGET_ENV,
+            "the hosted verifier refuses with DISPATCH_BUDGET_NOT_DECLARED without it, "
+            "so it was not run; hold the CLOSABLE tickets with the reason "
+            "'start budget not declared'",
+        )
     budget = ctx.state() / f"dod-verify-{ctx.phase_label}.count"
     used = int(budget.read_text()) if budget.is_file() else 0
-    if used >= DOD_VERIFY_BUDGET:
+    if used >= _dod_verify_budget():
         raise MorningToolRefusalError(
-            f"the verifier budget ({DOD_VERIFY_BUDGET} runs per phase) is spent; hold the "
+            f"the verifier budget ({_dod_verify_budget()} runs per phase) is spent; hold the "
             "remaining CLOSABLE tickets with the reason 'verifier budget spent'"
         )
     budget.write_text(str(used + 1))
@@ -763,7 +805,8 @@ def dod_verify(ctx: ModelMorningToolContext, params: BaseModel) -> Result:
         ctx,
         "dod_verify_command",
         [p.ticket, "--execution-audience", "hosted"],
-        timeout=900,
+        timeout=_timeout_s("dod_verify_s"),
+        env={**os.environ, START_BUDGET_ENV: start_budget},
     )
     receipt = next(
         (line for line in reversed(done.stdout.splitlines()) if line.startswith("{")),
@@ -867,7 +910,7 @@ def kb_open_pr(ctx: ModelMorningToolContext, params: BaseModel) -> Result:
             str(body_file),
         ],
         cwd=ctx.kb_worktree,
-        timeout=180,
+        timeout=_timeout_s("kb_pr_create_s"),
     )
     text = f"{done['stdout']}\n{done['stderr']}"
     url = re.search(
@@ -923,11 +966,13 @@ def pr_handoff(ctx: ModelMorningToolContext, _: BaseModel) -> Result:
     ]
     done: Result = {}
     for attempt in range(6):
-        done = _proc(argv, cwd=ctx.root, timeout=300)
+        done = _proc(argv, cwd=ctx.root, timeout=_timeout_s("pr_handoff_s"))
         text = f"{done['stdout']}{done['stderr']}".lower()
         if done["exit"] == 0 or "watcher" not in text:
             break
-        time.sleep(60)  # the PR watcher has not seen the new PR yet
+        time.sleep(
+            _timeout_s("pr_watcher_retry_wait_s")
+        )  # the PR watcher has not seen the new PR yet
         done["attempts"] = attempt + 1
     return {"pr": record["url"], "head": head, "delegation_cells": cells, **done}
 

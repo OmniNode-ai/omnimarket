@@ -19,7 +19,6 @@ or writes.
 from __future__ import annotations
 
 import fcntl
-import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
@@ -30,6 +29,7 @@ from typing import Literal, Protocol
 import yaml
 from pydantic import BaseModel, ConfigDict
 
+from omnimarket.handlers.flock_wait import wait_for_flock
 from omnimarket.nodes.node_metering_tenant_records_effect import read_tenant_records
 from omnimarket.nodes.node_projection_metering_summary import (
     HandlerProjectionMeteringSummary,
@@ -58,7 +58,6 @@ _AFTER_NEWEST_RUN = timedelta(microseconds=1)
 # a 25,000-run store; a holder past this is stuck, and the delegation must
 # still return.
 METERING_REFRESH_LOCK_TIMEOUT_SECONDS = 30.0
-_LOCK_POLL_SECONDS = 0.05
 
 
 def refresh_metering_summary(
@@ -185,19 +184,11 @@ def metering_refresh_lock(db_path: Path) -> Iterator[None]:
     rather than waiting on a stuck holder for ever.
     """
     lock_path = db_path.with_name(db_path.name + ".metering-refresh.lock")
-    deadline = time.monotonic() + METERING_REFRESH_LOCK_TIMEOUT_SECONDS
-    with lock_path.open("a") as handle:
-        while True:
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    raise TimeoutError(
-                        f"another metering refresh held {lock_path} for "
-                        f"{METERING_REFRESH_LOCK_TIMEOUT_SECONDS:g}s"
-                    ) from None
-                time.sleep(_LOCK_POLL_SECONDS)
+    # OMN-26620 Amendment 23 fixer f10, item 5: the lock file is 0600.
+    from omnimarket.handlers.private_files import private_append
+
+    with private_append(lock_path) as handle:
+        wait_for_flock(handle, lock_path, METERING_REFRESH_LOCK_TIMEOUT_SECONDS)
         try:
             yield
         finally:

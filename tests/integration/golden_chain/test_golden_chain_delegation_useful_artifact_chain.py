@@ -11,7 +11,7 @@ real request the handler constructs) with the canonical
 What runs LIVE on replay (everything except the model response bytes):
 
   * ``HandlerDelegationWorkflow.handle_delegation_request`` — routing intents,
-  * ``HandlerRoutingIntent`` — routing-contract resolution + backend selection,
+  * ``RoutingIntentDecider`` — routing-contract resolution + backend selection,
   * ``handle_routing_decision`` — inference-intent + endpoint/model resolution,
   * ``HandlerInferenceIntent._call_llm`` — REAL OpenAI-compatible request
     construction (system prompt + inference-protocol shaping + max_tokens +
@@ -84,6 +84,15 @@ captured from ``canonical_request_hash`` / ``canonical_prompt_hash`` over the li
 payload; with the pre-change prompt the same capture reproduces the previously
 recorded hashes exactly. The RESPONSE bytes are untouched.
 
+OMN-27504 re-recorded the REQUEST side a fifth time, by the same procedure: a
+request ``max_tokens`` that differs from the request model's default is now the
+caller's own budget and is carried to the provider capped only by the model's
+own maximum, where the old ``<`` test sent the route ceiling for any value at or
+above the default. This chain asks for 4096, so the request bytes carry 4096.
+``request_hash`` was captured from ``canonical_request_hash`` over the live
+payload; ``prompt_hash`` is unchanged (the prompt text did not move) and the
+RESPONSE bytes are untouched.
+
 Neither half weakens the harness: the wrong-model and tier-name-as-model proofs
 below still fail closed, and they are what make a green replay here probative.
 """
@@ -131,8 +140,8 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_qual
 from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
     handler_delegation_routing,
 )
-from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent import (
-    HandlerRoutingIntent,
+from omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider import (
+    RoutingIntentDecider,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_inference_intent import (
     HandlerInferenceIntent,
@@ -194,7 +203,7 @@ def _run_chain_to_inference_intent(prompt: str) -> ModelInferenceIntent:
         emitted_at=datetime.now(UTC),
     )
     routing_intents = workflow.handle_delegation_request(request)
-    decision = HandlerRoutingIntent().handle(routing_intents[0])
+    decision = RoutingIntentDecider().decide(routing_intents[0])
     assert decision.task_type == "test"
     assert "final_artifact_only" in decision.dod_deterministic
     inference_intents = workflow.handle_routing_decision(decision)
@@ -219,7 +228,7 @@ def test_delegation_chain_returns_useful_task_artifact() -> None:
         emitted_at=datetime.now(UTC),
     )
     routing_intents = workflow.handle_delegation_request(request)
-    decision = HandlerRoutingIntent().handle(routing_intents[0])
+    decision = RoutingIntentDecider().decide(routing_intents[0])
     inference_intents = workflow.handle_routing_decision(decision)
     intent = inference_intents[0]
 
@@ -354,7 +363,7 @@ def test_live_final_artifacts_pass_routing_and_quality_gate_di(task_type: str) -
         emitted_at=datetime.now(UTC),
     )
     routing_intents = workflow.handle_delegation_request(request)
-    decision = HandlerRoutingIntent().handle(routing_intents[0])
+    decision = RoutingIntentDecider().decide(routing_intents[0])
     assert decision.task_type == task_type
     inference_intents = workflow.handle_routing_decision(decision)
     assert len(inference_intents) == 1

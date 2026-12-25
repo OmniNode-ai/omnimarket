@@ -48,7 +48,9 @@ class ModelDelegationTargetRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     request_id: UUID
-    target: Literal["model-call", "claude-code", "codex", "claude-glm", "antigravity"]
+    target: Literal[
+        "model-call", "claude-code", "codex", "claude-glm", "antigravity", "lab-agent"
+    ]
     brief: str = Field(min_length=1)
     call_site: str = Field(min_length=1)
     repo: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -56,11 +58,24 @@ class ModelDelegationTargetRequest(BaseModel):
     generation: ModelDelegationGeneration = ModelDelegationGeneration()
     timeout_seconds: float | None = Field(default=None, gt=0, le=10800)
     agent_profile: str | None = None
+    # A caller-named directory, validated against the call site's allowed roots.
+    workspace_path: str | None = Field(default=None, min_length=1)
 
     @model_validator(mode="after")
     def _session_checkout(self) -> Self:
-        if self.target != "model-call" and (not self.repo or not self.commit_sha):
-            raise ValueError("agent sessions require repo and an exact commit_sha")
+        checkout = bool(self.repo and self.commit_sha)
+        model_lane = self.target in ("model-call", "lab-agent")
+        if model_lane and self.workspace_path is not None:
+            raise ValueError("workspace_path requires a subprocess agent session")
+        if self.workspace_path is not None and (self.repo or self.commit_sha):
+            raise ValueError(
+                "workspace_path excludes repo and commit_sha: name one or the other"
+            )
+        if self.workspace_path is None and self.target != "model-call" and not checkout:
+            workspace_alternative = "" if model_lane else ", or a workspace_path"
+            raise ValueError(
+                f"agent sessions require repo and an exact commit_sha{workspace_alternative}"
+            )
         if self.target != "model-call" and self.generation.model_dump(
             exclude_none=True
         ):

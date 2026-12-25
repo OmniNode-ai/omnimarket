@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -26,6 +26,17 @@ class ModelTenantOutboxFlushCommand(BaseModel):
 
     command_id: UUID
     batch_limit: int = Field(default=100, ge=1, le=1000)
+
+
+class ModelRebuildCompletedObserved(BaseModel):
+    """The fields of the deploy agent's rebuild-completed event the build trigger reads; the rest is ignored."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    #: Empty when the deploy agent's job ended before it resolved a sha; such an event flushes nothing.
+    git_sha: str = ""
+    runtime_lane: str = Field(min_length=1)
+    status: Literal["success", "failed"] = "success"
 
 
 class ModelOutboxRow(BaseModel):
@@ -55,6 +66,7 @@ class ModelTenantOutboxFlushResult(BaseModel):
 __all__ = [
     "EnumTenantOutboxFlushOutcome",
     "ModelOutboxRow",
+    "ModelRebuildCompletedObserved",
     "ModelTenantOutboxFlushCommand",
     "ModelTenantOutboxFlushResult",
 ]

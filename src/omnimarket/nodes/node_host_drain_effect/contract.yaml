@@ -5,20 +5,27 @@ contract_version: {major: 1, minor: 0, patch: 0}
 node_version: {major: 1, minor: 0, patch: 0}
 node_type: effect
 lifecycle: experimental
-runtime_profiles: []
+runtime_profiles: [effects]
 
 description: >
   A host leaves placement by a command, not by a data pull request (rebuild plan 7.4, piece 2, OMN-22905).
   The drain verb sets one host draining in the drain store and reads it back: the lab placement judge refuses
-  every new unit for a draining host, running lanes are counted and left to finish, and the host reads drained
-  when the count is 0. The idle-only runner stop first sets the runner's host draining and reads it back, so no start is admitted
+  every new unit for a draining host and running lanes are left to finish. The host reads safe to power down only
+  from a reading of the host itself (OMN-24489): the host's own capacity advertisements on the bus (its running units
+  and the lanes it names, two advertisements of one window) and every host read the overlay declares (its model servers,
+  an argv that prints a count) read 0, and the mark outlives the verb's process because the host's serve process holds it
+  and advertises it on every beat. The mark is on the bus where every launcher and the lab fill read it; no machine keeps a
+  drain state of its own and no file holds one. Anything unread, any count above 0, a mark held in memory or a host with
+  no host read is NOT SAFE, and an unreadable count is never a measured zero. A host held by its own guard (heat, memory,
+  swap, slots: its advertisement carries a capacity refusal) reads HELD, which is neither a failure nor SAFE.
+  The idle-only runner stop first sets the runner's host draining and reads it back, so no start is admitted
   while it reads and acts, then stops a runner only when its process table shows no worker process; a busy or
   unreadable runner is refused and nothing is stopped, and the host returns to the state it had unless the runner
   stopped. Each command is one chain on the
   emission contract under one correlation id: a start, then a success or a typed failure (host_draining,
-  drain_readback_failed, drain_write_failed, unknown_host, runner_busy, runner_unreadable, unknown_runner, runner_still_running,
-  runner_stop_failed, admission_not_closed). The profile in the overlay picks the backend: in_memory (default), jsonl (a durable
-  file on one host). Every setting is in the overlay.
+  ttl_invalid, drain_readback_failed, drain_write_failed, unknown_host, runner_busy, runner_unreadable, unknown_runner, runner_still_running,
+  runner_stop_failed, admission_not_closed). The profile in the overlay picks the backend: in_memory (default), bus (the drain command and the
+  advertisements ride the bus). Every setting is in the overlay.
 
 handler:
   module: omnimarket.nodes.node_host_drain_effect.handlers.handler_host_drain
@@ -54,7 +61,7 @@ handler_routing:
 
 descriptor:
   node_archetype: effect
-  runtime_profiles: []
+  runtime_profiles: [effects]
   purity: impure
   idempotent: true
   side_effects: [drain-state-write, runner-service-stop]
@@ -72,7 +79,11 @@ output_model:
 terminal_event: onex.evt.omnimarket.host-drain-completed.v1
 
 runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.host-drain-requested.v1
   external_trigger: "python -m omnimarket.nodes.node_host_drain_effect (runtime_host_drain.py), which reads the overlay, runs HandlerHostDrain.handle for the drain verb and prints the result"
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_host_drain_effect --help
+    owner: OmniNode Platform Team
 
 # The topics by role; the stores and the chains hold no topic string.
 topics:
@@ -81,9 +92,39 @@ topics:
   host_drain_failed: onex.evt.omnimarket.host-drain-failed.v1
   runner_stop_requested: onex.cmd.omnimarket.runner-stop-requested.v1
 
+# The runtime does not wire this node's handlers: both take their ports as constructor parameters that the command line supplies,
+# so the topics are declared as consumed and published events, which topic provisioning reads, and event_bus stays empty.
 event_bus:
   subscribe_topics: []
   publish_topics: []
+
+consumed_events:
+  - event_type: ModelHostDrainRequest
+    topic: onex.cmd.omnimarket.host-drain-requested.v1
+    description: "A drain, undrain, status or start check for one host, published by the drain command line."
+
+published_events:
+  - event_type: ModelHostDrainResult
+    topic: onex.evt.omnimarket.host-drain-completed.v1
+    description: "The outcome of one drain command."
+  - event_type: ModelHostDrainResult
+    topic: onex.evt.omnimarket.host-drain-failed.v1
+    description: "The typed failure of one drain command."
+
+# The broker grants the three topics need (coverage gate): the runtime login reads the command and writes the terminal and failed events.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.host-drain-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.host-drain-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-drain-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-drain-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-drain-failed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-drain-failed.v1, operation: DESCRIBE}
+
+externally_produced_topics:
+  - topic: onex.cmd.omnimarket.host-drain-requested.v1
+    producer: "the host drain command line (`python -m omnimarket.nodes.node_host_drain_effect`, bus backend), which publishes the drain command directly -- not a node contract"
 
 externally_consumed_topics:
   - onex.evt.omnimarket.host-drain-completed.v1
@@ -98,4 +139,3 @@ requires_external_dependencies: true
 
 metadata:
   ticket: OMN-22905
-  transport_type: local

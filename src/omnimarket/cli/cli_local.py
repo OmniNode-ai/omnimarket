@@ -29,14 +29,20 @@ the distribution that owns the store, and it is deliberately the only one.
 
 from __future__ import annotations
 
-import asyncio
 import socket
+import sqlite3
 from pathlib import Path
 from uuid import UUID
 
 import click
-import yaml
 
+from omnimarket.handlers.cli_failure import fail
+from omnimarket.handlers.cli_identity_failure import fail_identity
+from omnimarket.handlers.dashboard_overlay_read import dashboard_bind
+from omnimarket.handlers.dashboard_start_faults import (
+    help_all_option,
+    serve_foreground,
+)
 from omnimarket.local_deployment.tenant_identity import (
     LocalTenantIdentityError,
     mint_local_tenant_identity,
@@ -47,16 +53,10 @@ from omnimarket.models.model_local_runtime_lane import (
     declare_local_runtime_lane,
 )
 from omnimarket.nodes.node_local_dashboard_serve_effect.bundle import (
-    DashboardBundleError,
     ensure_bundle,
 )
 from omnimarket.nodes.node_local_dashboard_serve_effect.handlers.handler_local_dashboard_serve import (
     HandlerLocalDashboardServe,
-)
-from omnimarket.nodes.node_local_dashboard_serve_effect.models import (
-    DashboardBindError,
-    ModelLocalDashboardServeRequest,
-    resolve_dashboard_bind,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_dashboard import (
     attach_dashboard_lifecycle,
@@ -71,7 +71,7 @@ __all__ = ["dashboard_command", "identity_command", "init_command", "local_group
 
 @click.group("local")
 def local_group() -> None:  # stub-ok: click group, subcommands added below
-    """Manage this local ONEX deployment."""
+    """Manage this local onex deployment."""
 
 
 @local_group.command("init")
@@ -117,19 +117,23 @@ def init_command(
             # Refused rather than slugified: an identity that is not a UUID
             # cannot be confirmed against the registry mirror, so accepting one
             # here would only move the failure to the first evidence write.
-            raise click.ClickException(
-                f"--tenant-id must be a UUID; got {tenant_id!r}"
-            ) from exc
+            fail(
+                "local_tenant_id_not_uuid",
+                command="onex local init",
+                detail=f"--tenant-id {tenant_id!r}: {exc}",
+            )
     try:
         identity = mint_local_tenant_identity(
             db_path=resolved_store, tenant_uuid=parsed, tenant_slug=tenant_slug
         )
     except LocalTenantIdentityError as exc:
-        raise click.ClickException(str(exc)) from exc
+        fail_identity(exc, command="onex local init")
+    except (sqlite3.Error, OSError) as exc:
+        fail("local_store_unreadable", command="onex local init", detail=repr(exc))
     try:
         lane = declare_local_runtime_lane()
     except LocalRuntimeLaneError as exc:
-        raise click.ClickException(str(exc)) from exc
+        fail(exc.word, command="onex local init", detail=exc.detail, **exc.values)
     _render(identity, store=resolved_store, as_json=as_json, lane=lane)
 
 
@@ -148,7 +152,9 @@ def identity_command(store: Path | None, as_json: bool) -> None:
     try:
         identity = read_local_tenant_identity(db_path=resolved_store)
     except LocalTenantIdentityError as exc:
-        raise click.ClickException(str(exc)) from exc
+        fail_identity(exc, command="onex local identity")
+    except (sqlite3.Error, OSError) as exc:
+        fail("local_store_unreadable", command="onex local identity", detail=repr(exc))
     if identity is None:
         raise click.ClickException(
             "this install has never minted a tenant identity. Run "
@@ -169,16 +175,19 @@ def _free_port(host: str) -> int:
     "overlay_path",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
     default=None,
+    hidden=True,
     help="Overlay document carrying dashboard.bind (host:port, loopback only).",
 )
+@help_all_option
 @click.pass_context
 def dashboard_command(ctx: click.Context, overlay_path: Path | None) -> None:
-    """Serve this install's projection exposures to the local dashboard (OMN-19976).
+    """Start, stop or open your onex dashboard.
 
-    ``onex dashboard`` is a top-level command (plan T2.3) registered from this
-    module, the local deployment surface, so it adds no new CLI file
-    (canonical file shape, OMN-20304). node_local_dashboard_serve_effect owns
-    the serving.
+    \b
+    Examples:
+      onex dashboard start         start it on this computer
+      onex dashboard open --local  open it in your browser
+      onex dashboard stop          stop it
     """
     if ctx.invoked_subcommand is not None:
         if overlay_path is not None:
@@ -186,41 +195,15 @@ def dashboard_command(ctx: click.Context, overlay_path: Path | None) -> None:
                 "--overlay configures foreground serving; omit it for lifecycle commands."
             )
         return
-    loaded = (
-        yaml.safe_load(overlay_path.read_text(encoding="utf-8"))
-        if overlay_path is not None
-        else None
+    host, port = dashboard_bind(overlay_path)
+    serve_foreground(
+        host,
+        port,
+        free_port=_free_port,
+        ensure_pages=ensure_bundle,
+        read_identity=read_local_tenant_identity,
+        serve_handler=HandlerLocalDashboardServe,
     )
-    overlay = loaded if isinstance(loaded, dict) else {}
-    try:
-        host, port = resolve_dashboard_bind(overlay)
-    except DashboardBindError as exc:
-        raise click.ClickException(str(exc)) from exc
-    if port == 0:
-        port = _free_port(host)
-    # OMN-20705: the pages are fetched and verified before the address is
-    # announced. A bundle that cannot be fetched or fails its checksum ends the
-    # command here, non-zero and named on stderr, rather than after it has
-    # printed an address that serves nothing.
-    try:
-        pages = ensure_bundle()
-    except DashboardBundleError as exc:
-        raise click.ClickException(
-            f"the dashboard pages are unavailable, so nothing was served: {exc}"
-        ) from exc
-    identity = read_local_tenant_identity()
-    tenant = None if identity is None else str(identity.tenant_uuid)
-    # OMN-26226: the canonical setup lifecycle may mint a start token into
-    # an owner-only file; a direct run mints its own. The token is never
-    # announced here; `onex dashboard open` builds the authenticated URL.
-    request = ModelLocalDashboardServeRequest(host=host, port=port, tenant_id=tenant)
-    # The address stays first on this line: the setup lifecycle reads its port
-    # from it (handler_setup_dashboard). The rest of the line says it needs
-    # this start's token, so the address is never offered as the thing to open.
-    click.echo(
-        f"onex dashboard: http://{host}:{port}/ is serving and needs this start's token; to open the dashboard, press Enter in the TUI, use the Open button, or run `onex dashboard open`."
-    )
-    asyncio.run(HandlerLocalDashboardServe(pages=pages).handle(request))
 
 
 attach_dashboard_lifecycle(dashboard_command)

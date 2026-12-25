@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - onex Update Effect (OMN-25070)
+#
+# `onex update`: updates the uv-installed customer package omninode-onex. It reads the installed version from the tool
+# environment and the latest release from the package index, shows what changes, and lets uv tool install with --no-build
+# prepare the new onex in a folder of its own. Only when that one starts it takes the place of the installed onex, in a
+# single step (OMN-26620 AC228). It restarts a dashboard that was running. In ~/.onex it writes only install.log (uv's
+# lines and the package changes), never settings or login.
+name: node_onex_update_effect
+contract_name: node_onex_update_effect
+node_name: node_onex_update_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: []
+
+description: >
+  Updates the customer's uv-installed omninode-onex: plans from the installed version and the package index, lets uv
+  prepare the target beside the installed onex, verifies it, puts it in place in a single step, keeps packages the person
+  added, and restarts a running dashboard. An update that is stopped or fails leaves the installed onex as it was. An onex
+  installed any other way is refused and left as it is, and a version is never moved backwards.
+
+handler:
+  module: omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update
+  class: HandlerOnexUpdate
+  input_model: omnimarket.models.onex_update.ModelOnexUpdateRequest
+  output_model: omnimarket.nodes.node_onex_update_effect.models.model_onex_update.ModelOnexUpdateResult
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: onex_update
+      handler:
+        name: HandlerOnexUpdate
+        module: omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update
+      input_model: omnimarket.models.onex_update.ModelOnexUpdateRequest
+      output_model: omnimarket.nodes.node_onex_update_effect.models.model_onex_update.ModelOnexUpdateResult
+
+# Run on the customer's machine from `onex update`, never over the bus.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: "onex update, which builds the handler in process and prints its plan and result"
+  on_demand:
+    command: onex update
+    owner: OmniNode Platform Team
+
+# Bounds of an update, in seconds (OMN-26620 AC228): when it says why it takes so long, what a stopped program gets to end
+# by itself before it is ended by force, and how often a running program is looked at.
+update_bounds:
+  explain_after_seconds: 60
+  end_seconds: 5
+  look_every_seconds: 0.2
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 900000
+
+input_model:
+  name: ModelOnexUpdateRequest
+  module: omnimarket.models.onex_update
+  description: The index to read, an optional target version and wheel directory, and whether to install.
+output_model:
+  name: ModelOnexUpdateResult
+  module: omnimarket.nodes.node_onex_update_effect.models.model_onex_update
+  description: The plan, whether it was installed and what happened to a running dashboard.
+
+env_dependencies:
+  TERM:
+    required: false
+    default: ""
+    description: "The terminal's kind. TERM=dumb cannot show a question, so onex update asks nothing there. Unset: a terminal is assumed when stdin and stdout are one."
+  CI:
+    required: false
+    default: ""
+    description: "Set by continuous-integration runners. When set, onex update shows no live progress line. Unset: live progress when stdout is a terminal."
+  NO_COLOR:
+    required: false
+    default: ""
+    description: "The no-colour convention. When set, onex update writes no colour. Unset: colour when the progress line is live."
+
+metadata:
+  transport_type: http
+  author: OmniNode Team
+  tags: [effect, onex-update]

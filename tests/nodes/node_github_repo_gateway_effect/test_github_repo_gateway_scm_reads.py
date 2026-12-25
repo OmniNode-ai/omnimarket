@@ -31,6 +31,10 @@ from omnimarket.github_landing.github_landing_transport import (
     _read_window,
     step_second,
 )
+from omnimarket.handlers.github_app_installation_token import (
+    EnumGithubIdentity,
+    GithubCredential,
+)
 from omnimarket.models.github_landing.model_transport_error import GitHubTransportError
 from omnimarket.nodes.node_github_repo_gateway_effect import __main__ as gateway_cli
 from omnimarket.nodes.node_github_repo_gateway_effect.dispatcher import dispatch
@@ -217,6 +221,45 @@ def test_run_jobs_returns_every_attempt_with_steps() -> None:
     assert result.jobs[0].steps[1].name == "Run pytest"
     assert result.jobs[0].steps[1].conclusion == "failure"
     assert result.truncated is False
+
+
+def _ninety_three_jobs() -> list[dict[str, object]]:
+    """92 green jobs and the one red job last, as GitHub lists a big run."""
+    jobs = [run_job(i, attempt=1, conclusion="success") for i in range(1, 93)]
+    jobs.append(run_job(93, attempt=1, conclusion="failure"))
+    return jobs
+
+
+def _big_run_exchange() -> list[JsonExchange | BytesExchange]:
+    path = f"{_BASE}/actions/runs/{_RUN}/jobs?filter=all&per_page=100&page=1"
+    return [
+        JsonExchange(
+            get(path), json_response({"total_count": 93, "jobs": _ninety_three_jobs()})
+        )
+    ]
+
+
+def test_run_jobs_returns_every_job_of_a_big_run_red_first() -> None:
+    result, _ = _run(
+        _req(EnumGithubGatewayOperation.RUN_JOBS, run_id=_RUN), _big_run_exchange()
+    )
+    assert isinstance(result, ModelRunJobsResult)
+    assert len(result.jobs) == 93
+    assert result.jobs[0].id == 93
+    assert result.jobs[0].conclusion == "failure"
+    assert {j.conclusion for j in result.jobs[1:]} == {"success"}
+    assert result.truncated is False
+
+
+def test_run_jobs_explicit_smaller_limit_is_honoured_red_first() -> None:
+    result, _ = _run(
+        _req(EnumGithubGatewayOperation.RUN_JOBS, run_id=_RUN, limit=10),
+        _big_run_exchange(),
+    )
+    assert isinstance(result, ModelRunJobsResult)
+    assert len(result.jobs) == 10
+    assert result.jobs[0].conclusion == "failure"
+    assert result.truncated is True
 
 
 def test_run_jobs_steps_carry_when_each_started_and_completed() -> None:
@@ -1162,7 +1205,11 @@ def test_cli_passes_check_name_to_the_commit_read(
         ]
     )
     monkeypatch.setattr(
-        gateway_cli, "resolve_github_token", lambda: SecretStr("test-token")
+        gateway_cli,
+        "resolve_read_credential",
+        lambda _operation, _repo: GithubCredential(
+            SecretStr("test-token"), EnumGithubIdentity.APP, "test"
+        ),
     )
     monkeypatch.setattr(
         gateway_cli, "RealGitHubReadTransport", lambda _token: transport
@@ -1196,7 +1243,11 @@ def test_cli_passes_the_window_and_step_to_the_job_log_read(
         [_deploy_job(), _window_exchange(_JOB, log, start=0, length=2048)]
     )
     monkeypatch.setattr(
-        gateway_cli, "resolve_github_token", lambda: SecretStr("test-token")
+        gateway_cli,
+        "resolve_read_credential",
+        lambda _operation, _repo: GithubCredential(
+            SecretStr("test-token"), EnumGithubIdentity.APP, "test"
+        ),
     )
     monkeypatch.setattr(
         gateway_cli, "RealGitHubReadTransport", lambda _token: transport

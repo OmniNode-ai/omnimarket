@@ -5,6 +5,7 @@ summary: 'The change-aware test selector took the full 20-shard suite for a diff
   The adjacency configuration gains data_only_globs (contracts/OMN-*.yaml and *.md), data_reader_overrides (data glob to test files) and a data_only_selection_enabled switch. With the switch on, a diff whose files
   all match data_only_globs selects the always set plus the tests that read the files: a text index of the test files finds a test that spells the file or enumerates its directory, directly or through an imported
   helper, and the overrides add readers no text shows. Any other unmatched file, alone or beside a data file, keeps the full escalation. The switch shipped off; stage 1 is now entered (policy selection_stage 1 and the stage_1 receipt, omnimarket#6634), so this change turns it on in the shipped adjacency file, and the stage evidence test recomputes the stage 1 receipt with it on. Not in this change: the stage gate, the replay receipt and the nightly check.'
+delivers: ["AC1", "AC2", "AC3", "AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -93,4 +94,53 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26270 --kind test -- env PYTHONDONTWRITEBYTECODE=1
       uv run --frozen pytest tests/nodes/node_test_selection_selector_compute/test_data_only_selection.py -q --no-cov
+    cwd: .
+- id: dod-omn26270-nightly-shard-budget
+  description: 'The nightly full suite completes: at ten shards nine of ten shard jobs were cancelled at the 30 minute job budget (runs 59 to 70). The split is 20 and the budget 45 minutes, the policy shard count matches, no later run cancels a running nightly, and the collector is followed by the attribution record publish.'
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/ci/test_nightly_full_suite_shard_budget.py tests/nodes/node_test_selector_miss_collect_effect/test_miss_collect.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26270-nightly-shards-green
+  description: 'The full suite runs green on the shard split this change makes the nightly: the four shards that failed on the first run of this branch (Tests Split 1, 2, 16 and 20 of 20) each failed for its own cause, and each cause is fixed with a test that fails before and passes after. The workflow comment no longer names the attribution record the schedule test keeps out of the nightly workflow; the MCP server no longer binds HandlerMcpToolCallDispatch in handler_routing, whose constructor the boot resolver cannot fill; the dashboard fit reads By model only once it is mounted; and the local model server a test starts no longer prints a BrokenPipeError into a later test''s captured stderr.'
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/ci/test_nightly_record_schedule.py tests/test_handler_routing_boot_resolvable.py tests/unit/nodes/node_onex_setup_effect/test_fast_keys.py tests/unit/cli/test_local_recheck_omn26620.py tests/unit/cli/test_omn17099_register_tenant_key.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26270-workflow-escalates
+  description: 'AC2, for this change: a diff of only the nightly workflow file (a non-data file under .github) still takes the full suite (reason test_infrastructure) and is never narrowed by the data-only rule, under the shipped adjacency file. The same check also runs the nightly shard budget test, so the full suite this escalation takes completes inside its shard budget: the workflow_yaml test alone passes at the merge base, and the budget test file is absent there. The AC5 bindings of the two nightly items are retired below because the live ticket no longer carries AC5; those items stay and still run.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_test_selection_selector_compute/test_data_only_selection.py -q --no-cov -n 0 -p no:randomly -k "workflow_yaml or shard_budget or matrix_lists or later_run or collect_is_followed" tests/ci/test_nightly_full_suite_shard_budget.py
+    cwd: .
+  supersedes_ac_binding:
+    - item: "dod-omn26270-nightly-shard-budget"
+      label: "AC5"
+      reason_kind: "no_longer_applicable"
+      reason: "The live ticket no longer carries AC5 and nothing on it replaces it; the item stays and still runs."
+      retired_by: "q-reaccept6821-0105c"
+      retired_at: "2026-12-09T23:06:13Z"
+    - item: "dod-omn26270-nightly-shards-green"
+      label: "AC5"
+      reason_kind: "no_longer_applicable"
+      reason: "The live ticket no longer carries AC5 and nothing on it replaces it; the item stays and still runs."
+      retired_by: "q-reaccept6821-0105c"
+      retired_at: "2026-12-09T23:06:13Z"
+- id: dod-omn26270-lock-pins-current
+  description: 'The work contract corpus loads at this head: the sqlparse 0.6.1 lock change moved the uv.lock digest, and the 70 contracts that pin uv.lock as their environment held the old digest, so the loader refused the corpus with input_pin_mismatch uv.lock (Release Proof, Integration Silent-Skip Guard and the shards that collect the corpus). The 70 pins are rewritten with the release repin function; the pins-current test passes at the pushed head in 27 s. The check runs that file alone: it also ran tests/nodes/test_work_contract_checks.py, whose controls walk the whole corpus and took more than 420 s on a lab host, past the 300 s per-check budget of the hosted verifier, so dod-verify reported the item unverifiable; a test now keeps that file out of the checks of this contract. The item also runs a test that reads the sqlparse version from uv.lock, which fails at the merge base (0.6.0) and passes here (0.6.1), so the control at the merge base fails as it must.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/test_work_contract_pins_current.py tests/ci/test_omn26270_dod_check_budget.py tests/ci/test_omn26270_lock_sqlparse.py -q --no-cov -n 0 -p no:randomly
     cwd: .

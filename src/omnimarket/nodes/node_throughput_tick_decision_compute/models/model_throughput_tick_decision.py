@@ -58,12 +58,12 @@ class ModelLabReceipt(BaseModel):
     )
     ticket: str | None = Field(
         default=None,
-        description="The dispatched ticket; a later running or done receipt of the same ticket supersedes a failed one.",
+        description="The dispatched ticket. A later receipt for this ticket showing that the lane ran supersedes a failed dispatch.",
     )
     run_id: str | None = None
     brief: str | None = Field(
         default=None,
-        description="The brief path the lane ran; a later receipt of the same brief supersedes a failed one.",
+        description="The dispatched brief path. A later receipt for this brief showing that the lane ran supersedes a failed dispatch.",
     )
     reason: str | None = Field(
         default=None,
@@ -579,6 +579,15 @@ class ModelThroughputTickRequest(BaseModel):
             "Why the standing-rulings register could not be read (OMN-24478); a non-empty "
             "value prints MISSING ruling-not-running:register naming the reason, so an "
             "unread register is never silently skipped."
+        ),
+    )
+    ruling_register_sink_errors: list[str] = Field(
+        default_factory=list,
+        description=(
+            "The register read's journal write failures (OMN-24556), one "
+            "``<row_id>: <exception name>`` entry per row whose read event the journal did "
+            "not take; a non-empty value prints one UNKNOWN ruling-register-journal line "
+            "beside the register's own findings."
         ),
     )
 

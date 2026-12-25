@@ -31,3 +31,12 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26578 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_ledger_read_command_cli_surface.py -q -n 0 --no-cov --refuse-skips
+- id: dod-omn26578-reading-writer-unit-surface
+  description: 'The reading writer unit carries the command surface switch when its read or append command runs onex, a non-zero read exit keeps the click usage error line, and a window whose every piece fails on one read error appends one FRICTION row.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_reading_writer_effect/test_reading_unit_cli_surface_omn26578.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .

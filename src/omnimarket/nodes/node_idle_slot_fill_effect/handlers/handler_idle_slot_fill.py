@@ -72,6 +72,7 @@ import fcntl
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import re
 import subprocess
@@ -86,7 +87,9 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -103,6 +106,8 @@ from omnimarket.handlers.handler_lab_fill_live_tickets import (
     Post,
     linear_post,
 )
+from omnimarket.handlers.lab_fill_coordination import resolve_claim
+from omnimarket.handlers.lab_fill_ticket_source import read_open_launch_issues
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.handlers.rules_lab_fill_tickets import plan_ticket_backlog
 from omnimarket.handlers.rules_lane_requirements import claude_required, declarations
@@ -127,6 +132,10 @@ from omnimarket.models.model_backlog_item import (
     backlog_item_refusal,
 )
 from omnimarket.models.model_engine_ladder import ModelEngineLadder
+from omnimarket.models.model_priority_rules import (
+    ModelRedCheckReading,
+    ModelRedCheckRules,
+)
 from omnimarket.models.stop_gate import (
     REPOSITORY_SCOPE_KIND,
     EnumStopExemptionKind,
@@ -137,12 +146,17 @@ from omnimarket.models.stop_gate import (
 from omnimarket.nodes.node_idle_slot_fill_effect import overlay
 from omnimarket.nodes.node_idle_slot_fill_effect.models import (
     ModelBacklogSources,
+    ModelFillPriorityOverlay,
     ModelIdleSlotFillRequest,
     ModelIdleSlotFillResult,
     ModelIdleTurnGuardRequest,
     ModelIdleTurnGuardResult,
     ModelLabFillRequest,
     ModelLabFillResult,
+)
+from omnimarket.nodes.node_lab_placement_compute.handlers import (
+    load_priority_rules,
+    read_red_checks,
 )
 from omnimarket.nodes.node_lane_model_policy_compute.handlers.handler_lane_model_policy import (
     load_policy,
@@ -153,6 +167,12 @@ from omnimarket.protocols.protocol_ledger_rows_reader import (
     ProtocolLedgerRowsReader,
 )
 
+from .fill_priority import (
+    class_counts,
+    issue_holds,
+    ledger_holds,
+    order_by_class,
+)
 from .handler_ruling_recovery import HandlerRulingRecovery
 
 RULING = "RULING 2026-10-14T21:46:25Z lane=orchestrator-bb1a (OMN-17427)"
@@ -297,6 +317,50 @@ def lane_name(kind: str, name: str, now: str) -> str:
     return head + body + tail
 
 
+_RED_CHECK_KIND = "m4-board-red"
+
+
+def _red_checks_of(
+    reading: ModelRedCheckReading | None,
+    declared: ModelRedCheckRules | None,
+    item: Mapping[str, Any],
+) -> tuple[str, ...]:
+    """The red declared checks an item's fact, title or brief names (OMN-26624)."""
+    if reading is None or declared is None or reading.unreadable is not None:
+        return ()
+    red = {c.upper() for c in reading.red}
+    named = declared.named_in(
+        *(str(item.get(key) or "") for key in ("fact", "title", "brief"))
+    )
+    return tuple(c for c in named if c.upper() in red)
+
+
+def _with_red_checks(
+    reading: ModelRedCheckReading | None,
+    declared: ModelRedCheckRules | None,
+    items: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """``items`` with the red-check ones first (OMN-26624), stably; a red check no item names gets its own item."""
+    if reading is None or declared is None or reading.unreadable is not None:
+        return items
+    covered = {c for i in items for c in _red_checks_of(reading, declared, i)}
+    own = [
+        {
+            "kind": _RED_CHECK_KIND,
+            "key": f"red-check:{check}",
+            "repo": "",
+            "name": f"red-check-{check.lower()}",
+            "fact": f"delegation check {check} reads red ({reading.read_from}) and no other item names it",
+            "brief": f"Find why delegation check {check} reads red and repair it.",
+        }
+        for red in reading.red
+        if (check := declared.declared(red)) is not None and check not in covered
+    ]
+    return sorted(
+        [*own, *items], key=lambda i: not _red_checks_of(reading, declared, i)
+    )
+
+
 def _priority(kind: str, repo: str) -> str:
     if (
         kind in ("process-fix", "lab-repair", "ruling-relaunch")
@@ -360,6 +424,7 @@ def read_board(now: str, env: Mapping[str, str]) -> tuple[list[dict[str, Any]], 
 
 
 FIXER_HOLDS_READER = "idle-fill-holds"
+TICKET_HOLDS_READER = "idle-fill-ticket-holds"
 FIXER_HOLD_WINDOW_HOURS = 720  # the reader's longest window
 _HOLD_ROW = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \| (HOLD|RELEASE) \| ")
 
@@ -963,12 +1028,18 @@ class HandlerIdleSlotFill:
         backlog_mismatched = 0
         stop_observed: list[dict[str, str]] = []
         item_context = {REPO_KINDS_CONTEXT_KEY: tuple(request.repo_required_kinds)}
-        for item in candidates(
+        items = candidates(
             request.lines,
             request.backlog,
             request.generated,
             board=request.board,
-        ):
+        )
+        if request.priority is not None:
+            items = order_by_class(request.priority, items)
+        reading = request.red_check_reading
+        declared = load_priority_rules().red_checks
+        items = _with_red_checks(reading, declared, items)
+        for item in items:
             # OMN-21475 (T-S3, SM-00): an item that is not a backlog item, a prose engine above all, is
             # counted and skipped; the fill never picks an engine for it.
             if why := backlog_item_refusal(item, context=item_context):
@@ -985,6 +1056,19 @@ class HandlerIdleSlotFill:
                     }
                 )
                 continue
+            # OMN-24520: a settled, blocked or held ticket is not sent, whatever item carries it
+            if carried := str(item.get("ticket") or ""):
+                if request.ticket_held_unread:
+                    skipped.append(
+                        {
+                            "key": item["key"],
+                            "why": f"ticket holds unread: {request.ticket_held_unread}",
+                        }
+                    )
+                    continue
+                if why := request.ticket_held.get(carried):
+                    skipped.append({"key": item["key"], "why": why})
+                    continue
             if why := fixer_hold_reason(item, request.fixer_holds):
                 dropped.append({"key": item["key"], "why": why})
                 continue
@@ -1110,6 +1194,15 @@ class HandlerIdleSlotFill:
                 "risk_class": item.get("risk_class"),
                 "required_engine": required or brief_engine,
                 "required_model": required_model,
+                # OMN-26214: Codex needs the brief's codexOk AND a RULING that allows it; neither is assumed.
+                "codex_ok": bool(item.get("codex_ok"))
+                or re.search(
+                    r"^\s*codexOk:\s*(?:true|yes)\b",
+                    str(item.get("brief", "")),
+                    re.IGNORECASE | re.MULTILINE,
+                )
+                is not None,
+                "codex_ruling_allows": request.codex_ruling_allows,
             }
             preflights = [resolve_lane_model(**policy_facts)]
             preflights.extend(
@@ -1230,13 +1323,33 @@ class HandlerIdleSlotFill:
                     "model": model,
                     "effort": EFFORT,
                     "repo": item["repo"],
-                    "priority_class": _priority(item["kind"], item["repo"]),
+                    "priority_class": declared.class_
+                    if declared and _red_checks_of(reading, declared, item)
+                    else _priority(item["kind"], item["repo"]),
+                    "item_ticket": str(item.get("ticket") or ""),
                     "risk_class": item.get("risk_class"),
                     "ticket": ticket,
                     "brief": brief(item, lane, model, request.parent, ticket, host=pin),
                     **({"host": pin} if pin else {}),
                 }
             )
+        sent_keys = {send["key"] for send in sends}
+        covered = {
+            check
+            for item in items
+            if item["key"] in sent_keys or item["key"] in request.dispatched
+            for check in _red_checks_of(reading, declared, item)
+        }
+        unplaced: tuple[str, ...] = ()
+        report: str | None = None
+        if reading is not None and declared is not None:
+            if reading.unreadable is not None:
+                report = (
+                    f"RED-CHECK-UNREADABLE: no check result could be read ({reading.unreadable}); "
+                    "the checks are not read as green and the order is unchanged"
+                )
+            else:
+                unplaced = tuple(c for c in reading.red if c not in covered)
         return ModelIdleSlotFillResult(
             claude,
             codex_only,
@@ -1247,6 +1360,8 @@ class HandlerIdleSlotFill:
             dropped,
             backlog_mismatched,
             stop_observed,
+            unplaced,
+            report,
         )
 
 
@@ -1630,6 +1745,7 @@ def _issue(issue: dict[str, Any]) -> dict[str, Any]:
         "project": project.get("name", "") if isinstance(project, dict) else project,
         "repo": issue.get("repo") or "",
         "pillar": issue.get("pillar"),
+        "blocked_by": [str(b) for b in issue.get("blocked_by") or []],
         "description": _snapshot_description(issue),
     }
 
@@ -1701,9 +1817,13 @@ def generate_backlog(
         if not isinstance(i["id"], str) or not TICKET_ID.fullmatch(i["id"]):
             skip("bad-id")
             continue
+        if i["blocked_by"]:
+            # OMN-26762: an open blocker in Linear holds the ticket; the next read frees it once the blocker closes
+            skip("blocked-by-open-dependency")
+            continue
         valid.append(
             {
-                **{k: v for k, v in i.items() if k != "statusType"},
+                **{k: v for k, v in i.items() if k not in ("statusType", "blocked_by")},
                 "status_type": i["statusType"],
             }
         )
@@ -1797,6 +1917,37 @@ def generate_backlog(
     return [*tickets, *reads, *designs], skipped
 
 
+def read_ticket_holds(
+    priority: ModelFillPriorityOverlay,
+    sources: ModelBacklogSources | None,
+    reader: ProtocolLedgerRowsReader | None,
+    now: str,
+) -> tuple[dict[str, str], str]:
+    """({ticket: why it is not sent}, why the holds are unread) from the ticket feed and the ledger (OMN-24520)."""
+    # only the ticket service: the snapshot file carries no blocking relations, so it never proves a ticket unblocked
+    if sources is None or sources.tickets is None:
+        return {}, "no ticket service"
+    try:
+        _operator, issues = sources.tickets()
+    except (Exception, SystemExit) as exc:
+        return {}, f"ticket service: {' '.join(str(exc).splitlines())[:160]}"
+    held = issue_holds(priority, [_issue(i) for i in issues if isinstance(i, dict)])
+    hours = math.ceil(max(priority.settled_hold_hours, priority.retry_hold_hours))
+    try:
+        if reader is not None:
+            rows = reader.rows(
+                reader=TICKET_HOLDS_READER, window_hours=hours, kinds=("TERMINAL",)
+            )
+        elif sources.ticket_terminals is not None:
+            rows = tuple(sources.ticket_terminals(hours))
+        else:
+            return {}, f"{TICKET_HOLDS_READER}: no ledger reader"
+        clock = datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    except (LedgerReadError, ValueError) as exc:
+        return {}, f"{TICKET_HOLDS_READER}: {type(exc).__name__}: {exc}"
+    return {**held, **ledger_holds(priority, rows, clock)}, ""
+
+
 def read_generated(
     sources: ModelBacklogSources,
     watcher_state: dict[str, Any] | None,
@@ -1824,21 +1975,41 @@ def read_generated(
             unread.append(f"{name} unread: {detail}")
             return default
 
-    snapshot_path = sources.linear_snapshot
-    compact = snapshot_path.with_suffix(".txt") if snapshot_path is not None else None
-    if (
-        snapshot_path is not None
-        and compact is not None
-        and not snapshot_path.is_file()
-        and compact.is_file()
-    ):
-        unread.append(
-            f"linear_snapshot unread: only {compact.name}, the compact form with no assignee, labels or "
-            f"title, so no ticket is generated; write {snapshot_path.name} with them"
+    # OMN-26762: the feed order is the ticket service, then the snapshot file; a refusal of both is a typed
+    # TICKET-FEED-UNREAD line, never an empty queue.
+    snapshot: Any = {}
+    feed_refusals: list[str] = []
+    feed = "none"
+    if sources.tickets is not None:
+        try:
+            service_operator, service_issues = sources.tickets()
+            snapshot = {"operator": service_operator, "issues": service_issues}
+            feed = "protocol"
+        except (Exception, SystemExit) as exc:
+            feed_refusals.append(f"protocol: {' '.join(str(exc).splitlines())[:160]}")
+    if feed == "none":
+        snapshot_path = sources.linear_snapshot
+        compact = (
+            snapshot_path.with_suffix(".txt") if snapshot_path is not None else None
         )
-        snapshot: Any = {}
-    else:
-        snapshot = read("linear_snapshot", sources.linear_snapshot, default={})
+        if snapshot_path is None:
+            feed_refusals.append("snapshot: no snapshot file is declared")
+        elif compact is not None and not snapshot_path.is_file() and compact.is_file():
+            feed_refusals.append(
+                f"snapshot: only {compact.name}, the compact form with no assignee, labels or title"
+            )
+        elif not snapshot_path.is_file():
+            feed_refusals.append(f"snapshot: {snapshot_path.name} is absent")
+        else:
+            before = len(unread)
+            snapshot = read("linear_snapshot", snapshot_path, default={})
+            if len(unread) > before:
+                feed_refusals.append(f"snapshot: {unread.pop()}")
+                snapshot = {}
+            else:
+                feed = "snapshot"
+    if feed == "none" and feed_refusals:
+        unread.append(f"TICKET-FEED-UNREAD {'; '.join(feed_refusals)}")
     operator = snapshot.get("operator") if isinstance(snapshot, dict) else None
     issues = snapshot.get("issues", []) if isinstance(snapshot, dict) else snapshot
     issues = issues if isinstance(issues, list) else []
@@ -1914,6 +2085,7 @@ def read_generated(
         f"lab-fill-generator | tickets={t} readbacks={r} experiments={e} rule={TICKET_RULE} skipped: "
         f"{', '.join(f'{k}={v}' for k, v in sorted(skipped.items())) or 'none'}"
     )
+    line += f"; feed={feed}"
     return items, line + (f"; unread: {'; '.join(unread)}" if unread else "")
 
 
@@ -2091,6 +2263,14 @@ PLUGIN_ROOT_ENVS = ("OMNI_PLUGIN_ROOT", "CLAUDE_PLUGIN_ROOT")
 REGISTRY_ROOT_ENV = "ONEX_REGISTRY_ROOT"
 
 
+def _holds_wanted(env: Mapping[str, str]) -> bool:
+    """Whether the fill holds blocked tickets; an invalid overlay counts, so its blockers are still read."""
+    try:
+        return overlay.fill_priority(env) is not None
+    except NodeOverlayError:
+        return True
+
+
 def default_sources(now: str, env: Mapping[str, str]) -> ModelBacklogSources | None:
     """Use the session snapshot, landing carriers, installed scope, ledger and designs (OMN-17427)."""
     if env.get("OMNI_LAB_FILL_GENERATE") == "off":
@@ -2119,6 +2299,7 @@ def default_sources(now: str, env: Mapping[str, str]) -> ModelBacklogSources | N
         return ledger_tickets(drain_map, registry_root, now)
 
     return ModelBacklogSources(
+        tickets=lambda: read_open_launch_issues(env, with_blockers=_holds_wanted(env)),
         linear_snapshot=registry_root
         / ".claude_scratch/plans-today"
         / f"linear-{now[:10]}.json"
@@ -2130,6 +2311,9 @@ def default_sources(now: str, env: Mapping[str, str]) -> ModelBacklogSources | N
         experiments=lambda: overlay.experiment_designs(env),
         ledger_tickets=tickets,
         ticket_rule=omnimarket_ticket_rule(),
+        ticket_terminals=lambda hours: SubprocessLedgerRowsReader(env).rows(
+            reader=TICKET_HOLDS_READER, window_hours=hours, kinds=("TERMINAL",)
+        ),
     )
 
 
@@ -2285,6 +2469,9 @@ class HandlerLabFill:
     def handle(self, request: ModelLabFillRequest) -> ModelLabFillResult:
         if request.read_only:
             return self._fill(request)
+        if self._claim_of(request) is not None:
+            # OMN-26762: the shared claim lock serializes placements; no host file lock stands beside it
+            return self._fill(request)
         with fill_lock(request.state_dir) as held:
             if held:
                 return self._fill(request)
@@ -2301,8 +2488,16 @@ class HandlerLabFill:
             ]
         )
 
+    def _claim_of(
+        self, request: ModelLabFillRequest
+    ) -> Callable[[str, str, str], bool] | None:
+        if request.claim is not None:
+            return request.claim
+        return resolve_claim(os.environ)
+
     def _fill(self, request: ModelLabFillRequest) -> ModelLabFillResult:
         state = request.state_dir
+        claim = self._claim_of(request)
         backlog_path = (
             Path(request.backlog).expanduser()
             if request.backlog
@@ -2359,14 +2554,35 @@ class HandlerLabFill:
             request.now, os.environ, self._ledger_reader
         )
         wip_sources = request.sources or default_sources(request.now, os.environ)
+        # OMN-24520: the send order and the holds. No overlay leaves the fill as it was; an invalid one, or holds
+        # that cannot be read, sends no item that names a ticket.
+        priority: ModelFillPriorityOverlay | None = None
+        held: dict[str, str] = {}
+        held_unread = ""
+        try:
+            priority = overlay.fill_priority()
+        except NodeOverlayError as exc:
+            held_unread = str(exc)
+        feed_sources = wip_sources
+        if priority is not None:
+            if feed_sources is not None and feed_sources.tickets is not None:
+                # one feed read per tick, shared with the generator
+                feed_sources = replace(
+                    feed_sources, tickets=cache(feed_sources.tickets)
+                )
+            held, held_unread = read_ticket_holds(
+                priority, feed_sources, self._ledger_reader, request.now
+            )
         wip_refusal, wip_finding = fill_wip_gate(
             ledger_tickets=wip_sources.ledger_tickets if wip_sources else None,
             watcher_state=watcher,
             now=(_stamp(request.now) or datetime.min).replace(tzinfo=UTC),
             environ=os.environ,
         )
+        red_checks = read_red_checks(load_priority_rules(), request.red_check_readers)
         decision = HandlerIdleSlotFill().handle(
             ModelIdleSlotFillRequest(
+                red_check_reading=red_checks,
                 now=request.now,
                 hosts=list(
                     (request.request.get("lab_headroom") or {}).get("hosts") or []
@@ -2388,8 +2604,12 @@ class HandlerLabFill:
                 completed=completed,
                 fixer_holds=holds,
                 fixer_holds_unread=holds_unread,
+                codex_ruling_allows=request.request.get("codex_ruling_allows") is True,
                 repo_required_kinds=overlay.repo_required_kinds(),
                 wip_refusal=wip_refusal,
+                priority=priority,
+                ticket_held=held,
+                ticket_held_unread=held_unread,
             )
         )
         found: list[tuple[str, str, str, str]] = list(recovery.found)
@@ -2404,6 +2624,15 @@ class HandlerLabFill:
             )
         if wip_finding:
             found.append(wip_finding)
+        if held_unread:
+            found.append(
+                (
+                    "unknown",
+                    "lab-fill-priority",
+                    f"the fill's ticket holds are unread, so no item that names a ticket is sent: {held_unread}",
+                    "fix the fill_priority overlay, the ticket feed or the ledger reader",
+                )
+            )
         if holds_unread:
             found.append(
                 (
@@ -2432,7 +2661,7 @@ class HandlerLabFill:
                     'fix merge-sweep/sweep_scope.json ({"out_of_scope": {repo: ruling}})',
                 )
             )
-        sources = request.sources
+        sources = feed_sources if priority is not None else request.sources
         if decision.idle_after > 0 and sources is None:
             sources = default_sources(request.now, os.environ)
         if decision.idle_after > 0 and sources is not None:
@@ -2444,6 +2673,7 @@ class HandlerLabFill:
                 )
                 decision = HandlerIdleSlotFill().handle(
                     ModelIdleSlotFillRequest(
+                        red_check_reading=red_checks,
                         now=request.now,
                         hosts=list(
                             (request.request.get("lab_headroom") or {}).get("hosts")
@@ -2466,10 +2696,26 @@ class HandlerLabFill:
                         completed=completed,
                         fixer_holds=holds,
                         fixer_holds_unread=holds_unread,
+                        codex_ruling_allows=request.request.get("codex_ruling_allows")
+                        is True,
                         repo_required_kinds=overlay.repo_required_kinds(),
                         wip_refusal=wip_refusal,
+                        priority=priority,
+                        ticket_held=held,
+                        ticket_held_unread=held_unread,
                     )
                 )
+        if decision.red_check_report:
+            found.append(("note", "lab-fill-red-check", decision.red_check_report, ""))
+        if decision.red_check_unplaced:
+            found.append(
+                (
+                    "missing",
+                    "lab-fill-red-check",
+                    f"red delegation check(s) with no lane: {', '.join(decision.red_check_unplaced)}",
+                    "free a lab slot or give the m4-board-red class a standing ticket",
+                )
+            )
         if decision.dropped:
             drops = decision.dropped
             detail = "; ".join(f"{d['key']} {d['why']}" for d in drops[:6])
@@ -2504,11 +2750,22 @@ class HandlerLabFill:
         if decision.claude_free + decision.codex_only_free + decision.glm_only_free < 1:
             return ModelLabFillResult(found)
         names: list[str] = []
+        sent_tickets: list[str] = []
         counts = {"claude": 0, "codex": 0, "glm": 0}
         for send in decision.sends:
             if request.read_only:
                 names.append(
                     f"{send['lane']} would be sent ({send['kind']} {send['key']}, {send['model']})"
+                )
+                continue
+            if claim is not None and not claim(send["key"], send["lane"], request.now):
+                found.append(
+                    (
+                        "note",
+                        "lab-fill-claim",
+                        f"{send['key']} is claimed by another placement; {send['lane']} was not sent",
+                        "",
+                    )
                 )
                 continue
             brief_path = state / "lab-fill-briefs" / f"{send['lane']}.brief.md"
@@ -2528,6 +2785,8 @@ class HandlerLabFill:
                     "model": send["model"],
                 }
                 counts[engine_of(send["model"])] += 1
+                if send["item_ticket"]:
+                    sent_tickets.append(send["item_ticket"])
                 names.append(
                     f"{send['lane']} ({send['kind']} {send['key']}, {send['model']})"
                 )
@@ -2592,6 +2851,12 @@ class HandlerLabFill:
                             if v
                         )
                         if any(request.queue_reserved.values())
+                        else ""
+                    )
+                    + (
+                        f" classes={class_counts(priority, sent_tickets)}"
+                        f" held_back={sum(s['why'].startswith(('settled: ', 'retry-wait: ', 'blocked: ', 'held: ')) for s in decision.skipped)}"
+                        if priority is not None
                         else ""
                     )
                     + f" idle_after={idle}: "

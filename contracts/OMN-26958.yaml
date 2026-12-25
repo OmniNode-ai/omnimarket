@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-26958"
+title: "The gateway terminal overlay names its database address without a secret-shaped key"
+summary: >-
+  The omnimarket half of the gateway terminal overlay delivery: the terminal writer's overlay names its database
+  address with dsn_logical_name, a key the infra secret scan does not refuse, and still reads the retired dsn_secret key.
+  The cloud deployment that carries the overlay is a separate change.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn26958-terminal-overlay-field"
+    statement: >-
+      The terminal writer's overlay document carries no secret-shaped key, so the overlay can travel with a cloud deployment.
+    acceptance:
+      - id: "AC2"
+        statement: >-
+          AC2: ModelGatewayTerminalDatabase reads dsn_logical_name and still reads the retired dsn_secret key -- falsifier: the focused test under tests/nodes/node_gateway_workflow_terminal_effect fails at the merge base
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26958-ac2-terminal-overlay-dsn-logical-name"
+    description: >-
+      AC2: the overlay model reads dsn_logical_name and the retired dsn_secret key; the test fails at the merge base,
+      where the field is named dsn_secret only.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_gateway_workflow_terminal_effect/test_overlay_dsn_logical_name_omn26958.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn26958-integration-proof"
+    description: >-
+      The pushed head ran the terminal writer's overlay tests and golden chain on a lab host through the lab work runner and
+      exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this check.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26958 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_gateway_workflow_terminal_effect -q --no-cov -m "not kafka"'
+        cwd: "."

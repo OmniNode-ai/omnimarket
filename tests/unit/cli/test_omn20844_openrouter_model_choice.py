@@ -160,8 +160,11 @@ class TestSecretSet:
         result = _run(["set", _REF, "--model", "acme/not-a-model"], stdin=f"{_KEY}\n")
 
         assert result.exit_code != 0
-        assert "BYOK_MODEL_NOT_LISTED" in result.output
-        assert "Nothing was stored" in result.output
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 1): a person sees onex's
+        # own plain line, never the internal code BYOK_MODEL_NOT_LISTED.
+        assert "OpenRouter does not list acme/not-a-model" in result.output
+        assert "BYOK_MODEL_NOT_LISTED" not in result.output
+        assert "Nothing was saved" in result.output
         assert _stored_key() is None
         assert resolve_local_byok_credential_model("openrouter") is None
 
@@ -172,7 +175,10 @@ class TestSecretSet:
         result = _run(["set", _REF], stdin=f"{_KEY}\n")
 
         assert result.exit_code != 0
-        assert "BYOK_MODEL_NOT_CHOSEN" in result.output
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 1): the onex CLI says this in plain words,
+        # never the internal code; the code stays on the delegation machine channel.
+        assert "BYOK_MODEL_NOT_CHOSEN" not in result.output
+        assert "needs you to choose the model your key runs" in result.output
         assert "--model" in result.output
         assert _stored_key() is None
         assert resolve_local_byok_credential_model("openrouter") is None
@@ -213,18 +219,23 @@ class TestSecretSet:
         result = _run(["set", "llm.openai.api_key"], stdin="sk-proj-x\n")
 
         assert result.exit_code != 0
-        assert "BYOK_MODEL_NOT_CHOSEN" in result.output
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 1): the onex CLI says this in plain words,
+        # never the internal code; the code stays on the delegation machine channel.
+        assert "BYOK_MODEL_NOT_CHOSEN" not in result.output
+        assert "needs you to choose the model your key runs" in result.output
         assert resolve_local_byok_credential_model("openai") is None
 
     @pytest.mark.usefixtures("catalogue_picks_models")
     def test_a_provider_that_does_not_require_a_choice_still_resolves_one(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        _list(monkeypatch, ["gpt-4.1-nano", "gpt-4.1-mini"])
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 12): the catalogue's
+        # OpenAI preference is gpt-N-luna / gpt-N-terra; gpt-4.1-* is shut down.
+        _list(monkeypatch, ["gpt-6.1-terra", "gpt-6-luna"])
         result = _run(["set", "llm.openai.api_key"], stdin="sk-proj-x\n")
 
         assert result.exit_code == 0, result.output
-        assert resolve_local_byok_credential_model("openai") == "gpt-4.1-nano"
+        assert resolve_local_byok_credential_model("openai") == "gpt-6-luna"
 
 
 class TestHostedIntake:
@@ -357,7 +368,10 @@ class TestModelsAdd:
         )
 
         assert result.exit_code != 0
-        assert "BYOK_MODEL_NOT_CHOSEN" in result.output
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 1): the onex CLI says this in plain words,
+        # never the internal code; the code stays on the delegation machine channel.
+        assert "BYOK_MODEL_NOT_CHOSEN" not in result.output
+        assert "needs you to choose the model your key runs" in result.output
         assert pins == []
         assert _stored_key() is None
 

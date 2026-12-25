@@ -5,6 +5,18 @@ summary: The host installer's status mode for a systemd unit compares the instal
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn23956-ac1-accepted-20261201t2345z:
+    - label: AC1
+      criterion_hash: 65536e6833786ef3ed2d4d719b538acfe17d0d6244c3ab20dbeb3152452f61a1
+      proposed_by: lane=dod-closeout-bind-2026-12-01T2345Z-c2
+      accepted_by: lane=dod-closeout-accept-2026-12-01T2345Z-c2
+    dod-omn23956-ac2-accepted-20261201t2345z:
+    - label: AC2
+      criterion_hash: 223faf96e2154456ca9c5a3744ab16c475913bb936105daa30c4937719e9e8ad
+      proposed_by: lane=dod-closeout-bind-2026-12-01T2345Z-c2
+      accepted_by: lane=dod-closeout-accept-2026-12-01T2345Z-c2
 requirements:
 - id: req-omn23956-unit-text-drift
   statement: A host job file that differs from what its declaration renders is reported by the installer's status, per unit and per file, and fails the status.
@@ -58,3 +70,22 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23956 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_unit_text_drift.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn23956-ac1-accepted-20261201t2345z
+  description: 'AC1 accepted binding: the installed service text differing from its render prints a line naming the unit file and the differing lines, and fails the status. The unit text drift tests fail with the merged fix (d62a297beb) reverted.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_unit_text_drift.py -q -p no:randomly --no-cov
+    cwd: .
+  binds_ac:
+  - AC1
+- id: dod-omn23956-ac2-accepted-20261201t2345z
+  description: 'AC2 accepted binding: a unit whose installed service and timer text equal their render prints an in-sync line for each and does not fail on text. The in-sync test fails with the merged fix (d62a297beb) reverted.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_unit_text_drift.py -q -p no:randomly --no-cov -k in_sync
+    cwd: .
+  binds_ac:
+  - AC2

@@ -11,7 +11,8 @@ description: >
   under half of what it dispatched over two consecutive runs, or one lane refusal reason on most
   of a run; the queue-status trend file older than 40 minutes while the landing controller is
   live; a pool host that ran lanes in the last hour and sent no hook event for 30 minutes; an
-  hour with fewer merges than its bound while PRs are open, or no lane placed (OMN-19998); the
+  hour with fewer merges than its bound while PRs are open, or no lane placed (OMN-19998); the landing
+  controller's own decisions showing no merge for an hour while merges are deferred (OMN-26950); the
   hook-emit drainer dead, because its supervisor job is not running, its interpreter is missing,
   its status file is absent, or its last confirmed publish is older than 15 minutes while records
   are queued or its cycle has stopped, with whether a reinstall is the safe answer and what the
@@ -60,6 +61,12 @@ handler_routing:
         module: omnimarket.nodes.node_silent_failure_alarm_compute.handlers.handler_throughput_results_alarm
       input_model: omnimarket.nodes.node_silent_failure_alarm_compute.models.model_throughput_results_alarm.ModelThroughputResultsRequest
       output_model: omnimarket.nodes.node_silent_failure_alarm_compute.models.model_throughput_results_alarm.ModelThroughputResultsResult
+    - operation: decide_controller_merges
+      handler:
+        name: HandlerControllerMergesAlarm
+        module: omnimarket.nodes.node_silent_failure_alarm_compute.handlers.handler_controller_merges_alarm
+      input_model: omnimarket.models.silent_failure_alarm.model_controller_merges_alarm.ModelControllerMergesRequest
+      output_model: omnimarket.models.silent_failure_alarm.model_controller_merges_alarm.ModelControllerMergesResult
     - operation: decide_quiet_host
       handler:
         name: HandlerQuietHostAlarm
@@ -99,6 +106,8 @@ descriptor:
 
 runtime_dispatch:
   external_trigger: "The silent-failure alarm effect invokes the decision handlers in process with facts read by its host scheduler."
+  callers:
+    - path: src/omnimarket/nodes/node_silent_failure_alarm_effect/handlers/handler_silent_failure_alarm.py
 
 event_bus:
   subscribe_topics: []

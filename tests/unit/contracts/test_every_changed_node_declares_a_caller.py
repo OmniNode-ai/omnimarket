@@ -127,7 +127,7 @@ def test_control_a_node_that_subscribes_to_a_topic_needs_no_trigger(
 ) -> None:
     contract = _census_before()
     contract["runtime_dispatch"] = {}
-    contract["event_bus"] = {"subscribe_topics": ["onex.cmd.x.y.v1"]}
+    contract["event_bus"] = {"subscribe_topics": ["onex.evt.x.y.v1"]}
     result = _check(tmp_path, _write_node(tmp_path, CENSUS, contract))
     assert result.passed
     assert result.needing_trigger == 0
@@ -320,6 +320,7 @@ def test_the_check_node_declares_the_job_that_runs_it() -> None:
         CENSUS,
         "node_lane_dispatch_intake_effect",
         "node_host_installer_overlay_env_probe",
+        "node_host_retention_effect",
     ],
 )
 def test_the_nodes_that_declare_a_host_unit_pass_on_dev(node: str) -> None:

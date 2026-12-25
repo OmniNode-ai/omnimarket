@@ -42,6 +42,7 @@ inputs:
   observations: {type: list, required: false, description: One entry per canary job read - pool, job_conclusion, runner_name, exit_code.}
   online_by_pool: {type: object, required: false, description: Runners reading online in the organization listing, per pool.}
   registered_by_pool: {type: object, required: false, description: Runners registered in the organization listing, per pool.}
+  runners: {type: list, required: false, description: One entry per organization listing row - name, pool, online, evidence text; an offline row is named on its pool verdict with a cause.}
 outputs:
   correlation_id: {type: str}
   all_working: {type: bool}

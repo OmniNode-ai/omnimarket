@@ -125,7 +125,38 @@ def validate_workflow_payload(
         ),
         key=lambda item: (item["field"], item["message"]),
     )
+    if not errors:
+        errors = _named_tests_errors(payload)
     return errors
+
+
+def _named_tests_errors(payload: Any) -> list[dict[str, str]]:
+    """Refuse named tests that carry no test file: the consumer cannot build them.
+
+    The consumer's ``ModelDelegationNamedTests`` needs at least one test file, so a
+    command with ``test_files`` empty is dropped on the bus and its workflow sits at
+    ``published`` with no terminal. The caller is told here, at submit, which test
+    files they named but did not supply.
+    """
+    named = payload.get("named_tests") if isinstance(payload, dict) else None
+    if not isinstance(named, dict) or named.get("test_files"):
+        return []
+    ids = named.get("test_ids")
+    files = sorted(
+        {str(test_id).split("::", 1)[0] for test_id in ids if isinstance(test_id, str)}
+        if isinstance(ids, list)
+        else set()
+    )
+    missing = ", ".join(files) or "the files of test_ids"
+    return [
+        {
+            "field": "named_tests.test_files",
+            "message": (
+                "named tests need their test files carried in test_files; "
+                f"not supplied: {missing}"
+            ),
+        }
+    ]
 
 
 __all__: list[str] = [

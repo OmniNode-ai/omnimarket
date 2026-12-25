@@ -12,6 +12,7 @@ from threading import Thread
 import pytest
 
 from tests.helpers.setup_shell_environment import requires_supported_macos
+from tests.onex_cli import ONEX_ARGV
 
 pytestmark = pytest.mark.e2e
 
@@ -124,16 +125,15 @@ def test_unattended_setup_counts_only_keys_missing_from_saved_connections(
     providers: list[dict[str, object]] = []
     home = tmp_path / "home"
     home.mkdir()
-    cli = str(Path(sys.executable).parent / "onex")
     env = {
         "HOME": str(home),
-        "PATH": str(Path(cli).parent) + ":/usr/bin:/bin",
+        "PATH": str(Path(sys.executable).parent) + ":/usr/bin:/bin",
         "ONEX_STATE_DIR": str(tmp_path / "state"),
     }
 
     def run(*args: str, secret: str = "") -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [cli, *args],
+            [*ONEX_ARGV, *args],
             cwd=home,
             env=env,
             input=secret,

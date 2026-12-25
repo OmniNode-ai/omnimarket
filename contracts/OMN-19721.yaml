@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-19721"
+title: "runtime-error fingerprint projection counts each event once and dates rows by emitted_at"
+summary: >-
+  Evidence-only acceptance for OMN-19721 in omnimarket. The fix merged as 9a4775bb (omnimarket#2951):
+  the writer counts a redelivered event id once and reads the bridge's emitted_at as the seen time.
+  AC1 and AC2 are bound to tests/test_omn19721_runtime_error_fingerprint_regressions.py, which passes
+  on dev and fails with the fix reverted (parent 939f1617). AC3 is not bound here: its readback was
+  rejected in review and it stays open.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn19721-ac1-accepted-20261129t1345z:
+    - label: AC1
+      criterion_hash: 9e28ee27e8996908a815c36fa5f40ca431c0f8d039a45d7b1a134727dda154ab
+      proposed_by: lane=dod-closeout-bind-2026-11-29T1345Z-c0
+      accepted_by: lane=dod-closeout-accept-2026-11-29T1345Z-c0
+    dod-omn19721-ac2-accepted-20261129t1345z:
+    - label: AC2
+      criterion_hash: 4e6d9248be75ecc5fdeb2ce19b5e56e06e59e97341380d7dbde4e33237e2a9a8
+      proposed_by: lane=dod-closeout-bind-2026-11-29T1345Z-c0
+      accepted_by: lane=dod-closeout-accept-2026-11-29T1345Z-c0
+requirements:
+  - id: "req-omn19721-fingerprint-fold"
+    statement: >-
+      One runtime-error event is counted once on its fingerprint row, and the row's last_seen_at is
+      the event's emitted_at.
+    acceptance:
+      - id: "AC1"
+        statement: >-
+          One runtime-error event yields exactly one occurrence on its row -- falsifier: the lab
+          readback after one bridge emit shows `occurrence_count` above 1 for a new fingerprint.
+      - id: "AC2"
+        statement: >-
+          `last_seen_at` equals the event's `emitted_at` -- falsifier: a unit test feeding a
+          bridge-shaped event gets the epoch.
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn19721-ac1-accepted-20261129t1345z"
+    description: >-
+      AC1 accepted binding: redelivering one runtime-error event id to the writer leaves
+      occurrence_count at 1; the test fails with the fix reverted.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_omn19721_runtime_error_fingerprint_regressions.py::test_redelivering_one_event_id_counts_it_once -q --no-cov"
+        cwd: "."
+  - id: "dod-omn19721-ac2-accepted-20261129t1345z"
+    description: >-
+      AC2 accepted binding: a bridge-shaped event's emitted_at is the row's seen time, not the epoch;
+      the test fails with the fix reverted.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_omn19721_runtime_error_fingerprint_regressions.py::test_bridge_payload_uses_emitted_at_as_seen_time -q --no-cov"
+        cwd: "."

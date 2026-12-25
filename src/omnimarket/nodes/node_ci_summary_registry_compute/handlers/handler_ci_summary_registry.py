@@ -19,6 +19,7 @@ from omnimarket.nodes.node_ci_summary_registry_compute.models.model_ci_summary_r
 
 EXCLUSIONS_PREFIX = "sweep-exclusions: "
 CHECK_MODES_PREFIX = "check-modes: "
+OUTSIDE_SERVICE_MODE = "outside_service"
 
 
 def _resolve_exclusions(
@@ -36,30 +37,72 @@ def _resolve_exclusions(
         return {}, [f"{EXCLUSIONS_PREFIX}unreadable or malformed: {exc!r}"]
 
 
+def _text(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
 def _resolve_check_modes(
     spec: object, decls: object, error: str | None
-) -> tuple[dict[str, list[str]], list[str]]:
+) -> tuple[dict[str, list[str]], dict[str, str], list[str]]:
+    """Each declared check's added conclusions, the note printed beside it, refusals.
+
+    A version 1 contract names no ``mode_fields`` or ``overlay_fields``, so it is read
+    by its own rules (a head carrying this handler over a base still on version 1).
+    """
     if error is not None:
-        return {}, [f"{CHECK_MODES_PREFIX}unreadable or malformed: {error}"]
+        return {}, {}, [f"{CHECK_MODES_PREFIX}unreadable or malformed: {error}"]
     try:
         if not isinstance(spec, dict) or not isinstance(decls, dict):
             raise TypeError("the contract and the overlay must be JSON objects")
         modes = {m: frozenset(c) for m, c in spec["modes"].items()}
-        need = sorted({"mode", *spec["entry_fields"]})
+        top = list(spec.get("overlay_fields", []))
+        missing = [f for f in top if not _text(decls.get(f))]
+        if missing:
+            raise ValueError(f"the overlay needs non-empty text {', '.join(missing)}")
+        entries = {n: e for n, e in decls.items() if n not in top}
+        mode_fields = spec.get("mode_fields", {})
+        entry_fields = list(spec["entry_fields"])
+        need = {
+            n: sorted(
+                {
+                    "mode",
+                    *entry_fields,
+                    *(
+                        mode_fields.get(str(e.get("mode")), [])
+                        if isinstance(e, dict)
+                        else []
+                    ),
+                }
+            )
+            for n, e in entries.items()
+        }
         bad = {
             n
-            for n, e in decls.items()
+            for n, e in entries.items()
             if not isinstance(e, dict)
-            or not all(isinstance(e.get(f), str) and e[f].strip() for f in need)
+            or not all(_text(e.get(f)) for f in need[n])
             or e["mode"] not in modes
         }
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
-        return {}, [f"{CHECK_MODES_PREFIX}unreadable or malformed: {exc!r}"]
-    admitted = {n: sorted(modes[e["mode"]]) for n, e in decls.items() if n not in bad}
-    return admitted, [
-        f"{CHECK_MODES_PREFIX}{n}: needs non-empty text {', '.join(need)} and a declared mode"
-        for n in sorted(bad)
-    ]
+        return {}, {}, [f"{CHECK_MODES_PREFIX}unreadable or malformed: {exc!r}"]
+    good = {n: e for n, e in entries.items() if n not in bad}
+    admitted = {n: sorted(modes[e["mode"]]) for n, e in good.items()}
+    notes = {
+        n: (
+            f"red, outside service {e['service']}, owner {e['owner']}"
+            if e["mode"] == OUTSIDE_SERVICE_MODE
+            else f"declared {e['mode']}"
+        )
+        for n, e in good.items()
+    }
+    return (
+        admitted,
+        notes,
+        [
+            f"{CHECK_MODES_PREFIX}{n}: needs non-empty text {', '.join(need[n])} and a declared mode"
+            for n in sorted(bad)
+        ],
+    )
 
 
 class HandlerCiSummaryRegistry:
@@ -69,7 +112,7 @@ class HandlerCiSummaryRegistry:
         exclusions, ex_refusals = _resolve_exclusions(
             request.sweep_exclusions, request.sweep_exclusions_error
         )
-        check_modes, mode_refusals = _resolve_check_modes(
+        check_modes, mode_notes, mode_refusals = _resolve_check_modes(
             request.check_modes_contract,
             request.check_modes_overlay,
             request.check_modes_error,
@@ -77,5 +120,6 @@ class HandlerCiSummaryRegistry:
         return ModelCiSummaryRegistry(
             exclusions=exclusions,
             check_modes=check_modes,
+            mode_notes=mode_notes,
             refusals=[*ex_refusals, *mode_refusals],
         )

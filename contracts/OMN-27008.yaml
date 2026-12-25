@@ -1,0 +1,52 @@
+---
+schema_version: "1.0.0"
+ticket_id: "OMN-27008"
+title: "A hosted provider key save publishes a fingerprint and a set time"
+summary: "omnimarket's hosted credential publisher now sends fingerprint (sha256(value)[:8], the local path's rule) and set_at on credential-registered, so the tenant-credentials writer stores them instead of NULL. The writer's deployment (the overlay half of the ticket) is not part of this change."
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27008-hosted-save-carries-fingerprint-and-set-at"
+    statement: |-
+      A hosted provider key save publishes credential-registered carrying the key's fingerprint prefix and a set time, never its value, and the writer stores both.
+    acceptance:
+      - id: "AC1"
+        statement: |-
+          AC1: a hosted save's credential-registered event carries sha256(value)[:8] as its fingerprint and not the value, and the writer stores it -- falsifier: uv run pytest tests/test_omn26806_hosted_credential_fingerprint_set_at.py -k fingerprint -q
+      - id: "AC2"
+        statement: |-
+          AC2: a hosted save's credential-registered event carries a set time (set_at), and the writer stores it -- falsifier: uv run pytest tests/test_omn26806_hosted_credential_fingerprint_set_at.py -k set_at -q
+evidence_requirements:
+  - kind: "tests"
+    description: "The hosted-save tests pass at the head and fail at the merge base, where the event carries neither field."
+    command: "uv run pytest tests/test_omn26806_hosted_credential_fingerprint_set_at.py -q"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27008-fingerprint"
+    description: "A hosted save publishes fingerprint sha256(value)[:8] without the value, and the writer stores it; the test failed before the publisher change."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_omn26806_hosted_credential_fingerprint_set_at.py -k fingerprint -q"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC1"]
+  - id: "dod-omn27008-set-at"
+    description: "A hosted save publishes a set time, and the writer stores it; the test failed before the publisher change."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_omn26806_hosted_credential_fingerprint_set_at.py -k set_at -q"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC2"]
+  - id: "dod-omn27008-integration-proof"
+    description: "On a lab host, at the pushed sha, the hosted-save tests and the credential publisher tests run; hosted CI holds no lab bus, so only the local Done gate runs this unbound check (the lab reading is in the PR's Lab line)."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27008 --kind test -- uv run --frozen pytest tests/test_omn26806_hosted_credential_fingerprint_set_at.py tests/test_credential_publisher.py -q --no-cov'
+        cwd: "."

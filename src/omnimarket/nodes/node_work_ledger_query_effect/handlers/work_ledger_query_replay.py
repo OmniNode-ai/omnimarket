@@ -20,8 +20,10 @@ import re
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 
+from omnimarket.handlers.work_ledger_text import ledger_order_key
 from omnimarket.models.work_ledger_query import (
     EnumWorkLedgerParityStatus,
+    EnumWorkLedgerPromiseState,
     ModelWorkLedgerHoldCounts,
     ModelWorkLedgerHoldInForce,
     ModelWorkLedgerInbox,
@@ -120,6 +122,20 @@ class LedgerRow:
                 words = cell[len(key) + 1 :].split()
                 return words[0] if words else ""
         return ""
+
+
+def in_contract_order(
+    records: Iterable[ModelWorkLedgerRowRecord],
+) -> list[ModelWorkLedgerRowRecord]:
+    """Records in the one ordering contract: no sequence first by ``legacy_ordinal`` (file
+    order), then by ``ledger_seq``. A stable sort: equal keys keep the order they came in.
+
+    The markdown reader folds in arrival order, not stamp order, so a database read must
+    too: a TERMINAL that arrived before a CLAIM stamped earlier does not close it in the file.
+    """
+    return sorted(
+        records, key=lambda r: ledger_order_key(r.ledger_seq, r.legacy_ordinal)
+    )
 
 
 def parse_rows(records: Iterable[ModelWorkLedgerRowRecord]) -> list[LedgerRow]:
@@ -224,6 +240,111 @@ def _expired(until: str | None, now: datetime) -> bool:
         return False
 
 
+_HOLD_ID = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z-[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+)
+_PR_VALUE = re.compile(r"^[A-Za-z0-9_.-]+#[0-9]+$")
+
+
+def _pr_refs(row: LedgerRow, key: str) -> frozenset[str]:
+    """The ``repo#n`` handles in every ``key=`` cell, lower-cased and comma-split."""
+    return frozenset(
+        item.strip().lower()
+        for value in row.fields.get(key, [])
+        for item in value.split(",")
+        if item.strip()
+    )
+
+
+def _release_scope(release: LedgerRow) -> frozenset[str] | None:
+    """The PRs a RELEASE frees, or None when it frees the whole hold named by ``re=``.
+
+    The reader's rule (OMN-20956): only a RELEASE of a hold id that carries ``pr=`` and no
+    ``surface=`` is scoped. A scoped release naming nothing readable frees no PR.
+    """
+    if release.row_type != "RELEASE" or release.value("surface") is not None:
+        return None
+    re_value = release.token("re")
+    if re_value is None or _HOLD_ID.match(re_value) is None:
+        return None
+    if release.value("pr") is None:
+        return None
+    return frozenset(ref for ref in _pr_refs(release, "pr") if _PR_VALUE.match(ref))
+
+
+def _hold_release_state(
+    hold: LedgerRow, releases: Sequence[LedgerRow]
+) -> tuple[bool, frozenset[str]]:
+    """``(released, freed)``: a plain release ends the hold; scoped releases covering every PR
+    of the hold's own ``pr=`` list end it; otherwise they only free those PRs."""
+    hold_id = hold.token("id")
+    if hold_id is None:
+        return False, frozenset()
+    freed: set[str] = set()
+    for release in releases:
+        if release.token("re") != hold_id:
+            continue
+        scope = _release_scope(release)
+        if scope is None:
+            return True, frozenset(freed)
+        freed |= scope
+    covered = _pr_refs(hold, "pr")
+    return bool(covered) and covered <= freed, frozenset(freed)
+
+
+def _hold_standing(
+    row: LedgerRow, releases: Sequence[LedgerRow], now: datetime
+) -> tuple[str, frozenset[str]]:
+    """The one in-force rule: ``released``, ``expired`` (a surface lease past until=) or ``active``."""
+    fully, freed = _hold_release_state(row, releases)
+    if fully:
+        return "released", freed
+    if row.token("surface") and _expired(row.token("until"), now):
+        return "expired", freed
+    return "active", freed
+
+
+def _releases_by_hold(rows: Sequence[LedgerRow]) -> dict[str | None, list[LedgerRow]]:
+    releases: dict[str | None, list[LedgerRow]] = {}
+    for row in rows:
+        if row.row_type == "RELEASE":
+            releases.setdefault(row.token("re"), []).append(row)
+    return releases
+
+
+def ids_in_force(
+    rows: Sequence[LedgerRow], *, types: Iterable[str], now: datetime
+) -> frozenset[tuple[str, str, bool]]:
+    """(id, row id, partly released) of each ``types`` row neither released nor expired. The caller
+    drops the stale ones, as the ``holds`` verb does: a partly released hold is never stale."""
+    wanted = frozenset(types)
+    releases = _releases_by_hold(rows)
+    standing = [
+        (identifier, row, _hold_standing(row, releases.get(identifier, ()), now))
+        for row in rows
+        if row.row_type in wanted and (identifier := row.token("id"))
+    ]
+    return frozenset(
+        (identifier, row.record.row_id, bool(freed))
+        for identifier, row, (state, freed) in standing
+        if state == "active"
+    )
+
+
+def _hold_view(row: LedgerRow, freed: frozenset[str]) -> ModelWorkLedgerHoldInForce:
+    return ModelWorkLedgerHoldInForce(
+        hold_id=row.token("id") or "",
+        by=row.token("lane") or row.token("from") or "unknown",
+        to=row.token("to"),
+        repo=row.token("repo"),
+        pr=row.token("pr"),
+        surface=row.token("surface"),
+        until=row.token("until"),
+        freed=tuple(sorted(freed)),
+        row=row.record,
+    )
+
+
 def holds_in_force(
     rows: Sequence[LedgerRow],
     *,
@@ -233,56 +354,101 @@ def holds_in_force(
     surface: str | None = None,
     to: str | None = None,
 ) -> tuple[list[ModelWorkLedgerHoldInForce], ModelWorkLedgerHoldCounts]:
-    """The ``holds`` verb: HOLD rows with an id, no RELEASE re=<id>, not expired."""
+    """The ``holds`` verb: HOLD rows with an id, not released (fully), not expired.
+
+    A scoped RELEASE frees only the PRs it names (``freed``); the hold stands for the rest.
+    The caller splits the stale ones off (``partition_stale_holds``).
+    """
     held = [row for row in rows if row.row_type in _HOLD_TYPES]
-    releases = {row.token("re") for row in rows if row.row_type == "RELEASE"}
-    active: list[LedgerRow] = []
+    releases = _releases_by_hold(rows)
+    active: list[tuple[LedgerRow, frozenset[str]]] = []
     released = expired = legacy = 0
     for row in held:
         identifier = row.token("id")
         if not identifier:
             legacy += 1
-        elif identifier in releases:
+            continue
+        standing, freed = _hold_standing(row, releases.get(identifier, ()), now)
+        if standing == "released":
             released += 1
-        elif row.token("surface") and _expired(row.token("until"), now):
+        elif standing == "expired":
             expired += 1
         else:
-            active.append(row)
-    shown = []
-    for row in active:
-        if (
-            pr
-            and row.token("pr") != pr
-            and not (row.token("pr") is None and row.token("repo") == pr.split("#")[0])
-        ):
-            continue
+            active.append((row, freed))
+
+    def wanted(row: LedgerRow, freed: frozenset[str]) -> bool:
+        if pr:
+            named = {ref.lower() for ref in (row.token("pr") or "").split(",") if ref}
+            if pr.lower() in freed:
+                return False
+            if pr.lower() not in named and not (
+                not named and row.token("repo") == pr.split("#")[0]
+            ):
+                return False
         if repo and row.token("repo") != repo:
-            continue
+            return False
         if surface and row.token("surface") != surface:
-            continue
+            return False
         addressed = (row.token("to") or "").split(",")
-        if to and to not in addressed and "all" not in addressed:
-            continue
-        shown.append(
-            ModelWorkLedgerHoldInForce(
-                hold_id=row.token("id") or "",
-                by=row.token("lane") or row.token("from") or "unknown",
-                to=row.token("to"),
-                repo=row.token("repo"),
-                pr=row.token("pr"),
-                surface=row.token("surface"),
-                until=row.token("until"),
-                row=row.record,
-            )
-        )
+        return not (to and to not in addressed and "all" not in addressed)
+
+    shown = [_hold_view(row, freed) for row, freed in active if wanted(row, freed)]
     counts = ModelWorkLedgerHoldCounts(
-        checked=len(held), released=released, expired=expired, legacy_no_id=legacy
+        checked=len(held),
+        released=released,
+        expired=expired,
+        legacy_no_id=legacy,
     )
     return shown, counts
 
 
-def inbox(rows: Sequence[LedgerRow], lane: str) -> ModelWorkLedgerInbox:
-    """The ``inbox`` verb for one lane: MSG with no ACK, HOLD with no RELEASE."""
+def _promise_entry(
+    row: LedgerRow, needs_action: bool, now: datetime | None
+) -> ModelWorkLedgerInboxEntry:
+    """The entry of one open row, marked from a MSG's ``due=``, ``after=`` or ``until=`` cell."""
+    plain = ModelWorkLedgerInboxEntry(row=row.record, needs_action=needs_action)
+    if row.row_type != "MSG":
+        return plain
+    due = row.value("due")
+    if due:
+        try:
+            due_time = datetime.fromisoformat(due)
+        except ValueError:
+            due_time = None
+        if due_time is not None and due_time.tzinfo is not None:
+            overdue = now is not None and due_time < now
+            state = (
+                EnumWorkLedgerPromiseState.OVERDUE
+                if overdue
+                else EnumWorkLedgerPromiseState.PENDING
+            )
+            return plain.model_copy(
+                update={"due": due, "overdue": overdue, "promise": state}
+            )
+        condition = f"due={due}"
+    else:
+        condition = next(
+            (
+                f"{key}={value}"
+                for key in ("after", "until")
+                if (value := row.value(key))
+            ),
+            "",
+        )
+    if not condition:
+        return plain
+    return plain.model_copy(
+        update={
+            "promise": EnumWorkLedgerPromiseState.CONDITIONAL,
+            "condition": condition,
+        }
+    )
+
+
+def inbox(
+    rows: Sequence[LedgerRow], lane: str, now: datetime | None = None
+) -> ModelWorkLedgerInbox:
+    """The ``inbox`` verb for one lane: MSG with no ACK, HOLD with no RELEASE, overdue promises first."""
     acked = {row.token("re") for row in rows if row.row_type == "ACK"}
     released = {row.token("re") for row in rows if row.row_type == "RELEASE"}
     entries = []
@@ -295,11 +461,9 @@ def inbox(rows: Sequence[LedgerRow], lane: str) -> ModelWorkLedgerInbox:
         if row.token("id") in (acked if row.row_type == "MSG" else released):
             continue
         entries.append(
-            ModelWorkLedgerInboxEntry(
-                row=row.record,
-                needs_action=row.row_type == "HOLD" or lane in addressed,
-            )
+            _promise_entry(row, row.row_type == "HOLD" or lane in addressed, now)
         )
+    entries.sort(key=lambda entry: not entry.overdue)
     return ModelWorkLedgerInbox(lane=lane, entries=tuple(entries))
 
 
@@ -389,6 +553,8 @@ def open_claims(
                 lane=claim.lane,
                 claim=claim.row.record,
                 ticket=claim.row.cell("ticket") or claim.row.cell("tickets") or "none",
+                pr=claim.row.cell("pr") or "none",
+                plan=claim.row.cell("plan") or "none",
                 newest_row_stamp=newest.stamp,
                 newest_row_kind=newest.row_type,
                 rows=len(own),
@@ -448,6 +614,7 @@ def window_parity(
                 missing=_count(row.token("missing")),
                 extra=_count(row.token("extra")),
                 receipt_row_id=row.record.row_id,
+                exact_kinds=_parse_exact_kinds(row.token("exact_kinds")),
             )
         )
     if any(d.exact is False for d in found):
@@ -463,12 +630,63 @@ def _count(value: str | None) -> int | None:
     return int(value) if value is not None and value.isdigit() else None
 
 
+def _parse_exact_kinds(value: str | None) -> dict[str, bool]:
+    """Parse a receipt's exact_kinds cell: ``KIND:yes|no`` pairs, comma-separated."""
+    if value is None:
+        return {}
+    out: dict[str, bool] = {}
+    for pair in value.split(","):
+        pair = pair.strip()
+        if not pair:
+            continue
+        if ":" not in pair:
+            continue
+        kind, flag = pair.split(":", 1)
+        kind = kind.strip()
+        flag = flag.strip().lower()
+        if not kind or flag not in {"yes", "no"}:
+            continue
+        out[kind] = flag == "yes"
+    return out
+
+
+def kinds_complete(
+    parity: ModelWorkLedgerParity | None,
+    kinds: Sequence[str],
+    *,
+    unmeasured_days_allowed: int,
+) -> str:
+    """ "The empty string when the window's parity proves every named kind complete, else a short reason."""
+    if parity is None or not parity.days:
+        return "no_days"
+    days = parity.days
+    # A daily receipt is appended after its day ends, so only the trailing days of the
+    # window may lack one; an unmeasured day before a measured one is a hole.
+    trailing = 0
+    for day in reversed(days):
+        if day.exact is not None:
+            break
+        trailing += 1
+    unmeasured = sum(1 for d in days if d.exact is None)
+    if unmeasured > unmeasured_days_allowed or unmeasured > trailing:
+        return "unmeasured"
+    measured = [d for d in days if d.exact is not None]
+    for day in measured:
+        if not day.exact_kinds:
+            return f"no_kinds@{day.day}"
+        for kind in kinds:
+            if day.exact_kinds.get(kind.upper()) is not True:
+                return f"incomplete:{kind.upper()}@{day.day}"
+    return ""
+
+
 __all__ = [
     "FIELD_RE",
     "RULING_TYPES",
     "LedgerRow",
     "holds_in_force",
     "inbox",
+    "kinds_complete",
     "newest_per_lane",
     "open_claims",
     "parse_rows",

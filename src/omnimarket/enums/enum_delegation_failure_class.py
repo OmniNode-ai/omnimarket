@@ -67,4 +67,15 @@ class EnumDelegationFailureClass(StrEnum):
     # the customer's bill (INV-098), so it is told to them plainly and never
     # retried: no retry and no other tier of theirs can add credit to an account.
     PROVIDER_BILLING = "provider_billing"
+    # OMN-26620 Amendment 23, item 5: the provider accepted the key and still
+    # refused the account: a moderation or guardrail block, a missing
+    # subscription or plan, a suspended or restricted account, or a 403 that
+    # names none of those. Not a bad key (that is PROVIDER_AUTH_FAILED, a 401 or
+    # a documented invalid-key text), and asking again cannot change it.
+    PROVIDER_ACCOUNT_REFUSED = "provider_account_refused"
+    # OMN-27099: a request carried an ordered list of credentials for one
+    # backend and every one was refused (credit, billing, auth, or a throttle
+    # that outlasted its one retry), or none had a value. One pass, no loop;
+    # adding credit or a key is the operator's act, so it is never retried.
+    CREDENTIALS_EXHAUSTED = "credentials_exhausted"
     UNKNOWN = "unknown"

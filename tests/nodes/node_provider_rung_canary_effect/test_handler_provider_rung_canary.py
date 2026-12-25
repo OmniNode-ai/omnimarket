@@ -36,7 +36,12 @@ _COMMITTED = (
     / "configs"
     / "bifrost_delegation.yaml"
 )
-GLM_URL = "https://api.z.ai/api/coding/paas/v4/chat/completions"
+# OMN-18925: a backend bound to z.ai's Coding Plan surface is parked, so a rung the
+# canary probes cannot use it. ``GLM_URL`` is a stand-in host; the z.ai quota tests
+# use a subdomain of the z.ai host, which takes the host-wide quota rule and sits
+# outside both declared provider surfaces.
+GLM_URL = "https://glm-gateway.example.test/v4/chat/completions"
+ZAI_HOST_URL = "https://eu.api.z.ai/gateway/chat/completions"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 SENTINEL = "sk-SENTINEL-rung-canary-9f3a7c1e5b2d4086"
@@ -297,12 +302,12 @@ ZAI_1113 = {
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_ac5_zai_1310_and_1113_are_distinguished(tmp_path: Path) -> None:
-    ends = {"cloud-glm": GLM_URL}
+    ends = {"cloud-glm": ZAI_HOST_URL}
     capped = await HandlerProviderRungCanary(
-        _resolver(KEYS), FakeTransport({GLM_URL: ZAI_1310})
+        _resolver(KEYS), FakeTransport({ZAI_HOST_URL: ZAI_1310})
     ).handle(_request(_contract(tmp_path, ends)))
     unfunded = await HandlerProviderRungCanary(
-        _resolver(KEYS), FakeTransport({GLM_URL: ZAI_1113})
+        _resolver(KEYS), FakeTransport({ZAI_HOST_URL: ZAI_1113})
     ).handle(_request(_contract(tmp_path, ends)))
     [a] = [r for r in capped.rungs if r.probed]
     [b] = [r for r in unfunded.rungs if r.probed]
@@ -317,16 +322,16 @@ async def test_ac5_zai_1310_and_1113_are_distinguished(tmp_path: Path) -> None:
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_ac5_1310_with_reset_suppresses_reprobe_in_window(tmp_path: Path) -> None:
-    ends = {"cloud-glm": GLM_URL}
+    ends = {"cloud-glm": ZAI_HOST_URL}
     contract = _contract(tmp_path, ends)
     state = str(tmp_path / "state.json")
-    first = FakeTransport({GLM_URL: ZAI_1310})
+    first = FakeTransport({ZAI_HOST_URL: ZAI_1310})
     await HandlerProviderRungCanary(_resolver(KEYS), first).handle(
         _request(contract, state_path=state)
     )
     assert any(INVALID_KEY not in h["Authorization"] for _u, h in first.requests)
 
-    second = FakeTransport({GLM_URL: ZAI_1310})
+    second = FakeTransport({ZAI_HOST_URL: ZAI_1310})
     inside = await HandlerProviderRungCanary(_resolver(KEYS), second).handle(
         _request(contract, state_path=state)
     )
@@ -352,7 +357,7 @@ async def test_ac5_1310_with_reset_suppresses_reprobe_in_window(tmp_path: Path) 
 async def test_state_file_holds_no_key_material_and_is_owner_only(
     tmp_path: Path, preexisting: bool
 ) -> None:
-    ends = {"cloud-glm": GLM_URL}
+    ends = {"cloud-glm": ZAI_HOST_URL}
     state = tmp_path / "state.json"
     if preexisting:
         state.write_text("[]", encoding="utf-8")
@@ -369,7 +374,7 @@ async def test_state_file_holds_no_key_material_and_is_owner_only(
         },
     }
     await HandlerProviderRungCanary(
-        _resolver(KEYS), FakeTransport({GLM_URL: answer})
+        _resolver(KEYS), FakeTransport({ZAI_HOST_URL: answer})
     ).handle(_request(_contract(tmp_path, ends), state_path=str(state)))
 
     assert state.exists()
@@ -409,13 +414,13 @@ def test_state_field_holding_a_resolved_value_is_written_redacted(
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_1113_is_not_suppressed(tmp_path: Path) -> None:
-    ends = {"cloud-glm": GLM_URL}
+    ends = {"cloud-glm": ZAI_HOST_URL}
     contract = _contract(tmp_path, ends)
     state = str(tmp_path / "state.json")
     await HandlerProviderRungCanary(
-        _resolver(KEYS), FakeTransport({GLM_URL: ZAI_1113})
+        _resolver(KEYS), FakeTransport({ZAI_HOST_URL: ZAI_1113})
     ).handle(_request(contract, state_path=state))
-    second = FakeTransport({GLM_URL: ZAI_1113})
+    second = FakeTransport({ZAI_HOST_URL: ZAI_1113})
     await HandlerProviderRungCanary(_resolver(KEYS), second).handle(
         _request(contract, state_path=state)
     )

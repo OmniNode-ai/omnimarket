@@ -128,7 +128,9 @@ def load_owner_claim_lease_ttl(contract_path: Path | None = None) -> timedelta:
         .joinpath("contract.yaml")
         .read_text()
     )
-    contract = yaml.safe_load(text)
+    # The pure-Python loader holds the runtime event loop past the boot bound on
+    # this contract; the C loader parses the same document in milliseconds.
+    contract = yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
     return ci_red_owner_claim_ttl(
         contract.get("owner_claim_lease") if isinstance(contract, dict) else None
     )

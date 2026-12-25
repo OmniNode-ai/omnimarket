@@ -14,17 +14,20 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from omnimarket.models.model_source_read_cache import (
-    EnumSourceCacheOutcome,
     ModelSourceCacheKey,
 )
 from omnimarket.nodes.node_beta_board_effect.models.model_beta_board import (
     ModelBetaBoardRuntime,
     ModelBetaLedgerReading,
     ModelBetaProbe,
+    ModelCheckResultRead,
     ModelReadingPoint,
     ModelSourceRead,
     ModelSourceReads,
     ReadingVerdict,
+)
+from omnimarket.nodes.node_beta_board_effect.protocols import (
+    ProtocolCheckResultSource,
 )
 from omnimarket.nodes.node_reading_writer_effect.protocols import (
     ModelLedgerQuery,
@@ -37,8 +40,12 @@ from omnimarket.nodes.node_source_read_cache_effect.handlers.repo_revision impor
     cached_repo_head,
 )
 from omnimarket.nodes.node_source_read_cache_effect.handlers.schedule_revision import (
-    SLOT_STAMP,
     schedule_slot,
+)
+from omnimarket.nodes.node_source_read_cache_effect.handlers.slot_read import (
+    SlotReadShape,
+    declared_runtime_int,
+    read_through_slot,
 )
 
 CommandRunner = Callable[[Sequence[str], int], tuple[int, str, str]]
@@ -171,15 +178,17 @@ def read_probe(
     )
 
 
-def read_gateway_leg(
-    probe: ModelBetaProbe, rt: ModelBetaBoardRuntime, home: Path, now: datetime
+def read_scheduled_run(
+    probe: ModelBetaProbe,
+    rt: ModelBetaBoardRuntime,
+    bus: ModelCheckResultRead,
+    now: datetime,
 ) -> ModelSourceRead:
-    """A probe's readings from the gateway leg of its check: the ``gateway_leg`` of that check's runs in the probe node's run history.
+    """A probe's readings from the run events of its check on the bus topic the contract names: each event's ``verdict``.
 
-    Newest first. A line that is another check's, carries no verdict of ``pass`` or ``fail`` (an unmeasured leg is no reading), has an
-    event the probe excludes or has no readable time is skipped; a history that cannot be read is ``unread``, never a pass.
+    Newest first. An event that is another check's, or one the probe excludes, is skipped. A run with no ``pass`` or ``fail`` verdict
+    reads ``unknown``, so the newest run decides; a topic that cannot be read is ``unread``, never a pass.
     """
-    path = home / rt.gateway_history_relpath
 
     def unread(reason: str) -> ModelSourceRead:
         return ModelSourceRead(
@@ -190,49 +199,39 @@ def read_gateway_leg(
             reason=reason[:240],
         )
 
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as exc:
-        return unread(
-            f"the check run history cannot be read: {type(exc).__name__} {rt.gateway_history_relpath}"
-        )
+    if bus.error is not None:
+        return unread(bus.error)
     points: list[ModelReadingPoint] = []
-    for raw in text.splitlines():
-        try:
-            line = json.loads(raw)
-        except ValueError:
+    for record in bus.records:
+        if record.check_id != probe.gateway_check:
             continue
-        if not isinstance(line, dict) or line.get("check") != probe.gateway_check:
+        if probe.events and record.event not in probe.events:
             continue
-        if probe.events and str(line.get("event") or "") not in probe.events:
-            continue
-        leg = line.get("gateway_leg")
-        if leg not in ("pass", "fail"):
-            continue
-        moment = parse_moment(str(line.get("created_at") or ""))
-        if moment is None:
-            continue
+        # The probe publishes the verdict as its enum value (PASS, FAIL, NOT_MEASURED ...).
+        word = record.verdict.lower()
+        moment = record.created_at
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=UTC)
+        # A run with no pass or fail verdict (not measured, a precondition absent) is the newest run's own answer: it reads unknown,
+        # so an older pass never stands in for it.
+        verdict: ReadingVerdict = (
+            "pass" if word == "pass" else "fail" if word == "fail" else "unknown"
+        )
         points.append(
             ModelReadingPoint(
                 at=moment,
-                verdict="pass" if leg == "pass" else "fail",
-                ref=f"{probe.gateway_check} gateway leg {line.get('run_id') or ''}".strip(),
+                verdict=verdict,
+                ref=f"{probe.gateway_check} scheduled run {record.run_id}".strip(),
             )
         )
     points.sort(key=lambda p: p.at, reverse=True)
-    if (
-        points
-        and (now - points[0].at).total_seconds() > rt.gateway_reading_max_age_seconds
-    ):
-        return unread(
-            f"the newest scheduled run is older than two hours ({rt.gateway_reading_max_age_seconds} s): no current reading"
-        )
+    # Freshness is the probe's own max_age_seconds, applied when the board computes the state: an old run reads stale, not unread.
     return ModelSourceRead(
         source_id=probe.id,
         kind="gateway_leg",
         read="read",
         read_at=now,
-        reason="" if points else "no run of the check has a graded gateway leg",
+        reason="" if points else "no scheduled run of the check is on the bus",
         points=tuple(points[: rt.probe_run_limit]),
     )
 
@@ -329,6 +328,16 @@ def _encode_probe_read(value: ModelSourceRead) -> str:
     return value.model_dump_json()
 
 
+# How the shared slot read judges, stamps and marks a beta probe's read.
+_PROBE_SHAPE: SlotReadShape[ModelSourceRead] = SlotReadShape(
+    is_current=probe_read_is_current,
+    is_storable=lambda value: value.read == "read",
+    read_time=lambda value: value.read_at,
+    mark_pending=lambda value: value.model_copy(update={"pending": True}),
+    stamp=lambda value, at: value.model_copy(update={"read_at": at}),
+)
+
+
 def _read_probe_through_cache(
     probe: ModelBetaProbe,
     rt: ModelBetaBoardRuntime,
@@ -355,7 +364,10 @@ def _read_probe_through_cache(
     )
     if absent_key is not None:
         remembered = cache.lookup(
-            absent_key, ModelSourceRead.model_validate_json, usable=probe_is_missing
+            absent_key,
+            ModelSourceRead.model_validate_json,
+            usable=probe_is_missing,
+            absent=True,
         )
         if remembered is not None:
             return remembered.model_copy(update={"read_at": clock()})
@@ -370,26 +382,18 @@ def _read_probe_through_cache(
             cache.store(absent_key, fresh, _encode_probe_read)
         return fresh
 
-    def current(value: ModelSourceRead) -> bool:
-        return probe_read_is_current(value, slot)
-
-    read, outcome = cache.read(
-        ModelSourceCacheKey(
-            source_id=f"beta-probe:{probe.repository}:{probe.workflow}",
-            params_digest=ModelSourceCacheKey.digest(
-                {"limit": rt.probe_run_limit, "events": list(probe.events)}
-            ),
-            revision=slot.strftime(SLOT_STAMP),
-        ),
-        fetch,
-        _encode_probe_read,
-        ModelSourceRead.model_validate_json,
-        usable=current,
-        store_if=current,
+    read = read_through_slot(
+        cache,
+        source_id=f"beta-probe:{probe.repository}:{probe.workflow}",
+        params={"limit": rt.probe_run_limit, "events": list(probe.events)},
+        slot=slot,
+        fetch=fetch,
+        encode=_encode_probe_read,
+        decode=ModelSourceRead.model_validate_json,
+        shape=_PROBE_SHAPE,
+        now=clock,
+        recheck_seconds=declared_runtime_int("pending_recheck_seconds"),
     )
-    # A hit is current by its key (the same slot, the slot's run finished): it carries this cycle's read time.
-    if outcome == EnumSourceCacheOutcome.HIT:
-        return read.model_copy(update={"read_at": clock()})
     if absent_key is not None and probe_is_missing(read):
         cache.store(absent_key, read, _encode_probe_read)
     return read
@@ -403,6 +407,7 @@ def refresh_probes(
     clock: Callable[[], datetime],
     cache: CachedSourceReader | None = None,
     revision_run: CommandRunner | None = None,
+    check_results: ProtocolCheckResultSource | None = None,
 ) -> ModelSourceReads:
     """Refresh the probe reads one at a time, the least recently read first, inside the stage deadline.
 
@@ -420,10 +425,25 @@ def refresh_probes(
             kept[p.id].read_at if p.id in kept else datetime.min.replace(tzinfo=UTC)
         ),
     )
+    # One read of the contract's topic serves every probe naming a gateway check: no source-control round trip, so no refresh window,
+    # cache or stage deadline applies, and it is read before the deadline-bound probes so a spent deadline never leaves it unread.
+    # With no source the probe is unread, never a pass.
+    bus: ModelCheckResultRead | None = None
+    for probe in ordered:
+        if not probe.gateway_check:
+            continue
+        if bus is None:
+            bus = (
+                check_results.read(
+                    rt.check_result_topic,
+                    now - timedelta(seconds=rt.gateway_reading_window_seconds),
+                )
+                if check_results is not None
+                else ModelCheckResultRead(error="no bus source for the check results")
+            )
+        result[probe.id] = read_scheduled_run(probe, rt, bus, now)
     for probe in ordered:
         if probe.gateway_check:
-            # A local file read: no source-control round trip, so no refresh window, cache or stage deadline applies.
-            result[probe.id] = read_gateway_leg(probe, rt, home, now)
             continue
         previous = kept.get(probe.id)
         if (

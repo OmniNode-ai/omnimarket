@@ -100,4 +100,6 @@ def test_the_timer_carries_the_variable_the_floor_contract_names_for_the_ledger_
     )
     name = contract["runtime"]["ledger"]["command_env"]
     environment = timer_environment(tmp_path)
-    assert environment[name].endswith("onex ledger query --stdin")
+    assert environment[name].endswith(
+        "/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
+    )

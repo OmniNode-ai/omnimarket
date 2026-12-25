@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - DoD Evidence Binds Check Compute (OMN-20032)
+# Direct invocation only: no event bus or terminal event.
+name: "node_dod_evidence_binds_check_compute"
+lifecycle: experimental
+node_type: "COMPUTE_GENERIC"
+runtime_profiles: []
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version: "1.0.0"
+description: >-
+  Refuse, at authoring time, a new or changed dod_evidence item that binds no criterion the
+  contract lists. An item is judged when it is absent from the base version of its contract or
+  differs from the base item with the same id; it is refused when binds_ac is empty or names a
+  label no requirements acceptance id lists. An item scoped local_done_gate is unbound by design.
+  The pre-commit hook and the required lint job run the command.
+input_model:
+  name: "ModelBindsCheckRequest"
+  module: "omnimarket.nodes.node_dod_evidence_binds_check_compute.models.model_binds_check"
+  description: "The contract text now and at the base ref."
+output_model:
+  name: "ModelBindsCheckResult"
+  module: "omnimarket.nodes.node_dod_evidence_binds_check_compute.models.model_binds_check"
+  description: "The violations, one line per refused item."
+handler:
+  module: "omnimarket.nodes.node_dod_evidence_binds_check_compute.handlers.handler_dod_evidence_binds_check"
+  class: "HandlerDodEvidenceBindsCheck"
+  input_model: "omnimarket.nodes.node_dod_evidence_binds_check_compute.models.model_binds_check.ModelBindsCheckRequest"
+  output_model: "omnimarket.nodes.node_dod_evidence_binds_check_compute.models.model_binds_check.ModelBindsCheckResult"
+dependency_ownership:
+  contract_text: "Owned by the command entry point, which reads the contract file and its base version through git."
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: "The command python -m omnimarket.nodes.node_dod_evidence_binds_check_compute --base-ref REF, or direct invocation of the handler."
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_dod_evidence_binds_check_compute --base-ref REF
+    owner: OmniNode Platform Team
+descriptor:
+  node_archetype: compute
+  purity: pure
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 5000
+replay:
+  requires_validator_version: true
+  timestamp_authority: ingest_sequence
+  deterministic: true
+metadata:
+  transport_type: local
+  description: "DoD Evidence Binds Check Compute — one pure decision over a contract's text."
+  author: "OmniNode Team"
+  created: "2026-12-08"
+  tags: ['compute', 'dod-evidence']

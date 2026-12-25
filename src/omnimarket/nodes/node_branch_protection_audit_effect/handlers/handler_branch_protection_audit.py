@@ -22,6 +22,7 @@ from omnimarket.nodes.node_branch_protection_audit_effect.models import (
     ModelBranchProtectionAuditResult,
     ModelBranchProtectionFinding,
     ModelBranchProtectionLandingBranch,
+    ModelBranchProtectionRequiredContexts,
     protection_key,
     repo_key,
     review_rules_key,
@@ -122,6 +123,7 @@ class _Audit:
         self.request = request
         self.lines: list[str] = []
         self.findings: list[ModelBranchProtectionFinding] = []
+        self.required_contexts: list[ModelBranchProtectionRequiredContexts] = []
         self.total_checks = 0
         self.failures = 0
         self.noncompliant_repos: list[str] = []
@@ -399,6 +401,19 @@ class _Audit:
             self._api_response(key, branch=True)
             return
         protection = documents[key]
+        self.required_contexts.append(
+            ModelBranchProtectionRequiredContexts(
+                repo=repo,
+                branch=branch,
+                contexts=tuple(
+                    dict.fromkeys(
+                        context
+                        for context in _contexts(protection)
+                        if isinstance(context, str)
+                    )
+                ),
+            )
+        )
         self._check_reviews(repo, branch)
         if branch == "main" and repo in self.request.policy.release_synced_main_repos:
             self._check_release_synced_main(repo, protection)
@@ -742,6 +757,8 @@ class _Audit:
             findings=tuple(self.findings),
             noncompliant_repos=tuple(self.noncompliant_repos),
             report="\n".join(self.lines) + "\n",
+            required_contexts=tuple(self.required_contexts),
+            audited_at=self.request.audited_at,
         )
 
 

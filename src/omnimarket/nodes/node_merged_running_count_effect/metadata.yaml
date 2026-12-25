@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 name: node_merged_running_count_effect
 version: "1.0.0"
-description: Reads the merges, adoption rows, the dev lane's lab-pass receipt, host table and placement read, and calls the merged-and-running count compute node
+description: Reads the merges, adoption rows, the dev lane's lab-pass receipt, host table and placement read, and calls the merged-and-running count compute node. Use --snapshot for the underlying evidence with the count.
 omnibase_core_compat: ">=0.47.28,<0.48.0"
 entry_points:
   onex.nodes:
@@ -18,6 +18,7 @@ dependencies:
   - pydantic>=2.11.0
   - pyyaml
   - omnibase_core
+  - omnibase_infra
   - node_merged_running_count_compute
   - node_work_ledger_reader_effect
 authors: [OmniNode Team]

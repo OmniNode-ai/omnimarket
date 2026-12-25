@@ -18,6 +18,9 @@ description: >-
   rolling ledger text and returns one MISSING goal-scope-stale line when the overlay's ruling_date is older than
   the newest RULING row carrying kind=goal; an unreadable ruling_date or ledger prints UNKNOWN goal-scope-stale
   and a ledger with no goal RULING row prints a NOTE, never a silent pass.
+  A third operation, check_goal_ruling_admission (OMN-18255), is handed the ledger text and the goal rule's
+  ticket_roots and returns one MISSING goal-ruling-unadmitted line per goal RULING row whose ticket= cell is no
+  root, so a new goal cannot leave its tickets kept out as unlisted.
 
   OMN-26316. Nothing published the request topic and nothing scheduled the node, so the merged node never
   ran on dev. The trigger is a schedule on the runtime tick (config.throughput_goal_check.schedule), the
@@ -50,6 +53,13 @@ handler_routing:
         module: omnimarket.nodes.node_throughput_goal_check_compute.handlers.handler_goal_scope_stale
       input_model: omnimarket.nodes.node_throughput_goal_check_compute.models.model_goal_scope_stale.ModelGoalScopeStaleRequest
       output_model: omnimarket.nodes.node_throughput_goal_check_compute.models.model_goal_scope_stale.ModelGoalScopeStaleResult
+    - operation: check_goal_ruling_admission
+      topic: onex.cmd.omnimarket.throughput-goal-check-requested.v1
+      handler:
+        name: HandlerGoalRulingAdmission
+        module: omnimarket.nodes.node_throughput_goal_check_compute.handlers.handler_goal_ruling_admission
+      input_model: omnimarket.nodes.node_throughput_goal_check_compute.models.model_goal_ruling_admission.ModelGoalRulingAdmissionRequest
+      output_model: omnimarket.nodes.node_throughput_goal_check_compute.models.model_goal_ruling_admission.ModelGoalRulingAdmissionResult
     # OMN-26316: the schedule's entry, scoped to the tick topic so no entry spans the command and
     # intent categories.
     - operation: throughput_goal_check.scheduled_fire

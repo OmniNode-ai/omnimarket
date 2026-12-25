@@ -34,6 +34,10 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct Python invocation by the session-start and way-of-working skills with the session's identity claims.
+  # The skills call it in process at session start; it never runs on a timer.
+  on_demand:
+    command: the session-start and way-of-working skills call the front door handlers in process with the session's identity claims
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: compute
   purity: effectful  # reads the team identity overlay and the preflight receipt; runs the preflight runner and onex-ledger; writes session files

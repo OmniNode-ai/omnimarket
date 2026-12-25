@@ -50,10 +50,12 @@ class HandlerDelegateCli:
             )
         except subprocess.TimeoutExpired:
             return ModelDelegateCliRun(state=EnumDelegateCliState.TIMED_OUT)
-        except OSError:
+        except (OSError, ValueError):
+            # ValueError: a NUL in the prompt cannot be a process argument.
             return ModelDelegateCliRun(state=EnumDelegateCliState.NOT_STARTED)
         return ModelDelegateCliRun(
             state=EnumDelegateCliState.EXITED,
             exit_code=proc.returncode,
             stdout=proc.stdout,
+            stderr=proc.stderr,
         )

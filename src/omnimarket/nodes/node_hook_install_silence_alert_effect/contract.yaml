@@ -1,0 +1,77 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_hook_install_silence_alert_effect
+contract_name: node_hook_install_silence_alert_effect
+node_name: node_hook_install_silence_alert_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+description: >
+  Feeds node_hook_install_emission_compute. On the runtime heartbeat, at most once per check_interval_seconds of its
+  overlay, it reads hook events per host, actor and time from the claude_hook_events projection and each owned
+  install's last session from the ledger lane rows (CLAIM rows naming host= and actor=, with model= identifying
+  the tool for a script:onex-remote-lane executor), judges, and hands the
+  judge's alert_text to the existing lab alarm delivery effect. An install that ran a session and emitted nothing for
+  quiet_minutes raises one alert naming host and tool; a known-good fleet delivers an OK that clears its episodes; an
+  unreadable projection or ledger is an alarm of its own naming the source. The installs we own, the required event
+  kinds and the windows are settings of the settings store (the contract carries the defaults); nothing is scheduled by hand.
+handler:
+  module: omnimarket.nodes.node_hook_install_silence_alert_effect.handlers.handler_hook_install_silence_alert
+  class: HandlerHookInstallSilenceAlert
+  input_model: omnimarket.nodes.node_hook_install_silence_alert_effect.models.model_hook_install_silence.ModelHookInstallSilenceTrigger
+  output_model: omnimarket.nodes.node_hook_install_silence_alert_effect.models.model_hook_install_silence.ModelHookInstallSilenceResult
+input_model: omnimarket.nodes.node_hook_install_silence_alert_effect.models.model_hook_install_silence.ModelHookInstallSilenceTrigger
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: hook_install_silence_alert
+      handler:
+        name: HandlerHookInstallSilenceAlert
+        module: omnimarket.nodes.node_hook_install_silence_alert_effect.handlers.handler_hook_install_silence_alert
+      handler_module: omnimarket.nodes.node_hook_install_silence_alert_effect.handlers.handler_hook_install_silence_alert
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  runtime_profiles: [effects]
+  side_effects: [projection-read, ledger-read, alarm-delivery]
+reads_source:
+  binding_ref: omninode_runtime_service
+  dsn_env: OMNINODE_INTERNAL_DB_URL
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.platform.node-heartbeat.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.platform.node-heartbeat.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.hook-install-silence-checked.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.hook-install-silence-checked.v1, operation: DESCRIBE}
+# Settings live in the settings store (read through node_overlay_store_read_effect; set with node_overlay_setting_set_effect), never in a
+# file. ``defaults`` are the values the node needs to start when the store holds no record of it. The machines we own are the store's.
+overlay:
+  required: false
+  id: node_hook_install_silence_alert_effect
+  document_model: omnimarket.nodes.node_hook_install_silence_alert_effect.models.model_hook_install_silence.ModelHookInstallSilenceOverlay
+  defaults:
+    installs: []
+    required_kinds:
+      - {kind: session_start, hook_event_names: [SessionStart]}
+      - {kind: tool_use, hook_event_names: [PostToolUse]}
+      - {kind: stop, hook_event_names: [Stop]}
+    lookback_minutes: 240
+    quiet_minutes: 30
+    check_interval_seconds: 300
+terminal_event: onex.evt.omnimarket.hook-install-silence-checked.v1
+event_bus:
+  subscribe_topics:
+    - onex.evt.platform.node-heartbeat.v1
+  publish_topics:
+    - onex.evt.omnimarket.hook-install-silence-checked.v1
+metadata:
+  ticket: OMN-26658
+  transport_type: database
+# Explicit SINK declaration (contract topic graph closure): the per-check result
+# leaves the ONEX node graph here; the alert itself goes through the lab alarm delivery effect.
+externally_consumed_topics:
+  - onex.evt.omnimarket.hook-install-silence-checked.v1

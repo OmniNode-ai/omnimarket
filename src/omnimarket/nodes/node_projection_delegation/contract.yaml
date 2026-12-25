@@ -82,6 +82,15 @@ handler_routing:
         name: DelegationProjectionWriter
         module: omnimarket.nodes.node_projection_delegation.handlers.handler_runtime_writer
       handler_module: omnimarket.nodes.node_projection_delegation.handlers.handler_runtime_writer
+    # OMN-27474 AC5: the run's command carries the only copy of its prompt. The
+    # writer holds it in memory for the terminal and writes no row for it.
+    - topic: onex.cmd.omnibase-infra.delegation-request.v1
+      message_category: command
+      operation: delegation_projection_writer
+      handler:
+        name: DelegationProjectionWriter
+        module: omnimarket.nodes.node_projection_delegation.handlers.handler_runtime_writer
+      handler_module: omnimarket.nodes.node_projection_delegation.handlers.handler_runtime_writer
     - topic: onex.evt.omnibase-infra.quality-gate-result.v1
       message_category: event
       operation: delegation_projection_writer
@@ -162,6 +171,13 @@ terminal_event: onex.evt.omnimarket.projection-delegation-applied.v1
 # that marked it, and the runner drains it when the runtime closes the writer.
 aggregate_republish:
   coalesce_window_ms: 3000
+
+# The local SQLite store (SqliteDatabaseAdapter, the standalone CLI's projection
+# target). Every first open and row write is its own fsynced transaction, so on a
+# loaded disk eight writers arriving together wait past sqlite3's 5 s default and
+# lose their rows to "database is locked". A writer waits this long instead.
+local_store:
+  busy_timeout_ms: 30000
 
 # Golden path: delegation chain (terminal event -> delegation_events table)
 golden_path:
@@ -329,6 +345,15 @@ db_io:
       migration: "0067_delegation_daily_view.sql"
       access: read
       role: aggregate_daily
+    # OMN-26623. A SQL VIEW over delegation_events: the weekly delegation-quality cells, one row per tenant.
+    # Declared for the same reason as the views above, and it inherits delegation_events'
+    # row-level security the same way.
+    - name: projection_delegation_quality_weekly
+      database_ref: application
+      schema: public
+      migration: "0070_delegation_quality_weekly_view.sql"
+      access: read
+      role: aggregate_quality_weekly
 
 event_bus:
   subscribe_topics:
@@ -349,6 +374,8 @@ event_bus:
     - onex.evt.omnimarket.delegate-skill-failed.v1
     - onex.evt.omnibase-infra.delegation-completed.v1
     - onex.evt.omnibase-infra.delegation-failed.v1
+    # OMN-27474 AC5: held in memory for the terminal's prompt_text; no row.
+    - onex.cmd.omnibase-infra.delegation-request.v1
     # OMN-20164: acceptance emits only the deterministic quality-gate result.
     # Judge-verdict history remains readable in its existing table and exposure,
     # but there is no subscription to the retired gate event.
@@ -367,6 +394,7 @@ event_bus:
     - onex.snapshot.projection.delegation.judge-verdicts.v1  # onex-topic-allow: projection snapshot topic
     - onex.snapshot.projection.delegation.budget-state.v1  # onex-topic-allow: projection snapshot topic
     - onex.snapshot.projection.delegation.daily.v1  # onex-topic-allow: projection snapshot topic
+    - onex.snapshot.projection.delegation.quality-weekly.v1  # onex-topic-allow: projection snapshot topic
   # OMN-13548 (D-03): malformed inbound events (ValidationError / missing required
   # fields) are routed here as a DURABLE failure signal carrying the offending
   # envelope + correlation_id, instead of being logged + dropped silently.
@@ -385,6 +413,7 @@ externally_consumed_topics:
   - onex.snapshot.projection.delegation.judge-verdicts.v1  # onex-topic-allow: projection snapshot topic
   - onex.snapshot.projection.delegation.budget-state.v1  # onex-topic-allow: projection snapshot topic
   - onex.snapshot.projection.delegation.daily.v1  # onex-topic-allow: projection snapshot topic
+  - onex.snapshot.projection.delegation.quality-weekly.v1  # onex-topic-allow: projection snapshot topic
   - onex.evt.omnimarket.projection-delegation-applied.v1
 
 projection_api:
@@ -471,6 +500,11 @@ projection_api:
         - quality_gate_passed
         - quality_gate_detail
         - latency_ms
+        # OMN-27474 AC4: a cloud run's canonical terminal stores its model
+        # call time here only (latency_ms stays NULL), so Workflow and
+        # Delegation Evidence read Model call time from this column when
+        # latency_ms is empty. Duration stays execution_ms, the whole run.
+        - delegation_latency_ms
         - tokens_input
         - tokens_output
         - context_pack_hash
@@ -524,6 +558,8 @@ projection_api:
         - requested_model
         - queue_wait_ms
         - execution_ms
+        # OMN-18534: the terminal's total inference calls (migration 0069).
+        - turn_count
         # OMN-18140: the tenant identity this row belongs to, and the durable
         # writer attestation stamped by the database itself (migration 0038).
         # `tenant_id` is the declared `tenant_column` below, so the model
@@ -1217,15 +1253,61 @@ projection_api:
         - snapshot_grain
         - tenant_id
       tenant_column: tenant_id
+      # OMN-26623 deleted the `consumers: none` opt-out. omnidash@bb23d514 added
+      # local-page:overview.page.yaml, which reads
+      # onex.snapshot.projection.delegation.daily.v1; the OMN-17199 validator now
+      # resolves a real reader and fails `stale_opt_out` on the opt-out standing
+      # over it.
+    # OMN-26623
+    # the delegation-quality weekly cells
+    # SINGLETON AGGREGATE, one row per tenant from the SQL view projection_delegation_quality_weekly over delegation_events, whose cells list holds every ISO week, task type and first-rung model with runs, first-try passes and moves down the chain
+    # a week with no runs is served with runs 0 and null rates, never 0
+    # keyed and republished like delegation.daily.v1
+    - topic: onex.snapshot.projection.delegation.quality-weekly.v1 # onex-topic-allow: projection snapshot topics use onex.snapshot.* prefix by convention
+      topic_config:
+        kafka_config:
+          "cleanup.policy": "compact"
+      key_grain: "mutable"
+      table: projection_delegation_quality_weekly
+      schema: public
+      columns:
+        - tenant_id
+        - cells
+        - total_runs
+        - latest_projection_updated_at
+      json_columns:
+        - cells
+      freshness_column: latest_projection_updated_at
+      cursor_column: latest_projection_updated_at
+      limit: 1
+      bus_backed: true
+      key_columns:
+        - snapshot_grain
+        - tenant_id
+      tenant_column: tenant_id
       consumers: none
       consumers_reason: >-
-        No Omnidash component placed on a shipped dashboard layout and no typed
-        status-page backend reader reads this daily aggregate yet. The change
-        that adds that reader deletes this opt-out and the
-        exposure-reader-coverage gate then checks the reader.
+        The omnidash delegation-quality section that reads this exposure lands with the same
+        ticket but is not yet in the omnidash release omnibase_infra pins. The change that
+        moves that pin deletes this opt-out and the exposure-reader-coverage gate then checks the reader.
+
+# OMN-26623: the runtime principal publishes the weekly delegation-quality snapshot (OMN-24005 coverage).
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      # OMN-27474 AC5: the writer reads the run's command to hold its prompt for the terminal row.
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnibase-infra.delegation-request.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnibase-infra.delegation-request.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.snapshot.projection.delegation.quality-weekly.v1, operation: WRITE}  # onex-topic-allow: projection snapshot topics use onex.snapshot.* prefix by convention
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.snapshot.projection.delegation.quality-weekly.v1, operation: DESCRIBE}  # onex-topic-allow: projection snapshot topics use onex.snapshot.* prefix by convention
 
 metadata:
   transport_type: kafka
+  # OMN-27474 AC5: the run's command is consumed only to hold its prompt for the
+  # terminal; it never writes a delegation_events row, so it closes no golden
+  # chain here (node_golden_chain_sweep reachability reads this list).
+  golden_chain_non_closing_topics:
+    - onex.cmd.omnibase-infra.delegation-request.v1
   demo_path: true  # OMN-12777: demo-path topic coherence gate scope marker
   # Projection-API exposure topics declared here so the topic gate can verify
   # each widget topic has a producing node. These snapshot topics are written
@@ -1240,6 +1322,7 @@ metadata:
     - onex.snapshot.projection.delegation.judge-verdicts.v1  # onex-topic-allow: projection snapshot topic
     - onex.snapshot.projection.delegation.budget-state.v1  # onex-topic-allow: projection snapshot topic
     - onex.snapshot.projection.delegation.daily.v1  # onex-topic-allow: projection snapshot topic
+    - onex.snapshot.projection.delegation.quality-weekly.v1  # onex-topic-allow: projection snapshot topic
 
 # OMN-22664 (one-runtime plan T10, under OMN-21288): when the fold moves this
 # writer from its own container into the runtime, the runtime's consumer groups

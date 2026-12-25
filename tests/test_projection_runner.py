@@ -366,11 +366,19 @@ class TestFailLoudOffsetCommit:
         """
         import inspect
 
+        from omnimarket.handlers import projection_consumer_builder as builder_module
         from omnimarket.projection import runner as runner_module
 
-        source = inspect.getsource(runner_module.BaseProjectionRunner.run)
-        assert "enable_auto_commit=False" in source
-        assert "enable_auto_commit=True" not in source
+        # run() builds its consumer through the shared builder, so the builder
+        # holds the kwargs; run() must route through it and never re-enable
+        # auto-commit itself.
+        run_source = inspect.getsource(runner_module.BaseProjectionRunner.run)
+        assert "build_projection_consumer(" in run_source
+        assert "enable_auto_commit=True" not in run_source
+        builder_source = inspect.getsource(builder_module)
+        assert '"enable_auto_commit": False' in builder_source
+        assert "enable_auto_commit=True" not in builder_source
+        assert '"enable_auto_commit": True' not in builder_source
 
 
 class TestReadinessHealthServer:

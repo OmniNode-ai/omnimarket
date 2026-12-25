@@ -4,7 +4,7 @@
 
 The unit passes ``--omni-home`` and ``--state-dir``. The overlay names the clone of the overlay home (relative to
 the registry root), the branch that clone must sit at the head of, and the overlays to load. A clone that is not
-at the head of that branch loads nothing and the tick exits non-zero: the store is never filled from a stale or
+at the head of that branch after the tick has fetched and fast-forwarded it loads nothing and the tick exits non-zero: the store is never filled from a stale or
 side branch, which is what the hand-started transient timer this unit replaces did.
 
 The tick publishes when the overlay home's branch has moved past the revision of the last load, and otherwise only to
@@ -33,6 +33,7 @@ from typing import Any
 
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
+from omnimarket.handlers.clone_fast_forward_script import HOST_SCRIPT
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     load_structured_overlay,
@@ -41,10 +42,14 @@ from omnimarket.models.overlay_store import (
     ModelOverlayAssertion,
     ModelOverlayAssertionCheck,
     ModelOverlayAssertionStaleAlarm,
+    ModelOverlayStoreLoadBatch,
     ModelOverlayStoreLoadOverlay,
 )
 from omnimarket.nodes.node_overlay_assertion_stale_compute.handlers import (
     HandlerOverlayAssertionStale,
+)
+from omnimarket.nodes.node_overlay_store_load_effect.handlers import (
+    OverlayLoadInterruptedError,
 )
 from omnimarket.nodes.node_overlay_store_load_effect.runtime_overlay_store_load import (
     NODE,
@@ -56,6 +61,8 @@ EXIT_REFUSED = 65
 EXIT_STALE_CLONE = 66
 EXIT_BUS = 69
 _GIT_TIMEOUT_S = 30
+# The fetch and fast-forward stand inside the contract's deadline with room for the load that follows.
+_SYNC_TIMEOUT_S = 30
 # An unchanged overlay is asserted again after this long, so readers' ages keep resetting while the loader is alive.
 REASSERT_AFTER_S = 3600
 _LAST_LOAD_FILE = "last-load.json"
@@ -70,6 +77,30 @@ def _git(clone: Path, *argv: str) -> subprocess.CompletedProcess[str]:
         timeout=_GIT_TIMEOUT_S,
         env=scrub_git_location_env(os.environ),
     )
+
+
+def bring_clone_to_origin(clone: Path, branch: str) -> None:
+    """Fetch the branch and fast-forward the clone to it, so a merged change of the overlay home reaches the store (OMN-26966).
+
+    A tracked file edited in place is backed up as a patch and the clone then holds origin, which is what the
+    check below asks of it. A fetch that fails is a reading, not a failed tick: the check judges the clone as it stands."""
+    try:
+        done = subprocess.run(
+            ["sh", "-c", HOST_SCRIPT, "sh", str(clone), branch],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=_SYNC_TIMEOUT_S,
+            env=scrub_git_location_env(os.environ),
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        sys.stderr.write(
+            f"{NODE}: clone not brought to origin: {type(exc).__name__}: {exc}\n"
+        )
+        return
+    for line in done.stdout.splitlines():
+        if line.startswith(("MESSAGE=", "STATE=FETCH_FAILED")):
+            sys.stderr.write(f"{NODE}: {line}\n")
 
 
 def clone_state(clone: Path, branch: str) -> dict[str, str]:
@@ -138,6 +169,35 @@ def _unchanged(
         if (now - asserted).total_seconds() >= REASSERT_AFTER_S:
             return False
     return True
+
+
+def _keep_loaded(
+    state_dir: Path,
+    held: dict[str, dict[str, str]],
+    batch: ModelOverlayStoreLoadBatch,
+    now: datetime,
+) -> list[dict[str, Any]]:
+    """Record each load that went out as its overlay's assertion, however the run ended, and return the loads as rows.
+
+    A run that recorded nothing when it failed at its last overlay sent every overlay before it again on every tick: 23 loads
+    each five minutes in place of 23 an hour, for 14 hours (measured 2026-12-22, OMN-26636)."""
+    loaded = [result.model_dump(mode="json") for result in batch.results]
+    if loaded:
+        # A refused id keeps the assertion it had, so its age keeps growing until it loads again.
+        held.update(
+            {
+                row["overlay_id"]: {
+                    "source_ref": row["source_ref"],
+                    "digest": row["digest"],
+                    "asserted_at": now.isoformat(),
+                }
+                for row in loaded
+            }
+        )
+        _write_atomically(state_dir / _LAST_LOAD_FILE, json.dumps(held, sort_keys=True))
+    for row in loaded:
+        sys.stdout.write(json.dumps(row, sort_keys=True) + "\n")
+    return loaded
 
 
 def _stale_alarms(
@@ -210,8 +270,9 @@ def main(argv: list[str] | None = None) -> int:
     # A tick run in-process must not leave the process-ending timer armed.
     try:
         try:
+            # The loader fills the store: its own overlay is a bootstrap pointer, read from the file only.
             overlay = load_structured_overlay(
-                NODE, ModelOverlayStoreLoadOverlay, os.environ
+                NODE, ModelOverlayStoreLoadOverlay, os.environ, store=None
             )
         except NodeOverlayError as exc:
             sys.stderr.write(f"{NODE}: {exc}\n")
@@ -222,6 +283,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             return EXIT_REFUSED
         clone = args.registry_root / overlay.clone_relpath
+        bring_clone_to_origin(clone, overlay.clone_branch)
         state = clone_state(clone, overlay.clone_branch)
         reason = stale_reason(state, overlay.clone_branch)
         if reason is not None:
@@ -265,38 +327,26 @@ def main(argv: list[str] | None = None) -> int:
             except (
                 Exception
             ) as exc:  # a broker that does not answer is a reading, not a crash
-                sys.stderr.write(f"{NODE}: bus: {type(exc).__name__}: {exc}\n")
+                reason = f"{type(exc).__name__}: {exc}"
+                if isinstance(exc, OverlayLoadInterruptedError):
+                    reason = str(exc)
+                    loaded = _keep_loaded(args.state_dir, held, exc.batch, now)
+                sys.stderr.write(f"{NODE}: bus: {reason}\n")
                 failed = _raise_alarms(overlay, ids, args.state_dir, now)
                 _record(
                     args.state_dir,
                     {
-                        "loaded": [],
-                        "refused": f"bus: {exc}",
+                        "loaded": loaded,
+                        "refused": f"bus: {reason}",
                         "alarms": _alarm_rows(failed),
                         **state,
                     },
                 )
                 return EXIT_BUS
-            loaded = [result.model_dump(mode="json") for result in batch.results]
+            loaded = _keep_loaded(args.state_dir, held, batch, now)
             refused = {r.overlay_id: r.reason for r in batch.refused}
-            for row in loaded:
-                sys.stdout.write(json.dumps(row, sort_keys=True) + "\n")
             for overlay_id, reason in refused.items():
                 sys.stderr.write(f"{NODE}: refused {overlay_id}: {reason}\n")
-            # A refused id keeps the assertion it had, so its age keeps growing until it loads again.
-            held.update(
-                {
-                    row["overlay_id"]: {
-                        "source_ref": row["source_ref"],
-                        "digest": row["digest"],
-                        "asserted_at": now.isoformat(),
-                    }
-                    for row in loaded
-                }
-            )
-            _write_atomically(
-                args.state_dir / _LAST_LOAD_FILE, json.dumps(held, sort_keys=True)
-            )
         alarms = _raise_alarms(overlay, ids, args.state_dir, now)
         _record(
             args.state_dir,

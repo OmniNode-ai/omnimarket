@@ -1,0 +1,78 @@
+---
+name: projection_required_contexts
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: reducer
+node_version: {major: 1, minor: 0, patch: 0}
+input_model: omnimarket.nodes.node_projection_required_contexts.models.model_required_contexts_rows.ModelRequiredContextsAuditEvent
+description: >
+  OMN-26316. Keeps the newest required status-check contexts per repository and
+  branch, folded from the branch-protection audit event. Readers ask the read
+  node (node_required_contexts_read_compute); no file on one host feeds them.
+  The newest audited_at wins: a redelivery or an older audit is refused in the
+  upsert WHERE.
+
+handler:
+  module: omnimarket.nodes.node_projection_required_contexts.handlers.handler_required_contexts_writer
+  class: RequiredContextsProjectionWriter
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    # Only the writer is routed; it calls the pure fold in process (rule 7a).
+    - operation: required_contexts_projection_writer
+      handler:
+        name: RequiredContextsProjectionWriter
+        module: omnimarket.nodes.node_projection_required_contexts.handlers.handler_required_contexts_writer
+      handler_module: omnimarket.nodes.node_projection_required_contexts.handlers.handler_required_contexts_writer
+
+terminal_event: onex.evt.omnimarket.projection-required-contexts-applied.v1
+
+golden_path:
+  - "node_branch_protection_audit_effect publishes the audit event with each audited branch's required contexts and its audited_at"
+  - "This reducer folds the event into one row per repository and branch"
+  - "The writer upserts each row, refusing an audited_at not newer than the stored one in the conflict arm's WHERE"
+  - "Emit projection-applied event to onex.evt.omnimarket.projection-required-contexts-applied.v1"
+
+dod_evidence:
+  - test: tests/nodes/node_projection_required_contexts/test_required_contexts_projection.py::test_an_older_audit_never_replaces_a_newer_row
+    description: "an out-of-order pair: the older audited_at is refused by the upsert WHERE"
+  - test: tests/nodes/node_required_contexts_read_compute/test_required_contexts_read.py::test_a_lab_host_with_no_file_gets_the_required_contexts_from_the_projection
+    description: "a host with no required-contexts file gets the contexts from the projection"
+  - test: tests/nodes/node_required_contexts_read_compute/test_required_contexts_read.py::test_an_unknown_repository_refuses_by_name
+    description: "an unknown repository is refused by name"
+
+# The db_io block, the create and grant migrations and the relation-inventory entry for omninode_internal.required_contexts
+# land with the omnibase_infra topology entry that lists the table for omninode_runtime: the runtime's projection binding
+# refuses a db_io table its topology profile does not list, which fails every contract load in this repository.
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.branch-protection-audited.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.branch-protection-audited.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.projection-required-contexts-applied.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.projection-required-contexts-applied.v1, operation: DESCRIBE}
+      # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.snapshot.projection.required-contexts.v1, operation: WRITE}
+      # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.snapshot.projection.required-contexts.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.dlq.omnimarket.projection-required-contexts-malformed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.dlq.omnimarket.projection-required-contexts-malformed.v1, operation: DESCRIBE}
+
+event_bus:
+  subscribe_topics:
+    - onex.evt.omnimarket.branch-protection-audited.v1
+  publish_topics:
+    - onex.evt.omnimarket.projection-required-contexts-applied.v1
+    # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+    - onex.snapshot.projection.required-contexts.v1
+  dlq_topics:
+    - onex.dlq.omnimarket.projection-required-contexts-malformed.v1
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.projection-required-contexts-applied.v1
+  # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+  - onex.snapshot.projection.required-contexts.v1
+
+metadata:
+  transport_type: kafka

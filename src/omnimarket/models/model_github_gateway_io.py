@@ -23,6 +23,8 @@ from pydantic import (
     model_validator,
 )
 
+from omnimarket.models.model_gateway_node_skew import GatewayNotFoundError
+
 
 class EnumGithubGatewayOperation(StrEnum):
     """The read operations this gateway supports.
@@ -306,9 +308,12 @@ class ModelGithubGatewayRequest(BaseModel):
         ):
             raise ValueError("artifact_id is read only by the artifacts operation.")
         if self.operation is EnumGithubGatewayOperation.REPO_FILE:
-            if self.head_sha is None or self.file_path is None:
+            if self.file_path is None or (self.head_sha is None) == (
+                self.branch is None
+            ):
                 raise ValueError(
-                    "operation 'repo_file' requires head_sha and file_path to be set."
+                    "operation 'repo_file' requires file_path and exactly one of "
+                    "head_sha and branch to be set."
                 )
             if self.file_path.startswith("/") or ".." in self.file_path.split("/"):
                 raise ValueError(
@@ -333,6 +338,16 @@ class ModelGithubGatewayRequest(BaseModel):
             and self.step is None
         ):
             raise ValueError("length_bytes needs offset_bytes or step.")
+        if (
+            self.length_bytes is not None
+            and self.step is not None
+            and self.offset_bytes is None
+            and "tail_bytes" in self.model_fields_set
+        ):
+            raise ValueError(
+                "a step read takes tail_bytes (its last bytes) or length_bytes "
+                "(its first bytes), not both."
+            )
         return self
 
 
@@ -400,6 +415,7 @@ class ModelOpenPrSummary(BaseModel):
     is_draft: bool
     merge_state_status: str
     review_decision: str | None = None
+    head_ref: str
 
 
 class ModelOpenPrsResult(BaseModel):
@@ -555,6 +571,12 @@ class ModelRunJob(BaseModel):
     completed_at: str | None = None
     html_url: str | None = None
     steps: list[ModelJobStep] = Field(default_factory=list)
+    labels: list[str] = Field(
+        default_factory=list, description="The runner labels the job asks for."
+    )
+    created_at: str | None = Field(
+        default=None, description="When GitHub created the job, so when it queued."
+    )
 
 
 class ModelRunJobsResult(_ModelBoundedList):
@@ -868,14 +890,17 @@ class ModelCodeScanningAlertsResult(_ModelBoundedList):
 
     A repository with no analysis for the ref, with scanning off, or whose token
     cannot read alerts is an ``available=False`` answer that names the reason; it
-    is not an error and it carries no alerts.
+    is not an error and it carries no alerts. Any other failed GitHub answer, or
+    no answer, is an ``available=False`` answer with reason ``transport_failure``.
     """
 
     operation: Literal["code_scanning_alerts"] = "code_scanning_alerts"
     repo: str
     ref: str
     available: bool
-    unavailable_reason: Literal["no_analysis", "not_enabled", "forbidden"] | None = None
+    unavailable_reason: (
+        Literal["no_analysis", "not_enabled", "forbidden", "transport_failure"] | None
+    ) = None
     alerts: list[ModelCodeScanningAlert] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -1004,6 +1029,55 @@ class ModelOpenPrFactsResult(_ModelBoundedList):
     prs: list[ModelOpenPrFact] = Field(default_factory=list)
 
 
+class ModelNotFoundResult(BaseModel):
+    """The read's subject does not exist: GitHub answered HTTP 404 (OMN-27042).
+
+    An expected answer (a job log not cached, a run that is gone, a workflow that does
+    not exist), terminalized on read-completed like any other result. The gateway raises
+    only for transport failures and 5xx.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    operation: Literal["not_found"] = "not_found"
+    outcome: Literal["not_found"] = "not_found"
+    http_status: int = Field(..., description="The HTTP status GitHub answered (404).")
+    requested_operation: str = Field(
+        ..., description="The gateway operation whose read found nothing."
+    )
+    repo: str
+    name: str = Field(
+        ...,
+        description="What was not found: the workflow name, or the run or job log named by id.",
+    )
+    detail: str = Field(default="", description="The failure text, for a reader.")
+
+
+class ModelRateLimitedResult(BaseModel):
+    """GitHub refused the read for quota: HTTP 429, or 403 with no calls left (OMN-26674).
+
+    An expected answer, terminalized like any other result so a caller backs off for
+    ``retry_after_seconds`` instead of reading a fault. A plain 403 and a 5xx still raise.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    operation: Literal["rate_limited"] = "rate_limited"
+    outcome: Literal["rate_limited"] = "rate_limited"
+    http_status: int = Field(..., description="The HTTP status GitHub answered.")
+    requested_operation: str = Field(
+        ..., description="The gateway operation the quota refused."
+    )
+    repo: str
+    retry_after_seconds: int | None = Field(
+        default=None, description="GitHub's retry-after header, when it sent one."
+    )
+    remaining: int | None = Field(
+        default=None, description="GitHub's x-ratelimit-remaining header, when sent."
+    )
+    detail: str = Field(default="", description="The failure text, for a reader.")
+
+
 GithubGatewayResult = Annotated[
     ModelPrStatusResult
     | ModelCiChecksResult
@@ -1026,7 +1100,9 @@ GithubGatewayResult = Annotated[
     | ModelRepoFileResult
     | ModelCodeScanningAlertsResult
     | ModelPrReviewThreadsResult
-    | ModelOpenPrFactsResult,
+    | ModelOpenPrFactsResult
+    | ModelNotFoundResult
+    | ModelRateLimitedResult,
     Field(discriminator="operation"),
 ]
 
@@ -1042,6 +1118,16 @@ class ModelGithubGatewayResponse(BaseModel):
 
     correlation_id: UUID
     result: GithubGatewayResult
+
+
+def require_found(result: GithubGatewayResult) -> GithubGatewayResult:
+    """Return the result, or raise GatewayNotFoundError for a not_found answer (OMN-27042)."""
+    if isinstance(result, ModelNotFoundResult):
+        raise GatewayNotFoundError(
+            f"gateway {result.requested_operation}: {result.detail}",
+            http_status=result.http_status,
+        )
+    return result
 
 
 __all__: list[str] = [
@@ -1074,6 +1160,7 @@ __all__: list[str] = [
     "ModelJobStep",
     "ModelMergeCommitShaResult",
     "ModelMergedPrResult",
+    "ModelNotFoundResult",
     "ModelOpenPrFact",
     "ModelOpenPrFactsResult",
     "ModelOpenPrSummary",
@@ -1086,6 +1173,7 @@ __all__: list[str] = [
     "ModelPrReviewThreadsResult",
     "ModelPrStatusResult",
     "ModelPrTextResult",
+    "ModelRateLimitedResult",
     "ModelRelease",
     "ModelReleasesResult",
     "ModelRepoFileResult",
@@ -1096,4 +1184,5 @@ __all__: list[str] = [
     "ModelTicketRefResult",
     "ModelWorkflowRunSummary",
     "ModelWorkflowRunsResult",
+    "require_found",
 ]

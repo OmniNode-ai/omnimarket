@@ -416,6 +416,11 @@ def test_no_sibling_projection_runner_claims_in_process_dispatch() -> None:
     # handler in those nodes also declares the capability.
     # DelegationBudgetReadingsProjectionWriter is its node's only DB writer,
     # dispatched once per consumed event by runtime auto-wiring.
+    # RunTraceRuntimeWriter (OMN-28138) is node_projection_run_trace's only routed handler: it
+    # runs RunTraceProjectionWriter once per consumed step on the node's standalone writer
+    # operation (run_trace_projection_writer), so the dev-bus runtimes that fold the profile can
+    # run it. The runner itself and the node's pure fold, HandlerProjectionRunTrace, do NOT
+    # declare the capability.
     # DelegationProjectionWriter (OMN-21288) is node_projection_delegation's
     # only routed handler: it composes DelegationProjectionRunner once per
     # delivery, and the runner itself does not declare the capability.
@@ -449,8 +454,22 @@ def test_no_sibling_projection_runner_claims_in_process_dispatch() -> None:
     # FloorIntegrationProjectionWriter is node_projection_floor_integration's only
     # DB writer, dispatched once per consumed integration pass event by runtime
     # auto-wiring; it has no separate pure fold handler.
+    # LaneWorkProjectionWriter (OMN-26721) is node_projection_lane_work's only
+    # routed handler: the runtime dispatches it once per consumed lane work
+    # transition receipt, and it calls its pure fold in process.
+    # OMN-24286: the runtime dispatches ExperimentResultProjectionWriter once
+    # per recorded experiment-arm result. The writer calls the fold in process.
+    # RequiredContextsProjectionWriter (OMN-26316) is
+    # node_projection_required_contexts' only DB writer, dispatched once per
+    # consumed audit event by runtime auto-wiring.
+    # AgentMessageProjectionWriter (OMN-26677) is node_projection_agent_message's
+    # only DB writer, dispatched once per consumed agent message by runtime
+    # auto-wiring through the shared RuntimeProjectionWriter base; its pure fold,
+    # HandlerProjectionAgentMessage, does NOT declare the capability.
     assert declared == {
+        "RequiredContextsProjectionWriter",
         "AgentActionsProjectionWriter",
+        "AgentMessageProjectionWriter",
         "AlertChannelLivenessProjectionWriter",
         "AutomationLivenessProjectionWriter",
         "BoardProbeResultsProjectionWriter",
@@ -477,6 +496,7 @@ def test_no_sibling_projection_runner_claims_in_process_dispatch() -> None:
         "LabContainerMemoryProjectionWriter",
         "LabLaneHealthProjectionWriter",
         "LabProofReceiptsProjectionWriter",
+        "LaneWorkProjectionWriter",
         "PrLandingProjectionWriter",
         "LabJobProjectionWriter",
         "PrStateProjectionWriter",
@@ -498,6 +518,8 @@ def test_no_sibling_projection_runner_claims_in_process_dispatch() -> None:
         "DelegationProjectionWriter",
         "OverlayStoreProjectionWriter",
         "EvalResultsProjectionWriter",
+        "ExperimentResultProjectionWriter",
+        "RunTraceRuntimeWriter",
     }, f"unexpected {attr} declarations: {sorted(declared)}"
 
 

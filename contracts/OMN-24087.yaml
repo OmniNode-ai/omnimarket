@@ -5,6 +5,26 @@ summary: Every inference call of node_llm_delegation_call_effect now logs one IN
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn24087-ac1-accepted-20261202t1745z:
+      - label: AC1
+        criterion_hash: 7a9d53feb95e191a12d2033ff9a0afa2a13ca9238b4d000509ce124ea68ecdb3
+        proposed_by: lane=dod-closeout-bind-2026-12-02T1745Z-c1
+        accepted_by: lane=dod-closeout-accept-2026-12-02T1745Z-c1
+        accepted_at: '2026-12-02T18:15:26Z'
+    dod-omn24087-ac2-accepted-20261202t1745z:
+      - label: AC2
+        criterion_hash: 483a4fbfd25bcc32ad542a1d388179e98dc65c2fac2e35819307747ac21cdd9b
+        proposed_by: lane=dod-closeout-bind-2026-12-02T1745Z-c1
+        accepted_by: lane=dod-closeout-accept-2026-12-02T1745Z-c1
+        accepted_at: '2026-12-02T18:15:26Z'
+    dod-omn24087-ac3-accepted-20261202t1745z:
+      - label: AC3
+        criterion_hash: 058a7d90bea965fca4cc4f0eaf41e5b2e3cdfa5c5a9164fd47f2131204c8a5a9
+        proposed_by: lane=dod-closeout-bind-2026-12-02T1745Z-c1
+        accepted_by: lane=dod-closeout-accept-2026-12-02T1745Z-c1
+        accepted_at: '2026-12-02T18:15:26Z'
 requirements:
   - id: req-omn24087-ceiling-evidence
     statement: Every inference call of node_llm_delegation_call_effect logs one INFO line naming the call time allowance it was given, so the running runtime's log shows the overlay ceiling in force.
@@ -69,3 +89,31 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24087 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_llm_delegation_call_effect/test_call_ceiling_evidence.py -q --no-cov
+        cwd: .
+  - id: dod-omn24087-ac1-accepted-20261202t1745z
+    description: 'Accepted binding by an independent lane: AC1 re-run at origin/dev 3e2e105b82 on lab host h051 passed (3 passed); the golden test asserts exactly one ceiling line naming task_type, ceiling_seconds, requested and resolved timeout for a code_generation call. At the parent of 3f8a3113b1 the test module does not exist (exit 4).'
+    source: manual
+    binds_ac:
+      - AC1
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_llm_delegation_call_effect/test_call_ceiling_evidence.py -q -n 0 --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn24087-ac2-accepted-20261202t1745z
+    description: 'Accepted binding by an independent lane: AC2 re-run at origin/dev 3e2e105b82 on lab host h051 passed (3 passed); the overlay test runs the call at class budgets 600 and 240 and asserts the line follows the overlay. At the parent of 3f8a3113b1 the test module does not exist (exit 4).'
+    source: manual
+    binds_ac:
+      - AC2
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_llm_delegation_call_effect/test_call_ceiling_evidence.py -q -n 0 --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn24087-ac3-accepted-20261202t1745z
+    description: 'Accepted binding by an independent lane: AC3 re-run at origin/dev 3e2e105b82 on lab host h051 passed (3 passed); the error-chain test asserts an unnamed task type is refused with no request sent and no ceiling line; the refusal predates 3f8a3113b1 by design (the criterion says still refused). At the parent of 3f8a3113b1 the test module does not exist (exit 4).'
+    source: manual
+    binds_ac:
+      - AC3
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_llm_delegation_call_effect/test_call_ceiling_evidence.py -q -n 0 --no-cov -p no:cacheprovider
+        cwd: .

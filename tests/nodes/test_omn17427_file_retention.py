@@ -138,7 +138,7 @@ def test_ledger_details_declare_reference_readers() -> None:
         e for e in load_file_policy(_CONTRACT).entries if e.name == "ledger-detail"
     )
     assert entry.reference_paths
-    assert any("ROLLING_WORK_LEDGER.md" in path for path in entry.reference_paths)
+    assert entry.ledger_rows_reader
     assert any("projects" in path for path in entry.reference_paths)
     assert any("sessions" in path for path in entry.reference_paths)
 
@@ -203,7 +203,7 @@ def test_unreadable_reference_source_keeps_all_details(
     assert cited.exists()
 
 
-def test_reader_change_after_archival_prevents_removal(
+def test_a_reader_grew_after_archival_and_its_new_citation_keeps_the_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = tmp_path / "ledger-detail"
@@ -220,9 +220,8 @@ def test_reader_change_after_archival_prevents_removal(
     monkeypatch.setattr(mod, "_has_marker", sync_marker)
     entry = _entry(root, action="archive", reference_paths=[str(reader)])
     res = _only(_run([entry], archive_root=archive, synced_marker="test.synced"))
-    assert res.status == "error"
-    assert "reference readers changed" in res.error
-    assert res.files_removed == 0
+    assert (res.status, res.error) == ("ok", "")
+    assert (res.units_referenced, res.files_removed) == (1, 0)
     assert cited.read_bytes() == b"own output"
 
 
@@ -237,6 +236,7 @@ def test_declared_reader_globs_run_through_the_cleanup_node(
     reader = tmp_path / ".claude/projects/active/session.jsonl"
     reader.parent.mkdir(parents=True)
     reader.write_text(f"detail={cited}\n")
+    monkeypatch.setattr(mod, "read_ledger_rows_range_via_node", lambda *_a, **_k: ())
     result = NodeRetentionCleanup().handle(
         RetentionCleanupRequest(
             db_url="",

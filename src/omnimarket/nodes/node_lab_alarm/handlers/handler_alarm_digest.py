@@ -6,13 +6,15 @@ The router (HandlerAlarmSeverityRoute) holds each new episode of a DIGEST source
 day by the verb ``alarm-digest``, posts one summary message for every held day before today that has not been
 sent, marks the day sent and drops what it held; a day already sent is never sent again, and a post that fails
 keeps the day for the next run. It also appends one STATUS row per day listing the FIX-CAUSE sources with the
-cause the alarm review gave, under a request id derived from the day, so a rerun the same day appends nothing.
+cause the alarm review gave, under a request id derived from the day and the row's own bytes: a rerun the same day
+that renders the same bytes appends nothing, and one that renders other bytes is a row of its own.
 A probe (``write`` false) sends nothing and keeps nothing.
 """
 
 from __future__ import annotations
 
 import copy
+import hashlib
 import re
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
@@ -24,6 +26,7 @@ from omnimarket.nodes.node_lab_alarm.handlers.alarm_route import (
     DIGEST_SENT,
 )
 from omnimarket.nodes.node_lab_alarm.models.model_alarm_severity import (
+    QUEUED_FIELD,
     EnumAlarmDigestOutcome,
     EnumAlarmSeverity,
     ModelAlarmDigestCommand,
@@ -31,7 +34,10 @@ from omnimarket.nodes.node_lab_alarm.models.model_alarm_severity import (
     ModelAlarmDigestResult,
     ModelAlarmSeverityTable,
 )
-from omnimarket.nodes.node_lab_alarm.protocols import ProtocolDigestStore
+from omnimarket.nodes.node_lab_alarm.protocols import (
+    ProtocolCaptureQueueDepth,
+    ProtocolDigestStore,
+)
 from omnimarket.nodes.node_lab_alarm_deliver_effect.protocols import (
     LedgerAppendError,
     ProtocolAlarmChannel,
@@ -100,11 +106,17 @@ def render_fix_cause_status_row(
     actor: str,
     stamp: datetime,
     request_id: str,
+    queued: int | None = None,
 ) -> str:
-    """One STATUS row naming every FIX-CAUSE source and its cause, for the orchestrator to put lanes on."""
+    """One STATUS row naming every FIX-CAUSE source and its cause, for the orchestrator to put lanes on.
+
+    ``queued`` is the live hook capture journal depth; None says it could not be read, never a count.
+    """
     sources = table.of(EnumAlarmSeverity.FIX_CAUSE)
+    count = f"{queued:,} queued" if queued is not None else "queue depth unread"
     listed = "; ".join(
-        f"{s.condition} ({_cell(s.review_name)}): {_cell(s.cause)}" for s in sources
+        f"{s.condition} ({_cell(s.review_name)}): {_cell(s.cause.replace(QUEUED_FIELD, count))}"
+        for s in sources
     )
     status = table.routing.fix_cause_status
     cells = [
@@ -133,6 +145,7 @@ class HandlerAlarmDigest:
         channel: ProtocolAlarmChannel,
         ledger: ProtocolAlarmLedger,
         digest: ProtocolDigestStore,
+        capture_depth: ProtocolCaptureQueueDepth,
         lane: str,
         actor: str,
         request_namespace: str,
@@ -142,6 +155,7 @@ class HandlerAlarmDigest:
         self._channel = channel
         self._ledger = ledger
         self._digest = digest
+        self._capture_depth = capture_depth
         self._lane = lane
         self._actor = actor
         self._namespace = UUID(request_namespace)
@@ -191,19 +205,24 @@ class HandlerAlarmDigest:
             receipt = self._channel.send(
                 category=self._table.routing.digest_category, text=text
             )
-            if receipt.delivered:
-                sent[day] = receipt.message_ref or "sent"
+            if receipt.delivered and receipt.message_ref:
+                sent[day] = receipt.message_ref
                 del pending[day]
                 results.append(
                     ModelAlarmDigestDay(
                         day=day,
                         episodes=episodes,
                         sources=sources,
-                        message_ref=receipt.message_ref or "",
+                        message_ref=receipt.message_ref,
                     )
                 )
             else:
-                failure = f"{day}: digest channel: {(receipt.failure or 'refused')[:_FAILURE_LIMIT]}"
+                reason = receipt.failure or (
+                    "delivered but returned no Slack timestamp"
+                    if receipt.delivered
+                    else "refused"
+                )
+                failure = f"{day}: digest channel: {reason[:_FAILURE_LIMIT]}"
                 failures.append(failure)
                 results.append(
                     ModelAlarmDigestDay(
@@ -220,13 +239,31 @@ class HandlerAlarmDigest:
             self._digest.save(state)
         except (OSError, ValueError) as exc:
             failures.append(f"digest-state: {str(exc)[:_FAILURE_LIMIT]}")
-        request_id = str(uuid5(self._namespace, f"alarm-fix-cause-status|{today}"))
+        queued = self._capture_depth.queued()
+        # The ledger host holds one request id to one set of bytes. The row's bytes carry this host's queue depth, the
+        # lane, the actor and every fix-cause source with its cause, so the id is keyed on the bytes themselves
+        # (OMN-28134): the same bytes the same day answer duplicate, and any other bytes are a row under their own id.
+        # The day's start, not the run's clock, is the row's stamp, so a rerun the same day renders the same bytes.
+        stamp = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        body = render_fix_cause_status_row(
+            table=self._table,
+            lane=self._lane,
+            actor=self._actor,
+            stamp=stamp,
+            request_id="",
+            queued=queued,
+        )
+        body_key = hashlib.sha256(body.encode("utf-8")).hexdigest()
+        request_id = str(
+            uuid5(self._namespace, f"alarm-fix-cause-status|{today}|{body_key}")
+        )
         row = render_fix_cause_status_row(
             table=self._table,
             lane=self._lane,
             actor=self._actor,
-            stamp=now,
+            stamp=stamp,
             request_id=request_id,
+            queued=queued,
         )
         try:
             status_row = self._ledger.append(request_id=request_id, row=row)

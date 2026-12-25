@@ -333,15 +333,15 @@ def test_the_one_production_override_caller_still_resolves() -> None:
 def test_resolve_override_transform_prefers_the_topics_own_declaration() -> None:
     """Topic-declared posture beats the event's, because the topic is what is
     actually being written to."""
-    # OMN-17209 replaced strip_prompt on this rule with the contract-resolved
-    # redact_capture. What this test asserts is unchanged: the TOPIC's own
+    # OMN-27212: the topic's own declaration is now passthrough (no
+    # redaction). What this test asserts is unchanged: the TOPIC's own
     # declaration wins over the event's other fan-out rule.
     assert (
         resolve_override_transform(
             "onex.evt.omniclaude.prompt-submitted.v1",
             "prompt.submitted",
         )
-        == "redact_capture"
+        == "passthrough"
     )
     # Same event, its other fan-out topic, which declares no transform.
     assert (

@@ -45,6 +45,7 @@ from omnimarket.nodes.node_reading_compute.handlers.handler_reading_compute impo
     reason_token,
     stamp_text,
 )
+from omnimarket.nodes.node_reading_writer_effect.handlers import escalation_addressee
 from omnimarket.nodes.node_reading_writer_effect.overlay import ModelReadingOverlay
 from omnimarket.nodes.node_reading_writer_effect.protocols import (
     ModelLandingRead,
@@ -70,6 +71,10 @@ _BUDGET_SPENT = "read-budget-spent"
 #: The ledger token of a piece whose source stayed unreadable through its inline retries and is held for the end-of-run
 #: final pass, which reads the source again; no row is written for the piece until that pass.
 _DEFERRED = "deferred-final-read"
+#: The ledger token of a piece whose replay check could not read the ledger; the read error follows it.
+_REPLAY_CHECK_FAILED = "append-failed:replay-check-"
+#: How far back the reading rows are read that the owner escalation counts.
+_ESCALATION_WINDOW_HOURS = 24
 #: The row type and source cell of every reading row; other handlers of this node import them.
 ROW_TYPE = _ROW_TYPE
 ROW_SOURCE_CELL = _ROW_SOURCE_CELL
@@ -86,6 +91,40 @@ def load_revision(path: Path = COMPUTE_CONTRACT) -> str:
     contract = yaml.safe_load(path.read_text(encoding="utf-8"))
     version = contract["node_version"]
     return f"{version['major']}.{version['minor']}.{version['patch']}"
+
+
+def load_friction(path: Path = WRITER_CONTRACT) -> dict[str, str]:
+    """The ticket and cost the all-pieces-unreadable FRICTION row cites, from the writer's contract."""
+    contract = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return {key: str(value) for key, value in contract["friction"].items()}
+
+
+def _shared_read_error(outcomes: tuple[ModelReadingPieceOutcome, ...]) -> str | None:
+    """The one read error every piece of a window failed on, or None.
+
+    A piece fails on a read when its source is unreadable (reason ``source-unreadable:<source>:<error>``) or its
+    replay check could not read the ledger (ledger ``append-failed:replay-check-<error>``). A piece with no producer
+    reads no source and is left out; any other piece makes the answer None, as do two different errors.
+    """
+    errors: set[str] = set()
+    for piece in outcomes:
+        if piece.ledger.startswith(_REPLAY_CHECK_FAILED):
+            errors.add(piece.ledger.removeprefix(_REPLAY_CHECK_FAILED))
+        elif piece.outcome is EnumReadingOutcome.SOURCE_UNREADABLE:
+            errors.update(
+                reason.split(":", 2)[2]
+                for reason in piece.reasons
+                if reason.startswith("source-unreadable:") and reason.count(":") >= 2
+            )
+        elif not any(reason.startswith("no-producer") for reason in piece.reasons):
+            return None
+    return errors.pop() if len(errors) == 1 else None
+
+
+def load_escalation(path: Path = WRITER_CONTRACT) -> dict[str, str]:
+    """Who a reading stuck red is handed to, the ticket the MSG cites and the hourly runs it must stay red for."""
+    contract = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return {key: str(value) for key, value in contract["owner_escalation"].items()}
 
 
 def load_topics(path: Path = WRITER_CONTRACT) -> dict[str, str]:
@@ -215,6 +254,7 @@ class HandlerReadingWriter:
             return self._failed(
                 command, f"unknown-pieces:{unknown}", start, end, cutoff
             )
+        escalation = self._escalate_unowned(start, now) if command.write else ""
         wanted = command.pieces or tuple(self._overlay.order)
         retry = self._overlay.read_retry
         reread = retry.reread_budget_seconds if retry is not None else None
@@ -238,6 +278,7 @@ class HandlerReadingWriter:
                     outcomes, deferred, start, end, cutoff, now, reread
                 )
             outcomes = self._retry_failed(outcomes, start, end, cutoff, now)
+            self._record_friction(outcomes, start, now)
         return ModelReadingWindowResult(
             correlation_id=command.correlation_id,
             status="completed",
@@ -245,7 +286,120 @@ class HandlerReadingWriter:
             window_end=end,
             cutoff=cutoff,
             pieces=outcomes,
+            escalation=escalation,
         )
+
+    def _record_friction(
+        self,
+        outcomes: tuple[ModelReadingPieceOutcome, ...],
+        start: datetime,
+        now: datetime,
+    ) -> None:
+        """One FRICTION row for a window whose every failing piece failed on the same read error (OMN-26578).
+
+        Eighteen UNKNOWN readings an hour on one cause (a read command that exits 2) used to leave no row that names the
+        cause once. The row's request id is fixed by the window and the error, so a rerun of the window appends it once.
+        A failed append of this row changes no outcome: the readings above are the node's output.
+        """
+        error = _shared_read_error(outcomes)
+        if error is None:
+            return
+        friction = load_friction()
+        cause = reason_token(error)
+        row = (
+            f"{stamp_text(now)} | FRICTION | lane={self._overlay.publish.lane} | "
+            f"existing={friction['existing']} | cost={friction['cost']} | class=read-failure | "
+            f"window_start={stamp_text(start)} | pieces={len(outcomes)} | error={cause} | "
+            f"every piece of the window failed on the one read error {cause}"
+        )
+        request_id = str(
+            uuid.uuid5(uuid.NAMESPACE_URL, f"friction|{stamp_text(start)}|{cause}")
+        )
+        self._appender.append(row + "\n", request_id)
+
+    def _escalate_unowned(self, start: datetime, now: datetime) -> str:
+        """One MSG to the orchestrator for each piece whose last N reading rows on the ledger are red on one reason.
+
+        A reading that stays NOT_WORKING or UNKNOWN used to end as a ledger row nobody owned. This reads only rows
+        already on the ledger, before any piece of the run is read, so a run the unit kills at its time limit still
+        escalates: the last N non-drill reading rows of a piece within a day of this run (one per window, any
+        windows, not only consecutive ones) count when they share one red reason. A piece with no producer yet
+        (``no-producer:``) is left alone. The MSG is keyed by piece and reason: a key already on the ledger appends
+        nothing, and the request id is fixed by the key as a second guard. The MSG carries the ``id=`` cell the
+        ledger judge requires. Returns ``""``, or ``refused:<text>`` for each append the ledger did not take, joined by ``;``, so
+        the run can print them; a read that fails changes no outcome: the readings are the node's output.
+        """
+        settings = load_escalation()
+        runs = int(settings["consecutive_runs"])
+        red = {EnumReadingVerdict.NOT_WORKING.value, EnumReadingVerdict.UNKNOWN.value}
+        publish = self._overlay.publish
+        history = self._read(
+            ModelLedgerQuery(
+                since=now - timedelta(hours=_ESCALATION_WINDOW_HOURS),
+                until=now + timedelta(seconds=1),
+                row_type=_ROW_TYPE,
+                lane=publish.lane,
+                term=publish.reading_term,
+            )
+        )
+        if history.error is not None:
+            return ""
+        by_piece: dict[str, dict[str, tuple[datetime, dict[str, str]]]] = {}
+        for row in history.rows:
+            piece = row.cells.get("piece")
+            window = row.cells.get("window_start")
+            if piece is None or window is None or row.cells.get("drill") == "yes":
+                continue
+            kept = by_piece.setdefault(piece, {}).get(window)
+            if kept is None or row.stamp > kept[0]:
+                by_piece[piece][window] = (row.stamp, row.cells)
+        refused: list[str] = []
+        gate: str | None = None
+        for piece in sorted(by_piece, key=lambda text: (len(text), text)):
+            last = sorted(by_piece[piece].values(), key=lambda item: item[0])[-runs:]
+            reasons = {cells.get("reason", "") for _, cells in last}
+            if (
+                len(last) < runs
+                or len(reasons) != 1
+                or any(cells.get("verdict") not in red for _, cells in last)
+            ):
+                continue
+            reason = reasons.pop()
+            if not reason or any(
+                part.startswith("no-producer:") for part in reason.split(",")
+            ):
+                continue
+            key = f"piece-{piece}-{reason_token(reason)}"
+            to = settings["to"]
+            if escalation_addressee.key_already_sent(self._source.read, key, to, now):
+                continue
+            if gate is None:
+                gate = escalation_addressee.addressee_refusal(
+                    self._source.read, to, now
+                )
+            if gate:
+                return gate
+            number = int(piece) if piece.isdigit() else None
+            name = (
+                self._overlay.spec(number).name
+                if number in {spec.piece for spec in self._overlay.pieces}
+                else f"piece {piece}"
+            )
+            verdict = last[-1][1].get("verdict", "")
+            msg = (
+                f"{stamp_text(now)} | MSG | from={publish.lane} | "
+                f"id={stamp_text(now)}-{publish.lane} | to={to} | "
+                f"ticket={settings['ticket']} | piece={piece} | key={key} | "
+                + _clean(
+                    f"piece {piece} ({name}) read {verdict} on the one reason {reason} "
+                    f"in its last {runs} readings and has no owner: take it as owned work"
+                )
+            )
+            request_id = escalation_addressee.escalation_request_id(key, to)
+            outcome = self._appender.append(msg + "\n", request_id)
+            if not outcome.ok:
+                refused.append(f"refused:{_clean(outcome.message or outcome.status)}")
+        return ";".join(refused)
 
     def _retry_failed(
         self,

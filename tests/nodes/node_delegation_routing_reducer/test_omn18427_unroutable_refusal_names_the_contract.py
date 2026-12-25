@@ -126,7 +126,7 @@ def _write_onex_dev_shaped_contract(tmp_path: Path) -> Path:
                 capabilities: [natural_language_generation]
               - backend_id: cloud-glm
                 provider: glm
-                endpoint_url: "https://api.z.ai/api/coding/paas/v4/chat/completions"
+                endpoint_url: "https://glm-gateway.example.test/v4/chat/completions"
                 model_name: glm-5.3-flash
                 secret_ref: llm.glm.api_key
                 tier: cheap_cloud

@@ -193,6 +193,17 @@ def test_data_only_unmatched_non_code_file_still_escalates_to_full(
     assert selection.full_suite_reason is EnumFullSuiteReason.NO_NARROWABLE_SELECTION
 
 
+def test_data_only_workflow_yaml_change_still_escalates_to_full(
+    tmp_path: Path,
+) -> None:
+    selection = _selection(
+        [".github/workflows/nightly-full-suite.yml"], _adjacency(tmp_path)
+    )
+    # A workflow file is test infrastructure: the data-only rule never narrows it.
+    assert selection.is_full_suite
+    assert selection.full_suite_reason is EnumFullSuiteReason.TEST_INFRASTRUCTURE
+
+
 def test_data_only_one_unmatched_file_among_data_files_escalates_to_full(
     tmp_path: Path,
 ) -> None:

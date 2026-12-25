@@ -108,6 +108,9 @@ _DUTY_CRITICAL_ALLOWLIST = frozenset(
         "work.ledger.ruling",
         "work.ledger.status",
         "work.ledger.terminal",
+        # OMN-25630: every accepted ledger row on its one-partition, unlimited-retention topic. Never-drop like the
+        # row events above; the schema is bounded (ids, the raw row, the source, the sequence).
+        "work.ledger.row_accepted",
         # OMN-20001: the v2 typed envelopes for the same eleven row types carry
         # the same never-drop ledger state. None is a capture topic; each wraps
         # one bounded core work event plus its normalized source row.

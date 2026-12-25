@@ -10,6 +10,7 @@ name: Hook Push Rehearsal
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   merge_group:
 
 concurrency:
@@ -21,10 +22,13 @@ permissions:
 
 jobs:
   hook-push-rehearsal:
+    if: ${{ !github.event.pull_request.draft }}
     permissions:
       contents: read
     uses: OmniNode-ai/omnibase_core/.github/workflows/hook-push-rehearsal.yml@dev-20261031034124-e3433152a2f6
     with:
       path-regex: '^(\.pre-commit-config\.yaml|\.pre-commit-hooks\.yaml|\.pre-commit-hooks/|scripts/hooks/|\.github/workflows/hook-push-rehearsal\.yml)'
-      sample-file: src/omnimarket/adapters/adk/models.py
+      # The sample exercises the Python pre-push hooks without adding a runtime
+      # change to a hook-only PR. The prerequisite still reads the PR's own paths.
+      sample-file: src/omnimarket/nodes/node_public_consumer_check_compute/tests/test_public_consumer_check.py
       sibling-repositories: omnibase_infra

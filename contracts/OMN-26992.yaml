@@ -1,0 +1,65 @@
+schema_version: 1.0.0
+ticket_id: OMN-26992
+title: 'Key use picks only the newest committed revision of each key slot and still pools across slots'
+summary: 'The tenant credential projection stores each key''s slot, member and winner revision from the credential event, and the delegation key selector compares only live keys and keeps the newest revision per slot, so a replaced key is never chosen while its revocation is pending and rows from before this change are chosen as before.'
+is_seam_ticket: false
+delivers: [AC16]
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn26992-key-slot-revision"
+    statement: |-
+      Key use picks only the newest committed revision of each key slot and still pools across slots.
+    acceptance:
+      - id: "AC16"
+        statement: |-
+          AC16: key use picks only the newest committed revision of each key slot, and still pools across slots. A key whose slot has a newer revision is never chosen, even while its row is unrevoked in the projection. Rows that carry no revision (written before this change) are chosen exactly as today.
+evidence_requirements:
+  - kind: tests
+    description: The key slot revision selector tests and the real-Postgres projection tests, with the credential publisher and projection suites beside them.
+    command: uv run pytest tests/unit/delegation/test_omn26992_key_slot_revision.py tests/integration/test_omn26992_key_slot_revision_postgres.py tests/test_credential_publisher.py tests/test_omn16316_tenant_credentials_projection.py -q --no-cov
+  - kind: tests
+    description: The prose-line test over the recorded OMN-26992 description text, with the criteria drift and contract pin suites beside it.
+    command: uv run pytest tests/unit/nodes/node_dod_verify/test_omn_26992_prose_line_is_not_a_criterion.py tests/unit/nodes/node_dod_verify/test_omn_20858_criteria_drift.py tests/unit/occ -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+  - id: dod-omn26992-prose-label-lines
+    description: A prose line opening with a criterion label is not read as a second criterion. At the merge base the recorded OMN-26992 body reads AC10 and AC12 as duplicate labels, so this fails.
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_dod_verify/test_omn_26992_prose_line_is_not_a_criterion.py -q --no-cov --tb=line
+        cwd: .
+  - id: dod-omn26992-integration-proof
+    description: Run the prose-line test on a lab host at the pushed head, beside the criteria drift suite. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26992 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn_26992_prose_line_is_not_a_criterion.py tests/unit/nodes/node_dod_verify/test_omn_20858_criteria_drift.py -q --no-cov
+  - id: dod-omn26992-reaccept-ac15
+    description: "AC15: re-accepted against the live criterion; the check is the one of dod-omn26992-prose-label-lines"
+    source: manual
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_dod_verify/test_omn_26992_prose_line_is_not_a_criterion.py -q --no-cov --tb=line"
+        cwd: "."
+    binds_ac: ["AC15"]
+  - id: dod-omn26992-key-slot-revision-selector
+    description: "AC16: a key whose slot has a newer committed revision is never chosen, slots still pool, and rows without a revision are chosen as before. The test file does not exist at the merge base, so this fails there."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/delegation/test_omn26992_key_slot_revision.py -q --no-cov --tb=line
+        cwd: .
+    binds_ac: ["AC16"]
+  - id: dod-omn26992-key-slot-revision-postgres
+    description: "AC16: on a real Postgres the projection stores the slot, member and revision, keeps them across redelivery and state-topic replay, and the selector over the stored rows picks the replacement key."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: uv run pytest tests/integration/test_omn26992_key_slot_revision_postgres.py -q --no-cov --tb=line

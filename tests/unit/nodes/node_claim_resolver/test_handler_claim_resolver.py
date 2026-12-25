@@ -4,14 +4,25 @@
 
 from __future__ import annotations
 
-import json
 import subprocess
 import sys
 from collections.abc import Sequence
 from io import StringIO
+from typing import cast
 
 import pytest
 
+from omnimarket.handlers.scm.handler_gateway_read_client import (
+    GatewayReadError,
+    HandlerGatewayReadClient,
+)
+from omnimarket.models.model_github_gateway_io import (
+    EnumGithubGatewayOperation,
+    GithubGatewayResult,
+    ModelCiChecksResult,
+    ModelGithubGatewayRequest,
+    ModelMergedPrResult,
+)
 from omnimarket.nodes.node_claim_resolver import __main__ as claim_resolver_main
 from omnimarket.nodes.node_claim_resolver.handlers.handler_claim_resolver import (
     HandlerClaimResolver,
@@ -56,32 +67,46 @@ def _request(*claims: ModelAgentClaim) -> ModelClaimResolutionRequest:
     )
 
 
-def _gh_view(
-    number: str,
-    *,
-    state: str = "MERGED",
-) -> tuple[tuple[str, ...], subprocess.CompletedProcess[str]]:
-    cmd = (
-        "gh",
-        "pr",
-        "view",
-        number,
-        "--repo",
-        "OmniNode-ai/omniclaude",
-        "--json",
-        "state,number,url,headRefOid",
+class FakeGateway:
+    """Gateway stub: ``read(request)`` answers from a per-operation result."""
+
+    def __init__(self, *results: GithubGatewayResult | GatewayReadError) -> None:
+        self.results = list(results)
+        self.requests: list[ModelGithubGatewayRequest] = []
+
+    def read(self, request: ModelGithubGatewayRequest) -> GithubGatewayResult:
+        self.requests.append(request)
+        result = self.results.pop(0)
+        if isinstance(result, GatewayReadError):
+            raise result
+        return result
+
+
+def _merged(number: int, *, state: str = "MERGED") -> ModelMergedPrResult:
+    return ModelMergedPrResult(
+        repo="OmniNode-ai/omniclaude",
+        pr_number=number,
+        state=state,
+        merged=state == "MERGED",
+        head_sha="abc1234",
+        head_ref="feature",
+        base_ref="main",
     )
-    return cmd, subprocess.CompletedProcess(
-        list(cmd),
-        0,
-        json.dumps({"state": state, "number": int(number)}),
-        "",
+
+
+def _resolver(
+    *results: GithubGatewayResult | GatewayReadError,
+) -> tuple[HandlerClaimResolver, FakeGateway]:
+    gateway = FakeGateway(*results)
+    resolver = HandlerClaimResolver(
+        FakeRunner({}),
+        gateway=cast(HandlerGatewayReadClient, gateway),
     )
+    return resolver, gateway
 
 
 def test_pr_merged_passes_when_github_state_is_merged() -> None:
-    cmd, response = _gh_view("12", state="MERGED")
-    resolver = HandlerClaimResolver(FakeRunner({cmd: response}))
+    resolver, gateway = _resolver(_merged(12))
 
     result = resolver.handle(
         _request(
@@ -91,11 +116,13 @@ def test_pr_merged_passes_when_github_state_is_merged() -> None:
 
     assert result.mismatches == ()
     assert result.results[0].status is EnumClaimResolutionStatus.VERIFIED
+    assert gateway.requests[0].operation is EnumGithubGatewayOperation.MERGED_PR
+    assert gateway.requests[0].repo == "OmniNode-ai/omniclaude"
+    assert gateway.requests[0].pr_number == 12
 
 
 def test_pr_merged_fails_when_github_state_is_open() -> None:
-    cmd, response = _gh_view("12", state="OPEN")
-    resolver = HandlerClaimResolver(FakeRunner({cmd: response}))
+    resolver, _ = _resolver(_merged(12, state="OPEN"))
 
     result = resolver.handle(
         _request(
@@ -108,8 +135,7 @@ def test_pr_merged_fails_when_github_state_is_open() -> None:
 
 
 def test_pr_opened_passes_when_pr_exists() -> None:
-    cmd, response = _gh_view("77", state="OPEN")
-    resolver = HandlerClaimResolver(FakeRunner({cmd: response}))
+    resolver, _ = _resolver(_merged(77, state="OPEN"))
 
     result = resolver.handle(
         _request(
@@ -120,29 +146,34 @@ def test_pr_opened_passes_when_pr_exists() -> None:
     assert result.results[0].status is EnumClaimResolutionStatus.VERIFIED
 
 
+def test_pr_opened_fails_when_gateway_cannot_read() -> None:
+    resolver, _ = _resolver(GatewayReadError("gateway merged_pr: HTTP 404"))
+
+    result = resolver.handle(
+        _request(
+            ModelAgentClaim(kind=EnumAgentClaimKind.PR_OPENED, ref="omniclaude#77")
+        )
+    )
+
+    assert len(result.mismatches) == 1
+    assert "HTTP 404" in str(result.mismatches[0].actual)
+
+
+def _ci(*, failing: list[str], passed: int) -> ModelCiChecksResult:
+    return ModelCiChecksResult(
+        repo="OmniNode-ai/omniclaude",
+        pr_number=77,
+        overall="red" if failing else "green",
+        total=passed + len(failing),
+        passed=passed,
+        failed=len(failing),
+        pending=0,
+        failing_contexts=failing,
+    )
+
+
 def test_ci_passing_fails_on_failing_check() -> None:
-    cmd = (
-        "gh",
-        "pr",
-        "checks",
-        "77",
-        "--repo",
-        "OmniNode-ai/omniclaude",
-        "--json",
-        "name,state,conclusion",
-    )
-    response = subprocess.CompletedProcess(
-        list(cmd),
-        0,
-        json.dumps(
-            [
-                {"name": "lint", "conclusion": "SUCCESS"},
-                {"name": "tests", "conclusion": "FAILURE"},
-            ]
-        ),
-        "",
-    )
-    resolver = HandlerClaimResolver(FakeRunner({cmd: response}))
+    resolver, gateway = _resolver(_ci(failing=["tests"], passed=1))
 
     result = resolver.handle(
         _request(
@@ -152,6 +183,19 @@ def test_ci_passing_fails_on_failing_check() -> None:
 
     assert len(result.mismatches) == 1
     assert result.mismatches[0].actual == "tests"
+    assert gateway.requests[0].operation is EnumGithubGatewayOperation.CI_CHECKS
+
+
+def test_ci_passing_verifies_green_rollup() -> None:
+    resolver, _ = _resolver(_ci(failing=[], passed=2))
+
+    result = resolver.handle(
+        _request(
+            ModelAgentClaim(kind=EnumAgentClaimKind.CI_PASSING, ref="omniclaude#77")
+        )
+    )
+
+    assert result.mismatches == ()
 
 
 def test_commit_sha_passes_when_git_finds_commit() -> None:

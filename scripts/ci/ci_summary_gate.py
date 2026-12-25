@@ -151,7 +151,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -207,6 +206,8 @@ TEST_SPLIT_PREFIX = "Tests (Split "
 DETECT_CHANGES_JOB = "Detect Changes"
 
 STRICT_GATE_JOBS: tuple[str, ...] = RULES.tuple("STRICT_GATE_JOBS")
+# OMN-26424: strict rows whose skip is declared on a fork head; see the rules overlay.
+FORK_SKIPPABLE_GATE_JOBS: tuple[str, ...] = RULES.tuple("FORK_SKIPPABLE_GATE_JOBS")
 
 SKIPPABLE_GATE_JOBS: tuple[str, ...] = RULES.tuple("SKIPPABLE_GATE_JOBS")
 
@@ -824,9 +825,15 @@ def evaluate(
     docs_only_gates: tuple[str, ...] = DOCS_ONLY_SKIPPABLE_GATE_JOBS,
     event: str | None = None,
     ref_name: str | None = None,
+    head_is_fork: bool = False,
 ) -> tuple[int, str]:
     """Return ``(exit_code, human_report)`` for the current job snapshot."""
 
+    # OMN-26424: on a fork head the declared fork-skip rows accept success or skipped (a
+    # failure or cancellation still refuses); omitted, every strict skip refuses.
+    fork = FORK_SKIPPABLE_GATE_JOBS if head_is_fork else ()
+    strict_gates = tuple(g for g in strict_gates if g not in fork)
+    skippable_gates += fork
     latest = dedup_latest(jobs, run_attempt=run_attempt)
     queue_run = event == "merge_group"
     dev_push = event == "push" and ref_name == "dev"
@@ -1090,10 +1097,9 @@ def _report(
     lines.append("  skippable gates (completed + success/skipped):")
     for g in skippable_gates:
         st = latest.get(g)
+        row = f"{st.status}/{st.conclusion}" if st else "<absent>"
         lines.append(
-            f"    - {g}: <absent>"
-            if st is None
-            else f"    - {g}: {st.status}/{st.conclusion}"
+            f"    - {'declared fork skip: ' * (g in FORK_SKIPPABLE_GATE_JOBS)}{g}: {row}"
         )
     lines.append(f"  test matrix: {matrix_state}")
     if strict_failures:
@@ -1312,47 +1318,59 @@ def _run_int(raw: dict[str, object], key: str) -> int:
         return 0
 
 
+# True while the producer of this non-green row is running AGAIN on this head.
+#
+# OMN-17427. The OMN-18355 / OMN-17864 windows guess from a clock that a
+# replacement is coming; ``actions/runs?head_sha=`` says so outright, for as
+# long as it is true.
+#
+# PREVENTION, NOT A MEASURED OMNIMARKET INCIDENT. The shape was measured on
+# omnibase_infra (omnibase_infra#4225): on omnibase_infra#4216 head 09f3839a
+# the Hostile Reviewer run 36336140596 was cancelled at 17:17:59Z by run
+# 36336398239 of the same workflow for the same head, which waited for a
+# runner, and CI Summary run 36336140897 attempt 1 failed at 17:28:35Z while
+# that replacement was still queued; a rerun with no change passed. This
+# repository evaluates its Hostile Reviewer contexts the same way. No
+# omnimarket instance was measured on 2026-09-27. omnimarket#2913 (CI run
+# 36349798545 attempt 1, ``external-context failures: Hostile Review Gate,
+# Hostile Reviewer (adversarial gate)`` at 21:17:34Z) is NOT one: Hostile
+# Reviewer run 36349797572 attempt 1 had failed at 20:57:15Z and its attempt
+# 2 did not start until 21:37:52Z, so nothing was in flight and this
+# function leaves that red a failure (the replay in the test module).
+#
+# Two shapes count, and only two:
+#
+# * the row's own run is not ``completed`` and its CURRENT attempt started
+#   after the row concluded -- a re-run attempt of the same run;
+# * a NEWER run (higher id) of the same ``workflow_id``, for the same event,
+#   is not ``completed`` -- a re-trigger such as the ``edited`` event.
+#
+# OMN-27895: ``own_run_ids`` names the runs this gate is itself part of
+# (``--current-run-id`` and the run ids on its own jobs). Such a run is never
+# the replacement in flight: CI Summary is a job of the very run it would
+# otherwise wait for, so counting it held every cancelled row of an earlier
+# run PENDING until the poller's deadline (omnimarket#8199, CI Summary job
+# 155200975307, 14:22Z to 15:53Z) while the summary it printed said SUCCESS.
+#
+# FAIL-CLOSED: no run URL on the row, a run missing from the payload, or no
+# payload at all is not in flight. This never greens a row: when the running
+# execution finishes, its row wins latest-wins, and if it wrote none the red
+# stands and fails on the next poll. The poller's deadline still converts a
+# sustained PENDING into FAILURE.
+#
 def replacement_run_in_flight(
     state: CheckRunState,
     head_workflow_runs: list[dict[str, object]] | None,
+    *,
+    own_run_ids: frozenset[int] = frozenset(),
 ) -> bool:
-    """True while the producer of this non-green row is running AGAIN on this head.
-
-    OMN-17427. The OMN-18355 / OMN-17864 windows guess from a clock that a
-    replacement is coming; ``actions/runs?head_sha=`` says so outright, for as
-    long as it is true.
-
-    PREVENTION, NOT A MEASURED OMNIMARKET INCIDENT. The shape was measured on
-    omnibase_infra (omnibase_infra#4225): on omnibase_infra#4216 head 09f3839a
-    the Hostile Reviewer run 36336140596 was cancelled at 17:17:59Z by run
-    36336398239 of the same workflow for the same head, which waited for a
-    runner, and CI Summary run 36336140897 attempt 1 failed at 17:28:35Z while
-    that replacement was still queued; a rerun with no change passed. This
-    repository evaluates its Hostile Reviewer contexts the same way. No
-    omnimarket instance was measured on 2026-09-27. omnimarket#2913 (CI run
-    36349798545 attempt 1, ``external-context failures: Hostile Review Gate,
-    Hostile Reviewer (adversarial gate)`` at 21:17:34Z) is NOT one: Hostile
-    Reviewer run 36349797572 attempt 1 had failed at 20:57:15Z and its attempt
-    2 did not start until 21:37:52Z, so nothing was in flight and this
-    function leaves that red a failure (the replay in the test module).
-
-    Two shapes count, and only two:
-
-    * the row's own run is not ``completed`` and its CURRENT attempt started
-      after the row concluded -- a re-run attempt of the same run;
-    * a NEWER run (higher id) of the same ``workflow_id``, for the same event,
-      is not ``completed`` -- a re-trigger such as the ``edited`` event.
-
-    FAIL-CLOSED: no run URL on the row, a run missing from the payload, or no
-    payload at all is not in flight. This never greens a row: when the running
-    execution finishes, its row wins latest-wins, and if it wrote none the red
-    stands and fails on the next poll. The poller's deadline still converts a
-    sustained PENDING into FAILURE.
-    """
+    """True while the producer of this non-green row is running AGAIN on this head (OMN-17427)."""
 
     if not head_workflow_runs or state.workflow_run_id is None:
         return False
     run_id = state.workflow_run_id
+    if run_id in own_run_ids:
+        return False
     own = next((r for r in head_workflow_runs if _run_int(r, "id") == run_id), None)
     if own is None:
         return False
@@ -1375,10 +1393,55 @@ def replacement_run_in_flight(
     return any(
         _run_int(r, "workflow_id") == workflow_id
         and _run_int(r, "id") > run_id
+        and _run_int(r, "id") not in own_run_ids
         and str(r.get("event") or "") == event
         and str(r.get("status") or "") != "completed"
         for r in head_workflow_runs
     )
+
+
+# Whether a cancelled row with an unfilled matrix name was replaced.
+#
+# OMN-27895. A run cancelled before its matrix expanded leaves a row named by
+# the template itself (``Tests (Split ${{ matrix.split }}/${{ ... }})``), and no
+# later run ever writes a row of that exact name: the expanded jobs carry
+# ``Tests (Split 3/4)``. Waiting for a same-named replacement can therefore
+# never end well. The row counts as replaced when the jobs its template
+# expands to, written by the SAME workflow on this head, all passed.
+#
+# Returns ``"replaced"`` when at least one expanded job exists and every one
+# is ``completed`` + ``success``; ``"pending"`` while none failed but some have
+# not finished; ``None`` otherwise (not a cancelled template row, no expanded
+# job, a failed one, an unresolvable workflow, or no run index). ``None`` keeps
+# the row on the existing failure path, so this never widens what passes
+# beyond a template row whose own jobs are green.
+#
+def unexpanded_template_replacement(
+    state: CheckRunState,
+    latest: dict[str, CheckRunState],
+    head_workflow_runs: list[dict[str, object]] | None,
+) -> str | None:
+    """Whether a cancelled row with an unfilled matrix name was replaced (OMN-27895)."""
+
+    if state.conclusion != "cancelled" or "${{" not in state.name:
+        return None
+    runs = head_workflow_runs or []
+    workflow_of = {_run_int(r, "id"): _run_int(r, "workflow_id") for r in runs}
+    workflow_id = workflow_of.get(state.workflow_run_id or 0, 0)
+    parts = re.split(r"\$\{\{.*?\}\}", state.name)
+    pattern = re.compile(".+?".join(map(re.escape, parts)))
+    expanded = [
+        other
+        for name, other in latest.items()
+        if workflow_id
+        and "${{" not in name
+        and pattern.fullmatch(name)
+        and workflow_of.get(other.workflow_run_id or 0, 0) == workflow_id
+    ]
+    done = [o for o in expanded if o.status == "completed"]
+    if not expanded or any(o.conclusion not in EXTERNAL_GOOD_CONCLUSIONS for o in done):
+        return None
+    return "replaced" if len(done) == len(expanded) else "pending"
 
 
 def dedup_latest_check_runs(
@@ -1592,6 +1655,22 @@ def expected_external_contexts(
     return tuple(applicable)
 
 
+# Return ``(exit_code, human_report)`` for the L4 external-context layer.
+#
+# ``check_runs is None`` means the ``commits/{sha}/check-runs`` fetch itself
+# failed — every expected context is treated as unobserved (PENDING), never
+# as a blind pass.
+#
+# OMN-17864 / OMN-18355: a non-success row still inside its re-run window
+# (:func:`verdict_is_provisional`) is PENDING rather than a failure — a
+# replacement is demonstrably due and the poller should look again. Nothing
+# here can make such a row SUCCEED: it stays out of the success path, it is
+# re-read on the next poll, and it fails as soon as its window closes.
+#
+# ``now`` is the observation time those windows are measured against.
+# Omitting it is the strict, pre-OMN-17864 reading: every non-success row
+# fails on the poll that observes it.
+#
 def evaluate_external(
     check_runs: list[dict[str, object]] | None,
     *,
@@ -1600,23 +1679,9 @@ def evaluate_external(
     actor_conditional: dict[str, frozenset[str]] = ACTOR_CONDITIONAL_CONTEXTS,
     now: datetime | None = None,
     head_workflow_runs: list[dict[str, object]] | None = None,
+    own_run_ids: frozenset[int] = frozenset(),
 ) -> tuple[int, str]:
-    """Return ``(exit_code, human_report)`` for the L4 external-context layer.
-
-    ``check_runs is None`` means the ``commits/{sha}/check-runs`` fetch itself
-    failed — every expected context is treated as unobserved (PENDING), never
-    as a blind pass.
-
-    OMN-17864 / OMN-18355: a non-success row still inside its re-run window
-    (:func:`verdict_is_provisional`) is PENDING rather than a failure — a
-    replacement is demonstrably due and the poller should look again. Nothing
-    here can make such a row SUCCEED: it stays out of the success path, it is
-    re-read on the next poll, and it fails as soon as its window closes.
-
-    ``now`` is the observation time those windows are measured against.
-    Omitting it is the strict, pre-OMN-17864 reading: every non-success row
-    fails on the poll that observes it.
-    """
+    """Return ``(exit_code, human_report)`` for the L4 external-context layer."""
 
     if check_runs is None:
         lines = [
@@ -1649,7 +1714,7 @@ def evaluate_external(
         if st.conclusion in EXTERNAL_GOOD_CONCLUSIONS:
             continue
         if verdict_is_provisional(st, now) or replacement_run_in_flight(
-            st, head_workflow_runs
+            st, head_workflow_runs, own_run_ids=own_run_ids
         ):
             missing.append(name)
             provisional.append(name)
@@ -1848,15 +1913,20 @@ def evaluate_external_sweep(
     An unavailable check-runs fetch is unobserved, never an empty success.
     """
 
+    loaded, check_modes, mode_refusals = load_resolved_registry(REGISTRY_FILE)
+    notes = json.loads(REGISTRY_FILE.read_bytes()).get("mode_notes", {})
     if event is not None and event != "pull_request":
         # The poller fetches the head's workflow-run index for pull_request
         # only, so a merge_group sweep would judge every queue-commit row with
-        # unresolved provenance. An unknown event stays strict.
-        return (
-            EXIT_SUCCESS,
-            "External default-deny sweep: not applicable to this event.",
-        )
-    loaded, check_modes, mode_refusals = load_resolved_registry(REGISTRY_FILE)
+        # unresolved provenance. An unknown event stays strict. OMN-27674: a
+        # declared check's admitted red is still named here.
+        named = [
+            f"  {notes[n]}: {n}"
+            for n, s in dedup_latest_check_runs(check_runs or []).items()
+            if s.conclusion in check_modes.get(n, ()) and n in notes
+        ]
+        head = "External default-deny sweep: not applicable to this event."
+        return EXIT_SUCCESS, "\n".join([head, *named])
     sweep_exclusions = loaded if sweep_exclusions is None else sweep_exclusions
     findings = validate_sweep_exclusions(sweep_exclusions)
     active, expired = active_sweep_exclusions(sweep_exclusions, now=now)
@@ -1878,6 +1948,7 @@ def evaluate_external_sweep(
     swept: list[str] = []
     excluded: list[str] = []
     provisional: list[str] = []
+    every_latest = dedup_latest_check_runs(check_runs or [])
     for name, state in sorted(dedup_latest_check_runs(rows).items()):
         if name in active:
             excluded.append(name)
@@ -1888,9 +1959,17 @@ def evaluate_external_sweep(
         elif state.conclusion in SWEEP_GOOD_CONCLUSIONS:
             continue
         elif state.conclusion in check_modes.get(name, ()):
-            excluded.append(f"{name} ({state.conclusion}, declared advisory)")
-        elif verdict_is_provisional(state, now) or replacement_run_in_flight(
-            state, workflow_runs
+            excluded.append(
+                f"{name} ({state.conclusion}, {notes.get(name, 'declared advisory')})"
+            )
+        elif (
+            tpl := unexpanded_template_replacement(state, every_latest, workflow_runs)
+        ) == "replaced":
+            excluded.append(f"{name} (cancelled, replaced by expanded jobs)")
+        elif (
+            tpl == "pending"
+            or verdict_is_provisional(state, now)
+            or replacement_run_in_flight(state, workflow_runs, own_run_ids=own_run_ids)
         ):
             provisional.append(name)
         else:
@@ -1899,28 +1978,19 @@ def evaluate_external_sweep(
     lines = [
         f"  external default-deny sweep: {len(swept)} unregistered context(s) judged"
     ]
-    if failures:
-        lines.append(
-            "  external sweep failures (red, and named by NOTHING else): "
-            + ", ".join(failures)
-        )
-    if excluded:
-        lines.append("  external sweep exclusions applied: " + ", ".join(excluded))
-    if expired:
-        lines.append(
-            "  external sweep exclusions EXPIRED (no longer excluding): "
-            + ", ".join(expired)
-        )
-    if provisional:
-        lines.append(
+    for label, names in (
+        ("  external sweep failures (red, and named by NOTHING else): ", failures),
+        ("  external sweep exclusions applied: ", excluded),
+        ("  external sweep exclusions EXPIRED (no longer excluding): ", expired),
+        (
             "  external sweep rows awaiting an automatic replacement "
-            "(PENDING, re-polled): " + ", ".join(provisional)
-        )
-    if running:
-        lines.append(
-            "  external sweep rows still running (PENDING, re-polled): "
-            + ", ".join(running)
-        )
+            "(PENDING, re-polled): ",
+            provisional,
+        ),
+        ("  external sweep rows still running (PENDING, re-polled): ", running),
+    ):
+        if names:
+            lines.append(label + ", ".join(names))
     if findings:
         lines.append(
             "  external sweep exclusion registry REFUSED: " + "; ".join(findings)
@@ -1939,17 +2009,12 @@ def evaluate_external_sweep(
 def _worse(a: int, b: int) -> int:
     """FAILURE beats PENDING beats SUCCESS, regardless of numeric exit value."""
 
-    order = {EXIT_FAILURE: 2, EXIT_PENDING: 1, EXIT_SUCCESS: 0}
-    return a if order[a] >= order[b] else b
+    return max(a, b, key={EXIT_FAILURE: 2, EXIT_PENDING: 1, EXIT_SUCCESS: 0}.get)
 
 
 def _load_jobs(path: str | None) -> list[dict[str, object]]:
-    if path is None or path == "-":
-        raw = sys.stdin.read()
-    else:
-        with open(path, encoding="utf-8") as handle:
-            raw = handle.read()
-    data = json.loads(raw)
+    source = "/dev/stdin" if path in (None, "-") else str(path)
+    data = json.loads(Path(source).read_text("utf-8"))
     # Accept either the raw endpoint object ({"jobs": [...]}) or a bare array.
     jobs = data.get("jobs", []) if isinstance(data, dict) else data
     if not isinstance(jobs, list):
@@ -2059,6 +2124,7 @@ def main(argv: list[str] | None = None) -> int:
         "replacement holds and L5 event provenance (OMN-17427). "
         "Missing/unreadable holds nothing and exempts no sweep rows.",
     )
+    parser.add_argument("--head-is-fork", action="store_true")
     parser.add_argument(
         "--pr-number",
         type=int,
@@ -2070,11 +2136,10 @@ def main(argv: list[str] | None = None) -> int:
     jobs = _load_jobs(args.jobs_file)
     observation_time = datetime.now(UTC)
     workflow_runs = _load_workflow_runs(args.workflow_runs_file)
-    superseded_by_newer_run = args.event == "pull_request" and (
-        has_newer_pull_request_run(
-            workflow_runs,
-            current_run_id=args.current_run_id,
-            pr_number=args.pr_number,
+    superseded_by_newer_run = (
+        args.event == "pull_request"
+        and has_newer_pull_request_run(
+            workflow_runs, current_run_id=args.current_run_id, pr_number=args.pr_number
         )
     )
     code, report = evaluate(
@@ -2084,6 +2149,7 @@ def main(argv: list[str] | None = None) -> int:
         superseded_by_newer_run=superseded_by_newer_run,
         event=args.event,
         ref_name=args.ref_name,
+        head_is_fork=args.head_is_fork,
     )
     print(report)
     global OWN_JOBS_PENDING
@@ -2105,18 +2171,11 @@ def main(argv: list[str] | None = None) -> int:
         # its poller, and the gate shipped completely inert with every unit
         # test green.
         head_workflow_runs = _load_workflow_runs(args.head_workflow_runs_file)
-        ext_code, ext_report = evaluate_external(
-            check_runs,
-            expected=expected_external_contexts(args.event, ref_name=args.ref_name),
-            actor=args.actor,
-            now=observation_time,
-            head_workflow_runs=head_workflow_runs,
-        )
-        print(ext_report)
-        code = _worse(code, ext_code)
         # OMN-17427: the full head index owns event scoping in production.
         # A caller supplying only the workflow-runs file can still resolve
         # provenance; an explicitly unavailable head index exempts nothing.
+        # OMN-27895: the same set is the runs the gate is part of, which are
+        # never the replacement in flight.
         own_run_ids = {
             run_id
             for raw in jobs
@@ -2124,6 +2183,16 @@ def main(argv: list[str] | None = None) -> int:
         }
         if args.current_run_id:
             own_run_ids.add(args.current_run_id)
+        ext_code, ext_report = evaluate_external(
+            check_runs,
+            expected=expected_external_contexts(args.event, ref_name=args.ref_name),
+            actor=args.actor,
+            now=observation_time,
+            head_workflow_runs=head_workflow_runs,
+            own_run_ids=frozenset(own_run_ids),
+        )
+        print(ext_report)
+        code = _worse(code, ext_code)
         sweep_code, sweep_report = evaluate_external_sweep(
             check_runs,
             expected=expected_external_contexts(args.event, ref_name=args.ref_name),

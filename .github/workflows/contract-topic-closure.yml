@@ -73,6 +73,7 @@ name: Contract Topic Closure
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [main, dev]
   push:
     branches: [main]
@@ -87,8 +88,12 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  UV_VERSION: "0.8.3"
+
 jobs:
   mixed-category-routing:
+    if: ${{ !github.event.pull_request.draft }}
     name: mixed-category-routing
     runs-on: >-
       ${{
@@ -162,6 +167,8 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5
+        with:
+          version: ${{ env.UV_VERSION }}
 
       - name: Sync omnimarket environment
         run: uv sync
@@ -172,6 +179,7 @@ jobs:
         run: bash scripts/ci/check_mixed_category_routing.sh
 
   routing-input-model-fit:
+    if: ${{ !github.event.pull_request.draft }}
     name: routing-input-model-fit
     runs-on: >-
       ${{
@@ -186,6 +194,8 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - name: Install uv
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5
+        with:
+          version: ${{ env.UV_VERSION }}
       - name: Sync omnimarket environment
         run: uv sync
       # Fail-closed on its own scan: a zero-contract read exits 2 rather than
@@ -194,6 +204,7 @@ jobs:
         run: uv run python -m omnimarket.validators.routing_input_model_fit src/omnimarket
 
   local-ingress-alias-collision:
+    if: ${{ !github.event.pull_request.draft }}
     name: local-ingress-alias-collision
     runs-on: >-
       ${{
@@ -208,6 +219,8 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - name: Install uv
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5
+        with:
+          version: ${{ env.UV_VERSION }}
       - name: Sync omnimarket environment
         run: uv sync
       # Calls the runtime's OWN discover_runtime_local_ingress_routes, so this asks the
@@ -217,6 +230,7 @@ jobs:
         run: uv run python -m omnimarket.validators.local_ingress_alias_collision
 
   handler-event-type-source:
+    if: ${{ !github.event.pull_request.draft }}
     name: handler-event-type-source
     runs-on: >-
       ${{
@@ -231,12 +245,15 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - name: Install uv
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5
+        with:
+          version: ${{ env.UV_VERSION }}
       - name: Sync omnimarket environment
         run: uv sync
       - name: Run handler-event-type-source gate
         run: uv run python -m omnimarket.validators.handler_event_type_source
 
   no-literal-event-type-in-tests:
+    if: ${{ !github.event.pull_request.draft }}
     name: no-literal-event-type-in-tests
     runs-on: >-
       ${{
@@ -251,6 +268,8 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - name: Install uv
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5
+        with:
+          version: ${{ env.UV_VERSION }}
       - name: Sync omnimarket environment
         run: uv sync
       - name: Run no-literal-event-type-in-tests gate
@@ -260,6 +279,7 @@ jobs:
   # the CI Summary strict list, which IS a required context on dev, because a
   # gate on a context nobody requires is detection rather than enforcement.
   key-grain-declared:
+    if: ${{ !github.event.pull_request.draft }}
     name: key-grain-declared
     runs-on: >-
       ${{
@@ -274,6 +294,8 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - name: Install uv
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5
+        with:
+          version: ${{ env.UV_VERSION }}
       - name: Sync omnimarket environment
         run: uv sync
       - name: Prove key-grain loader parity and refusal controls
@@ -282,6 +304,7 @@ jobs:
         run: uv run python -m omnimarket.validators.key_grain_declared
 
   no-baseline-refreeze:
+    if: ${{ !github.event.pull_request.draft }}
     name: no-baseline-refreeze
     runs-on: >-
       ${{
@@ -296,6 +319,8 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - name: Install uv
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5
+        with:
+          version: ${{ env.UV_VERSION }}
       - name: Sync omnimarket environment
         run: uv sync
       - name: Run no-baseline-refreeze gate

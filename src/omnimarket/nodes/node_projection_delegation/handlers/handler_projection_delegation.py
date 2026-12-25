@@ -28,11 +28,16 @@ Target table schema (from omnidash, OMN-2284):
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
+import math
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
+from enum import Enum
 from pathlib import Path
+from typing import Protocol
+from uuid import UUID
 
 import yaml
 from omnibase_core.enums.enum_delegation_terminal_failure_cause import (
@@ -42,6 +47,7 @@ from omnibase_core.models.delegation.wire import ModelPremiumCounterfactual
 from omnibase_core.models.projection.model_upsert_plan import WRITE_ATTESTATION_COLUMNS
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.enums.enum_delegation_attempt_kind import EnumDelegationAttemptKind
 from omnimarket.events.delegation_judge_verdict import (
     ModelDelegationJudgeVerdictEvent,
 )
@@ -49,11 +55,15 @@ from omnimarket.events.topics import (
     DELEGATE_SKILL_COMPLETED_TOPIC_V1,
     DELEGATE_SKILL_FAILED_TOPIC_V1,
 )
+from omnimarket.handlers.delivery_timing import log_delivery_duration
 from omnimarket.handlers.handler_modelled_terminal_savings import (
     apply_modelled_terminal_savings,
 )
 from omnimarket.handlers.routing.byok_provider_backends import (
     byok_declared_price_per_1m,
+)
+from omnimarket.models.boundary_failure_terminal import (
+    acknowledge_boundary_failure_terminal,
 )
 from omnimarket.models.delegation.quality_bar_evidence import (
     extract_quality_bar_evidence,
@@ -75,6 +85,15 @@ from omnimarket.models.model_tenant_routing_overlay_backend import (
 )
 from omnimarket.nodes.node_projection_delegation.handlers.byok_actual_cost import (
     byok_priced_actual_cost,
+)
+from omnimarket.nodes.node_projection_delegation.handlers.cloud_run_prompt_store import (
+    capture_request_prompt,
+    discard_held_prompt,
+    held_prompt_for_terminal,
+    request_tenant,
+)
+from omnimarket.nodes.node_projection_delegation.handlers.delegation_coercion import (
+    _redact_stored_text,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.handler_budget_state import (
     ModelDelegationBudgetStateEvent,
@@ -111,7 +130,9 @@ from omnimarket.nodes.node_projection_delegation.models.model_attempt_reduction 
 from omnimarket.nodes.node_projection_delegation.models.model_terminal_precedence import (
     NOT_ROUTED,
     apply_terminal_precedence,
+    derived_attempt_id,
     fold_terminal_ownership,
+    is_derived_attempt_history,
     is_failure_terminal,
     names_no_model,
     rung_verdict_fill,
@@ -202,6 +223,8 @@ AGGREGATE_READ_RELATIONS: frozenset[str] = frozenset(
         "projection_delegation_token_usage",
         # OMN-21970: the per-day view, read and republished the same way.
         "projection_delegation_daily",
+        # OMN-26623: the weekly delegation-quality view, read and republished the same way.
+        "projection_delegation_quality_weekly",
     }
 )
 
@@ -385,6 +408,20 @@ class ModelProjectionTaskDelegatedEvent(BaseModel):
     requested_model: str | None = Field(default=None)
     queue_wait_ms: int | None = Field(default=None, ge=0, strict=True)
     execution_ms: int | None = Field(default=None, ge=0, strict=True)
+    # OMN-18534: the terminal's total inference calls (migration 0069); 0 is a
+    # delegation that failed before any turn, None is a count nobody reported.
+    turn_count: int | None = Field(default=None, ge=0, strict=True)
+
+    @property
+    def turn_count_reported(self) -> bool:
+        """True when the terminal carried a count key, even a malformed one."""
+        return "turn_count" in self.model_fields_set
+
+    @property
+    def has_attempt_record(self) -> bool:
+        """True when the terminal carries a record of an attempt it made."""
+        return bool(self.escalation_history) or self.escalation_count > 0
+
     quality_gates_checked: list[str] | None = Field(default=None)
     quality_gates_failed: list[str] | None = Field(default=None)
     quality_gate_detail: str | None = Field(default=None)
@@ -626,7 +663,7 @@ class HandlerProjectionDelegation:
         written = db.upsert_returning(
             TABLE,
             CONFLICT_KEY,
-            _unpriced_cost_as_null(row),
+            _stored_row(row),
             insert_only_columns=insert_only_columns,
             sql_expression_columns=WRITE_ATTESTATION_COLUMNS,
             returning=tuple(
@@ -766,12 +803,34 @@ class HandlerProjectionDelegation:
 
         Delegates to project() with a ModelTaskDelegatedEvent and
         a DatabaseAdapter from input_data['_db'].
+
+        OMN-27557: a boundary failure terminal (a failure_code and no
+        task_type) is counted and acknowledged here, before the database
+        adapter is read, a model is built or the dispatch can raise into the
+        dead letter route. Every delivery is timed, acknowledged ones too.
         """
+        with log_delivery_duration(
+            "node_projection_delegation_dispatch",
+            str(input_data.get("_event_type", "")),
+        ):
+            if acknowledge_boundary_failure_terminal(
+                input_data, node="node_projection_delegation_dispatch"
+            ):
+                return ModelProjectionResult().model_dump(mode="json")
+            return self._handle_delivery(input_data)
+
+    def _handle_delivery(self, input_data: dict[str, object]) -> dict[str, object]:
         payload = dict(input_data)
         db_raw = payload.pop("_db", None)
         if not isinstance(db_raw, DatabaseAdapter):
             raise TypeError("handle() requires a DatabaseAdapter in input_data['_db']")
         event_type = str(payload.pop("_event_type", ""))
+        if "delegation-request" in event_type:
+            # OMN-27474 AC5: same hold as the async runner; never a row.
+            capture_request_prompt(
+                payload, request_tenant(payload, envelope_tenant_identity(input_data))
+            )
+            return ModelProjectionResult().model_dump(mode="json")
         if "delegation-judge-verdict" in event_type:
             # OMN-14855: the multi-topic dispatch fan-out injects an envelope-only
             # "_topic" key into input_data (same pattern as handler_instruction_eval,
@@ -830,6 +889,7 @@ class HandlerProjectionDelegation:
             )
             return result.model_dump(mode="json")
         canonical_counterfactual = None
+        held_prompt: str | None = None
         if "delegation-completed" in event_type or "delegation-failed" in event_type:
             canonical_counterfactual = (
                 ModelTaskDelegatedSavingsSource.counterfactual_from_canonical_payload(
@@ -837,11 +897,17 @@ class HandlerProjectionDelegation:
                 )
             )
             payload = _canonical_result_to_task_delegated_payload(payload)
+            # OMN-27474 AC5: fill a blank prompt from the same tenant's request.
+            held_prompt = held_prompt_for_terminal(payload, payload.get("tenant_id"))
+            if held_prompt is not None:
+                payload["prompt_text"] = held_prompt
 
         event = ModelTaskDelegatedEvent.model_validate(payload)
         result = self.project(
             event, db_raw, canonical_counterfactual=canonical_counterfactual
         )
+        if held_prompt is not None:
+            discard_held_prompt(payload, payload.get("tenant_id"))
         return result.model_dump(mode="json")
 
     def project(
@@ -937,8 +1003,8 @@ class HandlerProjectionDelegation:
             )
         )
         row.update(evidence)
-        _preserve_existing_evidence(db, row)
-        _stamp_not_routed(row)
+        stored = _preserve_existing_evidence(db, row)
+        _stamp_not_routed(row, event, stored_ran_inference=stored)
         # OMN-20303: the canonical completion can outlive the outer handler
         # during shutdown. Keep the same token-derived baseline the savings
         # writer uses, only after retaining any originally pinned baseline.
@@ -1092,12 +1158,7 @@ class HandlerProjectionDelegation:
         # OMN-19448: keep the disposition the terminal declared, just as the
         # canonical terminal path does. Older terminals omit the pair, so do
         # not erase an earlier terminal's evidence with missing values.
-        for column, terminal_disposition in (
-            ("operational_outcome", event.operational_outcome),
-            ("content_verdict", event.content_verdict),
-        ):
-            if terminal_disposition is not None:
-                row[column] = terminal_disposition.value
+        _stamp_terminal_dispositions(row, event)
         row["attempt_history"] = [
             attempt.model_dump(mode="json") for attempt in reduction.attempt_history
         ]
@@ -1108,6 +1169,7 @@ class HandlerProjectionDelegation:
             event.queue_wait_ms,
             event.execution_duration_ms,
         )
+        _stamp_skill_terminal_turn_count(row, event)
         # OMN-19448: the trace id the terminal copied from its command (OMN-19437).
         if event.trace_id is not None:
             row["trace_id"] = str(event.trace_id)
@@ -1191,8 +1253,8 @@ class HandlerProjectionDelegation:
         # response="") would clobber the real model answer written by an earlier
         # delegation-completed.v1 canonical event. _preserve_existing_evidence
         # retains the existing non-blank value when the incoming row has none.
-        _preserve_existing_evidence(db, row)
-        _stamp_not_routed(row)
+        stored = _preserve_existing_evidence(db, row)
+        _stamp_not_routed(row, event, stored_ran_inference=stored)
         _stamp_unmeasured_latency(row, event.execution_duration_ms)
         apply_modelled_terminal_savings(row, event)
         ok = bool(
@@ -1745,7 +1807,7 @@ def _canonical_result_to_task_delegated_payload(
     terminal_tier = raw_terminal_tier if isinstance(raw_terminal_tier, str) else ""
     resolved_tier = terminal_tier or winning_tier
 
-    return {
+    converted: dict[str, object] = {
         "correlation_id": payload.get("correlation_id"),
         # OMN-14058 (OPERATOR-ACCEPTED INTERIM): carry the canonical terminal's
         # tenant_id (ONEX_TENANT_ID-sourced at request-acceptance) through the
@@ -1810,7 +1872,13 @@ def _canonical_result_to_task_delegated_payload(
         "tokens_output": payload.get("completion_tokens") or 0,
         "tokens_to_compliance": payload.get("tokens_to_compliance") or 0,
         "compliance_attempts": payload.get("compliance_attempts") or 1,
-        "required_bar": payload.get("required_bar"),
+        # OMN-27474 r6 AC27 (G3): the canonical ModelDelegationResult names the bar required_quality_bar; reading
+        # only required_bar dropped it on every cloud run. An explicit required_bar (a compat producer) still wins.
+        "required_bar": (
+            payload.get("required_bar")
+            if payload.get("required_bar") is not None
+            else payload.get("required_quality_bar")
+        ),
         "actual_score": (
             None
             if construction_failed
@@ -1836,6 +1904,11 @@ def _canonical_result_to_task_delegated_payload(
         "request_override_applied": payload.get("request_override_applied") or False,
         "override_within_bounds": payload.get("override_within_bounds") is not False,
     }
+    # OMN-18534: name the count only when the terminal carried the key, so a
+    # missing count stays distinguishable from a malformed one (both read None).
+    if payload.get("attempts_count") is not None:
+        converted["turn_count"] = _nonnegative_int_or_none(payload["attempts_count"])
+    return converted
 
 
 class ModelActualCostProjection(BaseModel):
@@ -1963,11 +2036,22 @@ def _measure_actual_cost(
     # declares a price for the backend and model. Price it from that declared
     # price first. None (house backend, or a model with no declared price)
     # leaves the tier recompute below untouched.
+    #
+    # OMN-26953: a real overlay terminal carries no ``backend_id``, so the call above
+    # returned None for it and the zero stood. On the tenant overlay tier, a terminal
+    # that carries no cost of its own is priced from the endpoint it names; a positive
+    # terminal cost is still kept by ``_tenant_overlay_cost_usd`` below.
     byok_cost_usd = byok_priced_actual_cost(
         backend_id=event.backend_id,
         model_name=event.model_name,
         prompt_tokens=event.tokens_input,
         completion_tokens=event.tokens_output,
+        endpoint_url=(
+            event.endpoint_url
+            if event.cost_tier_name == TENANT_OVERLAY_TIER_NAME
+            and event.cost_usd <= 0.0
+            else None
+        ),
     )
     if byok_cost_usd is not None:
         # The saving stays auditable the same way the recompute's completed path
@@ -2132,11 +2216,16 @@ def _gate_count(value: list[str] | None) -> int:
 def _preserve_existing_evidence(
     db: DatabaseAdapter,
     row: dict[str, object],
-) -> None:
-    """Keep terminal evidence when a sparse compatibility event arrives later."""
+) -> bool:
+    """Keep terminal evidence when a sparse compatibility event arrives later.
+
+    Returns whether the stored row ran a model and states no count, which the
+    caller hands to ``_stamp_not_routed``; the flag never rides on the row, so
+    no write can carry it (OMN-18534).
+    """
     correlation_id = row.get(CONFLICT_KEY)
     if not correlation_id:
-        return
+        return False
     # Read under the declared row tenant, matching the async writer. Using
     # the writer's configured tenant here can blind the merge or fail its UUID
     # policy cast even though the terminal carries a valid tenant (OMN-20651).
@@ -2146,8 +2235,11 @@ def _preserve_existing_evidence(
     existing_rows = db.query(TABLE, filters)
     if not existing_rows:
         apply_terminal_precedence({}, row)
-        return
+        return False
     existing = existing_rows[0]
+    # First, while the row holds only this event's own evidence: the merges
+    # below copy tokens and a routed model in from the stored row.
+    stored_ran_inference = _inherit_timing_and_turn_count(row, existing)
     # OMN-17427: a stored failure terminal is never partly overwritten by a
     # non-terminal or out-of-order event. Decided from the two events' own
     # terminal meaning and times, before any column is merged.
@@ -2210,10 +2302,6 @@ def _preserve_existing_evidence(
             row[key] = existing[key]
             if key == "finish_reason" and row.get("truncated") is None:
                 row["truncated"] = existing.get("truncated")
-    # A measured zero is evidence, so only None may inherit a stored timing.
-    for key in ("queue_wait_ms", "execution_ms"):
-        if row.get(key) is None and existing.get(key) is not None:
-            row[key] = existing[key]
     if bool(existing.get("request_override_applied")):
         row["request_override_applied"] = True
     if existing.get("override_within_bounds") is False:
@@ -2227,6 +2315,7 @@ def _preserve_existing_evidence(
     # OMN-19448: after precedence, so a model inherited from the stored row
     # never makes an unevidenced handler failure read as evidenced.
     _preserve_run_attribution(existing, row)
+    return stored_ran_inference
 
 
 def _is_unnamed_model(value: object) -> bool:
@@ -2269,7 +2358,82 @@ def _preserve_run_attribution(
         row["delegated_to"] = stored_target
 
 
-def _stamp_not_routed(row: dict[str, object]) -> None:
+class _TurnCountSource(Protocol):
+    """A terminal that knows whether it reported a count, and what it recorded."""
+
+    @property
+    def turn_count_reported(self) -> bool: ...
+
+    @property
+    def has_attempt_record(self) -> bool: ...
+
+
+def _has_attempt_evidence(row: Mapping[str, object]) -> bool:
+    """True when the row records an attempt, or tokens a model call spent (OMN-18534)."""
+    history = row.get("attempt_history")
+    if isinstance(history, str):
+        history = history.strip()
+        if history not in ("", "[]", "null"):
+            return True
+    elif history:
+        return True
+    return any(_as_int(row.get(key)) > 0 for key in ("tokens_input", "tokens_output"))
+
+
+def _ran_inference(row: Mapping[str, object]) -> bool:
+    """True when the row names a model it ran, or holds attempt evidence."""
+    return _has_attempt_evidence(row) or not (
+        _is_unnamed_model(row.get("model_name")) and _is_blank(row.get("routed_model"))
+    )
+
+
+def _inherit_timing_and_turn_count(
+    row: dict[str, object], existing: Mapping[str, object]
+) -> bool:
+    """Let a sparse terminal inherit a stored timing or turn count (OMN-18534).
+
+    A measured zero is evidence, so only None may inherit a stored value, and a
+    sparse later terminal that ran no model keeps a recorded zero.
+
+    Provenance of a stored zero: the writer stamps a zero only on a failure row
+    (``_stamp_not_routed``), so a zero on a row whose terminal did not fail was
+    reported and is kept under any later no-count terminal. A zero on a stored
+    failure is kept while that failure owns its terminal columns (a typed cause,
+    reported or stamped alike); otherwise a later no-count terminal that names a
+    model it ran contradicts it, and the count is NULL (that terminal's own
+    count is unknown).
+
+    Returns True when the stored row ran a model and states no count: the caller
+    hands that to ``_stamp_not_routed`` so an event that ran nothing does not
+    stamp a zero over it. The flag is returned, never set on the row.
+    """
+    stored_ran_inference = existing.get("turn_count") is None and _ran_inference(
+        existing
+    )
+    stored_failed = existing.get("terminal_ok") is not None and not bool(
+        existing.get("terminal_ok")
+    )
+    for key in ("queue_wait_ms", "execution_ms", "turn_count"):
+        if row.get(key) is not None or existing.get(key) is None:
+            continue
+        if (
+            key == "turn_count"
+            and existing[key] == 0
+            and stored_failed
+            and _ran_inference(row)
+        ):
+            row[key] = None  # named, so the write replaces the stored 0 with NULL
+            continue
+        row[key] = existing[key]
+    return stored_ran_inference
+
+
+def _stamp_not_routed(
+    row: dict[str, object],
+    event: _TurnCountSource,
+    *,
+    stored_ran_inference: bool = False,
+) -> None:
     """Name a failed run that carried no try as not routed, with the reason (OMN-19448).
 
     A run that failed before any try (a timeout before routing, a runtime
@@ -2279,14 +2443,33 @@ def _stamp_not_routed(row: dict[str, object]) -> None:
     ``not routed (<cause>)`` for the model and ``not routed`` for the backend and
     host, so a failed run never reads unknown. A run that was routed names its
     routed model and backend instead and is not touched here.
+
+    OMN-18534: such a run, or one refused before dispatch, made no inference
+    call, so its turn count is stamped 0 only when no terminal reported a count
+    (not even a malformed one) and the row holds no attempt evidence. A count
+    any terminal reported is kept as it is.
     """
     if row.get("terminal_ok") is not False:
         return
-    if not _is_unnamed_model(row.get("model_name")) or not _is_blank(
-        row.get("routed_model")
-    ):
-        return
     cause = row.get("terminal_failure_cause")
+    not_routed = _is_unnamed_model(row.get("model_name")) and _is_blank(
+        row.get("routed_model")
+    )
+    # A refusal is stamped like any other run that dispatched nothing: only
+    # when neither this row nor the stored row names a model it ran or holds
+    # attempt evidence. A refusal that arrives over a routed row says nothing
+    # about the calls that row's own terminal made, so the count stays NULL:
+    # naming the cause here would stamp 0 over exactly that row.
+    if (
+        row.get("turn_count") is None
+        and not event.turn_count_reported
+        and not event.has_attempt_record
+        and not stored_ran_inference
+        and not _ran_inference(row)
+    ):
+        row["turn_count"] = 0
+    if not not_routed:
+        return
     reason = str(cause) if not _is_blank(cause) else "no routing decision recorded"
     row["model_name"] = f"{NOT_ROUTED} ({reason})"
     if _is_blank(row.get("delegated_to")) or (
@@ -2358,6 +2541,10 @@ def _stamp_terminal_trace_and_routing(
     _stamp_terminal_timing_and_requested_model(
         row, event.requested_model, event.queue_wait_ms, event.execution_ms
     )
+    _stamp_terminal_turn_count(row, event.turn_count)
+    # OMN-26623 AC9: both typed writers (sync and asyncpg) stamp terminals here,
+    # before their merge, so the derived attempt history rides the same step.
+    _stamp_canonical_attempt_history(row, event)
 
 
 def _nonnegative_int_or_none(value: object) -> int | None:
@@ -2411,6 +2598,48 @@ def _stamp_unmeasured_latency(
     for key in ("latency_ms", "delegation_latency_ms"):
         if _is_zero(row.get(key)):
             row[key] = duration
+
+
+class _DeclaredDisposition(Protocol):
+    """A terminal that may carry the declared operational outcome and verdict."""
+
+    @property
+    def operational_outcome(self) -> Enum | None: ...
+
+    @property
+    def content_verdict(self) -> Enum | None: ...
+
+
+def _stamp_terminal_dispositions(
+    row: dict[str, object], event: _DeclaredDisposition
+) -> None:
+    """Name the declared disposition pair; an omitted value leaves the column alone."""
+    for column, terminal_disposition in (
+        ("operational_outcome", event.operational_outcome),
+        ("content_verdict", event.content_verdict),
+    ):
+        if terminal_disposition is not None:
+            row[column] = terminal_disposition.value
+
+
+def _stamp_terminal_turn_count(row: dict[str, object], turn_count: int | None) -> None:
+    """Name the terminal's total inference calls; a reported zero is stored (0069)."""
+    if turn_count is not None:
+        row["turn_count"] = turn_count
+
+
+def _stamp_skill_terminal_turn_count(
+    row: dict[str, object], event: ModelDelegateSkillTerminalProjection
+) -> None:
+    """Store the delegate-skill terminal's count only when the payload carried one.
+
+    The skill terminal model defaults an omitted count to 1 and derives one from
+    the attempt list, and neither is a count the producer reported (the list
+    omits compliance repairs). The column is stored only when the raw payload
+    stated the count; otherwise it is left untouched.
+    """
+    if event.turn_count_reported:
+        _stamp_terminal_turn_count(row, event.attempts_count)
 
 
 def _blank_to_none(value: object) -> str | None:
@@ -2545,6 +2774,7 @@ def _preserve_terminal_failure(
     failure in either delivery order. A failed terminal also reconciles a
     completed outcome and a usable/correct verdict with its typed cause.
     """
+    _keep_stored_attempt_history(existing, row)
     if supersedes_handler_failure(existing, row):
         row["terminal_failure_cause"] = None
         row["terminal_ok"] = True
@@ -2572,8 +2802,137 @@ def _preserve_terminal_failure(
         row["execution_ms"] = _failed_zero_to_none(duration, cause)
 
 
+_ACCEPTANCE_DECISIONS = frozenset({"accept", "climb", "terminate"})
+
+
+def _has_attempt_history(value: object) -> bool:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return False
+    return isinstance(value, list) and len(value) > 0
+
+
+def _log_dropped_history(correlation_id: object, index: int, why: str) -> None:
+    logger.warning(
+        "OMN-26623: no attempt history derived for run %s: rung %d, %s",
+        correlation_id,
+        index,
+        why,
+    )
+
+
+def _canonical_attempt_history(
+    correlation_id: object, rungs: Iterable[object]
+) -> list[dict[str, object]]:
+    """OMN-26623 AC9: a canonical terminal's escalation_history as attempt records.
+
+    Rung 1 is the first try; each later rung is a whole escalation whose parent is
+    the rung before it. A rung passed the gate only when it was accepted. A rung
+    that is not a mapping, names no model or does not validate makes the whole
+    history empty: a run with no trustworthy ladder stays uncounted, never a
+    guessed pass.
+    """
+    history: list[dict[str, object]] = []
+    parent: UUID | None = None
+    for index, rung in enumerate(rungs):
+        if not isinstance(rung, Mapping):
+            _log_dropped_history(correlation_id, index, "the rung is not a mapping")
+            return []
+        model = rung.get("model_used")
+        if not isinstance(model, str) or not model.strip():
+            _log_dropped_history(correlation_id, index, "the rung names no model")
+            return []
+        decision = rung.get("acceptance_decision")
+        decision = decision if decision in _ACCEPTANCE_DECISIONS else None
+        score = rung.get("quality_score")
+        cost = rung.get("cost_usd")
+        if any(
+            isinstance(value, float) and not math.isfinite(value)
+            for value in (score, cost)
+        ):
+            # Postgres refuses NaN and Infinity in JSONB, so storing one would
+            # drop the whole event; the run keeps no history instead.
+            _log_dropped_history(correlation_id, index, "a non-finite number")
+            return []
+        failure_class = rung.get("failure_class")
+        attempt_id = derived_attempt_id(correlation_id, index)
+        try:
+            record = ModelDelegateSkillAttemptRecord(
+                tier=str(rung.get("tier_name") or ""),
+                backend_id=str(rung.get("backend_ref") or ""),
+                model_id=model,
+                quality_gate_passed=decision == "accept",
+                quality_score=(
+                    float(score)
+                    if isinstance(score, int | float) and not isinstance(score, bool)
+                    else None
+                ),
+                cost_usd=max(float(cost), 0.0)
+                if isinstance(cost, int | float)
+                else 0.0,
+                failure_class=failure_class if isinstance(failure_class, str) else None,
+                acceptance_decision=decision,
+                attempt_id=attempt_id,
+                attempt_kind=(
+                    EnumDelegationAttemptKind.FIRST_TRY
+                    if index == 0
+                    else EnumDelegationAttemptKind.WHOLE_ESCALATION
+                ),
+                parent_attempt_id=parent,
+            )
+        except ValueError as exc:
+            # The event still projects; only this run's derived history is skipped.
+            _log_dropped_history(correlation_id, index, f"invalid rung: {exc}")
+            return []
+        history.append(record.model_dump(mode="json"))
+        parent = attempt_id
+    return history
+
+
+def _stamp_canonical_attempt_history(
+    row: dict[str, object], event: ModelProjectionTaskDelegatedEvent
+) -> None:
+    """OMN-26623 AC9: a typed terminal's rungs become its attempt history.
+
+    A cloud run's canonical terminal names its rungs only as escalation_history,
+    and the weekly quality view counts only rows with an attempt history, so the
+    hosted table read 0 runs. ``_keep_stored_attempt_history`` drops the derived
+    list again in the merge when the run already stored one.
+    """
+    correlation_id = row.get(CONFLICT_KEY)
+    if not correlation_id or _has_attempt_history(row.get("attempt_history")):
+        return
+    history = _canonical_attempt_history(correlation_id, event.escalation_history)
+    if history:
+        row["attempt_history"] = history
+
+
+def _keep_stored_attempt_history(
+    existing: dict[str, object], row: dict[str, object]
+) -> None:
+    """OMN-26623 AC9: a derived attempt history never replaces a stored one.
+
+    The stored list may be the local delegate-skill terminal's own ladder or an
+    earlier terminal's; without the column the upsert leaves it as it is. A
+    derived list is known by its first attempt id. Two terminals of one run
+    landing at the same moment can both find none stored; the ids are
+    deterministic, so the worst case is the later rung list.
+    """
+    if is_derived_attempt_history(
+        row.get("attempt_history"), row.get(CONFLICT_KEY)
+    ) and _has_attempt_history(existing.get("attempt_history")):
+        del row["attempt_history"]
+
+
 def _is_blank(value: object) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _stored_row(row: dict[str, object]) -> dict[str, object]:
+    """The row as both writers store it: unpriced cost as NULL, secrets redacted."""
+    return _redact_stored_text(_unpriced_cost_as_null(row))
 
 
 def _unpriced_cost_as_null(row: dict[str, object]) -> dict[str, object]:

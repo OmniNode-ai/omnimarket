@@ -14,8 +14,6 @@ from omnimarket.models.model_host_capacity_advertisement import (
 )
 from omnimarket.models.overlay_keys import ModelLabHostsTable
 
-DEFAULT_MAX_LOAD_PER_CORE = 0.75
-DEFAULT_MIN_FREE_BYTES = 4 * 1024**3
 LAB_WORK_WEIGHT_ENV = "ONEX_LAB_WORK_WEIGHT"
 
 
@@ -29,6 +27,23 @@ class EnumRefusalReason(StrEnum):
     OVER_CAPACITY = "over_capacity"
     MISSING_TOOLS = "missing_tools"
     HOST_TABLE = "host_table"
+    #: A unit declared the gh-login need (OMN-27153): a defect, refused on every host.
+    GH_LOGIN_DEFECT = "gh_login_defect"
+    #: Every fresh host is refused for disk, run root or clone (OMN-27764): named, not the host-table cause.
+    DISK_WATERMARK = "disk_watermark"
+    RUN_ROOT = "run_root"
+    CLONE = "clone"
+    #: The unit needs a current test environment for a repository and the host reads out of date, or has no
+    #: reading of it (OMN-28225).
+    TEST_ENVIRONMENT_STALE = "test_environment_stale"
+    TEST_ENVIRONMENT_UNKNOWN = "test_environment_unknown"
+    #: A shared admission limit could not be read from the settings store; the detail names each key (OMN-28225).
+    ADMISSION_LIMITS_UNREAD = "admission_limits_unread"
+
+    @property
+    def hosts_unjudged(self) -> bool:
+        """True when a reading or a limit could not be had, so no host was judged against it."""
+        return self.value in ("could_not_check", "admission_limits_unread")
 
 
 class ModelHostVerdict(BaseModel):
@@ -42,6 +57,8 @@ class ModelHostVerdict(BaseModel):
     load_per_core: float
     mem_available_gb: float
     age_seconds: float
+    #: The typed cause, set for a disk, run root, clone or test environment refusal.
+    cause: EnumRefusalReason | None = None
 
 
 class ModelPlacement(BaseModel):
@@ -87,10 +104,18 @@ class ModelLabPoolPlaceRequest(BaseModel):
     repo: str = ""
     kind: str = "other"
     weight: str | None = None
-    max_load_per_core: float = DEFAULT_MAX_LOAD_PER_CORE
-    min_free_bytes: int = DEFAULT_MIN_FREE_BYTES
+    #: The caller's own load bar. Unset: the shared admission limits judge load and pressure (OMN-28225).
+    max_load_per_core: float | None = None
+    #: The caller's own memory floor. Unset: the shared admission limits judge free memory and swap-out. A host
+    #: row's own ``min_free_gb`` replaces either floor.
+    min_free_bytes: int | None = None
+    #: The repository whose test environment the unit needs current on its host; empty states no need.
+    test_environment_repo: str = ""
     need_tools: tuple[str, ...] = ()
     only_host: str | None = None
+    #: The unit declares it writes nothing on the host (OMN-27399). Together with ``only_host`` it passes a host that
+    #: is past its disk page mark; a writing unit, or a read-only unit not pinned to the host, is still refused there.
+    read_only: bool = False
     table: ModelLabHostsTable | None = None
     #: Hosts the drain verb (node_host_drain_effect, OMN-22905) has set draining: no new unit is placed on them.
     draining_hosts: tuple[str, ...] = ()
@@ -99,8 +124,6 @@ class ModelLabPoolPlaceRequest(BaseModel):
 
 
 __all__ = [
-    "DEFAULT_MAX_LOAD_PER_CORE",
-    "DEFAULT_MIN_FREE_BYTES",
     "LAB_WORK_WEIGHT_ENV",
     "EnumPlacementDecision",
     "EnumRefusalReason",

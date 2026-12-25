@@ -55,14 +55,9 @@ class ModelLlmDelegationCallRequest(BaseModel):
 
     Resolved by the routing authority (``resolve_delegation_backend``) and
     carried verbatim into the fail-closed ``model_attribution_mismatch``
-    refusal, so a stale machine-local overlay is diagnosable from the refusal
-    alone. Before this field the refusal named the configured literal and the
-    endpoint but not the file, and the file that actually supplied it lives in
-    ``$HOME`` where no repository grep can reach it.
-
-    Empty when the caller resolved the backend outside the routing authority.
-    The guard refuses either way — provenance enriches the message and is never
-    a precondition of the refusal.
+    refusal, so a stale machine-local overlay is diagnosable from the refusal.
+    Empty when the caller resolved the backend outside the routing authority;
+    the guard refuses either way.
     """
 
     endpoint_ref: str
@@ -76,6 +71,9 @@ class ModelLlmDelegationCallRequest(BaseModel):
 
     prompt_hash: str
     """SHA-256 of prompt. Stored in events for correlation and deduplication."""
+
+    expected_payload_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    """Pinned call: a confirmed served model and this exact digest of the provider JSON."""
 
     system_prompt: str = ""
     """Optional system message prepended to the chat-completions message set.
@@ -122,6 +120,10 @@ class ModelLlmDelegationCallRequest(BaseModel):
     extra_headers: dict[str, str] = Field(default_factory=dict)
     provider_request_options: dict[str, Any] = Field(default_factory=dict)
 
+    # OMN-19998: when set, the model is offered read-only list_dir and read_file
+    # tools rooted at this folder on the OpenAI-compatible protocol.
+    file_tools_root: str | None = None
+
     response_format: dict[str, Any] | None = Field(default=None)
     """OMN-15482: caller-declared response-format directive (e.g.
     ``{"type": "json_object"}``), forwarded verbatim as a wire parameter on the
@@ -167,7 +169,19 @@ class ModelLlmDelegationCallRequest(BaseModel):
     # default) is the OpenAI-compatible path every caller used before; a call
     # that names no protocol is byte-for-byte unchanged.
     inference_protocol: Literal["openai_chat", "anthropic_messages"] = "openai_chat"
-    """Wire protocol of ``endpoint_ref``; ``anthropic_messages`` posts to ``/v1/messages``."""
+    # Wire protocol of ``endpoint_ref``; ``anthropic_messages`` posts to ``/v1/messages``.
+
+    # OMN-27099: ordered store key names for one backend (slot 1 first). Names only,
+    # never values. When set, the effect tries them in order inside this one request
+    # (credit, billing or auth refusal: next key; a 429: the same key once, then the
+    # next) and names each slot tried on the result. ``secret_ref`` is then ignored;
+    # an empty tuple keeps the single-credential path unchanged.
+    credential_refs: tuple[str, ...] = ()
+
+    # OMN-27099: the workspace id of each ordered key, keyed by the key's store NAME.
+    # A slot whose name is listed sends ``anthropic-workspace-id`` on every call it
+    # makes. Workspace ids are not secrets; no key value is ever carried here.
+    credential_workspace_ids: dict[str, str] = Field(default_factory=dict)
 
     system_blocks: tuple[ModelPromptTextBlock, ...] = ()
     """Ordered system text blocks, each with an optional cache breakpoint and TTL."""
@@ -181,8 +195,8 @@ class ModelLlmDelegationCallRequest(BaseModel):
     tool_choice: dict[str, Any] | None = Field(default=None)
     """Native ``tool_choice``; ``{"type": "tool", "name": ...}`` forces the schema."""
 
+    # Non-secret provider headers only (``anthropic-workspace-id``); never a credential.
     provider_headers: dict[str, str] = Field(default_factory=dict)
-    """Non-secret provider headers only (``anthropic-workspace-id``); never a credential."""
 
     @model_validator(mode="after")
     def _one_representation_per_protocol(self) -> Self:
@@ -234,7 +248,6 @@ class ModelLlmDelegationCallRequest(BaseModel):
         )
         if credential:
             raise ValueError(
-                f"provider_headers carries non-secret headers only; got "
-                f"{', '.join(sorted(credential))}"
+                f"provider_headers carries non-secret headers only; got {', '.join(sorted(credential))}"
             )
         return self

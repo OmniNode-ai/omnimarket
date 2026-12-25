@@ -11,6 +11,7 @@ import yaml
 
 from omnimarket.nodes.node_runner_pool_canary_compute.models.model_runner_pool_canary import (
     EnumRunnerPoolCanaryState,
+    ModelOfflineRunner,
     ModelRunnerPoolCanaryRequest,
     ModelRunnerPoolCanaryVerdict,
     ModelRunnerPoolObservation,
@@ -49,6 +50,20 @@ def parse_canary_log(log: str) -> ModelRunnerPoolObservation:
     )
 
 
+_CAUSES = (
+    ("libpython", "missing_libpython"),
+    ("registration", "registration_token_expired"),
+    ("token", "registration_token_expired"),
+)
+_UNREPORTED = "cause_unreported"
+
+
+def classify_offline_cause(evidence: str) -> str:
+    """Name the cause an offline runner's evidence shows; no match reads cause_unreported."""
+    lowered = evidence.lower()
+    return next((cause for needle, cause in _CAUSES if needle in lowered), _UNREPORTED)
+
+
 def _runs_on_pool(runner_name: str | None, rule: ModelRunnerPoolRule) -> bool:
     return bool(runner_name) and any(
         re.fullmatch(re.escape(prefix) + r"-\d+", runner_name or "")
@@ -66,13 +81,37 @@ class HandlerRunnerPoolCanary:
         self, request: ModelRunnerPoolCanaryRequest
     ) -> ModelRunnerPoolCanaryVerdict:
         """Return WORKING or NOT_WORKING with a reason for every declared pool."""
-        verdicts = tuple(self._judge(rule, request) for rule in self._rules)
+        verdicts = tuple(
+            self._with_offline(self._judge(rule, request), request)
+            for rule in self._rules
+        )
         return ModelRunnerPoolCanaryVerdict(
             correlation_id=request.correlation_id,
             verdicts=verdicts,
             all_working=all(
                 v.state is EnumRunnerPoolCanaryState.WORKING for v in verdicts
             ),
+        )
+
+    @staticmethod
+    def _with_offline(
+        verdict: ModelRunnerPoolVerdict, request: ModelRunnerPoolCanaryRequest
+    ) -> ModelRunnerPoolVerdict:
+        offline = tuple(
+            ModelOfflineRunner(
+                name=r.name, pool=r.pool, cause=classify_offline_cause(r.evidence)
+            )
+            for r in request.runners
+            if r.pool == verdict.pool and not r.online
+        )
+        if not offline:
+            return verdict
+        named = ", ".join(f"{o.name} ({o.cause})" for o in offline)
+        return verdict.model_copy(
+            update={
+                "offline_runners": offline,
+                "reason": f"{verdict.reason}; offline: {named}",
+            }
         )
 
     def _judge(
@@ -115,4 +154,9 @@ class HandlerRunnerPoolCanary:
         )
 
 
-__all__ = ["HandlerRunnerPoolCanary", "load_pool_rules", "parse_canary_log"]
+__all__ = [
+    "HandlerRunnerPoolCanary",
+    "classify_offline_cause",
+    "load_pool_rules",
+    "parse_canary_log",
+]

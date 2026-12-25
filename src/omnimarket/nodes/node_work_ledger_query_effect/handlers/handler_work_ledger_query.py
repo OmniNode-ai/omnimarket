@@ -10,22 +10,28 @@ no freshness, so a caller can never read a failed read as "no rows".
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable
+import logging
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, cast
 
 from omnimarket.models.work_ledger_query import (
     DEFAULT_POINT_PAGE_SIZE,
     POINT_QUERY_KINDS,
+    WINDOW_POINT_KINDS,
+    WINDOW_POINT_MAX_HOURS,
     EnumWorkLedgerParityStatus,
     EnumWorkLedgerQueryKind,
     ModelWorkLedgerFreshness,
+    ModelWorkLedgerFullReadRefusal,
     ModelWorkLedgerParity,
     ModelWorkLedgerQueryRequest,
     ModelWorkLedgerQueryResult,
+    ModelWorkLedgerRowBoundRefusal,
     ModelWorkLedgerRowRecord,
     ModelWorkLedgerStateQuery,
+    ModelWorkLedgerStateRefusal,
 )
 from omnimarket.nodes.contract_topics import contract_publish_topics
 from omnimarket.nodes.node_work_ledger_query_effect.handlers import (
@@ -45,12 +51,17 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_latest_
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_query_reader import (
     PostgresWorkLedgerQueryReader,
+    ProtocolWorkLedgerAppendedRowReader,
     ProtocolWorkLedgerFilteredRowReader,
     ProtocolWorkLedgerLatestReader,
+    ProtocolWorkLedgerNarrowedNewestRowReader,
+    ProtocolWorkLedgerNewestRowReader,
     ProtocolWorkLedgerOldestRowReader,
     ProtocolWorkLedgerQueryReader,
     ProtocolWorkLedgerStateReader,
     WorkLedgerReadError,
+    WorkLedgerRowBoundError,
+    load_reader_concurrency,
     load_work_ledger_query_source,
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_read_cache import (
@@ -60,8 +71,12 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_read_ca
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_rows_bound import (
     bounded_since,
     count_bounded,
+    full_read_of_table,
+    load_full_read_allowed,
     load_rows_limit,
+    load_rows_read_bound,
     load_rows_window,
+    load_shape_log_over_rows,
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_rows_page import (
     RowsCursor,
@@ -75,6 +90,15 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_rows_wi
     WindowSnapshot,
     load_rows_window_cache_settings,
 )
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_ruling_lookup import (
+    ProtocolWorkLedgerRulingReader,
+    WorkLedgerMissingStateError,
+    is_ruling_lookup,
+    lookup_answer,
+)
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_ruling_lookup import (
+    lookup as ruling_lookup,
+)
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_state_answer import (
     decode_cursor,
     encode_cursor,
@@ -85,6 +109,14 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_state_a
     partition_stale_holds,
     state_answer,
 )
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_window_point import (
+    DEFAULT_DIGEST_CAP,
+    DIGEST_KINDS,
+    PAUSE_KINDS,
+    digest_lines,
+    pause_rows,
+    repo_rows,
+)
 
 _CONTRACT_PATH = Path(__file__).parent.parent / "contract.yaml"
 
@@ -92,12 +124,18 @@ _CONTRACT_PATH = Path(__file__).parent.parent / "contract.yaml"
 class _WindowRead(NamedTuple):
     """One read of a window from the store, before any page is cut from it."""
 
-    parsed: list[replay.LedgerRow]
+    parsed: Sequence[replay.LedgerRow]
     rows_read: int
     newest_row_ts: datetime | None
     newest_projected_at: datetime | None
     parity: ModelWorkLedgerParity
+    # The row count the store was asked for when the newest rows answered the read (OMN-27462), else None.
+    newest_cut: int | None = None
+    # True when the store held no more rows for the narrowing than it returned.
+    exhausted: bool = False
 
+
+_LOG = logging.getLogger(__name__)
 
 # A daily receipt for day D is appended after D ends, so its rows are read
 # past the window's end by this much.
@@ -121,6 +159,9 @@ class HandlerWorkLedgerQuery:
         self._hold_stale_after = load_hold_stale_after(self._contract_path)
         self._rows_window = load_rows_window(self._contract_path)
         self._rows_limit = load_rows_limit(self._contract_path)
+        self._full_read_allowed = load_full_read_allowed(self._contract_path)
+        self._shape_log_over_rows = load_shape_log_over_rows(self._contract_path)
+        self._rows_read_bound = load_rows_read_bound(self._contract_path)
         self._latest_page_size = load_latest_default_page_size(self._contract_path)
         cache_settings = load_rows_window_cache_settings(self._contract_path)
         self._held_windows = (
@@ -134,12 +175,15 @@ class HandlerWorkLedgerQuery:
             else ReadCache(cache_settings)
         )
         self._now = now if now is not None else lambda: datetime.now(UTC)
-        self._reader = (
-            reader
-            if reader is not None
-            else PostgresWorkLedgerQueryReader(
-                load_work_ledger_query_source(self._contract_path)
-            )
+        self._reader = reader if reader is not None else self._postgres_reader()
+
+    def _postgres_reader(self) -> PostgresWorkLedgerQueryReader:
+        """The store reader, holding one connection per request the contract lets run at once."""
+        declared = load_reader_concurrency(self._contract_path)
+        return PostgresWorkLedgerQueryReader(
+            load_work_ledger_query_source(self._contract_path),
+            max_connections=declared.max_in_flight_records,
+            acquire_timeout_s=declared.acquire_timeout_seconds,
         )
 
     def handle(
@@ -149,8 +193,53 @@ class HandlerWorkLedgerQuery:
         if not isinstance(request, ModelWorkLedgerQueryRequest):
             raise TypeError("work ledger query handler requires its contract payload")
         if request.deadline is not None and self._now() >= request.deadline:
-            return self._expired(request)
-        return bound_answer(request, self._answer_request(request), self._answer_bound)
+            return self._count(request, self._expired(request))
+        return self._count(
+            request,
+            bound_answer(request, self._answer_request(request), self._answer_bound),
+        )
+
+    @staticmethod
+    def _count(
+        request: ModelWorkLedgerQueryRequest, result: ModelWorkLedgerQueryResult
+    ) -> ModelWorkLedgerQueryResult:
+        """One log line per request, so requests per interval by kind and sender are countable from the
+        member's own log (OMN-27896, OMN-27953). It names the kind, the status, who asked (the sender
+        the shared client stamps, a bounded token), the request's scope and which other filters it
+        carries, never a filter's value, so senders that ask for different shapes are told apart."""
+        scope = (
+            "lane"
+            if request.lane is not None
+            else "lanes"
+            if request.lanes
+            else "ticket"
+            if request.ticket is not None
+            else "pr"
+            if request.pr is not None
+            else "none"
+        )
+        filters = ",".join(
+            name
+            for name, carried in (
+                ("kinds", bool(request.kinds)),
+                ("term", request.term is not None),
+                ("repo", request.repo is not None),
+                ("since", request.since is not None),
+                ("until", request.until is not None),
+            )
+            if carried
+        )
+        _LOG.info(
+            "ledger-query request kind=%s status=%s sender=%s scope=%s filters=%s full=%s paged=%s",
+            request.query.value,
+            result.status,
+            request.sender or "none",
+            scope,
+            filters or "none",
+            request.full,
+            request.page_size is not None or request.cursor is not None,
+        )
+        return result
 
     def _expired(
         self, request: ModelWorkLedgerQueryRequest
@@ -186,7 +275,9 @@ class HandlerWorkLedgerQuery:
         )
         after: RowsCursor | None = None
         cursor_error: WorkLedgerReadError | None = None
-        if page_request and request.cursor:
+        if (
+            page_request or request.query is EnumWorkLedgerQueryKind.REPO_ROWS
+        ) and request.cursor:
             try:
                 after = decode_rows_cursor(request.cursor)
             except WorkLedgerReadError as exc:
@@ -206,6 +297,8 @@ class HandlerWorkLedgerQuery:
                 self._rows_window.days if bounded_start is not None else None
             ),
         )
+        if full_read_of_table(request) and not self._full_read_allowed:
+            return self._refuse_full_read(base)
         if request.history is not None:
             try:
                 assert request.history is not None
@@ -224,6 +317,14 @@ class HandlerWorkLedgerQuery:
                 )
         if request.query is EnumWorkLedgerQueryKind.LATEST_STATE:
             return self._latest_query(request, base)
+        if request.query in WINDOW_POINT_KINDS:
+            if cursor_error is not None:
+                return self._fail(base, str(cursor_error), page_size=request.page_size)
+            return self._window_point(request, base, until, effective_since, after)
+        if request.query is EnumWorkLedgerQueryKind.OPEN_RULINGS and is_ruling_lookup(
+            request
+        ):
+            return self._ruling_lookup(request, base)
         if request.query in POINT_QUERY_KINDS:
             if isinstance(self._reader, ProtocolWorkLedgerStateReader):
                 return self._point_query(request, base, now)
@@ -245,6 +346,8 @@ class HandlerWorkLedgerQuery:
                 if held is not None
                 else self._read_window(request, until, effective_since)
             )
+        except WorkLedgerRowBoundError as exc:
+            return self._refuse_over_bound(base, exc)
         except Exception as exc:  # the reader already redacts connection details
             with contextlib.suppress(Exception):
                 close = getattr(self._reader, "close", None)
@@ -305,6 +408,12 @@ class HandlerWorkLedgerQuery:
                 answer["bounded_rows_limit"] = self._rows_limit
                 answer["truncated"] = int(str(answer["matched"])) > self._rows_limit
             freshness = read
+            if read.newest_cut is not None:
+                # matched counts the newest rows read, not the window: say so (OMN-27234)
+                answer["bounded_rows_limit"] = read.newest_cut
+                answer["truncated"] = (
+                    int(str(answer["matched"])) >= read.newest_cut or not read.exhausted
+                )
         return base.model_copy(
             update={
                 **answer,
@@ -314,6 +423,27 @@ class HandlerWorkLedgerQuery:
                     rows_read=freshness.rows_read,
                 ),
                 "parity": freshness.parity,
+            }
+        )
+
+    def _refuse_full_read(
+        self, base: ModelWorkLedgerQueryResult
+    ) -> ModelWorkLedgerQueryResult:
+        """The typed refusal of a whole-table ``full`` read, naming the bound a bounded read takes."""
+        days = self._rows_window.days
+        return base.model_copy(
+            update={
+                "status": "refused",
+                "refusal": ModelWorkLedgerFullReadRefusal(
+                    window_days=days,
+                    rows_limit=self._rows_limit,
+                    suggestion=(
+                        "a full rows read of the whole table is not allowed by the node's contract "
+                        f"(work_ledger_query.rows_full_read_allowed); ask without full to read the last "
+                        f"{days} days capped to the newest {self._rows_limit} rows, or name since and "
+                        "page_size to read a range a page at a time"
+                    ),
+                ),
             }
         )
 
@@ -350,33 +480,293 @@ class HandlerWorkLedgerQuery:
         is the one held from an earlier read, cut to the asked bounds (OMN-26152); a changed
         watermark reads and parses again. The parity receipts are read every time.
         """
+        newest_limit = self._newest_limit(request, effective_since)
+        if newest_limit is not None:
+            return self._read_newest(request, until, effective_since, newest_limit)
         newest_ts, newest_projected = self._reader.freshness(until=until)
         key = self._read_key(request)
         held = self._held_reads.get(key)
+        records: tuple[ModelWorkLedgerRowRecord, ...] | None = None
+        mark_ts, mark_projected = newest_ts, newest_projected
+        if held is not None and until < held.until:
+            # an older until is cut from the hold: the watermark is read where the hold ends
+            mark_ts, mark_projected = self._reader.freshness(until=held.until)
         if held is not None and held.covers(
-            effective_since, until, newest_ts, newest_projected
+            effective_since, until, mark_ts, mark_projected
         ):
-            parsed, rows_read = held.cut(effective_since)
+            parsed, rows_read = held.cut(effective_since, until)
             oldest_held = held.oldest_ts
+            if oldest_held is not None and oldest_held > until:
+                oldest_held = until
+            path = "held"
         else:
-            records = self._read_rows(request, until, effective_since)
-            parsed = replay.parse_rows(records)
-            if request.principal is not None:
-                parsed = [
-                    r for r in parsed if r.token("principal") == request.principal
-                ]
-            rows_read = len(records)
-            oldest_held = min((r.row_ts for r in records), default=None)
-            fresh = HeldRead.build(
-                since=effective_since,
-                until=until,
-                parsed=parsed,
-                record_ts=[r.row_ts for r in records],
-                newest_row_ts=newest_ts,
-                newest_projected_at=newest_projected,
+            extended = (
+                self._extend_held(request, held, until, newest_ts, newest_projected)
+                if held is not None
+                and until >= held.until
+                and held.since_covers(effective_since)
+                # a window that starts at or past the hold's end shares nothing with it: rebuild
+                and (effective_since is None or effective_since < held.until)
+                else None
             )
-            if fresh is not None and records:
-                self._held_reads.put(key, fresh)
+            if extended is not None:
+                self._held_reads.put(key, extended)
+                parsed, rows_read = extended.cut(effective_since)
+                oldest_held = extended.oldest_ts
+                path = "extended"
+            else:
+                path = "rebuilt"
+                self._check_row_bound(request, until, effective_since)
+                records = self._read_rows(request, until, effective_since)
+                parsed = replay.parse_rows(records)
+                if request.principal is not None:
+                    parsed = [
+                        r for r in parsed if r.token("principal") == request.principal
+                    ]
+                rows_read = len(records)
+                oldest_held = min((r.row_ts for r in records), default=None)
+                fresh = HeldRead.build(
+                    since=effective_since,
+                    until=until,
+                    parsed=parsed,
+                    record_ts=[r.row_ts for r in records],
+                    newest_row_ts=newest_ts,
+                    newest_projected_at=newest_projected,
+                    records=records,
+                )
+                if fresh is not None and records:
+                    self._held_reads.put(key, fresh)
+        _LOG.info(
+            "work ledger window read path=%s rows=%d query=%s",
+            path,
+            rows_read,
+            request.query.value,
+        )
+        if rows_read > self._shape_log_over_rows:
+            _LOG.warning(
+                "work ledger window read request shape rows=%d query=%s since=%s full=%s limit=%s "
+                "lane=%s lanes=%s page_size=%s",
+                rows_read,
+                request.query.value,
+                request.since,
+                request.full,
+                request.limit,
+                request.lane,
+                request.lanes,
+                request.page_size,
+            )
+        return self._with_parity(
+            request,
+            until,
+            effective_since,
+            oldest_held,
+            parsed,
+            rows_read,
+            newest_ts,
+            newest_projected,
+        )
+
+    def _newest_limit(
+        self, request: ModelWorkLedgerQueryRequest, effective_since: datetime | None
+    ) -> int | None:
+        """The row count a rows read is answered from the store's newest rows with, else None (OMN-27234, OMN-27462).
+
+        A rows read that is cut to a limit (named, or the default count cap) reads only that many of
+        the newest rows. A read narrowed by lane, kinds, ticket, pr, ASCII term or principal asks the
+        store for the newest rows that match, so the window is never parsed whole. A page, history,
+        row_ref or full read, and a read the store cannot narrow, take the whole-window path.
+        """
+        if (
+            request.query is not EnumWorkLedgerQueryKind.ROWS
+            or request.page_size is not None
+            or request.history is not None
+            or request.row_ref is not None
+            or request.lanes
+            or (request.term is not None and not request.term.isascii())
+        ):
+            return None
+        if request.limit is not None:
+            cut = request.limit
+        elif count_bounded(request):
+            cut = self._rows_limit
+        else:
+            return None
+        if self._narrowed(request):
+            if effective_since is not None and isinstance(
+                self._reader, ProtocolWorkLedgerNarrowedNewestRowReader
+            ):
+                return cut
+            return None
+        if isinstance(self._reader, ProtocolWorkLedgerNewestRowReader):
+            return cut
+        return None
+
+    @staticmethod
+    def _narrowed(request: ModelWorkLedgerQueryRequest) -> bool:
+        return bool(
+            request.kinds
+            or request.lane
+            or request.ticket is not None
+            or request.pr is not None
+            or request.term is not None
+            or request.principal is not None
+        )
+
+    @staticmethod
+    def _store_contains(request: ModelWorkLedgerQueryRequest) -> tuple[str, ...]:
+        """Strings every kept row's text holds: a superset test the store runs, the handler keeps the exact one."""
+        return tuple(
+            text
+            for text in (
+                request.lane,
+                request.ticket,
+                request.pr,
+                f"principal={request.principal}" if request.principal else None,
+            )
+            if text
+        )
+
+    def _exact(
+        self,
+        request: ModelWorkLedgerQueryRequest,
+        records: tuple[ModelWorkLedgerRowRecord, ...],
+    ) -> list[replay.LedgerRow]:
+        """The rows of a newest read the request keeps, as the answer keeps them."""
+        parsed = replay.parse_rows(records)
+        if request.principal is not None:
+            parsed = [r for r in parsed if r.token("principal") == request.principal]
+        return replay.select_rows(
+            parsed,
+            lane=request.lane,
+            pr=request.pr,
+            ticket=request.ticket,
+            kinds=request.kinds,
+            term=request.term,
+        )
+
+    def _read_newest(
+        self,
+        request: ModelWorkLedgerQueryRequest,
+        until: datetime,
+        effective_since: datetime | None,
+        limit: int,
+    ) -> _WindowRead:
+        """The newest ``limit`` rows the request keeps: the store narrows and cuts them, nothing else is read.
+
+        The store narrowing is a superset of the exact filters, so a narrowed read that keeps fewer
+        than ``limit`` of the rows it got asks again for four times as many, never past the row bound.
+        """
+        newest_ts, newest_projected = self._reader.freshness(until=until)
+        reader = self._reader
+        fetch = limit
+        if self._narrowed(request):
+            assert isinstance(reader, ProtocolWorkLedgerNarrowedNewestRowReader)
+            kinds = tuple(k.upper() for k in request.kinds)
+            contains = self._store_contains(request)
+            term = request.term if request.term else None
+            while True:
+                records = reader.read_newest_rows_matching(
+                    since=effective_since,
+                    until=until,
+                    limit=fetch,
+                    kinds=kinds,
+                    contains=contains,
+                    term=term,
+                )
+                if (
+                    len(records) < fetch
+                    or fetch >= self._rows_read_bound
+                    or len(self._exact(request, records)) >= limit
+                ):
+                    break
+                fetch = min(fetch * 4, self._rows_read_bound)
+            path = "newest-narrowed"
+        else:
+            assert isinstance(reader, ProtocolWorkLedgerNewestRowReader)
+            records = reader.read_newest_rows(
+                since=effective_since, until=until, limit=limit
+            )
+            path = "newest"
+        _LOG.info(
+            "work ledger window read path=%s rows=%d query=%s",
+            path,
+            len(records),
+            request.query.value,
+        )
+        parsed = replay.parse_rows(records)
+        if request.principal is not None:
+            parsed = [r for r in parsed if r.token("principal") == request.principal]
+        read = self._with_parity(
+            request,
+            until,
+            effective_since,
+            min((r.row_ts for r in records), default=None),
+            parsed,
+            len(records),
+            newest_ts,
+            newest_projected,
+        )
+        return read._replace(newest_cut=limit, exhausted=len(records) < fetch)
+
+    def _check_row_bound(
+        self,
+        request: ModelWorkLedgerQueryRequest,
+        until: datetime,
+        since: datetime | None,
+    ) -> None:
+        """Refuse a whole-window rows read whose store count is over the row bound (OMN-27462).
+
+        The store counts at most one row past the bound, so the check itself is bounded. A reader that
+        cannot count is not checked, and every other query kind reads its window as before.
+        """
+        reader = self._reader
+        if request.query is not EnumWorkLedgerQueryKind.ROWS or not isinstance(
+            reader, ProtocolWorkLedgerNarrowedNewestRowReader
+        ):
+            return
+        kinds, contains, term = self._narrowing(request, since)
+        count = reader.count_rows_up_to(
+            since=since,
+            until=until,
+            kinds=kinds,
+            contains=(contains,) if contains else (),
+            term=term,
+            stop=self._rows_read_bound + 1,
+        )
+        if count > self._rows_read_bound:
+            raise WorkLedgerRowBoundError(bound=self._rows_read_bound, store_rows=count)
+
+    @staticmethod
+    def _refuse_over_bound(
+        base: ModelWorkLedgerQueryResult, exc: WorkLedgerRowBoundError
+    ) -> ModelWorkLedgerQueryResult:
+        """The typed refusal of a rows read the store holds more than the row bound of."""
+        return base.model_copy(
+            update={
+                "status": "refused",
+                "refusal": ModelWorkLedgerRowBoundRefusal(
+                    bound_rows=exc.bound,
+                    store_rows=exc.store_rows,
+                    suggestion=(
+                        f"the read would take over {exc.bound} rows from the store, so it was not read; "
+                        "ask with a limit (the newest rows are answered), or narrow with lane, kinds, "
+                        "ticket, pr, since or until. Repeating this request refuses again."
+                    ),
+                ),
+            }
+        )
+
+    def _with_parity(
+        self,
+        request: ModelWorkLedgerQueryRequest,
+        until: datetime,
+        effective_since: datetime | None,
+        oldest_held: datetime | None,
+        parsed: Sequence[replay.LedgerRow],
+        rows_read: int,
+        newest_ts: datetime | None,
+        newest_projected: datetime | None,
+    ) -> _WindowRead:
         first = effective_since
         if first is None:
             oldest = self._reader
@@ -401,20 +791,75 @@ class HandlerWorkLedgerQuery:
             )
         return _WindowRead(parsed, rows_read, newest_ts, newest_projected, parity)
 
+    def _extend_held(
+        self,
+        request: ModelWorkLedgerQueryRequest,
+        held: HeldRead,
+        until: datetime,
+        newest_ts: datetime | None,
+        newest_projected: datetime | None,
+    ) -> HeldRead | None:
+        """The held read plus the rows it lacks up to ``until``, or None for a full read.
+
+        About 30 lanes append continuously, so the watermark moves between nearly every two
+        queries; reading and parsing the whole window each time held the runtime's GIL (OMN-26152).
+
+        A hold lacks two sets of rows: those projected since it was built, and, for a later
+        ``until``, every row stamped after its end, however early the store projected it
+        (OMN-28005: a backfill projects old rows after newer ones).
+        """
+        reader = self._reader
+        if held.newest_projected_at is None or not isinstance(
+            reader, ProtocolWorkLedgerAppendedRowReader
+        ):
+            return None
+        kinds, contains, term = self._narrowing(request, held.since)
+        records = reader.read_rows_projected_since(
+            after=held.newest_projected_at,
+            since=held.since,
+            until=until,
+            kinds=kinds,
+            contains=contains,
+            term=term,
+        )
+        if until > held.until:
+            self._check_row_bound(request, until, held.until)
+            past_end = self._read_rows(request, until, held.until)
+            records = tuple({r.row_id: r for r in (*records, *past_end)}.values())
+        parsed = replay.parse_rows(
+            r for r in records if r.row_id not in held.record_ids
+        )
+        if request.principal is not None:
+            parsed = [r for r in parsed if r.token("principal") == request.principal]
+        return held.extend(
+            until=until,
+            records=records,
+            parsed=parsed,
+            newest_row_ts=newest_ts,
+            newest_projected_at=newest_projected,
+        )
+
     def _read_key(self, request: ModelWorkLedgerQueryRequest) -> tuple[object, ...]:
         """What makes two whole-window reads one held read: everything that decides which rows the
-        store returns or which of them are kept, and not the window's bounds, which a hold is cut to."""
+        store returns or which of them are kept, and not the window's bounds, which a hold is cut to.
+        Whether a start was asked is part of the key (a start changes what the store narrows), but
+        its value is not: a poller whose since moves with the clock must still find its hold.
+        The term is part of the key only when the store narrows by it, which is a read with no start
+        at all (``_narrowing``): a caller that sends a new term on every call, with a start, reads
+        the same rows each time and must find its hold (OMN-26152)."""
         narrowed = request.query in {
             EnumWorkLedgerQueryKind.ROWS,
             EnumWorkLedgerQueryKind.RULINGS,
         }
+        bounded = bounded_since(request, datetime.min, timedelta(0)) is not None
+        started = request.since is not None or bounded
         return (
             request.query if narrowed else None,
-            request.since,
-            bounded_since(request, datetime.min, timedelta(0)) is not None,
+            request.since is not None,
+            bounded,
             request.lane if narrowed else None,
             tuple(request.kinds) if narrowed else (),
-            request.term if narrowed else None,
+            request.term if narrowed and not started else None,
             request.principal,
         )
 
@@ -435,24 +880,37 @@ class HandlerWorkLedgerQuery:
         answer is the same.
         """
         reader = self._reader
-        no_start = self._narrowed_without_start(request)
-        if (
-            (since is not None or no_start)
-            and request.query
-            in {EnumWorkLedgerQueryKind.ROWS, EnumWorkLedgerQueryKind.RULINGS}
-            and isinstance(reader, ProtocolWorkLedgerFilteredRowReader)
+        kinds, contains, term = self._narrowing(request, since)
+        if (kinds or contains or term) and isinstance(
+            reader, ProtocolWorkLedgerFilteredRowReader
         ):
+            return reader.read_rows_matching(
+                since=since,
+                until=until,
+                kinds=kinds,
+                contains=contains,
+                **({"term": term} if term else {}),
+            )
+        return reader.read_rows(since=since, until=until)
+
+    def _narrowing(
+        self, request: ModelWorkLedgerQueryRequest, since: datetime | None
+    ) -> tuple[tuple[str, ...], str | None, str | None]:
+        """What the store narrows a window read by: row types, lane text and term, or nothing."""
+        no_start = self._narrowed_without_start(request)
+        if (since is not None or no_start) and request.query in {
+            EnumWorkLedgerQueryKind.ROWS,
+            EnumWorkLedgerQueryKind.RULINGS,
+        }:
             kinds = self._narrow_kinds(request)
             term = request.term if no_start and request.term else None
             if kinds or request.lane or term:
-                return reader.read_rows_matching(
-                    since=since,
-                    until=until,
-                    kinds=tuple(k.upper() for k in kinds),
-                    contains=request.lane or None,
-                    **({"term": term} if term else {}),
+                return (
+                    tuple(k.upper() for k in kinds),
+                    request.lane or None,
+                    term,
                 )
-        return reader.read_rows(since=since, until=until)
+        return (), None, None
 
     @staticmethod
     def _narrow_kinds(request: ModelWorkLedgerQueryRequest) -> tuple[str, ...]:
@@ -536,6 +994,145 @@ class HandlerWorkLedgerQuery:
             }
         )
 
+    def _ruling_lookup(
+        self,
+        request: ModelWorkLedgerQueryRequest,
+        base: ModelWorkLedgerQueryResult,
+    ) -> ModelWorkLedgerQueryResult:
+        """open-rulings by lane or by key (OMN-18645): a direct lookup, never a window read.
+
+        A missing table or index is a typed ``missing_state`` refusal and a database fault an error
+        answer; neither is an empty page."""
+        reader = self._reader
+        if not isinstance(reader, ProtocolWorkLedgerRulingReader):
+            return self._refuse_missing(
+                base, ("a reader backed by work_ledger_latest and work_ledger_rows",)
+            )
+        try:
+            found = ruling_lookup(reader, request)
+        except WorkLedgerMissingStateError as exc:
+            return self._refuse_missing(base, exc.missing)
+        except Exception as exc:  # the reader already redacts connection details
+            with contextlib.suppress(Exception):
+                close = getattr(reader, "close", None)
+                if close is not None:
+                    close()
+            return self._fail(base, self._message(exc), page_size=0)
+        return base.model_copy(
+            update={**lookup_answer(request, found), "watermark": found.watermark}
+        )
+
+    @staticmethod
+    def _refuse_missing(
+        base: ModelWorkLedgerQueryResult, missing: tuple[str, ...]
+    ) -> ModelWorkLedgerQueryResult:
+        """The typed refusal of a lookup whose table or index is not there."""
+        return base.model_copy(
+            update={
+                "status": "refused",
+                "refusal": ModelWorkLedgerStateRefusal(
+                    missing=missing,
+                    suggestion="missing_state: "
+                    + ", ".join(missing)
+                    + " not found; the direct ruling lookup answers nothing until it exists",
+                ),
+            }
+        )
+
+    def _window_point(
+        self,
+        request: ModelWorkLedgerQueryRequest,
+        base: ModelWorkLedgerQueryResult,
+        until: datetime,
+        since: datetime | None,
+        after: RowsCursor | None,
+    ) -> ModelWorkLedgerQueryResult:
+        """window-digest and repo-rows (OMN-27896): the store's narrowed rows of a window of at most
+        WINDOW_POINT_MAX_HOURS, never the whole window loaded and paged. A window-digest is one answer;
+        repo-rows is one keyset page of (row_ts, row_id), whose cursor pins the window's end, so a window
+        too large for one answer is read in pages that each pass the answer bound."""
+        reader = self._reader
+        if not isinstance(reader, ProtocolWorkLedgerFilteredRowReader):
+            return self._fail(
+                base, f"{request.query.value} needs a reader that narrows in the store"
+            )
+        assert since is not None  # the request model requires since for both kinds
+        if until - since > timedelta(hours=WINDOW_POINT_MAX_HOURS):
+            return self._fail(
+                base,
+                f"a {request.query.value} window is at most {WINDOW_POINT_MAX_HOURS} hours; "
+                "read a longer window as paged rows",
+            )
+        page_size = request.page_size or DEFAULT_POINT_PAGE_SIZE
+        next_cursor: str | None = None
+        try:
+            newest_ts, newest_projected = self._reader.freshness(until=until)
+            if request.query is EnumWorkLedgerQueryKind.REPO_ROWS:
+                assert request.repo is not None
+                held = pause_rows(
+                    reader.read_rows_matching(
+                        since=None, until=until, kinds=PAUSE_KINDS, contains=None
+                    ),
+                    since=since,
+                    now=until,
+                    stale_after=self._hold_stale_after,
+                )
+                named = reader.read_rows_matching(
+                    since=since, until=until, kinds=(), contains=None, term=request.repo
+                )
+                read = len(held) + len(named)
+                ordered = repo_rows(held, named, request.repo)
+                _, page, more = page_of(ordered, page_size=page_size, after=after)
+                lines = tuple(r.text for r in page)
+                if more and page:
+                    next_cursor = encode_rows_cursor(page[-1], until)
+            else:
+                rows = reader.read_rows_matching(
+                    since=since, until=until, kinds=DIGEST_KINDS, contains=None
+                )
+                status = (
+                    reader.count_rows_up_to(
+                        since=since,
+                        until=until,
+                        kinds=("STATUS",),
+                        contains=(),
+                        term=None,
+                        stop=10**9,
+                    )
+                    if isinstance(reader, ProtocolWorkLedgerNarrowedNewestRowReader)
+                    else None
+                )
+                read = len(rows)
+                lines = digest_lines(
+                    rows,
+                    since=since,
+                    until=until,
+                    status_rows=status,
+                    cap=request.limit or DEFAULT_DIGEST_CAP,
+                )
+        except Exception as exc:  # the reader already redacts connection details
+            with contextlib.suppress(Exception):
+                close = getattr(reader, "close", None)
+                if close is not None:
+                    close()
+            return self._fail(base, self._message(exc))
+        return base.model_copy(
+            update={
+                "matched": len(lines),
+                "lines": lines,
+                "next_cursor": next_cursor,
+                # The point lane's own facts (the dev-lane client checks them on a point answer): the store's
+                # watermark and the page size, with the window's freshness as for a rows read.
+                "watermark": newest_projected or newest_ts,
+                "page_size": page_size,
+                "freshness": ModelWorkLedgerFreshness(
+                    newest_row_ts=newest_ts,
+                    newest_projected_at=newest_projected,
+                    rows_read=read,
+                ),
+            }
+        )
+
     def _point_query(
         self,
         request: ModelWorkLedgerQueryRequest,
@@ -545,6 +1142,10 @@ class HandlerWorkLedgerQuery:
         """holds, inbox, open-claims and open-rulings from ``work_ledger_state``:
         one keyset page of the open set, with its size and the table's watermark."""
         page_size = request.page_size or DEFAULT_POINT_PAGE_SIZE
+        if request.limit is not None:
+            # A limit is the most entities the answer lists, and the answer ends there: one page of that size,
+            # no cursor (OMN-17427). A page that was cut says so in a last line, never silently.
+            page_size = min(page_size, request.limit)
         reader = self._reader
         assert isinstance(reader, ProtocolWorkLedgerStateReader)
         try:
@@ -565,9 +1166,20 @@ class HandlerWorkLedgerQuery:
                 claims_since=parse_claims_since(request.claims_since)
                 if request.claims_since
                 else None,
+                since=request.since
+                if request.query is EnumWorkLedgerQueryKind.INBOX
+                else None,
             )
             page = reader.read_state_page(query=query)
             answer = state_answer(request, page, now, self._hold_stale_after)
+            if request.limit is not None and page.has_more:
+                answer = {
+                    **answer,
+                    "lines": (
+                        *cast("tuple[str, ...]", answer["lines"]),
+                        f"  limit {request.limit} reached: later open entries are not listed",
+                    ),
+                }
         except Exception as exc:  # the reader already redacts connection details
             with contextlib.suppress(Exception):
                 close = getattr(reader, "close", None)
@@ -580,7 +1192,7 @@ class HandlerWorkLedgerQuery:
                 "page_size": page_size,
                 "watermark": page.watermark,
                 "next_cursor": encode_cursor(request.query, page.entities[-1])
-                if page.has_more and page.entities
+                if page.has_more and page.entities and request.limit is None
                 else None,
             }
         )
@@ -588,7 +1200,7 @@ class HandlerWorkLedgerQuery:
     @staticmethod
     def _answer(
         request: ModelWorkLedgerQueryRequest,
-        rows: list[replay.LedgerRow],
+        rows: Sequence[replay.LedgerRow],
         now: datetime,
         stale_after: timedelta,
     ) -> dict[str, object]:

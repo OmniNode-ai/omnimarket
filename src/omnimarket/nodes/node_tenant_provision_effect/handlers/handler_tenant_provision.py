@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.nodes.node_tenant_provision_effect.handlers.tenant_identity_postgres import (
     EnumProvisionKind,
     TenantIdentityPostgres,

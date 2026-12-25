@@ -1,0 +1,62 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+# OMN-27316 AC3. The ring host's receipt writer: when its snapshot of a ringed lab-wide overlay holds a digest no receipt
+# names, run a placement probe and a lab-run against it, then publish a passing receipt or a refusal naming the error.
+# node_overlay_store_read_effect reads the same topic (ring_receipts) on every other host.
+name: overlay_ring_receipt_effect
+lifecycle: experimental
+node_type: effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+description: On the ring host, probes and lab-runs a new digest of a ringed overlay and publishes a passing receipt or a refusal.
+input_model: omnimarket.models.overlay_store.ModelOverlayRingProbeRequest
+output_model: omnimarket.models.overlay_store.ModelOverlayRingProbeResult
+handler:
+  module: omnimarket.nodes.node_overlay_ring_receipt_effect.handlers.handler_overlay_ring_receipt
+  class: HandlerOverlayRingReceiptWrite
+  input_model: omnimarket.models.overlay_store.ModelOverlayRingProbeRequest
+  output_model: omnimarket.models.overlay_store.ModelOverlayRingProbeResult
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: true
+  side_effects: [bus-read, bus-publish, subprocess]
+  timeout_ms: 900000
+  runtime_profiles: [effects]
+runtime_dispatch:
+  external_trigger: "node_overlay_store_read_effect's runtime tick calls write_ring_receipts in process after its refresh, on the ring host only."
+  callers:
+    - path: src/omnimarket/nodes/node_overlay_store_read_effect/runtime_overlay_store_tick.py
+event_bus:
+  subscribe_topics: []
+  publish_topics:
+    - onex.evt.omnimarket.overlay-ring-receipt.v1
+externally_consumed_topics:
+  # Every host's overlay store reader reads it directly (node_overlay_store_read_effect ring_receipts).
+  - onex.evt.omnimarket.overlay-ring-receipt.v1
+# The ring host's tick publishes the receipt under the host login ONEX_ACL_HOST_RECONCILER_PRINCIPAL names, and reads the
+# topic under its own consumer group to see which digests already have a receipt. Other hosts' read rows belong to the
+# overlay scope's broker_acls, as the reader's snapshot topic row does.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_HOST_RECONCILER_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-ring-receipt.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-ring-receipt.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-ring-receipt.v1, operation: DESCRIBE}
+      - {resource_type: GROUP, pattern: PREFIXED, name: node_overlay_ring_receipt_effect., operation: READ}
+      - {resource_type: GROUP, pattern: PREFIXED, name: node_overlay_ring_receipt_effect., operation: DESCRIBE}
+# The lab-run against the candidate digest. ONEX_LAB_RUN_HOSTS names a file holding the candidate document, so the
+# lab runner loads the table the way it would if every host took it.
+ring_lab_run:
+  argv: [onex, lab-work, run, --lane, overlay-ring-receipt, --kind, test]
+  repo: OmniNode-ai/omnimarket
+  ref: origin/dev
+  command: ["true"]
+  timeout_s: 600
+overlay:
+  node: node_overlay_store_read_effect
+  roots_env: ONEX_SKILL_OVERLAY_ROOTS
+metadata:
+  transport_type: kafka
+  ticket: OMN-27316

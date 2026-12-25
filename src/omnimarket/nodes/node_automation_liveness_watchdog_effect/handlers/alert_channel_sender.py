@@ -2,11 +2,16 @@
 # SPDX-License-Identifier: MIT
 """The alarm sender over the alert-channel library's ``alert_channel_alarm``.
 
-Anything short of a Slack message timestamp on stdout with exit 0 is a delivery
-failure: a non-zero exit (credentials unresolved, dead channel), the exit 2 and
-empty output of ``alert_channel_send`` without credentials, a zero exit that
-printed nothing, a missing library, a timeout. Credentials are resolved by the
-library itself; this module never reads or prints them.
+The library's own contract is "returns 0 delivered / 1 not delivered": it
+returns 0 only after Slack answered HTTP 200 with ``"ok":true`` and it prints
+nothing on success. So exit 0 is a delivery, and a Slack message timestamp on
+the last stdout line, when a library prints one, becomes the receipt's
+``message_ref``; a zero exit with no timestamp carries ``EXIT_ZERO_REF``.
+Everything else is a delivery failure: a non-zero exit (credentials unresolved,
+dead channel), the exit 2 of ``alert_channel_send`` without credentials, a
+missing library, a timeout. Reading a silent exit 0 as a failure marked every
+delivered post ``channel=failed`` and re-posted it. Credentials are resolved by
+the library itself; this module never reads or prints them.
 """
 
 from __future__ import annotations
@@ -21,6 +26,7 @@ from omnimarket.models.alarm_send_receipt import ModelAlarmSendReceipt
 
 _SLACK_TS = re.compile(r"^\d{9,}\.\d{3,}$")
 _STDERR_TAIL = 200
+EXIT_ZERO_REF = "alert_channel_alarm:exit0"
 
 
 def _failed(reason: str) -> ModelAlarmSendReceipt:
@@ -70,11 +76,8 @@ class AlertChannelAlarmSender:
             )
         lines = proc.stdout.strip().splitlines()
         stamp = lines[-1].strip() if lines else ""
-        if not _SLACK_TS.match(stamp):
-            return _failed(
-                "alert_channel_alarm returned 0 but printed no Slack message timestamp"
-            )
-        return ModelAlarmSendReceipt(delivered=True, message_ref=stamp)
+        ref = stamp if _SLACK_TS.match(stamp) else EXIT_ZERO_REF
+        return ModelAlarmSendReceipt(delivered=True, message_ref=ref)
 
 
-__all__ = ["AlertChannelAlarmSender"]
+__all__ = ["EXIT_ZERO_REF", "AlertChannelAlarmSender"]

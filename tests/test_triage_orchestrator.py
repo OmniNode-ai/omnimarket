@@ -14,10 +14,22 @@ from uuid import UUID
 
 import pytest
 
+from omnimarket.handlers.scm.handler_gateway_read_client import (
+    GatewayReadError,
+    HandlerGatewayReadClient,
+)
 from omnimarket.models.merge_sweep.enum_pr_track import EnumPRTrack
 from omnimarket.models.merge_sweep.model_classified_pr import ModelClassifiedPR
 from omnimarket.models.merge_sweep.model_merge_sweep_result import ModelMergeSweepResult
 from omnimarket.models.merge_sweep.model_pr_info import ModelPRInfo
+from omnimarket.models.model_github_gateway_io import (
+    EnumGithubGatewayOperation,
+    GithubGatewayResult,
+    ModelCheckRun,
+    ModelCommitCheckRunsResult,
+    ModelGithubGatewayRequest,
+    ModelMergedPrResult,
+)
 from omnimarket.nodes.node_merge_sweep_triage_orchestrator.handlers.handler_triage import (
     HandlerTriageOrchestrator,
     _run_id_from_details_url,
@@ -70,6 +82,58 @@ def _mock_proc(stdout: dict[str, Any], returncode: int = 0) -> MagicMock:
     proc.returncode = returncode
     proc.communicate = AsyncMock(return_value=(json.dumps(stdout).encode(), b""))
     return proc
+
+
+class _FakeGateway(HandlerGatewayReadClient):
+    """Recorded-answer stand-in for HandlerGatewayReadClient."""
+
+    def __init__(
+        self,
+        *,
+        merged_pr: ModelMergedPrResult | None = None,
+        check_runs: list[ModelCheckRun] | None = None,
+        error: str | None = None,
+    ) -> None:
+        super().__init__()
+        self.merged_pr = merged_pr
+        self.check_runs = check_runs or []
+        self.error = error
+        self.requests: list[ModelGithubGatewayRequest] = []
+
+    def read(self, request: ModelGithubGatewayRequest) -> GithubGatewayResult:
+        self.requests.append(request)
+        if self.error is not None:
+            raise GatewayReadError(self.error)
+        if request.operation is EnumGithubGatewayOperation.MERGED_PR:
+            assert self.merged_pr is not None
+            return self.merged_pr
+        assert request.operation is EnumGithubGatewayOperation.COMMIT_CHECK_RUNS
+        return ModelCommitCheckRunsResult(
+            repo=request.repo,
+            head_sha=request.head_sha or "",
+            truncated=False,
+            check_runs=self.check_runs,
+        )
+
+
+def _merged(
+    head_ref: str = "feat/x", base_ref: str = "main", head_sha: str = "sha1"
+) -> ModelMergedPrResult:
+    return ModelMergedPrResult(
+        repo="OmniNode-ai/omnimarket",
+        pr_number=1,
+        state="open",
+        merged=False,
+        head_sha=head_sha,
+        head_ref=head_ref,
+        base_ref=base_ref,
+    )
+
+
+def _run(name: str, conclusion: str | None, run_id: int = 1) -> ModelCheckRun:
+    return ModelCheckRun(
+        id=run_id, name=name, status="completed", conclusion=conclusion
+    )
 
 
 def _make_request(classified: list[ModelClassifiedPR]) -> ModelTriageRequest:
@@ -129,16 +193,11 @@ async def test_rule_3_behind_approved_emits_rebase() -> None:
     classified = [_classified(pr, EnumPRTrack.A_UPDATE)]
     request = _make_request(classified)
 
-    mock_proc = _mock_proc(
-        {
-            "headRefName": "feat/behind",
-            "baseRefName": "main",
-            "headRefOid": "abc123def456",
-        }
+    gateway = _FakeGateway(
+        merged_pr=_merged("feat/behind", "main", "abc123def456"),
     )
-    with patch("asyncio.create_subprocess_exec", return_value=mock_proc):
-        handler = HandlerTriageOrchestrator()
-        output = await handler.handle(request)
+    handler = HandlerTriageOrchestrator(gateway=gateway)
+    output = await handler.handle(request)
 
     assert len(output.events) == 1
     cmd = output.events[0]
@@ -378,29 +437,22 @@ async def test_blocked_no_failing_run_no_gap_skips() -> None:
 
 @pytest.mark.asyncio
 async def test_event_delivery_gap_uses_context_fallback_for_reported_checks() -> None:
-    """StatusContext rollup entries expose required check names as context."""
-    handler = HandlerTriageOrchestrator()
+    """Reported check-run names from the gateway satisfy the required contexts."""
 
-    mock_pr = _mock_proc(
-        {
-            "baseRefName": "release",
-            "headRefName": "feat/wedged",
-            "headRefOid": "abc123",
-            "statusCheckRollup": [{"context": "Runtime Sweep"}],
-        }
+    gateway = _FakeGateway(
+        merged_pr=_merged("feat/wedged", "release", "a" * 40),
+        check_runs=[_run("Runtime Sweep", "success")],
     )
+    handler = HandlerTriageOrchestrator(gateway=gateway)
     mock_required = _mock_proc(["Runtime Sweep"])
-    with patch(
-        "asyncio.create_subprocess_exec",
-        side_effect=[mock_pr, mock_required],
-    ):
+    with patch("asyncio.create_subprocess_exec", side_effect=[mock_required]):
         missing, head_branch, head_sha = await handler._resolve_event_delivery_gap(
             "OmniNode-ai/omni_home", 701
         )
 
     assert missing == ()
     assert head_branch == "feat/wedged"
-    assert head_sha == "abc123"
+    assert head_sha == "a" * 40
 
 
 @pytest.mark.asyncio
@@ -461,15 +513,7 @@ async def test_three_pr_fixture_emits_three_typed_events() -> None:
         # pr1 → GraphQL id call
         if call_count == 1:
             return _mock_proc({"id": "PR_kwAAA", "headRefName": "feat/100"})
-        # pr2 → refs call
-        if call_count == 2:
-            return _mock_proc(
-                {
-                    "headRefName": "feat/200",
-                    "baseRefName": "main",
-                    "headRefOid": "sha200",
-                }
-            )
+        # pr2 → refs come from the gateway, not a subprocess
         # pr3 → statusCheckRollup call
         return _mock_proc(
             {
@@ -482,8 +526,9 @@ async def test_three_pr_fixture_emits_three_typed_events() -> None:
             }
         )
 
+    gateway = _FakeGateway(merged_pr=_merged("feat/200", "main", "sha200"))
     with patch("asyncio.create_subprocess_exec", side_effect=fake_subprocess):
-        handler = HandlerTriageOrchestrator()
+        handler = HandlerTriageOrchestrator(gateway=gateway)
         output = await handler.handle(request)
 
     assert len(output.events) == 3

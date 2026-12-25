@@ -35,6 +35,39 @@ ANTHROPIC_VERSION = "2023-06-01"
 #: boundary only, never carried on a request.
 API_KEY_HEADER = "x-api-key"
 VERSION_HEADER = "anthropic-version"
+#: Request options a local chat server takes and the Messages API rejects with
+#: HTTP 400 ``invalid_request_error``. The class sampling overlay writes them for
+#: every backend, so the one place the native body is built drops them.
+UNSUPPORTED_OPTION_KEYS = frozenset(
+    {
+        "chat_template_kwargs",
+        "top_p",
+        "top_k",
+        "min_p",
+        "presence_penalty",
+        "repetition_penalty",
+        "thinking_token_budget",
+        "thinking_budget_tokens",
+    }
+)
+
+
+def _native_options(options: Mapping[str, Any]) -> dict[str, Any]:
+    """``options`` as the Messages API takes them.
+
+    A class's thinking-off setting (``chat_template_kwargs.enable_thinking`` false)
+    becomes the native ``thinking`` field, as in the Claude review gateway; a
+    ``thinking`` the caller set itself is kept.
+    """
+    native = {k: v for k, v in options.items() if k not in UNSUPPORTED_OPTION_KEYS}
+    template_kwargs = options.get("chat_template_kwargs")
+    if (
+        "thinking" not in native
+        and isinstance(template_kwargs, Mapping)
+        and template_kwargs.get("enable_thinking") is False
+    ):
+        native["thinking"] = {"type": "disabled"}
+    return native
 
 
 def _cache_control(block: ModelPromptTextBlock) -> dict[str, Any]:
@@ -59,13 +92,19 @@ def build_messages_payload(request: ModelLlmDelegationCallRequest) -> dict[str, 
 
     Blocks are sent as given, in order; a plain ``prompt`` and ``system_prompt``
     become one user message and one system string. ``provider_request_options``
-    are merged last, as on the chat path.
+    are merged last, as on the chat path, minus the keys the Messages API
+    rejects (``UNSUPPORTED_OPTION_KEYS``).
     """
     payload: dict[str, Any] = {
         "model": request.model_id,
         "max_tokens": request.max_tokens,
-        "temperature": request.temperature,
     }
+    # OMN-26620 Amendment 23, item 13: current Claude models reject a sampling
+    # parameter other than the default ("Omit them from request payloads",
+    # platform.claude.com/docs/en/build-with-claude/working-with-messages), so a
+    # claude-* model gets none; any other model keeps the request's value.
+    if not request.model_id.lower().startswith("claude-"):
+        payload["temperature"] = request.temperature
     if request.messages:
         payload["messages"] = [_message(m) for m in request.messages]
         if request.system_blocks:
@@ -79,7 +118,7 @@ def build_messages_payload(request: ModelLlmDelegationCallRequest) -> dict[str, 
     if request.tool_choice is not None:
         payload["tool_choice"] = request.tool_choice
     if request.provider_request_options:
-        payload.update(request.provider_request_options)
+        payload.update(_native_options(request.provider_request_options))
     return payload
 
 

@@ -9,12 +9,12 @@ The artifact records both installed command runs and the unchanged snapshot.
 
 import json
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
 from tests.helpers.setup_shell_environment import requires_supported_macos
+from tests.onex_cli import ONEX_ARGV
 
 pytestmark = pytest.mark.e2e
 
@@ -49,7 +49,7 @@ class Effect:
         "PYTHONPATH": str(package),
     }
     command = [
-        str(Path(sys.executable).parent / "onex"),
+        *ONEX_ARGV,
         "setup",
         "--no-interactive",
         "--yes",

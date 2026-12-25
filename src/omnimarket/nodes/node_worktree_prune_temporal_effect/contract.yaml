@@ -52,6 +52,9 @@ runtime_dispatch:
     python -m omnimarket.nodes.node_worktree_prune_temporal_effect worker runs the worker on the task queue below
     against the shared Temporal server; schedule creates the recurring schedule; ticket-closed --ticket OMN-n starts
     one run for a closed ticket; report is the report step.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_worktree_prune_temporal_effect schedule
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: effect
   purity: effectful

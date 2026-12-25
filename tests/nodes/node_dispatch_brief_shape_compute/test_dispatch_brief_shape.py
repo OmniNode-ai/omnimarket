@@ -21,6 +21,9 @@ pytestmark = pytest.mark.unit
 
 @pytest.fixture
 def readers(monkeypatch):
+    # Brief-reader cases do not depend on a host's live WIP snapshot. The WIP
+    # routing test below supplies its own refusal and checks the caller facts.
+    monkeypatch.setattr(handler, "dispatch_wip_refusal", lambda **_facts: None)
     # Shape tests must not inherit the launching host's live WIP or destination policy.
     monkeypatch.delenv("ONEX_SKILL_OVERLAY_ROOTS", raising=False)
     module = ModuleType("fixture_brief_readers")
@@ -133,6 +136,52 @@ def test_a_lane_that_may_open_a_pr_waits_when_the_wip_admission_refuses(
     if asked:
         assert asked[0]["prs"] == ("repo-a#4",)
         assert asked[0]["repo"] == "repo-a"
+
+
+# The recorded case: Wave 1 tasks were dispatched at 2026-11-02T15:41Z while gate G0 read fail.
+@pytest.mark.parametrize(
+    ("required", "readings", "want"),
+    [
+        (("G0",), (("G0", "fail"),), ("gate-failed",)),
+        (("G0",), (("G0", "FAIL"),), ("gate-failed",)),
+        (("G0",), (), ("gate-failed",)),
+        (("G0", "G1a"), (("G0", "pass"), ("G1a", "fail")), ("gate-failed",)),
+        (("G0",), (("G0", "pass"),), ()),
+        ((), (("G0", "fail"),), ()),
+    ],
+)
+def test_a_lane_is_refused_while_a_gate_it_names_reads_fail(
+    readers, required, readings, want
+):
+    result = NodeDispatchBriefShapeCompute().handle(
+        ModelDispatchBriefShapeRequest(
+            "Build W1.1.",
+            "floor-w1-1",
+            (),
+            "unused.py",
+            required_gates=required,
+            gate_readings=readings,
+        )
+    )
+    assert tuple(status for status, _ in result.refusals) == want
+
+
+def test_the_gate_refusal_names_each_failing_gate_and_its_reading(readers):
+    result = NodeDispatchBriefShapeCompute().handle(
+        ModelDispatchBriefShapeRequest(
+            "Build W1.1.",
+            "floor-w1-1",
+            (),
+            "unused.py",
+            required_gates=("G0", "G1a"),
+            gate_readings=(("G0", "fail"),),
+        )
+    )
+    ((status, line),) = result.refusals
+    assert status == "gate-failed"
+    assert line.startswith("REMOTE-LANE-GATE-FAILED ")
+    assert "G0=fail" in line
+    assert "G1a=unread" in line
 
 
 @pytest.mark.parametrize(
@@ -343,3 +392,65 @@ def test_node_exposes_the_declared_destination_operation(
     assert bool(result.refusals) is refused
     if refused:
         assert result.refusals[0][0] == "frozen-destination-refused"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("reading", "refused"), [("pass", False), ("fail", True), (None, True)]
+)
+async def test_required_gate_readings_reach_the_handler_on_its_declared_bus_route(
+    readers, tmp_path, reading, refused
+):
+    from uuid import uuid4
+
+    from omnimarket.adapters.codex.local_runtime_dispatch import LocalRuntimeDispatch
+    from omnimarket.adapters.codex.runtime_client import (
+        ModelDispatchBusCommand,
+        default_command_topic,
+        default_response_topic,
+    )
+
+    runtime = LocalRuntimeDispatch(
+        adapter_command_topic=default_command_topic(), state_root=tmp_path / "runtime"
+    )
+    terminal, evidence = await runtime.dispatch(
+        ModelDispatchBusCommand(
+            command_name="node_dispatch_brief_shape_compute",
+            requester="dispatch-gate-test",
+            correlation_id=uuid4(),
+            payload={
+                "brief": "Report the open PRs.",
+                "lane": "lane-a",
+                "prs": [],
+                "lane_brief_path": "unused.py",
+                "required_gates": ["G0"],
+                "gate_readings": [["G0", reading]] if reading is not None else [],
+            },
+            response_topic=default_response_topic(),
+            timeout_seconds=30,
+        )
+    )
+    assert terminal.status == "completed", terminal.error_message
+    assert evidence.runtime_observation.status == "OBSERVED"
+    assert evidence.adapter_dispatch_binding.node_contract.status == "RESOLVED"
+    refusals = terminal.payload["refusals"]
+    assert bool(refusals) is refused
+    if refused:
+        assert refusals[0][0] == "gate-failed"
+        assert f"G0={reading or 'unread'}" in refusals[0][1]
+
+
+def test_a_refusal_includes_the_passing_required_gate_reading_too(readers):
+    result = NodeDispatchBriefShapeCompute().handle(
+        ModelDispatchBriefShapeRequest(
+            "Report the open PRs.",
+            "lane-a",
+            (),
+            "unused.py",
+            required_gates=("G0", "G1"),
+            gate_readings=(("G0", "pass"), ("G1", "fail")),
+        )
+    )
+    assert result.refusals[0][0] == "gate-failed"
+    assert "G0=pass" in result.refusals[0][1]
+    assert "G1=fail" in result.refusals[0][1]

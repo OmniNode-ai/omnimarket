@@ -260,7 +260,7 @@ def review_key_probe_command(
         host: str | None,
         state_dir: Path,
     ) -> None:
-        """Probe each review key bound to this host with one token; ledger a credit flip."""
+        """Probe each review key bound to this host with a small token budget; ledger a credit flip."""
         from omnimarket.handlers.routing.byok_provider_backends import (
             resolve_byok_provider_backend,
         )

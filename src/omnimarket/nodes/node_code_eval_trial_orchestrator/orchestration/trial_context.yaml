@@ -1,0 +1,30 @@
+# Frozen excerpts, one-based inclusive line numbers. Both supplements have
+# the same character count and the same lane-brief heuristic estimate.
+revision: f41aff6d20158f7246a05a550d01178790ab4cf0
+length_chars: 2920
+exemplar_only:
+  node: node_budget_policy_compute
+  excerpts:
+    contract:
+      path: contract.yaml
+      first_line: 1
+      last_line: 18
+      sha256: db0e162aa21175ed2da3bd5175449dd13ea02a2bb63181662a8375c14f2edbbe
+    handler:
+      path: handlers/handler_budget_policy.py
+      first_line: 48
+      last_line: 98
+      sha256: 5120bab83ec7404b45aa35635f42310eb1098bed4db26a5ff28d4e0860df4704
+    fixture:
+      path: tests/test_handler_budget_policy.py
+      first_line: 98
+      last_line: 102
+      sha256: 3d0d4a788b4cd3dbef96d165befe6c3ef0e9e10281d8918366a17af8dce763fa
+distractor:
+  node: node_contract_diagram_compute
+  excerpts:
+    distractor:
+      path: handlers/handler_render_contract_diagram.py
+      first_line: 19
+      last_line: 93
+      sha256: f90987613ba8f21871a1e3ba1df8857cd468684e98140469d7d8258a71dbb4e7

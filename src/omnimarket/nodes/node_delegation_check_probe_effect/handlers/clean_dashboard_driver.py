@@ -63,6 +63,7 @@ def build_record(
     store_token: str | None,
     store_mode: int | None,
     reads: Mapping[str, tuple[int | None, Any]],
+    store_cause: str | None = None,
 ) -> dict[str, Any]:
     """The record the node reads. Pure; ``store_token`` is used to prove its absence from the output, never written."""
     receipt = _json_of(delegation)
@@ -74,6 +75,7 @@ def build_record(
         "setup_rc": _rc(setup),
         "start_rc": _rc(start),
         "token_in_store": bool(store_token),
+        "token_unread_cause": None if store_token else store_cause,
         "store_owner_only": store_mode is not None
         and (store_mode & OWNER_ONLY_MASK) == 0,
         "delegation_rc": _rc(delegation),
@@ -112,21 +114,43 @@ def _get(url: str, token: str | None) -> tuple[int | None, Any]:
         return status, None
 
 
-def _store_token(reference: str) -> tuple[str | None, int | None]:
-    """The token the installed credential store holds for ``reference`` and the store file's mode, or (None, None)."""
-    try:
-        import asyncio
+def _store_token(reference: str) -> tuple[str | None, int | None, str | None]:
+    """The token the installed credential store holds for ``reference``, the store file's mode and why a read found none.
 
+    The cause names what failed (a missing module, an absent database, an unreadable store) and never carries a value.
+    """
+    try:
         from omnimarket.inference.local_byok_credential_adapter import (
             LocalByokCredentialStore,
         )
 
         store = LocalByokCredentialStore()
+    except (ImportError, OSError) as exc:
+        return None, None, f"credential store unavailable: {type(exc).__name__}: {exc}"
+    return _read_store(store, reference)
+
+
+def _read_store(
+    store: Any, reference: str
+) -> tuple[str | None, int | None, str | None]:
+    import asyncio
+    import sqlite3
+
+    db_path = Path(store.db_path)
+    if not db_path.is_file():
+        return None, None, f"the credential store file {db_path} does not exist"
+    try:
         value = asyncio.run(_secret(store, reference))
-        mode = Path(store.db_path).stat().st_mode & 0o777
-    except Exception:
-        return None, None
-    return (value or None), mode
+        mode = db_path.stat().st_mode & 0o777
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        return None, None, f"credential store read failed: {type(exc).__name__}: {exc}"
+    if not value:
+        return (
+            None,
+            mode,
+            f"the credential store {db_path} holds no value for {reference}",
+        )
+    return value, mode, None
 
 
 async def _secret(store: Any, reference: str) -> str | None:
@@ -182,13 +206,14 @@ def drive() -> int:
     reads: dict[str, tuple[int | None, Any]] = {}
     token: str | None = None
     mode: int | None = None
+    cause: str | None = None
     try:
         if _rc(setup) == 0:
             start = run([onex, "dashboard", "start", "--json"])
             started = _json_of(start)
             evidence = started.get("evidence") or {}
             base = evidence.get("url")
-            token, mode = _store_token(
+            token, mode, cause = _store_token(
                 str(evidence.get("credential_ref") or "setup.dashboard.session")
             )
             delegation = run([onex, "delegate", PROMPT, "--json"])
@@ -224,6 +249,7 @@ def drive() -> int:
             delegation=delegation,
             store_token=token,
             store_mode=mode,
+            store_cause=cause,
             reads=reads,
         ),
         record_stream,

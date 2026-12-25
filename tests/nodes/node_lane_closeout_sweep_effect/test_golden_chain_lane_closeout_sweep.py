@@ -385,3 +385,30 @@ def test_a_sweep_stops_starting_lanes_once_its_tick_budget_is_spent(
     again = sweep(tmp_path)
     assert again.unrecorded == 0
     assert not any(tree.exists() for tree in trees)
+
+
+def test_a_lane_whose_run_folders_sit_in_an_extra_run_root_is_closed_out(
+    tmp_path: Path,
+) -> None:
+    """h101: the runner wrote run folders to a data-drive root the sweep did not read, so ended lanes there were never closed out."""
+    host = Host(tmp_path)
+    tree = host.lane(FILL_LANE)
+    other = tmp_path / "data-drive-runs"
+    other.mkdir()
+    for suffix in ("", ".ctx"):
+        (host.runs / f"rlane-{FILL_LANE}-abc123{suffix}").rename(
+            other / f"rlane-{FILL_LANE}-abc123{suffix}"
+        )
+    unread = sweep(tmp_path, read_only=True)
+    assert unread.ended_lanes == 1  # the orphan lane directory, with no context read
+    assert host.records() == []
+    settings_with_root = settings(tmp_path).model_copy(
+        update={"extra_runs_roots": (str(other),)}
+    )
+    got = sweep(tmp_path, settings=settings_with_root)
+    assert got.unrecorded == 0
+    assert not tree.exists()
+    assert not (other / f"rlane-{FILL_LANE}-abc123").exists()
+    assert not (other / f"rlane-{FILL_LANE}-abc123.ctx").exists()
+    record = host.record(f"rlane-{FILL_LANE}-abc123")
+    assert (record["complete"], record["ended_by"]) == (True, "run.rc")

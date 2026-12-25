@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27282"
+title: "onex runs local commands without a cloud sign-in unless a contract setting requires it, and onex delegate accepts a machine credential or API key"
+summary: >-
+  The customer package omninode-onex pins the omnimarket release that carries the sign-in setting, so a customer install runs
+  local commands with no person session and a headless sign-in path exists for the readiness probe against cloud dev.
+delivers: ["AC5"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27282-customer-package-carries-the-fix"
+    statement: >-
+      The omninode-onex customer package pins an omnimarket release that carries the sign-in setting.
+    acceptance:
+      - id: "AC5"
+        statement: "AC5: the quickstart docs name the headless way to sign in for CI and servers, and the readiness probe for the public quickstart passes using it against cloud dev -- falsifier: the newest run of the c30 readiness probe after merge reads red"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27282-ac5-pin-carries-sign-in-setting"
+    description: >-
+      AC5 (the pin step): the test reads the omnimarket pin of packages/omninode-onex/pyproject.toml and the sign-in setting in the
+      node contract, and fails while the pinned release predates 0.4.348, the first release carrying the setting.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/ci/test_omninode_onex_package_omn25070.py -q -n 0 --no-cov -k the_omnimarket_pin_carries_the_sign_in_setting"
+        cwd: "."

@@ -94,13 +94,16 @@ class BusTicketWriter:
 
     def send(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
         fields = request.model_dump()
+        fields["correlation_id"] = request.correlation_id or uuid.uuid4()
         command = ModelTicketWriteRequest(
             **fields,
-            correlation_id=uuid.uuid4(),
             idempotency_key=uuid.uuid4().hex,
             requested_by_lane=self._lane,
         )
         answer = asyncio.run(self._node.handle(command))
+        # A draft create answers with the written record and the completion.
+        if isinstance(answer, tuple):
+            answer = answer[-1]
         if not isinstance(answer, ModelTicketWriteCompleted):
             raise RuntimeError(f"ticket write refused: {answer.terminal_failure_cause}")
         return answer.result

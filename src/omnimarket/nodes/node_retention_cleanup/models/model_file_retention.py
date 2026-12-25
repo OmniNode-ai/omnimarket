@@ -26,6 +26,13 @@ class FileRetentionEntry(BaseModel):
         default_factory=tuple,
         description="Reader file globs: keep units whose file names they still cite",
     )
+    ledger_rows_reader: str = Field(
+        default="",
+        description=(
+            "Rows reader identity: keep units whose file names a work-ledger row cites, "
+            "read from the bus rows loader over the span the units cover"
+        ),
+    )
     enabled: bool = True
     consent_ref: str = ""
 
@@ -42,6 +49,8 @@ class FileRetentionPolicy(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     archive_root_env: str
+    #: Where this host's snapshot of the settings store lives, ``~`` expanded where it is read (OMN-28081); empty reads no snapshot.
+    store_snapshot_root: str = ""
     synced_marker_xattr: str = ""
     entries: list[FileRetentionEntry]
 

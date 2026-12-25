@@ -3,6 +3,7 @@ ticket_id: OMN-26424
 title: Every setting a lane, host, CI job or image build reads is declared in overlays, and a check fails on any undeclared read
 summary: Adds node_undeclared_read_check_compute (a pure check over a unified diff and the overlay documents), a CI job and a pre-commit hook that run it, so a change that adds a read of a setting that
   no overlay declares is refused. This pull request serves AC7 only; AC1 to AC6 are the declarations in the overlays pull request of the same ticket and are bound there.
+delivers: ["AC9"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -13,6 +14,17 @@ requirements:
   - id: AC7
     statement: 'AC7: A required CI check refuses any new read of a setting that no overlay declares -- falsifier: uv run pytest tests/test_undeclared_read_check.py -q with a fixture that adds an undeclared
       read and expects the refusal'
+- id: req-omn26424-smart-tests-flag
+  statement: The smart-tests flag CI reads is the one the overlay declares, at the name and scope CI reads.
+  acceptance:
+  - id: AC4
+    statement: 'AC4: The omnimarket ENABLE_SMART_TESTS flag is read by CI from the declared overlay value at the name and scope CI reads -- falsifier: uv run pytest tests/test_smart_tests_flag_declared.py
+      -q in omnimarket'
+- id: req-omn26424-build-args-set
+  statement: The settings store setter writes the declared build-argument list the undeclared-read check reads.
+  acceptance:
+  - id: AC9
+    statement: 'AC9: the settings store setter writes declared_settings declared_build_args and refuses a line the undeclared-read check cannot read -- falsifier: uv run pytest tests/unit/nodes/node_overlay_setting_set -q -k declared_build_args fails at the merge base and passes on the change'
 evidence_requirements:
 - kind: tests
   description: The undeclared read check tests pass at the pushed head.
@@ -33,6 +45,51 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/test_undeclared_read_check.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26424-ac7-strict-gate
+  description: 'AC7: CI Summary lists Undeclared Read Check (OMN-26424) in STRICT_GATE_JOBS, so a skipped, cancelled or failed run refuses the required context and an absent run holds it pending, while a green run passes; the fork case stays as Coverage Sweep Gate (strict, the job''s own if: skips it, a skip refuses). Branch protection is not edited.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/scripts/ci/test_ci_summary_undeclared_read_strict_omn26424.py tests/unit/scripts/ci/test_ci_summary_rules_replay_omn23079.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26424-ac7-fork-skip
+  description: 'AC7: the undeclared-read job needs the ONEXBOT_APP secrets to read the settings declarations, which a fork pull request never gets, so CI Summary names its skip on a fork head as a declared fork skip (FORK_SKIPPABLE_GATE_JOBS, --head-is-fork set by ci.yml from the head repository); the skip on a head that is not a fork still refuses, and a failure or cancellation refuses on both.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/scripts/ci/test_ci_summary_undeclared_read_strict_omn26424.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26424-lane-dispatch-overlay-roots
+  description: 'AC7: the lane dispatch unit of the host installer declares ONEX_SKILL_OVERLAY_ROOTS as the settings clone the host''s own lab_hosts row declares, so the lanes it places run the undeclared-read check against the declared_settings register; the rendered unit of a settings clone beside the registry root and one under it each carry that host''s root, and the check exits 3 without a root and 1 with the rendered one.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_lane_dispatch_overlay_roots.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26424-ac4-smart-flag-declared
+  description: 'AC4: every smart-tests flag read in ci.yml uses the declared name ENABLE_SMART_TESTS (repository scope), and the undeclared-read check refuses a read under another name, including the bare if expression form it previously missed.'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/test_smart_tests_flag_declared.py tests/test_undeclared_read_check.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26424-ac7-tree-ceiling
+  description: 'AC7: the whole-tree undeclared read check refuses a tree holding more undeclared reads than the count ceiling, and refuses a tree holding fewer until the ceiling is lowered.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/test_undeclared_read_tree_ceiling.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn26424-deploy-probe
   description: 'Deploy probe for AC7: the node contract read from GitHub at the checked-out commit names node_undeclared_read_check_compute. A head that does not carry the node there fails the probe.'
   source: manual
@@ -49,4 +106,29 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26424 --kind test -- env PYTHONDONTWRITEBYTECODE=1
       uv run --frozen pytest tests/test_undeclared_read_check.py -q --no-cov -n 0
+    cwd: .
+- id: dod-omn26424-ac7-register-from-store
+  description: 'AC7: the undeclared read check reads the declared_settings register through the settings store read node when --register-from-store is given (a declared read passes, an undeclared one is counted, an unreadable store or an empty document is INDETERMINATE with exit 3 and never a pass or a fall back to a file register), and the ceiling is lowered by the one read node_plans_today_effect now declares in its contract.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/test_undeclared_read_register_from_store.py tests/test_undeclared_read_tree_ceiling.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26424-ac9-build-args-set
+  description: 'AC9: the setter accepts declared_settings declared_build_args, marks it operator-set so a refresh keeps it, and refuses a line the undeclared-read check cannot read.'
+  source: manual
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set -q -k declared_build_args --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26424-ac9-deploy-probe
+  description: 'Deploy probe for AC9: the setter contract read from GitHub at the checked-out commit declares the key declared_build_args. A head without the row fails the probe.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: "gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_overlay_setting_set_effect/contract.yaml?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -cF 'key: declared_build_args'"
     cwd: .

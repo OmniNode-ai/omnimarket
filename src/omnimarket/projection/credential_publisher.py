@@ -95,7 +95,7 @@ from omnimarket.nodes.node_model_setup_effect.credential_output import (
     credential_expiry_warning as credential_expiry_warning,
 )
 from omnimarket.nodes.node_model_setup_effect.credential_output import (
-    registration_metadata,
+    registration_event_fields,
 )
 
 _SOURCE_TOOL = "omnimarket-tenant-credential-intake"
@@ -252,8 +252,8 @@ class ModelCredentialRegisteredEvent(BaseModel):
     metadata: dict[str, str] = Field(default_factory=dict)
     models: list[str] | None = None
     expected_version: int | None = Field(default=None, strict=True, gt=0)
-    # A locally set key carries both (the local secret store effect); the hosted
-    # path does not send them, so they stay optional and an older producer's
+    # Both the local secret store effect and the hosted path send them (OMN-27008);
+    # they stay optional and an older producer's
     # event still validates. The fingerprint is the first 8 hex characters of
     # sha256(value): enough to tell two keys apart, never enough to recover one.
     fingerprint: str | None = Field(default=None, pattern=r"^[0-9a-f]{8}$")
@@ -269,6 +269,14 @@ class ModelCredentialRegisteredEvent(BaseModel):
     workspace_id: str | None = Field(
         default=None, pattern=ANTHROPIC_WORKSPACE_ID_PATTERN
     )
+    # OMN-26992 AC16. The key slot this key fills and the revision the
+    # credential writer committed for it, so key use picks the slot's newest
+    # revision even while the replaced key's revocation is still on its way.
+    # Set by the server-side writer, never by the customer's request; optional
+    # for the same reason as above, and a key without them is chosen as before.
+    key_slot: str | None = Field(default=None, min_length=1, max_length=200)
+    member_id: str | None = Field(default=None, min_length=1, max_length=200)
+    winner_revision: int | None = Field(default=None, strict=True, gt=0)
 
 
 class ModelCredentialRevokedEvent(BaseModel):
@@ -585,42 +593,33 @@ async def register_inference_credential(
     model_discoverer: Callable[
         ..., Awaitable[ModelByokModelDiscovery]
     ] = discover_byok_model,
+    key_slot: str | None = None,
+    member_id: str | None = None,
+    winner_revision: int | None = None,
 ) -> ModelInferenceCredentialResponse:
     """Perform the value->ref exchange and thin-publish credential-registered.
 
-    OMN-20157: for a provider with more than one plan, the plan is the request's
-    own ``plan`` or, when omitted, the one ``plan_detector`` finds by trying the
-    key against each plan's endpoint. It is decided BEFORE the key is stored or
-    anything is published, and recorded on the event's ``metadata`` so the
-    projection mints the route for that plan's endpoint. When it cannot be
-    decided :class:`CredentialPlanUndeterminedError` is raised and nothing is
-    stored.
+    OMN-20157: a provider with several plans uses the request's ``plan`` or, when
+    omitted, the one ``plan_detector`` finds by trying the key on each plan's
+    endpoint, decided BEFORE anything is stored or published and recorded on the
+    event's ``metadata`` so the projection mints that plan's route; undecidable
+    raises :class:`CredentialPlanUndeterminedError` and stores nothing. The route's
+    model is then read from the provider's list-models endpoint with the key
+    (``model_discoverer``) and recorded beside the plan; a key refused there, or
+    listing none of the catalogue's preferred models, raises
+    :class:`CredentialKeyRefusedError` and stores nothing.
 
-    OMN-20157: the model the route runs is then read from the provider's own
-    list-models endpoint with the key (``model_discoverer``) and recorded on the
-    event's ``metadata`` beside the plan. A key the provider refuses there, or
-    whose list names none of the catalogue's preferred models, raises
-    :class:`CredentialKeyRefusedError` and nothing is stored.
+    ``key_value`` exists for one line, the ``set_secret`` call below: never assigned
+    elsewhere, logged, or placed on the event. ``api_key_ref`` is minted from the
+    AUTHENTICATED ``tenant_id``, never the request body (``extra="forbid"``, no ref
+    field), so one tenant cannot name, and so cannot overwrite, another's secret.
 
-    ``key_value`` exists in this process for exactly one line: the
-    ``set_secret`` call below. It is never assigned to any other variable,
-    never logged, and never placed on the published event.
-
-    ``api_key_ref`` is minted from the AUTHENTICATED ``tenant_id``, never from
-    the request body -- ``ModelInferenceCredentialCreateRequest`` is
-    ``extra="forbid"`` and has no ref field, so one tenant structurally cannot
-    name (and therefore cannot overwrite) another tenant's secret.
-
-    Store ownership (OMN-17349 AC3) mirrors the ``owns_bus`` shape directly
-    below: a store this function CONSTRUCTS holds an authenticated Infisical
-    SDK client and is closed in a ``finally``, success or failure, so a
-    per-request construction cannot leak one authenticated client per POST. An
-    INJECTED store is never closed -- its caller owns its lifetime.
-
-    ``set_secret``'s ``bool`` is CHECKED, not discarded: a protocol-conforming
-    store may decline a write by returning ``False``, and publishing
-    credential-registered for a key the store does not hold would hand the
-    customer a ref that can never resolve.
+    Store ownership (OMN-17349 AC3) mirrors ``owns_bus`` below: a store this
+    function CONSTRUCTS (an authenticated Infisical SDK client) is closed in a
+    ``finally``, success or failure, so no client leaks per POST; an INJECTED store
+    is never closed, its caller owns it. ``set_secret``'s ``bool`` is CHECKED: a
+    store may decline by returning ``False``, and publishing for a key it does not
+    hold would hand the customer a ref that can never resolve.
 
     Raises:
         CredentialStoreConfigurationError: host bootstrap missing/malformed.
@@ -676,10 +675,15 @@ async def register_inference_credential(
         api_key_ref=api_key_ref,
         models=request.models,
         expected_version=request.expected_version,
-        metadata=registration_metadata(request, plan, model),
+        # OMN-27008: metadata, fingerprint and set_at, so the writer stores them.
+        **registration_event_fields(request, plan, model),
         expires_at=request.expires_at,
         bound_host=request.bound_host,
         workspace_id=request.workspace_id,
+        # OMN-26992 AC16: from the server-side writer only, never the request.
+        key_slot=key_slot,
+        member_id=member_id,
+        winner_revision=winner_revision,
     )
     envelope: ModelEventEnvelope[
         ModelCredentialRegisteredEvent | ModelCredentialRevokedEvent

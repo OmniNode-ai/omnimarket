@@ -12,7 +12,8 @@ GitHub read recorded in flight and nothing on the request topic.
 
 These tests go through the two functions the kernel itself calls: the one that
 picks the entrypoint, and the one that turns its return into output events,
-with the seam flag unset as it is on every lane.
+with the publish behaviour the pinned infra ships (since omnibase_infra#6477, OMN-26800, a
+fan-out result is published unconditionally and there is no seam flag).
 """
 
 from __future__ import annotations
@@ -20,7 +21,6 @@ from __future__ import annotations
 import pytest
 from omnibase_core.enums.enum_node_kind import EnumNodeKind
 from omnibase_infra.runtime.auto_wiring.handler_wiring import (
-    ENV_MULTI_EVENT_PUBLISH_SEAM,
     _normalize_handler_result,
     _resolve_effective_handle_method,
 )
@@ -79,10 +79,9 @@ def test_the_handler_class_declares_the_runtime_entrypoint() -> None:
 
 
 @pytest.mark.asyncio
-async def test_handle_async_a_push_prompt_reaches_the_kernel_as_one_read_request(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv(ENV_MULTI_EVENT_PUBLISH_SEAM, raising=False)
+async def test_handle_async_a_push_prompt_reaches_the_kernel_as_one_read_request() -> (
+    None
+):
     message = prompt()
 
     events = await _kernel_output_events(_handler(), message)
@@ -95,10 +94,7 @@ async def test_handle_async_a_push_prompt_reaches_the_kernel_as_one_read_request
 
 
 @pytest.mark.asyncio
-async def test_handle_async_a_dropped_message_publishes_nothing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv(ENV_MULTI_EVENT_PUBLISH_SEAM, raising=False)
+async def test_handle_async_a_dropped_message_publishes_nothing() -> None:
     handler = _handler()
     first = prompt()
     await _kernel_output_events(handler, first)

@@ -71,7 +71,6 @@ class ModelRoutingDecision(BaseModel):
     timeout_ms: int = Field(
         default=30000,
         ge=100,
-        le=600000,
         description="Per-backend inference timeout in milliseconds.",
     )
     max_tokens: int = Field(

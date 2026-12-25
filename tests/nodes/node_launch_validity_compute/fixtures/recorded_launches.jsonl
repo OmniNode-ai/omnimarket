@@ -1067,3 +1067,7 @@
 {"at":"2026-11-02T02:35:08Z","target":{"lane":"lane-1046","ticket":"EX-343"},"reads":{"owner":{"ok":true,"age_seconds":0,"owners":[]},"ticket":{"ok":true,"age_seconds":0,"done_by":[]}}}
 {"at":"2026-11-02T02:35:47Z","target":{"lane":"lane-1047","ticket":"EX-344"},"reads":{"owner":{"ok":true,"age_seconds":0,"owners":[]},"ticket":{"ok":true,"age_seconds":0,"done_by":[]}}}
 {"at":"2026-11-02T02:36:17Z","target":{"lane":"lane-1048","ticket":"EX-345"},"reads":{"owner":{"ok":true,"age_seconds":0,"owners":[]},"ticket":{"ok":true,"age_seconds":0,"done_by":[]}}}
+{"at":"2026-12-06T21:00:00Z","target":{"lane":"q-retroparity-2100c","precondition_lane":"q-retroscope-2100c"},"reads":{"precondition_lane":{"ok":true,"age_seconds":0,"outcome":"blocked"},"owner":{"ok":true,"age_seconds":0,"owners":[]}}}
+{"at":"2026-12-06T21:00:00Z","target":{"lane":"q-retrobumps-2100c","precondition_lane":"q-retroscope-2100c"},"reads":{"precondition_lane":{"ok":true,"age_seconds":0,"outcome":"blocked"},"owner":{"ok":true,"age_seconds":0,"owners":[]}}}
+{"at":"2026-12-06T21:00:00Z","target":{"lane":"q-retrokeymint-2100c","ticket":"OMN-26958","delivers":["AC2"]},"reads":{"ticket":{"ok":true,"age_seconds":0,"state":"In Progress"},"owner":{"ok":true,"age_seconds":0,"owners":[]},"ticket_criteria":{"ok":true,"age_seconds":0,"criteria":["AC1"]}}}
+{"at":"2026-12-06T21:00:00Z","target":{"lane":"q-retrogood-2100c","precondition_lane":"q-retroscope-2100c"},"reads":{"precondition_lane":{"ok":true,"age_seconds":0,"outcome":"handed-off"},"owner":{"ok":true,"age_seconds":0,"owners":[]}}}

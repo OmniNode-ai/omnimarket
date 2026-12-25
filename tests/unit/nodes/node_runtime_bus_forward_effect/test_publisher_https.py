@@ -154,8 +154,9 @@ def test_https_golden_forwarder_loads_overlay_and_batches_an_in_memory_recording
     path = tmp_path / NODE_NAME / "overlay.yaml"
     path.parent.mkdir()
     path.write_text(yaml.safe_dump(document(max_batch_records=2)), encoding="utf-8")
+    # the roots-backed settings store of tests/conftest.py serves this document as the store's record
+    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path))
     configuration = {
-        "ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path),
         URL_REF: URL,
         AUTH_REF: TOKEN,
     }

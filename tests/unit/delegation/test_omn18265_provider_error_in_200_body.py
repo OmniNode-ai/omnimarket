@@ -386,7 +386,9 @@ def test_declared_provider_unavailability_outranks_vendor_words_on_both_paths(
             403,
             "permission_denied",
             "quota access denied",
-            EnumDelegationFailureClass.PROVIDER_AUTH_FAILED,
+            # Amended 2026-12-06 (OMN-26620 Amendment 23, item 5): a 403 that
+            # names no invalid-key text is about the account, not a bad key.
+            EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED,
         ),
         (None, None, "upstream boom", EnumDelegationFailureClass.MODEL_UNAVAILABLE),
     ],

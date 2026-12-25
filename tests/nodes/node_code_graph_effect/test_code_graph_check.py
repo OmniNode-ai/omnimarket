@@ -20,6 +20,7 @@ from tests.nodes.node_code_graph_effect.code_graph_support import (
     CORE,
     EXAMPLE,
     commit,
+    keep_allowlist_unexpired,
     make_clone,
 )
 
@@ -34,6 +35,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     roots = tmp_path / "overlays"
     document = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
     document["graph_backend"] = "git"
+    keep_allowlist_unexpired(document)
     target = roots / "node_code_graph_effect" / "overlay.yaml"
     target.parent.mkdir(parents=True)
     target.write_text(yaml.safe_dump(document), encoding="utf-8")
@@ -55,6 +57,8 @@ def test_a_planted_unreachable_module_fails_the_check(
     assert code == 1, out
     assert "UNREACHABLE-ADDED example_app src/example_app/planted.py" in out
     assert "verdict=fail" in out
+    base_code, base_out = _check(capsys, "origin/main", "origin/main")
+    assert base_code == 0, base_out
 
 
 def test_a_module_the_handler_imports_passes_the_check(

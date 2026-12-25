@@ -29,6 +29,7 @@ NODES = "src/omnimarket/nodes"
 
 #: Group 1 files cleared of every counted hit by this change (their rows are dropped).
 CLEARED = (
+    f"{NODES}/node_friction_rollup_compute/tests/fixtures/recorded_day_unit_output.json",
     f"{NODES}/node_floor_simple_effect/contract.yaml",
     f"{NODES}/node_friction_rollup_tick_effect/runtime_friction_rollup_tick.py",
     f"{NODES}/node_handoff_check_effect/contract.yaml",

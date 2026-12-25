@@ -58,7 +58,7 @@ class HandlerOperatorCaptureEffect:
         self,
         *,
         store_dir: Path,
-        ledger_path: Path,
+        ledger_path: Path | None,
         host_name: str,
         delegate: DelegateRunner,
         append: LedgerAppender,

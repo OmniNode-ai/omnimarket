@@ -61,7 +61,10 @@ class TestEnumDelegationFailureClass:
         # OMN-18696: was 11 — provider_credential_missing added.
         # OMN-20157: was 12 — provider_model_not_found and provider_billing added.
         # OMN-20166: was 14 — rubric_failed added.
-        assert len(EnumDelegationFailureClass) == 15
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 5): was 15 —
+        # provider_account_refused added.
+        # OMN-27099: was 16 — credentials_exhausted added.
+        assert len(EnumDelegationFailureClass) == 17
 
     def test_is_str_enum(self) -> None:
         assert isinstance(EnumDelegationFailureClass.TIMEOUT, str)

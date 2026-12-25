@@ -42,7 +42,7 @@ import json
 import os
 import re
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -231,21 +231,42 @@ def _pointer_archives(text: str, cutoff: datetime) -> set[str]:
     return named
 
 
+def _read_text(path: Path, line_filter: Callable[[str], bool] | None) -> str:
+    """The file's text, or only its lines `line_filter` keeps plus the roll pointers.
+
+    A filtered read streams the file line by line, so a window far larger than memory
+    or one reply is never held whole; the roll pointer stays so the store's own
+    incompleteness check still sees every roll it names.
+    """
+    if line_filter is None:
+        return path.read_text(encoding="utf-8")
+    kept: list[str] = []
+    with path.open(encoding="utf-8") as handle:
+        for line in handle:
+            if line_filter(line) or _ROLL_POINTER_RE.search(line):
+                kept.append(line if line.endswith("\n") else line + "\n")
+    return "".join(kept)
+
+
 def window_sources(
     ledger: Path,
     ledger_name: str,
     *,
     now: datetime,
     hours: int = STALENESS_HOURS,
+    line_filter: Callable[[str], bool] | None = None,
 ) -> list[Source]:
     """Every file that can carry a claim still live at `now`, oldest first.
 
     The live ledger is always LAST, because replay order is the claim's own
     history: a RELEASE written after a rolled CLAIM has to be applied to that
     claim, not to nothing.
+
+    `line_filter` narrows each file to the rows a caller judges (the lab stack reaper
+    reads per stack lane); every file is still located, named and refused the same way.
     """
     cutoff = now - timedelta(hours=hours)
-    live_text = ledger.read_text(encoding="utf-8")
+    live_text = _read_text(ledger, line_filter)
 
     archive_dir = archive_dir_for(ledger)
     present: dict[str, Path] = {}
@@ -274,7 +295,7 @@ def window_sources(
     sources: list[Source] = []
     for path in sorted(selected, key=lambda item: item.name):
         try:
-            text = path.read_text(encoding="utf-8")
+            text = _read_text(path, line_filter)
         except OSError as exc:
             raise ClaimStoreIncompleteError(
                 f"{_archive_name(ledger_name, path.name)} is inside the {hours}h "

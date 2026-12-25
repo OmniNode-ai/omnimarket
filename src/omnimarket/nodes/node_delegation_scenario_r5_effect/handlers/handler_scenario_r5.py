@@ -43,7 +43,10 @@ from omnibase_core.models.delegation.wire import ModelDelegationProvenance
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from omnimarket.handlers import handler_model_keys as model_keys
-from omnimarket.handlers.delegation_readiness_probe import seed_probe_tenant
+from omnimarket.handlers.delegation_readiness_probe import (
+    probe_wire_tenant_id,
+    seed_probe_tenant,
+)
 from omnimarket.handlers.delegation_readiness_scenario import (
     ModelReadinessRuntime,
     ReadinessScenarioBase,
@@ -441,7 +444,7 @@ class RealDelegator:
         payload = {
             **self._inputs.pinned_payload(model),
             "correlation_id": uuid4(),
-            "tenant_id": self._tenant_slug,
+            "tenant_id": probe_wire_tenant_id(),
             "provenance": self._provenance(),
         }
         try:
@@ -458,7 +461,7 @@ class RealDelegator:
             task_type=self._inputs.task_type,
             source="claude-code",
             correlation_id=uuid4(),
-            tenant_id=self._tenant_slug,
+            tenant_id=probe_wire_tenant_id(),
             provenance=self._provenance(),
             probe_ladder=faults,
         )

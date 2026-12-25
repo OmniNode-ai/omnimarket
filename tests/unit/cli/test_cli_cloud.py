@@ -19,8 +19,9 @@ from __future__ import annotations
 import json
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
+import httpx
 import pytest
 from click.testing import CliRunner
 from omnibase_core.enums.enum_core_error_code import EnumCoreErrorCode
@@ -33,6 +34,10 @@ from omnimarket.cloud.model_cloud_delegation import (
     ModelCloudDelegationReceipt,
     ModelCloudDelegationStatus,
 )
+from omnimarket.cloud.transport_cloud_delegation import TransportCloudDelegation
+from omnimarket.handlers import task_context
+from omnimarket.handlers.gateway_prompt import TOO_LONG
+from omnimarket.handlers.task_context import ChosenFile, Exchange, TaskContext
 
 pytestmark = pytest.mark.unit
 
@@ -53,6 +58,8 @@ _CLI_ENV_VARS = ("ONEX_API_BASE_URL", "ONEX_API_KEY_FILE")
 def _isolate_cli_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in _CLI_ENV_VARS:
         monkeypatch.delenv(name, raising=False)
+    # OMN-27629: these runs use the dev gateway, so they run as `onex --dev`.
+    monkeypatch.setenv("ONEX_ENV", "dev")
 
 
 def _ack(*, correlation_id: uuid.UUID) -> ModelCloudDelegationAck:
@@ -244,7 +251,41 @@ def _logged_in(tmp_path: Path) -> Path:
     StoreGatewayCredential(onex_home=home).save_api_key(
         tenant_slug="default", api_key=_KEY, base_url=_BASE_URL
     )
+    _signed_in_on_dev(home)
     return home
+
+
+def _signed_in_on_dev(home: Path) -> None:
+    """The DEV sign-in a saved key needs (OMN-27629 E17)."""
+    from datetime import UTC, datetime, timedelta
+
+    from pydantic import SecretStr
+
+    from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_environments import (
+        load_sign_in_environments,
+    )
+    from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_session_store import (
+        StoreSignInSession,
+    )
+    from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_session import (
+        ModelSignInSession,
+    )
+
+    dev = load_sign_in_environments()[1]["dev"]
+    StoreSignInSession(onex_home=home).save(
+        ModelSignInSession(
+            environment="dev",
+            issuer=dev.issuer,
+            client_id=dev.client_id,
+            email="you@example.com",
+            subject="s",
+            token_endpoint=f"{dev.issuer}/token",
+            revocation_endpoint=f"{dev.issuer}/revoke",
+            access_token=SecretStr("a"),
+            refresh_token=SecretStr("r"),
+            access_expires_at=datetime.now(UTC) + timedelta(minutes=5),
+        )
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -394,7 +435,8 @@ def test_delegate_refuses_when_no_credential_is_configured(tmp_path: Path) -> No
     )
 
     assert result.exit_code != 0
-    assert "onex cloud login" in result.stderr
+    # OMN-27629: the fix names the environment the run uses (here `onex --dev`).
+    assert "onex --dev cloud login" in result.stderr
 
 
 def test_delegate_refuses_a_key_file_with_no_base_url(tmp_path: Path) -> None:
@@ -506,7 +548,9 @@ def test_delegate_surfaces_a_401_without_retrying(tmp_path: Path) -> None:
     )
 
     assert result.exit_code != 0
-    assert "401" in result.stderr
+    # OMN-27629: a refused key is one plain line, never the gateway's code or status.
+    assert "did not accept your cloud key" in result.stderr
+    assert "ONEX_CORE" not in result.stderr
     assert len(made) == 1
 
 
@@ -648,6 +692,33 @@ def test_a_refused_run_writes_the_attribution_into_receipt_and_run_json(
     assert run_doc["failure_class"] == "CustomerKeyRefusedError"
     assert run_doc["remediation"] == _REFUSAL_REMEDIATION
     assert _REFUSAL_CODE in run_doc["failure_reason"]
+
+
+def test_a_failed_run_hands_its_reason_to_the_onex_tui(tmp_path: Path) -> None:
+    """The onex TUI reads `--json`; a run with no code is named only by its reason
+    (run 40bb81de, 2026-12-15), so the reason must be in that document."""
+    home = _logged_in(tmp_path)
+    factory, _made = _factory(terminal_status="failed", receipt=_refused_receipt())
+    result = CliRunner().invoke(
+        cloud_group,
+        [
+            "delegate",
+            "p",
+            "--task-type",
+            "summarization",
+            "--output-dir",
+            str(tmp_path / "runs"),
+            "--onex-home",
+            str(home),
+            "--poll-interval",
+            "0.5",
+            "--json",
+        ],
+        obj={"transport_factory": factory},
+    )
+    assert result.exit_code != 0
+    document = json.loads(result.stdout.strip().splitlines()[-1])
+    assert _REFUSAL_CODE in document["failure_reason"]
 
 
 def test_the_redacted_remediation_variant_never_reaches_the_customer(
@@ -1089,7 +1160,8 @@ def test_logout_removes_the_stored_key(tmp_path: Path) -> None:
     result = CliRunner().invoke(cloud_group, ["logout", "--onex-home", str(home)])
 
     assert result.exit_code == 0, result.output
-    assert json.loads((home / "credentials.json").read_text()) == {}
+    left = json.loads((home / "credentials.json").read_text())
+    assert not [name for name in left if not name.startswith("sign-in-")], left
 
 
 def test_delegate_offers_only_the_gateway_declared_task_types() -> None:
@@ -1263,9 +1335,9 @@ def test_receipt_normalises_a_non_canonical_workflow_id_on_both_sinks(
             id="unknown_option",
         ),
         pytest.param(
-            ["delegate", "p"],
-            "Missing option",
-            id="required_task_type_omitted",
+            ["delegate"],
+            "Missing argument",
+            id="required_prompt_omitted",
         ),
     ],
 )
@@ -1277,3 +1349,237 @@ def test_a_malformed_invocation_fails_with_a_named_error(
 
     text = _assert_named_failure(result)
     assert expected in text, text
+
+
+_CODE_PROMPT = "Write a Python function to reverse a string"
+
+
+@pytest.mark.parametrize(
+    ("prompt", "choice", "expected", "resolution"),
+    [
+        pytest.param(_CODE_PROMPT, None, "code_generation", "picked", id="ac39-code"),
+        pytest.param(
+            "Summarise this changelog for the whole engineering team",
+            None,
+            "summarization",
+            "picked",
+            id="ac39-summary",
+        ),
+        pytest.param(_CODE_PROMPT, "review", "review", "chosen", id="ac40-choice"),
+        pytest.param("Hello", None, "document", "fallback", id="ac41-short"),
+        pytest.param(
+            "Review this diff for security bugs",
+            None,
+            "document",
+            "fallback",
+            id="ac41-withheld",
+        ),
+        pytest.param(_CODE_PROMPT, None, "document", "fallback", id="ac41-nonpublic"),
+    ],
+)
+def test_cloud_autotype_submission(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    prompt: str,
+    choice: str | None,
+    expected: str,
+    resolution: str,
+) -> None:
+    from omnimarket.cli import cli_cloud
+
+    if prompt == _CODE_PROMPT and resolution == "fallback":
+        # The authority picks code_generation, but this cloud does not take it.
+        public = cli_cloud._public_task_classes() - {"code_generation"}
+        monkeypatch.setattr(cli_cloud, "_public_task_classes", lambda: public)
+    factory, made = _factory()
+    args = [
+        "delegate",
+        prompt,
+        "--onex-home",
+        str(_logged_in(tmp_path)),
+        "--output-dir",
+        str(tmp_path),
+    ]
+    if choice:
+        args.extend(["--task-type", choice])
+    for flags in ([], ["--json"]):
+        result = CliRunner().invoke(
+            cloud_group, [*args, *flags], obj={"transport_factory": factory}
+        )
+        assert result.exit_code == 0, result.output
+        assert made[-1].submitted == {
+            "prompt": prompt,
+            "task_type": expected,
+            "max_tokens": None,
+        }
+        if flags:
+            receipt = json.loads(result.stdout)
+            assert receipt["task_type"] == expected
+            assert receipt["task_type_resolution"] == resolution
+            saved = json.loads((Path(receipt["run_dir"]) / "run.json").read_text())
+            assert saved["task_type_resolution"] == resolution
+        elif not choice:
+            lines = [
+                line
+                for line in result.stderr.splitlines()
+                if line.startswith("Task type:")
+            ]
+            if resolution == "picked":
+                assert lines == [f"Task type: {expected}, picked from your prompt"]
+            else:
+                assert lines == ["Task type: document, used as a fallback"]
+
+
+@pytest.mark.parametrize("resolution", ["chosen", "picked", "fallback"])
+def test_cloud_autotype_ac43_local_record(tmp_path: Path, resolution: str) -> None:
+    from omnimarket.nodes.node_onex_setup_effect.handlers.cloud_receipt import (
+        _write_run_files,
+    )
+
+    _write_run_files(
+        output_dir=tmp_path,
+        workflow_id=_WORKFLOW_ID,
+        prompt="Hello",
+        task_type="document",
+        task_type_resolution=resolution,
+        max_tokens=None,
+        base_url=_BASE_URL,
+        terminal_status="completed",
+        receipt=_receipt(),
+    )
+    run = json.loads((tmp_path / _WORKFLOW_ID / "run.json").read_text())
+    assert (run["task_type"], run["task_type_resolution"]) == ("document", resolution)
+
+
+# ---------------------------------------------------------------------------
+# OMN-26620 AC201: what the onex TUI gives with a task, inside the gateway's limit
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("limit", "goes", "said"),
+    [
+        (None, ("first", "second"), False),  # the gateway does not say
+        (100_000, ("first", "second"), False),
+        (2_500, ("second",), False),  # the oldest is left out first
+        (1_000, (), True),
+    ],
+)
+def test_ac201_the_earlier_tasks_go_along_as_far_as_the_gateway_takes_them(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    limit: int | None,
+    goes: tuple[str, ...],
+    said: bool,
+) -> None:
+    """The gateway takes less than onex: such a task was refused, and every later one."""
+    earlier = tuple(Exchange(name, f"{name} " * 300) for name in ("first", "second"))
+    monkeypatch.setattr(task_context, "given", lambda: TaskContext(earlier=earlier))
+    sent = _sent_with_a_limit(tmp_path, limit)
+    assert sent.exit_code == 0, sent.output
+    prompt = sent.prompt
+    assert prompt.endswith("Make it shorter")
+    assert tuple(name for name in ("first", "second") if name in prompt) == goes
+    assert limit is None or len(prompt) <= limit
+    assert (task_context.LEFT_OUT in sent.output) == said
+    # The onex TUI has said before how many go along.
+    assert (task_context.FEWER in sent.output) == (len(goes) == 1)
+
+
+@pytest.mark.parametrize(("limit", "stays"), [(2_000, True), (3_000, False)])
+def test_ac202_a_file_that_fits_goes_and_the_earlier_tasks_stay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: int, stays: bool
+) -> None:
+    """The gateway counts letters, and one of these takes three bytes: the file seemed
+    too long, went with every earlier task, and the whole was refused. With room for
+    both, both go."""
+    file = ChosenFile("kahani.txt", "\u0939" * 1_500)
+    along = TaskContext((Exchange("first", "word " * 200),), (file,))
+    monkeypatch.setattr(task_context, "given", lambda: along)
+    sent = _sent_with_a_limit(tmp_path, limit)
+    assert sent.exit_code == 0, sent.output
+    assert file.text in sent.prompt
+    assert ("word" not in sent.prompt) is stays
+    assert (task_context.LEFT_OUT in sent.output) is stays
+
+
+def test_ac201_an_earlier_answer_is_measured_as_the_gateway_measures_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In letters: two answers in Hindi were left out, although both had room."""
+    earlier = tuple(Exchange(name, "\u0939" * 600) for name in ("first", "second"))
+    monkeypatch.setattr(task_context, "given", lambda: TaskContext(earlier=earlier))
+    sent = _sent_with_a_limit(tmp_path, 1_500)
+    assert sent.exit_code == 0, sent.output
+    assert "first" in sent.prompt
+    assert "second" in sent.prompt
+    assert task_context.LEFT_OUT not in sent.output
+
+
+def test_ac202_a_chosen_file_is_never_left_out_in_silence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It is refused with both sizes, as a task that is too long by itself."""
+    along = TaskContext(files=(ChosenFile("long.txt", "x" * 5_000),))
+    monkeypatch.setattr(task_context, "given", lambda: along)
+    sent = _sent_with_a_limit(tmp_path, 1_000)
+    assert sent.exit_code != 0
+    assert sent.prompt == ""
+    assert f"{TOO_LONG} 1000" in sent.output
+
+
+class _Sent(NamedTuple):
+    exit_code: int
+    output: str
+    prompt: str
+
+
+def _sent_with_a_limit(tmp_path: Path, limit: int | None) -> _Sent:
+    """`onex cloud delegate`, with a gateway that takes ``limit`` letters."""
+    prompts: list[str] = []
+
+    def gateway(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/workflows/contracts":
+            text = {"type": "string"} | ({} if limit is None else {"maxLength": limit})
+            entry = {
+                "workflow_type": "delegation-inference",
+                "payload_schema": {"properties": {"prompt": text}},
+            }
+            return httpx.Response(200, json={"contracts": [entry]})
+        prompts.append(json.loads(request.content)["payload"]["prompt"])
+        ack = _ack(correlation_id=uuid.uuid4())
+        return httpx.Response(202, json=json.loads(ack.model_dump_json()))
+
+    class _Real(TransportCloudDelegation):
+        """The real client; only what follows the submission is made up."""
+
+        def __init__(self, **more: Any) -> None:
+            web = httpx.Client(transport=httpx.MockTransport(gateway))
+            super().__init__(**more, http_client=web)
+            self._after = _FakeTransport(**more)
+
+        def poll_until_terminal(self, workflow_id: str, **more: Any) -> Any:
+            return self._after.poll_until_terminal(workflow_id, **more)
+
+        def receipt(self, workflow_id: str, **more: Any) -> Any:
+            return self._after.receipt(workflow_id, **more)
+
+        def submit(self, **more: Any) -> ModelCloudDelegationAck:
+            super().submit(**more)
+            return self._after.submit(**more)
+
+    done = CliRunner().invoke(
+        cloud_group,
+        [
+            "delegate",
+            "Make it shorter",
+            "--task-type",
+            "summarization",
+            "--output-dir",
+            str(tmp_path / "runs"),
+            "--onex-home",
+            str(_logged_in(tmp_path)),
+        ],
+        obj={"transport_factory": _Real},
+    )
+    return _Sent(done.exit_code, done.output, prompts[0] if prompts else "")

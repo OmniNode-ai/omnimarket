@@ -87,6 +87,7 @@ class EnumLandingSuspension(StrEnum):
     DRAFT = "draft"
     DO_NOT_LAND = "do_not_land"
     OWNED = "owned"
+    BASE_UNREAD = "base_unread"
 
 
 class EnumLandingGateReason(StrEnum):
@@ -144,7 +145,8 @@ class EnumLandingLandSkipReason(StrEnum):
     ``review_missing``, ``review_changes_needed``, ``review_superseded`` and
     ``review_unread``. A PR into a repository other repositories install (omnibase_core, omnibase_spi, OMN-26513)
     is held by name while its downstream check is a break (``downstream_break``), unread (``downstream_unread``) or
-    of another head (``downstream_other_head``).
+    of another head (``downstream_other_head``). A PR whose newest Lab line names another head, or none, is held as
+    ``lab_line_needs_proof`` (OMN-26736).
     """
 
     HOLD = "hold"
@@ -173,6 +175,12 @@ class EnumLandingLandSkipReason(StrEnum):
     DOWNSTREAM_BREAK = "downstream_break"
     DOWNSTREAM_UNREAD = "downstream_unread"
     DOWNSTREAM_OTHER_HEAD = "downstream_other_head"
+    LAB_LINE_NEEDS_PROOF = "lab_line_needs_proof"
+    MERGED_TREE_NEEDED = "merged_tree_needed"
+    MERGED_TREE_SUPERSEDED = "merged_tree_superseded"
+    MERGED_TREE_FAILED = "merged_tree_failed"
+    MERGED_TREE_INCOMPLETE = "merged_tree_incomplete"
+    MERGED_TREE_UNREAD = "merged_tree_unread"
 
 
 # A person's hold, a draft and do-not-land keep a PR out of every shared cause;
@@ -182,6 +190,7 @@ CAUSE_EXCLUDED_SUSPENSIONS: frozenset[EnumLandingSuspension] = frozenset(
         EnumLandingSuspension.HOLD,
         EnumLandingSuspension.DRAFT,
         EnumLandingSuspension.DO_NOT_LAND,
+        EnumLandingSuspension.BASE_UNREAD,
     }
 )
 
@@ -319,6 +328,8 @@ class EnumLandingBriefClass(StrEnum):
     RUNTIME = "runtime"
     SHARED_CAUSE = "shared_cause"
     CAUSE_DIAGNOSIS = "cause_diagnosis"
+    PROOF = "proof"
+    MERGED_TREE = "merged_tree"
 
 
 class EnumLandingActionKind(StrEnum):

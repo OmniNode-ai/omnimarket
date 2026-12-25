@@ -92,10 +92,11 @@ def test_capture_fanout_carries_post_redaction_content_identity(tmp_path: Path) 
 
     result = handler.handle(
         ModelEmitRequest(
-            event_type="tool.executed",
+            event_type="skill.started",
             payload={
-                "session_id": "content-id-session",
-                "tool_name": "Read",
+                "run_id": "content-id-run",
+                "skill_name": "x",
+                "correlation_id": "c-1",
                 "details": {"b": "\u03b1", "a": [1, True]},
             },
         )
@@ -354,8 +355,13 @@ def test_capture_redaction_hashes_unclassified_large_field_before_spooling(
 
     result = handler.handle(
         ModelEmitRequest(
-            event_type="session.started",
-            payload={"session_id": "capture-session", "blob": "x" * 1000},
+            event_type="skill.started",
+            payload={
+                "run_id": "capture-run",
+                "skill_name": "x",
+                "correlation_id": "c-1",
+                "blob": "x" * 1000,
+            },
         )
     )
 

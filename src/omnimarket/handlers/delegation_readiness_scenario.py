@@ -65,7 +65,7 @@ from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import
     CommandLedgerAppender,
 )
 
-DETAIL_LIMIT = 240
+DETAIL_LIMIT = 2000
 Clock = Callable[[], datetime]
 
 
@@ -76,7 +76,8 @@ class ModelDevReadiness(BaseModel):
 
     #: Name of the environment variable that carries the lab host-table row name of the dev host.
     host_env: str = Field(min_length=1)
-    port: int = Field(gt=0, le=65535)
+    #: Name of the environment variable that carries the port dev answers /ready on (OMN-27963): no port is typed here.
+    port_env: str = Field(min_length=1)
     wait_seconds: int = Field(gt=0)
     poll_seconds: int = Field(gt=0)
 
@@ -148,14 +149,34 @@ def _probe_ready(url: str, timeout: float) -> bool:
 
 
 def wait_for_dev_readiness(
-    settings: ModelDevReadiness, environment: Mapping[str, str]
+    settings: ModelDevReadiness,
+    environment: Mapping[str, str],
+    responders_present: Callable[[], bool] | None = None,
 ) -> bool:
-    """Poll the declared dev host until /ready answers 200 or the budget expires."""
+    """Poll the declared dev host until /ready answers 200 or the budget expires.
+
+    ``/ready`` answers 200 while the runtime is still rejoining its consumer groups after a redeploy, so a scenario that
+    sends to a node on the bus can start before that node has a consumer and read a timeout (h053 R8 and R9, 2026-12-08).
+    When ``responders_present`` is given, the wait goes on after ``/ready`` answers until it returns True or the budget
+    expires. A responder that never returns does not turn the run into a skip: the answer stays True, so the scenario runs
+    and records its own failure instead of hiding an outage as ``dev-not-ready``.
+    """
     host_name = environment.get(settings.host_env, "").strip()
-    if not host_name:
-        raise RuntimeError(
-            f"dev readiness host is not configured: set {settings.host_env}"
+    port_text = environment.get(settings.port_env, "").strip()
+    missing = [
+        name
+        for name, value in (
+            (settings.host_env, host_name),
+            (settings.port_env, port_text),
         )
+        if not value
+    ]
+    if missing:
+        raise RuntimeError(
+            f"dev readiness address is not configured: set {' and '.join(missing)}"
+        )
+    if not (port_text.isdecimal() and 0 < int(port_text) <= 65535):
+        raise RuntimeError(f"{settings.port_env} {port_text!r} is not a port")
     try:
         hosts = resolve_lab_hosts_table(environment).hosts
     except NodeOverlayError as exc:
@@ -164,7 +185,7 @@ def wait_for_dev_readiness(
     if host is None:
         raise RuntimeError(f"dev readiness host {host_name} is undeclared")
     urls = [
-        f"http://{target}:{settings.port}/ready"
+        f"http://{target}:{int(port_text)}/ready"
         for target in (host.target, *host.fallback_targets)
     ]
     deadline = time.monotonic() + settings.wait_seconds
@@ -178,11 +199,25 @@ def wait_for_dev_readiness(
                 _probe_ready(url, min(remaining, settings.poll_seconds))
                 and time.monotonic() <= deadline
             ):
-                return True
+                return _wait_for_responders(
+                    responders_present, deadline, settings.poll_seconds
+                )
         delay = min(deadline, next_poll) - time.monotonic()
         if delay > 0:
             time.sleep(delay)
     return False
+
+
+def _wait_for_responders(
+    responders_present: Callable[[], bool] | None, deadline: float, poll_seconds: int
+) -> bool:
+    """Poll ``responders_present`` until it holds or the deadline passes; the dev host itself already answered ready."""
+    while responders_present is not None and not responders_present():
+        delay = min(float(poll_seconds), deadline - time.monotonic())
+        if delay <= 0:
+            break
+        time.sleep(delay)
+    return True
 
 
 class ReadinessScenarioBase(ABC):
@@ -201,7 +236,9 @@ class ReadinessScenarioBase(ABC):
         trigger: EnumScenarioTrigger = EnumScenarioTrigger.SCHEDULE,
         clock: Clock = lambda: datetime.now(UTC),
         check_dev_ready: bool = False,
+        responders_present: Callable[[], bool] | None = None,
     ) -> None:
+        self._responders_present = responders_present
         self._runtime = runtime
         self._home = home
         self._environment = environment
@@ -226,7 +263,9 @@ class ReadinessScenarioBase(ABC):
         if (
             self._check_dev_ready
             and readiness is not None
-            and not wait_for_dev_readiness(readiness, self._environment)
+            and not wait_for_dev_readiness(
+                readiness, self._environment, self._responders_present
+            )
         ):
             conclusion = EnumScenarioConclusion.SKIPPED
             detail = "dev-not-ready"
@@ -328,7 +367,7 @@ def scenario_main(
     node_module: str,
     scenario_id: str,
     schedule: ModelScenarioSchedule,
-    build: Callable[[EnumScenarioTrigger], ReadinessScenarioBase],
+    build: Callable[[EnumScenarioTrigger], ProtocolScenarioRunner],
 ) -> int:
     """``run`` runs the scenario once; ``schedule install|uninstall`` manages the node's own timer."""
     parser = argparse.ArgumentParser(prog=prog)

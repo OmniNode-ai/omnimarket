@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_work_ledger_history_import_effect
+version: "1.0.0"
+description: The work-ledger history import - plans the file rows the store lacks and, when told to apply, writes them to a database it is allowed to write
+omnibase_core_compat: ">=0.47.28,<0.48.0"
+entry_points:
+  onex.nodes:
+    node_work_ledger_history_import_effect: omnimarket.nodes.node_work_ledger_history_import_effect
+capabilities:
+  standalone: true
+  full_runtime: true
+  requires_network: true
+  requires_repo: false
+  requires_secrets: true
+  side_effect_class: external_write
+dependencies:
+  - pydantic>=2.11.0
+  - asyncpg>=0.30.0
+authors: [OmniNode Team]
+license: MIT
+tags: [effect, ledger, import]
+node_role: effect
+pack: "routing"
+display_name: "Work Ledger History Import Effect"

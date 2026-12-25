@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_prepush_snapshot_prune_effect
+version: "1.0.0"
+description: "Keep the newest pre-push snapshot cache entries and remove the rest."
+omnibase_core_compat: ">=0.47.23,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_prepush_snapshot_prune_effect: "omnimarket.nodes.node_prepush_snapshot_prune_effect"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  side_effect_class: external_io
+dependencies:
+  - "omnibase_core>=0.47.23"
+  - "pydantic>=2.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["effect", "cache", "pre-push"]
+pack: "operator_tooling"
+display_name: "Pre-push Snapshot Prune Effect"
+node_role: "effect"

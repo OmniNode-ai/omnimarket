@@ -5,6 +5,23 @@ summary: 'A change that adds a test file records it as one small entry file unde
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn23537-ac1-accepted-20261130t0945z:
+    - label: AC1
+      criterion_hash: 00c230cf0aa2cf4c35c47576b3c90c19369723dd8501b7c1ec309a9d47b66200
+      proposed_by: lane=dod-closeout-bind-2026-11-30T0945Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-11-30T0945Z-c1
+    dod-omn23537-ac2-accepted-20261130t0945z:
+    - label: AC2
+      criterion_hash: b5fd81d7aea96870f50683930f3ba6aeb8116761f512a828baf1fa8ab4ba7f03
+      proposed_by: lane=dod-closeout-bind-2026-11-30T0945Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-11-30T0945Z-c1
+    dod-omn23537-ac3-accepted-20261130t0945z:
+    - label: AC3
+      criterion_hash: 2074d0d0a42a6717185167310b356987713d9cb9a679a20abbbc0d67b32c9816
+      proposed_by: lane=dod-closeout-bind-2026-11-30T0945Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-11-30T0945Z-c1
 requirements:
 - id: req-omn23537-catch-at-merge
   statement: A new test file with no durations entry is named in its own change's checks, and the merge that takes the unrecorded count to the limit is the one that goes red.
@@ -34,7 +51,7 @@ dod_evidence:
   - AC3
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_test_duration_record_check_effect/test_freshness_and_sidecar.py -q --no-cov -n 0 -p no:randomly -k "ac1 or ac3"
+    check_value: uv run pytest tests/nodes/node_test_duration_record_check_effect/test_freshness_and_sidecar.py -q --no-cov -n 0 -p no:randomly -k "ac1 or ac3"
     cwd: .
 - id: dod-omn23537-ac2
   description: 'AC2: a history where one merge takes the count from 49 to 50 names that merge; a push that stays at 49 is green; the workflow runs on every push to dev with the push before and head.'
@@ -43,7 +60,7 @@ dod_evidence:
   - AC2
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_test_duration_record_check_effect/test_freshness_and_sidecar.py tests/nodes/node_test_duration_record_check_effect/test_freshness_workflow.py -q --no-cov -n 0 -p no:randomly -k "ac2 or workflow"
+    check_value: uv run pytest tests/nodes/node_test_duration_record_check_effect/test_freshness_and_sidecar.py tests/nodes/node_test_duration_record_check_effect/test_freshness_workflow.py -q --no-cov -n 0 -p no:randomly -k "ac2 or workflow"
     cwd: .
 - id: dod-omn23537-ac4
   description: 'hosted proxy for AC4: the command run on a real git branch names a planted commit and clears when the file is removed; the lab run of the planted branch is named in the pull request, and the run on the running dev branch needs this change merged first.'
@@ -52,7 +69,7 @@ dod_evidence:
   - AC4
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_test_duration_record_check_effect/test_freshness_and_sidecar.py -q --no-cov -n 0 -p no:randomly -k ac4
+    check_value: uv run pytest tests/nodes/node_test_duration_record_check_effect/test_freshness_and_sidecar.py -q --no-cov -n 0 -p no:randomly -k ac4
     cwd: .
 - id: dod-omn23537-ac4-integration-proof-lab
   description: Runs the node's tests at the pushed head on a lab host through the lab work runner, among them the planted-commit run of the freshness command on a real git branch (red with the file named, green once it is removed). Hosted CI cannot reach the lab runner, so only the local Done gate runs this unbound item; the run on the running dev branch is read after the merge, from the first push to dev.
@@ -61,4 +78,31 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23537 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_test_duration_record_check_effect -q --no-cov -n 0 -p no:randomly'
+    cwd: .
+- id: dod-omn23537-ac1-accepted-20261130t0945z
+  description: 'AC1 accepted binding: a branch that adds a test file with no entry is refused with the file named and passes with its entry (the -k ac1 tests); fails to collect with the fix''s product paths reverted.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run pytest tests/nodes/node_test_duration_record_check_effect/test_freshness_and_sidecar.py -q --no-cov -n 0 -p no:randomly -k "ac1 or ac3"'
+    cwd: .
+- id: dod-omn23537-ac2-accepted-20261130t0945z
+  description: 'AC2 accepted binding: a history where one merge takes the count from 49 to 50 names that merge, and the freshness workflow runs on every push to dev with the push before and head; the workflow ran on dev pushes up to 2af7618001cc.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run pytest tests/nodes/node_test_duration_record_check_effect/test_freshness_and_sidecar.py tests/nodes/node_test_duration_record_check_effect/test_freshness_workflow.py -q --no-cov -n 0 -p no:randomly -k "ac2 or workflow"'
+    cwd: .
+- id: dod-omn23537-ac3-accepted-20261130t0945z
+  description: 'AC3 accepted binding: two branches that each add a test file and an entry file pass and merge without a conflict, and the control of two branches that each edit the shared list conflicts (the -k ac3 tests).'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run pytest tests/nodes/node_test_duration_record_check_effect/test_freshness_and_sidecar.py -q --no-cov -n 0 -p no:randomly -k "ac1 or ac3"'
     cwd: .

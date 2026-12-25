@@ -32,6 +32,7 @@ from omnimarket.nodes.node_work_ledger_append_effect import (
     HandlerWorkLedgerAppendEffect,
     ModelWorkLedgerAppendReceipt,
     ModelWorkLedgerAppendRequest,
+    serve_ledger,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.protocols import (
     LocalLedgerAppendCommand,
@@ -546,7 +547,7 @@ def test_serve_resolves_writer_list_and_optional_operator(
     def unavailable(**kwargs: object) -> UnavailableBus:
         return UnavailableBus()
 
-    monkeypatch.setattr(cli, "local_serve_handler", handler)
+    monkeypatch.setattr(serve_ledger, "local_serve_handler", handler)
     monkeypatch.setattr(cli, "open_lab_run_bus", unavailable)
     result = CliRunner().invoke(
         work_ledger_group,
@@ -630,7 +631,10 @@ def test_append_retry_of_a_pending_row_keeps_its_first_request_id(
     first_code, first = invoke("2026-10-01T12:00:00Z")
     retry_code, retry = invoke("2026-10-01T12:01:40Z")
     assert (first_code, retry_code) == (75, 0)
-    assert retry["request_id"] == first["request_id"] == str(sent[0].request_id)
+    assert first["request_id"] == str(sent[0].request_id)
+    # The retry is answered under the id it asked with, which names the id it was sent under.
+    assert retry["reused_request_id"] == first["request_id"]
+    assert retry["request_id"] != first["request_id"]
     assert sent[1].request_id == sent[0].request_id
     assert sent[1].rows == sent[0].rows
     # Answered: the same words later are a new row under a new id.

@@ -3,8 +3,8 @@
 """`onex tui`: a full-screen front end over the onex CLI (OMN-23413).
 
 Laid out like open-source coding-agent terminal UIs: an output pane, one input
-line, a status bar. `/` opens a palette built from the CLI's own command tree,
-so a command any package registers appears with no change here. Text typed
+line, a status bar. `/` opens a palette listing only the commands declared in
+``tui_design.yaml``'s ``customer_commands``, not the full CLI tree. Text typed
 without `/` is sent to `onex delegate`. Every action runs the same `onex`
 command the CLI runs; nothing here re-implements setup, routing or settings.
 """
@@ -14,359 +14,394 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-import re
+import os
 import shlex
+import shutil
 import signal
+import sys
+import threading
 import time
-from collections import Counter
-from collections.abc import Awaitable, Callable, Mapping
-from typing import ClassVar, Literal, Protocol, TypeVar, cast
-from urllib.parse import urlparse
+from collections import deque
+from collections.abc import Awaitable, Callable, Iterable, Sequence
+from datetime import datetime
+from functools import partial
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
+from urllib.parse import quote, urlencode
 
 import click
-from omnibase_core.cli.cli_user_config import user_config_path
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
-from rich.align import Align
-from rich.console import Group
-from rich.markdown import Markdown
+from omnibase_core.errors.model_onex_error import ModelOnexError
+from pydantic import SecretStr
+from rich.cells import cell_len, set_cell_size
 from rich.text import Text
-from textual import on
-from textual.app import App, ComposeResult, SuspendNotSupported
-from textual.binding import Binding, BindingType
-from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.css.query import NoMatches
-from textual.screen import ModalScreen, Screen
+from textual import events, on
+from textual.app import ComposeResult, SystemCommand
+from textual.await_complete import AwaitComplete
+from textual.containers import Horizontal, Vertical
+from textual.screen import Screen
 from textual.theme import Theme
-from textual.timer import Timer
-from textual.widgets import (
-    Button,
-    DataTable,
-    Input,
-    Label,
-    OptionList,
-    RadioButton,
-    RadioSet,
-    RichLog,
-    Static,
-    Switch,
-    Tab,
-    Tabs,
-)
-from textual.widgets.option_list import Option
+from textual.widgets import Input, OptionList, Static
 from textual.worker import Worker
 
-from omnimarket.handlers.local_model_details import read_local_details
-from omnimarket.handlers.model_catalog import (
-    EMPTY_INDEX,
-    ModelsDevIndex,
-    catalog_config,
-    catalog_entry,
-    list_and_remember_models,
-    listed_catalog_entry,
-    load_models_dev,
-    stored_entries,
+from omnimarket.handlers.shown_values import shown_money
+from omnimarket.handlers.task_context import FEWER, LEFT_OUT, STAYS
+from omnimarket.models.model_catalog_entry import ModelCatalogEntry
+from omnimarket.nodes.node_onex_setup_effect import cli_config_page
+from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
+    CLOUD_SIGN_IN_FIRST,
+    cloud_blocker,
+    cloud_failure_line,
+    cloud_failure_turns_off,
+    cloud_reason_turns_off,
+    cloud_refusal_line,
+    cloud_runs_dir,
+    next_task_type,
+    run_environment,
+    save_cloud,
 )
-from omnimarket.handlers.models_cli_output import connection_rows, model_status_rows
-from omnimarket.handlers.routing.byok_model_listing import (
-    ModelByokListedModel,
-    ModelByokModelListing,
+from omnimarket.nodes.node_onex_setup_effect.cli_feedback import SlowJob
+from omnimarket.nodes.node_onex_setup_effect.cli_history import PastTask
+from omnimarket.nodes.node_onex_setup_effect.cli_model_page import why
+from omnimarket.nodes.node_onex_setup_effect.cli_state_names import (
+    MODELS_FIRST,
+    STATE_DONE,
+    STATE_OFF,
+    STATE_ON,
 )
-from omnimarket.models.model_catalog_entry import Deployment, ModelCatalogEntry
-from omnimarket.models.model_local_server_details import ModelLocalServerDetails
-from omnimarket.nodes.node_onex_setup_effect.cli_model_table import (
-    ModelTable,
-    entry_key,
-    keycaps,
+from omnimarket.nodes.node_onex_setup_effect.cli_task_failure import (
+    no_model_set_up,
+    task_failure,
+    task_too_long,
 )
+from omnimarket.nodes.node_onex_setup_effect.cli_task_mark import marking_cause
+from omnimarket.nodes.node_onex_setup_effect.cli_theme import colours_for, recolour
+from omnimarket.nodes.node_onex_setup_effect.cli_theme import style as _style
+from omnimarket.nodes.node_onex_setup_effect.doctor_page import (
+    DoctorPage,
+    render_doctor_page,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers import system_programs
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command import (
+    SEPARATE_RUNS,
     HandlerOnexCommand,
+    on_daemon_thread,
+    route_commands,
+    stop_running,
 )
+from omnimarket.nodes.node_onex_setup_effect.handlers.project_files import names_here
+from omnimarket.nodes.node_onex_setup_effect.metering_page import (
+    MeteringTable,
+    parse_metering,
+)
+from omnimarket.nodes.node_onex_setup_effect.model_readiness import models_that_can_run
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
-    ModelSetupPickerProvider,
     setup_provider_traits,
 )
-from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
-    tui_design,
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_status import (
+    ModelTuiStatus,
+)
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import ModelTuiUsage
+from omnimarket.nodes.node_onex_setup_effect.plain_messages import plain_message
+from omnimarket.nodes.node_onex_setup_effect.tui_app import OnexApp, ProtocolSignIn
+from omnimarket.nodes.node_onex_setup_effect.tui_base import (
+    _CATALOG,
+    _GATE_SECONDS,
+    _LAST_REFUSAL,
+    _LOG,
+    _LOGGED_LINES,
+    _LOGIN_ARGV,
+    _ROWS,
+    _SETTINGS_FILE,
+    _SETUP_HANDLER,
+    _STATE_GROUPS,
+    _SWITCH_GROUPS,
+    _UNCONFIRMED_LOGOUT_LINE,
+    AgentStore,
+    LaunchStore,
+    ListModels,
+    LoadIndex,
+    ModelTuiCommand,
+    ModelTuiDelegationChoice,
+    ModelTuiSelection,
+    ModelTuiSetupChoice,
+    ProtocolTuiRunner,
+    ReadServer,
+    StatusStore,
+    StoredKey,
+    TestedCatalog,
+    ThemeStore,
+    _count,
+    _default_index,
+    _default_read_server,
+    _delegation_fix,
+    _delegation_read,
+    _delegation_state,
+    _failed_cost,
+    _failure_reason,
+    _finite,
+    _hint,
+    _hook_presence,
+    _hosted,
+    _is_customer_command,
+    _json_rows,
+    _key_host,
+    _label,
+    _last_json_object,
+    _last_line,
+    _lazy,
+    _listed_entry,
+    _load_usage,
+    _log_failed_command,
+    _measured_cost,
+    _model_asked,
+    _not_saved,
+    _offered,
+    _on_server,
+    _onex_message,
+    _picker,
+    _preload,
+    _printable,
+    _quits,
+    _safe_index,
+    _say,
+    _shows_as_lines,
+    _sign_in_cause,
+    _slow_job,
+    _status_timeout,
+    _stopped_by,
+    _summary_text,
+    _tested_line,
+    _tests_stamp,
+    _too_long,
+    _version,
+    _where_it_went,
+    _whole,
+    apply_theme,
+    claude_code_state,
+    command_tree,
+    help_renderable,
+    icon,
+    literal_scan,
+    metering_never_used,
+    plain_reason,
+    selected_models,
+    server_models,
+    sign_in_required,
+    signed_in_account,
+    stay_signed_in_offered,
+    tips_visible,
+)
+from omnimarket.nodes.node_onex_setup_effect.tui_dashboard import (
+    DashboardScreen,
+    DockerLogScreen,
+    DockerScreen,
+    QuitWhileBusyScreen,
+    ResetStackScreen,
+    RestartScreen,
+    StopStackScreen,
+    UpdateScreen,
+    update_bar_renderable,
+)
+from omnimarket.nodes.node_onex_setup_effect.tui_delegation import (
+    DelegationScreen,
+    _BoxSwitch,
+)
+from omnimarket.nodes.node_onex_setup_effect.tui_follow_up import Talk
+from omnimarket.nodes.node_onex_setup_effect.tui_models import (
+    ModelPickScreen,
+    ProviderModelsScreen,
+    RemoveModelScreen,
+    RemoveProviderScreen,
+    SetupScreen,
+)
+from omnimarket.nodes.node_onex_setup_effect.tui_output import (
+    AnswerMarkdown,
+    DoneTask,
+    KeyFooter,
+    OutputBlock,
+    OutputPane,
+    RunCard,
+    TaskCard,
+    _claude_missing,
+    _CommandMenu,
+    _draw_diagram,
+    activity_renderable,
+    answer_renderable,
+    facts_renderable,
+    flow_renderable,
+    goodbye,
+    summary_renderable,
+    task_echo_renderable,
+    welcome_renderable,
+)
+from omnimarket.nodes.node_onex_setup_effect.tui_privacy import PrivacyScreen
+from omnimarket.nodes.node_onex_setup_effect.tui_providers import ProvidersScreen
+from omnimarket.nodes.node_onex_setup_effect.tui_settings import (
+    CloudSetupScreen,
+    ResumeScreen,
+    SettingsScreen,
+    ThemePickScreen,
+    ThemeScreen,
+)
+from omnimarket.nodes.node_onex_setup_effect.tui_tabs import (
+    KeyScreen,
+    KeysScreen,
+    PromptInput,
+    SignedInScreen,
+    SignInScreen,
+    StaySignedInScreen,
+    _page_title,
+    _TabbedScreen,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice import (
+    badge_for,
 )
 
-_PROMPTING_OPTIONS = frozenset(("interactive", "yes"))
-
-
-def _shortcut_paths() -> dict[tuple[str, ...], str]:
-    """The design file's shortcuts, in order: path -> one-line help."""
-    return {s.path: s.help for s in tui_design().shortcuts}
-
-
-def _is_customer_command(path: tuple[str, ...]) -> bool:
-    """Whether ``path`` is one of the customer commands or a subcommand of one.
-
-    `/delegation on` runs because `delegation` is a customer command.
-    """
-    return any(
-        path[: len(command)] == command for command in tui_design().customer_commands
+if TYPE_CHECKING:
+    from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update import (
+        HandlerOnexUpdate,
     )
 
 
-def _alias_paths() -> set[tuple[str, ...]]:
-    """Typed-only names (an alias) never listed in the palette."""
-    return {(alias,) for alias in tui_design().aliases}
+#: What moved to the other files of the onex TUI, ``tui_*.py``, and is still taken from here.
+__all__ = [
+    "_CATALOG",
+    "_STATE_GROUPS",
+    "AgentStore",
+    "AnswerMarkdown",
+    "CloudSetupScreen",
+    "DashboardScreen",
+    "DelegationScreen",
+    "DockerLogScreen",
+    "DockerScreen",
+    "KeyFooter",
+    "KeyScreen",
+    "KeysScreen",
+    "LaunchStore",
+    "ModelPickScreen",
+    "ModelTuiDelegationChoice",
+    "ModelTuiSelection",
+    "ModelTuiSetupChoice",
+    "ModelTuiStatus",
+    "OutputBlock",
+    "OutputPane",
+    "PastTask",
+    "PrivacyScreen",
+    "PromptInput",
+    "ProviderModelsScreen",
+    "ProvidersScreen",
+    "QuitWhileBusyScreen",
+    "RemoveModelScreen",
+    "RemoveProviderScreen",
+    "ResetStackScreen",
+    "RestartScreen",
+    "ResumeScreen",
+    "RunCard",
+    "SettingsScreen",
+    "SetupScreen",
+    "SignInScreen",
+    "SignedInScreen",
+    "StatusStore",
+    "StaySignedInScreen",
+    "StopStackScreen",
+    "TaskCard",
+    "ThemePickScreen",
+    "ThemeScreen",
+    "ThemeStore",
+    "UpdateScreen",
+    "_BoxSwitch",
+    "_TabbedScreen",
+    "_default_index",
+    "_default_read_server",
+    "_delegation_read",
+    "_delegation_state",
+    "_draw_diagram",
+    "_hint",
+    "_hook_presence",
+    "_hosted",
+    "_is_customer_command",
+    "_key_host",
+    "_label",
+    "_lazy",
+    "_listed_entry",
+    "_not_saved",
+    "_offered",
+    "_page_title",
+    "_picker",
+    "_printable",
+    "_say",
+    "_sign_in_cause",
+    "_slow_job",
+    "_stopped_by",
+    "_style",
+    "_summary_text",
+    "_tested_line",
+    "activity_renderable",
+    "answer_renderable",
+    "apply_theme",
+    "claude_code_state",
+    "command_tree",
+    "datetime",
+    "facts_renderable",
+    "flow_renderable",
+    "help_renderable",
+    "icon",
+    "literal_scan",
+    "metering_never_used",
+    "names_here",
+    "parse_metering",
+    "plain_reason",
+    "selected_models",
+    "server_models",
+    "setup_provider_traits",
+    "sign_in_required",
+    "signed_in_account",
+    "summary_renderable",
+    "task_echo_renderable",
+    "tips_visible",
+    "tui_design",
+    "welcome_renderable",
+]
 
 
-def _style(token: str, *extra: str) -> str:
-    """A Rich style from a design colour token, e.g. ``_style("error", "bold")``."""
-    return " ".join((*extra, getattr(tui_design().theme, token)))
+#: What OnexTui.run returns when the person chose Restart now after /update;
+#: tui_command then starts the updated onex in its place (OMN-25070 AC33).
+#: An int, as the app's other exit value (0) is; no other exit uses it.
+RESTART = 75
+#: The daily update check reads the package index at most this often.
+_UPDATE_CHECK_SECONDS = 24 * 3600
+#: How long the daily check may wait for the index before it gives up quietly.
+_UPDATE_CHECK_TIMEOUT = 10.0
 
 
-def _picker() -> tuple[ModelSetupPickerProvider, ...]:
-    """What /config offers, read from setup_provider_traits.yaml at call time."""
-    return setup_provider_traits().picker_providers()
-
-
-def _entry(provider: str) -> ModelSetupPickerProvider | None:
-    return next((e for e in _picker() if e.provider == provider), None)
-
-
-def _label(provider: str) -> str:
-    entry = _entry(provider)
-    return entry.label if entry else provider
-
-
-def _row_label(provider: str, server: str | None = None) -> str:
-    """The provider's label, and the server's name when the server said it."""
-    if not server:
-        return _label(provider)
-    return tui_design().model_table.server_label.format(
-        provider=_label(provider), server=server
+def _updater() -> HandlerOnexUpdate:
+    """The handler /update runs: onex update's own (OMN-25070 AC33)."""
+    from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update import (
+        HandlerOnexUpdate,
     )
 
-
-def _say(name: str, **parts: object) -> str:
-    """A model screen's sentence from tui_design.yaml, its parts filled in."""
-    return tui_design().words[name].format(**parts)
+    return HandlerOnexUpdate()
 
 
-def _on_server(model: str, url: str | None) -> str:
-    """A model, with the server it runs on when it was added by URL (OMN-23413)."""
-    if not url:
-        return model
-    return _say("model_on_server", model=model, server=urlparse(url).netloc or url)
+def _update_check_record() -> Path:
+    return Path.home() / ".onex" / "update_check.json"
 
 
-def _first_text(provider: str, model: str, url: str | None) -> str:
-    """The model tried first, its server and its provider."""
-    return _say("first_model", model=_on_server(model, url), provider=_label(provider))
+def _update_checked_today() -> bool:
+    """Whether the index was read for an update in the last day."""
+    try:
+        data = json.loads(_update_check_record().read_text(encoding="utf-8"))
+        return time.time() - float(data["checked_at"]) < _UPDATE_CHECK_SECONDS
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
-def _hint(provider: str) -> str:
-    entry = _entry(provider)
-    return entry.hint if entry else ""
-
-
-def _hosted(provider: str) -> bool:
-    return not setup_provider_traits().needs_url(provider)
-
-
-class ModelTuiCommand(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    path: tuple[str, ...]
-    help: str
-    needs_terminal: bool
-
-    @property
-    def label(self) -> str:
-        return "/" + " ".join(self.path)
-
-
-#: Claude Code delegation as `onex delegation status` read it; "unknown" when
-#: the read failed (review 2026-11-15).
-DelegationState = Literal["off", "hook", "unknown"]
-
-#: The command groups whose palette commands change what the status bar shows,
-#: so it is read again after them (review 2026-11-15: `/delegation on` left
-#: the bar and the next /delegation tab on the state from before).
-_STATE_GROUPS: tuple[tuple[str, ...], ...] = (("models",), ("delegation",), ("hooks",))
-#: Of those, the ones that switch delegation: its state is unread until then.
-_SWITCH_GROUPS: tuple[tuple[str, ...], ...] = (("delegation",), ("hooks",))
-
-
-class ModelTuiStatus(BaseModel):
-    """What the status bar shows, read from the CLI (OMN-23413)."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    #: The model tried first; ``None`` when Auto picks per task.
-    model: str | None = None
-    #: The server the first model runs on, for a model added by URL.
-    first_url: str | None = None
-    #: How many models are set up; ``None`` until the setup is read.
-    models: int | None = None
-    #: Claude Code delegation as it is: off or on (the hooks), "unknown" when
-    #: the read failed, ``None`` until it is read. No folder: delegation is
-    #: system-wide (OMN-23413).
-    delegation: DelegationState | None = None
-    #: The delegation hook as `onex delegation status` read it: prompt_hook,
-    #: "installed", "missing" or "paused"; empty until it is read.
-    hooks: dict[str, str] = Field(default_factory=dict)
-    #: Why the delegation read failed; ``None`` when it was read.
-    problem: str | None = None
-
-
-def _delegation_state(hook: str | None) -> DelegationState:
-    """The state `onex delegation status` reports: a failed read is neither on
-    nor off (review 2026-11-15: drawn as OFF, an untouched Save switched off)."""
-    if hook == "on":
-        return "hook"
-    return "off" if hook == "off" else "unknown"
-
-
-def _delegation_read(
-    code: int, text: str
-) -> tuple[DelegationState, dict[str, str], str | None]:
-    """(state, hooks, why it failed) from `onex delegation status --json` output.
-
-    A non-zero exit, no status line or an unknown status is "unknown", never off.
-    """
-    document = _last_json_object(text)
-    status = document.get("status") if document is not None else None
-    state = _delegation_state(status if isinstance(status, str) else None)
-    if code or document is None or state == "unknown":
-        why = _say("exit_code", code=code) if code else _say("status_no_line")
-        return ("unknown", {}, f"{why}: {_last_line(text, '')}")
-    return (state, _with_switches(_hook_presence(document), document), None)
-
-
-def _with_switches(
-    hooks: dict[str, str], document: dict[str, object]
-) -> dict[str, str]:
-    """An installed hook whose own switch is off reads "paused" (status's
-    "switches", operator 2026-11-15: "build separate switches")."""
-    switches = document.get("switches")
-    if not isinstance(switches, dict):
-        return hooks
-    merged = dict(hooks)
-    for hook in tui_design().delegation.hooks:
-        if (
-            switches.get(hook.switch) == "paused"
-            and merged.get(hook.key) == "installed"
-        ):
-            merged[hook.key] = "paused"
-    return merged
-
-
-def _count(n: int, noun: str) -> str:
-    """``1 model``, ``2 models``."""
-    return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
-
-
-class ModelTuiSetupChoice(BaseModel):
-    """One provider and the models chosen for it; the key never reaches argv or the log."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    provider: str
-    url: str | None
-    models: tuple[str, ...]
-    key: SecretStr | None = None
-
-    def models_argv(self, stored: tuple[str, ...] = ()) -> tuple[str, ...]:
-        """The one `onex models add` that stores these models (OMN-23413).
-
-        A server with no key (a local server) appends them after the models
-        already declared there. A key is stored with its whole ordered list,
-        so the models it already has (``stored``) come first and none is
-        dropped. The key itself goes on stdin, never into argv.
-        """
-        traits = setup_provider_traits()
-        if self.url and self.key is None and traits.needs_url(self.provider):
-            owner = traits.registration(self.provider, keyed=False)
-            every = tuple(part for m in self.models for part in ("--model", m))
-            return ("models", "add", owner, "--url", self.url, *every)
-        if self.key is None:
-            extra = tuple(part for m in self.models for part in ("--model", m))
-            return ("models", "add-model", self.provider, *extra)
-        wanted = tuple(dict.fromkeys((*stored, *self.models)))
-        every = tuple(part for m in wanted for part in ("--model", m))
-        return ("models", "add", self.provider, *every)
-
-
-class ProtocolTuiRunner(Protocol):
-    async def stream(
-        self,
-        argv: tuple[str, ...],
-        emit: Callable[[str], None],
-        stdin: str | None = None,
-    ) -> int: ...
-
-    async def capture(
-        self, argv: tuple[str, ...], stdin: str | None = None
-    ) -> tuple[int, str, str]: ...
-
-    def in_terminal(self, argv: tuple[str, ...]) -> int: ...
-
-
-def _needs_terminal(command: click.Command) -> bool:
-    """A command that can prompt runs in the real terminal, not the output pane."""
-    for param in command.params:
-        if isinstance(param, click.Option) and (
-            param.prompt or param.hide_input or param.name in _PROMPTING_OPTIONS
-        ):
-            return True
-    return False
-
-
-def command_tree(root: click.Group) -> tuple[ModelTuiCommand, ...]:
-    """Every leaf command under ``root``, read from click at call time."""
-    found: list[ModelTuiCommand] = []
-
-    def walk(group: click.Group, ctx: click.Context, prefix: tuple[str, ...]) -> None:
-        for name in group.list_commands(ctx):
-            try:
-                command = group.get_command(ctx, name)
-            except Exception:  # an extension that fails to load is left out, not fatal
-                continue
-            if command is None or command.hidden:
-                continue
-            path = (*prefix, name)
-            if isinstance(command, click.Group):
-                walk(command, click.Context(command, parent=ctx, info_name=name), path)
-                if not command.invoke_without_command:
-                    continue
-            found.append(
-                ModelTuiCommand(
-                    path=path,
-                    help=command.get_short_help_str(limit=72),
-                    needs_terminal=_needs_terminal(command),
-                )
-            )
-
-    walk(root, click.Context(root, info_name="onex"), ())
-    return tuple(sorted(found, key=lambda entry: entry.path))
-
-
-def _last_json_object(text: str) -> dict[str, object] | None:
-    """The delegate result: the last line of stdout that parses as an object."""
-    for line in reversed(text.splitlines()):
-        if line.lstrip().startswith("{"):
-            try:
-                value = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(value, dict):
-                return value
-    return None
-
-
-def _failure_reason(document: dict[str, object]) -> str | None:
-    result = document.get("result")
-    if not isinstance(result, dict):
-        return None
-    for source in (result, result.get("terminal_payload")):
-        if isinstance(source, dict):
-            for key in ("terminal_failure_reason", "error_message"):
-                if source.get(key):
-                    return str(source[key])
-    return None
+def _note_update_check() -> None:
+    record = _update_check_record()
+    with contextlib.suppress(OSError):
+        record.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        record.write_text(json.dumps({"checked_at": time.time()}) + "\n")
 
 
 async def load_status() -> ModelTuiStatus:
@@ -383,1499 +418,104 @@ async def load_status() -> ModelTuiStatus:
     if connected_code != 0:
         raise RuntimeError("models connections could not be read")
     try:
-        rows = model_status_rows(lines)
+        rows = _lazy(_ROWS).model_status_rows(lines)
     except ValueError as error:
         raise RuntimeError("models list returned invalid model status") from error
     try:
-        connection_status, connection_list = connection_rows("\n".join(connected))
+        connections = _lazy(_ROWS).connection_result("\n".join(connected))
     except ValueError as error:
         raise RuntimeError(
             "models connections returned invalid configuration"
         ) from error
-    if connection_status != "ready":
+    if connections.status != "ready":
         raise RuntimeError("models connections could not be read")
     # The footer counts the same selection as the tables. Supplemental model
     # metadata is unnecessary for this count and must not trigger a network read.
     selection = selected_models(
         rows,
-        connection_list,
-        EMPTY_INDEX,
+        [row.model_dump(mode="json") for row in connections.connections],
+        _lazy(_CATALOG).EMPTY_INDEX,
+        tests=[test.model_dump(mode="json") for test in connections.tests],
     )
+    runnable = models_that_can_run(selection.entries)
+    pick = selection.first_entry
+    if pick not in runnable:
+        pick = None
     hook: list[str] = []
     # The hook read asks Claude Code (about 3 s, 7 s measured 2026-11-15).
     code = await runner.stream(tui_design().delegation.claude_check, hook.append)
     delegation, hooks, problem = _delegation_read(code, "\n".join(hook))
+    account = signed_in_account()
     return ModelTuiStatus(
-        model=selection.first[1] if selection.first else None,
-        first_url=selection.first_url,
+        model=pick.model_id if pick is not None else None,
+        first_url=pick.server_url if pick is not None else None,
+        runnable_models=len(runnable),
+        ready_models=sum(entry.status == "ready" for entry in runnable),
         models=len(selection.entries),
+        providers=len(connections.connections),
         delegation=delegation,
         hooks=hooks,
         problem=problem,
+        signed_in=account is not None,
+        account=account,
     )
 
 
-def _hook_presence(doc: object) -> dict[str, str]:
-    """prompt_hook from status's claude-hooks evidence (OMN-23413: one hook)."""
-    observations = doc.get("observations") if isinstance(doc, dict) else None
-    for observation in observations if isinstance(observations, list) else ():
-        evidence = (
-            observation.get("evidence") if isinstance(observation, dict) else None
-        )
-        if isinstance(evidence, dict) and observation.get("step") == "claude-hooks":
-            return {
-                key: str(evidence[key]) for key in ("prompt_hook",) if key in evidence
-            }
-    return {}
-
-
-def _measured_cost(metrics: dict[str, object]) -> float | None:
-    """The run's cost in USD, or None when it was not measured: no cost_usd, or a
-    zero the backend marks cost_measured false, which means unknown, not free."""
-    value = metrics.get("cost_usd")
-    if not isinstance(value, int | float):
-        return None
-    if not value and metrics.get("cost_measured") is False:
-        return None
-    return float(value)
-
-
-def _last_line(out: str, err: str) -> str:
-    lines = [ln for ln in (err or out).strip().splitlines() if ln.strip()]
-    return lines[-1] if lines else "no output"
-
-
-def claude_code_state(document: dict[str, object] | None) -> tuple[str, str]:
-    """(state, fix) from `onex delegation status --json`: not_installed,
-    signed_out, ready, installed, or unknown (OMN-23413). The CLI's top-level
-    claude_code is used when it names a state (audit S9-14); an older document
-    without it is read from the claude-plugin step."""
-    if document is None:
-        return ("unknown", "")
-    named = document.get("claude_code")
-    if named in ("not_installed", "signed_out", "ready", "installed"):
-        return (str(named), str(document.get("fix") or ""))
-    steps = document.get("observations")
-    step = next(
-        (
-            o
-            for o in (steps if isinstance(steps, list) else [])
-            if isinstance(o, dict) and o.get("step") == "claude-plugin"
-        ),
-        None,
-    )
-    if step is None:
-        return ("unknown", "")
-    fix = str(step.get("fix") or "")
-    marked = (step.get("evidence") or {}).get("claude_code")
-    if marked in ("not_installed", "signed_out"):
-        return (str(marked), fix)
-    if step.get("status") == "success":
-        return ("ready", "")
-    return ("installed", fix)
-
-
-def _stopped_by(out: str, err: str) -> str:
-    """The one step that stopped a setup run, with its fix, else the last line."""
-    if _SETUP_LOCK in out or _SETUP_LOCK in err:  # say what to do, not the error
-        return _say("setup_busy")
-    for document in reversed(_json_rows(out)):
-        steps = document.get("observations")
-        for step in steps if isinstance(steps, list) else ():
-            if isinstance(step, dict) and step.get("status") not in (
-                "success",
-                "skipped",
-                None,
-            ):
-                fix = str(step.get("fix") or "").split(". The ")[0]
-                return f"{step.get('step')} — {fix or step.get('status')}"
-    return _last_line(out, err)
-
-
-def _delegation_fix(out: str, err: str, *, on: bool) -> str:
-    """Why `onex delegation on|off --json` failed, in the command's own words:
-    its top-level fix, and for off the claude-hooks step's, which names a
-    refused hook removal (review 2026-11-15: the first failing setup step's fix
-    sent the user to `onex setup`, which the TUI does not offer)."""
-    if _SETUP_LOCK in out or _SETUP_LOCK in err:
-        return _say("setup_busy")
-    document = _last_json_object(out)
-    if document is None:
-        return _stopped_by(out, err)
-    steps = document.get("observations")
-    hooks = next(
-        (
-            step
-            for step in (steps if isinstance(steps, list) else ())
-            if isinstance(step, dict)
-            and step.get("step") == "claude-hooks"
-            and step.get("status") not in ("success", None)
-            and step.get("fix")
-        ),
-        None,
-    )
-    if not on and hooks is not None:
-        return str(hooks["fix"])
-    fix = document.get("fix")
-    return str(fix) if fix else _stopped_by(out, err)
-
-
-#: Both setup lock refusals (setup run, and setup or plugin change) contain it.
-_SETUP_LOCK = "holds the setup lock"
-
-# The CLI's failure text leads with how delegation routed ("returned_to_caller:
-# quality_veto; no model you chose finished the task; ..."), and the cause comes
-# last, often after the first 160 characters. These drop that framing.
-_LAST_ERROR = "last error:"
-_PINNED = re.compile(r"^pinned_backend_failed: .*? does not move to another backend: ")
-_TAG = re.compile(r"^(?:[A-Z][A-Z_]+|[a-z]+(?:_[a-z]+)+): ")
-_TICKET_NOTE = re.compile(r"\s*\(OMN-\d+[^)]*\)?\s*$")
-_FRAMING = ("returned_to_caller", "no model you chose", "do the task in this session")
-
-
-def plain_reason(raw: str, limit: int) -> str:
-    """The cause in a CLI failure, without its routing framing, cut at a word."""
-    text = " ".join(raw.split())
-    if _LAST_ERROR in text:
-        text = text.rsplit(_LAST_ERROR, 1)[1].strip()
-    text = _PINNED.sub("", text.removeprefix("Error: "))
-    kept: list[str] = []
-    for clause in text.split("; "):
-        while _TAG.match(clause):
-            clause = _TAG.sub("", clause, count=1)
-        clause = clause.rsplit(" -- ", 1)[-1]
-        if " " not in clause.strip() or any(f in clause for f in _FRAMING):
-            continue
-        kept.append(clause.strip())
-    text = _TICKET_NOTE.sub("", "; ".join(kept))
-    if text.count("(") > text.count(")"):
-        text += ")"
-    cut = text.endswith("...")
-    if cut:
-        text = text[:-3].rsplit(" ", 1)[0]
-    if len(text) > limit:
-        text, cut = text[: limit - 1].rsplit(" ", 1)[0], True
-    return text + "…" if cut and text else text
-
-
-def _tested_line(provider: str, result: Mapping[str, object]) -> Text:
-    """One model's test result as one line: ready, busy, or stored but failing."""
-    glyphs = tui_design().glyphs
-    model = str(result.get("model"))
-    status = result.get("status")
-    if status == "passed":
-        return Text(
-            f"{glyphs.done} " + _say("model_ready", model=model, provider=provider),
-            style=_style("success"),
-        )
-    short = plain_reason(str(result.get("reason") or ""), tui_design().reason_chars)
-    short = short or str(status)
-    if status == "throttled":
-        return Text(
-            f"{glyphs.unchanged} " + _say("model_busy", model=model, reason=short),
-            style=_style("warning"),
-        )
-    return Text(
-        f"{glyphs.failed} " + _say("model_test_failed", model=model, reason=short),
-        style=_style("error"),
-    )
-
-
-def _discovered_models(text: str) -> tuple[str | None, list[str]]:
-    """`models discover --json`: (message when nothing was found, model ids)."""
-    document = _last_json_object(text) or {}
-    models = document.get("models")
-    found = [str(m) for m in models] if isinstance(models, list) else []
-    message = document.get("message")
-    return (None if found else str(message or _say("none_found"))), found
-
-
-ListModels = Callable[[str, str], ModelByokModelListing]
-#: Reads the models.dev index (cached under the ONEX home); tests pass a fixture.
-LoadIndex = Callable[[], ModelsDevIndex]
-
-
-def _default_index() -> ModelsDevIndex:
-    return load_models_dev(user_config_path().parent)
-
-
-#: Asks the server at a base URL about its models; tests pass a fixture.
-ReadServer = Callable[[str, tuple[str, ...]], dict[str, ModelLocalServerDetails]]
-
-
-def _default_read_server(
-    base: str, models: tuple[str, ...]
-) -> dict[str, ModelLocalServerDetails]:
-    return read_local_details(base, models)
-
-
-def _safe_server(
-    read: ReadServer, base: str, models: tuple[str, ...]
-) -> dict[str, ModelLocalServerDetails]:
-    """Supplemental only: a server that does not answer leaves its details unknown."""
-    try:
-        return read(base, models)
-    except Exception:  # the stored list still shows without it
-        return {}
-
-
-def _safe_index(load: LoadIndex) -> ModelsDevIndex:
-    """Supplemental only: any failure leaves every enriched field unknown."""
-    try:
-        return load()
-    except Exception:  # the provider's own list still shows without it
-        return EMPTY_INDEX
-
-
-def _listed_entry(
-    provider: str, model: ModelByokListedModel, index: ModelsDevIndex
-) -> ModelCatalogEntry:
-    """A hosted provider's model: the provider's own context and price first."""
-    return listed_catalog_entry(provider, model, index, provider_label=_label(provider))
-
-
-def _server_entry(
-    provider: str,
-    model_id: str,
-    index: ModelsDevIndex,
-    said: ModelLocalServerDetails | None = None,
-) -> ModelCatalogEntry:
-    """A model a user-run server listed: local, so no API price applies; what the
-    server itself said names it and states its context and capabilities."""
-    return catalog_entry(
-        provider,
-        model_id,
-        deployment="local",
-        index=index,
-        provider_label=_row_label(provider, said.server if said else None),
-        context_tokens=said.context_tokens if said else None,
-        capabilities=said.capabilities if said else None,
-    )
-
-
-_ResultT = TypeVar("_ResultT")
-
-
-def _tab_strip(current: str) -> Tabs:
-    """The same strip on /config, /model and /delegation, the current one lit."""
-    strip = Tabs(
-        *(Tab(spec.label, id=f"tab-{spec.id}") for spec in tui_design().tabs),
-        active=f"tab-{current}",
-        id="tabs",
-    )
-    strip.can_focus = False
-    return strip
-
-
-def _summary(selection: ModelTuiSelection) -> Static:
-    """The one line under the tabs, as the widget each tab shows it in."""
-    return Static(_summary_text(selection), id="summary", classes="summary")
-
-
-def _summary_text(selection: ModelTuiSelection) -> Text:
-    """The one line under the tabs: how many models, on how many servers, the first."""
-    servers = len({e.server_url for e in selection.entries if e.server_url})
-    first = (
-        _say(
-            "summary_first",
-            model=_on_server(selection.first[1], selection.first_url),
-        )
-        if selection.first
-        else _say("summary_auto")
-    )
-    line = _say(
-        "summary" if servers else "summary_no_servers",
-        dot=tui_design().model_table.status_pill,
-        models=_count(len(selection.entries), "model"),
-        servers=_count(servers, "server"),
-        first=first,
-    )
-    return Text(line, style=_style("secondary", "bold"))
-
-
-def _base(url: str) -> str:
-    """A server URL as the CLI stores it: no trailing ``/`` or ``/v1``."""
-    return url.strip().rstrip("/").removesuffix("/v1")
-
-
-class _TabbedScreen(ModalScreen[_ResultT]):
-    """A screen that is one tab of three: Tab and Shift+Tab move between them."""
-
-    TAB: ClassVar[str] = ""
-    BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("tab", "tab(1)", "Next", priority=True, show=False),
-        Binding("shift+tab", "tab(-1)", "Previous", priority=True, show=False),
-        # Tab moves between the tabs, so the arrows move between a form's
-        # fields; a list or an open picker keeps its own arrows.
-        Binding("down", "app.focus_next", "Next field", show=False),
-        Binding("up", "app.focus_previous", "Previous field", show=False),
-    ]
-
-    def action_tab(self, step: int) -> None:
-        order: list[str] = [spec.id for spec in tui_design().tabs]
-        self._leave(order[(order.index(self.TAB) + step) % len(order)])
-
-    def on_tabs_tab_activated(self, event: Tabs.TabActivated) -> None:
-        target = (event.tab.id or "").removeprefix("tab-")
-        if target and target != self.TAB:
-            self._leave(target)
-
-    #: The id of the line this tab shows its notes and outcomes in.
-    NOTE: ClassVar[str] = ""
-    _busy: bool = False
-
-    def _leave(self, target: str) -> None:
-        """Swap this tab for another; this one stays up while the next is read."""
-        app = self.app
-        if not isinstance(app, OnexTui):
-            return
-        if self._busy:  # the running action's outcome shows here first
-            self._note(_say("still_working"), "warning")
-            return
-        label = next(
-            (t.label.strip() for t in tui_design().tabs if t.id == target), target
-        )
-        self._note(_say("tab_loading", tab=label))
-        app.run_worker(app.switch_tab(target), exclusive=True, group="tabs")
-
-    def _close(self) -> None:
-        """Esc or Cancel closes the tab, except while its action is running."""
-        if self._busy:
-            self._note(_say("still_working"), "warning")
-            return
-        self.dismiss(cast(_ResultT, None))
-
-    def _note(self, text: Text | str, style: str = "muted") -> None:
-        line = text if isinstance(text, Text) else Text(text, style=_style(style))
-        self.query_one(self.NOTE, Static).update(line)
-
-    def _run(self, action: Callable[[OnexTui], Awaitable[Text | str | None]]) -> None:
-        """Run an action while the tab stays open, then show how it went and
-        what is set up now (OMN-23413: only Esc closes a tab)."""
-        app = self.app
-        if self._busy or not isinstance(app, OnexTui):
-            return
-        self._busy = True
-        self._note(_say("working"))
-
-        async def go() -> None:
-            try:
-                outcome = await action(app)
-                self._selection = await app.load_selection()
-                self._show_selection()
-                if outcome is not None:
-                    self._note(outcome)
-            finally:
-                self._busy = False
-
-        self.run_worker(go(), exclusive=True, group="tab-action")
-
-    _selection: ModelTuiSelection
-
-    def refresh_selection(self) -> None:
-        """Read the setup again in the background and show it (a tab opened
-        from the setup as last read)."""
-        app = self.app
-        if not isinstance(app, OnexTui):
-            return
-
-        async def go() -> None:
-            self._selection = await app.load_selection()
-            self._show_selection()
-
-        self.run_worker(go(), exclusive=True, group="tab-refresh")
-
-    def _show_selection(self) -> None:
-        """Show ``self._selection`` again after an action changed it."""
-        self.query_one("#summary", Static).update(_summary_text(self._selection))
-
-
-class SetupScreen(_TabbedScreen[None]):
-    """Provider, then its key or URL, then any number of its models; repeat per provider."""
-
-    TAB = "config"
-    NOTE = "#note"
-
-    CSS = """
-    SetupScreen { align: center middle; }
-    #form { width: 92%; max-width: 160; height: 92%; border: round $primary; padding: 0 2; background: $panel; }
-    #form .summary { height: 1; margin: 0 0 1 0; }
-    #form Input { margin-bottom: 0; }
-    #provider { width: 100%; border: none; padding: 0 1; margin-bottom: 1; }
-    #found { height: 1fr; min-height: 3; display: none; }
-    #note { color: $text-muted; height: auto; }
-    #basket { color: $success; height: auto; }
-    #keys { color: $text-muted; height: auto; }
-    #buttons { height: 3; dock: bottom; align-horizontal: right; }
-    """
-    BINDINGS = [
-        Binding("escape", "cancel", "Back"),
-        Binding("ctrl+s", "save", _say("button_save"), priority=True),
-        Binding("ctrl+g", "guided_setup", _say("button_guided_setup"), priority=True),
-    ]
-
-    def __init__(
-        self,
-        runner: ProtocolTuiRunner,
-        list_models: ListModels | None = None,
-        load_index: LoadIndex | None = None,
-        read_server: ReadServer | None = None,
-        selection: ModelTuiSelection | None = None,
-    ) -> None:
-        super().__init__()
-        self._runner = runner
-        self._selection = selection or ModelTuiSelection()
-        self._list_models: ListModels = list_models or list_and_remember_models
-        self._load: LoadIndex = load_index or _default_index
-        self._read_server: ReadServer = read_server or _default_read_server
-        self._basket: dict[str, ModelTuiSetupChoice] = {}
-        self._find_timer: Timer | None = None
-        self._loading = False
-
-    def compose(self) -> ComposeResult:
-        with Vertical(id="form"):
-            yield _tab_strip(self.TAB)
-            yield _summary(self._selection)
-            yield Label(_say("config_title"))
-            choices = _picker()
-            first = choices[0]
-            yield Choice(
-                [(e.label, e.provider) for e in choices], first.provider, id="provider"
-            )
-            yield Input(placeholder=_say("key_placeholder"), password=True, id="key")
-            yield Input(
-                value=self._stored_url(first.provider) or "",
-                placeholder=_say("url_placeholder"),
-                id="url",
-            )
-            yield Static("", id="note")
-            yield ModelTable(
-                selectable=True,
-                provider_labels={e.provider: e.label for e in choices},
-                id="found",
-            )
-            yield Static(self._current_line(), id="basket")
-            yield Static(keycaps(tui_design().model_table.help["config"]), id="keys")
-            with Horizontal(id="buttons"):
-                yield Button(_say("button_guided_setup"), id="guided-setup")
-                yield Button(_say("button_add"), id="add")
-                yield Button(_say("button_save"), variant="primary", id="save")
-                yield Button(_say("button_cancel"), id="cancel")
-
-    def on_mount(self) -> None:
-        self.query_one("#found").display = False
-        self._show_fields()
-        self.query_one("#note", Static).update(_hint(self._provider()))
-        self._schedule_find()
-
-    def _provider(self) -> str:
-        return self.query_one("#provider", Choice).value
-
-    def _stored_url(self, provider: str) -> str | None:
-        """The server the user already runs ``provider``'s models on, if any."""
-        return next(
-            (
-                e.server_url
-                for e in self._selection.entries
-                if e.provider == provider and e.server_url
-            ),
-            None,
-        )
-
-    def _current_line(self) -> str:
-        """What is set up already, or that nothing is, before anything is ticked."""
-        if not self._selection.entries:
-            return _say("basket_empty")
-        named = _say(
-            "basket_current",
-            models=", ".join(
-                _on_server(e.model_id, e.server_url) for e in self._selection.entries
-            ),
-        )
-        if len(named) <= tui_design().basket_names_max_chars:
-            return named
-        per_provider = Counter(e.provider for e in self._selection.entries)
-        total = len(self._selection.entries)
-        return _say(
-            "basket_counted",
-            count=f"{total} model{'' if total == 1 else 's'}",
-            providers=" · ".join(f"{_label(p)} {n}" for p, n in per_provider.items()),
-        )
-
-    def _as_stored(self, entry: ModelCatalogEntry, url: str) -> ModelCatalogEntry:
-        """A found model already set up shows its stored status, not "listed"."""
-        stored = next(
-            (
-                e
-                for e in self._selection.entries
-                if e.provider == entry.provider
-                and e.model_id == entry.model_id
-                and (e.server_url is None or e.server_url == _base(url))
-            ),
-            None,
-        )
-        if stored is None:
-            return entry
-        return entry.model_copy(
-            update={"status": stored.status, "status_reason": stored.status_reason}
-        )
-
-    def _value(self, widget_id: str) -> str:
-        return self.query_one(f"#{widget_id}", Input).value.strip()
-
-    def _show_fields(self) -> None:
-        hosted = _hosted(self._provider())
-        url = self.query_one("#url", Input)
-        # A default the user has not edited follows the provider; a typed URL stays.
-        # An empty field offers the server already set up; a typed URL stays.
-        if not hosted and not url.value.strip():
-            url.value = self._stored_url(self._provider()) or ""
-        self.query_one("#key").display = hosted
-        self.query_one("#url").display = not hosted
-
-    def on_radio_set_changed(self, event: RadioSet.Changed) -> None:
-        # A key belongs to the provider it was typed for: never offer it to the next.
-        self.query_one("#key", Input).value = ""
-        self._show_fields()
-        self.query_one("#key" if _hosted(self._provider()) else "#url", Input).focus()
-        self.query_one("#note", Static).update(_hint(self._provider()))
-        self._show_rows([])
-        self._schedule_find()
-
-    def _source(self) -> tuple[str, str]:
-        """What a model list depends on: the provider and its key or URL."""
-        provider = self._provider()
-        return provider, self._value("key" if _hosted(provider) else "url")
-
-    def _schedule_find(self) -> None:
-        """Fetch the list on its own once the key or URL stops changing."""
-        if self._find_timer is not None:
-            self._find_timer.stop()
-        self._find_timer = self.set_timer(
-            tui_design().auto_find_seconds, self._auto_find
-        )
-
-    def _auto_find(self) -> None:
-        provider, value = self._source()
-        if not value or (
-            _hosted(provider) and len(value) < tui_design().min_key_length
-        ):
-            return
-        self.run_worker(self._find(), exclusive=True, group="find")
-
-    async def _find(self) -> None:
-        note = self.query_one("#note", Static)
-        provider = self._provider()
-        wanted = self._source()
-        note.update(_say("loading", provider=_label(provider)))
-        self._loading = True
-        try:
-            await self._fetch(note, provider, wanted)
-        except NoMatches:  # the user left this tab while the list was loading
-            return
-        finally:
-            self._loading = False
-
-    async def _fetch(
-        self, note: Static, provider: str, wanted: tuple[str, str]
-    ) -> None:
-        if _hosted(provider):
-            key = self._value("key")
-            if not key:
-                note.update(_say("key_first", provider=_label(provider)))
-                return
-            listing, index = await asyncio.gather(
-                asyncio.to_thread(self._list_models, provider, key),
-                asyncio.to_thread(self._load_index),
-            )
-            entries = [_listed_entry(provider, m, index) for m in listing.models]
-            message = listing.message
-        else:
-            (_, out, err), index = await asyncio.gather(
-                self._runner.capture(
-                    ("models", "discover", "--url", self._value("url"), "--json")
-                ),
-                asyncio.to_thread(self._load_index),
-            )
-            message, found = _discovered_models(out or err)
-            said = await asyncio.to_thread(
-                _safe_server, self._read_server, self._value("url"), tuple(found)
-            )
-            entries = [
-                _server_entry(provider, model, index, said.get(model))
-                for model in found
-            ]
-        if self._source() != wanted:  # the key, URL or provider changed meanwhile
-            return
-        entries = [self._as_stored(e, wanted[1]) for e in entries]
-        self._show_rows(entries)
-        if entries:
-            self.query_one("#found", ModelTable).focus_rows()
-        note.update(message or _say("found", count=len(entries)))
-
-    def _load_index(self) -> ModelsDevIndex:
-        return _safe_index(self._load)
-
-    def _show_rows(self, entries: list[ModelCatalogEntry]) -> None:
-        """New results: forget earlier ticks; the table shows only a read list."""
-        table = self.query_one("#found", ModelTable)
-        table.set_ticked(())
-        table.set_entries(entries)
-        table.display = bool(entries)
-
-    def on_input_changed(self, event: Input.Changed) -> None:
-        if event.input.id in ("key", "url"):
-            self._schedule_find()
-
-    def on_input_submitted(self, event: Input.Submitted) -> None:
-        """Enter in the key or URL field moves on to the list, loading it if needed."""
-        if event.input.id not in ("key", "url"):
-            return
-        table = self.query_one("#found", ModelTable)
-        if table.entries:
-            table.focus_rows()
-        else:
-            self.run_worker(self._find(), exclusive=True, group="find")
-
-    def _add_current(self) -> bool:
-        provider = self._provider()
-        table = self.query_one("#found", ModelTable)
-        chosen = [entry.model_id for entry in table.ticked]
-        if not chosen:
-            return False
-        key = self._value("key")
-        if _hosted(provider) and not key:
-            self.query_one("#note", Static).update(
-                _say("needs_key", provider=_label(provider))
-            )
-            return False
-        earlier = self._basket.get(provider)
-        models = tuple(dict.fromkeys((*(earlier.models if earlier else ()), *chosen)))
-        self._basket[provider] = ModelTuiSetupChoice(
-            provider=provider,
-            url=None if _hosted(provider) else self._value("url") or None,
-            models=models,
-            key=SecretStr(key) if key else None,
-        )
-        table.set_ticked(())
-        self.query_one("#basket", Static).update(self._basket_line())
-        return True
-
-    def _basket_line(self) -> str:
-        """What is added and not yet set up, or what is set up when nothing is."""
-        if not self._basket:
-            return self._current_line()
-        return _say(
-            "basket",
-            choices="   ·   ".join(
-                f"{c.provider}: {', '.join(c.models)}" for c in self._basket.values()
-            ),
-        )
-
-    async def on_button_pressed(self, event: Button.Pressed) -> None:
-        note = self.query_one("#note", Static)
-        if event.button.id == "cancel":
-            self._close()
-        elif event.button.id == "add":
-            if self._loading:
-                note.update(_say("still_loading"))
-            elif self._add_current():
-                note.update(_say("added"))
-                self.app.notify(
-                    _say("added"),
-                    title=_say("toast_added"),
-                    timeout=tui_design().toast_seconds,
-                )
-            else:
-                note.update(_say("tick_first"))
-        elif event.button.id == "save":
-            self.action_save()
-        elif event.button.id == "guided-setup":
-            self.action_guided_setup()
-
-    def action_guided_setup(self) -> None:
-        if self._basket or self.query_one("#found", ModelTable).ticked:
-            self._note(_say("guided_setup_pending"), "warning")
-            return
-        self._run(OnexTui.guided_setup)
-
-    def action_save(self) -> None:
-        """Set up what is ticked or added, here, and stay; refuse with nothing chosen."""
-        if self._busy:
-            return
-        self._add_current()
-        if not self._basket:
-            warning = tui_design().delegation.nothing_ticked
-            # The refusal is the latest word: a find that is pending or still
-            # running must not replace it with its own note a moment later.
-            if self._find_timer is not None:
-                self._find_timer.stop()
-            self.workers.cancel_group(self, "find")
-            self.query_one("#note", Static).update(
-                Text(warning, style=_style("warning"))
-            )
-            self.app.notify(warning, severity="warning")
-            return
-        choices = tuple(self._basket.values())
-
-        async def save(app: OnexTui) -> Text | str | None:
-            line = await app.apply_setup(choices, progress=self._note)
-            if app.setup_ok:  # a failed save keeps the choices for a retry
-                self._basket = {}
-            return line
-
-        self._run(save)
-
-    def _show_selection(self) -> None:
-        super()._show_selection()
-        self.query_one("#found", ModelTable).set_ticked(())
-        self.query_one("#basket", Static).update(self._basket_line())
-
-    def action_cancel(self) -> None:
-        self._close()
-
-
-def _json_rows(text: str) -> list[dict[str, object]]:
-    """Every JSON object line of a command's stdout."""
-    rows: list[dict[str, object]] = []
-    for line in text.splitlines():
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(row, dict):
-            rows.append(row)
-    return rows
-
-
-def _deployment(provider: str) -> Deployment:
-    """A hosted API is cloud; a server the user gives by URL is local."""
-    try:
-        return "cloud" if _hosted(provider) else "local"
-    except Exception:  # a provider the picker does not list runs by URL
-        return "local"
-
-
-class ModelTuiSelection(BaseModel):
-    """The models the user selected, in delegation order, as catalogue rows."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    entries: tuple[ModelCatalogEntry, ...] = ()
-    #: (provider, model) tried first, when one is chosen.
-    first: tuple[str, str] | None = None
-    #: The server the first model runs on, for a model added by URL.
-    first_url: str | None = None
-
-
-def server_models(rows: list[dict[str, object]]) -> dict[str, list[tuple[str, str]]]:
-    """Base URL -> (provider, model) for every stored model run on a server by URL."""
-    found: dict[str, list[tuple[str, str]]] = {}
-    for row in rows:
-        on_servers = row.get("local_models")
-        if not row.get("set_up") or not isinstance(on_servers, list):
-            continue
-        for item in on_servers:
-            if isinstance(item, dict) and item.get("model") and item.get("base_url"):
-                found.setdefault(str(item["base_url"]), []).append(
-                    (str(row["provider"]), str(item["model"]))
-                )
-    return found
-
-
-def selected_models(
-    rows: list[dict[str, object]],
-    connections: list[dict[str, object]],
-    index: ModelsDevIndex,
-    servers: Mapping[tuple[str, str, str], ModelLocalServerDetails] | None = None,
-) -> ModelTuiSelection:
-    """`models list --json` rows and `models connections --json` as one table.
-
-    ``servers`` is what each server said about each model, by (provider,
-    model, server URL); a model two servers run is two rows (OMN-23413).
-    """
-    entries = list(
-        stored_entries(
-            rows,
-            index=index,
-            deployment_of=_deployment,
-            label_of=_row_label,
-            servers=servers,
-        )
-    )
-    chosen = next(
-        (r for r in rows if r.get("tried_first") and r.get("first_model")), None
-    )
-    first = (str(chosen["provider"]), str(chosen["first_model"])) if chosen else None
-    first_url = str(chosen["first_url"]) if chosen and chosen.get("first_url") else None
-    seen = {entry_key(e) for e in entries}
-    for connection in connections:
-        provider = str(connection.get("provider") or "")
-        models = connection.get("models")
-        for model in models if isinstance(models, list) else ():
-            entry = catalog_entry(
-                provider,
-                str(model),
-                deployment=_deployment(provider),
-                index=index,
-                provider_label=_label(provider),
-                status="untested",
-            )
-            key = entry_key(entry)
-            if key not in seen:
-                entries.append(entry)
-                seen.add(key)
-    return ModelTuiSelection(entries=tuple(entries), first=first, first_url=first_url)
-
-
-class ModelTuiDelegationChoice(BaseModel):
-    """Claude Code delegation on or off, and the onex commands that do it."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    on: bool
-    commands: tuple[tuple[str, ...], ...]
-    #: What a successful run says; ``None`` is the plain on or off sentence.
-    done: str | None = None
-
-
-class Choice(RadioSet):
-    """A choice with every option shown and one marked; the TUI has no dropdown.
-
-    Operator 2026-11-13, on a dropdown that showed the chosen mode above a list
-    holding it again: "why two?", then "in tui no dropdown at any places,
-    instead use radio buttons for visibility". ``value`` is the marked option's
-    id, as a Select's was.
-    """
-
-    def __init__(
-        self, options: list[tuple[str, str]], value: str, *, id: str | None = None
-    ) -> None:
-        self._ids = [option_id for _, option_id in options]
-        #: The marked id. A RadioSet never lets its pressed button be turned off
-        #: directly (it turns it back on), so the id is kept here rather than
-        #: read from buttons that are mid-change.
-        self._value = value if value in self._ids else self._ids[0]
-        super().__init__(
-            *(
-                RadioButton(label, value=option_id == self._value, name=option_id)
-                for label, option_id in options
-            ),
-            id=id,
-        )
-
-    @property
-    def value(self) -> str:
-        return self._value
-
-    @value.setter
-    def value(self, wanted: str) -> None:
-        if wanted not in self._ids:
-            raise ValueError(f"{wanted!r} is not one of {self._ids}")
-        self._value = wanted
-        for button in self.query(RadioButton):
-            if button.name == wanted:
-                button.value = True  # the RadioSet turns the old one off
-
-    def on_radio_set_changed(self, event: RadioSet.Changed) -> None:
-        # A click or a key marked another option; the event goes on to the screen.
-        if event.pressed.name:
-            self._value = event.pressed.name
-
-
-class DelegationScreen(_TabbedScreen[None]):
-    """Your selected models and one switch per delegation hook; nothing is typed
-    (OMN-23413 AC25; operator 2026-11-15: "build separate switches")."""
-
-    CSS = """
-    DelegationScreen { align: center middle; }
-    #deleg { width: 92%; max-width: 160; height: 92%; border: round $primary; padding: 0 2; background: $panel; }
-    #deleg .summary { height: 1; margin: 0 0 1 0; }
-    .hook-switch { height: auto; }
-    .hook-switch Label { width: 24; padding: 1 1 0 0; }
-    .hook-switch Switch { width: 12; border: tall $primary; background: $surface; }
-    .hook-switch Switch .switch--slider { color: $error 70%; background: $boost; }
-    .hook-switch Switch.-on .switch--slider { color: $success; }
-    .hook-text { width: 1fr; height: 3; padding: 0 0 0 2; }
-    .hook, .hook-what { height: 1; text-wrap: nowrap; text-overflow: ellipsis; }
-    .hook { margin-top: 1; }
-    .hook-what { color: $text-muted; }
-    #on-state { height: auto; padding: 0 0 0 2; text-style: bold; }
-    #hooks-title { margin-bottom: 1; }
-    #hooks-end { height: 1; }
-    #dbody { height: 1fr; scrollbar-size-vertical: 1; }
-    #selected { min-height: 4; }
-    #dfoot { height: auto; }
-    #dnote { color: $text-muted; height: auto; }
-    #dkeys { color: $text-muted; height: auto; }
-    #dbuttons { height: 3; align-horizontal: right; }
-    """
-    TAB = "delegation"
-    NOTE = "#dnote"
-    BINDINGS = [
-        Binding("escape", "cancel", _say("button_cancel")),
-        Binding("ctrl+s", "save", _say("button_save"), priority=True),
-        Binding("space", "flip", "Switch both", show=False),
-    ]
-
-    def __init__(
-        self,
-        selection: ModelTuiSelection,
-        delegation: DelegationState | None = None,
-        hooks: dict[str, str] | None = None,
-    ) -> None:
-        super().__init__()
-        self._selection = selection
-        #: The state as last read: ``None`` until a read lands, "unknown" when
-        #: it failed; neither is drawn as OFF (review 2026-11-15).
-        self._saved = delegation
-        #: Drawn as it is (OMN-23413, 2026-11-13: hook delegation that was on
-        #: once showed off).
-        self._enabled = delegation == "hook"
-        #: Each hook's installed state, as status read it (OMN-23413).
-        self._hooks = dict(hooks or {})
-        #: Claude Code's state once the check answers; "checking" until then.
-        self._claude_state = "checking"
-        self._claude_fix = ""
-
-    def compose(self) -> ComposeResult:
-        words = tui_design().delegation
-        with Vertical(id="deleg"):
-            yield _tab_strip(self.TAB)
-            yield _summary(self._selection)
-            # Review 2026-11-15: at 80x24 the parts above the buttons need more
-            # rows than there are, so they scroll; the note, the key line and
-            # the buttons always show under them.
-            with VerticalScroll(id="dbody"):
-                yield Label(Text(words.title, style=_style("primary", "bold")))
-                yield Label(
-                    Text(words.hooks_title, style=_style("muted")), id="hooks-title"
-                )
-                saved = self._saved_boxes()
-                for hook in words.hooks:
-                    # Operator 2026-11-15: one switch per hook; both off removes
-                    # the hooks, one off pauses that hook.
-                    with Horizontal(classes="hook-switch"):
-                        yield Label(hook.label)
-                        yield Switch(value=saved[hook.key], id=f"use-{hook.key}")
-                        # Two lines beside the switch, so 80 columns keep the
-                        # state word: the hook and its state, then what it does.
-                        with Vertical(classes="hook-text"):
-                            yield Static(
-                                self._hook_text(hook.key),
-                                id=f"hook-{hook.key}",
-                                classes="hook",
-                            )
-                            yield Static(hook.what, classes="hook-what")
-                yield Static(self._state_text(), id="on-state")
-                yield Static("", id="hooks-end")
-                # OMN-23413: is Claude Code there? Read from setup's own check.
-                yield Static(
-                    Text(_say("claude_checking"), style=_style("muted")), id="claude"
-                )
-                yield Label(Text(words.table_title, style=_style("muted")))
-                yield ModelTable(
-                    selectable=False,
-                    provider_labels={e.provider: e.label for e in _picker()},
-                    id="selected",
-                )
-            with Vertical(id="dfoot"):
-                yield Static("", id="dnote")
-                yield Static(
-                    keycaps(tui_design().model_table.help["delegation"]), id="dkeys"
-                )
-                with Horizontal(id="dbuttons"):
-                    yield Button(_say("button_save"), variant="primary", id="dsave")
-                    yield Button(_say("button_cancel"), id="dcancel")
-
-    def on_mount(self) -> None:
-        self.run_worker(self._check_claude(), group="claude", exclusive=True)
-        table = self.query_one("#selected", ModelTable)
-        table.set_entries(self._selection.entries)
-        # The keyboard goes to the list without scrolling the switch away.
-        table.query_one("#mt-rows", DataTable).focus(scroll_visible=False)
-        words = tui_design().delegation
-        note = self.query_one("#dnote", Static)
-        if not self._selection.entries:
-            note.update(Text(words.no_models, style=_style("warning")))
-
-    async def _check_claude(self) -> None:
-        """Fill the Claude Code line: ready, installed, signed out or missing."""
-        state, fix = await cast("OnexTui", self.app).claude_code()
-        self._claude_state = state
-        self._claude_fix = fix
-        line, colour = {
-            "ready": (_say("claude_ready"), "success"),
-            "installed": (_say("claude_installed"), "info"),
-            "signed_out": (_say("claude_signed_out"), "warning"),
-            "not_installed": (_say("claude_missing"), "error"),
-        }.get(state, (_say("claude_unknown"), "muted"))
-        rendered = line if not fix else f"{line}\n{fix}"
-        self.query_one("#claude", Static).update(Text(rendered, style=_style(colour)))
-
-    def action_flip(self) -> None:
-        """Space switches both: on when any is off, otherwise off."""
-        self.set_all(not all(self._boxes().values()))
-
-    def set_all(self, value: bool) -> None:
-        for switch in self.query(".hook-switch Switch").results(Switch):
-            switch.value = value
-
-    def any_on(self) -> bool:
-        """Whether a switch, as it stands, delegates through its hook."""
-        return any(self._boxes().values())
-
-    def _state_text(self) -> Text:
-        """ON (a switch delegates) or OFF in words, and "press Save to apply"
-        while the switches differ from the saved state (OMN-23413, operator
-        2026-11-14). A state not read yet, or whose read failed, is said as
-        such, never as OFF (review 2026-11-15)."""
-        words = tui_design().delegation
-        boxes = self._boxes()
-        on = any(boxes.values())
-        moved = boxes != self._saved_boxes()
-        if not moved and self._saved in (None, "unknown"):
-            reading = self._saved is None
-            return Text(
-                f"{words.glyph_unknown} "
-                + (words.state_reading if reading else words.state_unread),
-                style=_style("muted" if reading else "warning", "bold"),
-            )
-        parts: list[tuple[str, str]] = [
-            (
-                f"{words.glyph_on} {words.state_on}"
-                if on
-                else f"{words.glyph_off} {words.state_off}",
-                _style("success" if on else "muted", "bold"),
-            )
-        ]
-        if moved:
-            parts.append((f"  · {words.state_pending}", _style("warning")))
-        return Text.assemble(*parts)
-
-    def _saved_boxes(self) -> dict[str, bool]:
-        """Which hooks delegate, as status read them: none while delegation is
-        off, and not a paused one."""
-        return {
-            hook.key: self._enabled and self._hooks.get(hook.key) != "paused"
-            for hook in tui_design().delegation.hooks
-        }
-
-    def _boxes(self) -> dict[str, bool]:
-        """Each hook's switch as it stands, or as composed when not drawn yet."""
-        drawn = {
-            switch.id: switch.value
-            for switch in self.query(".hook-switch Switch").results(Switch)
-        }
-        saved = self._saved_boxes()
-        return {key: drawn.get(f"use-{key}", saved[key]) for key in saved}
-
-    def _hook_text(self, key: str) -> Text:
-        """One hook's line: its name and whether Claude Code has it; what it
-        does is the line under it (review 2026-11-15, 80 columns)."""
-        words = tui_design().delegation
-        hook = next(h for h in words.hooks if h.key == key)
-        state = self._hooks.get(key)
-        unread = words.hook_unread if self._saved == "unknown" else words.hook_unknown
-        word, colour, glyph = {
-            "installed": (words.hook_installed, "success", words.glyph_on),
-            "missing": (words.hook_missing, "warning", words.glyph_off),
-            "paused": (words.hook_paused, "warning", words.glyph_off),
-        }.get(state or "", (unread, "muted", words.glyph_off))
-        return Text.assemble(
-            (f"{glyph} ", _style(colour)),
-            (f"{hook.name}  ", _style("primary", "bold")),
-            (word, _style(colour, "bold")),
-        )
-
-    def show_state(
-        self, delegation: DelegationState | None, hooks: dict[str, str]
-    ) -> None:
-        """Redraw from status read again: after a Save, when the start-up read
-        lands, after a palette command (OMN-23413, review 2026-11-15). A switch
-        the user has not moved moves to the state read."""
-        untouched = self._boxes() == self._saved_boxes()
-        self._saved = delegation
-        self._enabled = delegation == "hook"
-        self._hooks = dict(hooks)
-        if not list(self.query("#on-state")):  # not composed: compose draws it
-            return
-        for hook in tui_design().delegation.hooks:
-            self.query_one(f"#hook-{hook.key}", Static).update(
-                self._hook_text(hook.key)
-            )
-        if untouched:
-            for key, value in self._saved_boxes().items():
-                self.query_one(f"#use-{key}", Switch).value = value
-        self.query_one("#on-state", Static).update(self._state_text())
-
-    def on_switch_changed(self, _event: Switch.Changed) -> None:
-        self.query_one("#on-state", Static).update(self._state_text())
-
-    def action_save(self) -> None:
-        """Switch here and stay; the outcome shows on this tab."""
-        if self.any_on() and not self._selection.entries:
-            self._note(tui_design().delegation.no_models, "warning")
-            return
-        self._run(self._save)
-
-    async def _save(self, app: OnexTui) -> Text | str | None:
-        """Check Claude Code again, then run the switch's commands, or say why
-        nothing was sent. Nothing is sent from a state nobody has read, and an
-        untouched switch never sends off over a failed read (review 2026-11-15)."""
-        words = tui_design().delegation
-        boxes = self._boxes()
-        on = any(boxes.values())  # both off is delegation off: the hooks go
-        touched = boxes != self._saved_boxes()
-        unread = self._saved not in ("off", "hook")
-        if on or unread:  # the tab may be minutes old: ask again, not the cache
-            await self._check_claude()
-        if self._saved is None:
-            return Text(words.save_reading, style=_style("warning"))
-        if unread and not touched:
-            said = (
-                words.save_unread if self._saved == "unknown" else words.save_just_read
-            )
-            return Text(said, style=_style("warning"))
-        if on and self._claude_state == "not_installed":  # the user installs it
-            line = str(self.query_one("#claude", Static).render())
-            return Text(line, style=_style("warning"))
-        if not on:
-            return await app.apply_delegation(
-                ModelTuiDelegationChoice(on=False, commands=words.disable)
-            )
-        # One hook, one switch (OMN-23413 Amendment 14a): on is the hook on.
-        return await app.apply_delegation(
-            ModelTuiDelegationChoice(on=True, commands=words.enable)
-        )
-
-    def _show_selection(self) -> None:
-        super()._show_selection()
-        self.query_one("#selected", ModelTable).set_entries(self._selection.entries)
-
-    def on_button_pressed(self, event: Button.Pressed) -> None:
-        if event.button.id == "dcancel":
-            self._close()
-        else:
-            self.action_save()
-
-    def action_cancel(self) -> None:
-        self._close()
-
-
-class ModelPickScreen(_TabbedScreen[None]):
-    """Auto, or the model every task tries first, from the one model table."""
-
-    TAB = "model"
-    NOTE = "#pnote"
-
-    CSS = """
-    ModelPickScreen { align: center middle; }
-    #pick { width: 92%; max-width: 160; height: 92%; border: round $primary; padding: 0 2; background: $panel; }
-    #pick .summary { height: 1; margin: 0 0 1 0; }
-    #pnote { color: $text-muted; height: auto; }
-    #pkeys { color: $text-muted; height: auto; }
-    #auto { width: auto; margin-bottom: 0; }
-    """
-    BINDINGS = [
-        Binding("escape", "cancel", _say("button_cancel")),
-        Binding("a", "auto", "Auto", show=False),
-        Binding("r,delete", "remove", "Remove", show=False),
-    ]
-
-    def __init__(self, selection: ModelTuiSelection) -> None:
-        super().__init__()
-        self._selection = selection
-        #: The row R was pressed on once; a second R on it removes the model.
-        self._removing: str | None = None
-
-    def compose(self) -> ComposeResult:
-        words = tui_design().model_table
-        with Vertical(id="pick"):
-            yield _tab_strip(self.TAB)
-            yield _summary(self._selection)
-            yield Label(
-                Text(
-                    _say("model_title"),
-                    style=_style("primary", "bold"),
-                )
-            )
-            yield Static(self._now(), id="pnow")
-            yield Button(words.auto_label + "  (A)", id="auto")
-            yield ModelTable(
-                selectable=False,
-                provider_labels={e.provider: e.label for e in _picker()},
-                id="models",
-            )
-            yield Static("", id="pnote")
-            yield Static(keycaps(words.help["model"]), id="pkeys")
-
-    def on_mount(self) -> None:
-        table = self.query_one("#models", ModelTable)
-        table.set_entries(self._selection.entries)
-        table.query_one("DataTable").focus()
-        if not self._selection.entries:
-            self._note(_say("nothing_set_up"), "warning")
-
-    def _now(self) -> Text:
-        first = self._selection.first
-        current = (
-            _first_text(first[0], first[1], self._selection.first_url)
-            if first
-            else _say("summary_auto")
-        )
-        return Text(_say("model_now", current=current), style=_style("success"))
-
-    def _show_selection(self) -> None:
-        super()._show_selection()
-        self.query_one("#models", ModelTable).set_entries(self._selection.entries)
-        self.query_one("#pnow", Static).update(self._now())
-
-    @on(ModelTable.Chosen)
-    def _chosen(self, event: ModelTable.Chosen) -> None:
-        entry = event.entry
-        if entry.status in ("failed", "unavailable"):
-            reason = (
-                entry.status_reason
-                or tui_design().model_table.status[entry.status].text
-            )
-            self.query_one("#pnote", Static).update(
-                Text(
-                    _say("cannot_be_first", model=entry.model_id, reason=reason),
-                    style=_style("warning"),
-                )
-            )
-            return
-        picked = (entry.provider, entry.model_id, entry.server_url or "")
-        self._run(lambda app: app.apply_model(picked))
-
-    def on_button_pressed(self, event: Button.Pressed) -> None:
-        if event.button.id == "auto":
-            self.action_auto()
-
-    def action_auto(self) -> None:
-        self._run(lambda app: app.apply_model(("", "", "")))
-
-    @on(DataTable.RowHighlighted)
-    def _moved(self) -> None:
-        """Moving to another row forgets a pending remove."""
-        if self._removing is not None:
-            self._removing = None
-            self.query_one("#pnote", Static).update("")
-
-    def action_remove(self) -> None:
-        """R asks; R again on the same row removes that model (from that server)."""
-        entry = self.query_one("#models", ModelTable).current()
-        if entry is None:
-            return
-        key = entry_key(entry)
-        named = _on_server(entry.model_id, entry.server_url)
-        if self._removing != key:
-            self._removing = key
-            self.query_one("#pnote", Static).update(
-                Text(
-                    _say(
-                        "remove_confirm", model=named, provider=_label(entry.provider)
-                    ),
-                    style=_style("warning", "bold"),
-                )
-            )
-            return
-        self._removing = None
-        self._run(lambda app: app.remove_model(entry))
-
-    def action_cancel(self) -> None:
-        self._close()
-
-
-class DashboardScreen(_TabbedScreen[None]):
-    """The local dashboard: its real state, and Start, Open and Stop (OMN-23413)."""
-
-    TAB = "dashboard"
-    NOTE = "#bnote"
-
-    CSS = """
-    DashboardScreen { align: center middle; }
-    #board { width: 92%; max-width: 160; height: 92%; border: round $primary; padding: 0 2; background: $panel; }
-    #board .summary { height: 1; margin: 0 0 1 0; }
-    #bstate { height: auto; margin: 1 0; }
-    #bnote { height: auto; }
-    #bkeys { color: $text-muted; height: 1; }
-    #bbuttons { height: 3; dock: bottom; align-horizontal: right; }
-    """
-    BINDINGS = [
-        Binding("escape", "cancel", _say("button_cancel")),
-        Binding("s", "start", _say("button_start"), show=False),
-        Binding("enter", "open", _say("button_open"), show=False),
-        Binding("x", "stop", _say("button_stop"), show=False),
-    ]
-
-    def __init__(self, selection: ModelTuiSelection) -> None:
-        super().__init__()
-        self._selection = selection
-
-    def compose(self) -> ComposeResult:
-        words = tui_design().dashboard
-        with Vertical(id="board"):
-            yield _tab_strip(self.TAB)
-            yield _summary(self._selection)
-            yield Label(Text(words.title, style=_style("primary", "bold")))
-            yield Static(
-                Text(_say("status_reading"), style=_style("muted")), id="bstate"
-            )
-            yield Static("", id="bnote")
-            yield Static(
-                keycaps(tui_design().model_table.help["dashboard"]), id="bkeys"
-            )
-            with Horizontal(id="bbuttons"):
-                # The keys are S, Enter and X; a focused button would take Enter
-                # for itself and start instead of open. They stay clickable.
-                for label, button_id in (
-                    ("button_start", "bstart"),
-                    ("button_open", "bopen"),
-                    ("button_stop", "bstop"),
-                    ("button_cancel", "bcancel"),
-                ):
-                    button = Button(
-                        _say(label),
-                        variant="primary" if button_id == "bstart" else "default",
-                        id=button_id,
-                    )
-                    button.can_focus = False
-                    yield button
-
-    def on_mount(self) -> None:
-        self._read_state()
-
-    def _read_state(self) -> None:
-        app = self.app
-        if not isinstance(app, OnexTui):
-            return
-
-        async def go() -> None:
-            self._show_state(await app.dashboard_state())
-
-        self.run_worker(go(), exclusive=True, group="dashboard-state")
-
-    def _show_state(self, state: Mapping[str, object]) -> None:
-        words = tui_design().dashboard
-        evidence = state.get("evidence")
-        found = evidence if isinstance(evidence, Mapping) else {}
-        if state.get("status") == "success" and found.get("url"):
-            line = Text(
-                f"{tui_design().model_table.status_pill} "
-                + words.running.format(url=found.get("url"), pid=found.get("pid", "")),
-                style=_style("success", "bold"),
-            )
-        else:
-            line = Text(
-                f"{tui_design().model_table.status_pill} "
-                + words.not_running.format(fix=state.get("fix") or ""),
-                style=_style("warning"),
-            )
-        self.query_one("#bstate", Static).update(line)
-
-    def _show_selection(self) -> None:
-        super()._show_selection()
-        self._read_state()
-
-    def action_start(self) -> None:
-        self._run(lambda app: app.dashboard_action("start"))
-
-    def action_open(self) -> None:
-        self._run(lambda app: app.dashboard_action("open"))
-
-    def action_stop(self) -> None:
-        self._run(lambda app: app.dashboard_action("stop"))
-
-    def on_button_pressed(self, event: Button.Pressed) -> None:
-        pressed = {
-            "bstart": self.action_start,
-            "bopen": self.action_open,
-            "bstop": self.action_stop,
-            "bcancel": self.action_cancel,
-        }.get(event.button.id or "")
-        if pressed is not None:
-            pressed()
-
-    def action_cancel(self) -> None:
-        self._close()
-
-
-def _big_word(word: str, gradient: tuple[str, ...]) -> Text:
-    """``word`` in the design font, coloured left to right along ``gradient``."""
-    font = tui_design().font
-    rows = ["  ".join(font[c][r] for c in word) for r in range(3)]
-    width = max(len(row) for row in rows)
-    block = Text(no_wrap=True)
-    for index, row in enumerate(rows):
-        if index:
-            block.append("\n")
-        for column, char in enumerate(row.ljust(width)):
-            block.append(
-                char, style=f"bold {gradient[column * len(gradient) // width]}"
-            )
-    return block
-
-
-def welcome_sections() -> list[Text]:
-    """Greeting, banner words, tagline and tips, each its own block."""
+def _folder(room: int) -> str:
+    """The working folder's own name, ``~`` for home; never a path. A name that
+    does not fit ``room`` is cut and ends in the ellipsis (screen review R1-02)."""
+    header = tui_design().header
+    here = Path.cwd()
+    if here == Path.home():
+        return header.home
+    shown = here.name or str(here)
+    if len(shown) > room > len(header.ellipsis):
+        shown = shown[: room - len(header.ellipsis)] + header.ellipsis
+    return shown
+
+
+def header_renderable(model: str | None, width: int) -> Text:
+    """The two header rows: wordmark with the version, then model and folder."""
     design = tui_design()
-    sections = (
-        [Text(design.banner.greeting, style=_style("muted", "italic"))]
-        if design.banner.greeting
-        else []
+    mark = design.wordmark
+    found = _version().split("+")[0]
+    version = design.header.version.format(version=found) if found else ""
+    detail = model or ""
+    first, second = design.header.lines
+    if not detail:  # nothing known yet: no slot, no separator before the folder
+        second = second.replace(design.header.model_slot, "")
+    template_room = len(second.format(mark=mark.rows[1], model=detail, folder=""))
+    folder = _folder(max(width - template_room - 2, 0))
+    text = Text(no_wrap=True, overflow="crop")
+    text.append(first.format(mark=mark.rows[0], version=version) + "\n", style="")
+    text.append(second.format(mark=mark.rows[1], model=detail, folder=folder))
+    text.stylize(_style(mark.style, "bold"), 0, len(mark.rows[0]))
+    start = len(first.format(mark=mark.rows[0], version=version)) + 1
+    text.stylize(_style(mark.style, "bold"), start, start + len(mark.rows[1]))
+    text.stylize(
+        _style("muted"),
+        len(mark.rows[0]) + 3,
+        len(first.format(mark=mark.rows[0], version=version)),
     )
-    sections += [
-        _big_word(word.text, design.gradients[word.gradient])
-        for word in design.banner.words
-    ]
-    sections.append(Text(design.banner.tagline, style=_style("muted", "italic")))
-    key_width = max(len(tip.key) for tip in design.banner.tips) + 3
-    tips = Text(no_wrap=True)
-    for index, tip in enumerate(design.banner.tips):
-        if index:
-            tips.append("\n")
-        tips.append(f"{design.glyphs.tip} ", style=_style("primary"))
-        tips.append(f"{tip.key:<{key_width}}", style=_style("secondary", "bold"))
-        tips.append(tip.text, style=_style("foreground"))
-    sections.append(tips)
-    return sections
+    return text
 
 
-def welcome_banner() -> Text:
-    """The welcome sections as one plain block (what the screen shows, uncentred)."""
-    return Text("\n\n").join(welcome_sections())
+#: How long onex may take to end by itself once its window has closed (AC186).
+_HUNG_UP_SECONDS = 5
 
 
-def welcome_renderable() -> Group:
-    """Each section centred as a block, so letters and tips stay aligned inside."""
-    parts: list[Align | Text] = [Text("")]
-    for section in welcome_sections():
-        parts += [Align.center(section), Text("")]
-    return Group(*parts)
+class _Conversation(Vertical):
+    """The output with the live line under it. The room for both changes with the window,
+    with the command menu and when the first task takes the welcome's place."""
+
+    def on_resize(self) -> None:
+        cast(OnexTui, self.app).fit_log()
 
 
-class OnexTui(App[int]):
+class OnexTui(OnexApp):
     """The onex terminal UI."""
 
-    TITLE = "onex"
-    CSS = """
-    Screen { layout: vertical; }
-    #conversation { height: 1fr; border: round $primary-background; }
-    #output { height: auto; max-height: 100%; padding: 0 1; }
-    #palette { height: auto; max-height: 12; border: round $accent; display: none; }
-    #prompt { border: round $accent; }
-    #status { height: 1; padding: 0 1; background: $panel; color: $text-muted; }
-    #activity { height: 1; padding: 0 1; display: none; }
-    """
-    BINDINGS = [
-        Binding("ctrl+c", "interrupt", "Cancel or quit", priority=True),
-        Binding("escape", "escape", "Close or cancel", show=False),
-        Binding("tab", "complete", "Complete", show=False, priority=True),
-        Binding("down", "palette_down", show=False),
-        Binding("up", "palette_up", show=False),
-    ]
+    SCREENS = {"picker_keys": lambda: KeysScreen(picker=True)}
 
     def __init__(
         self,
@@ -1886,112 +526,380 @@ class OnexTui(App[int]):
         list_models: ListModels | None = None,
         load_index: LoadIndex | None = None,
         read_server: ReadServer | None = None,
+        stored_key: StoredKey | None = None,
+        load_usage: Callable[[], Awaitable[ModelTuiUsage]] | None = None,
+        check_updates: bool = False,
     ) -> None:
-        super().__init__()
-        self._load_index: LoadIndex = load_index or _default_index
-        self._read_server: ReadServer = read_server or _default_read_server
-        tokens = tui_design().theme
-        self.register_theme(
-            Theme(
-                name=tokens.name,
-                dark=tokens.dark,
-                primary=tokens.primary,
-                secondary=tokens.secondary,
-                accent=tokens.accent,
-                success=tokens.success,
-                warning=tokens.warning,
-                error=tokens.error,
-                foreground=tokens.foreground,
-                background=tokens.background,
-                surface=tokens.surface,
-                panel=tokens.panel,
-            )
-        )
-        self.theme = tokens.name
         if root is None:
             from omnibase_core.cli.cli_commands import cli
 
             root = cli
-        self._commands = tuple(
-            c for c in command_tree(root) if not tui_design().replaces(c.path)
+        super().__init__(
+            root=root,
+            runner=runner or HandlerOnexCommand(),
+            own_runner=runner is None,
+            load_status=load_status or globals()["load_status"],
+            list_models=list_models,
+            load_index=load_index or _default_index,
+            read_server=read_server or _default_read_server,
+            stored_key=stored_key,
+            load_usage=load_usage or _load_usage,
+            check_updates=check_updates,
         )
-        self._runner: ProtocolTuiRunner = runner or HandlerOnexCommand()
-        self._list_models = list_models
-        self._load_status = load_status or globals()["load_status"]
-        self._status = ModelTuiStatus()
-        self._last_run = ""
-        self._active_task: Worker[None] | None = None
-        self._task_started = 0.0
-        self._ticker: Timer | None = None
-        self._spinner: Timer | None = None
-        self._history: list[str] = []
-        self._recall = 0
-        #: Whether the last /config save set up every choice.
-        self.setup_ok = False
-        #: The setup as last read, so a tab opens at once and refreshes after.
-        self._selection: ModelTuiSelection | None = None
-        #: The setup read started with the app, so the first tab need not wait
-        #: for one (measured 2026-11-13: 5.1 s before the first /model showed).
-        self._warming: asyncio.Task[ModelTuiSelection] | None = None
-        #: When the setup was last read, and whether any tab has opened yet: only
-        #: the start-up read can be one no tab has shown.
-        self._read_at = 0.0
-        self._shown = False
-        #: What each server said, by (URL, models), with when it was asked.
-        self._said: dict[
-            tuple[str, tuple[str, ...]],
-            tuple[float, dict[str, ModelLocalServerDetails]],
-        ] = {}
+        #: Stops the update that is running, or its look at the package list; None while
+        #: there is none.
+        self._update_stop: Callable[[], object] | None = None
+        #: What the sign-in screen shows of an update, and the note below it.
+        self._update_said: str | Text = ""
+        self._update_below: tuple[Text, ...] = ()
 
     def compose(self) -> ComposeResult:
         # OMN-23413: the log grows with what it holds and the live line sits
         # right under its last line, as in a coding agent's CLI, not at the
         # bottom of the window (operator 2026-11-13: "why too much gap").
-        with Vertical(id="conversation"):
-            yield RichLog(id="output", wrap=True, markup=False, highlight=False)
+        with Vertical(id="welcome"):
+            yield Static(id="bigmark")
+            with Vertical(id="guide-wrap"):
+                yield Static(tui_design().welcome.guide.title, id="guide-title")
+                yield Static(id="guide")
+            yield Static(tui_design().welcome.diagram.heading, id="diagram-title")
+            yield Static(id="diagram")
+        yield Static(id="who")
+        yield Static(id="header")
+        yield Static(id="summary")
+        yield Static(id="guide-compact")
+        with _Conversation(id="conversation"):
+            yield Static(id="next-step")
+            yield OutputPane(id="output")
             yield Static(id="activity")
-        yield OptionList(id="palette")
-        yield Input(
-            id="prompt",
-            placeholder=tui_design().prompt_placeholder,
-        )
+        yield Static(id="drawer")
+        with Horizontal(id="promptrow"):
+            yield Static(tui_design().glyphs.prompt, id="promptmark")
+            yield PromptInput(
+                id="prompt",
+                placeholder=tui_design().prompt_placeholder,
+            )
+        menu = _CommandMenu()
+        yield menu
+        yield menu.more
         yield Static(id="status")
 
+    def _watch_hangup(self) -> None:
+        """Closing the terminal (SIGHUP) or ending the process (SIGTERM) stops the
+        running task, as Esc does, and then the TUI exits (OMN-26620 AC121). The
+        window is watched as well: no signal may come, or the loop be busy (AC186)."""
+        loop = asyncio.get_running_loop()
+        for caught in (signal.SIGHUP, signal.SIGTERM):
+            with contextlib.suppress(NotImplementedError, RuntimeError, ValueError):
+                loop.add_signal_handler(caught, self._hung_up)
+
+        def closed() -> None:
+            self._end_soon()
+            with contextlib.suppress(RuntimeError):  # the loop has ended already
+                loop.call_soon_threadsafe(self._hung_up)
+
+        watch = getattr(self._driver, "watch_window", None)
+        if watch is not None:  # there is none on Windows, or without a terminal
+            watch(closed)
+
+    @staticmethod
+    def _end_soon() -> None:
+        from omnimarket.nodes.node_onex_setup_effect.tui_terminal import end_after
+
+        end_after(_HUNG_UP_SECONDS)
+        stop_running()
+
+    def _hung_up(self) -> None:
+        self._end_soon()
+        self.cancel_task()
+        self.exit(0)
+
     async def on_mount(self) -> None:
-        self.query_one("#output", RichLog).write(welcome_renderable(), expand=True)
+        self._watch_hangup()
+        # Screen review R1-10: the next step follows the setup state on every
+        # launch, drawn when the setup read lands (_render_next_step).
+        LaunchStore.bump()
+        self.query_one("#bigmark", Static).update(self._bigmark())
+        self._layout()  # starts the welcome's motion (E5)
         self._render_status()
+        self._drawn_colours = colours_for(self)
+        self.theme_changed_signal.subscribe(self, self._restyle)
         self.query_one("#prompt", Input).focus()
-        self.run_worker(self._refresh_status(), exclusive=True, group="status")
-        self._warming = asyncio.create_task(self.load_selection())
-        # A failed start-up read is read again by the first tab; never unretrieved.
-        self._warming.add_done_callback(lambda t: t.cancelled() or t.exception())
+        self.watch(
+            self.query_one("#prompt"), "selection", self.cursor_moved, init=False
+        )
+        self.sync_gate()
+        # A sign-out in another window, or a deleted sign-in, is noticed here too.
+        self.set_interval(_GATE_SECONDS, self._watch_gate)
+        # The start-up reads are separate onex runs (SEPARATE_RUNS, OMN-26611): each
+        # task copies this context when it is created, so only these reads, and
+        # whatever they start, stay out of the TUI; a quit can end every one.
+        separate = SEPARATE_RUNS.set(True)
+        try:
+            self.run_worker(self._refresh_status(), exclusive=True, group="status")
+            # The model catalogue loads in a thread now the screen is up (see _lazy).
+            self.run_worker(_preload, thread=True, group="preload")
+            self._warming = asyncio.create_task(self.load_selection())
+            # A failed start-up read is read again by the first tab; never unretrieved.
+            self._warming.add_done_callback(lambda t: t.cancelled() or t.exception())
+            if self._own_runner:
+                # Only the real CLI is slow to start; a given runner is read on demand.
+                self._dashboard_warm = asyncio.create_task(self._read_dashboard())
+                self._dashboard_warm.add_done_callback(
+                    lambda t: t.cancelled() or t.exception()
+                )
+        finally:
+            SEPARATE_RUNS.reset(separate)
+        self.run_worker(self._find_example(), group="example")
+        if self._check_updates:
+            self.run_worker(self._daily_update_check(), group="update-check")
+
+    async def _daily_update_check(self) -> None:
+        """At most once a day, in the background: name a newer onex in one line.
+
+        Offline, slow or failing, it says nothing and never holds up the start
+        (OMN-25070 AC33, failure mode 7).
+        """
+        from omnimarket.models.onex_update import (
+            EnumOnexUpdateStatus,
+            ModelOnexUpdateRequest,
+        )
+
+        if _update_checked_today():
+            return
+        _note_update_check()
+        try:
+            plan = await asyncio.wait_for(
+                on_daemon_thread(partial(_updater().plan, ModelOnexUpdateRequest())),
+                timeout=_UPDATE_CHECK_TIMEOUT,
+            )
+        except (ModelOnexError, OSError, TimeoutError, ValueError):
+            return
+        if plan.status is EnumOnexUpdateStatus.UPDATE:
+            self._write(
+                Text(
+                    _say("update_available", version=plan.target), style=_style("info")
+                )
+            )
+
+    async def _update_flow(self) -> None:
+        """/update: onex update's own plan and install, asked first, then the
+        choice to restart (OMN-25070 AC33)."""
+        from omnimarket.models.onex_update import (
+            EnumOnexUpdateStatus,
+            ModelOnexUpdateRequest,
+            ModelOnexUpdateStep,
+        )
+
+        def tell(line: str, role: str = "") -> None:
+            said = Text(line, style=_style(role)) if role else line
+            self._write(said)
+            self._tell_gate(said)
+
+        updater = _updater()
+        request = ModelOnexUpdateRequest()
+        doing = _say("job_stoppable", job=_say("update_step_reading"))
+        tell(doing, "muted")
+        pane = self._main().query_one("#output", OutputPane)
+        first = pane.blocks[-1]
+
+        def found(line: str, role: str = "") -> None:
+            said = Text(line, style=_style(role) if role else "")
+            first.redraw(said)  # in the place of the line about the package list
+            self._tell_gate(said)
+
+        reading = asyncio.create_task(on_daemon_thread(partial(updater.plan, request)))
+        self._update_stop = reading.cancel
+        try:
+            await asyncio.wait({reading})
+        finally:
+            self._update_stop = None
+            reading.cancel()  # onex may be closing
+        if reading.cancelled():
+            found(_say("update_not_now"))
+            return
+        try:
+            plan = reading.result()
+        except ModelOnexError as error:
+            found(error.message, "warning")
+            return
+        if plan.status is EnumOnexUpdateStatus.CURRENT:
+            found(_say("update_current", version=plan.installed))
+            await asyncio.to_thread(updater.remove_leftovers)
+            return
+        if plan.status is EnumOnexUpdateStatus.AHEAD:
+            found(_say("update_ahead", installed=plan.installed, target=plan.target))
+            await asyncio.to_thread(updater.remove_leftovers)
+            return
+        found(_say("update_installed", version=plan.installed))
+        wanted = await self.push_screen_wait(UpdateScreen(plan.target))
+        answered = "update_answered_yes" if wanted else "update_answered_no"
+        self._write(_say(answered, version=plan.target))
+        if not wanted:
+            tell(_say("update_not_now"))
+            return
+        tell(_say("update_updating", version=plan.target))
+        self._write(update_bar_renderable(0))
+        bar = pane.blocks[-1]
+        shown = [0]
+
+        def draw(step: ModelOnexUpdateStep) -> None:
+            # The bar only ever moves forward.
+            shown[0] = max(shown[0], step.percent)
+            drawn = update_bar_renderable(shown[0], step.line)
+            bar.redraw(drawn)
+            below = self._update_below
+            if step.note:
+                below = (*below, Text(step.note, style=_style("info")))
+                self._write(below[-1])
+            self._tell_gate(drawn, *below)
+
+        def progress(step: ModelOnexUpdateStep) -> None:
+            self.call_from_thread(draw, step)  # it comes from the update's thread
+
+        stop = threading.Event()
+        self._update_stop = stop.set
+        try:
+            await asyncio.to_thread(updater.apply, request, plan, progress, stop)
+        except ModelOnexError as error:
+            bar.redraw(update_bar_renderable(shown[0]))
+            tell(error.message, "warning" if stop.is_set() else "error")
+            return
+        finally:  # onex may be closing: the thread must end too
+            stop.set()
+            self._update_stop = None
+        bar.redraw(update_bar_renderable(100))
+        tell(_say("update_done", version=plan.target), "success")
+        with contextlib.suppress(OSError):
+            await asyncio.to_thread(updater.repair_delegation)
+        if await self.push_screen_wait(RestartScreen()):
+            self.exit(RESTART)
+            return
+        tell(_say("update_restart"))
+
+    def _restyle(self, _theme: Theme) -> None:
+        """The theme changed: the text on screen is drawn again in its colours (AC5)."""
+        if not self.screen_stack:
+            return  # the app is closing
+        main = self._main()
+        main.query_one("#who", Static).update(self._who())
+        main.query_one("#bigmark", Static).update(self._bigmark())
+        self._render_status()
+        self._render_guide()
+        main.query_one("#output", OutputPane).restyle()
+        # Lines drawn before the change, the key line of an open window
+        # among them, in the new theme's colours (Amendment 23, AC155).
+        before = getattr(self, "_drawn_colours", None)
+        after = colours_for(self)
+        self._drawn_colours = after
+        if before is not None and before != after:
+            for screen in self.screen_stack:
+                for drawn in screen.query(Static):
+                    content = drawn.content
+                    if isinstance(content, Text):
+                        drawn.update(recolour(content, before, after))
+        for screen in self.screen_stack:
+            if isinstance(screen, ThemeScreen):
+                screen.restyle()
 
     async def _refresh_status(self) -> None:
+        # Only the newest read is shown: a slow start-up read that lands after
+        # the read an action started never puts the older state back (AC7).
+        self._status_reads += 1
+        read = self._status_reads
         try:
-            status = await self._load_status()
+            status = await asyncio.wait_for(self._load_status(), _status_timeout())
         except Exception as error:  # status is a convenience; never crash on it
-            self._write(_say("status_unavailable", error=error))
+            _LOG.warning("the delegation status read failed: %s", error, exc_info=True)
+            # The status block and the footer say it; the raw error stays in the log.
+            plain_message(
+                error, what="read the delegation status", next_step="Run /doctor."
+            )
             status = self._status.model_copy(
-                update={"delegation": "unknown", "hooks": {}, "problem": str(error)}
+                update={
+                    "delegation": "unknown",
+                    "hooks": {},
+                    # OMN-26620 AC115: a setup that cannot be read shows no count
+                    # and no model from the last good read. A read that only took
+                    # too long says nothing of the setup: the saved one stays.
+                    **(
+                        {}
+                        if isinstance(error, TimeoutError)
+                        else {
+                            "model": None,
+                            "first_url": None,
+                            "models": None,
+                            "runnable_models": None,
+                            "ready_models": None,
+                        }
+                    ),
+                    "problem": str(error) or type(error).__name__,
+                    # Read from disk by itself: the failed read says nothing of
+                    # it, and a sign-out just before must show.
+                    "account": (account := signed_in_account()),
+                    "signed_in": account is not None,
+                }
             )
         else:
-            if status.problem:  # a failed read says why (review 2026-11-15)
-                self._write(
-                    Text(
-                        _say("delegation_unreadable", reason=status.problem),
-                        style=_style("warning"),
-                    )
-                )
+            if status.problem:  # a failed read is said plainly, its cause logged
+                _LOG.warning("the delegation status was unreadable: %s", status.problem)
+            elif read == self._status_reads:
+                StatusStore.save(status)
+        if read != self._status_reads:
+            _LOG.info("an older status read landed after a newer one; dropped")
+            return
         self._show_status(status)
+        self._repair_old_delegation(status.hooks.get("repair"))
+
+    async def _keep_task(self, task: str) -> None:
+        """Keep ``task`` until a model is set up, say so, and go where one is added."""
+        said = "task_no_model" if self.kept_task is None else "task_kept_new"
+        self._write(Text(_say(said), style=_style("warning")))
+        self.kept_task = task
+        if len(self.screen_stack) == 1:
+            await self._shortcut("config")
+
+    def _run_kept_task(self) -> None:
+        """Send the kept task, once, as soon as a model can run it: the page the
+        model was added on closes, so the answer comes in sight. An open window, a
+        page at work and a running command are waited for; each tries again as it ends."""
+        task, status, screen = self.kept_task, self._status, self.screen
+        if task is None or not status.models or status.runnable_models == 0:
+            return
+        page = screen if isinstance(screen, _TabbedScreen) else None
+        if (
+            self._active_task is not None
+            or len(self.screen_stack) > (1 if page is None else 2)
+            or (page is not None and page.at_work())
+        ):
+            return
+        self.kept_task = None
+        if page is not None:
+            page.close_page()
+        self._start_task(partial(self._delegate, task))
+
+    def pop_screen(self) -> AwaitComplete:
+        """Every page and window closes through here; the kept task may wait for it."""
+        closing = super().pop_screen()
+        if self.kept_task is not None:
+            self.call_after_refresh(self._run_kept_task)
+        return closing
 
     def _show_status(self, status: ModelTuiStatus) -> None:
         """The status bar and any open /delegation tab show ``status``: a tab
         opened before a read landed is redrawn when it lands (review 2026-11-15)."""
         self._status = status
+        self._status_read = True
+        self._setup_seen.set()
+        self._recheck_cloud()
         self._render_status()
+        self._render_guide()
+        self._render_next_step()
+        self.sync_gate()
         for screen in self.screen_stack:
             if isinstance(screen, DelegationScreen):
                 screen.show_state(status.delegation, status.hooks)
+        self._run_kept_task()
 
     def _forget_delegation(self) -> None:
         """Delegation may have changed: unread until the next read lands."""
@@ -2001,23 +909,51 @@ class OnexTui(App[int]):
             )
         )
 
-    def _render_status(self) -> None:
-        sep = ("  ·  ", _style("muted"))
-        status = self._status
-        if status.models is None and status.model is None:
-            routing = (_say("status_reading"), _style("muted", "italic"))
-        elif status.model:
-            routing = (
-                _say("status_first", model=_on_server(status.model, status.first_url)),
-                _style("secondary", "bold"),
-            )
-        elif status.models:
-            routing = (
-                _say("status_auto", count=_count(status.models, "model")),
-                _style("secondary", "bold"),
-            )
+    def open_section(self, name: str) -> None:
+        """A section clicked in the sidebar: that page takes this one's place."""
+        screen = self.screen
+        if name == "settings":
+            if isinstance(screen, SettingsScreen):
+                return
+            if isinstance(screen, _TabbedScreen):
+                screen.close_page()
+            self.push_screen(SettingsScreen())
+        elif isinstance(screen, _TabbedScreen):
+            if name != screen.TAB:
+                screen.leave_for(name)
         else:
-            routing = (_say("status_none"), _style("warning", "bold"))
+            if isinstance(screen, SettingsScreen):
+                screen.dismiss(None)
+            self.change_page(partial(self.switch_tab, name))
+
+    def _render_status(self, terminal_width: int | None = None) -> None:
+        if not self.is_running:  # leaving: the screens close before the clocks stop
+            return
+        width = (self.size.width if terminal_width is None else terminal_width) - 2
+        self.refresh_shell()
+        sep = (tui_design().drawing.wide_separator, _style("muted"))
+        status = self._status
+        main = self._main()
+        self._draw_who()
+        main.query_one("#header", Static).update(
+            header_renderable(
+                _on_server(status.model, status.first_url)
+                if status.model
+                else (
+                    _say("header_auto")
+                    if status.models and status.runnable_models != 0
+                    else None
+                ),
+                max(width, 0),
+            )
+        )
+        main.query_one("#bigmark", Static).update(self._bigmark())
+        main.query_one("#summary", Static).update(
+            summary_renderable(status)  # the saved setup until the read lands
+        )
+        # Local or Cloud is drawn first, so its words take their room first.
+        mode = self._mode_segment()
+        mode_cells = cell_len(mode[0]) if mode else 0
         pill = tui_design().model_table.status_pill
         on = status.delegation == "hook"
         paused = {key for key, state in status.hooks.items() if state == "paused"}
@@ -2026,153 +962,358 @@ class OnexTui(App[int]):
         )
         delegation = {
             "hook": (_say(delegating), _style("success", "bold")),
-            "off": (_say("delegation_off"), _style("muted")),
+            STATE_OFF: (_say("delegation_off"), _style("muted")),
             "unknown": (_say("delegation_unknown"), _style("warning")),
         }.get(
             status.delegation or "",
             (_say("delegation_reading"), _style("muted", "italic")),
         )
+        if _claude_missing(status):
+            delegation = (_say("home_claude_missing"), _style("warning"))
+        if status.models is None and status.model is None:
+            routing = (
+                (_say("status_unread_bar"), _style("warning"))
+                if status.problem
+                else (_say("status_reading"), _style("muted", "italic"))
+            )
+        elif status.model:
+            model_room = (
+                width
+                - mode_cells
+                - (cell_len(sep[0]) if mode else 0)
+                - cell_len(
+                    f"{pill} {sep[0]}{delegation[0]}" + _say("status_first", model="")
+                )
+            )
+            model = _on_server(status.model, status.first_url)
+            if cell_len(model) > model_room:
+                model = status.model
+            if cell_len(model) > model_room:
+                model = model.rsplit("/", 1)[-1]
+            if cell_len(model) > model_room:
+                model = _say(
+                    "name_cut",
+                    shown=set_cell_size(model, max(0, model_room - 1)).rstrip(),
+                )
+            routing = (
+                _say("status_first", model=model),
+                _style("secondary", "bold"),
+            )
+        elif status.models and status.runnable_models == 0:
+            routing = (_say("home_no_runnable"), _style("warning", "bold"))
+        elif status.models:
+            routing = (
+                _say(
+                    "status_auto",
+                    count=_count(status.runnable_models or status.models, "model"),
+                ),
+                _style("secondary", "bold"),
+            )
+        else:
+            routing = (_say("status_none"), _style("primary", "bold"))
+        # Keep the most detailed receipt that fits between the bar's margins.
+        local_cells = 0 if self._cloud else cell_len(f"{pill} {routing[0]}")
+        room = width - mode_cells - local_cells - cell_len(delegation[0])
+        # One gap between each two parts: Local/Cloud, the local model (Local
+        # only), delegation and the last run.
+        gaps = (1 if mode else 0) + (0 if self._cloud else 1) + 1
+        last = ""
+        for receipt in (self._last_run, self._last_run_short):
+            gap_room = room - cell_len(receipt)
+            if receipt and gap_room >= 2 * gaps:  # every gap at least two cells
+                if gap_room < gaps * cell_len(sep[0]):
+                    sep = ("  ", sep[1])
+                last = receipt
+                break
+        # Cloud mode leaves out the local model: the next task does not go there.
+        local = [(f"{pill} ", _style("success" if on else "muted")), routing, sep]
         parts: list[tuple[str, str]] = [
-            (f"{pill} ", _style("success" if on else "muted")),
-            routing,
-            sep,
+            *((mode, sep) if mode else ()),
+            *(() if self._cloud else local),
             delegation,
         ]
-        if self._last_run:
-            parts += [sep, (self._last_run, _style("accent"))]
+        line = Text.assemble(*parts)
+        if last:
+            line.append(sep[0], style=sep[1])
+            line.append(last, style=_style("accent"))
+        if self._active_task is not None and self._step:
+            line.append(sep[0], style=sep[1])
+            line.append(
+                _say(
+                    "debug_step_status",
+                    step=self._step,
+                    seconds=int(time.monotonic() - self._step_started),
+                ),
+                style=_style("warning", "bold"),
+            )
         if self._active_task is None:  # while one runs, the live line says so
-            parts += [sep, (_say("status_hint"), _style("muted"))]
-        self._main().query_one("#status", Static).update(Text.assemble(*parts))
+            room = width - line.cell_len - len(sep[0])
+            hint = KeyFooter().render("main", room)
+            if hint.plain:
+                line.append(sep[0], style=sep[1])
+                line.append_text(hint)
+        self._main().query_one("#status", Static).update(line)
 
-    def _main(self) -> Screen[object]:
-        """The main screen: its log and status bar, even while a tab is open."""
-        return cast(Screen[object], self.screen_stack[0])
+    async def undo_removal(self) -> Text | None:
+        """Put the last removal back as it was (AC27)."""
+        undo = self.removal_undo
+        if self._undo is None or undo is None or not self.can_undo():
+            self.toast(_say("undo_nothing"), "info")
+            return None
+        snapshot, _, what, delegated = self._undo
+        self._undo = None
+        try:
+            done = await asyncio.to_thread(undo.put_back, snapshot)
+            problem = "undo_changed"
+        except Exception:
+            _LOG.warning("the removal was not undone", exc_info=True)
+            done, problem = False, "undo_failed"
+        await self._refresh_status()
+        if not done:
+            self.toast(_say(problem), "error")
+            return Text(_say(problem), style=_style("warning"))
+        if delegated and not self.delegation_on:
+            await self.apply_delegation(
+                ModelTuiDelegationChoice(
+                    on=True, commands=tui_design().delegation.enable
+                )
+            )
+        self.toast(_say("undo_done", what=what), "success")
+        return Text(_say("undo_done", what=what), style=_style("success"))
 
-    def _toast(self, line: Text | str, *, ok: bool) -> None:
-        """A pop-up over whatever is open: green Done or red Failed, with the line."""
-        self.notify(
-            line.plain if isinstance(line, Text) else line,
-            title=_say("toast_done" if ok else "toast_failed"),
-            severity="information" if ok else "error",
-            timeout=tui_design().toast_seconds,
+    def get_system_commands(self, screen: Screen[object]) -> Iterable[SystemCommand]:
+        """ctrl+p lists the customer commands and Themes, nothing of Textual's own."""
+        design = tui_design()
+        for path in design.customer_commands:
+            name = " ".join(path)
+            yield SystemCommand(
+                f"/{name}",
+                design.palette.hints.get(path[0], ""),
+                partial(self._palette_run, f"/{name}"),
+            )
+        yield SystemCommand(
+            design.palette.themes_title,
+            design.palette.themes_help,
+            self.action_change_theme,
         )
 
-    def _emit(self, line: str) -> None:
-        """A streamed command's output line, into the main log."""
-        self._write(line)
+    def action_change_theme(self) -> None:
+        """Themes: a list that previews each theme as it is highlighted."""
+        self.push_screen(ThemePickScreen())
 
-    def _write(self, text: str | Text) -> Text | str:
-        """Write one line to the main log, and return it so a tab can show it too."""
-        self._main().query_one("#output", RichLog).write(text)
-        return text
-
-    def _matches(self, query: str) -> list[ModelTuiCommand]:
-        words = query.lower().split()
-        local = [
-            ModelTuiCommand(path=path, help=text, needs_terminal=False)
-            for path, text in _shortcut_paths().items()
-        ]
-        by_path = {c.path: c for c in (*self._commands, *local)}
-        pool = [
-            by_path[path] for path in tui_design().customer_commands if path in by_path
-        ]
-        return [e for e in pool if all(word in " ".join(e.path) for word in words)]
-
-    def on_input_changed(self, event: Input.Changed) -> None:
-        if event.input.id != "prompt":  # #key and #url bubble up from a tab
+    def action_slash_menu(self) -> None:
+        """ctrl+p opens the onex / menu: the same rows in the same order as /
+        (Amendment 23, item 34). From a page it closes the page first; over a
+        dialog or the sign-in it does nothing."""
+        screen = self.screen
+        if isinstance(screen, _TabbedScreen):
+            self._menu_from = screen.TAB
+            screen.close_page()
+        elif isinstance(screen, SettingsScreen | PrivacyScreen):
+            settings = isinstance(screen, SettingsScreen)
+            self._menu_from = "settings" if settings else "privacy"
+            screen.dismiss(None)
+        elif screen is not self._main():
             return
-        palette = self.query_one("#palette", OptionList)
-        if not event.value.startswith("/"):
-            palette.display = False
-            return
-        palette.clear_options()
-        palette.add_options(
-            Option(f"{entry.label}  {entry.help}", id=" ".join(entry.path))
-            for entry in self._matches(event.value[1:])[:50]
-        )
-        palette.display = palette.option_count > 0
-        if palette.option_count:
-            palette.highlighted = 0
+        else:
+            self._menu_from = ""
+        # The keys after it are for the menu: this one is at work until it is up (K7).
+        self._at_work, self._at_part = events.Key("ctrl+p", None), None
+        self.call_after_refresh(self._open_slash_menu)
+
+    async def _palette_run(self, text: str) -> None:
+        """A command chosen from ctrl+p runs as if it had been typed."""
+        prompt = self._main().query_one("#prompt", Input)
+        await self.on_input_submitted(Input.Submitted(prompt, text))
+
+    @on(OptionList.OptionSelected, "#palette")
+    def _row_clicked(self) -> None:
+        self.action_complete()
+        self.query_one("#prompt", Input).focus()
 
     def action_escape(self) -> None:
         """Esc closes the palette, or else cancels the running task."""
-        palette = self.query_one("#palette", OptionList)
+        palette = self.query_one("#palette", _CommandMenu)
         if palette.display:
-            palette.display = False
-        elif self._active_task is not None:
-            self._active_task.cancel()
+            palette.shown(False)
+            prompt = self.query_one("#prompt", Input)
+            page, self._menu_from = self._menu_from, ""
+            if page:  # ctrl+p from a page: back to it, the task kept
+                prompt.value, self._before_menu = self._before_menu, ""
+                self._layout()
+                self.change_page(partial(self._shortcut, page))
+                return
+            if prompt.value.strip() == "/":  # only the key that opened it
+                # ctrl+p over typed words gives them back (item 34).
+                prompt.value, self._before_menu = self._before_menu, ""
+                prompt.cursor_position = len(prompt.value)
+            self._layout()
+        elif not self.stop_update():
+            self.cancel_task()
+
+    def stop_update(self) -> bool:
+        """Stop the update that is running, if one is: the installed onex stays (AC228)."""
+        if self._update_stop is None:
+            return False
+        self._update_stop()
+        return True
 
     def action_interrupt(self) -> None:
-        """Ctrl+C cancels the running task; with nothing running it quits."""
-        if self._active_task is not None:
-            self._active_task.cancel()
+        """Ctrl+C cancels the running task (AC29). While a page's own job runs (a
+        model test, key save, model add, Docker or dashboard job) it asks "Stop it
+        and quit?" first (AC39); with nothing running it quits."""
+        if self.stop_update():
+            return
+        if self.busy():
+            self.cancel_task()
+        elif isinstance(self.screen, QuitWhileBusyScreen):
+            return
+        elif any(getattr(screen, "_busy", False) for screen in self._screen_stack):
+            self.push_screen(QuitWhileBusyScreen(), self._quit_if_chosen)
         else:
             self.exit(0)
 
-    def _start_task(self, work: Awaitable[None]) -> None:
+    def _debug_hear(self, line: str) -> None:
+        """One log line the delegate command wrote: the drawer shows it and its
+        first words become the current step (never a second source of events)."""
+        if not line.strip():
+            return
+        now = time.monotonic()
+        seconds = int(now - self._task_started)
+        self._debug_lines.append(_say("debug_log_line", seconds=seconds, line=line))
+        step = line.split(":", 1)[0].strip()
+        if self._progress is None and 0 < len(step) <= 40:
+            self._step = step
+            self._step_started = now
+        self._render_drawer()
+        self._render_status()
+
+    def _start_task(
+        self, work: Callable[[], Awaitable[object]], *, verb: str = ""
+    ) -> None:
+        """Run ``work``. It is the function, not its coroutine: onex may close before the
+        first step, and Python would say it was never awaited (K9)."""
+        #: What the live line says instead of a delegated task's words.
+        self._task_verb = verb
         self._task_started = time.monotonic()
+        self._debug_lines = []
+        self._step = ""
+        self._progress = None
         self._ticker = self.set_interval(1, self._render_status)
         activity = tui_design().activity
         self._spinner = self.set_interval(activity.frame_seconds, self._render_activity)
         self._render_activity()
         self._main().query_one("#activity", Static).display = True
-        self._fit_log()
-        self._active_task = self.run_worker(
-            self._guarded(work), group="task", exclusive=True, exit_on_error=False
+        self.fit_log()
+        # The live line is the spinner in place; this adds the job chip (AC27).
+        slow = _slow_job(self._main(), "job_working", lambda: None)
+        self._task_begun = False
+        worker: Worker[None] = self.run_worker(
+            partial(self._guarded, work, slow),
+            group="task",
+            exclusive=True,
+            exit_on_error=False,
         )
+        # Work that waits for nothing, such as a refused follow-up, has ended by now:
+        # Textual runs a task at once as far as it goes (Python 3.12 and later).
+        self._active_task = None if worker.is_finished else worker
         self._render_status()
 
-    async def _guarded(self, work: Awaitable[None]) -> None:
+    async def _guarded(
+        self, work: Callable[[], Awaitable[object]], slow: SlowJob
+    ) -> None:
+        self._task_begun = True
         try:
-            await work
+            await work()
         except asyncio.CancelledError:
             seconds = int(time.monotonic() - self._task_started)
             self._write(
-                Text(_say("task_cancelled", seconds=seconds), style=_style("muted"))
+                Text(
+                    f"{tui_design().glyphs.cancelled} "
+                    + _say("task_cancelled", seconds=seconds),
+                    style=_style("warning"),
+                )
             )
             raise
         finally:
+            slow.stop()
             self._active_task = None
+            self._step = ""
             if self._ticker is not None:
                 self._ticker.stop()
             if self._spinner is not None:
                 self._spinner.stop()
                 self._spinner = None
             self._main().query_one("#activity", Static).display = False
-            self._fit_log()
+            self._main().query_one("#output", OutputPane).unchecked("")
+            self.fit_log()
             self._render_status()
+            if self.kept_task is not None:
+                self.call_after_refresh(self._run_kept_task)
 
-    def _fit_log(self) -> None:
-        """Leave one row under a full log for the live line while it shows."""
-        main = self._main()
-        live = main.query_one("#activity", Static).display
-        main.query_one("#output", RichLog).styles.max_height = (
-            max(1, main.query_one("#conversation").content_region.height - 1)
-            if live
-            else "100%"
+    def run_sign_in(self, screen: ProtocolSignIn, argv: tuple[str, ...]) -> None:
+        self._start_task(
+            partial(screen.sign_in, self._runner, argv),
+            verb=self._sign_in_verb("login"),
         )
 
-    def on_resize(self) -> None:
-        if self._active_task is not None:
-            self._fit_log()
+    def _gate(self) -> SignInScreen | None:
+        gates = [s for s in self._screen_stack if isinstance(s, SignInScreen)]
+        return gates[-1] if gates else None
 
-    def _render_activity(self) -> None:
-        """The live line: a spinner frame, a verb and the seconds so far."""
-        activity = tui_design().activity
-        elapsed = time.monotonic() - self._task_started
-        frame = activity.frames[
-            int(elapsed / activity.frame_seconds) % len(activity.frames)
-        ]
-        verb = activity.verbs[
-            int(elapsed / activity.verb_seconds) % len(activity.verbs)
-        ]
-        line = activity.line.format(frame=frame, verb=verb, seconds=int(elapsed))
-        self._main().query_one("#activity", Static).update(
-            Text(line, style=_style("accent", "bold"))
-        )
+    def _tell_gate(self, said: str | Text, *below: Text) -> None:
+        """/update runs behind the sign-in screen too, which hides the output (AC228).
+        The answer to a second one and a note stand below what is said."""
+        self._update_said, self._update_below = said, below
+        gate = self._gate()
+        if gate:
+            gate.update_says(said, *below)
 
-    def action_close_palette(self) -> None:
-        self.query_one("#palette", OptionList).display = False
+    def gated(self) -> bool:
+        """Whether the sign-in screen is up (OMN-25070)."""
+        return self._gate() is not None
+
+    def _watch_gate(self) -> None:
+        """Look again before showing the sign-in: a file being saved reads as none."""
+        if signed_in_account() is None and not self.gated():
+            self.set_timer(0.5, self.sync_gate)
+        else:
+            self.sync_gate()
+
+    def sync_gate(self) -> None:
+        """Show the sign-in screen while nobody is signed in, and close it after.
+
+        The stored sign-in decides, not the status: a kept status may be old.
+        """
+        if not self.screen_stack:
+            return
+        account = signed_in_account()
+        if not self._status_read:
+            self.show_account(account)  # at once: the read takes seconds
+        else:
+            self._draw_who()
+        if account is None:
+            if sign_in_required() and not self.gated():
+                self.push_screen(SignInScreen())
+        elif isinstance(self.screen, SignInScreen) and not self.screen.again:
+            self.screen.dismiss()
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        """Behind the sign-in screen no app key works but leaving and cancelling."""
+        # The /update question and the restart choice are answered with keys too.
+        answering = isinstance(self.screen, (UpdateScreen, RestartScreen))
+        if self.gated() and not answering and action not in ("interrupt", "quit"):
+            return False
+        return super().check_action(action, parameters)
+
+    def on_resize(self, event: events.Resize) -> None:
+        # Textual keeps the new size after this handler, so the page is laid out
+        # next: here it would be for the size before (OMN-26620 AC199).
+        self.call_next(self._layout)
+        self._render_status(event.size.width)
+
+    async def action_show_help(self) -> None:
+        await self._shortcut("help")
 
     def _in_dialog(self, key: str) -> bool:
         """A form or picker is open: its own widgets get the arrow and Tab keys."""
@@ -2185,6 +1326,8 @@ class OnexTui(App[int]):
             self.screen.focus_next()
         elif isinstance(focused, OptionList):
             getattr(focused, f"action_cursor_{key}")()
+        elif key in ("up", "down") and isinstance(self.screen, _TabbedScreen):
+            self.screen.action_field(-1 if key == "up" else 1)
         elif key in ("up", "down"):
             self.screen.focus_previous() if key == "up" else self.screen.focus_next()
         return True
@@ -2207,53 +1350,87 @@ class OnexTui(App[int]):
         else:
             self._recall_entry(-1)
 
-    def _recall_entry(self, step: int) -> None:
-        """Arrow keys walk earlier entries; past the newest is an empty line."""
-        if not self._history:
+    def action_toggle_cloud(self) -> None:
+        """Shift+tab: Local or Cloud on the prompt; in a form, the previous field."""
+        if len(self.screen_stack) >= 2:
+            if isinstance(self.screen, _TabbedScreen):
+                self.screen.action_tab(-1)
+            else:
+                self.screen.focus_previous()
             return
-        self._recall = max(0, min(len(self._history), self._recall + step))
-        prompt = self.query_one("#prompt", Input)
-        prompt.value = (
-            self._history[self._recall] if self._recall < len(self._history) else ""
+        if not self._cloud:
+            blocked = self._cloud_blocked()
+            if blocked is not None:  # OMN-27629: stays Local, says why and the fix
+                self.toast(blocked, "warning")
+                self._render_status()
+                return
+        self._cloud = not self._cloud
+        # S1: Claude Code's prompts follow this choice
+        with contextlib.suppress(OSError):
+            save_cloud(self._cloud)
+        said = (
+            _say("cloud_on", where=self._cloud_where())
+            if self._cloud
+            else _say("cloud_off")
         )
-        prompt.cursor_position = len(prompt.value)
+        self.toast(said, "info")
+        self._render_status()
+
+    def _recheck_cloud(self) -> None:
+        """Cloud stays on only while it can run (OMN-27629 E6, E11, E14): after a
+        status read, an environment switch or a cloud task, Local comes back with
+        one line saying why."""
+        self._environment = run_environment()
+        if not self._cloud:
+            return
+        why = cloud_blocker()
+        if why is None:
+            return
+        self._cloud = False
+        if why == CLOUD_SIGN_IN_FIRST:
+            why = "cloud_off_signed_out"
+        self.toast(_say(why, where=self._cloud_where()), "warning")
+        self._render_status()
+
+    def action_cloud_task_type(self) -> None:
+        """Ctrl+t on the prompt: the next cloud task type."""
+        if not self._cloud and len(self.screen_stack) < 2:  # AC42: Local keeps Auto
+            self.toast(_say("cloud_type_local"), "info")
+        if len(self.screen_stack) >= 2 or not self._cloud:
+            return
+        self._cloud_result_type = ""
+        self._cloud_type = next_task_type(self._cloud_type, self._cloud_types)
+        self.toast(_say("cloud_type_set", task_type=self._cloud_type), "info")
+        self._render_status()
 
     def action_complete(self) -> None:
         if self._in_dialog("tab"):
             return
-        palette = self.query_one("#palette", OptionList)
-        if palette.display and palette.highlighted is not None:
-            option = palette.get_option_at_index(palette.highlighted)
+        command = self.query_one("#palette", _CommandMenu).chosen()
+        if not self._take_file() and command:
             prompt = self.query_one("#prompt", Input)
-            prompt.value = f"/{option.id} "
+            prompt.value = f"/{command} "
             prompt.cursor_position = len(prompt.value)
-
-    def _palette_choice(self, text: str) -> str:
-        """Enter on a partly typed command runs the highlighted palette entry."""
-        palette = self.query_one("#palette", OptionList)
-        if not (text.startswith("/") and palette.display and " " not in text):
-            return text
-        words = text[1:].split()
-        exact = (
-            tui_design().shortcut_for(words) is not None
-            or self._resolve(words) is not None
-        )
-        if exact or palette.highlighted is None:
-            return text
-        return f"/{palette.get_option_at_index(palette.highlighted).id}"
-
-    def _resolve(self, words: list[str]) -> ModelTuiCommand | None:
-        known = {entry.path: entry for entry in self._commands}
-        for size in range(len(words), 0, -1):
-            entry = known.get(tuple(words[:size]))
-            if entry is not None:
-                return entry
-        return None
 
     async def on_input_submitted(self, event: Input.Submitted) -> None:
         if event.input.id != "prompt":  # #key and #url bubble up from a tab
             return
-        text = self._palette_choice(event.value.strip())
+        if self._take_file():  # the task goes with the next enter
+            return
+        self._menu_from = ""  # a command was chosen: no page to go back to
+        await self._run_prompt(event.value)
+
+    async def run_typed(self, value: str) -> None:
+        """Run what was typed on the sign-in screen: only /update and quit run."""
+        await self._run_prompt(value)
+
+    async def _run_prompt(self, value: str) -> None:
+        """Run what was typed at the prompt: a task or a /command."""
+        if self.gated() and not self._allowed_while_gated(value.strip()):
+            return
+        text = self._palette_choice(value.strip())
+        if _quits(text):
+            text = "/quit"
         prompt = self.query_one("#prompt", Input)
         prompt.value = ""
         self.action_close_palette()
@@ -2261,7 +1438,10 @@ class OnexTui(App[int]):
             return
         self._history.append(text)
         self._recall = len(self._history)
+        self._main().query_one("#output", OutputPane).follow()
         if not text.startswith("/"):
+            # A task ends the welcome; a /command that opens a screen keeps it.
+            self._finish_welcome()
             if self._active_task is not None:
                 self._write(
                     Text(
@@ -2270,52 +1450,145 @@ class OnexTui(App[int]):
                     )
                 )
                 return
-            self._start_task(self._delegate(text))
+            if self._cloud:  # OMN-27629 C1: the task goes to the cloud
+                blocked = self._cloud_blocked()
+                if blocked is not None:  # E7: nothing is sent; Local comes back
+                    self._write(task_echo_renderable(text), kind="user")
+                    self._write(Text(blocked, style=_style("warning")))
+                    self._cloud = False
+                    self._render_status()
+                    return
+                self._start_task(
+                    partial(self._cloud_delegate, text),
+                    verb=tui_design().activity.steps.cloud,
+                )
+                return
+            if self._status_read and self._status.models == 0:
+                # Nothing to delegate to: say so, never the engine's error, and go
+                # where a model is added (AC191).
+                self._write(task_echo_renderable(text), kind="user")
+                await self._keep_task(text)
+                return
+            self._start_task(partial(self._delegate, text))
             return
         try:
             words = shlex.split(text[1:])
         except ValueError as error:
-            self._write(_say("unreadable_command", error=error))
+            self._write(
+                Text(
+                    plain_message(
+                        error,
+                        what="read that command",
+                        next_step="Type /help for commands.",
+                    ),
+                    style=_style("warning"),
+                )
+            )
             return
         shortcut = tui_design().shortcut_for(words)
         if shortcut is not None:
+            if shortcut.action == "help":  # printed text needs the room
+                self._finish_welcome()
             await self._shortcut(shortcut.action)
             return
         entry = self._resolve(words)
-        if entry is None:
-            self._write(_say("no_match", command=" ".join(words)))
+        if entry is None or not _is_customer_command(entry.path):
+            # A real onex CLI command is sent to the terminal with all its
+            # words; only a word that is no command is unknown (orchestrator
+            # 2026-12-06, after screen review R1-19).
+            self._finish_welcome()  # the answer needs the room, as a page does
+            if (entry is not None) or self._names_a_command(words):
+                self._write(_say("not_a_tui_command", command=" ".join(words)))
+            else:
+                self._write(_say("no_match", command=" ".join(words[:1])))
             return
-        if not _is_customer_command(entry.path):
-            self._write(_say("not_a_tui_command", command=" ".join(words)))
+        self._finish_welcome()  # /doctor and the like print a page: it needs the room
+        if self._active_task is None and not entry.needs_terminal:
+            # OMN-26611 AC2: the command runs as the task does, so the one busy
+            # sign (the live line, seconds and "esc cancel") shows its step and
+            # Esc ends it; a command that needs the terminal, or one typed while
+            # a task runs, keeps running here.
+            self._start_task(
+                partial(self._run, entry, tuple(words)),
+                verb=_say("step_command", command=" ".join(words)),
+            )
             return
         await self._run(entry, tuple(words))
 
-    def _in_terminal(self, argv: tuple[str, ...]) -> int:
-        # Ctrl+C goes to both foreground processes. A caught signal resets on
-        # exec, so the child keeps its normal interrupt and the TUI stays open.
-        previous = signal.signal(signal.SIGINT, lambda _signum, _frame: None)
-        try:
-            try:
-                with self.suspend():
-                    return self._runner.in_terminal(argv)
-            except SuspendNotSupported:
-                return self._runner.in_terminal(argv)
-        finally:
-            signal.signal(signal.SIGINT, previous)
-
-    async def guided_setup(self) -> Text:
-        """Let the installed CLI collect choices, request consent and own the journal."""
-        code = self._in_terminal(("setup",))
-        outcome = Text(
-            _say("guided_setup_exit", code=code) if code else _say("guided_setup_done"),
-            style=_style("error" if code else "success"),
-        )
-        self._toast(outcome, ok=not code)
-        await self._refresh_status()
-        return outcome
-
     async def _run(self, entry: ModelTuiCommand, argv: tuple[str, ...]) -> None:
-        self._write(Text(f"$ onex {shlex.join(argv)}", style=_style("muted")))
+        is_page = entry.path == ("doctor",) and not entry.needs_terminal
+        if not is_page:  # a page is the answer; the command echo is noise
+            echo = _say("command_echo", command=shlex.join(argv))
+            self._write(Text(echo, style=_style("muted")))
+        if is_page:
+            json_argv = argv if "--json" in argv else (*argv, "--json")
+            collected: list[str] = []
+            code = 0
+            raw_output = ""
+            runner = self._runner
+            by_command = getattr(runner, "_by_command", {}) or {}
+            lines_attr = getattr(runner, "_lines", None)
+            captured_attr = getattr(runner, "_captured", None)
+            if captured_attr in (None, ""):
+                captured_attr = getattr(runner, "captured", None)
+            # Prefer an invocation the test/runner has data for.
+            if json_argv[:2] in by_command:
+                chosen_argv = json_argv
+            elif argv[:2] in by_command or lines_attr:
+                chosen_argv = argv
+            elif captured_attr not in (None, ""):
+                chosen_argv = json_argv
+            else:
+                chosen_argv = json_argv
+            if (
+                captured_attr not in (None, "")
+                and chosen_argv == json_argv
+                and not lines_attr
+                and json_argv[:2] not in by_command
+                and argv[:2] not in by_command
+            ):
+                got = await runner.capture(json_argv)
+                code, out, err = got if isinstance(got, tuple) else (0, str(got), "")
+                raw_output = out if out else err
+                code = code if isinstance(code, int) else 0
+            else:
+                code = await runner.stream(chosen_argv, collected.append)
+                raw_output = "\n".join(collected)
+            # leave room for the output's padding so a title row never wraps
+            width = max((getattr(self.size, "width", 0) or 0) - 6, 74)
+            parsed = DoctorPage.parse(raw_output)
+            if parsed is None and _shows_as_lines(raw_output, code):
+                for line in raw_output.splitlines():
+                    self._write(Text(line))
+                return
+            if parsed is None:
+                # A23 f3 item 7: the plain message, never the raw lines or "exit N".
+                if raw_output.strip():
+                    _LOG.warning("raw page output hidden: %s", raw_output)
+                for line in render_doctor_page(
+                    text=raw_output, raw=raw_output, width=width
+                ):
+                    self._write(Text(str(line)))
+                return
+            read = self._selection
+            lines = render_doctor_page(
+                text=raw_output,
+                raw=raw_output,
+                width=width,
+                models=read.entries if read is not None else None,
+                label=_label,
+            )
+            if raw_output.strip():
+                _LOG.warning("raw page output hidden: %s", raw_output)
+            pane = self._main().query_one("#output", OutputPane)
+            before = len(pane.blocks)
+            for line in lines:
+                self._write(Text(str(line)))
+            # A23 f3 item 1: open at the summary, not at the last row. The
+            # anchor is let go once the page is laid out, or it takes the view
+            # back to the end (as /help does).
+            self.call_after_refresh(self._open_page_at_top, pane, before)
+            return  # the page's own summary says what failed; no exit line
         if entry.needs_terminal:
             code = self._in_terminal(argv)
         else:
@@ -2331,29 +1604,42 @@ class OnexTui(App[int]):
         """Open /config, /model or /delegation from the main screen."""
         await self._shortcut(name)
 
+    async def sign_out(self) -> None:
+        """/logout, as Settings' Sign out button runs it (A23 item 38)."""
+        await self._shortcut("logout")
+
     async def tab_screen(self, name: str) -> Screen[object]:
         """The /config, /model or /delegation screen. After the first read it
         opens at once from the setup as last read, then refreshes it."""
+        if name == "themes":  # it needs no model read
+            return self._build_tab(name, self._selection or ModelTuiSelection())
         cached = self._selection
-        selection = cached or await self._first_selection()
-        screen = self._build_tab(name, selection)
+        if cached is None:
+            # Not read yet (the CLI takes seconds): open now and fill in
+            # when the read lands, so keys pressed meanwhile reach the tab.
+            opening = self._build_tab(name, ModelTuiSelection())
+            if isinstance(opening, _TabbedScreen):
+                opening.reading = True
+            self.run_worker(self._fill_when_read(opening), group="first-read")
+            self._shown = True
+            return opening
+        screen = self._build_tab(name, cached)
         fresh = time.monotonic() - self._read_at < tui_design().fresh_seconds
-        if cached is not None and (self._shown or not fresh):
+        # Models always reads again: a test can have failed since the setup was
+        # last read, and a failed model is never numbered (AC73, AC97).
+        if self._shown or not fresh or name == "model":
             self.call_after_refresh(self._refresh_tab, screen)
         self._shown = True
         return screen
 
-    async def _first_selection(self) -> ModelTuiSelection:
-        """The start-up read if it worked, else a read now, else nothing yet:
-        a tab always opens, and refreshes its setup when it can be read."""
-        warming, self._warming = self._warming, None
-        if warming is not None:
-            with contextlib.suppress(Exception):
-                return await warming
-        try:
-            return await self.load_selection()
-        except Exception:  # an unreadable setup must not keep the tab shut
-            return ModelTuiSelection()
+    async def _fill_when_read(self, screen: Screen[object]) -> None:
+        selection = await self._first_selection()
+        if not isinstance(screen, _TabbedScreen):
+            return
+        # A page that is not on the screen yet keeps it until it is; one that was
+        # closed meanwhile needs it no more.
+        if screen in self.screen_stack or not screen.is_mounted:
+            screen.selection_read(selection)
 
     def _refresh_tab(self, screen: Screen[object]) -> None:
         if isinstance(screen, _TabbedScreen):
@@ -2363,46 +1649,317 @@ class OnexTui(App[int]):
         if name == "config":
             return cast(
                 Screen[object],
-                SetupScreen(
+                ProvidersScreen(
                     self._runner,
                     self._list_models,
-                    self._load_index,
                     self._read_server,
                     selection,
                 ),
             )
         if name == "delegation":
+            # The AC7 seed is for the status bar; a tab opened before a read
+            # landed still sees no state (review 2026-11-15).
+            seeded = self._status if self._status_read else None
             return cast(
                 Screen[object],
                 DelegationScreen(
-                    selection, self._status.delegation, self._status.hooks
+                    selection,
+                    None if seeded is None else seeded.delegation,
+                    None if seeded is None else seeded.hooks,
                 ),
             )
         if name == "dashboard":
             return cast(Screen[object], DashboardScreen(selection))
-        return cast(Screen[object], ModelPickScreen(selection))
+        if name == "docker":
+            return cast(Screen[object], DockerScreen(selection))
+        if name == "themes":
+            return cast(Screen[object], ThemeScreen(selection))
+        if name == "resume":
+            return cast(Screen[object], ResumeScreen(selection))
+        return cast(
+            Screen[object],
+            ModelPickScreen(selection, self._runner, self._list_models),
+        )
+
+    async def open_add_models(
+        self,
+        provider: str | None = None,
+        *,
+        url: str | None = None,
+        key: SecretStr | None = None,
+        tested: TestedCatalog | None = None,
+    ) -> None:
+        """The Model tab's add-models screen on ``provider``, in place of the open
+        tab: its models are read there, with ``key``, its saved key or ``url``
+        (operator 2026-11-26: "when we add api key models fetch in model tab")."""
+        parent = self.screen
+        window = provider is not None
+        screen_type = ProviderModelsScreen if window else SetupScreen
+        screen = screen_type(
+            self._runner,
+            self._list_models,
+            self._load_index,
+            self._read_server,
+            self._selection or ModelTuiSelection(),
+            provider=provider,
+            url=url,
+            key=key,
+            stored_key=self._stored_key,
+            tested=tested,
+        )
+        if self._selection is None:  # not read yet: fill in when it lands
+            screen.reading = True
+            self.run_worker(
+                self._fill_when_read(cast(Screen[object], screen)), group="first-read"
+            )
+        if self.gated():
+            return  # signed out meanwhile: nothing takes the sign-in's place
+        if window:
+            await self.push_screen(
+                screen,
+                lambda _: (
+                    parent.refresh_selection()
+                    if isinstance(parent, ProvidersScreen) and parent.is_mounted
+                    else None
+                ),
+            )
+        elif len(self.screen_stack) < 2:
+            await self.push_screen(screen)
+        else:
+            await self._swap(screen)
+        self.tab_pending = None
+
+    async def _swap(self, screen: Screen[Any]) -> None:
+        """``screen`` in place of the open page, to the end even when the next page
+        change cancels this one: the app waits for it as well, and would end (K4)."""
+        await asyncio.shield(self.switch_screen(screen))
 
     async def switch_tab(self, name: str) -> None:
         """Swap the open tab for another: the next one is read first, so the
         main screen never shows between them (OMN-23413)."""
+        if name == "dashboard" and self.must_sign_in():
+            self._toast(
+                Text(_say("dashboard_signed_out"), style=_style("warning")), ok=False
+            )
+            if self.tab_pending == name:
+                self.tab_pending = None
+            if isinstance(self.screen, _TabbedScreen):
+                self.screen.still_here(_say("dashboard_signed_out"))
+            return
         screen = await self.tab_screen(name)
+        if self.gated():
+            return  # signed out meanwhile: nothing takes the sign-in's place
         if len(self.screen_stack) < 2:
             # Esc closed the tab while the next was read: the main screen is on
             # top, and switch_screen would pop it (OMN-26613). Open, not swap.
             await self.push_screen(screen)
         else:
-            await self.switch_screen(screen)
+            await self._swap(screen)
+        if self.tab_pending == name:
+            self.tab_pending = None
+
+    def refresh_status_soon(self) -> None:
+        """Read the status again, for a screen that changed the sign-in."""
+        self.run_worker(self._refresh_status(), exclusive=True, group="status")
+
+    async def _sign_in_command(self, command: str) -> None:
+        """/login and /logout run `onex login` and `onex logout` (OMN-25070).
+
+        As a task: a sign-in waits minutes for the browser, and meanwhile the app
+        takes keys and Esc or Ctrl+C cancels it.
+        """
+        if self._active_task is not None:
+            self._write(Text(_say("task_running"), style=_style("warning")))
+            return
+        if command == "login" and not self.signed_out():
+            account = self._status.account or signed_in_account() or ""
+            self.push_screen(SignedInScreen(account), self._sign_in_again)
+            return
+        if command == "login":
+            # OMN-27629: the sign-in screen shows the browser link and the code;
+            # a task on the prompt showed only "Signing in…".
+            self.push_screen(SignInScreen(again=True, replaces=False))
+            return
+        self._start_task(
+            partial(self._run_sign_in, command), verb=self._sign_in_verb(command)
+        )
+
+    def _sign_in_again(self, choice: str | None) -> None:
+        if choice == "again":
+            self.push_screen(SignInScreen(again=True))
+        elif choice == "stay":
+            self.offer_stay_signed_in()  # the same offer as after a sign-in
+
+    def offer_stay_signed_in(self) -> None:
+        """After a short sign-in, offer the long-lived one (OMN-27629 AC15); nothing for any other."""
+        account = signed_in_account()
+        if account is None or not stay_signed_in_offered():
+            return
+        self.push_screen(StaySignedInScreen(account), self._stay_signed_in)
+
+    def _stay_signed_in(self, yes: bool | None) -> None:
+        if yes:
+            self.push_screen(SignInScreen(again=True, replaces=False, token=True))
+
+    async def _run_sign_in(self, command: str) -> None:
+        argv = _LOGIN_ARGV if command == "login" else (command,)
+        said: deque[str] = deque(maxlen=_LOGGED_LINES)
+        try:
+            code = await self._runner.stream(argv, said.append)
+            failed = bool(code)
+            if failed:
+                _log_failed_command(command, code, said)
+        except OSError:
+            _LOG.debug("onex %s could not start", command, exc_info=True)
+            failed = True
+        if failed:
+            self._finish_welcome()
+            words = "login_failed" if command == "login" else "logout_failed"
+            again = self.sign_command_failed(command)
+            cause = _sign_in_cause("\n".join(said)) if command == "login" else None
+            if cause:  # A23 f8 (AC134): the cause, in the same words as the gate's
+                words = cause.replace("gate_failed_", "login_failed_")
+            elif again:
+                words += "_again"
+            self._write(Text(_say(words), style=_style("warning")))
+            self.toast(_say(words), "error")
+        else:
+            self.sign_command_worked(command)
+            if not self._say_unconfirmed_logout(said):
+                done = "signed_in_toast" if command == "login" else "signed_out_toast"
+                self.toast(_say(done), "success")
+        self.refresh_status_soon()
+        self.sync_gate()
+
+    def _say_unconfirmed_logout(self, said: Iterable[str]) -> bool:
+        """Say that the server did not confirm a sign-out, where it will be read:
+        the log, and the sign-in screen that covers it (OMN-25070 AC9)."""
+        line = next((x for x in said if x.startswith(_UNCONFIRMED_LOGOUT_LINE)), "")
+        if not line:
+            return False
+        _LOG.debug("onex logout: %s", line)
+        self._finish_welcome()
+        self._write(Text(_say("logout_unconfirmed"), style=_style("warning")))
+        gate = self._gate()
+        if gate:  # the stored sign-in went before the command ended
+            gate.say(_say("logout_unconfirmed"))
+        else:
+            self.gate_notice = "logout_unconfirmed"
+        self.toast(_say("logout_unconfirmed"), "warning")
+        return True
 
     async def _shortcut(self, action: str) -> None:
+        if action == "update":
+            # A running task keeps the screen; /update waits for it (AC33).
+            if self._active_task is not None:
+                self._write(Text(_say("task_running"), style=_style("warning")))
+                return
+            self._finish_welcome()
+            self._write(task_echo_renderable("/update"), kind="user")
+            if self._update_stop is not None:  # a second one would end it
+                running = Text(_say("update_running"), style=_style("warning"))
+                self._write(running)
+                below = self._update_below
+                if running not in below:
+                    below = (running, *below)
+                self._tell_gate(self._update_said, *below)
+                return
+            self.run_worker(self._update_flow(), exclusive=True, group="update")
+            return
+        if action == "metering":  # the numbers no page shows (AC206)
+            self._finish_welcome()
+            self._write(task_echo_renderable("/metering"), kind="user")
+            self.run_worker(self._print_metering(), exclusive=True, group="metering")
+            return
+        if action == "dashboard" and self.must_sign_in():
+            # AC10: signed out, the dashboard opens nothing and says what to do.
+            self._write(Text(_say("dashboard_signed_out"), style=_style("warning")))
+            return
+        if action in ("login", "logout"):
+            await self._sign_in_command(action)
+            return
+        if action == "settings":
+            await self.push_screen(SettingsScreen())
+            return
+        if action == "privacy":
+            await self.push_screen(PrivacyScreen())
+            return
+        if action == "feedback":
+            self._finish_welcome()
+            self._write(task_echo_renderable("/feedback"), kind="user")
+            _: Worker[None] = self.run_worker(
+                self._open_feedback, exclusive=True, group="feedback"
+            )
+            return
         if action == "quit":
             self.exit(0)
         elif action == "help":
-            self._write(Text(tui_design().help, style=_style("foreground")))
-        elif action == "clear":
-            self.query_one("#output", RichLog).clear()
-        elif action in ("config", "model", "delegation", "dashboard"):
+            pane = self._main().query_one("#output", OutputPane)
+            first = len(pane.blocks)
+            self._write(help_renderable(self._matches("")))
+            # Open at the top: the sentence and the first command. The anchor
+            # is let go once the block is laid out, or it takes the view back
+            # to the end.
+            self.call_after_refresh(self._open_page_at_top, pane, first)
+        elif action == "debug":
+            self.action_toggle_debug()
+        elif action == "clear":  # and there is nothing to follow up on (AC201)
+            self.query_one("#output", OutputPane).clear()
+            self._talk = Talk()
+            self.query_one(
+                "#prompt", Input
+            ).placeholder = tui_design().prompt_placeholder
+            self._last_run = self._last_run_short = ""  # nothing is left to copy
+            self._render_status()
+        elif action in {spec.id for spec in tui_design().tabs} | {
+            "themes",
+            "resume",
+        }:
             # A tab stays open until Esc; its actions run while it is open.
-            await self.push_screen(await self.tab_screen(action))
+            screen = await self.tab_screen(action)
+            if not self.gated():
+                await self.push_screen(screen)
+
+    async def _open_feedback(self) -> None:
+        """Have the browser open a new issue in which this onex and its system are filled
+        in. onex itself sends nothing (AC226)."""
+        page = system_programs.issue_page()
+        used = _say(
+            "feedback_used",
+            version=_version() or "?",  # run from its source
+            system=system_programs.system_name(),
+            width=self.size.width,
+            height=self.size.height,
+        )
+        form = {
+            "title": _say("feedback_title"),
+            "body": _say("feedback_body", used=used),
+        }
+        address = f"{page}?{urlencode(form, quote_via=quote)}"
+        if await on_daemon_thread(partial(system_programs.open_page, address)):
+            self._write(Text(_say("feedback_opened")))
+            return
+        by_hand = _say("feedback_by_hand", page=page, used=used)
+        self._write(Text(by_hand, style=_style("warning")))
+
+    async def _print_metering(self) -> None:
+        """Print what `onex metering` counts, so both views agree (AC48, AC206)."""
+        line, role = "problem_metering", "warning"
+        try:
+            code, out, err = await asyncio.wait_for(
+                self.capture_command(("metering", "--json")), _status_timeout()
+            )
+            found = None if code else parse_metering(out or err)
+            if found is not None and (found.tasks or found.models):
+                table = MeteringTable(found)
+                output = self._main().query_one("#output", OutputPane)
+                output.write(table, kind="facts", plain=table.plain)
+                return
+            if found is not None or (code and metering_never_used(f"{out}\n{err}")):
+                line, role = "metering_empty", "muted"
+        except Exception as error:  # a read is a convenience; say it plainly
+            _LOG.warning("the usage read failed: %r", error)
+        self._write(Text(_say(line), style=_style(role)))
 
     async def apply_setup(
         self,
@@ -2468,7 +2025,12 @@ class OnexTui(App[int]):
                     )
                 )
             code = await self._runner.stream(argv, hear, stdin=stdin)
-            if results or not code:
+            refused = _not_saved(argv, results)
+            if refused:
+                all_ok = False
+                refused_any = True
+                lines.append(Text(f"{glyphs.failed} {refused}", style=_style("error")))
+            elif results or not code:
                 lines += [_tested_line(provider, row) for row in results]
                 if not results:  # add-model: no per-model results to read
                     lines.append(
@@ -2505,21 +2067,260 @@ class OnexTui(App[int]):
         # A stored model is not chosen again on a retry, even if its test
         # failed; a choice the CLI refused stays chosen for the retry.
         self.setup_ok = bool(lines) and not refused_any
+        #: Stored and every model's test passed: the add screen moves on.
+        self.setup_passed = self.setup_ok and all_ok
         if not lines:
             return None
         outcome = Text("\n").join(lines)
-        self._toast(outcome, ok=all_ok)
+        self._toast(outcome, ok=all_ok, fix="fix_test")
         return outcome
+
+    async def test_provider(self, provider: str, *, every: bool = False) -> Text:
+        """One real delegation for ``provider``, as `onex models test` runs it,
+        or with ``every`` one for each of its models, named connections
+        included (OMN-26620 AC68); each result is one line (Y5)."""
+        glyphs = tui_design().glyphs
+        label = _label(provider)
+        selected = (every and self._selection) or ModelTuiSelection()
+        results: list[dict[str, object]] = []
+        out = err = ""
+        if provider not in selected.only_connected:
+            flags = ("--each-model", "--json") if every else ("--json",)
+            _, out, err = await self._runner.capture(
+                ("models", "test", provider, *flags)
+            )
+            results += _json_rows(out)
+        for owner, name, _ in selected.connections:
+            if owner != provider:
+                continue
+            # The person asked for the test, which is what --yes stands for.
+            _, out, err = await self._runner.capture(
+                ("models", "test-connection", name, "--yes", "--json")
+            )
+            said = (_last_json_object(out) or {}).get("tests")
+            if isinstance(said, list):
+                results += [r for r in said if isinstance(r, dict)]
+        results = [r for r in results if r.get("model") and r.get("status")]
+        if every:  # a retest added nothing: it is said as the Models page says it
+            return await self._retested(provider, results, err or out)
+        if results:
+            outcome = Text("\n").join(_tested_line(label, r) for r in results)
+            ok = all(r.get("status") == "passed" for r in results)
+        else:
+            reason = plain_reason(_onex_message(out, err), tui_design().reason_chars)
+            outcome = Text(
+                f"{glyphs.failed} "
+                + _say(
+                    "test_failed", provider=label, reason=reason or _say("no_answer")
+                ),
+                style=_style("error"),
+            )
+            ok = False
+        await self._refresh_status()
+        self._toast(outcome, ok=ok, fix="fix_test")
+        return outcome
+
+    async def _finish_removal(
+        self, outcome: Text, *, removed: bool, ok: bool, undoable: bool = False
+    ) -> Text:
+        if removed and self.delegation_on:
+            # Check the actual remainder even if another session changed the selection.
+            remaining = await self.load_selection()
+            if not remaining.complete:
+                await self._refresh_status()
+                return Text.assemble(outcome, "\n", _say("delegation_models_unread"))
+            if not models_that_can_run(remaining.entries):
+                switched = await self.apply_delegation(
+                    ModelTuiDelegationChoice(
+                        on=False, commands=tui_design().delegation.disable
+                    )
+                )
+                if undoable:
+                    self._say_removal(outcome, ok=ok, undoable=True)
+                return Text.assemble(outcome, "\n", switched) if switched else outcome
+        await self._refresh_status()
+        self._say_removal(outcome, ok=ok, undoable=undoable)
+        return outcome
+
+    async def test_models_of(self, provider: str) -> Text:
+        """The Models page's test (OMN-26620 AC75): `onex models test`, said in
+        the page's words. The provider's own text goes to the log only."""
+        label = _label(provider)
+        _, out, err = await self._runner.capture(
+            ("models", "test", provider, "--each-model", "--json")
+        )
+        results = [r for r in _json_rows(out) if r.get("model") and r.get("status")]
+        failed = [r for r in results if r.get("status") != "passed"]
+        if failed or not results:
+            _LOG.warning("model test: %s", failed or _last_line(out, err))
+        await self._refresh_status()
+        if not results:
+            return self._warn(
+                Text(
+                    _say("model_not_tested_now", provider=label),
+                    style=_style("warning"),
+                )
+            )
+        done = _say("model_tested_every", provider=label)
+        if any(why(str(r.get("reason"))) == "model_why_key" for r in failed):
+            return self._warn(
+                Text(f"{done} {_say('model_tested_key')}", style=_style("warning"))
+            )
+        if failed:  # amber on the page, never a red pop-up
+            said = _say("model_tested_some", count=len(failed))
+            return self._warn(Text(f"{done} {said}", style=_style("warning")))
+        self._toast(done, ok=True)
+        return Text(done, style=_style("muted"))
+
+    async def _retested(
+        self, provider: str, results: list[dict[str, object]], raw: str
+    ) -> Text:
+        """What testing every model came to; the provider's text is only logged."""
+        label = _label(provider)
+        failed = [r for r in results if r.get("status") != "passed"]
+        if failed or not results:
+            _LOG.warning("model test: %s", failed or raw)
+        await self._refresh_status()
+        if not results:
+            return self._warn(
+                Text(
+                    _say("model_not_tested_now", provider=label),
+                    style=_style("warning"),
+                )
+            )
+        done = _say("model_tested_every", provider=label)
+        if any(
+            r.get("status") == "failed"
+            and cli_config_page.why(str(r.get("reason")), _hosted(provider), _say)
+            is None
+            for r in failed
+        ):
+            return self._warn(
+                Text(f"{done} {_say('model_tested_key')}", style=_style("warning"))
+            )
+        if failed:  # amber on the page, never a red pop-up
+            said = _say("model_tested_some", count=len(failed))
+            return self._warn(Text(f"{done} {said}", style=_style("warning")))
+        self._toast(done, ok=True)
+        return Text(done, style=_style("muted"))
+
+    async def remove_provider(
+        self,
+        provider: str,
+        url: str | None,
+        *,
+        allow_last: bool = False,
+        entries: Sequence[ModelCatalogEntry] = (),
+    ) -> Text:
+        """`onex models remove`, the CLI's own remove. It refuses the last
+        working provider unless the person confirmed that in the app's own
+        window (``allow_last``); a refusal the app did not foresee is said in
+        amber, and x again asks the last-provider question (amendment 15)."""
+        glyphs = tui_design().glyphs
+        label = _label(provider)
+        argv = (
+            "models",
+            "remove",
+            provider,
+            *(("--url", url) if url else ()),
+            *(("--allow-last",) if allow_last else ()),
+        )
+        # The Providers row can group entries from both backing stores.
+        # Only remove the named connections included in the confirmed group.
+        commands = (
+            [argv] if not entries or any(not e.connection_id for e in entries) else []
+        )
+        owners = dict.fromkeys(e.connection_id for e in entries if e.connection_id)
+        commands.extend(
+            ("models", "remove-connection", owner, "--yes", "--json")
+            for owner in owners
+        )
+        snapshot = await self._before_removal(provider, entries)
+        any_removed = False
+        code, out, err = 0, "", ""
+        for command in commands:
+            code, out, err = await self._runner.capture(command)
+            if code:
+                break
+            any_removed = True
+        if code and not allow_last and _LAST_REFUSAL in (err or out or ""):
+            self.last_refused = provider
+            outcome = Text(
+                _say("remove_last_retry", provider=label), style=_style("warning")
+            )
+            return self._warn(outcome)  # amber, never a red pop-up
+        if code == 0:
+            self.last_refused = None
+            outcome = Text(
+                f"{glyphs.done} " + _say("provider_removed", provider=label),
+                style=_style("success"),
+            )
+        else:
+            reason = plain_reason(_onex_message(out, err), tui_design().reason_chars)
+            outcome = Text(
+                f"{glyphs.failed} "
+                + _say(
+                    "remove_provider_failed",
+                    provider=label,
+                    reason=reason or _say("no_answer"),
+                ),
+                style=_style("error"),
+            )
+        undoable = code == 0 and await self._keep_for_undo(snapshot, label)
+        return await self._finish_removal(
+            outcome, removed=any_removed, ok=code == 0, undoable=undoable
+        )
 
     async def load_selection(self) -> ModelTuiSelection:
         """The selected models, read through the CLI's own JSON (no second engine)."""
-        (_, listed, _), (_, connected, _) = await asyncio.gather(
+        # Taken before the read, so a record saved during it is seen as newer.
+        tests_stamp = await asyncio.to_thread(_tests_stamp)
+        (
+            (list_code, listed, list_said),
+            (connection_code, connected, connection_said),
+        ) = await asyncio.gather(
             self._runner.capture(("models", "list", "--json")),
             self._runner.capture(("models", "connections", "--json")),
         )
+        damaged_start = _lazy(_SETTINGS_FILE).SETTINGS_UNREADABLE_START
+        self.settings_damaged = next(
+            (
+                line.strip()
+                for line in f"{list_said}\n{connection_said}".splitlines()
+                if line.strip().startswith(damaged_start)
+            ),
+            None,
+        )
+        if (list_code or connection_code) and isinstance(
+            self.screen, ProviderModelsScreen
+        ):
+            raise RuntimeError(_say("add_save_retry"))
         documents = _json_rows(connected)
         connections = documents[-1].get("connections") if documents else None
+        raw_proofs = documents[-1].get("tests", []) if documents else []
+        proofs = (
+            [proof for proof in raw_proofs if isinstance(proof, dict)]
+            if isinstance(raw_proofs, list)
+            else []
+        )
         rows = _json_rows(listed)
+        # A partial read can still populate a page, but cannot authorize a switch.
+        complete = (
+            list_code == connection_code == 0
+            and len(rows) == len([line for line in listed.splitlines() if line.strip()])
+            and all("provider" in row and "set_up" in row for row in rows)
+            and isinstance(raw_proofs, list)
+            and len(raw_proofs) == len(proofs)
+            and len(documents) == 1
+            and isinstance(connections, list)
+            and all(
+                isinstance(c, dict)
+                and isinstance(c.get("models"), list)
+                and c.get("provider")
+                for c in connections
+            )
+            and documents[-1].get("status", "ready") == "ready"
+        )
         by_server = server_models(rows)
         index, *answers = await asyncio.gather(
             asyncio.to_thread(_safe_index, self._load_index),
@@ -2541,23 +2342,10 @@ class OnexTui(App[int]):
             else [],
             index,
             servers,
-        )
+            tests=proofs,
+        ).model_copy(update={"complete": complete, "tests_stamp": tests_stamp})
         self._read_at = time.monotonic()
         return self._selection
-
-    async def _server_said(
-        self, base: str, models: tuple[str, ...]
-    ) -> dict[str, ModelLocalServerDetails]:
-        """What a server says about its models, asked again only after a while."""
-        key = (base, models)
-        remembered = self._said.get(key)
-        keep = float(catalog_config()["local_servers"]["remember_seconds"])
-        if remembered is not None and time.monotonic() - remembered[0] < keep:
-            return remembered[1]
-        said = await asyncio.to_thread(_safe_server, self._read_server, base, models)
-        if said:  # an unreachable server is asked again next time
-            self._said[key] = (time.monotonic(), said)
-        return said
 
     async def apply_delegation(
         self, choice: ModelTuiDelegationChoice | None
@@ -2568,27 +2356,65 @@ class OnexTui(App[int]):
         glyphs = tui_design().glyphs
         outcome: Text | str | None = None
         words = tui_design().delegation
-        state = "on" if choice.on else "off"
+        state = STATE_ON if choice.on else STATE_OFF
         failed = False
+        restart = False
+        document: dict[str, object] = {}
         for argv in choice.commands:
             code, out, err = await self._runner.capture(argv)
+            document = _last_json_object(out) or {}
+            restart |= bool(document.get("restart_note"))
             if code:
                 failed = True
                 reason = _delegation_fix(out, err, on=choice.on)
-                outcome = Text(
-                    f"{glyphs.failed} "
-                    + words.not_switched.format(state=state, reason=reason),
-                    style=_style("error"),
-                )
+                # Operator report 2026-12-06: said once, in the card, in red.
+                outcome = Text(f"{glyphs.failed} {reason}", style=_style("error"))
                 break
         else:
             done = choice.done or (
                 words.switched_on if choice.on else words.switched_off
             )
+            if "skill" in document and choice.done is None:
+                done = _say(f"delegation_toast_{state}")
             outcome = Text(f"{glyphs.done} {done}", style=_style("success"))
+        if not failed:  # the Delegation tab's steps move on to the read
+            for screen in self.screen_stack:
+                if isinstance(screen, DelegationScreen):
+                    screen.reading_state()
         await self._refresh_status()  # the open tab shows the state just read
-        if outcome is not None:
-            self._toast(outcome, ok=not failed)
+        read = self._status.delegation
+        if not failed and read in (STATE_OFF, "hook") and (read == "hook") != choice.on:
+            # A23 item 26 (AC138) as amended by screen review R1-04: the command
+            # made the switch and the read after it has not caught up. The
+            # switch, heading, steps and words agree on what the command made,
+            # and the user is asked to restart Claude Code.
+            made = "hook" if choice.on else STATE_OFF
+            self._show_status(self._status.model_copy(update={"delegation": made}))
+            if outcome is not None:
+                self._toast(outcome, ok=True)
+            key = "delegation_restart_on" if choice.on else "delegation_restart_off"
+            return Text(_say(key), style=_style("foreground"))
+        if outcome is not None and failed:
+            # Operator report 2026-12-06: the card says why; the toast only that.
+            self.toast(
+                _say(
+                    "delegation_toast_not_on"
+                    if choice.on
+                    else "delegation_toast_not_off"
+                ),
+                "error",
+                title=_say("toast_failed"),
+            )
+        elif outcome is not None:
+            self._toast(outcome, ok=True)
+        if (
+            not failed
+            and "skill" in document
+            and isinstance(self.screen, DelegationScreen)
+        ):
+            return _say("delegation_restart") if restart else ""
+        if restart and not failed and isinstance(outcome, Text):
+            outcome.append("\n" + _say("delegation_restart"))
         return outcome
 
     async def claude_code(self) -> tuple[str, str]:
@@ -2610,74 +2436,75 @@ class OnexTui(App[int]):
             )
         return claude_code_state(_last_json_object(out))
 
-    async def dashboard_state(self) -> dict[str, object]:
-        """`onex dashboard status --json`: the dashboard's real state."""
-        _, out, _ = await self._runner.capture(tuple(tui_design().dashboard.status))
-        return _last_json_object(out) or {}
-
-    async def dashboard_action(self, name: str) -> Text:
-        """Start, open or stop the dashboard; the outcome is returned and pops up."""
-        words = tui_design().dashboard
-        argv = {"start": words.start, "open": words.open, "stop": words.stop}[name]
-        code, out, err = await self._runner.capture(tuple(argv))
-        document = _last_json_object(out) or {}
-        evidence = document.get("evidence")
-        found = evidence if isinstance(evidence, Mapping) else {}
-        ok = not code and document.get("status") == "success"
-        glyphs = tui_design().glyphs
-        if ok:
-            done = {"start": words.started, "open": words.opened, "stop": words.stopped}
-            line = Text(
-                f"{glyphs.done} " + done[name].format(url=found.get("url", "")),
-                style=_style("success"),
-            )
+    async def remove_model(
+        self,
+        entry: ModelCatalogEntry,
+        *,
+        whole: bool = False,
+        last: bool = False,
+    ) -> Text | str:
+        """Remove one model through the CLI; the outcome goes to the log and is
+        returned. ``whole`` removes its provider, whose only model it is."""
+        argv: tuple[str, ...] = ("models", "remove", entry.provider)
+        if whole:
+            argv += ("--allow-last",) if last else ()
         else:
-            reason = document.get("fix") or _last_line(out, err)
-            line = Text(
-                f"{glyphs.failed} " + words.failed.format(action=name, reason=reason),
-                style=_style("error"),
+            argv += ("--model", entry.model_id)
+            argv += ("--url", entry.server_url) if entry.server_url else ()
+        if entry.connection_id:
+            argv = (
+                "models",
+                "remove-connection",
+                entry.connection_id,
+                "--model",
+                entry.model_id,
+                "--yes",
+                "--json",
             )
-        self._toast(line, ok=ok)
-        return line
-
-    async def remove_model(self, entry: ModelCatalogEntry) -> Text | str:
-        """Remove one model through the CLI; the outcome goes to the log and is returned."""
-        argv = (
-            "models",
-            "remove",
-            entry.provider,
-            "--model",
-            entry.model_id,
-            *(("--url", entry.server_url) if entry.server_url else ()),
-        )
+        snapshot = await self._before_removal(entry.provider, (entry,))
         code, out, err = await self._runner.capture(argv)
         glyphs = tui_design().glyphs
         named = _on_server(entry.model_id, entry.server_url)
-        outcome = (
-            Text(
-                f"{glyphs.done} "
-                + _say("removed", model=named, provider=_label(entry.provider)),
-                style=_style("success"),
+        if code:
+            # AC75: amber and one fix; the CLI's words go to the log.
+            _LOG.warning("model not removed: %s", _last_line(out, err))
+            # The hook may have changed while the removal ran.
+            await self._refresh_status()
+            if whole and not last and _LAST_REFUSAL in (err or out or ""):
+                self.last_refused = entry.provider
+                return self._warn(
+                    Text(
+                        _say("remove_last_retry", provider=_label(entry.provider)),
+                        style=_style("warning"),
+                    )
+                )
+            return self._warn(
+                Text(_say("model_remove_refused", model=named), style=_style("warning"))
             )
-            if not code
-            else Text(
-                f"{glyphs.failed} "
-                + _say("remove_failed", model=named, reason=_last_line(out, err)),
-                style=_style("error"),
-            )
+        outcome = Text(
+            f"{glyphs.done} "
+            + _say("removed", model=named, provider=_label(entry.provider)),
+            style=_style("success"),
         )
-        await self._refresh_status()
-        self._toast(outcome, ok=not code)
-        return outcome
+        undoable = await self._keep_for_undo(snapshot, named)
+        return await self._finish_removal(
+            outcome, removed=True, ok=True, undoable=undoable
+        )
 
     async def apply_model(self, picked: tuple[str, str, str]) -> Text | str:
         """Make a model first, or Auto; the outcome goes to the log and is returned."""
         provider, model, url = picked
         auto = not provider
         argv: tuple[str, ...] = (
-            ("models", "first", "--clear")
+            ("models", MODELS_FIRST, "--clear")
             if auto
-            else ("models", "first", provider, model, *(("--url", url) if url else ()))
+            else (
+                "models",
+                MODELS_FIRST,
+                provider,
+                model,
+                *(("--url", url) if url else ()),
+            )
         )
         code, out, err = await self._runner.capture(argv)
         glyphs = tui_design().glyphs
@@ -2688,95 +2515,304 @@ class OnexTui(App[int]):
                 "now_first", model=_on_server(model, url), provider=_label(provider)
             )
         )
-        outcome = (
-            Text(f"{glyphs.done} {chosen}", style=_style("success"))
-            if not code
-            else Text(
-                f"{glyphs.failed} " + _say("first_failed", reason=_last_line(out, err)),
-                style=_style("error"),
+        if code:
+            # AC66: amber and one fix; the CLI's words go to the log.
+            _LOG.warning("first model not changed: %s", _last_line(out, err))
+            return self._warn(
+                Text(
+                    _say("model_first_refused", model=model.rsplit("/", 1)[-1]),
+                    style=_style("warning"),
+                )
             )
-        )
+        outcome = Text(f"{glyphs.done} {chosen}", style=_style("success"))
         await self._refresh_status()
-        self._toast(outcome, ok=not code)
+        self._toast(outcome, ok=True)
         return outcome
 
-    async def _delegate(self, task: str) -> None:
-        self._write(
-            Text(
-                f"{tui_design().glyphs.task} {task}", style=_style("secondary", "bold")
+    async def _mark_not_working(self, raw: str, asked: object) -> None:
+        """A task that failed on a refused key or an unreachable server marks
+        its model Not working at once, through the record the `t` key writes, so
+        the pages and routing agree (OMN-26620 AC115). Nothing else marks one:
+        never a rate limit."""
+        cause = marking_cause(raw)
+        if cause is None:
+            return
+        model = str(asked or self._status.model or "")
+        try:
+            chosen = self._selection or await self.load_selection()
+            entry = next((e for e in chosen.entries if e.model_id == model), None)
+            if entry is None or entry.connection_id:
+                return
+            handler = _lazy(_SETUP_HANDLER).HandlerModelSetup()
+            await asyncio.to_thread(
+                handler.record_task_failure,
+                entry.provider,
+                entry.model_id,
+                _say("task_marked_key" if cause == "key" else "task_marked_unreached"),
+                server_url=entry.server_url,
             )
+            await self.load_selection()
+            await self._refresh_status()
+        except (
+            Exception
+        ) as error:  # the failed task is already said; this is a convenience
+            _LOG.warning("the failed model could not be marked: %r", error)
+
+    async def _cloud_delegate(self, task: str) -> None:
+        """OMN-27629 C3/C5: send the task with `onex cloud delegate --json`; show the
+        answer, one receipt line and the dashboard link, or one plain line. A task
+        already sent finishes; Cloud is checked again when it ends (E14)."""
+        try:
+            await self._cloud_delegate_once(task)
+        finally:
+            self._recheck_cloud()
+
+    async def _cloud_delegate_once(self, typed: str) -> None:
+        self._write(task_echo_renderable(typed), kind="user")
+        sending = await self._goes_along(typed, cloud=True)
+        if sending is None:
+            return
+        task = sending.task
+        started = time.monotonic()
+        title = task.strip().splitlines()[0] if task.strip() else ""
+        automatic = self._cloud_type == self._cloud_types[0]
+        self._cloud_result_type = ""
+        argv = (
+            "cloud",
+            "delegate",
+            task,
+            *(() if automatic else ("--task-type", self._cloud_type)),
+            "--json",
+            "--output-dir",
+            str(cloud_runs_dir()),
         )
-        code, out, err = await self._runner.capture(("delegate", task, "--json"))
+        code, out, err = await self._runner.capture(argv, sending.along or None)
+        waited = time.monotonic() - started  # AC181: as a local task's card
         document = _last_json_object(out)
-        result = document.get("result") if document else None
-        if code or not isinstance(result, dict) or not result.get("response"):
-            reason = (_failure_reason(document) if document else None) or (
-                err.strip().splitlines()[-1] if err.strip() else _say("no_answer")
+        failed = _style("error")
+        refused = "" if document else cloud_failure_line(err, self._cloud_where())
+        too_long = refused == _say("cloud_too_long")  # it was not sent
+        for noted, words in ((LEFT_OUT, "answer_left_out"), (FEWER, "answers_fewer")):
+            if noted in err and not too_long:
+                self._write(Text(_say(words), style=_style("warning")))
+        if not document:
+            _LOG.warning("cloud task failed (exit %s): %r", code, err.strip())
+            said = refused or _say("cloud_could_not_start")
+            if cloud_failure_turns_off(err):  # E15: a refused key; Local again
+                self._cloud = False
+                with contextlib.suppress(OSError):
+                    save_cloud(False)
+                self._render_status()
+            self._write(Text(f"{tui_design().glyphs.failed} {said}", style=failed))
+            if too_long:  # it can be shortened
+                self._give_back(typed)
+            self.toast(said, "error")
+            self._notify_desktop(title, ok=False, started=started)
+            return
+        # The receipt describes this run. Keep Auto selected for the next prompt.
+        if automatic and self._cloud_type == self._cloud_types[0]:
+            sent = document.get("task_type")
+            resolution = document.get("task_type_resolution")
+            if sent in self._cloud_types[1:] and resolution in ("picked", "fallback"):
+                self._cloud_result_type = _say(
+                    "cloud_type_picked"
+                    if resolution == "picked"
+                    else "cloud_type_fallback",
+                    task_type=sent,
+                )
+                self._render_status()
+        response = document.get("response")
+        if document.get("status") != "completed" or not response:
+            _LOG.warning("cloud task did not finish: %r", document)
+            if cloud_reason_turns_off(document.get("failure_reason")):
+                self._cloud = False  # C5: the provider refused the team's key
+                with contextlib.suppress(OSError):
+                    save_cloud(False)
+                self._render_status()
+            said = cloud_refusal_line(
+                document.get("failure_code"),
+                self._cloud_where(),
+                document.get("failure_reason"),
+            ) or _say(
+                "cloud_failed",
+                run=_printable(str(document.get("workflow_id") or ""))[:8],
             )
+            self._write(Text(f"{tui_design().glyphs.failed} {said}", style=failed))
+            self.toast(said, "error")
+            self._notify_desktop(title, ok=False, started=started)
+            return
+        answer = _printable(str(response).strip())
+        self._main().query_one("#output", OutputPane).write(
+            answer_renderable(answer), kind="answer", plain=answer
+        )
+        self._was_answered(sending, answer, cloud=True)
+        model = _printable(str(document.get("model") or "")) or _say(
+            "run_unknown_model"
+        )
+        badge = badge_for(self._environment[0])
+        record: dict[str, object] = {
+            "model": model,
+            "state": STATE_DONE,
+            "task": title,
+            "total_tokens": _whole(document.get("total_tokens")),
+            "seconds": waited,
+            "cost": None,
+            "where": _say(
+                "went_to_cloud",
+                where=_say("mode_cloud_where", badge=badge) if badge else "",
+            ),
+        }
+        run = _printable(str(document.get("workflow_id") or ""))[:8]
+        lines = TaskCard.from_recorded(record).lines()
+        if run:
+            lines.append(Text(_say("run_id", run=run)))
+        self._main().query_one("#output", OutputPane).write(
+            RunCard(record, None, run),
+            kind="facts",
+            plain="\n".join(line.plain for line in lines),
+        )
+        dashboard = document.get("dashboard")
+        if isinstance(dashboard, str) and dashboard.startswith("https://"):
             self._write(
                 Text(
-                    f"{tui_design().glyphs.failed} "
-                    + _say("delegation_failed", reason=reason),
-                    style=_style("error"),
+                    _say("cloud_open_dashboard", url=dashboard),
+                    style=f"{_style('accent')} link {dashboard}",
                 )
             )
-            self._write(Text(_say("exit_code", code=code), style=_style("muted")))
+        self.toast(_say("task_done"), "success")
+        self._notify_desktop(title, ok=True, started=started)
+        self.tasks_done.append(DoneTask(cloud=True))
+        self._offer_to_copy(run)
+
+    async def _delegate(self, typed: str) -> None:
+        self._write(task_echo_renderable(typed), kind="user")
+        sending = await self._goes_along(typed, cloud=False)
+        if sending is None:
             return
+        task, along = sending.task, sending.along
+        started = time.monotonic()
+        title = task.strip().splitlines()[0] if task.strip() else ""
+        argv = ("delegate", task, "--json")
+        live = getattr(self._runner, "capture_live", None)
+        if live is not None:  # the same command; its log lines reach the drawer
+            code, out, err = await live(
+                argv, self._debug_hear, along or None, hear=self._hear_progress
+            )
+            self._main().query_one("#output", OutputPane).unchecked("")
+        else:
+            code, out, err = await self._runner.capture(argv, along or None)
+        # AC180: latency_ms is the last model call alone; the person waited this.
+        waited = time.monotonic() - started
+        document = _last_json_object(out)
+        self._debug_attempts(document)
+        result = document.get("result") if document else None
+        if code or not isinstance(result, dict) or not result.get("response"):
+            # AC113: one plain sentence, the cause and the fix; the CLI's and the
+            # provider's own text go to the log only, and no exit line is drawn.
+            raw = (_failure_reason(document) if document else None) or err.strip()
+            _LOG.warning("task failed (exit %s): %r", code, raw)
+            self.tasks_done.append(DoneTask(_failed_cost(document), failed=True))
+            if no_model_set_up(raw):
+                # Typed before onex had read the setup, which decides. With a model set
+                # up it is a failure like any other: kept, it would be sent again.
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self._setup_seen.wait(), _status_timeout())
+                if not self._status.models:
+                    await self._keep_task(typed)
+                    return
+            asked = _model_asked(document)
+            too_long = _too_long(document)
+            said = (
+                task_too_long(_say, follows=bool(along.earlier))
+                if too_long
+                else task_failure(
+                    _printable(raw),
+                    _printable(str(asked or self._status.model or "")),
+                    _say,
+                )
+            )
+            self._write(
+                Text(f"{tui_design().glyphs.failed} {said}", style=_style("error"))
+            )
+            if too_long or STAYS in raw:  # no model took it: it can be changed
+                self._give_back(typed)
+            elif along.earlier:
+                self._write(Text(_say("follow_up_failed"), style=_style("muted")))
+            self.toast(said, "error")
+            self._notify_desktop(title, ok=False, started=started)
+            await self._mark_not_working(_printable(raw), asked)
+            return
+        where = await on_daemon_thread(partial(_where_it_went, document))
+        self.toast(_say("task_done"), "success")
+        self._notify_desktop(title, ok=True, started=started)
         metrics = result.get("metrics")
         metrics = metrics if isinstance(metrics, dict) else {}
-        model = str(result.get("model_name") or _say("run_unknown_model"))
+        named = str(result.get("model_name") or "")
+        model = "".join(c for c in named if c.isprintable())
+        model = model or _say("run_unknown_model")
         cost = _measured_cost(metrics)
-        facts = [model]
-        tokens_in, tokens_out = (
-            metrics.get("input_tokens"),
-            metrics.get("output_tokens"),
-        )
-        if tokens_in or tokens_out:
-            facts.append(
-                _say(
-                    "run_tokens_in_out",
-                    tokens_in=f"{int(tokens_in or 0):,}",
-                    tokens_out=f"{int(tokens_out or 0):,}",
-                )
-            )
-        elif metrics.get("total_tokens"):
-            facts.append(_say("run_tokens", tokens=f"{int(metrics['total_tokens']):,}"))
-        if metrics.get("latency_ms"):
-            facts.append(
-                _say("run_seconds", seconds=f"{int(metrics['latency_ms']) / 1000:.1f}")
-            )
-        facts.append(
-            _say("run_cost", cost=f"{cost:.4f}")
-            if cost is not None
-            else _say("run_cost_unmeasured")
-        )
-        if cost is not None and metrics.get("cost_savings_usd"):
-            facts.append(
-                _say("run_saved", saved=f"{float(metrics['cost_savings_usd']):.4f}")
-            )
+        savings = _finite(metrics.get("cost_savings_usd"))
+        self.tasks_done.append(DoneTask(cost, savings))
+        record: dict[str, object] = {
+            "model": model,
+            "state": STATE_DONE,
+            "task": task.strip().splitlines()[0] if task.strip() else "",
+            "tokens_in": _whole(metrics.get("input_tokens")),
+            "tokens_out": _whole(metrics.get("output_tokens")),
+            "total_tokens": _whole(metrics.get("total_tokens")),
+            "seconds": waited,
+            "cost": cost,
+            "where": where,
+        }
+        saved: list[tuple[str, str]] = []
+        if cost is not None and savings:
+            saved.append((_say("run_saved", saved=shown_money(savings)), "saved"))
         elif cost is None:
-            facts.append(_say("run_saved_unmeasured"))
-        run_id = str(document.get("run_id") or "") if document else ""
-        self._main().query_one("#output", RichLog).write(
-            Markdown(str(result["response"]).strip())
+            saved.append((_say("run_saved_unmeasured"), "detail"))
+        run_id = _printable(str(document.get("run_id") or "")) if document else ""
+        answer = _printable(str(result["response"]).strip())
+        self._main().query_one("#output", OutputPane).write(
+            answer_renderable(answer), kind="answer", plain=answer
         )
-        self._write(
-            Text(
-                "  ·  ".join(facts)
-                + (f"  ·  {_say('run_id', run=run_id[:8])}" if run_id else ""),
-                style=_style("muted"),
-            )
+        self._was_answered(sending, answer, cloud=False, address=result.get("provider"))
+        # The card is drawn; copying it gives these plain lines.
+        extras = facts_renderable(
+            saved, _say("run_id", run=run_id[:8]) if run_id else ""
         )
-        # The model that answered is the last run's, not the one tried first.
-        self._last_run = (
-            _say("last_run", model=model, cost=f"{cost:.4f}")
-            if cost is not None
-            else _say("last_run_unmeasured", model=model)
-        ) + (f" · {_say('run_id', run=run_id[:8])}" if run_id else "")
+        lines = TaskCard.from_recorded(record).lines()
+        if extras.plain:
+            lines.append(extras)
+        self._main().query_one("#output", OutputPane).write(
+            RunCard(
+                record,
+                savings if cost is not None else None,
+                run_id[:8],
+            ),
+            kind="facts",
+            plain="\n".join(line.plain for line in lines),
+        )
+        self._offer_to_copy(run_id[:8])
+
+    def _offer_to_copy(self, run: str) -> None:
+        """The bottom line after a task: the key that copies its answer, and its run."""
+        self._last_run = self._last_run_short = _say("last_copy")
+        if run:
+            self._last_run += _say("hint_separator") + _say("run_id", run=run)
         self._render_status()
 
 
 @click.command("tui")
 def tui_command() -> None:
     """Open the full-screen onex terminal UI."""
-    OnexTui().run()
+    tui = OnexTui(check_updates=True)
+    route_commands()
+    if tui.run() == RESTART:
+        # Restart now after /update: the updated onex takes this terminal and
+        # opens its TUI, as typing onex would (OMN-25070 AC33).
+        program = sys.argv[0]
+        if os.sep not in program:
+            program = shutil.which(program) or program
+        os.execv(program, [program])
+    elif not tui.return_code:
+        for line in goodbye(tui.tasks_done):
+            click.echo(line)

@@ -3,20 +3,23 @@
 """Linear writes run behind this effect; callers receive typed terminals.
 
 Like the SCM effect, replay records are bounded and in-process. A timeout is
-an unknown outcome: read before retrying across a worker restart. Concurrent
-redeliveries are serialized so they cannot both pass the replay check.
+an unknown outcome: read before retrying across a worker restart. Writes are
+serialized so concurrent redeliveries cannot both pass the replay check. Reads
+and searches change nothing and take no lock, so they answer while a write runs:
+a Done write's verifier reads its own ticket through this handler (OMN-25856).
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
 from collections import OrderedDict
 from collections.abc import Callable
 from typing import Protocol, TypedDict
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from omnibase_infra.handlers.done_write_receipt_guard import DoneWriteRefusedError
 
@@ -30,25 +33,72 @@ from omnimarket.models.model_ticket_io import (
 from omnimarket.models.secret_store.model_secret_resolution_error import (
     SecretResolutionError,
 )
+from omnimarket.models.ticket_rate_limit import TicketRateLimitedError
 from omnimarket.models.ticket_write_io import (
+    ModelTicketContractWritten,
     ModelTicketWriteCompleted,
     ModelTicketWriteFailed,
     ModelTicketWriteRequest,
 )
 from omnimarket.nodes.node_create_ticket import (
     HandlerCreateTicket,
+    TicketDraftError,
     TicketGuardRefusedError,
     TicketGuardUnavailableError,
 )
 
-Result = ModelTicketWriteCompleted | ModelTicketWriteFailed
+Result = (
+    ModelTicketWriteCompleted
+    | ModelTicketWriteFailed
+    | tuple[ModelTicketContractWritten, ModelTicketWriteCompleted]
+)
 _RECORD_LIMIT = 1024
-_CAUSE_LIMIT = 300
+# A Done-write refusal carries the verifier's own stderr (the guard keeps up to
+# 4000 characters of it after a ~70 character prefix). 300 characters cut a
+# traceback before its exception line (OMN-25667).
+_CAUSE_LIMIT = 4500
 _LOG = logging.getLogger(__name__)
+# Operations that change nothing in Linear: no write lock and no replay record.
+_READ_OPERATIONS = frozenset(
+    {
+        EnumTicketOperation.READ,
+        EnumTicketOperation.READ_BATCH,
+        EnumTicketOperation.LIST_OPEN,
+        EnumTicketOperation.SEARCH,
+    }
+)
 
 
 def _handler(lane: str) -> HandlerCreateTicket:
     return HandlerCreateTicket(lane_id=lane, require_description_stamp=True)
+
+
+def publish_written_event(
+    draft_id: UUID, result: ModelCreateTicketResult
+) -> ModelTicketContractWritten:
+    if (
+        result.contract is None
+        or result.fingerprint is None
+        or result.updated_at is None
+    ):
+        raise RuntimeError("draft completed without a checked Linear readback")
+    content = json.dumps(
+        [result.title, result.description_body],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    digest = hashlib.sha256(content).hexdigest()
+    return ModelTicketContractWritten(
+        event_id=uuid5(
+            draft_id,
+            f"ticket-contract-written:{result.ticket_id}:{result.fingerprint}:{digest}",
+        ),
+        draft_id=draft_id,
+        ticket_id=result.ticket_id,
+        fingerprint=result.fingerprint,
+        content_sha256=digest,
+        updated_at=result.updated_at,
+    )
 
 
 class _Identity(TypedDict):
@@ -117,12 +167,9 @@ class HandlerLinearTicketWriteEffect:
             request.operation.value,
             request.idempotency_key,
         )
-        cacheable = (
-            request.operation
-            not in (EnumTicketOperation.READ, EnumTicketOperation.LIST_OPEN)
-            and not request.dry_run
-        )
-        async with self._lock:
+        read_only = request.operation in _READ_OPERATIONS
+        cacheable = not read_only and not request.dry_run and request.draft is None
+        async with contextlib.nullcontext() if read_only else self._lock:
             if cacheable and key in self._done:
                 previous, cached = self._done[key]
                 if previous != fingerprint:
@@ -133,6 +180,13 @@ class HandlerLinearTicketWriteEffect:
             try:
                 core = self._factory(request.requested_by_lane)
                 result = await asyncio.to_thread(core.handle, request.ticket_request())
+            except TicketRateLimitedError as exc:
+                _LOG.warning("linear ticket write: rate limited")
+                return failed(
+                    "rate_limited", ["exception:InfraRateLimitedError"]
+                ).model_copy(update={"retry_at": exc.retry_at})
+            except TicketDraftError as exc:
+                return failed(exc.reason)
             except TicketGuardRefusedError as exc:
                 return failed("guard_refused", exc.finding_codes)
             except (TicketGuardUnavailableError, LaneIntakeRefusedError):
@@ -158,10 +212,18 @@ class HandlerLinearTicketWriteEffect:
                 _LOG.warning(
                     "linear ticket write: operation failed (%s)", type(exc).__name__
                 )
-                return failed("operation_failed", [f"exception:{type(exc).__name__}"])
+                return failed(
+                    "linear_error" if request.draft is not None else "operation_failed",
+                    [f"exception:{type(exc).__name__}"],
+                )
+            if result.status == "refused":
+                return failed(result.refusal or "refused", result.finding_codes)
             if result.status == "error":
                 return failed("invalid_request", result.finding_codes)
             completed = ModelTicketWriteCompleted(**identity, result=result)
+            if request.draft_id is not None and not request.dry_run:
+                # The contract-routed dispatch awaits each publish in order.
+                return publish_written_event(request.draft_id, result), completed
             if cacheable:
                 self._done[key] = (fingerprint, completed)
                 while len(self._done) > _RECORD_LIMIT:

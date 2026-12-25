@@ -30,6 +30,10 @@ from omnimarket.events.model_ledger_row_event import (
 from omnimarket.handlers.ledger_row_parser import (
     parse_ledger_row,
 )
+from omnimarket.models.model_work_ledger_accepted_row import (
+    EnumAcceptedRowSource,
+    ModelAcceptedRowEvent,
+)
 from omnimarket.nodes.node_projection_done_items.handlers.handler_done_items_writer import (
     DoneItemsProjectionWriter,
 )
@@ -57,6 +61,7 @@ CONTRACT = (
 )
 V1 = "onex.evt.omnimarket.work-ledger-terminal.v1"
 V2 = "onex.evt.omnimarket.work-ledger-terminal.v2"
+ACCEPTED = "onex.evt.omnimarket.work-ledger-row-accepted.v1"
 TOPIC = "onex.snapshot.projection.done-items.v1"
 
 Payload = dict[str, Any]
@@ -92,6 +97,17 @@ def _v2(raw_row: str) -> Payload:
         raw_row=raw_row,
         provenance_kind="markdown",
         event=event,
+    ).model_dump(mode="json")
+
+
+def _accepted(raw_row: str, source: str = "live") -> Payload:
+    return ModelAcceptedRowEvent(
+        ledger_id="rolling-work-ledger",
+        row_id=work_ledger_row_id(raw_row),
+        raw_row=raw_row,
+        source=EnumAcceptedRowSource(source),
+        ledger_seq=1 if source == "live" else None,
+        legacy_ordinal=None if source == "live" else 1,
     ).model_dump(mode="json")
 
 
@@ -218,4 +234,25 @@ async def test_done_items_v2_payload_served(served: Served) -> None:
     rows = await _read(reader)
     assert "OMN-1" in rows
     assert rows["OMN-1"]["done_row_id"] == work_ledger_row_id(DONE1)
+    await reader.close()
+
+
+@pytest.mark.parametrize("source", ["live", "bootstrap"])
+async def test_done_items_accepted_row_payload_served(
+    served: Served, source: str
+) -> None:
+    writer, reader = served
+    _feed(writer, [(ACCEPTED, _accepted(DONE1, source))])
+    rows = await _read(reader)
+    assert rows["OMN-1"]["done_row_id"] == work_ledger_row_id(DONE1)
+    await reader.close()
+
+
+async def test_done_items_accepted_row_not_terminal_writes_nothing(
+    served: Served,
+) -> None:
+    writer, reader = served
+    claim = "2026-11-17T10:00:00Z | CLAIM | lane=alpha | ticket=OMN-1 | scope=x"
+    _feed(writer, [(ACCEPTED, _accepted(claim))])
+    assert await _read(reader) == {}
     await reader.close()

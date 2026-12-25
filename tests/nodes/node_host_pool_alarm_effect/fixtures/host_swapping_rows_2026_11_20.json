@@ -1,0 +1,10 @@
+{
+  "host": "h201",
+  "lane_cap": 7,
+  "rows": [
+    {"at": "2026-11-20T15:58:26Z", "load1": 10.1, "swap_used_frac": 0.30, "swap_in_kb_s": 57092, "swap_out_kb_s": 46168, "mem_psi_avg60": 1.61},
+    {"at": "2026-11-20T17:26:22Z", "load1": 22.3, "swap_used_frac": 0.31, "swap_in_kb_s": 90516, "swap_out_kb_s": 17552, "mem_psi_avg60": 5.68},
+    {"at": "2026-11-20T18:21:33Z", "load1": 6.3, "swap_used_frac": 0.29, "swap_in_kb_s": 32688, "swap_out_kb_s": 0, "mem_psi_avg60": 0.33},
+    {"at": "2026-11-20T22:28:36Z", "load1": 8.3, "swap_used_frac": 0.29, "swap_in_kb_s": 58596, "swap_out_kb_s": 0, "mem_psi_avg60": 0.31}
+  ]
+}

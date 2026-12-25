@@ -4,10 +4,14 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation imp
 
 __all__ = [
     "DelegationProjectionRunner",
+    "HandlerCloudRunPrompt",
     "NodeProjectionDelegation",
 ]
 from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation import (
     HandlerProjectionDelegation,
+)
+from omnimarket.nodes.node_projection_delegation.handlers.handler_runtime_writer import (
+    HandlerCloudRunPrompt,
 )
 
 

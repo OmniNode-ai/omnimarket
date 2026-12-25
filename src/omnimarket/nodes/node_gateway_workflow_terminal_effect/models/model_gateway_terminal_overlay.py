@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class ModelGatewayTerminalDatabase(BaseModel):
@@ -13,7 +15,23 @@ class ModelGatewayTerminalDatabase(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     secret_resolver_config_path: str = Field(..., min_length=1)
-    dsn_secret: str = Field(..., min_length=1, description="Logical secret name.")
+    dsn_logical_name: str = Field(
+        ...,
+        min_length=1,
+        description="Logical name the secret resolver maps to the DSN; never the DSN itself. "
+        "The retired key dsn_secret is read as the same field.",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _read_retired_key(cls, data: Any) -> Any:
+        """Read the retired ``dsn_secret`` key as ``dsn_logical_name`` so an older overlay still loads."""
+        if isinstance(data, dict) and "dsn_secret" in data:
+            renamed = {k: v for k, v in data.items() if k != "dsn_secret"}
+            renamed.setdefault("dsn_logical_name", data["dsn_secret"])
+            return renamed
+        return data
+
     pool_max_size: int = Field(default=2, gt=0)
     query_timeout_seconds: float = Field(default=10.0, gt=0)
 

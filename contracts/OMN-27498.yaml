@@ -1,0 +1,113 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27498"
+title: "The claude hook-events writer inserts the messages in flight as one batch and keeps the actor"
+summary: >-
+  The claude_hook_events writer writes the messages in flight together, one parent lookup, one event insert and one span
+  upsert for the lot, on its one contract-sized pool with sixteen records in flight. A redelivered event with nothing to add
+  is an attested no-op, a malformed event fails alone, and the batch insert writes the actor column and keeps the first
+  non-null actor, as the single insert does. The criteria belong to this ticket because its parent OMN-19513 lists only the
+  working-directory criteria.
+delivers: ["AC1", "AC2", "AC3", "AC4"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27498-hook-writer-batch"
+    statement: >-
+      The claude_hook_events writer writes the messages in flight together in one batch, one parent lookup, one event insert
+      and one span upsert for the lot, and a redelivered event with nothing to add is reported as an attested no-op rather
+      than a lost write.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: twelve events delivered together are written by at most two event-insert statements and read back the rows the one-at-a-time path writes, a malformed event fails alone, and a redelivery attests a skipped no-op -- falsifier: uv run pytest tests/test_omn19513_claude_hook_events_batch.py -q --no-cov"
+  - id: "req-omn27498-one-pool-sixteen-in-flight"
+    statement: >-
+      The writer permits sixteen records in flight, the ceiling of one batch, on one pool sized by the contract's writer_pool,
+      and converges to the same rows when events arrive in reverse order.
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: the writer declares sixteen records in flight and keeps one contract-sized pool on the bound DSN, and every reversed fixture folds to the same rows as in-order delivery -- falsifier: uv run pytest tests/test_omn19513_claude_hook_events_projection.py -q --no-cov -k 'sixteen_records_in_flight or keeps_one_contract_sized_pool or delivered_in_reverse'"
+  - id: "req-omn27498-batch-stores-actor"
+    statement: >-
+      The batch insert writes the actor column and keeps the first non-null actor, and repairs a legacy null actor, as the
+      single-message insert does.
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: a batch stores the actor column, keeps the first non-null actor and repairs a legacy null actor, read back from real Postgres -- falsifier: uv run pytest tests/test_omn19513_claude_hook_events_real_postgres.py -m integration -q --no-cov -k a_batch_stores_the_actor"
+  - id: "req-omn27498-member-redeploy"
+    statement: >-
+      The branch deploy carries a dev member host key to the deploy agent, so the member that holds the hook-event partition
+      is rebuilt from the deployed head and the projection ingests rows again.
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: after the head of omnimarket#7693 is deployed to lab dev, the newest ingested_at in omninode_internal.claude_hook_events is later than the value read before the deploy -- falsifier: psql on omnidash_analytics, select max(ingested_at) from omninode_internal.claude_hook_events, read before and after the deploy, expecting a later value"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27498-ac1-hook-writer-batch"
+    description: "AC1: the writer batches the messages in flight into one insert, reads back the rows the one-at-a-time path writes, fails a malformed event alone, and attests a redelivery as a skipped no-op."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_omn19513_claude_hook_events_batch.py tests/test_omn19513_claude_hook_events_projection.py -q --no-cov"
+    binds_ac: ["AC1"]
+  - id: "dod-omn27498-ac2-sixteen-in-flight-one-pool"
+    description: "AC2: pin sixteen in-flight records and the writer's one contract-sized pool, and replay each hook fixture in reverse order, comparing the resulting event and span rows."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_omn19513_claude_hook_events_projection.py -q --no-cov -k 'sixteen_records_in_flight or keeps_one_contract_sized_pool or delivered_in_reverse'"
+    binds_ac: ["AC2"]
+  - id: "dod-omn27498-deploy-artifact-probe"
+    description: "Hosted deploy artifact probe: load the packaged hook writer and its adjacent runtime contract, require sixteen in-flight records, and build the writer's one pool adapter on the bound DSN at the contract's writer_pool size without opening a network connection. This checks the deployable artifact; live throughput remains a separate runtime readback. The four-in-flight merge-base contract fails this probe."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          env PYTHONDONTWRITEBYTECODE=1 uv run python - <<'PROBE'
+          import inspect
+          from pathlib import Path
+          import yaml
+          from omnimarket.adapters.asyncpg_adapter import AsyncpgAdapter
+          from omnimarket.nodes.node_projection_claude_hook_events.handlers.handler_claude_hook_events_writer import ClaudeHookEventsProjectionWriter
+          writer = ClaudeHookEventsProjectionWriter()
+          contract_path = Path(inspect.getfile(ClaudeHookEventsProjectionWriter)).parent.parent / "contract.yaml"
+          contract = yaml.safe_load(contract_path.read_text())
+          assert contract["consume_concurrency"]["max_in_flight_records"] == 16
+          bound = AsyncpgAdapter(dsn="postgresql://hook_writer@db.invalid/omnidash")
+          writer._db = bound
+          kept = writer._pool_host._adapter_factory()
+          pool = contract["writer_pool"]
+          assert kept is not bound and kept.dsn == bound.dsn
+          assert (kept._min_size, kept._max_size) == (pool["min_size"], pool["max_size"])
+          assert not bound.is_connected and not kept.is_connected
+          print(f"OMN27498-DEPLOY-ARTIFACT-OK in_flight=16 pools=1 pool_size={kept._max_size}")
+          PROBE
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn27498-ac3-hosted-real-postgres"
+    description: "AC3: run the batch writer's real-Postgres tests on the hosted runner's Postgres, at every batch size in either order, with the actor column stored and a legacy null actor repaired; the test file is absent at the merge base, so the control fails there."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/test_omn19513_claude_hook_events_real_postgres.py -m integration -k 'batches_read_back or twice_in_one_batch or a_batch_stores_the_actor' -q --no-cov"
+    binds_ac: ["AC3"]
+  - id: "dod-omn27498-integration-proof"
+    description: "On a lab host, at the pushed sha, run the batch writer's real-Postgres tests at batch sizes 1, 3 and 1000 in both orders, with a replay and the actor column (hosted CI runs its own Postgres; only the local Done gate runs this unbound check). It binds no acceptance criterion; the Lab line of the pull request carries the reading."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27498 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_omn19513_claude_hook_events_real_postgres.py -m integration -k 'batches_read_back or twice_in_one_batch or a_batch_stores_the_actor' -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27498-ac4-member-redeploy-seam"
+    description: "AC4: the branch deploy carries a dev member host key to the deploy agent, so the member that holds the hook-event partition is rebuilt from the deployed head; the live readback of a later ingested_at is on the Lab line."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_branch_deploy_command_effect/test_member_redeploy_seam_omn27498.py -q --no-cov"
+    binds_ac: ["AC4"]

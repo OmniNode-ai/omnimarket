@@ -221,9 +221,14 @@ def test_m1_the_page_lists_its_four_providers_in_each_state(
     delegations.models[_backend("openrouter")] = _OR_MODEL
     added = _cli_add("openrouter", _OR_KEY, _OR_MODEL)
     assert added.exit_code == 0, added.output
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 2): a NEW key that fails its
+    # test is not saved (A23: "nothing is saved" means nothing new), so the failed
+    # state is reached by a saved key whose later test fails; a key already saved is
+    # kept when a re-add fails (test_a23_f14_test_bound_and_kept_key_omn26620.py).
+    delegations.models[_backend("openai")] = _OAI_MODEL
+    assert _cli_add("openai", _OAI_KEY, _OAI_MODEL).exit_code == 0
     delegations.failing[_backend("openai")] = "401 invalid api key"
-    failed = _cli_add("openai", _OAI_KEY, _OAI_MODEL)
-    # The terminal reports the failed test; the key stays stored, as it always has.
+    failed = CliRunner().invoke(models_group, ["test", "openai"])
     assert failed.exit_code == 1, failed.output
 
     rows = _rows(client)
@@ -364,8 +369,14 @@ def test_ro2_get_models_carries_no_stored_key(
 ) -> None:
     delegations.models[_backend("openrouter")] = _OR_MODEL
     assert _cli_add("openrouter", _OR_KEY, _OR_MODEL).exit_code == 0
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 2): a NEW key that fails its
+    # test is not saved (A23: "nothing is saved" means nothing new), so the failed
+    # state is reached by a saved key whose later test fails; a key already saved is
+    # kept when a re-add fails (test_a23_f14_test_bound_and_kept_key_omn26620.py).
+    delegations.models[_backend("openai")] = _OAI_MODEL
+    assert _cli_add("openai", _OAI_KEY, _OAI_MODEL).exit_code == 0
     delegations.failing[_backend("openai")] = "401 invalid api key"
-    assert _cli_add("openai", _OAI_KEY, _OAI_MODEL).exit_code == 1
+    assert CliRunner().invoke(models_group, ["test", "openai"]).exit_code == 1
     response = _client(tmp_path).get("/models")
     assert response.status_code == 200, response.text
     # Control: the read is of the store that holds both keys.

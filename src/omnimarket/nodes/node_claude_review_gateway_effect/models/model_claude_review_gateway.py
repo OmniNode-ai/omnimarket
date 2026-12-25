@@ -25,7 +25,9 @@ from omnimarket.handlers.routing.byok_provider_backends import (
 from omnimarket.models.model_claude_review_gateway_request import (
     ModelClaudeReviewGatewayRequest,
 )
-from omnimarket.projection.credential_publisher import LAB_HOST_NAME_PATTERN
+from omnimarket.models.model_inference_credential_create_request import (
+    LAB_HOST_NAME_PATTERN,
+)
 
 
 class ModelReviewGatewayOverlay(BaseModel):

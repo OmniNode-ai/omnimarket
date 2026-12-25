@@ -45,21 +45,32 @@ from omnimarket.handlers.overlay_store.reader_store import (
     OverlayAbsentFromStoreError,
     StoreOverlayReader,
 )
+from omnimarket.inference.secret_store_resolver import resolve_api_key_loop_safe
+from omnimarket.models.overlay_documents.model_delegation_check_probe_overlay import (
+    ModelFallThroughSettings,
+)
 from omnimarket.models.overlay_documents.model_delegation_check_responders_overlay import (
     ModelDelegationCheckRespondersOverlay,
 )
 from omnimarket.nodes.node_delegation_check_probe_effect.handlers.adapter_clean_install_machine import (
     CleanInstallCustomerMachine,
+    FallThroughKey,
     GitCloneSurfaceSources,
 )
 from omnimarket.nodes.node_delegation_check_probe_effect.handlers.adapter_delegation_check import (
     HttpResponderReader,
 )
 from omnimarket.nodes.node_delegation_check_probe_effect.handlers.adapter_gateway import (
-    GATEWAY_OVERLAY_ID,
+    DEFAULT_CHECK_TARGET,
+    GATEWAY_OVERLAY_BY_TARGET,
+    RESPONDERS_FILE_ENV_BY_TARGET,
+    RESPONDERS_OVERLAY_BY_TARGET,
     DevTenantCredential,
     HttpGatewayCaller,
     load_gateway_row,
+)
+from omnimarket.nodes.node_delegation_check_probe_effect.handlers.adapter_local_delegation_machine import (
+    LocalDelegationCustomerMachine,
 )
 from omnimarket.nodes.node_delegation_check_probe_effect.handlers.gateway_checks import (
     CUSTOMER_LOCAL_CHECKS,
@@ -68,6 +79,7 @@ from omnimarket.nodes.node_delegation_check_probe_effect.handlers.gateway_checks
 from omnimarket.nodes.node_delegation_check_probe_effect.handlers.handler_delegation_check_probe import (
     NODE,
     HandlerDelegationCheckProbe,
+    contract_fall_through,
     contract_topics,
 )
 from omnimarket.nodes.node_delegation_check_probe_effect.handlers.handler_regression_ticket import (
@@ -81,6 +93,7 @@ from omnimarket.nodes.node_delegation_check_probe_effect.models.model_delegation
     CheckId,
     EnumCheckVerdict,
     ModelChainSource,
+    ModelCheckPrecondition,
     ModelDelegationCheckProbeOverlay,
     ModelDelegationCheckRequest,
     ModelDelegationCheckResult,
@@ -104,6 +117,8 @@ from omnimarket.nodes.node_overlay_store_read_effect.runtime_overlay_store_read 
 
 ProtocolStoreDocumentReader = Callable[[str], dict[str, Any] | None]
 
+CLOUD_DEV_TARGET = "cloud_dev"
+CREDENTIAL_NOT_CLOUD_DEV = "credential-not-cloud-dev"
 EVIDENCE_FILE = "last-run.json"
 OVERLAY_FILE_ENV = "ONEX_DELEGATION_CHECK_PROBE_OVERLAY"
 RESPONDERS_OVERLAY_ID = "delegation_check_responders"
@@ -163,10 +178,21 @@ def evidence_for(result: ModelDelegationCheckResult) -> dict[str, Any]:
         "chosen_tier": result.chosen_tier,
         "chosen_responder": result.chosen_responder,
         "served_model": result.served_model,
+        "window": result.window,
+        "capabilities": result.capabilities,
+        "input_usd_per_million": str(result.input_usd_per_million)
+        if result.input_usd_per_million is not None
+        else None,
+        "output_usd_per_million": str(result.output_usd_per_million)
+        if result.output_usd_per_million is not None
+        else None,
         "chain": [f"{a.base_url or a.tier}:{a.outcome}" for a in result.chain],
         "failed_clauses": [c.name for c in result.clauses if not c.ok],
         "failed_clause_details": {c.name: c.detail for c in result.clauses if not c.ok},
         "absent": [p.name for p in result.preconditions if not p.present],
+        "absent_details": {
+            p.name: p.detail for p in result.preconditions if not p.present
+        },
         "emitted": result.emitted,
         "error": result.error,
         "runner": result.runner,
@@ -181,16 +207,16 @@ def evidence_for(result: ModelDelegationCheckResult) -> dict[str, Any]:
 
 
 def _read_store_row(
-    reader: StoreOverlayReader,
+    reader: StoreOverlayReader, responders_id: str = RESPONDERS_OVERLAY_ID
 ) -> tuple[ModelDelegationCheckRespondersOverlay, ModelChainSource]:
     """The responders row through the injected store reader, with the record's own source_ref and loaded_at."""
-    record = asyncio.run(reader.read_record(RESPONDERS_OVERLAY_ID))
+    record = asyncio.run(reader.read_record(responders_id))
     document = record.get("document")
     row = ModelDelegationCheckRespondersOverlay.model_validate(document)
     loaded = record.get("loaded_at")
     return row, ModelChainSource(
         source="store",
-        source_ref=str(record.get("source_ref") or RESPONDERS_OVERLAY_ID),
+        source_ref=str(record.get("source_ref") or responders_id),
         loaded_at=datetime.fromisoformat(str(loaded)) if loaded else None,
         rows=row.responders,
     )
@@ -216,6 +242,15 @@ def check_line(result: ModelDelegationCheckResult) -> str:
         f"check={result.check_id} verdict={result.verdict.value} "
         f"correlation_id={result.correlation_id} published={'yes' if result.emitted else 'no'}"
     )
+
+
+def missing_lines(result: ModelDelegationCheckResult) -> list[str]:
+    """One journal line per part a check could not be read without: the check reads red and the part is named (OMN-28022)."""
+    return [
+        f"check={result.check_id} result=red missing={p.name} reason={' '.join(p.detail.split())}"
+        for p in result.preconditions
+        if not p.present
+    ]
 
 
 def _write_atomically(path: Path, text: str) -> None:
@@ -264,6 +299,65 @@ def append_history(
     _write_atomically(path, "\n".join([*lines, *new][-keep:]) + "\n")
 
 
+def credential_refusal(gateway: ProtocolGatewayClient) -> ModelCheckPrecondition | None:
+    """credential-not-cloud-dev when the cloud dev gateway refuses the declared tenant key (OMN-27898).
+
+    One authenticated read before any check runs: a 401 means the key is not one the cloud dev gateway knows (a lab or stale key),
+    which is a credential precondition and never a cloud dev delegation failure. Any other answer, or none, leaves the checks to grade.
+    """
+    observed = gateway.call("GET", "/v1/workflows/contracts", auth="tenant")
+    if observed.status != 401:
+        return None
+    return ModelCheckPrecondition(
+        name=CREDENTIAL_NOT_CLOUD_DEV,
+        present=False,
+        detail=(
+            f"{gateway.gateway_url} refused the key declared for tenant {gateway.tenant_slug} with 401; "
+            "the key is not a cloud dev key, so no delegation was measured"
+        ),
+    )
+
+
+def _fall_through_setting(
+    overlay: ModelDelegationCheckProbeOverlay,
+) -> ModelFallThroughSettings | None:
+    """The overlay's own fall_through block when it carries one, else the one the node's contract declares."""
+    return overlay.fall_through or contract_fall_through()
+
+
+def _fall_through_key(
+    overlay: ModelDelegationCheckProbeOverlay,
+) -> FallThroughKey | None:
+    """The declared key reference and env name for the leg; the value is resolved only when a run asks for it."""
+    settings = _fall_through_setting(overlay)
+    if settings is None:
+        return None
+    return FallThroughKey(
+        env_name=settings.key_env,
+        secret_ref=settings.secret_ref,
+        model=settings.model,
+        resolve=lambda: _resolve_secret(settings.secret_ref),
+    )
+
+
+def _resolve_secret(secret_ref: str) -> str | None:
+    """The key by reference, never a new secret: the lab store entry the contract declares for this ref, else the ref."""
+    declared = contract_fall_through()
+    if (
+        declared is not None
+        and declared.secret_ref == secret_ref
+        and declared.store_folder is not None
+        and declared.store_key is not None
+    ):
+        value = DevTenantCredential().declared_secret(
+            declared.store_folder, declared.store_key
+        )
+        if value:
+            return value
+    resolved = resolve_api_key_loop_safe(secret_ref, required=False)
+    return resolved.get_secret_value() if resolved else None
+
+
 def main(
     argv: list[str] | None = None,
     *,
@@ -279,9 +373,17 @@ def main(
     parser.add_argument("--state-dir", required=True, type=Path)
     parser.add_argument("--trigger", choices=("schedule", "manual"), default="schedule")
     parser.add_argument("--check", choices=get_args(CheckId), default=None)
+    parser.add_argument(
+        "--check-target",
+        choices=tuple(GATEWAY_OVERLAY_BY_TARGET),
+        default=DEFAULT_CHECK_TARGET,
+        help="The declared target the checks run against; each target reads its own store rows (OMN-27115).",
+    )
     args = parser.parse_args(argv)
     faulthandler.dump_traceback_later(tick_deadline_s(), exit=True)
     stamp = now or datetime.now(UTC)
+    responders_id = RESPONDERS_OVERLAY_BY_TARGET[args.check_target]
+    gateway_id = GATEWAY_OVERLAY_BY_TARGET[args.check_target]
     reader: ProtocolStoreDocumentReader
     if isinstance(store_reader, StoreOverlayReader):
         reader = _document_reader(store_reader)
@@ -304,24 +406,24 @@ def main(
         if isinstance(store_reader, StoreOverlayReader):
             # The record reader is the source: no file is consulted for the chain.
             try:
-                row, chain_source = _read_store_row(store_reader)
+                row, chain_source = _read_store_row(store_reader, responders_id)
             except OverlayAbsentFromStoreError:
                 row = None
         else:
             try:
-                document = reader(RESPONDERS_OVERLAY_ID)
+                document = reader(responders_id)
                 row = load_structured_overlay(
-                    RESPONDERS_OVERLAY_ID,
+                    responders_id,
                     ModelDelegationCheckRespondersOverlay,
                     explicit=document,
-                    file_env=RESPONDERS_FILE_ENV,
+                    file_env=RESPONDERS_FILE_ENV_BY_TARGET[args.check_target],
                 )
                 chain_source = ModelChainSource(
                     source="store" if document is not None else "overlay",
                     source_ref=(
-                        f"store:{RESPONDERS_OVERLAY_ID}"
+                        f"store:{responders_id}"
                         if document is not None
-                        else f"overlay:{RESPONDERS_OVERLAY_ID}"
+                        else f"overlay:{responders_id}"
                     ),
                     rows=row.responders,
                 )
@@ -339,17 +441,33 @@ def main(
         sys.stderr.write(f"{NODE}: {reading['error']}\n")
         return EXIT_OVERLAY
     wanted = (args.check,) if args.check else overlay.checks
+    chain_gateway: ProtocolGatewayClient | None = None
+    gateway_refusal: ModelCheckPrecondition | None = None
     if gateway is None and any(c in GATEWAY_CHECKS for c in wanted):
         # The gateway address and the test tenant are the settings store's row; with none served the gateway checks read
         # PRECONDITION-ABSENT. A row that is served but broken ends the tick like any other unreadable overlay.
         try:
-            gateway_row = load_gateway_row(explicit=reader(GATEWAY_OVERLAY_ID))
+            gateway_row = load_gateway_row(
+                explicit=reader(gateway_id), target=args.check_target
+            )
             gateway = HttpGatewayCaller(
                 gateway_row,
                 DevTenantCredential(secret_name=gateway_row.secret_name),
                 overlay.responder_timeout_s,
                 submit_timeout_s=overlay.submit_timeout_s,
+                status_timeout_s=overlay.status_timeout_s,
             )
+            if gateway_row.chain_tenant_slug is not None:
+                chain_gateway = HttpGatewayCaller(
+                    gateway_row,
+                    DevTenantCredential(secret_name=gateway_row.chain_secret_name),
+                    overlay.responder_timeout_s,
+                    submit_timeout_s=overlay.submit_timeout_s,
+                    status_timeout_s=overlay.status_timeout_s,
+                    tenant_slug=gateway_row.chain_tenant_slug,
+                )
+            if args.check_target == CLOUD_DEV_TARGET:
+                gateway_refusal = credential_refusal(gateway)
         except NodeOverlayNotFoundError:
             gateway = None
         except (NodeOverlayError, ModelOnexError, ValueError, OSError) as exc:
@@ -363,16 +481,23 @@ def main(
             _write_atomically(evidence_path, json.dumps(reading, sort_keys=True) + "\n")
             sys.stderr.write(f"{NODE}: {reading['error']}\n")
             return EXIT_OVERLAY
+    setting = _fall_through_setting(overlay)
     handler = HandlerDelegationCheckProbe(
         responders=row.responders if row is not None else None,
         reader=HttpResponderReader(overlay.responder_timeout_s),
         machine=machine
-        or CleanInstallCustomerMachine(
-            sources=GitCloneSurfaceSources(args.registry_root)
+        or LocalDelegationCustomerMachine(
+            fallback=CleanInstallCustomerMachine(
+                sources=GitCloneSurfaceSources(args.registry_root),
+                fall_through_key=_fall_through_key(overlay),
+            )
         ),
+        fall_through_checks=setting.checks if setting else (),
         publisher=publisher or DeclaredBrokerPublisher(NODE, flat=True),
         topic=overlay.result_topic,
         gateway=gateway,
+        chain_gateway=chain_gateway,
+        gateway_refusal=gateway_refusal,
         chain_source=chain_source,
     )
     results: list[ModelDelegationCheckResult] = []
@@ -434,7 +559,7 @@ def main(
     }
     _write_atomically(evidence_path, json.dumps(readings, sort_keys=True) + "\n")
     for r in results:
-        sys.stdout.write(check_line(r) + "\n")
+        sys.stdout.write("\n".join([check_line(r), *missing_lines(r)]) + "\n")
         if not r.emitted:
             sys.stderr.write(
                 f"{NODE}: check={r.check_id} NOT PUBLISHED correlation_id={r.correlation_id}\n"

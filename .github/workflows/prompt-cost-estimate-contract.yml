@@ -11,6 +11,7 @@
 name: Prompt Cost Estimate Contract
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   merge_group:
 permissions:
   contents: read
@@ -18,8 +19,12 @@ permissions:
 concurrency:
   group: prompt-cost-estimate-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  UV_VERSION: "0.8.3"
+
 jobs:
   prompt-cost-estimate-contract:
+    if: ${{ !github.event.pull_request.draft }}
     name: prompt-cost-estimate-contract
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -49,7 +54,7 @@ jobs:
       - if: steps.scope.outputs.relevant == 'true'
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
         with:
-          version: "0.8.3"
+          version: ${{ env.UV_VERSION }}
       - if: steps.scope.outputs.relevant == 'true'
         run: uv sync --frozen
       - name: Import schema, token provenance and uncertainty

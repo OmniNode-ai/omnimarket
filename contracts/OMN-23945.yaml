@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-23945
 title: The lab alarm delivers each raised alarm to the notifications channel and the ledger once
 summary: node_lab_alarm_deliver_effect posts a raised lab alarm once to the alert channel and appends one FRICTION row to the rolling ledger, with the alarm script's edge-triggered dedupe; node_lab_alarm's broker lag verdict is handed to it when the overlay's alarm_delivery block turns it on.
+delivers:
+- AC1
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -50,6 +52,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_lab_alarm tests/nodes/node_lab_alarm_deliver_effect -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn23945-ac1-ledger-episode-memory
+  description: 'AC1: a repeat of the same alarm appends no second FRICTION row even when the state file is fresh or two requests run at once, because the ledger window is read through the bus reader before an append; the tests fail at the merge base (the handler takes no ledger_reader there).'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_alarm_deliver_effect/test_lab_alarm_delivery.py -q -n 0 --no-cov -p no:cacheprovider -k "fresh_state or concurrent or unreadable_ledger or older_than_the_window"
     cwd: .
 - id: dod-omn23945-integration-proof
   description: the lab alarm node's focused tests run on a lab host at the pushed head, including the delivery tests that fail at the merge base; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check

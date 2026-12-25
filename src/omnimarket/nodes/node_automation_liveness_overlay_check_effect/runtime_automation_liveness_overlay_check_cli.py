@@ -16,6 +16,10 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from omnimarket.handlers.overlay_store.declared_source import (
+    resolve_declared_overlay_store,
+)
+
 from .handlers.handler_automation_liveness_overlay_check_run import (
     HandlerAutomationLivenessOverlayCheckRun,
 )
@@ -58,7 +62,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     registry_value = args.registry_root or os.environ.get("OMNI_HOME")
-    result = HandlerAutomationLivenessOverlayCheckRun().handle(
+    result = HandlerAutomationLivenessOverlayCheckRun(
+        store=resolve_declared_overlay_store(os.environ)
+    ).handle(
         ModelAutomationLivenessOverlayCheckRunRequest(
             internal_root=args.internal_root,
             registry_root=Path(registry_value) if registry_value else None,

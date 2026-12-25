@@ -47,6 +47,11 @@ from typing import IO, Literal
 
 import yaml
 
+from omnimarket.handlers.ledger_rows_via_node import read_ledger_rows_range_via_node
+from omnimarket.nodes.node_retention_cleanup.handlers.handler_retention_ledger_rows import (
+    HandlerRetentionLedgerRows,
+    ProtocolRowsReader,
+)
 from omnimarket.nodes.node_retention_cleanup.handlers.handler_retention_references import (
     HandlerRetentionReferences,
 )
@@ -67,9 +72,6 @@ from omnimarket.nodes.node_retention_cleanup.models.model_file_retention import 
 )
 from omnimarket.nodes.node_retention_cleanup.models.model_file_retention import (
     FileRetentionResult as FileRetentionResult,
-)
-from omnimarket.nodes.node_retention_cleanup.models.model_retention_references import (
-    ModelRetentionReferencesRequest,
 )
 
 _CONTRACT_PATH = Path(__file__).resolve().parent.parent / "contract.yaml"
@@ -105,7 +107,7 @@ def _is_protected(path: Path) -> bool:
     return (
         path.name in _PROTECTED_NAMES
         or path.name == ".git"
-        or path.name.startswith(_PROTECTED_PREFIX)
+        or path.name[: len(_PROTECTED_PREFIX)] in (_PROTECTED_PREFIX,)
     )
 
 
@@ -319,6 +321,9 @@ def _resolve(path: str) -> Path | None:
 class NodeFileRetention:
     """Retires aged files per the contract's ``file_retention`` entries."""
 
+    def __init__(self, rows_reader: ProtocolRowsReader | None = None) -> None:
+        self._rows_reader = rows_reader
+
     def handle(self, request: FileRetentionRequest) -> FileRetentionResult:
         host = request.host or default_host()
         archive_root = Path(request.archive_root) if request.archive_root else None
@@ -368,25 +373,17 @@ class NodeFileRetention:
         cutoff = (request.now - dt.timedelta(days=entry.keep_days)).timestamp()
         units = _units(root, entry)
         before = sum(u.bytes for u in units)
-        try:
-            references = (
-                HandlerRetentionReferences().handle(
-                    ModelRetentionReferencesRequest(
-                        patterns=entry.reference_paths,
-                        names=tuple(file.name for unit in units for file in unit.files),
-                    )
-                )
-                if entry.reference_paths
-                else None
-            )
-        except OSError as exc:
+        cited, references, cite_error = HandlerRetentionLedgerRows(
+            self._rows_reader or read_ledger_rows_range_via_node
+        ).cited_names(entry, [f for u in units for f in u.files], request.now)
+        if cite_error:
             return FileRetentionItemResult(
                 name=entry.name,
                 status="error",
                 action=entry.action,
                 bytes_before=before,
                 bytes_after=before,
-                error=f"reference readers: {exc}",
+                error=cite_error,
             )
         referenced = 0
         counts = {
@@ -403,9 +400,7 @@ class NodeFileRetention:
         }
         error = ""
         for unit in units:
-            if references is not None and any(
-                file.name in references.cited_names for file in unit.files
-            ):
+            if any(file.name in cited for file in unit.files):
                 referenced += 1
                 continue
             if unit.newest >= cutoff:
@@ -453,13 +448,12 @@ class NodeFileRetention:
                     _verify_archive(unit.path, dest)
                     counts["verified"] += len(unit.files)
                 if not request.dry_run:
-                    if references is not None:
-                        HandlerRetentionReferences().handle(
-                            ModelRetentionReferencesRequest(
-                                patterns=entry.reference_paths,
-                                expected_snapshot=references.snapshot,
-                            )
-                        )
+                    names = tuple(f.name for u in units for f in u.files)
+                    references = HandlerRetentionReferences().follow(references, names)
+                    cited |= references.cited_names if references else frozenset()
+                    if any(file.name in cited for file in unit.files):
+                        referenced += 1
+                        continue
                     for file in _remove_verified(unit, snapshots):
                         counts["files"] += 1
                         counts["bytes"] += snapshots[file][2]

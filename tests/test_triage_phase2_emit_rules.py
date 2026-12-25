@@ -20,10 +20,22 @@ from uuid import UUID
 import pytest
 from omnibase_core.models.routing.model_routing_policy import ModelRoutingPolicy
 
+from omnimarket.handlers.scm.handler_gateway_read_client import (
+    GatewayReadError,
+    HandlerGatewayReadClient,
+)
 from omnimarket.models.merge_sweep.enum_pr_track import EnumPRTrack
 from omnimarket.models.merge_sweep.model_classified_pr import ModelClassifiedPR
 from omnimarket.models.merge_sweep.model_merge_sweep_result import ModelMergeSweepResult
 from omnimarket.models.merge_sweep.model_pr_info import ModelPRInfo
+from omnimarket.models.model_github_gateway_io import (
+    EnumGithubGatewayOperation,
+    GithubGatewayResult,
+    ModelCheckRun,
+    ModelCommitCheckRunsResult,
+    ModelGithubGatewayRequest,
+    ModelMergedPrResult,
+)
 from omnimarket.nodes.node_merge_sweep_triage_orchestrator.handlers.handler_triage import (
     _DEFAULT_ROUTING_POLICY,
     HandlerTriageOrchestrator,
@@ -75,6 +87,58 @@ def _mock_proc(stdout: dict[str, Any], returncode: int = 0) -> MagicMock:
     proc.returncode = returncode
     proc.communicate = AsyncMock(return_value=(json.dumps(stdout).encode(), b""))
     return proc
+
+
+class _FakeGateway(HandlerGatewayReadClient):
+    """Recorded-answer stand-in for HandlerGatewayReadClient."""
+
+    def __init__(
+        self,
+        *,
+        merged_pr: ModelMergedPrResult | None = None,
+        check_runs: list[ModelCheckRun] | None = None,
+        error: str | None = None,
+    ) -> None:
+        super().__init__()
+        self.merged_pr = merged_pr
+        self.check_runs = check_runs or []
+        self.error = error
+        self.requests: list[ModelGithubGatewayRequest] = []
+
+    def read(self, request: ModelGithubGatewayRequest) -> GithubGatewayResult:
+        self.requests.append(request)
+        if self.error is not None:
+            raise GatewayReadError(self.error)
+        if request.operation is EnumGithubGatewayOperation.MERGED_PR:
+            assert self.merged_pr is not None
+            return self.merged_pr
+        assert request.operation is EnumGithubGatewayOperation.COMMIT_CHECK_RUNS
+        return ModelCommitCheckRunsResult(
+            repo=request.repo,
+            head_sha=request.head_sha or "",
+            truncated=False,
+            check_runs=self.check_runs,
+        )
+
+
+def _merged(
+    head_ref: str = "feat/x", base_ref: str = "main", head_sha: str = "sha1"
+) -> ModelMergedPrResult:
+    return ModelMergedPrResult(
+        repo="OmniNode-ai/omnimarket",
+        pr_number=1,
+        state="open",
+        merged=False,
+        head_sha=head_sha,
+        head_ref=head_ref,
+        base_ref=base_ref,
+    )
+
+
+def _run(name: str, conclusion: str | None, run_id: int = 1) -> ModelCheckRun:
+    return ModelCheckRun(
+        id=run_id, name=name, status="completed", conclusion=conclusion
+    )
 
 
 def _make_request(classified: list[ModelClassifiedPR]) -> ModelTriageRequest:
@@ -196,20 +260,12 @@ async def test_rule_7_b_polish_conflicting_dirty_emits_conflict_hunk() -> None:
     async def fake_subprocess(*args: Any, **kwargs: Any) -> MagicMock:
         nonlocal call_count
         call_count += 1
-        if call_count == 1:
-            # _resolve_pr_refs call
-            return _mock_proc(
-                {
-                    "headRefName": "feat/conflicting",
-                    "baseRefName": "main",
-                    "headRefOid": "sha700abc",
-                }
-            )
-        # _resolve_conflict_files call
+        # refs come from the gateway; the only subprocess is the files call
         return _mock_proc({"files": [{"path": "src/foo.py"}, {"path": "src/bar.py"}]})
 
+    gateway = _FakeGateway(merged_pr=_merged("feat/conflicting", "main", "sha700abc"))
     with patch("asyncio.create_subprocess_exec", side_effect=fake_subprocess):
-        handler = HandlerTriageOrchestrator()
+        handler = HandlerTriageOrchestrator(gateway=gateway)
         output = await handler.handle(request)
 
     assert len(output.events) == 1
@@ -232,11 +288,10 @@ async def test_rule_7_refs_failure_skips() -> None:
     classified = [_classified(pr, EnumPRTrack.B_POLISH)]
     request = _make_request(classified)
 
-    mock_proc = _mock_proc({}, returncode=1)
-    mock_proc.communicate = AsyncMock(return_value=(b"", b"error"))
-    with patch("asyncio.create_subprocess_exec", return_value=mock_proc):
-        handler = HandlerTriageOrchestrator()
-        output = await handler.handle(request)
+    handler = HandlerTriageOrchestrator(
+        gateway=_FakeGateway(error="gateway merged_pr: not found")
+    )
+    output = await handler.handle(request)
 
     assert len(output.events) == 0
 
@@ -253,19 +308,12 @@ async def test_rule_7_empty_conflict_files_still_emits() -> None:
     async def fake_subprocess(*args: Any, **kwargs: Any) -> MagicMock:
         nonlocal call_count
         call_count += 1
-        if call_count == 1:
-            return _mock_proc(
-                {
-                    "headRefName": "feat/702",
-                    "baseRefName": "main",
-                    "headRefOid": "sha702",
-                }
-            )
         # files resolution fails gracefully
         return _mock_proc({}, returncode=1)
 
+    gateway = _FakeGateway(merged_pr=_merged("feat/702", "main", "sha702"))
     with patch("asyncio.create_subprocess_exec", side_effect=fake_subprocess):
-        handler = HandlerTriageOrchestrator()
+        handler = HandlerTriageOrchestrator(gateway=gateway)
         output = await handler.handle(request)
 
     assert len(output.events) == 1
@@ -301,11 +349,18 @@ async def test_rule_9_b_polish_dirty_emits_ci_fix() -> None:
     async def fake_subprocess(*args: Any, **kwargs: Any) -> MagicMock:
         nonlocal call_count
         call_count += 1
-        # Both _resolve_failing_run_id and _resolve_failing_job_name use same gh call
+        # only _resolve_failing_run_id still shells out; the job name is the gateway's
         return _mock_proc(checks_data)
 
+    gateway = _FakeGateway(
+        merged_pr=_merged("feat/900", "main", "9" * 40),
+        check_runs=[
+            _run("lint", "success", 1),
+            _run("test-suite / pytest", "failure", 2),
+        ],
+    )
     with patch("asyncio.create_subprocess_exec", side_effect=fake_subprocess):
-        handler = HandlerTriageOrchestrator()
+        handler = HandlerTriageOrchestrator(gateway=gateway)
         output = await handler.handle(request)
 
     assert len(output.events) == 1
@@ -346,13 +401,14 @@ async def test_rule_9_unknown_job_name_fallback() -> None:
             {
                 "conclusion": "FAILURE",
                 "detailsUrl": "https://github.com/OmniNode-ai/omni_home/actions/runs/99999",
-                # no "name" or "context" key
             }
         ]
     }
 
+    # the gateway reports no failing check run for the head sha
+    gateway = _FakeGateway(merged_pr=_merged("feat/902", "main", "9" * 40))
     with patch("asyncio.create_subprocess_exec", return_value=_mock_proc(checks_data)):
-        handler = HandlerTriageOrchestrator()
+        handler = HandlerTriageOrchestrator(gateway=gateway)
         output = await handler.handle(request)
 
     assert len(output.events) == 1
@@ -402,17 +458,9 @@ async def test_six_pr_fixture_all_command_types() -> None:
         # pr1 → graphql id
         if call_count == 1:
             return _mock_proc({"id": "PR_kwAAA", "headRefName": "feat/100"})
-        # pr2 → refs
-        if call_count == 2:
-            return _mock_proc(
-                {
-                    "headRefName": "feat/200",
-                    "baseRefName": "main",
-                    "headRefOid": "sha200",
-                }
-            )
+        # pr2 → refs come from the gateway, not a subprocess
         # pr3 → statusCheckRollup
-        if call_count == 3:
+        if call_count == 2:
             return _mock_proc(
                 {
                     "statusCheckRollup": [
@@ -424,7 +472,7 @@ async def test_six_pr_fixture_all_command_types() -> None:
                 }
             )
         # pr4 → reviewThreads
-        if call_count == 4:
+        if call_count == 3:
             return _mock_proc(
                 {
                     "reviewThreads": [
@@ -432,46 +480,27 @@ async def test_six_pr_fixture_all_command_types() -> None:
                     ]
                 }
             )
-        # pr5 → refs (for ConflictHunk)
-        if call_count == 5:
-            return _mock_proc(
-                {
-                    "headRefName": "feat/500",
-                    "baseRefName": "main",
-                    "headRefOid": "sha500",
-                }
-            )
-        # pr5 → files
-        if call_count == 6:
+        # pr5 → refs come from the gateway; files stay a subprocess
+        if call_count == 4:
             return _mock_proc({"files": [{"path": "src/conflict.py"}]})
-        # pr6 → statusCheckRollup (run_id)
-        if call_count == 7:
-            return _mock_proc(
-                {
-                    "statusCheckRollup": [
-                        {
-                            "conclusion": "FAILURE",
-                            "name": "test / ci",
-                            "detailsUrl": "https://github.com/OmniNode-ai/omni_home/actions/runs/600600",
-                        }
-                    ]
-                }
-            )
-        # pr6 → statusCheckRollup (job name)
+        # pr6 → statusCheckRollup (run_id); the job name is the gateway's
         return _mock_proc(
             {
                 "statusCheckRollup": [
                     {
                         "conclusion": "FAILURE",
-                        "name": "test / ci",
                         "detailsUrl": "https://github.com/OmniNode-ai/omni_home/actions/runs/600600",
                     }
                 ]
             }
         )
 
+    gateway = _FakeGateway(
+        merged_pr=_merged("feat/200", "main", "2" * 40),
+        check_runs=[_run("test / ci", "failure")],
+    )
     with patch("asyncio.create_subprocess_exec", side_effect=fake_subprocess):
-        handler = HandlerTriageOrchestrator()
+        handler = HandlerTriageOrchestrator(gateway=gateway)
         output = await handler.handle(request)
 
     assert len(output.events) == 6

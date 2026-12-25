@@ -113,6 +113,8 @@ class HandlerTenantDelegationsReadBus:
                 status="passed" if row.quality_gate_passed else "failed",
                 cost_usd=row.cost_usd,
                 saved_usd=row.saved_usd,
+                tokens=row.tokens,
+                savings_method=row.savings_method,
                 occurred_at=iso_z(row.occurred_at or now),
             )
             for row in rows

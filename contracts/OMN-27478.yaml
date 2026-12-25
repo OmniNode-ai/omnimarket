@@ -1,0 +1,80 @@
+schema_version: 1.0.0
+ticket_id: OMN-27478
+title: "The fill's empty-queue branch derives queue lines from live sources"
+summary: "A queue backfill compute node and an append effect node derive typed queue lines from beta readiness reds, sprint tickets, unmechanized rulings and repeated exception classes when the fill finds its queue empty, and print TICKET-FEED-UNREAD or SOURCE-UNREAD instead of QUEUE-EMPTY when a source is unread. It delivers no acceptance criterion of the ticket (delivers is empty; the test item names AC1 only because the hook requires a listed label): AC1 needs a CORRECTION row linking a wired mechanism, written after the fill calls this node."
+delivers: [AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn27478-queue-backfill
+    statement: A resolved, wired mechanism enforces the ruling that the queue never waits on the orchestrator writing lines.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a resolved, wired mechanism enforces RULING 2026-12-12T16:58:31Z lane=orchestrator-31d9-swarm, linked to it by a CORRECTION row carrying mechanism=<repo path> -- falsifier: `python3 plugins/omni/skills/queue-status/scripts/ruling_mechanisms.py` no longer lists 2026-12-12T16:58:31Z as unmechanized"
+      - id: AC2
+        statement: "AC2: a tracker row whose pull requests are all merged and whose newest reading answer is done is printed CLOSE-ROW read-answered and gets no line; one whose newest answer is blocked gets no line (reason read-blocked); a bare fact for a claimed or queued ticket is skipped with that ticket's own reason and its row id, never needs-proves -- falsifier: uv run pytest tests/test_queue_backfill_compute.py -q -k read_answered or read_blocked or bare_fact fails at the merge base and passes on the change"
+evidence_requirements:
+  - kind: tests
+    description: The backfill compute and effect tests pass at the pushed head.
+    command: uv run --frozen pytest tests/test_queue_backfill_compute.py tests/test_queue_backfill_effect.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27478-backfill-tests
+    description: 'The tests read the recorded ruling mechanism JSON, the snapshot failure and a live CLAIM: an unread ticket feed prints TICKET-FEED-UNREAD and never QUEUE-EMPTY, a ticket a live CLAIM holds is skipped, and an emptied queue file receives at least ten valid four-cell lines.'
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_queue_backfill_compute.py tests/test_queue_backfill_effect.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn27478-integration-proof
+    description: On a lab host, at the pushed sha, the backfill tests run through the lab work unit. It binds no acceptance criterion; the Lab line of the PR carries the reading of the effect run against an emptied queue file.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27478 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_queue_backfill_compute.py tests/test_queue_backfill_effect.py -q --no-cov -n 0 -p no:randomly
+  - id: dod-omn27478-trigger-declared
+    description: Each queue backfill node declares a trigger the trigger declaration check accepts, so the check reports no refusal for either node.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/contracts/test_queue_backfill_nodes_declare_triggers_omn27478.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn27478-tracker-rows-source
+    description: A tracker row labelled STALLED or DROPPED with no open PR, not Mac-only and with an admitted ticket becomes one tracker line (the same ticket in two rows yields one); a row skipped for an open PR or Mac-only is named in skipped with that reason; QUEUE-EMPTY is not printed while a tracker row is admitted. The three tests fail at the merge base (the request model has no tracker_rows field). It names AC1 only because the hook requires a listed label and delivers is empty; AC1 stays open until the fill calls the effect and a CORRECTION row links the mechanism.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_queue_backfill_compute.py -q --no-cov -n 0 -p no:randomly -k 'tracker_rows or queue_empty_not_printed'
+        cwd: .
+  - id: dod-omn27478-seven-column-door-line
+    description: A tracker row whose ticket fact carries repo, fix_site and two criteria yields one 7-column queue line whose brief cell holds a Read at line, a fix-site line and a ticket-criteria block of > lines, and the line passes the queue forwarder's own queue_line_problems check with no READ-AT or SITE-UNDECLARED refusal; a row with no fix_site yields no line and a skipped entry named NEEDS-SITE; the append effect appends to a non-empty queue file and never repeats a ticket. The new door test fails at the merge base (the request model has no read_at, fix_site or criteria field). It names AC1 only because the hook requires a listed label and delivers is empty; AC1 is read after the orchestrator wires the call and is not claimed here.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_queue_backfill_door_omn27478.py tests/test_queue_backfill_effect.py tests/test_queue_backfill_compute.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn27478-tracker-file-cli
+    description: 'The effect entry reads the live tracker table (header cell ticket, one earlier table with another header) with --tracker, joins ticket facts from the optional tickets list of the stdin facts, appends one line for the admitted row only, appends nothing on a second run, and prints each skipped row with its reason, a row with no ticket fact printing ticket-facts-absent. The tracker_file tests fail at the merge base (no cli module). It names AC1 only because the hook requires a listed label and delivers is empty; the criterion line for this work could not be appended to the ticket (the deployed ticket write refuses the append-criteria operation), so no criterion is claimed here.'
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_queue_backfill_effect.py -q --no-cov -n 0 -p no:randomly -k tracker_file
+        cwd: .
+  - id: dod-omn27478-reading-answer-closes-or-holds-row
+    description: A tracker row whose pull requests are all merged and whose newest reading answer is done is printed CLOSE-ROW read-answered and gets no line; one whose newest answer is blocked is skipped as read-blocked with its row id unless a pull request merged since the answer; a bare fact for a claimed or queued ticket is skipped as live-claim or already-queued with its row id, never needs-proves; the effect entry joins the optional reading_answers list to rows by ticket.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_queue_backfill_compute.py tests/test_queue_backfill_effect.py -q --no-cov -n 0 -p no:randomly -k 'read_answered or read_blocked or bare_fact or reading_answer'
+        cwd: .

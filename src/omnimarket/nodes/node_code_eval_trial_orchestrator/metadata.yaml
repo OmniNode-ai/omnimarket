@@ -16,6 +16,7 @@ capabilities:
 dependencies:
   - "omnibase_core>=0.39.0"
   - "omnibase-infra>=0.34.0"
+  - "omnimarket.nodes.node_llm_delegation_call_effect"
 authors: ["OmniNode Platform Team"]
 license: "MIT"
 tags: ["orchestrator", "code-eval", "trial-driver"]

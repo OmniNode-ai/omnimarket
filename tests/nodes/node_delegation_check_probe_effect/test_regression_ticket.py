@@ -263,3 +263,67 @@ def test_the_scheduled_tick_files_one_ticket_for_a_red_check_then_comments_and_a
     go()
     assert len(w.ops(EnumTicketOperation.CREATE)) == 1
     assert len(w.ops(EnumTicketOperation.COMMENT)) == 1
+
+
+class _StubWriteNode:
+    def __init__(self, answer):
+        self._answer = answer
+
+    async def handle(self, command):
+        return self._answer
+
+
+def _terminal_fields():
+    import uuid
+
+    return {
+        "correlation_id": uuid.uuid4(),
+        "operation": EnumTicketOperation.CREATE,
+        "idempotency_key": "k",
+        "requested_by_lane": "probe",
+    }
+
+
+def _bus_writer(answer):
+    from omnimarket.nodes.node_delegation_check_probe_effect.handlers.handler_regression_ticket import (
+        BusTicketWriter,
+    )
+
+    writer = BusTicketWriter("probe")
+    writer._node = _StubWriteNode(answer)
+    return writer
+
+
+def _create_request() -> ModelCreateTicketRequest:
+    return ModelCreateTicketRequest(operation=EnumTicketOperation.CREATE, title="t")
+
+
+def test_bus_writer_unwraps_the_written_and_completed_pair_a_draft_create_returns():
+    from types import SimpleNamespace
+
+    from omnimarket.models.ticket_write_io import ModelTicketWriteCompleted
+
+    result = ModelCreateTicketResult(status="created", ticket_id="OMN-9001")
+    completed = ModelTicketWriteCompleted(**_terminal_fields(), result=result)
+    writer = _bus_writer((SimpleNamespace(), completed))
+    assert writer.send(_create_request()) == result
+
+
+def test_bus_writer_returns_the_result_of_a_plain_completed_answer():
+    from omnimarket.models.ticket_write_io import ModelTicketWriteCompleted
+
+    result = ModelCreateTicketResult(status="created", ticket_id="OMN-9002")
+    writer = _bus_writer(ModelTicketWriteCompleted(**_terminal_fields(), result=result))
+    assert writer.send(_create_request()) == result
+
+
+def test_bus_writer_raises_with_the_cause_when_the_write_failed():
+    import pytest
+
+    from omnimarket.models.ticket_write_io import ModelTicketWriteFailed
+
+    failed = ModelTicketWriteFailed(
+        **_terminal_fields(), reason="refused", terminal_failure_cause="guard says no"
+    )
+    with pytest.raises(RuntimeError, match="guard says no"):
+        _bus_writer(failed).send(_create_request())

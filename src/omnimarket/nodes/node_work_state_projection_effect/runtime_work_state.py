@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 from omnimarket.handlers.commitment_rows import (
     fold_commitments,
@@ -33,6 +34,9 @@ from omnimarket.handlers.commitment_rows import (
 from omnimarket.handlers.floor_projection import publish_with_overlay
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
+    _declared_store,
+    _document_from_store,
+    find_declared_overlay,
     find_node_overlay,
     load_structured_overlay,
 )
@@ -114,9 +118,27 @@ def _env_path(env: Mapping[str, str], name: str) -> Path | None:
 
 
 def _read_yaml_overlay(
-    overlay_id: str, file_env: str, env: Mapping[str, str]
+    overlay_id: str,
+    file_env: str,
+    env: Mapping[str, str],
+    *,
+    declared_only: bool = False,
+    store: ProtocolOverlayStore | None = None,
 ) -> dict[str, Any] | None:
-    path = _env_path(env, file_env) or find_node_overlay(overlay_id, env)
+    """The overlay mapping; ``declared_only`` reads only the roots the host declares (the goal's ticket rule, OMN-27098).
+
+    A ``store`` is read first: the document it holds as the overlay's current version wins over any file, because a
+    settings write no longer rewrites the overlay file (OMN-27741). A store that holds no record leaves the file.
+    """
+    if store is not None:
+        stored = _document_from_store(store, overlay_id)
+        if isinstance(stored, dict):
+            return dict(stored)
+    path = _env_path(env, file_env) or (
+        find_declared_overlay(overlay_id, env)
+        if declared_only
+        else find_node_overlay(overlay_id, env)
+    )
     if path is None or not path.is_file():
         return None
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -315,6 +337,7 @@ def build_request(
     store: ProtocolSnapshotStore | None = None,
     reader_overrides: Mapping[EnumWorkStateSource, Callable[[], SourceRead]]
     | None = None,
+    rule_store: ProtocolOverlayStore | None = None,
 ) -> ModelWorkStateRequest:
     """One request from the sources the contract names, each read under its own overlay budget (OMN-23014).
 
@@ -327,7 +350,16 @@ def build_request(
     declaration = _read_yaml_overlay(goal_cfg["overlay_id"], goal_cfg["file_env"], env)
     if declaration is None:
         unread.append(f"scope:{goal_cfg['overlay_id']} overlay absent")
-    ticket_rule = _read_yaml_overlay(rule_cfg["overlay_id"], rule_cfg["file_env"], env)
+    # The goal's ticket roots come from the settings store first (OMN-27741): the overlay file is no longer rewritten by a set.
+    ticket_rule = _read_yaml_overlay(
+        rule_cfg["overlay_id"],
+        rule_cfg["file_env"],
+        env,
+        declared_only=True,
+        store=rule_store
+        if rule_store is not None
+        else _declared_store(rule_cfg["overlay_id"], env),
+    )
     ts_cfg = rt["ticket_scope_overlay"]
     ticket_scope = _read_yaml_overlay(ts_cfg["overlay_id"], ts_cfg["file_env"], env)
     scope = scope_from_declaration(declaration or {}, ticket_rule, ticket_scope)

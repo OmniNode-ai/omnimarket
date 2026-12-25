@@ -48,3 +48,19 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23182 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegation_scenario_r3_effect -q --no-cov
     cwd: .
+- id: dod-omn23182-r3-unit-overlay-root
+  description: Runs the unit seam test. The R3 systemd unit declares ONEX_SKILL_OVERLAY_ROOTS as the overlay root, takes an install override of it and refuses a worktree root, so the scheduled run finds the code budget overlay and the local tier keeps its rungs; a unit built without the declaration is detected.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_scenario_r3_overlay_root.py -q --no-cov
+    cwd: .
+- id: dod-omn23182-dod-verify-env-isolation
+  description: Runs the isolation test and the product-clone freshness tests in one process. A local Done gate run in an earlier test no longer leaves the clone-refresh default set, so the deliberately stale clone of the freshness tests stays stale and Tests (Split 6/20) is green.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn_23182_refresh_env_isolation.py tests/unit/nodes/node_dod_verify/test_omn_16846_product_clone_freshness.py -q --no-cov -p no:randomly
+    cwd: .

@@ -24,6 +24,9 @@ import pytest
 import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
+from omnimarket.models.overlay_documents.model_registry_documents import (
+    ModelVocabularyOverlay,
+)
 from omnimarket.nodes.node_overlay_store_load_effect import (
     runtime_overlay_store_load as load_module,
 )
@@ -32,6 +35,7 @@ from omnimarket.nodes.node_overlay_store_load_effect import (
 )
 from omnimarket.nodes.node_overlay_store_load_effect.handlers import (
     HandlerOverlayStoreLoad,
+    OverlayHomeSource,
 )
 from tests.unit.nodes.node_overlay_store.support import LOADED_TOPIC, FakeBus
 
@@ -421,3 +425,147 @@ def test_a_run_the_overlay_refuses_still_alarms_the_stale_ids_by_name(
     seed(state, home, {i: NOW - timedelta(hours=3) for i in IDS})
     assert run_tick(home, state) == tick.EXIT_REFUSED
     assert alarmed_ids(bus) == sorted(IDS)
+
+
+# OMN-26636, measured 2026-12-22 on the lab: the last of 24 documents held a YAML date, which JSON cannot hold. The run
+# published 23 of them, failed on the 24th as if the bus had failed and recorded none, so every tick of five minutes
+# published the 23 again: 322 to 391 loads an hour in place of 46, and a setting written behind them waited up to 2 h 47 min.
+
+
+@pytest.fixture
+def whole_home(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The three-id home with a pins line for its second id too, so no id is refused by itself."""
+    clone = clone_of(home)
+    (clone / ".omnimarket-node-pins").write_text(
+        "".join(f"{i} 0000 {MODEL}\n" for i in IDS), encoding="utf-8"
+    )
+    git(clone, "commit", "-q", "-am", "pins")
+    git(clone, "update-ref", "refs/remotes/origin/main", "HEAD")
+    monkeypatch.setattr(tick, "bring_clone_to_origin", lambda *_: None)
+    monkeypatch.setattr(tick, "_utc_now", lambda: NOW)
+    return home
+
+
+def clone_of(home: Path) -> Path:
+    return next(home.glob("*/.omnimarket-node-pins")).parent
+
+
+class FailingBus(FakeBus):
+    """A bus that refuses the load of one overlay, as a broker that goes away part way through a run does."""
+
+    refuse: bytes | None = None
+
+    async def publish(
+        self, topic: str, key: bytes | None, value: bytes, headers: Any = None
+    ) -> Any:
+        if key is not None and key == self.refuse:
+            raise ConnectionError("the broker went away")
+        return await super().publish(topic, key, value)
+
+
+@pytest.fixture
+def failing_bus(monkeypatch: pytest.MonkeyPatch) -> FailingBus:
+    fake = FailingBus()
+
+    @asynccontextmanager
+    async def opened(**_: Any) -> AsyncIterator[FakeBus]:
+        yield fake
+
+    monkeypatch.setattr(load_module, "open_lane_bus", opened)
+    return fake
+
+
+def test_a_run_the_bus_cuts_part_way_sends_only_the_rest_at_the_next_tick(
+    whole_home: Path, failing_bus: FailingBus, tmp_path: Path
+) -> None:
+    state = tmp_path / "state"
+    failing_bus.refuse = b"third_one"
+    assert run_tick(whole_home, state) == tick.EXIT_BUS
+    assert published_ids(failing_bus) == ["first_one", "second_one"]
+    record = json.loads((state / "last-run.json").read_text(encoding="utf-8"))
+    assert [row["overlay_id"] for row in record["loaded"]] == [
+        "first_one",
+        "second_one",
+    ]
+    assert "ConnectionError" in record["refused"]
+    failing_bus.refuse = None
+    failing_bus.published.clear()
+    assert run_tick(whole_home, state) == 0
+    assert published_ids(failing_bus) == ["third_one"]
+
+
+def test_an_overlay_the_loader_cannot_turn_into_a_record_is_refused_alone(
+    whole_home: Path,
+    failing_bus: FailingBus,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failure of one document that nobody foresaw is that overlay's refusal, never the bus's failure."""
+    real = OverlayHomeSource.read
+
+    def read(self: OverlayHomeSource, overlay_id: str) -> Any:
+        document, ref = real(self, overlay_id)
+        if overlay_id == "second_one":
+            held: Any = document
+            held["schema_version"] = {1, 2}
+            monkeypatch.setattr(
+                "omnimarket.nodes.node_overlay_store_load_effect.handlers."
+                "handler_overlay_store_load.HandlerOverlayStoreLoad._validate",
+                staticmethod(lambda *_: None),
+            )
+        return document, ref
+
+    monkeypatch.setattr(OverlayHomeSource, "read", read)
+    state = tmp_path / "state"
+    assert run_tick(whole_home, state) == tick.EXIT_REFUSED
+    assert published_ids(failing_bus) == ["first_one", "third_one"]
+    record = json.loads((state / "last-run.json").read_text(encoding="utf-8"))
+    assert sorted(record["refused_ids"]) == ["second_one"]
+    assert "TypeError" in record["refused_ids"]["second_one"]
+    # Nothing is sent again by the next tick but the refused one, which is refused again.
+    failing_bus.published.clear()
+    assert run_tick(whole_home, state) == tick.EXIT_REFUSED
+    assert published_ids(failing_bus) == []
+
+
+def test_a_yaml_date_reaches_the_store_as_its_text(whole_home: Path) -> None:
+    clone = clone_of(whole_home)
+    next(clone.glob("*/first_one/overlay.yaml")).write_text(
+        "retire_on: 2027-01-31\n"
+        "rows:\n  - {name: a, since: 2026-12-21T21:49:04+00:00}\n",
+        encoding="utf-8",
+    )
+    document, _ = OverlayHomeSource(clone).read("first_one")
+    assert document == {
+        "retire_on": "2027-01-31",
+        "rows": [{"name": "a", "since": "2026-12-21T21:49:04+00:00"}],
+    }
+    json.dumps(document)
+
+
+def test_a_vocabulary_with_a_stamp_is_loaded_and_its_stored_form_satisfies_its_model(
+    whole_home: Path, failing_bus: FailingBus, tmp_path: Path
+) -> None:
+    """The document that stopped the lab's loader: a register whose stamp YAML reads as a time."""
+    vocabulary = "omnimarket.models.overlay_documents.model_registry_documents:ModelVocabularyOverlay"
+    clone = clone_of(whole_home)
+    next(clone.glob("*/third_one/overlay.yaml")).write_text(
+        "schema_version: 1\ndeclared_at: 2026-11-22T00:55:00Z\nnames: [a, b]\n",
+        encoding="utf-8",
+    )
+    pins = clone / ".omnimarket-node-pins"
+    pins.write_text(
+        pins.read_text(encoding="utf-8").replace(
+            f"third_one 0000 {MODEL}", f"third_one 0000 {vocabulary}"
+        ),
+        encoding="utf-8",
+    )
+    git(clone, "commit", "-q", "-am", "vocabulary")
+    git(clone, "update-ref", "refs/remotes/origin/main", "HEAD")
+    assert run_tick(whole_home, tmp_path / "state") == 0
+    assert published_ids(failing_bus) == IDS
+    stored = json.loads(failing_bus.published[-1][2])["document"]
+    assert stored["declared_at"] == "2026-11-22T00:55:00+00:00"
+    ModelVocabularyOverlay.model_validate(stored)
+    with pytest.raises(ValueError, match="neither a list of strings nor a stamp"):
+        ModelVocabularyOverlay.model_validate({**stored, "declared_at": "soon"})

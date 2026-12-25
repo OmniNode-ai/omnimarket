@@ -12,7 +12,7 @@ string matches the same rows. The given string itself always matches. A row whos
 and is never returned. A store whose ``delegation_events`` has no ``tenant_id`` column predates tenants; no row there
 names any tenant, so every row is returned, as before (spec decision D1).
 
-Read only: the store is opened with ``mode=ro`` and nothing is written.
+Read only: the store is opened query-only (``connect_existing_for_read``) and nothing is written.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
+from omnimarket.handlers.adapter_sqlite_existing_read import connect_existing_for_read
 from omnimarket.nodes.node_metering_summary_compute import ModelMeteringRecord
 from omnimarket.nodes.node_metering_tenant_records_effect.models.model_metering_tenant_records_request import (
     ModelMeteringTenantRecordsRequest,
@@ -73,12 +74,11 @@ def _tenant_keys(conn: sqlite3.Connection, tenant_id: str) -> frozenset[str]:
 def _owned_correlation_ids(db_path: Path, tenant_id: str) -> frozenset[str] | None:
     """The correlation ids of the tenant's rows, or None when the store has no tenant column."""
     try:
-        conn = sqlite3.connect(
-            f"file:{db_path}?mode=ro", uri=True
-        )  # no-contract-check: projection boundary
+        conn = connect_existing_for_read(db_path)
     except sqlite3.Error as exc:
         raise MeteringRecordsUnavailableError(
-            f"cannot open the local delegation evidence database at {db_path}: {exc}"
+            "metering_store_unreadable",
+            detail=f"cannot open the local delegation evidence database at {db_path}: {exc}",
         ) from exc
     try:
         columns = {
@@ -94,7 +94,8 @@ def _owned_correlation_ids(db_path: Path, tenant_id: str) -> frozenset[str] | No
         ).fetchall()
     except sqlite3.Error as exc:
         raise MeteringRecordsUnavailableError(
-            f"cannot read the tenant's rows of {_EVENTS_TABLE} from {db_path}: {exc}"
+            "metering_store_unreadable",
+            detail=f"cannot read the tenant's rows of {_EVENTS_TABLE} from {db_path}: {exc}",
         ) from exc
     finally:
         conn.close()

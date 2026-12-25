@@ -31,6 +31,7 @@ name: Contract Walker (report-only)
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [main, develop, dev]
     paths:
       - "src/**/contract.yaml"
@@ -46,6 +47,7 @@ permissions:
   contents: read
 
 env:
+  UV_VERSION: "0.8.3"
   PYTHON_VERSION: "3.12"
   OMNIBASE_CORE_WALKER_REV: fe19489c3e734e5e96407d438443fbafa9004c49 # pragma: allowlist secret
 
@@ -55,6 +57,7 @@ concurrency:
 
 jobs:
   contract-walker:
+    if: ${{ !github.event.pull_request.draft }}
     name: contract-walker (report-only)
     runs-on: ubuntu-latest
     # advisory-ok: OMN-19554 report-only by operator ruling 2026-09-25 (golden-chain plan r4 Phase 3); the walker exits 0 on findings and this job is in neither enforcement surface
@@ -66,6 +69,8 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a # v4
+        with:
+          version: ${{ env.UV_VERSION }}
 
       - name: Install omnibase_core at the walker commit
         run: |

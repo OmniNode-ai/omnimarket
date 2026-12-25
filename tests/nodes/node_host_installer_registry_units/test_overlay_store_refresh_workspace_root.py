@@ -104,4 +104,10 @@ def test_error_a_job_rendered_without_the_setting_gives_the_reader_no_workspace_
     del units[READER]["environment"][WORKSPACE]
     environment = render(tmp_path, units)["EnvironmentVariables"]
     assert WORKSPACE not in environment
+    # OMN-26853: ONEX_WORKSPACE_CONFIG_ROOT is the documented fallback, so the control names it away too.
+    environment = {
+        name: value
+        for name, value in environment.items()
+        if name != "ONEX_WORKSPACE_CONFIG_ROOT"
+    }
     assert workspace_root(environment) is None

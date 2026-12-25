@@ -18,9 +18,11 @@ from textual.pilot import Pilot
 
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     DelegationScreen,
+    KeyScreen,
     ModelPickScreen,
     ModelTuiStatus,
     OnexTui,
+    ProvidersScreen,
     SetupScreen,
 )
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
@@ -93,19 +95,27 @@ async def test_a_typed_key_never_reaches_the_screen_or_the_pane() -> None:
     async with app.run_test(size=(80, 24)) as pilot:
         await _type(pilot, "/config")
         await pilot.press("enter")
+        for _ in range(4):
+            await pilot.pause()
+        assert isinstance(app.screen, ProvidersScreen)
+        # OMN-26688: /config opens on the providers table; Down to OpenRouter,
+        # Enter asks for its key in a window, Enter there opens its models.
+        table = app.screen.query_one("#providers")
+        assert app.focused is table
+        names = [str(key.value) for key in table.rows]
+        # Review R7: gaps sit between the rows, so the cursor is moved to it.
+        table.move_cursor(row=names.index("openrouter"))
         await pilot.pause()
-        assert isinstance(app.screen, SetupScreen)
-        await _focus(pilot, app, "provider")
         await pilot.press("enter")
-        await pilot.pause()
-        # Gemini (first), OpenAI, OpenRouter, Local Model: two steps down; the
-        # list wraps, so more presses would come back round.
-        await pilot.press("down", "down")
-        await pilot.press("enter")
-        await pilot.pause()
-        assert app.screen.query_one("#provider").value == "openrouter"
-        await _focus(pilot, app, "key")
+        for _ in range(4):
+            await pilot.pause()
+        assert isinstance(app.screen, KeyScreen)
         await _type(pilot, _SENTINEL)
+        await pilot.press("enter")
+        for _ in range(6):
+            await pilot.pause()
+        assert isinstance(app.screen, SetupScreen)
+        assert app.screen.query_one("#provider").value == "openrouter"
         await _wait_for_models(pilot)
         assert app.focused is not None
         assert app.focused.id == "mt-rows"  # the list takes the keyboard on load
@@ -138,7 +148,7 @@ async def test_every_shortcut_opens_and_closes_by_keyboard_at_80_by_24() -> None
     app = _app(_Runner([], by_command={("models", "list"): rows}))
     async with app.run_test(size=(80, 24)) as pilot:
         for command, screen in (
-            ("/config", SetupScreen),
+            ("/config", ProvidersScreen),
             ("/model", ModelPickScreen),
             ("/delegation", DelegationScreen),
         ):

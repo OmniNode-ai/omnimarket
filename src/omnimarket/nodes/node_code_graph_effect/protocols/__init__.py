@@ -19,6 +19,10 @@ class RepoSourceError(RuntimeError):
     """A repository or ref could not be read. Never an empty answer."""
 
 
+class RepoNotClonedError(RepoSourceError):
+    """The host holds no clone of the repository: absent here, which is not an unreadable clone."""
+
+
 class ProtocolRepoSource(Protocol):
     """Read the files the graph wants from one repository at one ref."""
 
@@ -26,6 +30,28 @@ class ProtocolRepoSource(Protocol):
         self, repo: str, ref: str, wanted: Callable[[str], bool]
     ) -> ModelRepoSnapshot:
         """The files whose repository-relative path ``wanted`` accepts, at ``ref``.
+
+        Raises :class:`RepoSourceError` when the repository or the ref cannot be read.
+        """
+        ...
+
+
+class ProtocolShadowRepoSource(ProtocolRepoSource, Protocol):
+    """A repository source that also names the files a head changes."""
+
+    def changed_paths(self, repo: str, base_ref: str, head_ref: str) -> frozenset[str]:
+        """The paths the head changes since its merge base with ``base_ref``.
+
+        Raises :class:`RepoSourceError` when the repository or a ref cannot be read.
+        """
+        ...
+
+
+class ProtocolRepoHeads(Protocol):
+    """The commit a repository's ref resolves to."""
+
+    def head(self, repo: str, ref: str) -> str:
+        """The commit sha ``ref`` resolves to.
 
         Raises :class:`RepoSourceError` when the repository or the ref cannot be read.
         """
@@ -80,7 +106,10 @@ __all__ = [
     "ProtocolCodeGraphVersionStore",
     "ProtocolCommitClock",
     "ProtocolPullRequestSource",
+    "ProtocolRepoHeads",
     "ProtocolRepoSource",
+    "ProtocolShadowRepoSource",
     "PullRequestSourceError",
+    "RepoNotClonedError",
     "RepoSourceError",
 ]

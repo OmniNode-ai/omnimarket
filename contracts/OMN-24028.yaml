@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-24028
 title: The settings store keeps the newest copy of every setting, not only the last one written
 summary: The overlay store projection published each snapshot record on a compacted topic with no message key, so compaction kept only the newest record of the whole topic and the host table read 3.1 days old. the projection handler gains get_keyed_publish_fn over the runner producer and publishes with the overlay id as key; the seam tests in tests/unit/nodes/node_overlay_store and the real-Postgres projection test hold the producer side and the reader side to one shape.
+delivers: ["AC16"]
 is_seam_ticket: true
 interface_change: true
 interfaces_touched:
@@ -40,6 +41,38 @@ requirements:
   acceptance:
   - id: AC9
     statement: 'AC9: the board lab_hosts reader reads the host table through the injected settings store and returns unknown (None), never an empty list, for an absent overlay, a stale heartbeat, an unreachable store and a document that is not a host table -- falsifier: uv run --frozen pytest tests/settings_store/test_host_table_from_store.py -q -n 0 --no-cov -p no:cacheprovider fails when the reader function is absent or returns an empty list for any of those cases'
+- id: req-omn24028-settings-cli-table
+  statement: The onex settings command reads and writes the table the projection writes, never the Valkey store, and its seed verb loads each declared overlay default into that table once.
+  acceptance:
+  - id: AC10
+    statement: 'AC10: onex settings seed loads each declared overlay default through seed_defaults once, keeps a value the table already holds, writes nothing on a second run, and runs every store read and the seed on one event loop -- falsifier: uv run --frozen pytest tests/settings_store/test_settings_cli.py -q -n 0 --no-cov -p no:cacheprovider -k "seed or one_event_loop" fails when the seed verb is absent'
+  - id: AC11
+    statement: 'AC11: onex settings get, list and the seed agreement check read the table the projection writes, a set followed by a get returns the value from the table, and the first set of a Claude harness tier row creates its document -- falsifier: uv run --frozen pytest tests/settings_store/test_settings_cli.py tests/settings_store/test_bootstrap_seed_idempotent.py tests/unit/nodes/node_overlay_setting_set/test_setting_set_first_record.py -q -n 0 --no-cov -p no:cacheprovider -k "set_then_get or empty_valkey or table_holds_each_default or table_that_lacks or claude_tier_first_record" fails when a read goes to Valkey'
+- id: req-omn24028-store-owned-set-age
+  statement: A set on an overlay only the store writes is not refused for the age of its record; the age bound stays on the settings the loader asserts.
+  acceptance:
+  - id: AC12
+    statement: 'AC12: a set on an overlay the loader does not list succeeds on a record idle for hours, a set on a loader-asserted overlay is still refused past the bound, and the contract names which settings keep the bound -- falsifier: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_store_owned_age.py -q -n 0 --no-cov -p no:cacheprovider fails when the age bound refuses a store-owned overlay'
+- id: req-omn24028-settings-get-reads-to-end
+  statement: onex settings get and list read the snapshot topic to its end, and set can refuse a value computed from an older revision.
+  acceptance:
+  - id: AC13
+    statement: 'AC13: onex settings get reads the replay to its end and answers the newest revision, a quiet spell does not end the read before a recent record arrives, and set --expect-revision refuses a stale base without publishing -- falsifier: uv run --frozen pytest tests/unit/handlers/settings/test_settings_get_reads_newest_revision.py -q -n 0 --no-cov -p no:cacheprovider fails when get answers an older revision'
+- id: req-omn24028-host-reads-once
+  statement: Every reader of the settings store on a host shares one copy of it, brought to the end of the snapshot topic by position, and readers that ask together read the broker once.
+  acceptance:
+  - id: AC14
+    statement: 'AC14: a settings read reaches the end of the snapshot topic by position with no consumer group, the next read on the host takes only the records since, a hundred reads at once are answered by at most two reads of the log, and a read that did not reach the end raises and never answers an older revision -- falsifier: uv run --frozen pytest tests/unit/handlers/overlay_store/test_host_reads_once_omn24028.py -q -n 0 --no-cov -p no:cacheprovider fails when a read joins a group or answers an older revision'
+- id: req-omn24028-sets-pass-loads
+  statement: A set never waits behind loads and is applied once and in order, and a load nobody has a use for is dropped.
+  acceptance:
+  - id: AC15
+    statement: 'AC15: a set queued behind loads is answered while the first of them is delivered, sets keep their order and each is applied once, a set does not pass a load of its own overlay, a load that is older than the held record or repeats it within the declared period is dropped, and a set that lost its revision to another is built again on what the store then holds -- falsifier: uv run --frozen pytest tests/unit/nodes/node_projection_overlay_store/test_sets_pass_loads_omn24028.py tests/unit/nodes/node_overlay_setting_set/test_setting_set_one_bus.py -q -n 0 --no-cov -p no:cacheprovider fails when a set waits for the loads before it, a repeat is published or a conflict ends the set'
+- id: req-omn24028-set-says-why
+  statement: A set that changes nothing says why and what to do next, and get and list show a setting whose value is the whole document.
+  acceptance:
+  - id: AC16
+    statement: 'AC16: a set that changes nothing says in one sentence why and what to do next, with a different sentence for a login with no write grant (it names the topic), no answer from a settings writer, a revision that moved, and a store that could not be read in time, and get and list show the value of a whole-document setting -- falsifier: uv run --frozen pytest tests/unit/handlers/settings/test_settings_set_says_why_omn24028.py -q -n 0 --no-cov -p no:cacheprovider fails when the command prints only that the setting was not changed'
 evidence_requirements:
 - kind: tests
   description: The projection key tests and the overlay store golden and error chain tests pass at the pushed head.
@@ -49,6 +82,24 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+- id: dod-omn24028-host-reads-once
+  description: 'AC14: the readers of a host share one copy read by position; the tests failed on origin/dev before the change'
+  source: manual
+  binds_ac:
+  - AC14
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/handlers/overlay_store/test_host_reads_once_omn24028.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn24028-sets-pass-loads
+  description: 'AC15: sets are applied before the loads queued ahead of them, once and in order, and repeats are dropped; the tests failed on origin/dev before the change'
+  source: manual
+  binds_ac:
+  - AC15
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_projection_overlay_store/test_sets_pass_loads_omn24028.py tests/unit/nodes/node_overlay_setting_set/test_setting_set_one_bus.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
 - id: dod-omn24028-ac1
   description: 'AC1: the golden test passes at the head; replacing the key with None in the handler turned test_keyed_publish_survives_compaction red (1 failed, 4 passed).'
   source: manual
@@ -135,4 +186,67 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/settings_store/test_host_table_from_store.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn24028-settings-seed-verb
+  description: 'onex settings seed loads each declared overlay default into the store through seed_defaults, keeps a value the store already holds, writes nothing on a second run, and reads the bootstrap file path from the store provision node overlay; the seed tests in test_settings_cli.py fail with no such command on origin/dev'
+  source: manual
+  binds_ac:
+  - AC10
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/settings_store/test_settings_cli.py -q -n 0 --no-cov -p no:cacheprovider -k "seed or one_event_loop"
+    cwd: .
+- id: dod-omn24028-settings-cli-one-event-loop
+  description: 'onex settings list and seed run every store read and the seed on one event loop, so a Valkey-backed store answers more than the first read; the two one_event_loop tests in test_settings_cli.py fail with the bound-to-another-event-loop error when each read opens its own loop'
+  source: manual
+  binds_ac:
+  - AC10
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/settings_store/test_settings_cli.py -q -n 0 --no-cov -p no:cacheprovider -k one_event_loop
+    cwd: .
+- id: dod-omn24028-settings-table-of-record
+  description: 'onex settings get, list and the seed agreement check read the table the projection writes (its snapshot), never Valkey: seed agrees after one run with a Valkey that holds nothing, and a set followed by a get returns the value from the table; the two new tests and the reworked seed tests fail on the pushed parent head with the seed refusing on the settings store'
+  source: manual
+  binds_ac:
+  - AC11
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/settings_store/test_settings_cli.py tests/settings_store/test_bootstrap_seed_idempotent.py -q -n 0 --no-cov -p no:cacheprovider -k "set_then_get or empty_valkey or table_holds_each_default or table_that_lacks"
+    cwd: .
+- id: dod-omn24028-claude-tier-first-record
+  description: 'the first set of a Claude harness tier row on a store with no claude_harness_tiers record creates the document with an empty tiers mapping instead of refusing with SettingParentMissingError; the new test fails on the parent head with that refusal'
+  source: manual
+  binds_ac:
+  - AC11
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_first_record.py -q -n 0 --no-cov -p no:cacheprovider -k claude_tier_first_record
+    cwd: .
+- id: dod-omn24028-store-owned-set-age
+  description: 'a set on goal_scope_ticket_rule with a record 34 hours old succeeds, a set on runtime_contract_hotload past the bound is still refused with LiveRecordStaleError, and the contract keeps the bound on exactly the settings the loader lists; two of the three tests fail on the pushed parent head with LiveRecordStaleError and a missing loader_asserted line'
+  source: manual
+  binds_ac:
+  - AC12
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_store_owned_age.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn24028-settings-get-reads-to-end
+  description: 'onex settings get reads the snapshot topic to its end and answers the newest revision, a pause part way through the replay is not taken for its end, a record time with no offset is read as UTC, and set --expect-revision refuses a stale base without publishing; the positive-control tests show the fixed window answers the older revision'
+  source: manual
+  binds_ac:
+  - AC13
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/handlers/settings/test_settings_get_reads_newest_revision.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn24028-set-says-why
+  description: 'AC16: the real command over the real setter command line ends in each refusal class and prints its own sentence with the next step, never the class name or a broker address, and get and list show a whole-document setting; 7 of the 9 tests fail at the merge base'
+  source: manual
+  binds_ac:
+  - AC16
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/handlers/settings/test_settings_set_says_why_omn24028.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .

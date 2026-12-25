@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-24239
 title: Each open host drift item past its limit gets one owned fix lane
 summary: A new effect node reads the host drift checker's open items, renders each as the FRICTION row the alarm owner responder reads, and starts one lane per cause that no live lane covers, through the remote-lane runner. The runner path, the bounds, the actor and the paths are the node's overlay; the unit that runs it is declared in the registry units installer, so the dispatch command is no longer set by hand.
+delivers:
+- AC35
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -17,6 +19,41 @@ requirements:
     statement: 'AC3: a second pass over the same open item starts no second lane (one dispatch per cause key per window) -- falsifier: the golden chain test fails when the dispatched record is not kept'
   - id: AC4
     statement: 'AC4: integrated: on lab host h053 one open drift item produces a lane placed (or the dry run naming the lane it would place) read from the node''s terminal event -- falsifier: the terminal event for a request on the dev broker names no lane for the open item'
+- id: req-omn24239-review-gateway-store-keys
+  statement: The review gateway counts a catalogued key as present when the machine's declared secret store holds it, not only when the host credential table does.
+  acceptance:
+  - id: AC9
+    statement: 'AC9: gateway_key_values returns the declared store reader on a machine whose overlay declares a store and the host table otherwise -- falsifier: the unit test in tests/unit/nodes/node_claude_review_gateway_effect fails when the declared store is ignored'
+- id: req-omn24239-drift-lane-queue
+  statement: An open drift item becomes one lane queue line per cause key per window, with the queue target and bounds read from a declared overlay.
+  acceptance:
+  - id: AC22
+    statement: 'AC22: an open lab drift item reaches the lane queue as one line per cause key per window with its target declared in an overlay, and a missing overlay is refused -- falsifier: uv run pytest tests/unit/nodes/node_host_drift_check_effect/test_drift_to_lane_queue_omn24239.py -q fails at the merge base and passes on the change'
+- id: req-omn24239-owner-lane-end
+  statement: An open drift item's recorded owner lane is read on each pass, and a lane that never started or ended with the item still open is given its next step.
+  acceptance:
+  - id: AC24
+    statement: 'AC24: an open drift item whose owner lane never started, or ended while the item is still open, gets its next step on the following owner pass, not after the redispatch window: a successor for a lane that never started or ended partial or failed, at most 3 lanes per cause per window, and no further lane plus one MSG naming the decision for a lane that ended blocked -- falsifier: uv run pytest tests/nodes/node_host_drift_owner_dispatch_effect/test_lane_end_omn24239.py -q fails at the merge base and passes on the change'
+- id: req-omn24239-lane-credential-map
+  statement: The bus logins a forwarder reads from one file are written from stored names, by reference, whole or not at all.
+  acceptance:
+  - id: AC27
+    statement: 'AC27: isolated: node_secret_store_effect writes a lane credential map (one entry per declared credential ref with username and password) from stored names a contract binding declares, mode 0600, and its receipt carries names and digests only -- falsifier: uv run pytest tests/unit/nodes/node_secret_store_effect/test_lane_credential_map_omn24239.py -q fails at the merge base, and fails when a value appears in the receipt or one of the stored names is absent and a file is still written'
+- id: req-omn24239-reader-rows-parts
+  statement: A long rows window taken to a file is read in parts, and a part that is not read makes the whole answer unread.
+  acceptance:
+  - id: AC32
+    statement: 'AC32: isolated: with --out, a rows window longer than a part is read as consecutive parts and a failed part answers unreadable -- falsifier: uv run pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_rows_parts_omn24239.py -q fails at the merge base and passes on the change'
+- id: req-omn24239-no-flagged-env-delivery
+  statement: The secret store node declares no env file delivery that writes a file the host drift settings-file check flags.
+  acceptance:
+  - id: AC23
+    statement: 'AC23: the secret store node declares no env file delivery that writes a file the host drift settings-file check flags -- falsifier: uv run pytest tests/unit/nodes/node_secret_store_effect/test_seam_deploy_agent_dev_signing_key.py fails when such a delivery is declared'
+- id: req-omn24239-pinned-tree-check-receipt
+  statement: The pinned tree check run reports, for each branch-installed unit, whether its change has merged, without re-rendering it.
+  acceptance:
+  - id: AC35
+    statement: 'AC35: isolated: the pinned tree tick run with --check names in its receipt each branch installed unit and whether its change has merged, and re-renders nothing -- falsifier: uv run --frozen pytest tests/test_host_reconcile_pinned_trees.py -k check_receipt_names_unit_and_merged -q --no-cov -n 0 fails when the receipt row carries no merged value or check mode re-renders'
 evidence_requirements:
 - kind: tests
   description: The tests of the owner dispatch node and of its installer unit pass.
@@ -26,6 +63,38 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+- id: dod-omn24239-ac23
+  description: The seam check reads the node's contract and refuses a delivery into a flagged file or the retired delivery id, with two failing controls. Red at the merge base, where the contract still declares the delivery.
+  source: manual
+  binds_ac:
+  - AC23
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_secret_store_effect/test_seam_deploy_agent_dev_signing_key.py -q --no-cov -p no:randomly
+- id: dod-omn24239-ac27
+  description: Two credential refs with four stored names become one file at mode 0600 whose content the forwarder's loader shape reads back; the receipt holds names and digests; one absent name, an unusable setting or an undeclared binding writes no file. Red at the merge base, where the operation does not exist.
+  source: manual
+  binds_ac:
+  - AC27
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_secret_store_effect/test_lane_credential_map_omn24239.py -q --no-cov -p no:randomly
+- id: dod-omn24239-ac24
+  description: Over the real ledger query port, a recorded lane with no CLAIM past the bound or a partial or failed TERMINAL gets a successor, at most three per window, and a blocked one gets one message and none.
+  source: manual
+  binds_ac:
+  - AC24
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_drift_owner_dispatch_effect/test_lane_end_omn24239.py -n 0 --no-cov -q
+- id: dod-omn24239-ac22
+  description: An open item becomes one line the queue's intake accepts, a second pass inside the window adds none, a dry run writes nothing, and an absent settings-store overlay record or queue target is refused.
+  source: manual
+  binds_ac:
+  - AC22
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_host_drift_check_effect/test_drift_to_lane_queue_omn24239.py -n 0 --no-cov -q
 - id: dod-omn24239-ac1
   description: Two open items past the bound with no covering lane start two lanes; an item below the bound, an excluded kind and a covered cause start none.
   source: manual
@@ -74,6 +143,14 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_host_drift_owner_dispatch_effect/test_store_environment.py tests/nodes/node_host_installer_registry_units/test_host_drift_owner_dispatch_unit.py -n 0 --no-cov -q
+- id: dod-omn24239-ledger-read-timeout
+  description: The live-lane read asks for open claims once, sends the typed request on stdin with the caller's deadline, and passes the overlay's timeout as the command bound; a read the bus bound ended is named as a timeout. The new cases fail on the previous adapter.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_drift_owner_dispatch_effect/test_runtime_adapters.py -n 0 --no-cov -q
 - id: dod-omn24239-integration-proof
   description: Run the owner dispatch node's tests on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
   source: manual
@@ -81,3 +158,122 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24239 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_drift_owner_dispatch_effect -q --no-cov
+- id: dod-omn24239-outbox-settle
+  description: The settle node tests pass, the settle cases failing at the merge base where the node does not exist.
+  source: manual
+  binds_ac:
+  - AC5
+  - AC6
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_ledger_outbox_settle_effect -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn24239-outbox-settle-entry
+  description: The settle node runs through its entry point with a supplied sender, and the publisher adapter answers the publisher's receipt.
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_ledger_outbox_settle_effect/test_main_outbox_settle.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn24239-outbox-settle-auto-wired
+  description: The settle handler is built with no argument by the runtime (the publisher comes from the request's publisher_argv), the auto-wire test passes, and a handler built with no sender runs a settle; the added tests fail on the previous head where the sender was required.
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_ledger_outbox_settle_effect tests/unit/contracts/test_every_node_auto_wires_in_process_omn17427.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn24239-deleted-criteria-retired
+  description: 'The ticket carries AC1 to AC4 only; AC5 to AC8 were deleted from it. This item carries the typed retirement of every binding to them, and its test checks that the contract retires exactly those and that the settle node tests it keeps still run.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/contracts/test_omn24239_deleted_criteria_retired.py tests/nodes/node_ledger_outbox_settle_effect -q --no-cov -n 0 -p no:cacheprovider
+    cwd: .
+  supersedes_ac_binding:
+  - item: dod-omn24239-outbox-settle
+    label: AC5
+    reason_kind: no_longer_applicable
+    reason: 'OMN-24239 carries no AC5 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-rebind6303-1710c
+    retired_at: '2026-12-07T17:30:00Z'
+  - item: dod-omn24239-outbox-settle
+    label: AC6
+    reason_kind: no_longer_applicable
+    reason: 'OMN-24239 carries no AC6 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-rebind6303-1710c
+    retired_at: '2026-12-07T17:30:00Z'
+  - item: dod-omn24239-outbox-settle
+    label: AC7
+    reason_kind: no_longer_applicable
+    reason: 'OMN-24239 carries no AC7 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-rebind6303-1710c
+    retired_at: '2026-12-07T17:30:00Z'
+  - item: dod-omn24239-outbox-settle-entry
+    label: AC8
+    reason_kind: no_longer_applicable
+    reason: 'OMN-24239 carries no AC8 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-rebind6303-1710c
+    retired_at: '2026-12-07T17:30:00Z'
+  - item: dod-omn24239-outbox-settle-auto-wired
+    label: AC8
+    reason_kind: no_longer_applicable
+    reason: 'OMN-24239 carries no AC8 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-rebind6303-1710c
+    retired_at: '2026-12-07T17:30:00Z'
+- id: dod-omn24239-review-gateway-store-keys
+  description: The review gateway reads a catalogued key's presence from the machine's declared secret store when its overlay declares one, and from the host table otherwise; the new unit test fails when gateway_key_values ignores the declared store.
+  source: manual
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_claude_review_gateway_effect/test_review_gateway_key_values_omn24239.py -q --no-cov -n 0 -p no:cacheprovider
+    cwd: .
+- id: dod-omn24239-gateway-keys-integration-proof
+  description: Run the review gateway key-values test on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24239-gateway --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_claude_review_gateway_effect/test_review_gateway_key_values_omn24239.py -q --no-cov -n 0
+- id: dod-omn24239-c15-c28-probe-settings
+  description: The c15 and c28 check ticks read their required inputs (probe url, tenant, compose project, base url) from the settings store and exit 3 naming a missing setting; the changed tick tests fail at the merge base where the ticks read the environment.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/test_golden_chain_c15_check_trigger_effect.py tests/test_golden_chain_c28_check_trigger_effect.py tests/unit/nodes/node_c15_check_trigger_effect tests/unit/nodes/node_c28_check_trigger_effect -q --no-cov -n 0 -p no:cacheprovider
+    cwd: .
+- id: dod-omn24239-c15-c28-integration-proof
+  description: Run the c15 and c28 check trigger tests on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24239-c15-c28 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_golden_chain_c15_check_trigger_effect.py tests/test_golden_chain_c28_check_trigger_effect.py tests/unit/nodes/node_c15_check_trigger_effect tests/unit/nodes/node_c28_check_trigger_effect -q --no-cov -n 0
+- id: dod-omn24239-reader-rows-parts
+  description: The reader takes a rows window longer than a part to a file as consecutive parts, asks a failed part again and answers unreadable when it still is not read; a read without --out is unchanged. The new cases fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC32
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_rows_parts_omn24239.py -q --no-cov -n 0 -p no:cacheprovider
+    cwd: .
+- id: dod-omn24239-pinned-tree-check-receipt
+  description: The tick run with --check on a merged and on an unmerged branch install names the unit and the merged value in its receipt and starts no re-render. Both cases fail when the receipt row's merged value is removed.
+  source: manual
+  binds_ac:
+  - AC35
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/test_host_reconcile_pinned_trees.py -k check_receipt_names_unit_and_merged -q --no-cov -n 0 -p no:cacheprovider
+    cwd: .

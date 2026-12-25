@@ -1,0 +1,91 @@
+---
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Lab Dev Build Decision Compute (OMN-27641)
+#
+# Pure decision: handle(ModelLabDevBuildDecisionRequest) -> ModelLabDevBuildDecisionResult. The lab dev build CronJob
+# reads the dev head and the registry (omnimarket.nodes.node_lab_dev_build_decision_compute.runtime_lab_dev_build_decide), asks this decision, and builds
+# what it says in the lab cluster. The lab rollout node then rolls the lab dev namespace to the tag the build pushed.
+name: node_lab_dev_build_decision_compute
+contract_name: node_lab_dev_build_decision_compute
+node_name: node_lab_dev_build_decision_compute
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: compute
+lifecycle: experimental
+runtime_profiles: [main]
+
+description: >
+  Decides the lab dev build. Input: the omnimarket dev head, the pinned commits still in force, the infra runtime base
+  tag, the newest build of ours (head, pinned commits, base) and the onex-api tags, plus now. Output: build, skip or
+  hold, why, and the tag a build is pushed under (a stamp and the head's first 8 hex, the shape the lab rollout
+  ranks). No clock read, no state, no I/O.
+
+handler:
+  module: omnimarket.nodes.node_lab_dev_build_decision_compute.handlers.handler_lab_dev_build_decision
+  class: HandlerLabDevBuildDecision
+  input_model: omnimarket.models.lab_dev_build.model_lab_dev_build_decision.ModelLabDevBuildDecisionRequest
+
+handler_routing:
+  routing_strategy: payload_type_match
+  handlers:
+    - handler:
+        name: HandlerLabDevBuildDecision
+        module: omnimarket.nodes.node_lab_dev_build_decision_compute.handlers.handler_lab_dev_build_decision
+      event_model: omnimarket.models.lab_dev_build.model_lab_dev_build_decision.ModelLabDevBuildDecisionRequest
+      event_type: lab-dev-build.decide
+      operation: lab_dev_build.decide
+      message_category: command
+      topic: onex.cmd.omnimarket.lab-dev-build-decide.v1
+
+input_model:
+  name: ModelLabDevBuildDecisionRequest
+  module: omnimarket.models.lab_dev_build.model_lab_dev_build_decision
+  description: The dev head, the pinned commits, the registry reading and now.
+output_model:
+  name: ModelLabDevBuildDecisionResult
+  module: omnimarket.models.lab_dev_build.model_lab_dev_build_decision
+  description: Build, skip or hold, why, and the tag a build is pushed under.
+
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 1000
+
+input_subscriptions:
+  - topic: "onex.cmd.omnimarket.lab-dev-build-decide.v1"
+    operation: "lab_dev_build.decide"
+
+terminal_event: onex.evt.omnimarket.lab-dev-build-decided.v1
+
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.lab-dev-build-decide.v1
+  publish_topics:
+    - onex.evt.omnimarket.lab-dev-build-decided.v1
+
+runtime_dispatch:
+  command_topic: "onex.cmd.omnimarket.lab-dev-build-decide.v1"
+  terminal_events:
+    success: "onex.evt.omnimarket.lab-dev-build-decided.v1"
+  external_trigger: true
+  on_demand:
+    command: python -m omnimarket.nodes.node_lab_dev_build_decision_compute.runtime_lab_dev_build_decide --git-url <upload-pack address> --branch <branch> --registry-url <registry> --runtime-repository <repository> --api-repository <repository> --extras-file <path> --out <path> --timeout-seconds <seconds>
+    owner: OmniNode Platform Team
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-dev-build-decide.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-dev-build-decide.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-dev-build-decided.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-dev-build-decided.v1, operation: DESCRIBE}
+
+metadata:
+  description: "Pure decision of the lab dev build"
+  author: "OmniNode Team"
+  license: MIT
+  created: "2026-12-19"
+  tags: [compute, build, lab, pure]
+  related_tickets: ["OMN-27641"]

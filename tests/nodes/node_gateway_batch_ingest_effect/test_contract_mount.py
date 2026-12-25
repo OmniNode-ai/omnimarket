@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 from pathlib import Path
 from typing import Any
@@ -66,15 +67,23 @@ def test_contract_mount_is_the_only_serving_path() -> None:
     assert contract["event_bus"]["subscribe_topics"] == []
 
 
-def test_contract_mount_publishes_exactly_the_two_canonical_topics() -> None:
-    assert _contract()["event_bus"]["publish_topics"] == [
-        "onex.evt.omnimarket.pool-usage-verdict-evaluated.v1",
-        "onex.evt.omniclaude.tool-executed.v1",
-    ]
-    assert [e["topic"] for e in _contract()["published_events"]] == [
-        "onex.evt.omnimarket.pool-usage-verdict-evaluated.v1",
-        "onex.evt.omniclaude.tool-executed.v1",
-    ]
+_CANONICAL_TOPICS = [
+    "onex.evt.omnimarket.pool-usage-verdict-evaluated.v1",
+    "onex.evt.omniclaude.tool-executed.v1",
+    # OMN-27910: a local runtime's delegation terminals.
+    "onex.evt.omnibase-infra.delegation-completed.v1",
+    "onex.evt.omnibase-infra.delegation-failed.v1",
+    # OMN-28107: a tenant machine's answer to an addressed inference request.
+    "onex.evt.omnibase-infra.inference-response.v1",
+    "onex.evt.omnibase-infra.inference-response-failed.v1",
+    # OMN-28206: the liveness event the same machine sends first.
+    "onex.evt.omnibase-infra.gateway-heartbeat.v1",
+]
+
+
+def test_contract_mount_publishes_exactly_the_canonical_topics() -> None:
+    assert _contract()["event_bus"]["publish_topics"] == _CANONICAL_TOPICS
+    assert [e["topic"] for e in _contract()["published_events"]] == _CANONICAL_TOPICS
 
 
 def test_contract_mount_binds_the_handler_by_name_and_module() -> None:
@@ -101,17 +110,15 @@ def test_contract_mount_the_example_overlay_validates_against_the_model() -> Non
     assert overlay.limits.chunk_headroom_bytes > asgi.mount_ceiling()[1]
 
 
-def test_contract_mount_factory_builds_the_app_from_the_overlay_file(
+def test_contract_mount_factory_builds_the_app_from_the_settings_store(
     tmp_path: Path,
 ) -> None:
     document = overlay_document(
         chunk_headroom_bytes=asgi.mount_ceiling()[1] + 1, max_inflight_bytes=8_000_000
     )
-    path = tmp_path / "overlay.yaml"
-    path.write_text(yaml.safe_dump(document), encoding="utf-8")
-    environ = {"GATEWAY_BATCH_INGEST_OVERLAY_FILE": str(path)}
-    assert load_overlay(environ).kafka.lane == "dev"
-    app = asgi.create_app(environ=environ)
+    environ: dict[str, str] = {}
+    assert load_overlay(environ, explicit=document).kafka.lane == "dev"
+    app = asgi.create_app(overlay=ModelBatchIngestOverlay.model_validate(document))
     assert isinstance(app, asgi.BatchIngestApp)
 
 
@@ -138,3 +145,36 @@ async def test_overlay_bounds_move_the_refusal_point_with_no_code_change(
     assert result.status == status
     if status == 422:
         assert result.body["error"] == "batch-too-large"
+
+
+def test_contract_mount_without_an_overlay_boots_and_answers_503(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path))
+    app = asgi.create_app()
+    assert isinstance(app, asgi.UnconfiguredApp)
+
+    sent: list[dict[str, object]] = []
+    queue = [{"type": "lifespan.startup"}, {"type": "lifespan.shutdown"}]
+
+    async def receive() -> dict[str, object]:
+        return queue.pop(0)
+
+    async def send(message: dict[str, object]) -> None:
+        sent.append(message)
+
+    async def http_receive() -> dict[str, object]:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def run() -> None:
+        await app({"type": "lifespan"}, receive, send)
+        await app(
+            {"type": "http", "path": "/v1/gateway/batch-ingest"}, http_receive, send
+        )
+
+    asyncio.run(run())
+    assert [m["type"] for m in sent[:2]] == [
+        "lifespan.startup.complete",
+        "lifespan.shutdown.complete",
+    ]
+    assert sent[2]["status"] == 503

@@ -101,6 +101,8 @@ def test_per_attempt_secret_ref_on_the_local_rung_entry() -> None:
         endpoint_ref="https://openrouter.invalid/api/v1",
         tier=None,
         routing_tier=None,
+        # OMN-27099: the resolved backend's ordered key names (a single key here).
+        credential_refs=(),
     )
     result = SimpleNamespace(
         actual_cost_usd=0.0,
@@ -110,6 +112,9 @@ def test_per_attempt_secret_ref_on_the_local_rung_entry() -> None:
         http_status=500,
         provider_code=None,
         secret_ref=X,
+        # OMN-27099: a single-key call tried no key slots.
+        credential_slot=None,
+        credential_slots_tried=(),
     )
     entry = _local_rung_attempt(
         cast(Any, backend),

@@ -47,7 +47,8 @@ def grade_c30_dashboard(
         present=obs.token_in_store,
         detail="the dashboard's session token is in the local credential store"
         if obs.token_in_store
-        else TOKEN_UNLEARNABLE,
+        else TOKEN_UNLEARNABLE
+        + (f" ({obs.token_unread_cause})" if obs.token_unread_cause else ""),
     )
     if not obs.token_in_store:
         return (), (learnable,)

@@ -10,15 +10,27 @@ day green without waiting for the file to roll.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import asyncio
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from omnimarket.handlers.work_ledger_daily_receipt import (
+    ProtocolDayRows,
+    load_daily_receipt_config,
+    read_daily_receipt_row,
+    receipt_window,
+)
+from omnimarket.models.secret_store.model_secret_resolution_error import (
+    SecretResolutionError,
+)
 from omnimarket.nodes.node_friction_rollup_tick_effect.protocols.protocol_ledger_appender import (
     ProtocolLedgerAppender,
     SubprocessLedgerAppender,
 )
 from omnimarket.nodes.node_work_ledger_parity_receipt_effect.handlers.parity_receipt_core import (
     build_dsn,
+    newest_verb_cell,
     receipt_day,
     receipt_owed,
     row_pattern,
@@ -27,6 +39,10 @@ from omnimarket.nodes.node_work_ledger_parity_receipt_effect.models.model_parity
     ModelParityReceiptRequest,
     ModelParityReceiptResult,
     ModelParityReceiptSettings,
+)
+from omnimarket.nodes.node_work_ledger_parity_receipt_effect.protocols.protocol_dsn_source import (
+    ProtocolDsnSource,
+    StoreDsnSource,
 )
 from omnimarket.nodes.node_work_ledger_parity_receipt_effect.protocols.protocol_parity_check import (
     ProtocolParityCheck,
@@ -68,6 +84,26 @@ def _result(
     )
 
 
+def _daily_result(
+    state: str, day: str = "", error: str = "", row: str = ""
+) -> ModelParityReceiptResult:
+    failed = state in ("NOT-CONFIGURED", "FAILED")
+    line = f"daily topic receipt: {state}" + (f" day={day}" if day else "")
+    if error:
+        line += f": {error}"
+    return ModelParityReceiptResult.model_validate(
+        {
+            "status": "failure" if failed else "success",
+            "exit_code": 1 if failed else 0,
+            "state": state,
+            "day": day,
+            "receipt_row": row,
+            "log_line": line,
+            "error_message": error,
+        }
+    )
+
+
 class HandlerParityReceipt:
     """Write the owed receipt; the runner, the appender and the settings can be injected."""
 
@@ -76,7 +112,11 @@ class HandlerParityReceipt:
         runner: ProtocolParityCheck | None = None,
         appender: ProtocolLedgerAppender | None = None,
         settings: ModelParityReceiptSettings | None = None,
+        dsn_source: ProtocolDsnSource | None = None,
     ) -> None:
+        self._dsn_source: ProtocolDsnSource = (
+            dsn_source if dsn_source is not None else StoreDsnSource()
+        )
         self._settings = (
             settings if settings is not None else load_settings(DEFAULT_OVERLAY)
         )
@@ -124,8 +164,6 @@ class HandlerParityReceipt:
             name
             for name, value in (
                 ("parity_python", request.parity_python),
-                ("dsn_overlay_path", request.dsn_overlay_path),
-                ("dsn_env_file", request.dsn_env_file),
                 ("pg_port", request.pg_port),
             )
             if not value
@@ -136,13 +174,12 @@ class HandlerParityReceipt:
             )
         try:
             dsn = build_dsn(
-                Path(request.dsn_overlay_path).read_text(encoding="utf-8"),
-                Path(request.dsn_env_file).read_text(encoding="utf-8"),
-                request.host_environment,
+                self._dsn_source.document(settings),
+                self._dsn_source.fetch_secret,
                 int(request.pg_port),
                 settings,
             )
-        except (OSError, KeyError, ValueError) as exc:
+        except (OSError, KeyError, ValueError, SecretResolutionError) as exc:
             return _result(
                 "FAILED", day, owed,
                 error=f"cannot build the projection DSN: {type(exc).__name__}: {exc}",
@@ -183,3 +220,76 @@ class HandlerParityReceipt:
                 error=f"onex-ledger refused the receipt ({outcome.detail})",
             )  # fmt: skip
         return _result("APPENDED", day, owed, row=lines[0])
+
+    def write_daily_receipt(
+        self,
+        request: ModelParityReceiptRequest,
+        day_rows: Callable[[str], ProtocolDayRows],
+    ) -> ModelParityReceiptResult:
+        """Append the previous day's table-to-topic receipt when it is owed (OMN-23153).
+
+        Owed once the work-ledger contract's window has closed and the day's parity receipt, which carries the
+        verb comparison, is in the ledger. Written once: the input is frozen at the close.
+        """
+        settings = self._settings
+        config = load_daily_receipt_config()
+        try:
+            now = (
+                datetime.fromisoformat(request.now.replace("Z", "+00:00"))
+                if request.now
+                else datetime.now(UTC)
+            )
+        except ValueError as exc:
+            return _daily_result("FAILED", error=f"cannot read now: {exc}")
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=UTC)
+        day = (now.astimezone(UTC).date() - timedelta(days=1)).isoformat()
+        if now < receipt_window(day, config)[2]:
+            return _daily_result("NOT-YET", day)
+        ledger = Path(request.ledger_path)
+        try:
+            text = ledger.read_text(encoding="utf-8")
+        except OSError as exc:
+            return _daily_result("FAILED", day, error=f"cannot read the ledger: {exc}")
+        written = row_pattern(config.lane)
+        if any(
+            (found := written.match(line)) and found.group("day") == day
+            for line in text.splitlines()
+        ):
+            return _daily_result("PRESENT", day)
+        verbs = newest_verb_cell(text, settings.lane, day)
+        if verbs is None:
+            return _daily_result("NOT-YET", day)
+        if request.dry_run:
+            return _daily_result("DRY-RUN", day)
+        if not request.parity_python or not request.pg_port:
+            return _daily_result(
+                "NOT-CONFIGURED", day, error="parity_python or pg_port unset"
+            )
+        try:
+            dsn = build_dsn(
+                self._dsn_source.document(settings),
+                self._dsn_source.fetch_secret,
+                int(request.pg_port),
+                settings,
+            )
+        except (OSError, KeyError, ValueError, SecretResolutionError) as exc:
+            return _daily_result(
+                "FAILED", day,
+                error=f"cannot build the projection DSN: {type(exc).__name__}: {exc}",
+            )  # fmt: skip
+        try:
+            row = asyncio.run(read_daily_receipt_row(day, day_rows(dsn), verbs, now))
+        except Exception as exc:
+            # driver and broker errors are their own hierarchies; any of them means no receipt
+            return _daily_result(
+                "FAILED", day,
+                error=f"daily receipt was not read: {type(exc).__name__}: {str(exc)[:300]}",
+            )  # fmt: skip
+        outcome = self._appender.append(ledger, row)
+        if not outcome.ok:
+            return _daily_result(
+                "FAILED", day,
+                error=f"onex-ledger refused the receipt ({outcome.detail})",
+            )  # fmt: skip
+        return _daily_result("APPENDED", day, row=row)

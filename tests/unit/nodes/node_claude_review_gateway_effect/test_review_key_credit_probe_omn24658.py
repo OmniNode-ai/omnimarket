@@ -113,7 +113,7 @@ async def test_probe_reads_every_bound_key_and_names_none_by_reference() -> None
         ("key-c", "refused"),
         ("key-d", "unreachable"),
     ]
-    assert all(request.max_tokens == 1 for request in call.calls)
+    assert all(request.max_tokens == 16 for request in call.calls)
     text = repr(states)
     assert str(_row("key-a")["api_key_ref"]) not in text
     assert _value(str(_row("key-a")["api_key_ref"])) not in text
@@ -562,7 +562,7 @@ def test_no_source_file_the_probe_touches_passes_event_bus_none() -> None:
 
 def test_the_probe_token_budget_is_declared_in_the_node_contract() -> None:
     contract = yaml.safe_load((_PROBE_NODE / "contract.yaml").read_text("utf-8"))
-    assert contract["config"]["probe"]["max_tokens"] == 1
+    assert contract["config"]["probe"]["max_tokens"] == 16
     assert load_probe_config().max_tokens == contract["config"]["probe"]["max_tokens"]
     source = (_PROBE_NODE / "handlers/handler_review_key_credit_probe.py").read_text(
         "utf-8"
@@ -622,3 +622,8 @@ async def test_the_handler_result_counts_the_flips_it_wrote(tmp_path: Path) -> N
     )
     assert second.flips_written == 1
     assert second.states == (("key-a", "out_of_credit"),)
+
+
+def test_the_probe_budget_leaves_room_for_a_fable_reply_omn27099() -> None:
+    """A 1-token budget made claude-fable-5-2 answer 200 with empty content (read as unreachable)."""
+    assert load_probe_config().max_tokens >= 8

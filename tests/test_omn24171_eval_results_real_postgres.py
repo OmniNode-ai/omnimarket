@@ -342,6 +342,7 @@ async def test_a_judged_delivery_with_no_judge_run_id_writes_no_row_and_reaches_
         refused = await deliver_judged(recorded_judged_render_result())
         assert refused["dlq_routed"] == 1
         assert [r["reason"] for r in refused["refused"]] == ["invalid_event"]
+        assert "judge_run_id" in refused["refused"][0]["detail"]
         assert (await _counts(db))["eval_item_scores"] == 0
         assert [topic for topic, _ in published] == [
             "onex.dlq.omnimarket.projection-eval-results-malformed.v1"
@@ -514,3 +515,32 @@ async def test_omn26152_a_tick_inside_the_interval_opens_no_pool_and_a_publishin
             )
             assert inside["snapshot"] == {"published": False, "reason": "interval"}
         assert connects == ["connect"]
+
+
+@pytest.mark.integration
+async def test_omn27523_a_recorded_tick_with_a_slug_tenant_stamp_republishes_on_a_real_schema() -> (
+    None
+):
+    """The recorded tick carries the house slug as its tenant stamp; it republishes and raises nothing."""
+    tick = json.loads(
+        (
+            Path(__file__).parent
+            / "fixtures/eval_results/runtime_tick_house_tenant_stamp.json"
+        ).read_text()
+    )["payload"]
+    async with _migrated_schema() as (db, _admin):
+        writer = EvalResultsProjectionWriter(overlay=overlay(), clock=lambda: at(100))
+        cast(Any, writer)._db = db
+        published: list[tuple[str, dict[str, Any]]] = []
+
+        async def publish(topic: str, value: bytes) -> None:
+            published.append((topic, json.loads(value)))
+
+        writer._publish_fn = publish
+        outcome = await writer._project(
+            TOPIC_TICK,
+            tick,
+            MessageMeta(partition=0, offset=0, fallback_id="", topic=TOPIC_TICK),
+        )
+        assert outcome["snapshot"]["published"] is True
+        assert len(published) == 1

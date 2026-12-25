@@ -33,6 +33,7 @@ name: PyPI Pin Resolvability
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   merge_group:
   schedule:
     # 06:23 UTC daily, off the hour and before the 07:11 release train.
@@ -46,8 +47,12 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  UV_VERSION: "0.8.3"
+
 jobs:
   pin-resolvability:
+    if: ${{ !github.event.pull_request.draft }}
     name: pypi-pin-resolvability
     # OMNI_RUNNER_SELECTOR_V1 - trusted CI defaults to ubuntu-latest;
     # public forks default to ubuntu-latest. The untrusted test is the FORK
@@ -96,6 +101,7 @@ jobs:
         if: steps.scope.outputs.applies == 'true'
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
         with:
+          version: ${{ env.UV_VERSION }}
           python-version: '3.12'
 
       - name: Build the wheel this change would release

@@ -13,17 +13,31 @@ import shutil
 import stat
 import subprocess
 import sys
+from importlib.util import find_spec
 from pathlib import Path
 
-HOOK_NAME = "pre-push"
-LEGACY_HOOK_RELATIVE_PATH = Path("scripts/hooks/prepush_smart_tests.sh")
 BOOTSTRAP_MARKER = "OMN-17461 worktree-aware immutable pre-push bootstrap"
-ADAPTER_NAME = "prepush_snapshot_adapter.py"
-ADAPTER_SHA256 = hashlib.sha256(
-    Path(__file__).with_name(ADAPTER_NAME).read_bytes()
-).hexdigest()
-_CACHE_ENV = "PREPUSH_SNAPSHOT_CACHE_ROOT"
+if __name__ == "__main__" and sys.argv[1:2] == ["--prepare"]:
+    git = subprocess.run(["git", "rev-parse", "--git-common-dir"], capture_output=True)
+    hook = Path(os.fsdecode(git.stdout.strip())) / "hooks" / "pre-push"
+    if git.returncode == 0 and BOOTSTRAP_MARKER.encode() not in (
+        hook.read_bytes() if hook.is_file() else b""
+    ):
+        sys.exit(print("skipped: the installed pre-push hook is not the bootstrap"))
+if __name__ == "__main__" and find_spec("omnimarket") is None:
+    uv = None if "ONEX_INSTALLER_REEXEC" in os.environ else shutil.which("uv")
+    uv = uv or sys.exit("ERROR: omnimarket is not importable and uv cannot run it")
+    argv = [uv, "run", "--frozen", "python", __file__, *sys.argv[1:]]
+    os.execve(uv, argv, {**os.environ, "ONEX_INSTALLER_REEXEC": "1"})
 
+LEGACY_HOOK_RELATIVE_PATH = Path("scripts/hooks/prepush_smart_tests.sh")
+LANDING_MARKER = "OMN-26868"
+ADAPTER_NAME = "prepush_snapshot_adapter.py"
+ADAPTER_MARKER = (
+    "Mechanical helper installed beside the shared immutable pre-push hook."
+)
+ADAPTER_SOURCE = Path(__file__).with_name(ADAPTER_NAME)
+ADAPTER_SHA256 = hashlib.sha256(ADAPTER_SOURCE.read_bytes()).hexdigest()
 BOOTSTRAP = """#!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2025 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
@@ -146,11 +160,7 @@ def _git(args: list[str], cwd: Path) -> str:
 
 def common_hook_path(*, cwd: Path) -> Path:
     common = Path(_git(["rev-parse", "--git-common-dir"], cwd))
-    return (
-        (common if common.is_absolute() else (cwd / common).resolve())
-        / "hooks"
-        / HOOK_NAME
-    )
+    return (cwd / common).resolve() / "hooks" / "pre-push"
 
 
 def _main_worktree(cwd: Path) -> Path:
@@ -176,28 +186,22 @@ def _atomic_write(path: Path, content: bytes, mode: int) -> None:
     os.replace(temporary, path)
 
 
-def _adapter_source() -> Path:
-    return Path(__file__).with_name(ADAPTER_NAME)
-
-
-def _replaceable_adapter(path: Path) -> bool:
-    return not path.exists() or (
-        not path.is_symlink() and path.read_bytes() == _adapter_source().read_bytes()
-    )
-
-
 def install(*, cwd: Path) -> Path:
     root = Path(_git(["rev-parse", "--show-toplevel"], cwd)).resolve()
     path = common_hook_path(cwd=root)
+    if path.is_file() and LANDING_MARKER in path.read_text(errors="replace"):
+        raise HookInstallError(
+            f"the landing step owns {path}; nothing is to be installed or deleted"
+        )
     if not _replaceable(path, root):
         raise HookInstallError(f"refusing to replace unknown common hook {path}")
-    adapter_path = path.with_name(ADAPTER_NAME)
-    if not _replaceable_adapter(adapter_path):
-        raise HookInstallError(
-            f"refusing to replace unknown snapshot adapter {adapter_path}"
-        )
+    dest = path.with_name(ADAPTER_NAME)
+    if dest.exists() and (
+        dest.is_symlink() or ADAPTER_MARKER not in dest.read_text(errors="replace")
+    ):
+        raise HookInstallError(f"refusing to replace unknown snapshot adapter {dest}")
     path.parent.mkdir(parents=True, exist_ok=True)
-    _atomic_write(adapter_path, _adapter_source().read_bytes(), 0o755)
+    _atomic_write(dest, ADAPTER_SOURCE.read_bytes(), 0o755)
     _atomic_write(path, BOOTSTRAP.encode(), 0o755)
     return path
 
@@ -208,7 +212,7 @@ def check_installation(*, cwd: Path) -> tuple[bool, str]:
     adapter_path = path.with_name(ADAPTER_NAME)
     try:
         text = path.read_text(encoding="utf-8")
-        adapter_matches = adapter_path.read_bytes() == _adapter_source().read_bytes()
+        adapter_matches = adapter_path.read_bytes() == ADAPTER_SOURCE.read_bytes()
     except OSError as exc:
         return False, str(exc)
     return (
@@ -220,29 +224,10 @@ def check_installation(*, cwd: Path) -> tuple[bool, str]:
     )
 
 
-def _cache_root() -> Path:
-    return Path(
-        os.environ.get(_CACHE_ENV, Path.home() / ".cache/onex/prepush-snapshots")
-    ).expanduser()
-
-
-def _lock_hash(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def _scrubbed_env() -> dict[str, str]:
-    env = dict(os.environ)
-    for name in (
-        "PYTHONPATH",
-        "PYTHONHOME",
-        "VIRTUAL_ENV",
-        "CONDA_PREFIX",
-        "CONDA_DEFAULT_ENV",
-        "UV_NO_SYNC",
-        "UV_PROJECT_ENVIRONMENT",
-    ):
-        env.pop(name, None)
-    return env
+    drop = {"PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "CONDA_PREFIX"}
+    drop |= {"CONDA_DEFAULT_ENV", "UV_NO_SYNC", "UV_PROJECT_ENVIRONMENT"}
+    return {k: v for k, v in os.environ.items() if k not in drop}
 
 
 def _output(command: list[str]) -> str:
@@ -261,17 +246,10 @@ def _precommit_python() -> str:
         first_line = Path(precommit).read_text(encoding="utf-8").splitlines()[0]
         if first_line.startswith("#!"):
             candidates.insert(0, first_line.removeprefix("#!"))
-    for candidate in candidates:
-        if (
-            candidate
-            and subprocess.run(
-                [candidate, "-c", "import pre_commit"], env=_scrubbed_env(), check=False
-            ).returncode
-            == 0
-        ):
-            # A virtualenv launcher is commonly a symlink to a base interpreter.
-            # Resolving it discards the virtualenv's site-packages, including the
-            # locked pre-commit installation this adapter must use.
+    for candidate in filter(None, candidates):
+        if not subprocess.run(
+            [candidate, "-c", "import pre_commit"], env=_scrubbed_env(), check=False
+        ).returncode:
             return candidate
     raise HookInstallError("pre-commit interpreter is unavailable for preparation")
 
@@ -290,8 +268,10 @@ def _manifest_data(*, tree: Path, local_sha: str, venv: Path) -> dict[str, str]:
         raise HookInstallError("prepared interpreter identity is unavailable")
     precommit_python = _precommit_python()
     return {
-        "config_sha256": _lock_hash(tree / ".pre-commit-config.yaml"),
-        "lock_sha256": _lock_hash(tree / "uv.lock"),
+        "config_sha256": hashlib.sha256(
+            (tree / ".pre-commit-config.yaml").read_bytes()
+        ).hexdigest(),
+        "lock_sha256": hashlib.sha256((tree / "uv.lock").read_bytes()).hexdigest(),
         "platform": platform_name,
         "policy": "uv-sync-frozen-offline-no-editable-v1",
         "pre_commit_python": precommit_python,
@@ -311,9 +291,11 @@ def _manifest_data(*, tree: Path, local_sha: str, venv: Path) -> dict[str, str]:
 
 
 def prepare(*, cwd: Path, local_sha: str) -> Path:
+    import omnimarket.nodes.node_prepush_snapshot_prune_effect as pruner
+
     root = Path(_git(["rev-parse", "--show-toplevel"], cwd)).resolve()
     _git(["cat-file", "-e", f"{local_sha}^{{commit}}"], root)
-    entry = _cache_root() / local_sha
+    entry = pruner.cache_root() / local_sha
     tree, venv, manifest = entry / "tree", entry / "venv", entry / "manifest.json"
     if manifest.exists():
         try:
@@ -334,31 +316,14 @@ def prepare(*, cwd: Path, local_sha: str) -> Path:
     entry.parent.mkdir(parents=True, exist_ok=True)
     try:
         _git(["worktree", "add", "--detach", str(tree), local_sha], root)
-        env = _scrubbed_env()
-        env["UV_PROJECT_ENVIRONMENT"] = str(venv)
-        env["UV_OFFLINE"] = "1"
-        result = subprocess.run(
-            [
-                str(Path(shutil.which("uv") or "uv").resolve()),
-                "sync",
-                "--frozen",
-                "--offline",
-                "--no-editable",
-                "--project",
-                str(tree),
-            ],
-            cwd=tree,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
+        request = pruner.ModelPrepushSnapshotEnvRequest(
+            tree=str(tree),
+            entry=str(entry),
+            uv=str(Path(shutil.which("uv") or "uv").resolve()),
         )
-        if result.returncode:
-            raise HookInstallError(
-                f"offline target-lock preparation failed: {(result.stderr or result.stdout).strip()[:500]}"
-            )
-        if not (venv / "bin/python").is_file():
-            raise HookInstallError("offline preparation produced no interpreter")
+        env_handler = pruner.HandlerPrepushSnapshotEnv()
+        if error := env_handler.handle(request).error:
+            raise HookInstallError(f"offline target-lock preparation failed: {error}")
         manifest.write_text(
             json.dumps(
                 _manifest_data(tree=tree, local_sha=local_sha, venv=venv),
@@ -367,6 +332,7 @@ def prepare(*, cwd: Path, local_sha: str) -> Path:
             + "\n",
             encoding="utf-8",
         )
+        pruner.prune_cache(cache_root=entry.parent, keep_entry=entry, root=root)
         return entry
     except Exception:
         subprocess.run(

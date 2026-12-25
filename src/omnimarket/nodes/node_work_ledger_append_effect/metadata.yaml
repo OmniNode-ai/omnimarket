@@ -18,7 +18,9 @@ capabilities:
   requires_secrets: false
   requires_docker: false
   side_effect_class: write
-dependencies: []
+dependencies:
+  - "asyncpg>=0.30.0"
+  - "click>=8.1.0"
 authors: ["OmniNode Platform Team"]
 license: "MIT"
 tags: ["effect", "work-ledger", "relay-admission"]

@@ -1,0 +1,50 @@
+schema_version: 1.0.0
+ticket_id: OMN-27154
+title: A repository check refuses new lab machinery and lab host names in this public repository
+summary: node_public_boundary_check_compute refuses a change that adds a line carrying a private value (lab host name, private address, account name, credential, private repository name, a setting read outside the settings store). A factory or lab-tooling node is no longer refused for its name (RULING 2026-12-13T00:01:19Z; settings per RULING 2026-12-11T22:33:08Z). It judges only what the change adds against its base, so it keeps no baseline file and what already exists is left for the later move to the private operator tooling repository. The check runs in ci.yml and as a pre-commit hook.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers: [AC2]
+requirements:
+  - id: req-omn27154-lab-boundary-check
+    statement: An added line naming a lab host and an added lab-only node are refused; an existing mention left alone passes and a removed one passes.
+    acceptance:
+      - id: AC2
+        statement: "AC2: a repository check in omnimarket refuses a new lab-only node or a lab host name in a tracked file -- falsifier: uv run pytest tests/ci/test_public_boundary_check_omn27154.py -q --no-cov -n 0 -p no:randomly"
+evidence_requirements:
+  - kind: tests
+    description: The lab boundary check refuses an added host-naming line and an added lab-only node, and passes a change that adds neither.
+    command: uv run pytest tests/ci/test_public_boundary_check_omn27154.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27154-lab-boundary-check
+    description: "AC2: the check refuses an added file or line naming a lab host and an added lab-only node, and passes an unchanged mention, a removed mention and an ordinary node."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_public_boundary_check_omn27154.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+      - check_type: command
+        check_value: uv run python -m omnimarket.nodes.node_public_boundary_check_compute --base-ref origin/dev
+        cwd: .
+  - id: dod-omn27154-private-value-boundary
+    description: "AC2: a clean lab-tooling or factory node passes the check; the same node with one private value of each kind (host, address, account, credential, private repository name, setting outside the settings store) is refused, and the refusal text cites both rulings."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_public_boundary_check_omn27154.py -q --no-cov -n 0 -p no:randomly -k "clean_lab_tooling or private_value or both_rulings or injected_settings"
+        cwd: .
+  - id: dod-omn27154-integration-proof
+    description: "On a lab host, at the pushed sha, the boundary check's tests and its own command run; hosted CI holds no lab bus, so only the local Done gate runs this unbound check (the lab reading is in the PR's Lab line)."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27154 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/ci/test_public_boundary_check_omn27154.py -q --no-cov -n 0
+        cwd: .

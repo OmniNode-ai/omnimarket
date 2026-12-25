@@ -14,7 +14,7 @@ contract says so itself, in the comment shipped beside the declaration:
     deliberately not smuggled in here.
 
 Nothing propagated it. A cross-repo grep for ``routing-decision-failed`` across
-omnimarket, omnibase_infra, omnibase_core, omninode_infra and omnibase_compat
+omnimarket, omnibase_infra, omnibase_core and the private deployment repository
 returns the reducer's own declaration and one test — **zero subscribers**. The
 delegation orchestrator subscribes to ``routing-decision.v1`` alone, so a
 routing raise leaves its FSM parked in ``RECEIVED`` forever,
@@ -69,6 +69,7 @@ from uuid import NAMESPACE_DNS, UUID, uuid4, uuid5
 
 import pytest
 import yaml
+from omnibase_core.container import ModelONEXContainer
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
 from omnibase_infra.event_bus.models.model_event_message import ModelEventMessage
@@ -554,6 +555,7 @@ async def _capture_real_boundary_terminal(
         engine,
         event_bus=bus,
         environment="local",
+        container=ModelONEXContainer(),
     )
     engine.freeze()
 

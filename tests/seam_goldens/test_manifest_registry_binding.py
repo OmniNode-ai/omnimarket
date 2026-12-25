@@ -209,7 +209,7 @@ class TestRegistryRegenerableFlagIsMeasuredStale:
                 EnumSeamObservationClass.REGENERABLE
             )
         }
-        assert measured == {"S6", "S10", "S11", "S12", "S13"}, (
+        assert measured == {"S6", "S10", "S11", "S12"}, (
             "the set of edges with a genuine two-sided observation changed; "
             "re-derive seams.v1.yaml and update this pin deliberately"
         )

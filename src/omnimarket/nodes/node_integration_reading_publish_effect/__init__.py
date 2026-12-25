@@ -3,12 +3,12 @@
 """Publishes the integration readings of one pass as the ``integration`` floor projection (OMN-23899)."""
 
 from omnimarket.nodes.node_integration_reading_publish_effect.handlers import (
-    HandlerIntegrationReadingPublish,
+    IntegrationReadingPublishPass,
 )
 
 
-class NodeIntegrationReadingPublishEffect(HandlerIntegrationReadingPublish):
+class NodeIntegrationReadingPublishEffect(IntegrationReadingPublishPass):
     """ONEX entry point."""
 
 
-__all__ = ["HandlerIntegrationReadingPublish", "NodeIntegrationReadingPublishEffect"]
+__all__ = ["IntegrationReadingPublishPass", "NodeIntegrationReadingPublishEffect"]

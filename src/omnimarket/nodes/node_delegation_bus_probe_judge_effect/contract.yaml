@@ -1,0 +1,98 @@
+---
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Delegation Bus Probe Judge (OMN-26043)
+#
+# Second leg of the bus probe that replaces the delegation chain canary CI job (operator ruling 2026-12-09T22:06:48Z). It runs
+# wherever the runtime runs, reads the delegation terminals the delegation nodes of any host answered with, keeps only a bus
+# probe's (the correlation id carries the marker) and publishes the verdict as a board probe result, which
+# node_projection_board_probe_results folds into the table the beta board reads.
+name: node_delegation_bus_probe_judge_effect
+contract_name: node_delegation_bus_probe_judge_effect
+node_name: node_delegation_bus_probe_judge_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  EFFECT: judge one delegation terminal of a bus probe (PASS, FAIL with reasons) from its typed fields and publish it as a
+  board probe result. A terminal that is not a bus probe's returns nothing. No model judges, no host or port is named.
+
+handler:
+  module: omnimarket.nodes.node_delegation_bus_probe_judge_effect.handlers.handler_delegation_bus_probe_judge
+  class: HandlerDelegationBusProbeJudge
+  input_model: omnimarket.nodes.node_delegation_bus_probe_judge_effect.models.model_delegation_bus_probe_judge.ModelDelegationBusProbeTerminal
+  output_model: omnimarket.nodes.node_delegation_bus_probe_judge_effect.models.model_delegation_bus_probe_judge.ModelBoardProbeResult
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: delegation_bus_probe.judge_completed
+      topic: onex.evt.omnibase-infra.delegation-completed.v1
+      message_category: event
+      handler:
+        name: HandlerDelegationBusProbeJudge
+        module: omnimarket.nodes.node_delegation_bus_probe_judge_effect.handlers.handler_delegation_bus_probe_judge
+      handler_module: omnimarket.nodes.node_delegation_bus_probe_judge_effect.handlers.handler_delegation_bus_probe_judge
+    - operation: delegation_bus_probe.judge_failed
+      topic: onex.evt.omnibase-infra.delegation-failed.v1
+      message_category: event
+      handler:
+        name: HandlerDelegationBusProbeJudge
+        module: omnimarket.nodes.node_delegation_bus_probe_judge_effect.handlers.handler_delegation_bus_probe_judge
+      handler_module: omnimarket.nodes.node_delegation_bus_probe_judge_effect.handlers.handler_delegation_bus_probe_judge
+
+input_model:
+  name: ModelDelegationBusProbeTerminal
+  module: omnimarket.nodes.node_delegation_bus_probe_judge_effect.models.model_delegation_bus_probe_judge
+  description: One delegation terminal delivery.
+output_model:
+  name: ModelBoardProbeResult
+  module: omnimarket.nodes.node_delegation_bus_probe_judge_effect.models.model_delegation_bus_probe_judge
+  description: The board probe result of the probe.
+
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: true
+  side_effects: [env-read, bus-publish]
+  timeout_ms: 5000
+  runtime_profiles: [effects]
+
+probe_rules:
+  check_id: delegation-bus-probe
+  subject: dev-delegation-chain
+  surface_instance: dev
+  expected_substring: pong
+  bound_seconds: 600
+
+terminal_event: onex.evt.omnibase-infra.board-probe-result.v1
+
+event_bus:
+  subscribe_topics:
+    - onex.evt.omnibase-infra.delegation-completed.v1
+    - onex.evt.omnibase-infra.delegation-failed.v1
+  publish_topics:
+    - onex.evt.omnibase-infra.board-probe-result.v1
+
+dod_evidence:
+  PYTEST:
+    description: "a probe terminal reads PASS or FAIL with its reason, and any other terminal is ignored"
+    command: "uv run pytest tests/test_delegation_bus_probe.py -q"
+    pass_criteria: "all trigger, judge and wiring tests pass"
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.board-probe-result.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.board-probe-result.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.delegation-completed.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.delegation-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.delegation-failed.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.delegation-failed.v1, operation: DESCRIBE}
+
+metadata:
+  ticket: OMN-26043
+  transport_type: kafka

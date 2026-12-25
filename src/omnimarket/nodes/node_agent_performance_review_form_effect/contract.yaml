@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_agent_performance_review_form_effect
+node_type: EFFECT_GENERIC
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: "0.1.0"
+lifecycle: experimental
+runtime_profiles: []
+description: Native local performance review form effect.
+config:
+  settings_path:
+    env_var: OMNIMARKET_APR_SETTINGS
+    default: "~/.config/omnimarket/apr.json"
+input_model:
+  name: ModelAgentPerformanceReviewFormRequest
+  module: omnimarket.models.agent_performance_review.model_agent_performance_review_form_entry
+output_model:
+  name: ModelAgentPerformanceReviewFormResult
+  module: omnimarket.models.agent_performance_review.model_agent_performance_review_form_entry
+handler:
+  module: omnimarket.nodes.node_agent_performance_review_form_effect.handlers.handler_form_host
+  class: HandlerAgentPerformanceReviewFormHost
+  input_model: omnimarket.models.agent_performance_review.model_agent_performance_review_form_entry.ModelAgentPerformanceReviewFormRequest
+  output_model: omnimarket.models.agent_performance_review.model_agent_performance_review_form_entry.ModelAgentPerformanceReviewFormResult
+dependency_ownership:
+  lifecycle: The local APR composition supplies the guarded form host.
+protocol_dependencies:
+  - name: LIF
+    protocol: omnimarket.protocols.protocol_agent_performance_review_form_host:ProtocolAgentPerformanceReviewFormHost
+    bind_as: lifecycle
+    required: true
+runtime:
+  build: omnimarket.nodes.node_agent_performance_review_form_effect.runtime_agent_performance_review_form:build_handler
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: The local start and finish orchestrator handlers invoke the form host handler in process.
+  on_demand:
+    command: onex performance-review, which builds the handler in process for the local start and finish flows
+    owner: OmniNode Platform Team
+metadata:
+  transport_type: local
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 30000

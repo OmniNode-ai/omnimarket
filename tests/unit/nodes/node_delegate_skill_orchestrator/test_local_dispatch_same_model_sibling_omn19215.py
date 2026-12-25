@@ -68,17 +68,18 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_quality_
 from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
     handler_delegation_routing as routing,
 )
-from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent import (
-    HandlerRoutingIntent,
-)
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decision import (
     ModelRoutingDecision,
+)
+from omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider import (
+    RoutingIntentDecider,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect import (
     ModelLlmDelegationCallRequest,
     ModelLlmDelegationCallResult,
 )
 from tests.fixtures.task_class_transitions import with_declared_transitions
+from tests.node_overlay_support import isolate_from_host_overlay_store
 
 pytestmark = pytest.mark.unit
 
@@ -185,6 +186,7 @@ def _fixture_env(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Generator[None, None, None]:
     """Bind the real routing authority to the fixture YAML above (OMN-13640 shape)."""
+    isolate_from_host_overlay_store(monkeypatch, tmp_path)
     tiers_path = tmp_path / "routing_tiers.yaml"
     tiers_path.write_text(_ROUTING_TIERS_YAML)
     bifrost_path = tmp_path / "bifrost_delegation.yaml"
@@ -365,7 +367,7 @@ def test_bus_quality_rejection_never_switches_same_model_hosts(
     routing._load_bifrost_endpoints.cache_clear()
 
     workflow = HandlerDelegationWorkflow(workflows={})
-    router = HandlerRoutingIntent()
+    router = RoutingIntentDecider()
     request = ModelDelegationRequest(
         prompt="Explain the tradeoff between two caching strategies.",
         task_type="research",
@@ -381,7 +383,7 @@ def test_bus_quality_rejection_never_switches_same_model_hosts(
             getattr(event, "failure_reason", None) for event in events
         ]
         exclusions.append(tuple(intents[0].excluded_backend_refs))
-        decision = router.handle(intents[0])
+        decision = router.decide(intents[0])
         asyncio.run(workflow.handle(decision))
         return decision
 

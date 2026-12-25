@@ -14,6 +14,8 @@ class ModelHostReconcileCommand(BaseModel):
     workspace_root: str = Field(min_length=1)
     mode: Literal["check", "repair"] = "repair"
     branch: str = "dev"
+    # ``pinned_trees`` runs only the pinned tree pass: no clone, venv or guard surface and no receipt.
+    scope: Literal["host", "pinned_trees"] = "host"
     target_host: str = Field(min_length=1)
     step_timeout_s: int = Field(default=1800, gt=0)
     run_timeout_s: int = Field(default=3900, gt=0)
@@ -101,6 +103,8 @@ class ModelPathShadowFact(BaseModel):
     points_to_wrapper: bool
     is_dangling: bool = False
     is_dispatch_link: bool = False
+    is_absent: bool = False
+    created: bool = False
     moved_to: str = ""
     link_error: str = ""
 
@@ -205,6 +209,23 @@ class ModelHostReconcileDecisions(BaseModel):
     verdict_lines: tuple[str, ...]
 
 
+class ModelPinnedTreeRow(BaseModel):
+    """One installed registry unit that runs a tree other than the canonical clone."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    unit: str
+    revision: str
+    # Commits the tree's revision is behind the dev branch; None when unreadable.
+    behind_dev: int | None
+    # rerendered, stale (check mode), not-installed, held, dirty, unexpired, unreadable or rerender-failed.
+    action: str
+    checkout: str = ""
+    # Whether the tree's own change is already in the dev branch; None when unreadable.
+    merged: bool | None = None
+    # Subjects of the dev branch commits the tree lacks, newest first (the first 20).
+    lacks: tuple[str, ...] = ()
+
+
 class ModelHostReconcileRunResult(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     exit_code: Literal[0, 2, 3, 4, 5, 6]
@@ -213,3 +234,4 @@ class ModelHostReconcileRunResult(BaseModel):
     surfaces: tuple[ModelSurfaceDecision, ...] = ()
     diagnostics: tuple[str, ...] = ()
     floor_stamped: bool = False
+    pinned_trees: tuple[ModelPinnedTreeRow, ...] = ()

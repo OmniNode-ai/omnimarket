@@ -86,6 +86,10 @@ outputs:
     type: tuple
   report:
     type: str
+  required_contexts:
+    type: tuple
+  audited_at:
+    type: str
 terminal_event: onex.evt.omnimarket.branch-protection-audited.v1
 event_bus:
   subscribe_topics:

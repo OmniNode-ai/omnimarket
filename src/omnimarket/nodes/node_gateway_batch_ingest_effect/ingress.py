@@ -77,6 +77,15 @@ def check_headers(
     return seen
 
 
+def bearer_token(headers: dict[str, bytes]) -> str:
+    """The request's bearer token, unverified (401 when there is none)."""
+    raw = headers.get("authorization", b"").decode("latin-1")
+    scheme, _, token = raw.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        raise IngressRefusedError(401, "authorization-missing")
+    return token.strip()
+
+
 def declared_length(
     headers: dict[str, bytes], overlay: ModelBatchIngestOverlay
 ) -> int | None:
@@ -102,6 +111,7 @@ def reservation_bytes(declared: int | None, overlay: ModelBatchIngestOverlay) ->
 __all__ = [
     "InflightGate",
     "IngressRefusedError",
+    "bearer_token",
     "check_headers",
     "declared_length",
     "reservation_bytes",

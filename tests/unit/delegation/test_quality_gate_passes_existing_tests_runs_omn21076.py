@@ -183,6 +183,12 @@ _EVIDENCE: tuple[tuple[str, str, ModelNamedTestRun], ...] = (
         "=== LANE REPORT ===\ntest_parse: 3 passed.\n",
         _run(),
     ),
+    # OMN-26777: causes_grounded is evaluated only where the input asks for a cause.
+    (
+        "The cause is unknown: the input does not say why the build failed.",
+        "Why did the build fail?",
+        _run(),
+    ),
     # OMN-19401: the unit marker is evaluated only where the prompt says the repo
     # marks its tests, so this set is the one that runs it.
     (_GOOD_CODE, f"{_CODE_PROMPT} Mark every test with @pytest.mark.unit.", _run()),

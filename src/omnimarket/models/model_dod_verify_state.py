@@ -21,7 +21,13 @@ from omnimarket.models.model_criteria_drift import (
     ModelCriteriaAmendment,
     ModelCriterionDrift,
 )
+from omnimarket.models.model_dod_criterion_result import ModelDodCriterionResult
 from omnimarket.models.model_local_done_gate_receipt import ModelLocalDoneGateReceipt
+
+# The opening of a check message that a local Done gate phase bound ended, and the phase that reads the ticket;
+# readers of a verdict match them to tell an unanswered ticket read from a slow check.
+PHASE_BOUND_MARKER = "GATE_PHASE_BOUND_EXCEEDED:"
+PHASE_TICKET_READ = "ticket_read"
 
 
 class EnumEvidenceCheckStatus(StrEnum):
@@ -152,6 +158,12 @@ class EnumEvidenceUnverifiableCause(StrEnum):
     # this process sets inside its own ``TimeoutExpired`` handler. Remedy:
     # raise the named ceiling for the host, or make the check cheaper.
     CHECK_BUDGET_EXCEEDED = "check_budget_exceeded"
+    # OMN-25856. A phase of the local Done gate (ticket read, product-clone
+    # freshness, one item) ran past its own bound and ended the gate. The
+    # message names the phase and the elapsed seconds; items the ended gate
+    # never started carry the same cause. Set ONLY from this process's own
+    # ``GatePhaseBoundExceeded``; blocks like every member here.
+    GATE_PHASE_BOUND_EXCEEDED = "gate_phase_bound_exceeded"
     # OMN-20032 (GC.9). The check passed at the head, and the must-fail control
     # that says whether it would have failed before the change could not run:
     # the PR's diff was unreadable, the earlier commit was not in the clone, the
@@ -199,6 +211,9 @@ class EnumEvidenceUnverifiableCause(StrEnum):
     # The gateway returned no usable check-run listing for the deciding head.
     # Set from the read result, never from a check's output. Still blocks Done.
     CHECK_RUN_READ_FAILED = "check_run_read_failed"
+    #: OMN-28325. The durable gate's read of the ticket failed, so nothing was
+    #: learned about the ticket's requirements. Not a finding against the work.
+    TICKET_UNAVAILABLE = "ticket_unavailable"
 
 
 class EnumProductCloneFreshness(StrEnum):
@@ -511,6 +526,15 @@ class ModelEvidenceCheckResult(BaseModel):
         ),
     )
 
+    # OMN-28224: the commands a passing item's test checks ran, so a consumer can
+    # tell WHICH tests a green covered. The ticket closer compares them with the
+    # criterion's falsifier. Empty for every other result.
+    test_commands: tuple[str, ...] = Field(
+        default=(),
+        exclude_if=lambda value: not value,
+        description="The commands of the item's passing test and command checks.",
+    )
+
     @model_validator(mode="after")
     def _cause_requires_skipped(self) -> Self:
         """A cause asserts "this check did not run" — it may not contradict a
@@ -682,6 +706,10 @@ class ModelDodVerifyState(BaseModel):
     acceptance_refused_retirements: tuple[str, ...] = Field(default=())
     # OMN-20070: declared criteria no evidence item binds through binds_ac.
     acceptance_unbound_criteria: tuple[str, ...] = Field(default=())
+    # OMN-28271: one result per declared criterion; omitted when none is named.
+    criterion_results: tuple[ModelDodCriterionResult, ...] = Field(
+        default=(), exclude_if=lambda value: not value
+    )
     # OMN-20858: the revision of the live ticket's criteria this verdict was
     # computed against, so the Done transition can re-check it and a reader can
     # tell which text a verdict judged. None when no ticket was read (a contract
@@ -702,6 +730,11 @@ class ModelDodVerifyState(BaseModel):
     # hosted verifier reads to count a skipped local_done_gate item verified.
     local_done_gate_receipt: ModelLocalDoneGateReceipt | None = Field(
         default=None, exclude_if=lambda value: value is None
+    )
+    # OMN-26725: a local_done_gate run over a ticket with several governing
+    # contracts has no single revision, so it carries one receipt per contract.
+    local_done_gate_receipts: tuple[ModelLocalDoneGateReceipt, ...] = Field(
+        default=(), exclude_if=lambda value: not value
     )
     # OMN-21676: True when the contract records criteria and this hosted run left
     # their comparison with the live ticket to the trusted pre-merge check

@@ -20,7 +20,9 @@ import pytest
 from omnibase_core.enums.enum_delegation_terminal_failure_cause import (
     EnumDelegationTerminalFailureCause,
 )
-from omnibase_infra.cli.delegate_human_output import render_delegate_outcome
+from omnibase_infra.handlers.handler_delegate_human_output import (
+    render_delegate_outcome,
+)
 
 from omnimarket.enums.enum_delegation_end_of_ladder_reason import (
     EnumDelegationEndOfLadderReason,
@@ -192,6 +194,22 @@ def test_each_reason_ends_the_ladder_returned_to_caller_with_exit_1(
     assert terminal.terminal_failure_reason == reason.value
     assert f"reason: {reason.value}" in terminal.error_message
     _exit_one(terminal, tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [
+        (400, EnumDelegationEndOfLadderReason.EVERY_RUNG_FAILED),
+        (503, EnumDelegationEndOfLadderReason.NO_RUNG_REACHABLE),
+    ],
+)
+def test_ac208_a_server_that_refused_a_task_was_reached(
+    status: int, reason: EnumDelegationEndOfLadderReason
+) -> None:
+    """OMN-26620: a 400 was said to be a server that did not respond, and its model was
+    marked Not working."""
+    refused = _attempt("a", failure_class="model_unavailable", http_status=status)
+    assert _terminal(_result([refused])).terminal_failure_reason == reason.value
 
 
 def test_a_reason_outside_the_closed_list_never_reaches_the_terminal() -> None:

@@ -67,14 +67,14 @@ def _flush(handler: HandlerTenantOutboxFlush) -> Any:
     )
 
 
-def test_a_missing_overlay_is_refused_naming_the_node_and_the_file(
+def test_a_missing_overlay_is_refused_naming_the_node_and_the_store(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path))
     assert entry.main(["--run"]) == 3
     err = capsys.readouterr().err
     assert "node_tenant_outbox_flush_effect" in err
-    assert "overlay.yaml" in err
+    assert "settings store" in err
 
 
 @pytest.mark.parametrize("missing", ["published_at", "envelope", "created_at", "id"])

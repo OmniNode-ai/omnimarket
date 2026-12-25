@@ -34,9 +34,13 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct Python invocation by the session-resume skill with the session's identity claims.
+  # A session runs it on demand from the session-resume skill; nothing on the bus starts this node.
+  on_demand:
+    command: uv run onex node node_session_resume_compute --input <request.json> --output result
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: compute
-  purity: effectful  # reads the ledger, its archive rolls and the team identity overlay; writes nothing
+  purity: effectful  # reads ledger rows from the bus rows loader and the team identity overlay; writes nothing
   runtime_profiles: []
   idempotent: true
   timeout_ms: 30000

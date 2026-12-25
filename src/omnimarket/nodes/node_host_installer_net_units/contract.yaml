@@ -13,9 +13,12 @@ description: >-
   (`units.yaml` beside the payload files), never in this node: each declares the hosts it may install on, its
   destinations, modes and the sha256 its rendered bytes must have, and this node installs the bytes unchanged, writes
   nothing when the installed bytes and mode already match, validates sshd with `sshd -t` after placing a drop-in and
-  restores the previous file when the check fails, and reloads sshd (never restarts it). A systemd unit may also
+  restores the previous file when the check fails, and reloads sshd (never restarts it). A declared service that runs
+  outside the slice systemd reads for it is stopped, the processes it left are moved out of its old cgroup, and it is
+  started, because a restart alone keeps a cgroup that still holds processes. A systemd unit may also
   declare drop-in files beside its unit file: the kind's `dropin_roots`, `dropin_dir_suffix` and `dropin_suffix`
-  allow exactly the files inside that unit's own `<service>.d` directory. A payload that is rendered
+  allow exactly the files inside that unit's own `<service>.d` directory. A `service-dropin` unit declares only such
+  files, for a service a package installed, and never restarts or stops it. A payload that is rendered
   from the host takes the interface that carries the lowest-metric IPv4 default route. Any host that is not Linux is
   refused with a typed reason.
 input_model:
@@ -33,6 +36,11 @@ entrypoint:
 execution:
   deterministic: false
   side_effects: true
+# A host's root-owned units change when a person or a lane installs one, never on a timer: the command below is the whole trigger.
+runtime_dispatch:
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_host_installer_net_units --help
+    owner: OmniNode Platform Team
 # The overlay file this node reads: `<overlay_root>/<units_file>`, schema `host_net_units.v1`. A request that names no `units_file`
 # reads `units_file` below; the overlays repository names `overlay.yaml` so that its ci loads the document through
 # ModelNetUnitsOverlay. The whole document is validated through that model before a unit is looked up.
@@ -50,6 +58,18 @@ unit_kinds:
     dropin_suffix: .conf
     destination_roots: [/usr/local/sbin/, /etc/systemd/system/]
     needs_service: true
+  # A drop-in of a service whose unit file a package installs (OMN-28167): a lab host's network client exited 0 on a
+  # socket error and `Restart=on-failure` left it down, so its drop-in restarts it after any exit. Only files in the
+  # service's own `<service>.d` directory are allowed. The client carries the host's connections, so it is never
+  # enabled, restarted, disabled or stopped: after a change systemd is reloaded, and it is started only when it is
+  # enabled and down.
+  service-dropin:
+    destination_roots: []
+    dropin_roots: [/etc/systemd/system/]
+    dropin_dir_suffix: .d
+    dropin_suffix: .conf
+    needs_service: true
+    keeps_running: true
   sshd-dropin:
     destination_roots: [/etc/ssh/sshd_config.d/]
     destination_suffix: .conf
@@ -63,6 +83,32 @@ unit_kinds:
     destination_suffix: .slice
     needs_service: false
     needs_slice: true
+  server-package:
+    needs_package: true
+  # A systemd-resolved drop-in (OMN-19998): the lab gateway's DNS service stopped answering every lab host at once on 2026-12-16, and
+  # a host whose only resolver was the gateway resolved nothing. A global `DNS=` entry is queried in parallel with the link's servers.
+  # The unit's service is restarted after a change (install and uninstall) and is never disabled or stopped.
+  resolved-dropin:
+    destination_roots: [/etc/systemd/resolved.conf.d/]
+    destination_suffix: .conf
+    needs_service: false
+    restarts_service: systemd-resolved.service
+# A `server-package` unit (a host capability, not a file): the host carries the binaries a package provides. The unit
+# declares one `package` and the `binaries` it must provide; the package must match `package_pattern` and every binary
+# must be one of `binaries_allowed`, so an overlay can install a PostgreSQL server package and nothing else. The install
+# is `<package_manager> install -y <package>` and is skipped when every binary already reads present; a binary reads present
+# when `command -v` finds it or it sits in one of `binary_dirs` (a glob, the packaged directory off PATH). The
+# `cluster_dropin` is written before the install, so the package creates no default database cluster, and every binary
+# found only in a packaged directory is linked into `command_dir` so that `command -v` finds it. The kind is never
+# uninstalled by this node.
+server_package:
+  package_manager: apt-get
+  package_pattern: "^postgresql-[0-9]+$"
+  binaries_allowed: [initdb, pg_ctl]
+  binary_dirs: [/usr/lib/postgresql/*/bin]
+  command_dir: /usr/local/bin
+  cluster_dropin: /etc/postgresql-common/createcluster.d/onex-no-default-cluster.conf
+  cluster_dropin_content: "create_main_cluster = false\n"
 # `render: interface` fills this placeholder with the interface that carries the lowest-metric IPv4 default route
 # (`ip -4 route show default`), which must also carry an IPv4 address (`ip -4 -o addr show dev <it>`).
 render:
@@ -96,6 +142,20 @@ slice:
   unbounded_value: infinity
   bounded_required: [MemoryMax, CPUQuotaPerSecUSec]
   zero_required: [MemorySwapMax]
+# Moving a running service into its declared slice (OMN-28167). `manager` is the busctl address of the systemd manager whose
+# StartTransientUnit takes the processes. On a lab host a move read complete within 0.5 s, so ten reads at that interval are
+# ten times the measured time; `attempts` covers a process that exits between the read and the call.
+slice_move:
+  root_slice: "-.slice"
+  manager: [org.freedesktop.systemd1, /org/freedesktop/systemd1, org.freedesktop.systemd1.Manager]
+  attempts: 5
+  reads_per_attempt: 10
+  read_interval_seconds: 0.5
+# A unit that declares `card_memory` (OMN-28167) is checked against its GPU before a dry-run or an install. Both
+# queries answer one comma-separated line each, sizes in MiB.
+card:
+  cards_query: [nvidia-smi, "--query-gpu=index,uuid,memory.total", "--format=csv,noheader,nounits"]
+  processes_query: [nvidia-smi, "--query-compute-apps=pid,gpu_uuid,used_memory", "--format=csv,noheader,nounits"]
 sshd:
   binary: /usr/sbin/sshd
   services: [ssh.service, sshd.service]

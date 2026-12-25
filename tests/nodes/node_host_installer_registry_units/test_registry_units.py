@@ -95,6 +95,7 @@ def request(tmp_path: Path, **kw: Any) -> ModelRegistryUnitsRequest:
         "marketplace_root": str(tmp_path / "market"),
         "runtime_ssh_host": "lab-runtime",
         "ledger_host_name": "lab-ledger-host",
+        "landing_state_source": "lab-source:.local/state/omni/landing",
     }
     fields.update(kw)
     return ModelRegistryUnitsRequest(**fields)
@@ -586,6 +587,8 @@ def test_the_work_ledger_parity_receipt_unit_runs_its_node_module_hourly_with_th
 ) -> None:
     branch = tmp_path / "branch"
     revision = make_checkout(branch, entry=PARITY_ENTRY)
+    # OMN-23258: the unit also declares a systemd block; this test covers the Mac launchd install of it.
+    monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(
         "shutil.which", lambda name: "/usr/bin/uv" if name == "uv" else None
     )
@@ -610,9 +613,8 @@ def test_the_work_ledger_parity_receipt_unit_runs_its_node_module_hourly_with_th
     assert environment["ONEX_LEDGER_PARITY_FILE"].startswith(str(tmp_path / "omni"))
     for name in (
         "ONEX_LEDGER_COMMAND",
+        "ONEX_LEDGER_PARITY_VERB_COMMAND",
         "ONEX_LEDGER_PARITY_PYTHON",
-        "ONEX_LEDGER_PARITY_OVERLAY",
-        "ONEX_LEDGER_PARITY_ENV_FILE",
         "ONEX_LEDGER_PARITY_PG_PORT",
     ):
         assert environment[name], name

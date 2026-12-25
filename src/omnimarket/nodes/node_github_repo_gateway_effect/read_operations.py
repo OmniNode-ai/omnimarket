@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import logging
 import re
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -49,10 +50,15 @@ from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubHttpRequest,
     ModelGithubHttpResponse,
 )
-from omnimarket.models.github_landing.model_transport_error import GitHubTransportError
+from omnimarket.models.github_landing.model_transport_error import (
+    GitHubRateLimitedError,
+    GitHubTransportError,
+    refusal_error,
+)
 from omnimarket.models.model_github_gateway_io import (
     DEFAULT_ARTIFACT_MAX_BYTES,
     DEFAULT_LOG_TAIL_BYTES,
+    MAX_LIST_LIMIT,
     MAX_TEXT_CHARS,
     EnumArtifactFetchRefusal,
     ModelArtifactContent,
@@ -104,6 +110,8 @@ from omnimarket.nodes.node_github_repo_gateway_effect.transport import (
 
 # A runaway paging guard: MAX_LIST_LIMIT items need at most 3 pages of 100.
 _MAX_PAGES = 10
+
+logger = logging.getLogger(__name__)
 
 _OverallState = Literal["green", "red", "pending"]
 
@@ -212,7 +220,7 @@ def read_open_prs_list(
     transport: GitHubReadTransportProtocol, repo: str
 ) -> ModelOpenPrsResult:
     """List open PRs for a repo (repo-scoped canary read)."""
-    raw = transport.fetch_open_prs(repo)
+    raw = transport.fetch_open_pr_summaries(repo)
     prs = [
         ModelOpenPrSummary(
             number=pr["number"],
@@ -220,6 +228,7 @@ def read_open_prs_list(
             is_draft=bool(pr.get("isDraft", False)),
             merge_state_status=_normalize_merge_state(pr.get("mergeStateStatus")),
             review_decision=pr.get("reviewDecision"),
+            head_ref=str(pr.get("headRefName", "")),
         )
         for pr in raw
     ]
@@ -288,9 +297,11 @@ def _checked(
 ) -> dict[str, object]:
     """The response body of a 2xx answer; any other status raises."""
     if not 200 <= response.status < 300:
-        raise GitHubTransportError(
+        raise refusal_error(
+            response.status,
+            response.headers,
             f"GitHub {request.method} {request.path} answered HTTP "
-            f"{response.status}: {response.message()}"
+            f"{response.status}: {response.message()}",
         )
     return response.body or {}
 
@@ -386,14 +397,24 @@ def read_workflow_runs(
 def read_run_jobs(
     transport: GitHubReadTransportProtocol, request: ModelGithubGatewayRequest
 ) -> ModelRunJobsResult:
-    """Every job of one run across its attempts, with steps (``gh run view``)."""
+    """Every job of one run across its attempts, with steps (``gh run view``).
+
+    One call returns the whole run (up to ``MAX_LIST_LIMIT`` jobs) unless the
+    caller names a smaller ``limit``; jobs that did not succeed come first so a
+    cut list still names the failing job.
+    """
     run_id = _require(request.run_id, "run_id")
-    raw, total, truncated = _collect(
+    limit = request.limit if "limit" in request.model_fields_set else MAX_LIST_LIMIT
+    everything, total, more = _collect(
         transport,
         run_jobs_request(request.repo, run_id),
         item_key="jobs",
-        limit=request.limit,
+        limit=MAX_LIST_LIMIT,
     )
+    # sorted() is stable: GitHub's order holds within each group.
+    ordered = sorted(everything, key=lambda job: job.get("conclusion") == "success")
+    raw = ordered[:limit]
+    truncated = more or len(ordered) > limit
     jobs: list[ModelRunJob] = []
     for job in raw:
         steps_raw = job.get("steps")
@@ -452,7 +473,9 @@ def read_job_log_tail(
     """The last ``tail_bytes`` of one job's log, or a window of it (OMN-17427).
 
     With ``offset_bytes`` or ``step`` set the read keeps ``length_bytes`` from
-    that offset of the whole log, or of the named step's region.
+    that offset of the whole log, or of the named step's region. A named step
+    with ``tail_bytes`` and no ``offset_bytes`` keeps the step's last
+    ``tail_bytes`` instead.
     """
     result = _job_log_read(transport, request, ModelJobLogTailResult)
     assert isinstance(result, ModelJobLogTailResult)
@@ -481,9 +504,11 @@ def _check_log(
     log_request: ModelGithubHttpRequest, response: ModelGithubBytesResponse
 ) -> None:
     if not 200 <= response.status < 300:
-        raise GitHubTransportError(
+        raise refusal_error(
+            response.status,
+            response.headers,
             f"GitHub GET {log_request.path} answered HTTP {response.status}: "
-            f"{response.content.decode('utf-8', errors='replace')}"
+            f"{response.content.decode('utf-8', errors='replace')}",
         )
 
 
@@ -516,7 +541,15 @@ def _read_job_log_window(
     job_id: int,
 ) -> ModelJobLogTailResult:
     start = request.offset_bytes or 0
-    length = request.length_bytes or DEFAULT_LOG_TAIL_BYTES
+    # A named step with tail_bytes and no offset asks for the step's end (OMN-27139).
+    tail = (
+        request.step is not None
+        and request.offset_bytes is None
+        and "tail_bytes" in request.model_fields_set
+    )
+    length = (
+        request.tail_bytes if tail else request.length_bytes or DEFAULT_LOG_TAIL_BYTES
+    )
     step: ModelJobStep | None = None
     bounds = None
     if request.step is not None:
@@ -539,7 +572,7 @@ def _read_job_log_window(
             else datetime.max.replace(tzinfo=UTC)
         )
         bounds = (started, completed)
-    window = JobLogWindow(start=start, length=length, step_bounds=bounds)
+    window = JobLogWindow(start=start, length=length, step_bounds=bounds, tail=tail)
     log_request = job_log_request(request.repo, job_id)
     response = transport.send_bytes_window_sync(log_request, window=window)
     _check_log(log_request, response)
@@ -949,6 +982,9 @@ def _alert_unavailable_reason(
     """Why GitHub has no alerts to give for the ref, or None for any other answer."""
     if response.status not in (403, 404):
         return None
+    refusal = refusal_error(response.status, response.headers, "")
+    if isinstance(refusal, GitHubRateLimitedError):
+        return None
     message = response.message().lower()
     if "no analysis found" in message:
         return "no_analysis"
@@ -986,10 +1022,32 @@ def read_code_scanning_alerts(
 
     A 404 or 403 that says there is no analysis for the ref, that scanning is
     not enabled, or that the token cannot read alerts is an ``available=False``
-    answer naming the reason. Any other non-2xx status raises
-    ``GitHubTransportError`` like the other list reads.
+    answer naming the reason. So is any other failed answer, or no answer
+    (``transport_failure``). A quota refusal raises ``GitHubRateLimitedError``,
+    which the dispatcher types as ``rate_limited``.
     """
     ref = _alert_ref(request)
+    try:
+        return _read_alert_pages(transport, request, ref)
+    except GitHubRateLimitedError:
+        raise
+    except GitHubTransportError as exc:
+        logger.warning("code-scanning alerts of %s %s: %s", request.repo, ref, exc)
+        return ModelCodeScanningAlertsResult(
+            repo=request.repo,
+            ref=ref,
+            available=False,
+            unavailable_reason="transport_failure",
+            truncated=False,
+        )
+
+
+def _read_alert_pages(
+    transport: GitHubReadTransportProtocol,
+    request: ModelGithubGatewayRequest,
+    ref: str,
+) -> ModelCodeScanningAlertsResult:
+    """Page the alerts of ``ref`` up to the request's limit."""
     first = code_scanning_alerts_request(
         request.repo, ref, per_page=min(request.limit, LIST_PAGE_SIZE)
     )
@@ -1042,10 +1100,12 @@ def read_repo_file(
     ``DEFAULT_ARTIFACT_MAX_BYTES`` bytes, or does not decode as UTF-8 raises
     ``ValueError`` naming the repo, path and the reason.
     """
-    head_sha = request.head_sha
+    # A commit, or a branch name when the caller has no commit (a repository's
+    # default branch head, read with no clone); the contents API takes either.
+    head_sha = request.head_sha or request.branch
     file_path = request.file_path
     if head_sha is None or file_path is None:  # defensive; the validator enforces it
-        raise ValueError("this operation requires head_sha and file_path.")
+        raise ValueError("this operation requires head_sha or branch, and file_path.")
     quoted_path = quote(file_path, safe="/")
     req = ModelGithubHttpRequest(
         method="GET",

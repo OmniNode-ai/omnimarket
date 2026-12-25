@@ -20,6 +20,7 @@ dependencies:
   - "pyyaml>=6.0"
   - "pydantic>=2.0"
   - "omnibase-infra>=0.38.3,<0.39.0"
+  - "omnibase-spi>=0.23.15,<0.24.0"
 tags: [effect, work-ledger, reader]
 pack: "data"
 display_name: "Effect: Work Ledger Reader"

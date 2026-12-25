@@ -122,6 +122,7 @@ def run_command(
     max_reads: int | None,
     overlay: Path | None,
 ) -> None:
+    """Run one pass that fills the job-log cache."""
     settings = load_overlay(overlay)
     request = ModelJobLogFillRequest(
         correlation_id=uuid.uuid4(), profile=profile, repos=repos, max_reads=max_reads

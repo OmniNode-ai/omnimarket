@@ -153,7 +153,10 @@ def test_overlay_keys_fixture_file_validates_and_holds_only_its_keys(
     )
     model = OVERLAY_DOCUMENT_MODELS[overlay_id]
     model.model_validate(raw)
-    keys = {f"{overlay_id}.{field}" for field in raw} - {"lab_hosts.bus_lane"}
+    keys = {f"{overlay_id}.{field}" for field in raw} - {
+        "lab_hosts.bus_lane",
+        "lab_hosts.repo_tools",
+    }
     assert keys == {key for key in ALL_KEYS if key.startswith(f"{overlay_id}.")}
 
 

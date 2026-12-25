@@ -56,6 +56,9 @@ from omnimarket.models.lab_fill import (
 from omnimarket.nodes.node_cloud_session_placement_effect.handlers import (
     HandlerCloudSessionPlacement,
 )
+from omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_lane_priority import (
+    load_priority_rules,
+)
 
 from ..models import (
     ModelLabFillLaunchRequest,
@@ -66,6 +69,7 @@ from ..models import (
     ModelLabFillTickRequest,
     ModelLabFillTickResult,
     ModelLabFillTickSkip,
+    ModelLabFillTickWaiting,
     render_refusals,
 )
 from ..models.model_lab_fill_tick import PriorityClass
@@ -81,6 +85,7 @@ from ..protocols import (
 )
 from .handler_lab_fill_launch import HandlerLabFillLaunch
 from .helpers_lab_fill_effect import default_clock
+from .helpers_lab_fill_mac_step import appender_or_unwired
 
 _RANK: dict[PriorityClass, int] = {"mvp-landing": 0, "process-fix": 1, "other": 2}
 # Reasons that say the tick, not the candidate, cannot go on.
@@ -89,6 +94,10 @@ _STOP_REASONS = frozenset(
 )
 _TICKET = re.compile(r"^OMN-[0-9]+$")
 _ROW_ID = re.compile(r"^[A-Za-z0-9_.-]+$")
+_HELD_BY = re.compile(
+    r"REMOTE-LANE-LIVE-CLAIM-REFUSED\b.*?held by live lane\s+(?P<lanes>[^\n]+)"
+)
+_STATE_ACK = re.compile(r"REMOTE-LANE-TICKET-STATE-REFUSED\b")
 _PR = re.compile(r"^[A-Za-z0-9_.-]+#[0-9]+$")
 _REPO = re.compile(r"^[A-Za-z0-9_.-]+$")
 
@@ -116,6 +125,8 @@ class _Memory:
     diagnose_lane: str = ""
     brief_refusals: dict[str, int] = field(default_factory=dict)
     parked: dict[str, dict[str, object]] = field(default_factory=dict)
+    # OMN-27768: ticket -> a typed brief refusal (kind, the state it waits on) kept until that state changes.
+    refusals: dict[str, dict[str, object]] = field(default_factory=dict)
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, object] | None) -> _Memory:
@@ -128,7 +139,13 @@ class _Memory:
             raw.get("diagnose_lane"),
         )
         refusals, parked = raw.get("brief_refusals"), raw.get("parked")
+        typed = raw.get("refusals")
         return cls(
+            refusals={
+                str(k): dict(v)
+                for k, v in (typed if isinstance(typed, dict) else {}).items()
+                if isinstance(v, dict) and isinstance(v.get("kind"), str)
+            },
             idle_streak=streak if isinstance(streak, int) and streak > 0 else 0,
             diagnose_at=float(at) if isinstance(at, int | float) else 0.0,
             diagnose_lane=lane if isinstance(lane, str) else "",
@@ -152,6 +169,7 @@ class _Memory:
             "diagnose_lane": self.diagnose_lane,
             "brief_refusals": self.brief_refusals,
             "parked": self.parked,
+            "refusals": self.refusals,
         }
 
 
@@ -165,6 +183,37 @@ def priority_class(
     if row.get("kind") == "process-fix" or repo in process_repos:
         return "process-fix"
     return "other"
+
+
+def red_checks_of_row(
+    request: ModelLabFillTickRequest, row: Mapping[str, object]
+) -> tuple[str, ...]:
+    """The red declared checks a row's goal or acceptance check names (OMN-26624), in the contract's order."""
+    declared = load_priority_rules().red_checks
+    reading = request.red_check_reading
+    if declared is None or reading is None or reading.unreadable is not None:
+        return ()
+    red = {c.upper() for c in reading.red}
+    named = declared.named_in(
+        str(row.get("goal") or ""), str(row.get("acceptance_check") or "")
+    )
+    return tuple(c for c in named if c.upper() in red)
+
+
+def _red_check_facts(
+    request: ModelLabFillTickRequest, rows: Sequence[Mapping[str, object]]
+) -> tuple[tuple[str, ...], str | None]:
+    """(red declared checks no row names, the unreadable report): both empty when nothing was read."""
+    reading = request.red_check_reading
+    if reading is None:
+        return (), None
+    if reading.unreadable is not None:
+        return (), (
+            f"RED-CHECK-UNREADABLE: no check result could be read ({reading.unreadable}); "
+            "the checks are not read as green and the rows keep their order"
+        )
+    covered = {c.upper() for r in rows for c in red_checks_of_row(request, r)}
+    return tuple(c for c in reading.red if c.upper() not in covered), None
 
 
 def _slots(request: ModelLabFillTickRequest) -> list[str]:
@@ -185,8 +234,10 @@ def _epoch(value: str) -> float | None:
         return None
 
 
-def _owner(ticket: str, facts: LabFillClaimFacts | str, now: float) -> tuple[str, str]:
-    """``(reason, detail)`` when the ticket is owned or its owner unread; empty when free."""
+def _owner(
+    ticket: str, facts: LabFillClaimFacts | str, now: float, pr: str = ""
+) -> tuple[str, str]:
+    """``(reason, detail)`` when the ticket, or the row's pull request, is owned or its owner unread; empty when free."""
     if isinstance(facts, str):
         return "owned-unreadable", facts[:200]
     if isinstance(facts.index, str):
@@ -197,7 +248,7 @@ def _owner(ticket: str, facts: LabFillClaimFacts | str, now: float) -> tuple[str
     if record is not None and record.get("state") == "held":
         return f"owned:{record.get('lane', '')}", "claim-index"
     for claim in facts.open_claims:
-        if claim.get("subject") != ticket:
+        if claim.get("subject") not in (ticket, pr.lower() or ticket):
             continue
         when = _epoch(str(claim.get("when", "")))
         if when is None or now - when <= facts.staleness_hours * 3600:
@@ -365,7 +416,9 @@ class HandlerLabFillTick:
         )
         self._clock = default_clock(clock)
         self._launch = (
-            launch if launch is not None else HandlerLabFillLaunch(clock=self._clock)
+            launch
+            if launch is not None
+            else HandlerLabFillLaunch(clock=self._clock, appender=appender_or_unwired())
         )
 
     def handle(self, request: ModelLabFillTickRequest) -> ModelLabFillTickResult:
@@ -388,8 +441,12 @@ class HandlerLabFillTick:
         """One line: the placement verdict and why, the newest cloud CLAIM's age, the credit left."""
         auto = sum(d.placement == "auto" for d in result.dispatched)
         if not request.cloud.enabled:
-            verdict = "placement=off reason=overlay flag cloud.enabled is off"
-        elif not request.cloud.lane_kinds:
+            # Placement is off, so the newest cloud CLAIM decides nothing: the window is not read for it (OMN-19998).
+            return (
+                "cloud: placement=off reason=overlay flag cloud.enabled is off "
+                f"newest_cloud_claim_age=not-read credit_left={_credit_left(request)}"
+            )
+        if not request.cloud.lane_kinds:
             verdict = "placement=none reason=overlay names no lane kind"
         elif auto:
             verdict = f"placement=auto lanes={auto}"
@@ -464,10 +521,15 @@ class HandlerLabFillTick:
             else:
                 candidates.append(row)
         candidates.sort(
-            key=lambda r: _RANK[
-                priority_class(r, request.mvp_repos, request.process_repos)
-            ]
+            key=lambda r: (
+                not red_checks_of_row(request, r),
+                _RANK[priority_class(r, request.mvp_repos, request.process_repos)],
+            )
         )
+        red_class = (
+            declared.class_ if (declared := load_priority_rules().red_checks) else ""
+        )
+        unplaced, red_report = _red_check_facts(request, rows)
 
         facts: LabFillClaimFacts | str
         try:
@@ -478,8 +540,14 @@ class HandlerLabFillTick:
             facts = f"{type(exc).__name__}:{exc}"
         now = self._clock.now_epoch_s()
         free: list[Mapping[str, object]] = []
+        waiting: list[ModelLabFillTickWaiting] = []
+        wanted = {str(r.get("ticket", "")) for r in rows}
+        for gone in [t for t in memory.refusals if t not in wanted]:
+            del memory.refusals[gone]
         for row in candidates:
-            reason, detail = _owner(str(row["ticket"]), facts, now)
+            reason, detail = _owner(
+                str(row["ticket"]), facts, now, str(row.get("pr") or "")
+            )
             if reason:
                 skipped.append(
                     ModelLabFillTickSkip(
@@ -487,6 +555,25 @@ class HandlerLabFillTick:
                         row_id=str(row["id"]),
                         reason=reason,
                         detail=detail,
+                    )
+                )
+            elif (waits := self._remembered(memory, str(row["ticket"]))) is not None:
+                kind, awaits, routed_to = waits
+                skipped.append(
+                    ModelLabFillTickSkip(
+                        ticket=str(row["ticket"]),
+                        row_id=str(row["id"]),
+                        reason=f"refusal-memory:{kind}",
+                        detail=awaits,
+                    )
+                )
+                waiting.append(
+                    ModelLabFillTickWaiting(
+                        ticket=str(row["ticket"]),
+                        row_id=str(row["id"]),
+                        kind=kind,
+                        awaits=awaits,
+                        routed_to=routed_to,
                     )
                 )
             elif (
@@ -510,10 +597,17 @@ class HandlerLabFillTick:
         queue = deque(free)
         for i, host in enumerate(slots):
             while queue and not stopped:
+                if self._pass_ends(request):
+                    stopped = "pass-end"
+                    break
                 row = queue.popleft()
                 ticket, row_id = str(row["ticket"]), str(row["id"])
                 lane = lane_name(ticket, request.run_key)
-                priority = priority_class(row, request.mvp_repos, request.process_repos)
+                priority: str = priority_class(
+                    row, request.mvp_repos, request.process_repos
+                )
+                if red_class and red_checks_of_row(request, row):
+                    priority = red_class
                 cloud_kind = ""
                 if request.cloud.enabled and request.cloud.lane_kinds:
                     cloud_kind, why_not = cloud_eligibility(request, row, lane)
@@ -539,6 +633,9 @@ class HandlerLabFillTick:
                     host,
                     lanes_left=len(slots) - i,
                     cloud_kind=cloud_kind,
+                    priority_class=red_class
+                    if red_class and priority == red_class
+                    else "",
                 )
                 if launched.detached:
                     memory.brief_refusals.pop(ticket, None)
@@ -551,6 +648,7 @@ class HandlerLabFillTick:
                             priority=priority,
                             receipt=launched.receipt,
                             placement=placement,
+                            elapsed_s=launched.elapsed_s,
                         )
                     )
                     break
@@ -571,9 +669,22 @@ class HandlerLabFillTick:
                         host=host,
                         reason=reason,
                         detail=launched.detail,
+                        elapsed_s=launched.elapsed_s,
                     )
                 )
-                if reason == "brief-check-refused" and self._park(
+                typed = self._typed_refusal(ticket, reason, launched)
+                if typed is not None:
+                    memory.refusals[ticket] = typed
+                    waiting.append(
+                        ModelLabFillTickWaiting(
+                            ticket=ticket,
+                            row_id=row_id,
+                            kind=typed["kind"],
+                            awaits=str(typed["awaits"]),
+                            routed_to=launched.routed_to,
+                        )
+                    )
+                elif reason == "brief-check-refused" and self._park(
                     request, memory, ticket, launched.detail, self._clock.now_epoch_s()
                 ):
                     parked_now.append(ticket)
@@ -601,13 +712,90 @@ class HandlerLabFillTick:
             outcome,
             dispatched=tuple(dispatched),
             skipped=tuple(skipped),
+            waiting=tuple(waiting),
             untried=tuple(str(r["ticket"]) for r in queue),
             stopped=stopped,
             refusals=tuple(refusals),
             refusals_cell=render_refusals(tuple(refusals)),
             parked=tuple(parked_now),
             placed=0 if outcome == "planned" else len(dispatched),
+            red_checks_unplaced=unplaced,
+            red_check_report=red_report,
         )
+
+    def _pass_ends(self, request: ModelLabFillTickRequest) -> bool:
+        """Whether less than one whole launch slice is left before the pass's scheduler ends it."""
+        if request.pass_end_epoch_s is None:
+            return False
+        left = request.pass_end_epoch_s - self._clock.now_epoch_s()
+        slice_s = int(ModelLabFillLaunchRequest.model_fields["default_slice_s"].default)
+        return left < slice_s
+
+    def _typed_refusal(
+        self, ticket: str, reason: str, launched: ModelLabFillLaunchResult
+    ) -> dict[str, object] | None:
+        """A refusal that waits on a state, with the state it waits on; None for any other, an unread one included."""
+        if reason == "implementation-merged" and launched.merged_prs:
+            prs = list(launched.merged_prs)
+            return {
+                "kind": "merged-implementation",
+                "awaits": f"proof-close of the merged implementation in {', '.join(prs)}",
+                "prs": prs,
+                "routed_to": launched.routed_to,
+                "detail": launched.detail[:200],
+            }
+        if reason != "brief-check-refused":
+            return None
+        if held := _HELD_BY.search(launched.detail):
+            holders = [h.strip() for h in held.group("lanes").split(",") if h.strip()]
+            if holders:
+                return {
+                    "kind": "held-by-live-lane",
+                    "awaits": f"TERMINAL of {', '.join(holders)} on {ticket}",
+                    "holders": holders,
+                    "detail": launched.detail[:200],
+                }
+        if _STATE_ACK.search(launched.detail):
+            try:
+                state = self._owners.ticket_state(ticket)
+            except LabFillPortError:
+                return None  # the state it waits on cannot be read: the clock park keeps it
+            if state:
+                return {
+                    "kind": "stale-ack",
+                    "awaits": f"a change of the ticket state from {state}",
+                    "state": state,
+                    "detail": launched.detail[:200],
+                }
+        return None
+
+    def _remembered(self, memory: _Memory, ticket: str) -> tuple[str, str, str] | None:
+        """``(kind, awaits, routed_to)`` while the awaited state has not changed; a changed one drops the entry.
+
+        An awaited state that cannot be read keeps the entry: unread never means it changed.
+        """
+        entry = memory.refusals.get(ticket)
+        if entry is None:
+            return None
+        kind = str(entry["kind"])
+        if kind == "held-by-live-lane":
+            holders = entry.get("holders")
+            try:
+                ended = set(self._owners.ended_lanes(ticket))
+            except LabFillPortError:
+                ended = set()
+            if isinstance(holders, list) and any(h in ended for h in holders):
+                del memory.refusals[ticket]
+                return None
+        elif kind == "stale-ack":
+            try:
+                state = self._owners.ticket_state(ticket)
+            except LabFillPortError:
+                state = str(entry.get("state", ""))
+            if state != entry.get("state"):
+                del memory.refusals[ticket]
+                return None
+        return kind, str(entry.get("awaits", "")), str(entry.get("routed_to", ""))
 
     @staticmethod
     def _parked(
@@ -744,6 +932,7 @@ class HandlerLabFillTick:
         *,
         lanes_left: int,
         cloud_kind: str = "",
+        priority_class: str = "",
     ) -> ModelLabFillLaunchResult:
         ticket, row_id, kind = str(row["ticket"]), str(row["id"]), str(row["kind"])
         marker = f"APPROVED-ROW {row_id} (unresolved)"
@@ -756,11 +945,14 @@ class HandlerLabFillTick:
             parent=request.parent,
             timeout_min=request.timeout_min,
             repo=_repo(row),
+            # The lane of a pull request starts from its head branch; every other lane from the default branch.
+            ref=str(row.get("ref") or "") or None,
             pr=pr if _PR.match(pr) else None,
             approved_row=ModelLabFillApprovedRow(
                 id=row_id, kind=kind, ticket=ticket, marker=marker
             ),
             placement="auto" if cloud_kind else None,
+            priority_class=priority_class or None,
         )
         return self._launch.handle(
             ModelLabFillLaunchRequest(
@@ -775,6 +967,7 @@ class HandlerLabFillTick:
                 lanes_left=max(1, lanes_left),
                 fact_hosts=request.fact_hosts,
                 host_reach=request.host_reach,
+                frozen_repos=request.frozen_repos,
             )
         )
 

@@ -78,6 +78,11 @@ requirements:
     acceptance:
       - id: "AC13"
         statement: "AC13: the recorded placeholder session maps to six hook events that validate against the hook-event wire model with actor codex and the lane stamp, carry no placeholder content, and publish on the contract topic keyed by session -- falsifier: uv run pytest tests/unit/nodes/node_beacon_trace_capture_effect/test_beacon_trace_capture.py -q --no-cov fails with the node absent"
+  - id: "req-hook-writer-admitted-concurrently"
+    statement: "The runtime admits the hook-event writer's in-flight records together, so one poll's records are written as one batch instead of one statement each."
+    acceptance:
+      - id: "AC14"
+        statement: "AC14: the writer declares onex_projection_single_loop_database, and twelve records admitted through the runtime's per-handler admission rule reach the writer as one batch insert; both tests fail against the merge-base writer, which the rule admits one message at a time -- falsifier: uv run pytest tests/test_omn19513_claude_hook_events_runtime_admission.py -q --no-cov"
 evidence_requirements:
   - kind: "tests"
     description: "AC1 and AC2: registry passthrough and the raw-value wire model, plus the projection and emit-effect suites over the converted fixtures."
@@ -267,3 +272,18 @@ dod_evidence:
           print("BEACON-RELATION-INVENTORY-OK readers=claude_hook_events,traces")
           PROBE
     binds_ac: ["AC13"]
+  - id: "dod-omn19513-ac14-writer-admitted-concurrently"
+    description: "AC14: the writer declares the single-loop database attribute and twelve in-flight records reach it as one batch insert; both tests fail against the merge-base writer."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_omn19513_claude_hook_events_runtime_admission.py tests/test_omn19513_claude_hook_events_batch.py -q --no-cov"
+    binds_ac: ["AC14"]
+  - id: "dod-omn19513-ac14-integration-proof"
+    description: "On a lab host, at the pushed sha, the writer-admission and batch tests run through the lab work unit (hosted CI holds no lab bus, so only the local Done gate runs this unbound check); the PR's Lab line carries the reading."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-19513 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_omn19513_claude_hook_events_runtime_admission.py tests/test_omn19513_claude_hook_events_batch.py -q --no-cov"
+        cwd: "."

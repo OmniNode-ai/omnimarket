@@ -115,6 +115,54 @@ def _owner_rule(
     ]
 
 
+def _precondition_lane_rule(
+    target: ModelLaunchTarget, read: ModelStateRead, policy: ModelLaunchValidityPolicy
+) -> list[ModelRefusal]:
+    if read.outcome in policy.precondition_ok_outcomes:
+        return []
+    return [
+        _refusal(
+            EnumRefusalCode.PRECONDITION_UNMET,
+            EnumRead.PRECONDITION_LANE,
+            f"precondition lane {target.precondition_lane} newest terminal "
+            f"outcome={read.outcome or 'none'}",
+        )
+    ]
+
+
+def _precondition_ruling_rule(
+    target: ModelLaunchTarget, read: ModelStateRead, policy: ModelLaunchValidityPolicy
+) -> list[ModelRefusal]:
+    del policy
+    if read.found is True:
+        return []
+    return [
+        _refusal(
+            EnumRefusalCode.PRECONDITION_UNMET,
+            EnumRead.PRECONDITION_RULING,
+            f"precondition ruling row {target.precondition_ruling} is not in the "
+            f"live ledger or the archive",
+        )
+    ]
+
+
+def _criteria_rule(
+    target: ModelLaunchTarget, read: ModelStateRead, policy: ModelLaunchValidityPolicy
+) -> list[ModelRefusal]:
+    del policy
+    missing = tuple(ac for ac in target.delivers if ac not in read.criteria)
+    if not missing:
+        return []
+    return [
+        _refusal(
+            EnumRefusalCode.AC_NOT_IN_TICKET,
+            EnumRead.TICKET_CRITERIA,
+            f"{target.ticket or 'the ticket'} does not carry {', '.join(missing)}; "
+            f"it carries {', '.join(read.criteria) or 'no criteria'}",
+        )
+    ]
+
+
 _RULES: dict[EnumRead, _Rule] = {
     EnumRead.PR: _pr_rule,
     EnumRead.TICKET: _done_rule(
@@ -124,6 +172,9 @@ _RULES: dict[EnumRead, _Rule] = {
         EnumRefusalCode.PLAN_TASK_DONE, EnumRead.PLAN_TASK, lambda t: t.plan_task
     ),
     EnumRead.OWNER: _owner_rule,
+    EnumRead.PRECONDITION_LANE: _precondition_lane_rule,
+    EnumRead.PRECONDITION_RULING: _precondition_ruling_rule,
+    EnumRead.TICKET_CRITERIA: _criteria_rule,
 }
 
 

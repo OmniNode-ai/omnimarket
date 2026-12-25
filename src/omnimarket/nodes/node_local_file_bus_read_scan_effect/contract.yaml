@@ -1,0 +1,94 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodeLocalFileBusReadScanEffect
+#
+# The local-file bus-read scan (OMN-26316, RULING 2026-12-09T22:06:48Z): work moves onto the bus. This effect takes the entries found
+# (source files that read or write a local file where a bus read exists), the committed list (ratchet.txt) and the merge base's list:
+#
+#   handle(ModelLocalFileBusReadScanRequest) -> ModelLocalFileBusReadScanVerdict
+#
+# The judgement is pure; the effect reads the source tree and the ceiling files. The pre-commit hook and the CI job call the node runtime's module entry point.
+name: "node_local_file_bus_read_scan_effect"
+contract_name: "node_local_file_bus_read_scan_effect"
+node_name: "node_local_file_bus_read_scan_effect"
+lifecycle: experimental
+node_type: "EFFECT_GENERIC"
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version:
+  major: 0
+  minor: 1
+  patch: 0
+description: >
+  Shrink-only scan of the source files that read or write a local file (work ledger file, exception queue file, lane receipts
+  directory, dispatch queue file) where a bus read exists. A file not on the committed list is a finding, a listed file that no
+  longer reads one is a finding until it leaves the list, and a list above the merge base's is a finding.
+input_model:
+  name: "ModelLocalFileBusReadScanRequest"
+  module: "omnimarket.models.model_local_file_bus_read_scan"
+  description: "The entries found now, the committed list, and optionally the merge base's list."
+output_model:
+  name: "ModelLocalFileBusReadScanVerdict"
+  module: "omnimarket.models.model_local_file_bus_read_scan"
+  description: "The added, stale and raised entries, and whether the list holds."
+handler:
+  module: "omnimarket.nodes.node_local_file_bus_read_scan_effect.handlers.handler_local_file_bus_read_scan"
+  class: "HandlerLocalFileBusReadScan"
+  input_model: "omnimarket.models.model_local_file_bus_read_scan.ModelLocalFileBusReadScanRequest"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_local_file_bus_read_scan_effect.handlers.handler_local_file_bus_read_scan:HandlerLocalFileBusReadScan"
+  handlers:
+    - operation: "judge_local_file_bus_read_scan"
+      handler:
+        name: "HandlerLocalFileBusReadScan"
+        module: "omnimarket.nodes.node_local_file_bus_read_scan_effect.handlers.handler_local_file_bus_read_scan"
+terminal_event: "onex.evt.omnimarket.local-file-bus-read-scan-completed.v1"
+runtime_dispatch:
+  command_topic: "onex.cmd.omnimarket.local-file-bus-read-scan-requested.v1"
+  terminal_events:
+    success: "onex.evt.omnimarket.local-file-bus-read-scan-completed.v1"
+    failure: "onex.evt.omnimarket.local-file-bus-read-scan-failed.v1"
+event_bus:
+  version:
+    major: 1
+    minor: 0
+    patch: 0
+  subscribe_topics:
+    - "onex.cmd.omnimarket.local-file-bus-read-scan-requested.v1"
+  publish_topics:
+    - "onex.evt.omnimarket.local-file-bus-read-scan-completed.v1"
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: true
+  timeout_ms: 1000
+  runtime_profiles:
+    - effects
+replay:
+  deterministic: true
+metadata:
+  description: "Shrink-only scan of source files that read a local file where a bus read exists."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-13"
+  ticket: "OMN-26316"
+  tags:
+    - effect
+    - ratchet
+    - local-file-bus-read
+
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.local-file-bus-read-scan-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.local-file-bus-read-scan-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.local-file-bus-read-scan-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.local-file-bus-read-scan-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.local-file-bus-read-scan-failed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.local-file-bus-read-scan-failed.v1, operation: DESCRIBE}

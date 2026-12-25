@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28145"
+title: "The lab host table holds one declared Claude client version as a settable setting"
+summary: >-
+  The lab_hosts document takes a claude_client_version key, and the settings store accepts a set of it, refusing a
+  value that is not a version. The host installer reads it to move every lab host's client.
+delivers: ["AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28145-settable-client-version"
+    statement: >-
+      The lab host table's Claude client version is one declared setting of the store.
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: the settings store accepts a Claude client version for the lab host table and refuses a value that is not a version -- falsifier: uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_lab_hosts_claude_client_version.py -q"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28145-ac3-settable"
+    description: >-
+      The set handler writes the version at the table's top level and refuses other shapes. Fails at the merge base,
+      where the key is not declared.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_lab_hosts_claude_client_version.py -q"
+        cwd: "."
+  - id: "dod-omn28145-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the set handler's tests run through the lab work unit (hosted CI holds no lab
+      bus, so only the local Done gate runs this unbound check). It binds no acceptance criterion.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28145 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_lab_hosts_claude_client_version.py -q --no-cov -p no:randomly"
+        cwd: "."

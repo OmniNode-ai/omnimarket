@@ -37,6 +37,16 @@ _SAFE_PATH = re.compile(r"^[A-Za-z0-9_@+=:,./~-]+$")
 #: The verb the overlay's ``schedule`` block runs; a condition's own block names its verb.
 BROKER_LAG_VERB = "broker-lag"
 
+#: What a verb's run imports after ``__main__`` has loaded: the broker clients import these at the first bus call, so an
+#: interpreter whose ``omnibase_core`` or ``omnibase_infra`` lacks one passes an ``__main__`` import and fails every tick
+#: (``ModuleNotFoundError: omnibase_core.enums.enum_event_bus_type``, the Mac broker-lag unit, 2026-12-01).
+RUNTIME_IMPORTS: tuple[str, ...] = (
+    "omnibase_core.enums.enum_event_bus_type",
+    "omnibase_infra.errors",
+    "omnibase_infra.cli.delegate_lane_credentials",
+    "omnibase_infra.handlers.handler_node_broker_resolve",
+)
+
 Runner = Callable[[Sequence[str]], "subprocess.CompletedProcess[str]"]
 
 
@@ -245,12 +255,13 @@ class LabAlarmScheduler:
             return ModelLabAlarmScheduleResult(
                 exit_code=1, stderr=f"no venv interpreter at {python}\n"
             )
-        started = self.run([str(python), "-c", f"import {NODE_MODULE}.__main__"])
+        probe = ", ".join((f"{NODE_MODULE}.__main__", *RUNTIME_IMPORTS))
+        started = self.run([str(python), "-c", f"import {probe}"])
         if started.returncode:
             return ModelLabAlarmScheduleResult(
                 exit_code=1,
                 stderr=(
-                    f"{python} cannot import {NODE_MODULE}.__main__ (exit {started.returncode}); "
+                    f"{python} cannot import {probe} (exit {started.returncode}); "
                     f"the run would not start\n{started.stderr}"
                 ),
             )

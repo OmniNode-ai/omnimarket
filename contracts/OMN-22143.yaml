@@ -65,3 +65,12 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/scripts/test_validate_state_coverage.py::test_real_baseline_passes_full_mode tests/test_no_cross_node_reach_in.py::test_no_new_cross_node_model_reach_ins -q --no-cov --tb=line
         cwd: .
+  - id: dod-omn22143-overlay-declares-standing-tickets
+    description: 'The lane_dispatch overlay model declares standing_tickets with a default of empty, so the real overlay loader accepts the key the merge sweep reads and the actor request takes the map from the installed overlay file.'
+    source: manual
+    binds_ac:
+      - AC2
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_cause_ticket_unresolved_effect/test_cause_ticket_unresolved_replay.py -q --no-cov --tb=line -k "real_overlay_loader or defaults_to_empty or reads_the_standing_tickets"
+        cwd: .

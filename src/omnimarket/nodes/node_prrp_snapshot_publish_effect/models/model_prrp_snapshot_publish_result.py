@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict
 
 from .model_prrp_snapshot_host_outcome import ModelPrrpSnapshotHostOutcome
@@ -17,3 +19,5 @@ class ModelPrrpSnapshotPublishResult(BaseModel):
     repos: int = 0
     hosts: tuple[ModelPrrpSnapshotHostOutcome, ...] = ()
     failures: tuple[str, ...] = ()
+    # The settings store copy: written, failed, or not-configured when the handler has no store writer.
+    store: Literal["written", "failed", "not-configured"] = "not-configured"

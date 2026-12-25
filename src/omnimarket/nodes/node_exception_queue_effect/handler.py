@@ -8,7 +8,7 @@ exception of the same class makes the queue dispatch a lane to mechanize that cl
 The queue is a JSON-lines file in the state directory: one row per case, and a ``resolves`` line that closes a row.
 A case is its class and key: the same open case reported again is one row, so a detector that re-reads it every
 tick never counts it twice; a case that recurs after it was resolved is a new occurrence. On a class's second
-occurrence the emit writes a mechanize brief (every row of the class, verbatim) and starts it detached through the
+occurrence the emit writes a byte-bounded mechanize brief (verbatim history when it fits) and starts it detached through the
 remote-lane runner, once per class; a refused start is recorded unsent and the class's next emit retries it.
 """
 
@@ -69,10 +69,15 @@ if TYPE_CHECKING:
 
 QUEUE_FILE = "exception-queue.jsonl"
 MECHANIZE_FILE = "exception-queue.mechanize.json"
-TICKET = "OMN-17427"
 AUDIENCES = ("operator", "orchestrator")
 # The remote-lane runner is the file ONEX_EXCEPTION_RUNNER names; with none set the queue starts no dispatch.
 RUNNER: Path | None = None
+# A mechanize brief once pasted every row of its class verbatim and reached 455 KB. The brief now pastes the newest
+# rows that fit this bound, and names the queue file that holds the rest. Fields are cut only when the full
+# history exceeds the byte bound; a history that fits keeps every field verbatim.
+BRIEF_MAX_BYTES = 64_000
+FIELD_MAX_CHARS = 2_000
+ROW_FIELDS = ("id", "key", "source", "evidence", "tried", "proposed_fix")
 
 
 def state_dir() -> Path:
@@ -136,18 +141,39 @@ def _single_line(value: object) -> str:
     return " ".join(str(value).replace("|", " ").splitlines())
 
 
+# Umbrella tickets: the lane fill refuses work filed under one, so a mechanize lane never runs under it.
+UMBRELLA_TICKETS = frozenset({"OMN-17427", "OMN-19998", "OMN-20655"})
+
+
+def _class_ticket(rows: list[dict[str, Any]], previous: dict[str, Any]) -> str:
+    """The ticket a mechanize lane runs under: the newest row of the class that carries a non-umbrella one, else the
+    one recorded in the class state on an earlier run. Never an umbrella ticket, whichever source names it; empty
+    when the class has neither."""
+    from_rows = next(
+        (
+            r["ticket"]
+            for r in reversed(rows)
+            if r.get("ticket") and r["ticket"] not in UMBRELLA_TICKETS
+        ),
+        "",
+    )
+    recorded = str(previous.get("ticket") or "")
+    return str(from_rows or (recorded if recorded not in UMBRELLA_TICKETS else ""))
+
+
 def _brief(
     request: ModelExceptionEmitRequest,
     lane: str,
     rows: list[dict[str, Any]],
     model: str,
+    ticket: str = "",
 ) -> Path:
     cls = request.row.cls
     repo = next((r["repo"] for r in reversed(rows) if r.get("repo")), "")
     lines = [
-        f"# Lane {lane}: mechanize exception class {cls} ({TICKET})",
+        f"# Lane {lane}: mechanize exception class {cls} ({ticket})",
         f"ROUTE: model={model} effort=high",
-        f"Parent: {request.parent or 'orchestrator'}. Ticket: {TICKET}. "
+        f"Parent: {request.parent or 'orchestrator'}. Ticket: {ticket}. "
         f"Repo: {repo or 'the class names it'}.",
         *([f"Opens PR in: {repo}"] if repo else []),
         'Authority: Operator 2026-10-18 ~22:30Z: "need to make the process as mechanical as possible, '
@@ -155,24 +181,75 @@ def _brief(
         "(6) SECOND OCCURRENCE BECOMES CODE",
         "",
     ]
-    for row in rows:
-        for field in ("id", "key", "source", "evidence", "tried", "proposed_fix"):
-            lines.append(f"{field}: {row[field]}")
-        lines.append("")
-    lines.extend(
-        [
-            "Build a detector that recognises this class, an actor that resolves it in code, and a scenario in the",
-            "friction replay suite (lane friction-replay-suite) that replays these rows.",
-            "The actor emits to the exception queue (queue_status.py --exception emit) only a case it still cannot resolve.",
-            "A decision row is never resolved by the lane.",
-            "Read PRs only with pr_state_local.py; never merge, arm, rerun or poll CI.",
-            "/omni:pr-handoff the PR; report once at terminal.",
-        ]
-    )
+    tail = [
+        "Build a detector that recognises this class, an actor that resolves it in code, and a scenario in the",
+        "friction replay suite (lane friction-replay-suite) that replays these rows.",
+        "The actor emits to the exception queue (queue_status.py --exception emit) only a case it still cannot resolve.",
+        "A decision row is never resolved by the lane.",
+        "Read PRs only with pr_state_local.py; never merge, arm, rerun or poll CI.",
+        "/omni:pr-handoff the PR; report once at terminal.",
+    ]
+    lines.extend(_bounded_rows(request.state_dir, rows, lines, tail))
+    lines.extend(tail)
     path = request.state_dir / "briefs" / f"{lane}.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
+
+
+def _cut(value: object) -> str:
+    text = str(value)
+    if len(text) <= FIELD_MAX_CHARS:
+        return text
+    return (
+        f"{text[:FIELD_MAX_CHARS]} [cut: {len(text) - FIELD_MAX_CHARS} more characters]"
+    )
+
+
+def _bounded_rows(
+    state_dir: Path,
+    rows: list[dict[str, Any]],
+    head: list[str],
+    tail: list[str],
+) -> list[str]:
+    """The newest rows that fit BRIEF_MAX_BYTES beside the head and tail, in queue order, and a left-out note."""
+
+    def size(block: list[str]) -> int:
+        return sum(len(line.encode("utf-8")) + 1 for line in block)
+
+    budget = BRIEF_MAX_BYTES - size(head) - size(tail)
+    verbatim: list[str] = []
+    verbatim_size = 0
+    for row in rows:
+        block = [f"{field}: {row[field]}" for field in ROW_FIELDS] + [""]
+        block_size = size(block)
+        if verbatim_size + block_size > budget:
+            break
+        verbatim.extend(block)
+        verbatim_size += block_size
+    else:
+        return verbatim
+
+    def note(left_out: int) -> list[str]:
+        return [
+            f"{left_out} rows left out (the oldest of {len(rows)}); full rows and "
+            f"unabridged fields: {state_dir / QUEUE_FILE}.",
+            "",
+        ]
+
+    budget -= size(note(len(rows)))
+    kept: list[list[str]] = []
+    for row in reversed(rows):
+        block = [f"{field}: {_cut(row[field])}" for field in ROW_FIELDS] + [""]
+        if size(block) > budget:
+            break
+        budget -= size(block)
+        kept.append(block)
+    if rows and not kept:
+        raise ValueError("brief metadata leaves no room for the newest exception row")
+    return note(len(rows) - len(kept)) + [
+        line for block in reversed(kept) for line in block
+    ]
 
 
 def _mechanize(request: ModelExceptionEmitRequest, rows: list[dict[str, Any]]) -> str:
@@ -182,7 +259,23 @@ def _mechanize(request: ModelExceptionEmitRequest, rows: list[dict[str, Any]]) -
         return f"already:{previous['lane']}"
     lane = "mechanize-" + request.row.cls[:48].rstrip("-")
     model = require_lane_model(lane_kind="mechanize")
-    brief = _brief(request, lane, rows, model)
+    ticket = _class_ticket(rows, previous)
+    if not ticket and request.runner is not None:
+        records[request.row.cls] = {
+            **previous,
+            "lane": lane,
+            "at": request.now,
+            "sent": False,
+            "detail": "no-ticket",
+        }
+        (request.state_dir / MECHANIZE_FILE).write_text(
+            json.dumps(records) + "\n", encoding="utf-8"
+        )
+        return (
+            f"unsent:no-ticket: class {request.row.cls} carries no ticket; give a row --ticket or record "
+            f"a child ticket under 'ticket' for the class in {request.state_dir / MECHANIZE_FILE}"
+        )
+    brief = _brief(request, lane, rows, model, ticket or "none")
     repo = next((row["repo"] for row in reversed(rows) if row.get("repo")), "")
     sent, detail = False, "no-runner"
     if request.runner is not None:
@@ -199,7 +292,7 @@ def _mechanize(request: ModelExceptionEmitRequest, rows: list[dict[str, Any]]) -
             "--lane",
             lane,
             "--ticket",
-            TICKET,
+            ticket,
             "--model",
             model,
             "--effort",
@@ -233,6 +326,7 @@ def _mechanize(request: ModelExceptionEmitRequest, rows: list[dict[str, Any]]) -
         except OSError as exc:
             detail = _single_line(exc)[-200:]
     records[request.row.cls] = {
+        "ticket": ticket,
         "lane": lane,
         "at": request.now,
         "sent": sent,

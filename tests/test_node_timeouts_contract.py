@@ -33,7 +33,7 @@ from omnimarket.nodes.node_automation_run_observer_effect.sources.host_command_r
 from omnimarket.nodes.node_automation_run_observer_effect.sources.kafka_consumer_group_reader import (
     _TIMEOUT_SECONDS as OBSERVER_KAFKA_TIMEOUT,
 )
-from omnimarket.nodes.node_baseline_capture.handlers.probes.probe_system_health import (
+from omnimarket.nodes.node_baseline_probe_capture.handlers.probes.probe_system_health import (
     _TIMEOUT_S as SYSTEM_HEALTH_TIMEOUT,
 )
 from omnimarket.nodes.node_canonical_clone_refresh_effect.handlers.handler_canonical_clone_refresh_effect import (
@@ -77,7 +77,7 @@ DECLARED: dict[str, dict[str, float]] = {
         "host_command_timeout_seconds": 20.0,
         "kafka_request_timeout_seconds": 15.0,
     },
-    "node_baseline_capture": {
+    "node_baseline_probe_capture": {
         "db_connect_timeout_seconds": 5.0,
         "github_prs_timeout_seconds": 30,
         "kafka_topics_timeout_seconds": 5.0,

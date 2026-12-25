@@ -19,6 +19,7 @@ it proved nothing.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,7 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation imp
 )
 from omnimarket.nodes.node_projection_delegation.handlers.handler_runtime_writer import (
     DelegationProjectionWriter,
+    HandlerCloudRunPrompt,
 )
 from omnimarket.projection.runner import BaseProjectionRunner
 from tests.test_omn15359_ac3_replay_real_postgres import (
@@ -66,13 +68,19 @@ def _contract() -> dict[str, Any]:
 class TestTheContractRoutesTheInProcessWriter:
     def test_the_writer_declares_in_process_dispatch(self) -> None:
         assert DelegationProjectionWriter.onex_runtime_inprocess_dispatch is True
-        assert DelegationProjectionWriter.runner_type is DelegationProjectionRunner
+        # OMN-27474 AC5: the writer composes the cloud-run prompt runner, the
+        # delegation runner plus the hold of each request's prompt.
+        assert DelegationProjectionWriter.runner_type is HandlerCloudRunPrompt
+        assert issubclass(HandlerCloudRunPrompt, DelegationProjectionRunner)
 
     def test_the_runner_alone_is_not_dispatched_in_process(self) -> None:
         # The runner owns a consume loop: it stays the standalone entry, and the
         # writer composes it per delivery.
         assert not getattr(
             DelegationProjectionRunner, "onex_runtime_inprocess_dispatch", False
+        )
+        assert not getattr(
+            HandlerCloudRunPrompt, "onex_runtime_inprocess_dispatch", False
         )
 
     def test_every_subscribed_topic_is_routed_to_the_writer_alone(self) -> None:
@@ -180,6 +188,53 @@ class TestOneRuntimeDeliveryWritesTheRow:
             assert all(adapter._pool is None for adapter in adapters), (
                 "closing the writer closes its pool"
             )
+        finally:
+            await asyncio.to_thread(writer.close)
+            await provisioned.__aexit__(None, None, None)
+
+    async def test_a_boundary_failure_terminal_opens_no_pool_and_stores_no_row(
+        self,
+        dsn: str | None,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """OMN-27557: answered before any pool opens, and its duration is still logged."""
+        caplog.set_level(logging.INFO, logger="omnimarket.handlers.delivery_timing")
+        try:
+            provisioned = _provisioned_runner(dsn)
+            runner, admin_conn, _schema = await provisioned.__aenter__()
+        except pytest.skip.Exception as exc:
+            pytest.fail(f"a skip is not a pass: no real Postgres to prove on ({exc})")
+        opened: list[BaseProjectionRunner] = []
+
+        async def count_pool_opens(self: BaseProjectionRunner) -> None:
+            opened.append(self)
+
+        monkeypatch.setattr(
+            BaseProjectionRunner, "_connect_standalone_databases", count_pool_opens
+        )
+        writer = DelegationProjectionWriter()
+        try:
+            correlation_id = str(uuid4())
+            request: dict[str, Any] = {
+                "_topic": runner._topic_delegate_skill_failed,
+                "_partition": 3,
+                "_offset": 9,
+                "correlation_id": correlation_id,
+                "status": "failed",
+                "failure_code": "ONEX_CORE_095",
+                "failure_reason": "handler refused the command",
+            }
+            result = await asyncio.to_thread(writer.handle, request)
+            assert result == {"projected": True}
+            assert opened == [], "a boundary failure terminal opened a pool"
+            timed = [m for m in caplog.messages if "handler_duration_ms=" in m]
+            assert len(timed) == 1, "the acknowledged delivery logged no duration"
+            count = await admin_conn.fetchval(
+                "SELECT count(*) FROM delegation_events WHERE correlation_id = $1",
+                correlation_id,
+            )
+            assert count == 0
         finally:
             await asyncio.to_thread(writer.close)
             await provisioned.__aexit__(None, None, None)

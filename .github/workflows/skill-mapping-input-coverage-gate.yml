@@ -24,6 +24,7 @@ name: skill-mapping-input-coverage-gate
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [main, dev]
   workflow_dispatch:
 
@@ -31,8 +32,12 @@ concurrency:
   group: skill-mapping-input-coverage-gate-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  UV_VERSION: "0.8.3"
+
 jobs:
   skill-mapping-input-coverage-gate:
+    if: ${{ !github.event.pull_request.draft }}
     name: skill-mapping-input-coverage-gate
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -50,7 +55,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
 
       - name: Set up Python 3.12
         run: uv python install 3.12

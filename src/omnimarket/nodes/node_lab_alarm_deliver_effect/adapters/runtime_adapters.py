@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import subprocess
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,6 +15,11 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from omnimarket.models.alarm_send_receipt import ModelAlarmSendReceipt
+from omnimarket.models.model_work_ledger_reader import (
+    EnumReaderQuery,
+    EnumReaderStatus,
+    ModelReaderRequest,
+)
 from omnimarket.models.work_ledger_append import (
     EnumWorkLedgerAppendStatus,
     ModelWorkLedgerAppendRequest,
@@ -21,10 +27,28 @@ from omnimarket.models.work_ledger_append import (
 from omnimarket.nodes.node_automation_liveness_watchdog_effect.handlers.alert_channel_sender import (
     AlertChannelAlarmSender,
 )
-from omnimarket.nodes.node_lab_alarm_deliver_effect.protocols import LedgerAppendError
+from omnimarket.nodes.node_lab_alarm_deliver_effect.protocols import (
+    FiveWhysStartError,
+    LedgerAppendError,
+    LedgerReadError,
+)
+from omnimarket.nodes.node_lab_state_alarm_effect.handlers.channels import (
+    AlarmSendRefusedError,
+)
+from omnimarket.nodes.node_lab_state_alarm_effect.handlers.slack_api import (
+    Http,
+    build_slack_api,
+    urllib_http,
+)
 from omnimarket.nodes.node_receipt_gate_pin_friction_ledger_effect.adapters import (
     BusLaneLedgerAppender,
 )
+from omnimarket.nodes.node_work_ledger_reader_effect.handlers import (
+    HandlerWorkLedgerReader,
+)
+
+_STAMP = "%Y-%m-%dT%H:%M:%SZ"
+_MAX_WINDOW_HOURS = 24 * 30
 
 
 class ChannelFromLibrary:
@@ -35,6 +59,76 @@ class ChannelFromLibrary:
 
     def send(self, *, category: str, text: str) -> ModelAlarmSendReceipt:
         return self._sender.send(episode_id=uuid4(), category=category, text=text)
+
+
+class ChannelFromSlackApi:
+    """Posts with ``chat.postMessage`` and returns the Slack timestamp the API answers with.
+
+    The alert-channel library's ``alert_channel_alarm`` returns 0 on a delivered post and prints no timestamp, so the
+    library sender can only answer with the constant exit-0 reference, never the Slack timestamp the digest records. The credentials resolve the way the library's
+    alarm class resolves them: the environment first, then the named keys of ``OMNIBASE_OPERATOR_ENV_FILE`` (default
+    ``~/.omnibase/.env``), read and never sourced, then the settings store by reference.
+    """
+
+    def __init__(
+        self,
+        timeout_seconds: float,
+        *,
+        environ: Mapping[str, str] | None = None,
+        http: Http = urllib_http,
+    ) -> None:
+        env = dict(os.environ if environ is None else environ)
+        env.setdefault(
+            "OMNIBASE_OPERATOR_ENV_FILE",
+            str(Path(env.get("HOME", "~")).expanduser() / ".omnibase" / ".env"),
+        )
+        self._api = build_slack_api(
+            environ=env,
+            token_ref="SLACK_BOT_TOKEN",
+            channel_ref="SLACK_CHANNEL_ID",
+            env_file_env="OMNIBASE_OPERATOR_ENV_FILE",
+            timeout_s=max(1, int(timeout_seconds)),
+            http=http,
+        )
+
+    def send(self, *, category: str, text: str) -> ModelAlarmSendReceipt:
+        try:
+            stamp = self._api.post(text)
+        except AlarmSendRefusedError as exc:
+            return ModelAlarmSendReceipt(
+                delivered=False, failure=f"{category}: {exc}"[:200]
+            )
+        return ModelAlarmSendReceipt(delivered=True, message_ref=stamp)
+
+
+class CommandFiveWhysStarter:
+    """Writes the brief beside the delivery state and runs the overlay's argv, without a shell."""
+
+    def __init__(
+        self, command: tuple[str, ...], brief_dir: Path, timeout_seconds: float
+    ) -> None:
+        self._command = command
+        self._brief_dir = brief_dir
+        self._timeout = timeout_seconds
+
+    def start(self, *, lane: str, ticket: str, brief: str) -> None:
+        try:
+            self._brief_dir.mkdir(parents=True, exist_ok=True)
+            path = self._brief_dir / f"{lane}.brief.md"
+            path.write_text(brief, encoding="utf-8")
+            argv = [
+                part.format(lane=lane, ticket=ticket, brief_path=path)
+                for part in self._command
+            ]
+            done = subprocess.run(
+                argv, capture_output=True, text=True, timeout=self._timeout, check=False
+            )
+        except (OSError, subprocess.SubprocessError, KeyError, IndexError) as exc:
+            raise FiveWhysStartError(f"{type(exc).__name__}: {exc}") from exc
+        if done.returncode != 0:
+            raise FiveWhysStartError(
+                f"exit {done.returncode}: {done.stderr.strip()[-200:]}"
+            )
 
 
 class BusLedger:
@@ -85,6 +179,53 @@ class BusLedger:
         raise LedgerAppendError(f"ledger {receipt.status.value}: {receipt.message}")
 
 
+class BusLedgerReader:
+    """Reads the window's FRICTION rows through the work ledger reader node, the bus read path, never the file."""
+
+    def __init__(self, reader: HandlerWorkLedgerReader, reader_name: str) -> None:
+        self._reader = reader
+        self._name = reader_name
+
+    def has_friction_since(
+        self, *, friction_class: str, condition: str, subject: str, since: datetime
+    ) -> bool:
+        age = datetime.now(UTC) - since
+        hours = max(1, min(_MAX_WINDOW_HOURS, -(-int(age.total_seconds()) // 3600) + 1))
+        result = self._reader.handle(
+            ModelReaderRequest(
+                reader=self._name,
+                query=EnumReaderQuery.ROWS,
+                window_hours=hours,
+                kinds=("FRICTION",),
+                term=f"condition={condition}",
+            )
+        )
+        if result.status is not EnumReaderStatus.OK:
+            raise LedgerReadError(f"{result.status.value}: {result.reason}")
+        return any(
+            _row_matches(line, friction_class, condition, subject, since)
+            for line in result.lines
+        )
+
+
+def _row_matches(
+    line: str, friction_class: str, condition: str, subject: str, since: datetime
+) -> bool:
+    cells = [cell.strip() for cell in line.split(" | ")]
+    if len(cells) < 3 or cells[1] != "FRICTION":
+        return False
+    try:
+        stamp = datetime.strptime(cells[0], _STAMP).replace(tzinfo=UTC)
+    except ValueError:
+        return False
+    return (
+        stamp >= since
+        and f"class={friction_class}" in cells
+        and f"condition={condition}" in cells
+        and f"subject={subject}" in cells
+    )
+
+
 class FileDeliveryState:
     """The episode state in one JSON file; a corrupt file is refused, never read as empty."""
 
@@ -111,4 +252,10 @@ class FileDeliveryState:
         os.replace(temp, self._path)
 
 
-__all__ = ["BusLedger", "ChannelFromLibrary", "FileDeliveryState"]
+__all__ = [
+    "BusLedger",
+    "BusLedgerReader",
+    "ChannelFromLibrary",
+    "ChannelFromSlackApi",
+    "FileDeliveryState",
+]

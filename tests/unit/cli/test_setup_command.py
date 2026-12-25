@@ -585,7 +585,8 @@ def _help(*args: str) -> str:
     return " ".join(result.output.split())
 
 
-_SETUP_JOB = "set up this machine"
+# Amended 2026-12-06 (OMN-26620 Amendment 23, item 7): help says "this computer".
+_SETUP_JOB = "set up this computer"
 
 
 @pytest.mark.unit

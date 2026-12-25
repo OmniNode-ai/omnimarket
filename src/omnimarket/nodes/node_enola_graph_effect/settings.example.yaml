@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# A host's settings, given with --settings. The paths are synthetic. The release pin is not
+# a host's choice: it is in the node's contract.
+limits:
+  cpu_percent: 400
+  memory_mb: 3072
+  timeout_seconds: 1800
+  max_findings: 200
+  max_unknowns: 50
+wheel_url: "https://files.pythonhosted.org/packages/97/40/02f909eacea90d835a4efbf9e0b1a240c6141f2e7915dfc7e58a5c60a7b4/enola_cli-0.5.10-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+tool_dir: /srv/example/tools
+work_dir: /srv/example/work
+repos:
+  - name: example_repo
+    clone: /srv/example/clones/example_repo
+    root_package: example_repo
+    source_prefix: src/
+    omit_paths: []
+    ref: origin/HEAD
+    used_by: []

@@ -17,6 +17,17 @@ from omnimarket.nodes.node_work_ledger_copy_effect.models import (
     ModelRowFacts,
     ModelSnapshotBundle,
 )
+from omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_daily import (
+    ModelDailyManifest,
+    ModelDailyResult,
+    ModelFreshnessResult,
+    ModelTableFacts,
+)
+from omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_store_snapshot import (
+    ModelStoreManifest,
+    ModelStoreSnapshotResult,
+    ModelStoreTableCount,
+)
 
 
 class CopyStepError(Exception):
@@ -25,6 +36,33 @@ class CopyStepError(Exception):
     def __init__(self, step: str, message: str) -> None:
         super().__init__(message)
         self.step = step
+
+
+class ProtocolStoreDumps(Protocol):
+    def declared_stores(self) -> tuple[str, ...]:
+        """The stores this run must copy."""
+
+    """The settings store and key store seams. Every failure is a ``CopyStepError`` that carries no store value."""
+
+    def holder_node(self, store: str) -> str: ...
+
+    def target_host(self) -> str: ...
+
+    def free_bytes(self) -> int: ...
+
+    def dump(self, store: str, run_id: str) -> ModelStoreManifest: ...
+
+    def digest(self, store: str, run_id: str) -> tuple[str, int]: ...
+
+    def restore(self, store: str, run_id: str) -> tuple[ModelStoreTableCount, ...]: ...
+
+    def mark_verified(self, manifest: ModelStoreManifest) -> None: ...
+
+    def prune(self, store: str) -> int: ...
+
+
+class ProtocolStoreSnapshotReporter(Protocol):
+    def report_stores(self, result: ModelStoreSnapshotResult) -> None: ...
 
 
 class ProtocolCopySource(Protocol):
@@ -98,3 +136,52 @@ class ProtocolTableRebuilder(Protocol):
 
 class ProtocolDrillReporter(Protocol):
     def report(self, result: ModelDrillResult) -> None: ...
+
+
+class ProtocolDailyDumper(Protocol):
+    def dump(self, run_id: str) -> ModelDailyManifest:
+        """Cut the ledger tables from the database in one snapshot, read the manifest from that same
+        snapshot and stream the dump to the store host. Raises ``CopyStepError`` on any failure."""
+
+
+class ProtocolDailyStore(Protocol):
+    def free_bytes(self) -> int: ...
+
+    def digest(self, run_id: str) -> tuple[str, int]:
+        """The sha256 and byte size of the dump as it lies on the store host."""
+
+    def prune(self, keep: int) -> tuple[str, ...]: ...
+
+    def mark_verified(self, run_id: str) -> None:
+        """Leave the marker that names this run a copy that restored and matched its manifest."""
+
+
+class ProtocolDailyRestorer(Protocol):
+    def restore(self, run_id: str) -> tuple[ModelTableFacts, ...]:
+        """Restore the stored dump into a scratch database; read each table's count and newest row."""
+
+
+class ProtocolDailyReporter(Protocol):
+    def report(self, result: ModelDailyResult) -> None: ...
+
+
+class ProtocolDailyReplicator(Protocol):
+    def replicate(self, run_id: str) -> tuple[str, int]:
+        """Copy the stored run to the second host and return the sha256 and byte size read back there."""
+
+
+class ProtocolDailyVerifiedStore(Protocol):
+    def newest_verified(self) -> str | None:
+        """The run id of the newest copy that was restored and matched its manifest, or None."""
+
+
+class ProtocolStoreVerifiedMarkers(Protocol):
+    def declared_stores(self) -> tuple[str, ...]:
+        """The stores a verified copy is required of."""
+
+    def newest_verified(self, store: str) -> str | None:
+        """The run id of the newest verified copy of one store, or None; ``CopyStepError`` if unreadable."""
+
+
+class ProtocolDailyFreshnessReporter(Protocol):
+    def report_freshness(self, result: ModelFreshnessResult) -> None: ...

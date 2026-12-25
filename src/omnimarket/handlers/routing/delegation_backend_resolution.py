@@ -37,9 +37,8 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from queue import Queue
-from typing import Any, Final
+from typing import Any, Final, Literal
 
-import yaml
 from omnibase_infra.errors import ProtocolConfigurationError
 from omnibase_spi.protocols.services import ProtocolSecretStore
 from pydantic import BaseModel, ConfigDict, Field
@@ -50,7 +49,12 @@ from omnimarket.adapters.llm.bifrost.config_loader_bifrost_delegation import (
     validate_overlay_added_backends,
     warn_overlay_shadowed_authoritative_fields,
 )
-from omnimarket.handlers.routing.customer_key_terminus import is_customer_attributed
+from omnimarket.handlers.libyaml_loader import load_yaml_text
+from omnimarket.handlers.routing.coding_plan_parking import park_coding_plan_backends
+from omnimarket.handlers.routing.customer_key_terminus import (
+    CUSTOMER_PROVIDER_KEY_ABSENT_ONEX_CODE,
+    is_customer_attributed,
+)
 from omnimarket.handlers.routing.eval_arm_backends import append_eval_arm_backends
 from omnimarket.inference.delegation_config_provenance import (
     resolve_bifrost_path_binding,
@@ -205,6 +209,18 @@ class ModelResolvedDelegationBackend(BaseModel):
         ),
     )
     extra_headers: dict[str, str] = Field(default_factory=dict)
+    credential_refs: tuple[str, ...] = Field(
+        default=(),
+        description="OMN-27099: ordered store key names; names only, never values.",
+    )
+    credential_workspace_ids: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "OMN-27099: workspace id of each ordered key, keyed by the key's store "
+            "name; sent as the anthropic-workspace-id header on that slot's calls."
+        ),
+    )
+    inference_protocol: Literal["openai_chat", "anthropic_messages"] = "openai_chat"
     inline_reasoning_terminator: str | None = Field(default=None, min_length=1)
     reasoning_effort: str | None = Field(
         default=None,
@@ -294,7 +310,7 @@ async def _load_store_overlay_async(
     raw = await store.get_secret(BIFROST_OVERLAY_STORE_KEY)
     if not raw or not raw.strip():
         return None
-    parsed = yaml.safe_load(raw) or {}
+    parsed = load_yaml_text(raw) or {}
     return backends_of(parsed)
 
 
@@ -387,7 +403,8 @@ def _merge_overlay(
     reject_backends_off_a_declared_provider_surface(
         merged, provider_rules, source=overlay_source
     )
-    return merged
+    # OMN-18925: GLM's Coding Plan is reachable only through Claude Code.
+    return park_coding_plan_backends(merged, source=overlay_source)
 
 
 def load_bifrost_backends_with_provenance(
@@ -430,8 +447,13 @@ def load_bifrost_backends(
     overlay_path: Path | None = None,
     store: ProtocolSecretStore | None = None,
     provenance_sink: list[ModelBifrostOverlayProvenance] | None = None,
+    announce: bool = True,
 ) -> list[dict[str, Any]]:
     """Load and merge bifrost_delegation.yaml with the active overlay.
+
+    ``announce=False`` leaves the two log lines below out. It is only for a page
+    that lists the file and routes nothing: its log is the person's terminal, and
+    the run that routes says both (OMN-26620 AC189).
 
     ``provenance_sink`` is an optional out-parameter: when a list is passed,
     the per-field provenance record for this merge is appended to it
@@ -496,7 +518,7 @@ def load_bifrost_backends(
     provider_rules: list[Mapping[str, Any]] = []
     committed_backends: list[dict[str, Any]] = []
     if config_path.is_file():
-        base = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+        base = load_yaml_text(config_path.read_text(encoding="utf-8")) or {}
         backends = backends_of(base)
         # OMN-18670: keep the PRE-merge committed rows. After the field-by-field
         # merge below the two authorities are one dict and nothing can tell them
@@ -544,7 +566,7 @@ def load_bifrost_backends(
         )
     else:
         # No store provided: log deprecation for the file overlay path.
-        if overlay_path is not None and overlay_path.is_file():
+        if announce and overlay_path is not None and overlay_path.is_file():
             logger.warning(
                 "delegation_backend_resolution: using DEV-ONLY file overlay at %s "
                 "(bifrost_overrides.yaml). "
@@ -556,7 +578,7 @@ def load_bifrost_backends(
 
     # --- Dev-only file fallback (deprecated) ------------------------------------
     if overlay_path is not None and overlay_path.is_file():
-        overlay = yaml.safe_load(overlay_path.read_text(encoding="utf-8")) or {}
+        overlay = load_yaml_text(overlay_path.read_text(encoding="utf-8")) or {}
         file_overlay_backends = backends_of(overlay)
         backends = _merge_overlay(
             backends,
@@ -570,6 +592,7 @@ def load_bifrost_backends(
             contract_source=str(config_path),
             overlay_source=str(overlay_path),
             sink=provenance_sink,
+            announce=announce,
         )
         return append_eval_arm_backends(backends, provider_rules=provider_rules)
 
@@ -590,6 +613,7 @@ def _record_overlay_provenance(
     contract_source: str,
     overlay_source: str | None,
     sink: list[ModelBifrostOverlayProvenance] | None,
+    announce: bool = True,
 ) -> None:
     """Build the per-field provenance and announce any authoritative shadow.
 
@@ -607,9 +631,10 @@ def _record_overlay_provenance(
         contract_source=contract_source,
         overlay_source=overlay_source,
     )
-    # The WARN fires on EVERY load, whether or not anybody asked for the
-    # record — that is AC2, and it is why this is not gated on ``sink``.
-    warn_overlay_shadowed_authoritative_fields(provenance)
+    # The WARN fires on EVERY load that routes, whether or not anybody asked for
+    # the record — that is AC2, and it is why this is not gated on ``sink``.
+    if announce:
+        warn_overlay_shadowed_authoritative_fields(provenance)
     if sink is not None:
         sink.append(provenance)
 
@@ -623,6 +648,20 @@ def _select_backend(
     and that has a populated ``endpoint_url``; otherwise falls back to the first
     backend with any populated ``endpoint_url``.
     """
+    # OMN-27728: a backend the overlay places as the LEAD rung of its tier for
+    # this task class is the first choice (OMN-23329), ahead of the contract-order
+    # rungs. Only a ``lead`` placement that names the class counts; a placement
+    # that does not list the class never wins it.
+    for backend in backends:
+        if not backend.get("endpoint_url") or backend.get("explicit_pin_only", False):
+            continue
+        placement = backend.get("placement")
+        if (
+            isinstance(placement, dict)
+            and str(placement.get("mode", "")).lower() == "lead"
+            and task_type in (placement.get("use_for") or ())
+        ):
+            return backend
     for backend in backends:
         if not backend.get("endpoint_url") or backend.get("explicit_pin_only", False):
             continue
@@ -865,6 +904,21 @@ def resolve_delegation_backend(
         max_tokens=raw_max_tokens,
         timeout_ms=raw_timeout_ms,
         extra_headers=extra_headers,
+        credential_refs=tuple(
+            str(ref) for ref in (backend.get("credential_refs") or ()) if str(ref)
+        ),
+        credential_workspace_ids={
+            str(ref): str(workspace)
+            for ref, workspace in (
+                backend.get("credential_workspace_ids") or {}
+            ).items()
+            if str(ref) and str(workspace)
+        },
+        inference_protocol=(
+            "anthropic_messages"
+            if backend.get("inference_protocol") == "anthropic_messages"
+            else "openai_chat"
+        ),
         inline_reasoning_terminator=backend.get("inline_reasoning_terminator"),
         reasoning_effort=backend.get("reasoning_effort"),
         secret_ref=secret_ref,
@@ -880,6 +934,16 @@ def resolve_delegation_backend(
 #: declares these backends with no endpoint; only the customer's overlay binds
 #: one (OMN-12815).
 _LOCAL_TIER: Final[str] = "local"
+
+
+class CustomerLocalModelAbsentError(ProtocolConfigurationError):
+    """No endpoint or customer key. Preserve the configuration refusal projection."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.model = self.model.model_copy(
+            update={"error_code": CUSTOMER_PROVIDER_KEY_ABSENT_ONEX_CODE}
+        )
 
 
 def refuse_undeclared_local_model(
@@ -961,18 +1025,17 @@ def refuse_undeclared_local_model(
     # Worded for the consume boundary: sanitize_error_message collapses any
     # message carrying a credential-shaped word, so this names none.
     msg = (
-        "No local model is declared on this machine: no local rung "
-        f"({', '.join(local_ids[:2]) or _LOCAL_TIER}) has an endpoint. Declare "
-        f"yours in {target}, e.g. 'backends: [{{backend_id: local-coder, "
+        "No local model is declared on this computer: no local rung "
+        f"({', '.join(local_ids[:2]) or _LOCAL_TIER}) has an endpoint. "
+        # Keep both omissions before the variable-length example. The consume
+        # boundary truncates long messages (OMN-17373).
+        "Your own provider key is missing too: no provider key is registered here. "
+        f"Declare yours in {target}, e.g. 'backends: [{{backend_id: local-coder, "
         "endpoint_url: http://127.0.0.1:8000/v1/chat/completions, "  # url-authority-ok: documentation example of a customer loopback model
         "model_name: <served model id>}]', or register your own provider key "
-        "on this machine, then retry (OMN-16200). "
-        # OMN-17373: also say the second half plainly, so a customer with no
-        # model and no key is told the key is what is missing. Worded for the
-        # consume boundary: no command here, it carries a collapsing token.
-        "Your own provider key is missing too: no provider key is registered here."
+        "on this computer, then retry (OMN-16200)."
     )
-    raise ProtocolConfigurationError(msg)
+    raise CustomerLocalModelAbsentError(msg)
 
 
 def customer_may_run_backend(
@@ -1008,7 +1071,9 @@ def resolve_declared_local_model(
     tenant_id: str | None,
     backend: ModelResolvedDelegationBackend,
     house_refs: frozenset[str],
-    is_local_rung: Callable[[str], bool],
+    local_models: Callable[
+        [list[dict[str, Any]], Path | None], Sequence[Mapping[str, object]]
+    ],
     backends: list[dict[str, Any]] | None = None,
 ) -> ModelResolvedDelegationBackend:
     """Route a customer's work to the local model they declared (OMN-19442).
@@ -1032,11 +1097,14 @@ def resolve_declared_local_model(
     keeps its own resolution: there, binding a class to an off-capability rung
     by file order is the defect OMN-15630 removed.
 
-    ``is_local_rung`` says whether a backend id is a chat rung of the routing
-    ladder's local tier. It is a parameter, not a read of the routing tiers
-    here, so this module does not import the routing authority; the caller
-    passes the authority's own ``tier_for_backend``. A local-tier backend that
-    is not a ladder rung (the embedding backend) never answers a chat prompt.
+    ``local_models`` picks, from the merged entries and the overlay's path, the
+    models the customer runs that answer a chat prompt (the embedding backend
+    does not), the one to ask first. It reads the entries and not the routing
+    ladder: a local rung that states no input size is not on a customer's
+    ladder (OMN-23631), so asking the ladder refused the very entry the refusal
+    above tells them to write, and any entry under a name of their own
+    (OMN-26620 AC189). It is a parameter because the module that holds the rule
+    imports this one.
 
     Returns the declared local rung, or ``backend`` unchanged when there is
     nothing to substitute.
@@ -1047,27 +1115,23 @@ def resolve_declared_local_model(
     if not refs & house_refs:
         return backend
     merged = backends if backends is not None else load_bifrost_backends()
-    for entry in merged:
-        backend_id = entry.get("backend_id")
-        if (
-            isinstance(backend_id, str)
-            and entry.get("tier") == _LOCAL_TIER
-            and entry.get("endpoint_url")
-            and is_local_rung(backend_id)
-        ):
-            declared = resolve_delegation_backend(
-                task_type, backend_id=backend_id, backends=merged
-            )
-            logger.info(
-                "delegation_backend_resolution: task_type=%s has no declared "
-                "rung of its own; the customer's declared local model %s "
-                "answers it instead of %s (OMN-19442)",
-                task_type,
-                backend_id,
-                backend.backend_id,
-            )
-            return declared
-    return backend
+    _, overlay_path = _resolve_effective_bifrost_paths(None, None)
+    own = local_models(merged, overlay_path)
+    if not own:
+        return backend
+    backend_id = str(own[0]["backend_id"])
+    declared = resolve_delegation_backend(
+        task_type, backend_id=backend_id, backends=merged
+    )
+    logger.info(
+        "delegation_backend_resolution: task_type=%s has no declared "
+        "rung of its own; the customer's declared local model %s "
+        "answers it instead of %s (OMN-19442)",
+        task_type,
+        backend_id,
+        backend.backend_id,
+    )
+    return declared
 
 
 def resolve_effective_max_tokens(

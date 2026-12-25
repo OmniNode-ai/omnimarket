@@ -66,6 +66,7 @@ from omnimarket.events.provider_quota import (
     ModelProviderQuotaObserved,
     credential_ref_for,
 )
+from omnimarket.handlers.adapter_sqlite_existing_read import connect_existing_for_read
 from omnimarket.inference.provider_quota_policy import (
     declared_quota_limit_for,
     load_provider_quota_policy,
@@ -681,8 +682,7 @@ class SqliteProviderQuotaReader:
     ) -> Sequence[ModelProviderQuotaBlock]:
         if not self._db_path.exists():
             return ()
-        uri = f"file:{self._db_path}?mode=ro"
-        conn = sqlite3.connect(uri, uri=True)  # no-contract-check: local store
+        conn = connect_existing_for_read(self._db_path)
         conn.row_factory = sqlite3.Row
         try:
             try:
@@ -724,9 +724,7 @@ def _sqlite_window_usage(
 ) -> tuple[ModelProviderQuotaUsage, ...]:
     if not db_path.exists():
         return ()
-    conn = sqlite3.connect(  # no-contract-check: local store
-        f"file:{db_path}?mode=ro", uri=True
-    )
+    conn = connect_existing_for_read(db_path)
     conn.row_factory = sqlite3.Row
     try:
         try:

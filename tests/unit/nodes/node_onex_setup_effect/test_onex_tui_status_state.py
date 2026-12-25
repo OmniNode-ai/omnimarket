@@ -10,7 +10,7 @@ showed the folder onex started in, which nothing depends on since delegation
 became system-wide, and counted "1 models". Failure modes:
 
   S1  a fresh /delegation draws the combined switch other than as it is.
-  S2  the status bar does not say whether delegation is on.
+  S2  the home status bar leaves it unclear that the switch applies to Claude Code.
   S3  the status bar shows a folder.
   S4  a count of one reads "1 models".
   S5  the hook read maps to the wrong state.
@@ -30,7 +30,6 @@ from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     _delegation_state,
     _summary_text,
 )
-from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
     _root,
     _Runner,
@@ -42,9 +41,13 @@ from tests.unit.nodes.node_onex_setup_effect.test_onex_tui_basket_line import _e
 pytestmark = pytest.mark.unit
 
 
-def _app(delegation: str, models: int = 2) -> OnexTui:
+def _app(delegation: str, models: int = 2, *, paused: bool = False) -> OnexTui:
     async def status() -> ModelTuiStatus:
-        return ModelTuiStatus(models=models, delegation=delegation)
+        return ModelTuiStatus(
+            models=models,
+            delegation=delegation,
+            hooks={"prompt_hook": "paused"} if paused else {},
+        )
 
     runner = _Runner([], by_command=_selected_rows(connection=True))
     return OnexTui(root=_root, runner=runner, load_status=status)
@@ -75,22 +78,23 @@ async def test_a_fresh_delegation_tab_shows_the_state_as_it_is(
 
 
 @pytest.mark.parametrize(
-    ("delegation", "word"),
+    ("delegation", "paused", "label"),
     [
-        ("off", "delegation_off"),
-        ("hook", "delegation_hook"),
+        ("off", False, "Claude Code delegation off"),
+        ("hook", False, "Claude Code delegation on"),
+        ("hook", True, "Claude Code delegation on · paused"),
     ],
 )
 async def test_the_status_bar_says_the_delegation_state(
-    delegation: str, word: str
+    delegation: str, paused: bool, label: str
 ) -> None:
     """S2, S3."""
-    app = _app(delegation)
+    app = _app(delegation, paused=paused)
     async with app.run_test(size=(160, 46)) as pilot:
         for _ in range(4):
             await pilot.pause()
         bar = _status_bar(app)
-        assert tui_design().words[word] in bar
+        assert label in bar
         assert "gateway off" not in bar
         assert str(Path.cwd().name) not in bar.split()
         assert "~/" not in bar

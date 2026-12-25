@@ -11,6 +11,8 @@ clone. An absent root is named in the finding, never an exception.
 
 from __future__ import annotations
 
+import copy
+from functools import lru_cache
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -33,7 +35,8 @@ from omnimarket.nodes.node_overlay_roots_resolve_effect.protocols.protocol_overl
 _NODE = "node_overlay_roots_resolve_effect"
 
 
-def contract_config() -> dict[str, Any]:
+@lru_cache(maxsize=1)
+def _parsed_contract_config() -> dict[str, Any]:
     text = (
         resources.files(f"omnimarket.nodes.{_NODE}")
         .joinpath("contract.yaml")
@@ -44,6 +47,16 @@ def contract_config() -> dict[str, Any]:
     if not isinstance(config, dict):
         raise ValueError(f"{_NODE}: contract config must be a mapping")
     return config
+
+
+def contract_config() -> dict[str, Any]:
+    """The node's contract ``config``, parsed once per process.
+
+    Every overlay lookup in the repo resolves the roots, so a per-call parse of the
+    contract YAML cost milliseconds on each one. A copy is returned so a caller's
+    edit never reaches the next read.
+    """
+    return copy.deepcopy(_parsed_contract_config())
 
 
 def _required(config: dict[str, Any], key: str) -> Any:

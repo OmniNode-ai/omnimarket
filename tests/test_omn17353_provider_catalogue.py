@@ -257,6 +257,28 @@ class TestCatalogueIsExactlyTheHandlerBackedSet:
         assert all(p == p.lower() for p in catalogue)
         assert "openrouter" in catalogue
 
+    def test_catalogue_includes_byok_catalog_providers(self) -> None:
+        from omnimarket.handlers.routing.byok_catalog_providers import (
+            load_byok_catalog_providers,
+        )
+        from omnimarket.handlers.routing.provider_feature_flags import (
+            provider_turned_off,
+        )
+
+        catalog_provs = {
+            pid: p
+            for pid, p in load_byok_catalog_providers().items()
+            if provider_turned_off(pid) is None
+        }
+        assert catalog_provs, (
+            "byok_catalog_providers.yaml must ship at least one provider"
+        )
+        catalogue = customer_provider_catalogue()
+        missing = set(catalog_provs) - set(catalogue)
+        assert not missing, (
+            f"catalog providers {missing} missing from customer_provider_catalogue()"
+        )
+
 
 #: The house platform has no Anthropic key and no Claude rung. That rule is about
 #: the PLATFORM contract and still holds; only the customer catalogue's refusal
@@ -276,13 +298,14 @@ class TestAnthropicIsACustomerOnlyProvider:
             for (provider, _plan), row in load_byok_plan_catalog().items()
             if provider == "anthropic"
         ]
-        # OMN-20910: the compatibility row is the default plan; the native
-        # Messages row is a second plan on the same account.
+        # OMN-20910: two plans on the same account. Amended 2026-12-06 (OMN-26620
+        # Amendment 23, item 13): the native Messages row is now the default
+        # plan; the OpenAI-compatible row is named explicitly ("api").
         assert [row.backend_id for row in rows] == [
             "byok-anthropic",
             "byok-anthropic-native",
         ]
-        assert [row.default_plan for row in rows] == [True, False]
+        assert [row.default_plan for row in rows] == [False, True]
         assert all(row.mirrors_house_rung is False for row in rows)
         assert all(row.customer_routable is True for row in rows)
 

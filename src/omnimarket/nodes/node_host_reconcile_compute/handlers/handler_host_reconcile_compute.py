@@ -10,6 +10,25 @@ from omnimarket.models.model_host_reconcile import (
     ModelSurfaceFact,
 )
 
+_MIN_ABBREVIATED_HASH = 7
+
+
+def versions_match(observed: str, target: str) -> bool:
+    """True when equal, or the same release part with one ``+g`` hash a prefix of the other.
+
+    Git abbreviates the hash to different lengths on different hosts, so
+    ``0.47.81.dev3+gce48c176d`` and ``0.47.81.dev3+gce48c176`` name one build.
+    The shorter hash must be at least 7 characters.
+    """
+    if observed == target:
+        return True
+    obs_release, obs_sep, obs_hash = observed.partition("+g")
+    tgt_release, tgt_sep, tgt_hash = target.partition("+g")
+    if not (obs_sep and tgt_sep) or obs_release != tgt_release:
+        return False
+    shorter, longer = sorted((obs_hash, tgt_hash), key=len)
+    return len(shorter) >= _MIN_ABBREVIATED_HASH and longer.startswith(shorter)
+
 
 class HandlerHostReconcileCompute:
     def handle(
@@ -103,7 +122,7 @@ class HandlerHostReconcileCompute:
                     "INDETERMINATE",
                     "no target to compare against; a surface with no target cannot be attested",
                 )
-            if after != target:
+            if not versions_match(after, target):
                 return "DID_NOT_MOVE", f"observed {after} but target is {target}" + (
                     f" (unchanged from {before})" if before == after else ""
                 )
@@ -138,6 +157,26 @@ class HandlerHostReconcileCompute:
                 f"no undeclared omnimarket provider in {fact.gate_venv}",
             )
         if fact.kind == "path_shadow":
+            if fact.is_absent:
+                if fact.created:
+                    return "MOVED", (
+                        f"{fact.shadow} was absent; linked it to {fact.wrapper_resolved}"
+                    )
+                if fact.points_to_wrapper:
+                    return "ALREADY_AT_TARGET", (
+                        f"{fact.shadow} is a symlink to the canonical wrapper "
+                        f"({fact.wrapper_resolved})"
+                    )
+                return "SHADOWED", (
+                    f"{fact.shadow} is absent, so the bare onex name resolves to no "
+                    f"wrapper — fix: run the host reconcile in repair mode, which "
+                    f"links {fact.wrapper} there"
+                    + (
+                        f"; the repair could not link it: {fact.link_error}"
+                        if fact.link_error
+                        else ""
+                    )
+                )
             if fact.is_dangling:
                 found = f"a dangling symlink to {fact.resolved} (target missing)"
             elif fact.is_symlink:

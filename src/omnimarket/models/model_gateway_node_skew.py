@@ -30,6 +30,18 @@ class GatewayReadError(RuntimeError):
     """The gateway gave no typed result for a request."""
 
 
+class GatewayNotFoundError(GatewayReadError):
+    """The gateway answered ``not_found``: the read's subject does not exist (OMN-27042).
+
+    The message keeps the failure text, so a reader that still looks for "HTTP 404" in it
+    works; a reader that wants the status reads ``http_status``.
+    """
+
+    def __init__(self, message: str, *, http_status: int) -> None:
+        super().__init__(message)
+        self.http_status = http_status
+
+
 class GatewayNodeOlderError(GatewayReadError):
     """The deployed gateway refused a request field this client sends."""
 

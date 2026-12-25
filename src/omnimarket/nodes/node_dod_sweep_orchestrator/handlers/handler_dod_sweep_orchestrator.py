@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import Any
 
 from omnibase_core.utils.util_safe_yaml_loader import load_yaml_mapping_no_duplicates
+from pydantic import ValidationError
 
 from omnimarket.config.service_endpoints import LINEAR_GRAPHQL_URL
 from omnimarket.enums.enum_dod_verify_status import EnumDodVerifyStatus
@@ -55,6 +56,15 @@ from omnimarket.events.dod_verify_retry import (
     ModelDodVerifyRetryState,
     plan_next_attempt,
     reconcile_abandoned_attempt,
+)
+from omnimarket.handlers.scm.handler_gateway_read_client import (
+    GatewayReadError,
+    HandlerGatewayReadClient,
+)
+from omnimarket.models.model_github_gateway_io import (
+    EnumGithubGatewayOperation,
+    ModelCiChecksResult,
+    ModelGithubGatewayRequest,
 )
 from omnimarket.nodes.node_dod_sweep_orchestrator.models.model_dod_sweep_orchestrator_request import (
     ModelDodSweepOrchestratorRequest,
@@ -87,6 +97,10 @@ _LINEAR_TIMEOUT = 30  # seconds per Linear GraphQL request
 # monkeypatching subprocess. Each default is the real, subprocess-backed function.
 GhFindMergedPrFn = Callable[[str, tuple[str, ...]], dict[str, str]]
 GhPrChecksPassFn = Callable[[str, str], tuple[bool, str]]
+
+# OMN-27153: PR check rollups are read through node_github_repo_gateway_effect.
+# A module attribute so a test can substitute a recorded gateway.
+_default_gateway_client = HandlerGatewayReadClient
 EnumerateTicketsFn = Callable[[str], list[str]]
 
 # Injectable collaborator seams for the gate-escape audit (OMN-13854), same
@@ -119,18 +133,64 @@ def _default_retry_ledger(evidence_root: Path) -> ProtocolDodVerifyRetryLedger:
 # ---------------------------------------------------------------------------
 
 
+def _ticket_contract_paths(
+    ticket_id: str,
+    contract_root: Path,
+    extra_roots: tuple[Path, ...] = (),
+) -> tuple[Path, ...]:
+    """Every ``contracts/<ticket>.yaml`` that exists, one per distinct root.
+
+    A ticket's criteria may be bound across several repositories (OMN-25104);
+    the primary root comes first.
+    """
+    found: list[Path] = []
+    seen: set[Path] = set()
+    for root in (contract_root, *extra_roots):
+        path = root / "contracts" / f"{ticket_id}.yaml"
+        key = path.resolve()
+        if key in seen or not path.is_file():
+            continue
+        seen.add(key)
+        found.append(path)
+    return tuple(found)
+
+
+def _registry_contract_roots(ticket_id: str) -> tuple[Path, ...]:
+    """Repositories directly under ``$OMNI_HOME`` that carry the ticket's contract."""
+    home = os.environ.get("OMNI_HOME", "").strip()
+    if not home or not Path(home).is_dir():
+        return ()
+    return tuple(
+        child
+        for child in sorted(Path(home).iterdir())
+        if (child / "contracts" / f"{ticket_id}.yaml").is_file()
+    )
+
+
 def _check_contract_exists(
     ticket_id: str,
     contract_root: Path,
+    extra_roots: tuple[Path, ...] = (),
 ) -> tuple[ModelDodCheckResult, Path]:
-    """Return (check_result, contract_path). contract_path is valid regardless of pass/fail."""
-    contract_path = contract_root / "contracts" / f"{ticket_id}.yaml"
-    exists = contract_path.is_file()
+    """Return (check_result, contract_path).
+
+    contract_path is the first contract found (the primary root's when it has
+    one), else the primary root's path, valid regardless of pass/fail.
+    """
+    found = _ticket_contract_paths(ticket_id, contract_root, extra_roots)
+    contract_path = (
+        found[0] if found else contract_root / "contracts" / f"{ticket_id}.yaml"
+    )
+    exists = bool(found)
     return (
         ModelDodCheckResult(
             check="contract_exists",
             status="pass" if exists else "fail",
-            details={"path": str(contract_path), "exists": str(exists).lower()},
+            details={
+                "path": str(contract_path),
+                "exists": str(exists).lower(),
+                "paths": ",".join(str(p) for p in found),
+            },
         ),
         contract_path,
     )
@@ -138,35 +198,53 @@ def _check_contract_exists(
 
 def _check_receipt_exists(
     ticket_id: str,
-    contract_path: Path,
+    contract_path: Path | tuple[Path, ...],
 ) -> ModelDodCheckResult:
-    """Check that the contract YAML has at least one dod_evidence entry."""
-    if not contract_path.is_file():
+    """Check the ticket's contracts hold at least one dod_evidence entry.
+
+    Given several contracts (one per repository) the entries are counted across
+    all of them and their ``binds_ac`` labels are merged.
+    """
+    paths = (
+        (contract_path,) if isinstance(contract_path, Path) else tuple(contract_path)
+    )
+    existing = tuple(p for p in paths if p.is_file())
+    if not existing:
         return ModelDodCheckResult(
             check="receipt_exists",
             status="skip",
             details={"reason": "contract_missing", "ticket_id": ticket_id},
         )
-    try:
-        raw: Any = load_yaml_mapping_no_duplicates(
-            contract_path.read_text(encoding="utf-8"), source=str(contract_path)
-        )
-    except Exception as exc:
-        return ModelDodCheckResult(
-            check="receipt_exists",
-            status="fail",
-            details={"reason": "yaml_parse_error", "error": str(exc)},
-        )
-    dod_items = raw.get("dod_evidence", [])
-    has_evidence = isinstance(dod_items, list) and len(dod_items) > 0
+    total = 0
+    bound: set[str] = set()
+    for path in existing:
+        try:
+            raw: Any = load_yaml_mapping_no_duplicates(
+                path.read_text(encoding="utf-8"), source=str(path)
+            )
+        except Exception as exc:
+            return ModelDodCheckResult(
+                check="receipt_exists",
+                status="fail",
+                details={"reason": "yaml_parse_error", "error": str(exc)},
+            )
+        dod_items = raw.get("dod_evidence", [])
+        if not isinstance(dod_items, list):
+            continue
+        total += len(dod_items)
+        for item in dod_items:
+            labels = item.get("binds_ac") if isinstance(item, dict) else None
+            if isinstance(labels, list):
+                bound.update(str(label) for label in labels)
+    has_evidence = total > 0
     return ModelDodCheckResult(
         check="receipt_exists",
         status="pass" if has_evidence else "fail",
         details={
-            "dod_evidence_count": str(
-                len(dod_items) if isinstance(dod_items, list) else 0
-            ),
+            "dod_evidence_count": str(total),
             "has_evidence": str(has_evidence).lower(),
+            "contract_count": str(len(existing)),
+            "bound_acs": ",".join(sorted(bound)),
         },
     )
 
@@ -297,69 +375,36 @@ def _check_pr_merged(
 def _gh_pr_checks_pass(pr_number: str, repo: str) -> tuple[bool, str]:
     """Return (all_green, detail_message) for a given PR number.
 
-    Bug-fix (OMN-13702 Bug 2): the previous implementation requested
-    ``--json name,state,conclusion``.  The ``conclusion`` field does not exist
-    in ``gh pr checks --json``; the gh CLI exits 1 with "Unknown JSON field:
-    conclusion", so this function ALWAYS returned False regardless of CI status.
-    The fix uses ``--json name,state`` only and evaluates pass/fail via the
-    ``state`` field (``SUCCESS`` / ``SKIPPED`` / ``NEUTRAL`` are passing values).
+    One CI_CHECKS read through the GitHub gateway (OMN-27153); the sweep no
+    longer shells the CLI. ``detail`` keeps the strings the callers rely on:
+    ``no_checks_defined``, ``failed_checks: a, b`` and ``all_<n>_checks_green``.
     """
-    if repo:
-        cmd = [
-            "gh",
-            "pr",
-            "checks",
-            pr_number,
-            "--repo",
-            repo,
-            "--json",
-            "name,state",
-        ]
-    else:
-        cmd = [
-            "gh",
-            "pr",
-            "checks",
-            pr_number,
-            "--json",
-            "name,state",
-        ]
+    if not repo:
+        return False, "repo is required for a gateway CI checks read"
     try:
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=_GH_TIMEOUT,
+        number = int(pr_number)
+        request = ModelGithubGatewayRequest(
+            operation=EnumGithubGatewayOperation.CI_CHECKS,
+            repo=repo,
+            pr_number=number,
         )
-    except subprocess.TimeoutExpired:
-        return False, f"gh pr checks timed out for PR #{pr_number}"
-    except Exception as exc:
-        return False, f"gh pr checks error: {exc}"
-
-    if result.returncode != 0:
-        stderr = result.stderr.strip()
-        return False, f"gh pr checks exit {result.returncode}: {stderr}"
-
-    raw = result.stdout.strip()
-    if not raw or raw == "null":
+    except (ValueError, ValidationError) as exc:
+        return False, f"unreadable PR reference {repo}#{pr_number}: {exc}"
+    try:
+        result = _default_gateway_client().read(request)
+    except GatewayReadError as exc:
+        return False, f"gateway ci_checks error: {exc}"
+    if not isinstance(result, ModelCiChecksResult):
+        return False, f"gateway answered {result.operation!r} for ci_checks"
+    if result.total == 0:
         # No checks defined — treat as vacuously green
         return True, "no_checks_defined"
-
-    try:
-        checks: list[dict[str, Any]] = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        return False, f"JSON parse error from gh pr checks: {exc}"
-
-    if not isinstance(checks, list):
-        return False, "unexpected gh pr checks output shape"
-
-    _passing = {"SUCCESS", "NEUTRAL", "SKIPPED"}
-    failed_names = [
-        str(c.get("name", "unknown")) for c in checks if c.get("state") not in _passing
-    ]
-    if failed_names:
-        return False, f"failed_checks: {', '.join(failed_names[:5])}"
-    return True, f"all_{len(checks)}_checks_green"
+    if result.failing_contexts or result.failed:
+        names = ", ".join(result.failing_contexts[:5]) or f"{result.failed} unnamed"
+        return False, f"failed_checks: {names}"
+    if result.pending or result.overall != "green":
+        return False, f"pending_checks: {result.pending}"
+    return True, f"all_{result.total}_checks_green"
 
 
 def _check_ci_green(
@@ -618,6 +663,7 @@ def _run_ticket_checks(
     gh_repos: tuple[str, ...],
     dry_run: bool,
     *,
+    extra_contract_roots: tuple[Path, ...] = (),
     gh_find_merged_pr_fn: GhFindMergedPrFn = _gh_find_merged_pr,
     gh_pr_checks_pass_fn: GhPrChecksPassFn = _gh_pr_checks_pass,
 ) -> ModelDodTicketResult:
@@ -628,11 +674,16 @@ def _run_ticket_checks(
     pr_info: dict[str, str] = {}
 
     if "contract_exists" in enabled_checks:
-        check_result, contract_path = _check_contract_exists(ticket_id, contract_root)
+        check_result, contract_path = _check_contract_exists(
+            ticket_id, contract_root, extra_contract_roots
+        )
         checks.append(check_result)
 
     if "receipt_exists" in enabled_checks:
-        checks.append(_check_receipt_exists(ticket_id, contract_path))
+        contract_paths = _ticket_contract_paths(
+            ticket_id, contract_root, extra_contract_roots
+        )
+        checks.append(_check_receipt_exists(ticket_id, contract_paths or contract_path))
 
     if "pr_merged" in enabled_checks:
         pr_check, pr_info = _check_pr_merged(
@@ -1030,7 +1081,16 @@ class HandlerDodSweepOrchestrator:
             gh_repos=self._effective_repos(request),
         )
 
-        contract_path = contract_root / "contracts" / f"{ticket_id}.yaml"
+        # The contract_exists check names the contract it found, which may sit
+        # in an extra or registry root rather than contract_root (OMN-26955).
+        contract_path = next(
+            (
+                c.details["path"]
+                for c in ticket_result.checks
+                if c.check == "contract_exists" and c.details and c.details.get("path")
+            ),
+            str(contract_root / "contracts" / f"{ticket_id}.yaml"),
+        )
         contract_exists = any(
             c.check == "contract_exists" and c.status == "pass"
             for c in ticket_result.checks
@@ -1042,7 +1102,7 @@ class HandlerDodSweepOrchestrator:
             ticket_id=ticket_id,
             receipt_path=ticket_result.receipt_path,
             receipt_written=ticket_result.receipt_written,
-            contract_path=str(contract_path),
+            contract_path=contract_path,
             contract_exists=contract_exists,
             failed=ticket_result.failed,
             skipped=ticket_result.skipped,
@@ -1159,6 +1219,16 @@ class HandlerDodSweepOrchestrator:
                 enabled_checks=request.enabled_checks,
                 gh_repos=gh_repos,
                 dry_run=request.dry_run,
+                extra_contract_roots=(
+                    tuple(
+                        Path(r).expanduser().resolve() for r in request.contract_roots
+                    )
+                    + (
+                        _registry_contract_roots(ticket_id)
+                        if request.registry_contract_roots
+                        else ()
+                    )
+                ),
                 gh_find_merged_pr_fn=self._gh_find_merged_pr_fn,
                 gh_pr_checks_pass_fn=self._gh_pr_checks_pass_fn,
             )

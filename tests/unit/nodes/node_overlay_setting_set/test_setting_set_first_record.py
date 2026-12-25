@@ -57,7 +57,7 @@ async def test_second_set_builds_on_the_first_record() -> None:
     handler, _, _ = build(live={})
     await handler.handle(req("delegation_check_responders", "responders", RESPONDERS))
     second = await handler.handle(
-        req("delegation_check_responders", "responders", [{"tier": "claude_api"}])
+        req("delegation_check_responders", "responders", [{"tier": "claude"}])
     )
     assert second.previous_present is True
     assert second.previous_value == RESPONDERS
@@ -108,3 +108,38 @@ async def test_overlay_declaring_no_first_document_still_refuses_an_empty_store(
     with pytest.raises(OverlayNotInStoreError):
         await handler.handle(req("goal_scope_ticket_rule", "ticket_roots", ["OMN-1"]))
     assert bus.published == []
+
+
+async def test_claude_tier_first_record_holds_the_tier_row() -> None:
+    """The first set of a Claude tier row on a store with no record creates the document, not a missing-parent refusal."""
+    row = {"credential_order": ["subscription"]}
+    handler, bus, _ = build(live={})
+    result = await handler.handle(
+        req("claude_harness_tiers", "tiers.harness-claude-sonnet", row)
+    )
+    assert result.previous_present is False
+    ((_, raw),) = bus.on(result.loaded_topic)
+    document = json.loads(raw)["document"]
+    assert document == {"schema_version": 1, "tiers": {"harness-claude-sonnet": row}}
+
+
+PARITY_LOGIN = {
+    "host": "db.example.test",
+    "database": "projection_db",
+    "db_user": "parity_reader",
+    "password_ref": "PARITY_READER_PASSWORD_REF",
+}
+
+
+async def test_parity_receipt_login_first_record_is_the_whole_document() -> None:
+    """OMN-21947: the parity writer's login record is settable, so the store need not hold it before the first set."""
+    handler, bus, _ = build(live={})
+    result = await handler.handle(
+        req("node_work_ledger_parity_receipt_dsn", "login", PARITY_LOGIN)
+    )
+    assert result.previous_present is False
+    ((_, raw),) = bus.on(result.loaded_topic)
+    record = json.loads(raw)
+    assert record["document"] == PARITY_LOGIN
+    assert record["loaded_by"] == ACTOR
+    assert sorted(record["operator_paths"]) == sorted(PARITY_LOGIN)

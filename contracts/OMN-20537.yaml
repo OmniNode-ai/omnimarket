@@ -1,0 +1,46 @@
+schema_version: 1.0.0
+ticket_id: OMN-20537
+title: 'A reviewed TLA model of ledger_seq, the synchronous serve emit and the writer spool, with controls that must fail'
+summary: docs/formal/ledger_bus_append is the TLA+ model of ledger_seq under the ledger lock, the serve that publishes the row event before the receipt, a crash in every gap and a writer spool that replays under the same req= id. It carries SeqMatchesEventOrder, PrincipalInterleavingSerial and GuardSeesAllPriorRows beside the earlier invariants, a lagging-guard control, and the TLC results checked in under docs/formal/ledger_bus_append/results. The review note names what an independent reviewer lane must check; the reviewer verdict of AC3 is not part of this change.
+delivers: ["AC1", "AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn20537-adopted-passes
+    statement: TLC passes the adopted configuration of the ledger bus append model.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: TLC passes the adopted configuration with every invariant above and no liveness violation -- falsifier: bash tla/ledger_bus_append/run_all.sh, with the results checked in under tla/ledger_bus_append/results/'
+  - id: req-omn20537-controls-rejected
+    statement: Each named control is rejected by TLC on its named invariant.
+    acceptance:
+      - id: AC2
+        statement: 'AC2: each control fails on its named invariant: receipt before the row event violates EveryAcceptedRowProjected after a crash, seq assigned outside the lock violates SeqGapless, and spool replay under a new id violates NoDuplicateRow -- falsifier: bash tla/ledger_bus_append/run_all.sh output listing one counterexample per control naming that invariant'
+evidence_requirements:
+  - kind: tests
+    description: The model-results suite reads the checked-in TLC results and runs at the pushed head.
+    command: uv run pytest tests/formal/test_ledger_bus_append_model.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+  - id: dod-omn20537-ac1
+    description: AC1 reads results/SUMMARY.txt for the committed model, configs and outputs, checks that Model.cfg lists every invariant and every liveness property and ran to "No error has been found", and that the witnesses reach the paths the invariants guard.
+    source: manual
+    binds_ac:
+      - AC1
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/formal/test_ledger_bus_append_model.py -q --no-cov --tb=line -k "bind_to_the_current_model or model_cfg_passes or every_config or witness or positive"
+        cwd: .
+  - id: dod-omn20537-ac2
+    description: AC2 checks from each control's own TLC output that the commit-before-event control violates EveryAcceptedRowProjected, the seq-outside-lock control SeqGapless, the spool-new-id control NoDuplicateRow and the lagging-guard control GuardSeesAllPriorRows, with every invariant of Model.cfg still enabled.
+    source: manual
+    binds_ac:
+      - AC2
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/formal/test_ledger_bus_append_model.py -q --no-cov --tb=line -k "control"
+        cwd: .

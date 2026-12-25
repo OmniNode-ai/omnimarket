@@ -103,3 +103,15 @@ def test_second_local_server_is_not_the_retired_fast_server(tmp_path: Path) -> N
     assert second_url == SECOND_SERVER_URL
     assert second_url != RETIRED_FAST_URL
     assert second_model != RETIRED_FAST_MODEL_FILE
+
+
+def test_the_onboarding_key_is_added_as_the_products_glm_provider_with_no_url(
+    tmp_path: Path,
+) -> None:
+    """OMN-23172: an openai_compatible add of the house key's coding endpoint gets HTTP 404 (the product addresses
+    ``<base>/v1/chat/completions``), and since OMN-26620 a failed add saves nothing; the ``glm`` provider onboards the
+    same key and declares no URL."""
+    filled = _filled(tmp_path)
+    assert filled[RUNTIME.onboarding.provider_env] == "glm"
+    assert RUNTIME.onboarding.provider_url_env is None
+    assert not any(name.endswith("_PROVIDER_URL") for name in filled)

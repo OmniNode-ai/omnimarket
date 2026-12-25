@@ -1,0 +1,6 @@
+{
+  "episodes": [
+    {"name": "04-01-23Z", "observed_at": "2026-12-13T04:01:23+00:00", "failure": "TimeoutError", "heal_after_seconds": 23, "replayed": 0, "duplicates": 0, "refused": 0, "remaining": 0},
+    {"name": "06-02-45Z", "observed_at": "2026-12-13T06:02:45+00:00", "failure": "TimeoutError", "heal_after_seconds": 23, "replayed": 0, "duplicates": 0, "refused": 0, "remaining": 0}
+  ]
+}

@@ -106,8 +106,10 @@ async def test_a_running_task_shows_a_live_line_with_how_to_cancel() -> None:
         design = tui_design().activity
         assert _activity(app).display
         assert any(frame in line for frame in design.frames)
-        assert any(verb in line for verb in design.verbs)
-        assert "esc to cancel" in line
+        # Amended 2026-12-23 (OMN-26620 AC197): the real step, no made-up word.
+        assert design.steps.starting in line
+        # Amended 2026-12-06 (key audit 2, review): esc cancel, as everywhere.
+        assert "esc cancel" in line
         assert "0s" in line or "1s" in line
         runner.release.set()
 
@@ -147,8 +149,7 @@ async def test_the_answer_clears_the_line_and_shows_tokens_in_and_out() -> None:
             await pilot.pause(0.05)
         assert not _activity(app).display
         log = _log(app)
-        assert "↓249 in" in log  # operator 2026-11-13: in is ↓, out is ↑
-        assert "↑166 out" in log
+        assert "415 tokens" in log  # the card's one tokens figure (AC3)
         assert "delegating…" not in log
 
 
@@ -188,7 +189,9 @@ async def test_the_live_line_sits_right_under_the_conversation() -> None:
         written = len(output.lines)
         gap = _activity(app).region.y - (output.content_region.y + written)
         assert written < output.content_region.height + 20  # not a full screen
-        assert 0 <= gap <= 1, (gap, written)
+        # one blank row above the line on purpose (operator 2026-11-25:
+        # "alignment and space not proper"), never more
+        assert 0 <= gap <= 2, (gap, written)
         runner.release.set()
 
 
@@ -199,9 +202,11 @@ async def test_the_status_bar_does_not_repeat_the_live_line() -> None:
     async with app.run_test(size=(140, 40)) as pilot:
         await _running(pilot, app, runner)
         status = str(app.query_one("#status").render())
-        assert "esc cancels" not in status
+        # Amended 2026-12-06 (review R2-5): today's words, so this can fail.
+        assert "esc cancel" not in status
         assert "working" not in status
-        assert "esc to cancel" in str(_activity(app).render())
+        # Amended 2026-12-06 (key audit 2, review): esc cancel, as everywhere.
+        assert "esc cancel" in str(_activity(app).render())
         runner.release.set()
 
 

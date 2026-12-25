@@ -17,6 +17,7 @@ from omnimarket.models.model_criteria_drift import (
     ModelCriteriaAmendment,
     ModelCriterionDrift,
 )
+from omnimarket.models.model_dod_criterion_result import ModelDodCriterionResult
 from omnimarket.models.model_dod_verify_state import (
     EnumDodVerifyStatus,
     ModelEvidenceCheckResult,
@@ -116,6 +117,10 @@ class ModelDodVerifyCompletedEvent(BaseModel):
     acceptance_unbound_criteria: tuple[str, ...] = Field(
         default=(), exclude_if=lambda value: not value
     )
+    # OMN-28271: one result per declared criterion; omitted when none is named.
+    criterion_results: tuple[ModelDodCriterionResult, ...] = Field(
+        default=(), exclude_if=lambda value: not value
+    )
     # OMN-20858: see the state.
     criteria_revision: str | None = Field(
         default=None, exclude_if=lambda value: value is None
@@ -129,6 +134,11 @@ class ModelDodVerifyCompletedEvent(BaseModel):
     # OMN-26725: see the state.
     local_done_gate_receipt: ModelLocalDoneGateReceipt | None = Field(
         default=None, exclude_if=lambda value: value is None
+    )
+    # OMN-26725: a local_done_gate run over a ticket with several governing
+    # contracts has no single revision, so it carries one receipt per contract.
+    local_done_gate_receipts: tuple[ModelLocalDoneGateReceipt, ...] = Field(
+        default=(), exclude_if=lambda value: not value
     )
     # OMN-21676: see the state.
     criteria_delegated: bool = Field(default=False, exclude_if=lambda value: not value)

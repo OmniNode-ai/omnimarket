@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from tests.helpers.setup_shell_environment import requires_supported_macos
+from tests.onex_cli import ONEX_ARGV
 
 pytestmark = pytest.mark.e2e
 
@@ -45,7 +46,7 @@ def test_completion_review_and_once_only_cli(
         "ONEX_STATE_DIR": str(tmp_path / "state"),
     }
     argv = [
-        str(Path(sys.executable).parent / "onex"),
+        *ONEX_ARGV,
         "setup",
         "--workspace",
         str(tmp_path / "workspace"),

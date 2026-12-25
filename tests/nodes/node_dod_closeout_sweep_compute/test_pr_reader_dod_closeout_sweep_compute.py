@@ -665,3 +665,15 @@ def test_the_refusal_names_the_branch_the_repository_merges_to() -> None:
         "binding refused (not-on-merged-dev): the check does not run at origin/dev "
         "or a full merged sha"
     )
+
+
+def test_the_refusal_result_carries_the_branch_for_the_open_comment() -> None:
+    request = ModelDodCloseoutDecisionRequest(
+        kind=EnumCloseoutDecisionKind.REFUSE_BINDING,
+        date="2026-11-08",
+        check=_test_check("docs_main", "origin/feature"),
+        scope_overlay=_overlay(),
+    )
+    assert HandlerDodCloseoutSweep().handle(request).refused_branch == "main"
+    accepted = request.model_copy(update={"check": _test_check("docs_main", SHA)})
+    assert HandlerDodCloseoutSweep().handle(accepted).refused_branch is None

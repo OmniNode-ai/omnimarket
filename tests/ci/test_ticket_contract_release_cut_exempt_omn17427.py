@@ -3,7 +3,8 @@
 """A release cut's diff cannot carry a contract, so the prerequisite exempts it.
 
 The receipt gate admits a bot release cut only while its diff against the merge
-base is the root CHANGELOG.md plus optional pyproject.toml and uv.lock. A
+base is within the root pyproject.toml and uv.lock (OMN-25958: the cut writes no
+CHANGELOG.md, so a cut carrying one is no longer exempt). A
 contracts/OMN-*.yaml file added to the cut leaves that allowlist and fails the
 gate, while this prerequisite refused the cut for carrying no contract. Each
 test drives a real git repository, so the exemption reads the merge-base diff.
@@ -28,6 +29,9 @@ from omnimarket.nodes.node_ticket_contract_prerequisite_effect.handlers import (
 )
 from omnimarket.nodes.node_ticket_contract_prerequisite_effect.models.model_ticket_contract_prerequisite_request import (
     ModelTicketContractPrerequisiteRequest,
+)
+from omnimarket.nodes.node_ticket_contract_prerequisite_effect.models.model_ticket_contract_prerequisite_result import (
+    ModelTicketContractPrerequisiteResult,
 )
 
 pytestmark = pytest.mark.unit
@@ -82,21 +86,56 @@ def _check(
     return push.check(head, base, TITLE)
 
 
-def test_changelog_only_release_cut_needs_no_contract(
+def test_changelog_only_cut_needs_a_contract(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """OMN-25958 AC3: the gate no longer admits a cut that adds CHANGELOG.md."""
     head = _cut(tmp_path, {"CHANGELOG.md": "## v0.4.313 (2026-10-13)\n"})
-    assert _check(monkeypatch, tmp_path, head) == ()
+    assert _check(monkeypatch, tmp_path, head) == (missing_contract_message(TICKET),)
 
 
-def test_release_cut_with_pins_needs_no_contract(
+def test_changelog_with_pins_cut_needs_a_contract(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     head = _cut(
         tmp_path,
         {"CHANGELOG.md": "## v0.4.313 (2026-10-13)\n", "uv.lock": "version = 1\n"},
     )
+    assert _check(monkeypatch, tmp_path, head) == (missing_contract_message(TICKET),)
+
+
+def test_changelog_free_release_cut_needs_no_contract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OMN-25958 AC3: a cut that adds no CHANGELOG.md is still a release cut."""
+    head = _cut(
+        tmp_path,
+        {
+            "pyproject.toml": "[project]\nversion = '0.4.314'\n",
+            "uv.lock": "version = 1\n",
+        },
+    )
     assert _check(monkeypatch, tmp_path, head) == ()
+
+
+def test_version_bump_only_release_cut_needs_no_contract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    head = _cut(tmp_path, {"pyproject.toml": "[project]\nversion = '0.4.314'\n"})
+    assert _check(monkeypatch, tmp_path, head) == ()
+
+
+def test_changelog_free_cut_with_source_change_still_needs_a_contract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    head = _cut(
+        tmp_path,
+        {
+            "pyproject.toml": "[project]\nversion = '0.4.314'\n",
+            "src/pkg/mod.py": "x = 1\n",
+        },
+    )
+    assert _check(monkeypatch, tmp_path, head) == (missing_contract_message(TICKET),)
 
 
 def test_changelog_plus_source_change_still_needs_a_contract(
@@ -148,3 +187,95 @@ def test_unreadable_base_keeps_the_refusal(
     assert len(result.failures) == 1
     assert "ticket contract preflight could not read" in result.failures[0]
     assert "no-such-base" in result.failures[0]
+
+
+# OMN-22524 AC13: what a release cut gets when its base is unreadable, absent or
+# unfetchable, and what a runtime change still owes once the base is repaired.
+BUMP = {"pyproject.toml": "[project]\nversion = '0.4.314'\n"}
+
+
+def _worker(tmp_path: Path, files: dict[str, str]) -> Path:
+    """A single-branch clone of the release branch, so origin/dev is absent."""
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    _cut(origin, files)
+    worker = tmp_path / "worker"
+    _git(
+        tmp_path,
+        "clone",
+        "-q",
+        "--single-branch",
+        "-b",
+        "release",
+        str(origin),
+        str(worker),
+    )
+    assert not _git(worker, "for-each-ref", "refs/remotes/origin/dev")
+    return worker
+
+
+def _handle(
+    monkeypatch: pytest.MonkeyPatch, repo: Path, base: str
+) -> ModelTicketContractPrerequisiteResult:
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.chdir(repo)
+    return push.HandlerTicketContractPrerequisite().handle(
+        ModelTicketContractPrerequisiteRequest(head="HEAD", base=base, title=TITLE)
+    )
+
+
+def test_unreadable_local_base_refuses_a_contractless_cut_normally(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _cut(tmp_path, BUMP)
+    result = _handle(monkeypatch, tmp_path, "no-such-base")
+    assert result.failures == (missing_contract_message(TICKET),)
+
+
+def test_absent_remote_base_is_repaired_for_a_cut(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worker = _worker(tmp_path, BUMP)
+    result = _handle(monkeypatch, worker, "origin/dev")
+    assert result.failures == ()
+    assert _git(worker, "rev-parse", "origin/dev") == _git(
+        tmp_path / "origin", "rev-parse", "dev"
+    )
+
+
+def test_failed_base_fetch_refuses_a_cut(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worker = _worker(tmp_path, BUMP)
+    _git(worker, "remote", "set-url", "origin", str(tmp_path / "unreachable"))
+    result = _handle(monkeypatch, worker, "origin/dev")
+    assert not result.passed
+    assert len(result.failures) == 1
+    assert "ticket contract preflight could not read" in result.failures[0]
+    assert "'fetch'" in result.failures[0]
+
+
+def test_runtime_change_on_a_repaired_base_needs_integration_proof(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    contract = (
+        f"ticket_id: {TICKET}\n"
+        "requirements:\n"
+        "  - acceptance:\n"
+        "      - id: AC1\n"
+        "dod_evidence:\n"
+        "  - id: unit\n"
+        "    binds_ac: [AC1]\n"
+        "    checks:\n"
+        "      - check_type: test_passes\n"
+        "        check_value: uv run pytest tests/test_x.py -q\n"
+    )
+    worker = _worker(
+        tmp_path,
+        {**BUMP, "src/pkg/mod.py": "x = 1\n", f"contracts/{TICKET}.yaml": contract},
+    )
+    result = _handle(monkeypatch, worker, "origin/dev")
+    assert len(result.failures) == 1
+    assert "needs an integration proof" in result.failures[0]
+    assert "src/pkg/mod.py" in result.failures[0]

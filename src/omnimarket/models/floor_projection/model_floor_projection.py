@@ -15,6 +15,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
+from omnimarket.models.floor_projection.model_publish_size import (
+    DEFAULT_SIZE_WARNING_SHARE,
+    SizeWarningShare,
+)
+
 
 class _Frozen(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -27,6 +32,28 @@ class ModelFloorProjectionEnvelope(_Frozen):
     as_of: datetime
     producer: str = Field(min_length=1)
     payload: dict[str, JsonValue]
+    # OMN-26167: set only on a part of a publication too large for one record; left out of the dump otherwise,
+    # so a publication that fits keeps its bytes.
+    batch_id: str | None = Field(
+        default=None, min_length=1, exclude_if=lambda value: value is None
+    )
+    chunk_index: int | None = Field(
+        default=None, ge=0, exclude_if=lambda value: value is None
+    )
+    chunk_total: int | None = Field(
+        default=None, ge=1, exclude_if=lambda value: value is None
+    )
+
+    @model_validator(mode="after")
+    def _a_part_names_its_batch(self) -> ModelFloorProjectionEnvelope:
+        named = (self.batch_id, self.chunk_index, self.chunk_total)
+        if all(value is None for value in named):
+            return self
+        if self.chunk_index is None or self.chunk_total is None or not self.batch_id:
+            raise ValueError("a part carries batch_id, chunk_index and chunk_total")
+        if self.chunk_index >= self.chunk_total:
+            raise ValueError("chunk_index is below chunk_total")
+        return self
 
     @model_validator(mode="after")
     def _as_of_names_its_zone(self) -> ModelFloorProjectionEnvelope:
@@ -108,12 +135,38 @@ class ModelFloorProjectionPublishOverlay(_Frozen):
     bus_lane: str | None = None
     # A broker named directly, when this deployment's bus is not on a declared lane; it wins over bus_lane.
     kafka_bootstrap: str | None = None
+    # OMN-25103: the broker a producer's event copy goes to, when it is not the snapshot's broker. A producer
+    # that names neither publishes its event where it publishes its snapshot.
+    event_bus_lane: str | None = None
+    event_kafka_bootstrap: str | None = None
     projection_id: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
+    # The share of the producer's request limit above which a publication warns (OMN-26167).
+    size_warning_share: SizeWarningShare = DEFAULT_SIZE_WARNING_SHARE
 
     @model_validator(mode="after")
     def _kafka_names_its_broker(self) -> ModelFloorProjectionPublishOverlay:
         if self.bus == "kafka" and not (self.bus_lane or self.kafka_bootstrap):
             raise ValueError("the kafka bus needs a bus_lane or a kafka_bootstrap")
+        if self.bus != "kafka" and (self.event_bus_lane or self.event_kafka_bootstrap):
+            raise ValueError("an event broker needs the kafka bus")
+        return self
+
+    def for_event(self) -> ModelFloorProjectionPublishOverlay:
+        """The overlay the event copy publishes with.
+
+        The event's broker is the one the overlay names for it; else the lane's broker when the overlay names a lane
+        (the runtime's projection writer subscribes on the lane, while a bootstrap serves the snapshot's reader);
+        else the overlay's own broker.
+        """
+        if self.event_bus_lane or self.event_kafka_bootstrap:
+            return self.model_copy(
+                update={
+                    "bus_lane": self.event_bus_lane,
+                    "kafka_bootstrap": self.event_kafka_bootstrap,
+                }
+            )
+        if self.bus == "kafka" and self.bus_lane and self.kafka_bootstrap:
+            return self.model_copy(update={"kafka_bootstrap": None})
         return self
 
 

@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27157"
+title: "dod_verify drift names the live acceptance-criterion ids and offers a rebind of the criteria"
+summary: >-
+  The CRITERIA_DRIFT refusal of dod_verify names the live ticket's acceptance-criterion ids, the exact contract edit and
+  the rebind command, and a rebind-criteria subcommand rewrites a contract's requirements acceptance ids from the live ticket.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27157-drift-names-live-ids"
+    statement: >-
+      A contract that binds a criterion id the ticket no longer has is refused with the live criterion ids and the rebind command.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: when a contract binds a criterion id the ticket no longer has, dod_verify's drift output names the ticket's live criterion ids and prints the rebind command -- falsifier: the drift test added by omnimarket#7446 fails at the merge base"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27157-drift-names-live-ids-and-rebind"
+    description: >-
+      A contract declaring AC5 AC6 AC7 against a ticket carrying AC1 AC2 AC3 AC5 is refused with "live ticket AC ids: AC1, AC2, AC3, AC5",
+      the contract edit (drop AC6, AC7; add AC1, AC2, AC3) and the rebind command; the test file does not exist at the merge base.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn_17372_criteria_rebind.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27157-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the drift tests run (hosted CI holds no lab bus, so only the local Done gate runs this
+      unbound check). It binds no acceptance criterion; the Lab line of the pull request carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27157 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn_17372_criteria_rebind.py -q --no-cov"
+        cwd: "."

@@ -227,3 +227,59 @@ def test_the_store_refuses_a_key_that_escapes_its_root(tmp_path: Path) -> None:
         store.read("../../etc/passwd", 1, HEAD)
     with pytest.raises(ValueError, match="unsafe red-facts key"):
         store.read(REPO, 1, "../x")
+
+
+def _unmarked_log(diag_count: int) -> str:
+    diag = "".join(
+        f"2026-11-11T16:00:0{i % 10}.0Z diag line {i}\n" for i in range(diag_count)
+    )
+    return (
+        "2026-11-11T15:59:00.0Z ##[group]Earlier step\n"
+        "2026-11-11T15:59:01.0Z earlier output\n"
+        "2026-11-11T15:59:02.0Z ##[endgroup]\n"
+        "2026-11-11T16:00:00.0Z ##[group]Run scripts/check.sh\n"
+        f"{diag}"
+        f"2026-11-11T16:00:09.0Z token {TOKEN} leaked\n"
+        "\n"
+        "2026-11-11T16:00:10.0Z ##[error]Process completed with exit code 2.\n"
+    )
+
+
+def _record_for(text: str, **overlay_args: int) -> ModelRedFactsRecord:
+    return build_record(
+        repo=REPO,
+        pr_number=1,
+        head_sha=HEAD,
+        job_name="Check",
+        job_id=RED_JOB,
+        text=text,
+        total_bytes=len(text),
+        cache_path=None,
+        overlay=overlay(**overlay_args),
+        now=datetime(2026, 11, 11, tzinfo=UTC),
+    )
+
+
+def test_a_generic_exit_code_line_keeps_the_last_eight_lines_before_it() -> None:
+    record = _record_for(_unmarked_log(12))
+    assert record.failing_step == "Run scripts/check.sh"
+    assert record.digest_lines[-1].endswith("exit code 2.")
+    before = record.digest_lines[:-1]
+    assert len(before) == 8
+    assert "diag line 11" in before[-2]  # the secret line is the last, redacted
+    assert before[-1].endswith("redacted leaked")
+    assert not any(TOKEN in line for line in record.digest_lines)
+    assert not any("earlier output" in line for line in record.digest_lines)
+
+
+def test_the_context_lines_obey_the_overlay_caps() -> None:
+    record = _record_for(
+        _unmarked_log(12), red_facts_max_lines=3, red_facts_line_chars=20
+    )
+    assert len(record.digest_lines) == 3
+    assert all(len(line) <= 20 for line in record.digest_lines)
+
+
+def test_a_specific_failure_line_means_no_context_is_added() -> None:
+    record = _record_for(STEP_LOG.decode())
+    assert not any(line.strip() == "collecting" for line in record.digest_lines)

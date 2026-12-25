@@ -33,6 +33,7 @@ from omnimarket.nodes.node_factory_floor_publish_effect.handlers.handler_factory
 )
 from omnimarket.nodes.node_factory_floor_publish_effect.handlers.handler_process_health_payload import (
     HandlerProcessHealthPayload,
+    process_health_path,
 )
 from omnimarket.nodes.node_factory_floor_publish_effect.models.model_factory_floor_publish import (
     ModelFactoryFloorPublishOverlay,
@@ -118,7 +119,7 @@ class HandlerReportsPublish:
         for entry in reports.entries:
             data_rows: list[dict[str, object]] = []
             for item in entry.data:
-                row, payload = self.read_data(home, item)
+                row, payload = self.read_data(home, item, environ=env)
                 data_rows.append(row)
                 if payload is None:
                     unread.append(f"{entry.id}:{item.remote}")
@@ -170,7 +171,7 @@ class HandlerReportsPublish:
 
     @staticmethod
     def read_data(
-        home: Path, item: ModelReportData
+        home: Path, item: ModelReportData, *, environ: Mapping[str, str] | None = None
     ) -> tuple[dict[str, object], bytes | None]:
         """The manifest row of one data file and its bytes; the bytes are ``None`` when the file is unread."""
         row: dict[str, object] = {
@@ -181,7 +182,11 @@ class HandlerReportsPublish:
             "as_of_basis": None,
             "reason": "",
         }
-        path = home / item.relpath
+        path = (
+            process_health_path(home, environ or {})
+            if item.projection == "process_health_summary"
+            else home / item.relpath
+        )
         try:
             stat = path.stat()
             if item.projection == "process_health_summary":

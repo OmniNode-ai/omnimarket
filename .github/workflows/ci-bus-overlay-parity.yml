@@ -68,6 +68,7 @@ name: CI Bus Overlay Parity
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [main, dev]
   push:
     branches: [dev]
@@ -81,8 +82,12 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  UV_VERSION: "0.8.3"
+
 jobs:
   ci-bus-overlay-parity:
+    if: ${{ !github.event.pull_request.draft }}
     name: ci-bus-overlay-parity
     runs-on: >-
       ${{
@@ -123,8 +128,11 @@ jobs:
               # OMN-19998: a git source locked to one commit is a pin, checked out at that commit.
               elif isinstance(source, dict) and set(source) == {"git"} and isinstance(source["git"], str):
                   repository, _, commit = source["git"].partition("#")
-                  expected = f"https://github.com/OmniNode-ai/{name.replace('-', '_')}.git"
-                  if repository.split("?", 1)[0] == expected and re.fullmatch(r"[0-9a-f]{40}", commit):
+                  server = os.environ.get("GITHUB_SERVER_URL", r"[a-z]+://[^/]+")
+                  owner = os.environ.get("GITHUB_REPOSITORY_OWNER", r"[^/]+")
+                  expected = re.escape(f"/{name.replace('-', '_')}.git")
+                  pattern = f"{re.escape(server) if 'GITHUB_SERVER_URL' in os.environ else server}/{re.escape(owner) if 'GITHUB_REPOSITORY_OWNER' in os.environ else owner}{expected}"
+                  if re.fullmatch(pattern, repository.split("?", 1)[0]) and re.fullmatch(r"[0-9a-f]{40}", commit):
                       ref = commit
               if ref is None:
                   print(f"::error::{name}: source={sources!r}, entries={len(entries)}; a released or commit-pinned source is required (a sibling's moving dev branch is never an integration target).")
@@ -182,6 +190,8 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          version: ${{ env.UV_VERSION }}
 
       # OMN-20261: no --all-extras. The `intelligence` extra resolves
       # adaptive-classifier and with it torch and the CUDA wheels (~3 GB),

@@ -12,15 +12,17 @@ import re
 from collections.abc import Mapping
 from typing import Annotated, Literal, Self
 
+from omnibase_spi.protocols.storage import ProtocolOverlayStore
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
+)
 from omnimarket.nodes.node_gateway_batch_ingest_effect.models.model_batch_ingest import (
     ModelTenantBinding,
 )
 
 NODE_NAME = "node_gateway_batch_ingest_effect"
-OVERLAY_FILE_ENV = "GATEWAY_BATCH_INGEST_OVERLAY_FILE"
 
 ConfigRoot = Annotated[str, Field(pattern=r"^/[A-Za-z0-9._/-]*$")]
 
@@ -76,6 +78,36 @@ class ModelClaimsOverlay(BaseModel):
     max_lifetime_seconds: int = Field(gt=0)
 
 
+class ModelIssuerClaimsOverlay(BaseModel):
+    """The sign-in issuer's verifier: the same token the hosted API takes its tenant from names the tenant here.
+
+    Nothing per tenant is declared: the issuer's published key set verifies the token and its tenant claims are the
+    tenant, so a person who signed up reaches their own tenant topic with no settings write.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    verifier: Literal["issuer-jwks"]
+    jwks_url: str = Field(pattern=r"^https?://")
+    issuer: str = Field(min_length=1)
+    audience: str = Field(min_length=1)
+    algorithms: tuple[str, ...] = Field(min_length=1)
+    tenant_id_claim: str = Field(min_length=1)
+    tenant_slug_claim: str = Field(min_length=1)
+    jwks_cache_seconds: int = Field(gt=0)
+    leeway_seconds: int = Field(ge=0)
+    max_lifetime_seconds: int = Field(gt=0)
+
+    @model_validator(mode="after")
+    def _asymmetric(self) -> Self:
+        if any(
+            name.lower() == "none" or name.upper().startswith("HS")
+            for name in self.algorithms
+        ):
+            raise ValueError("algorithms must be asymmetric signature algorithms")
+        return self
+
+
 class ModelLimitsOverlay(BaseModel):
     """Ingress, in-flight, topic and per-record bounds."""
 
@@ -123,12 +155,28 @@ class ModelBatchIngestOverlay(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    claims: ModelClaimsOverlay
-    tenants: tuple[ModelTenantBinding, ...] = Field(min_length=1)
+    claims: Annotated[
+        ModelClaimsOverlay | ModelIssuerClaimsOverlay, Field(discriminator="verifier")
+    ]
+    # A second verifier beside `claims`: the sign-in issuer whose attach token a customer's machine holds. Absent, the
+    # door trusts `claims` alone. Which of the two checks a token is chosen by its issuer, so the two must differ.
+    sign_in_claims: ModelIssuerClaimsOverlay | None = None
+    # Retirements and held slugs only. A tenant the verified token names and this list does not hold is admitted on
+    # its own tenant-<slug> topics, so a sign-up needs no row here.
+    tenants: tuple[ModelTenantBinding, ...] = ()
     topics: tuple[ModelOverlayTopic, ...] = Field(min_length=1)
     proxy_headers: tuple[ModelProxyHeader, ...] = ()
     limits: ModelLimitsOverlay
     kafka: ModelKafkaOverlay
+
+    @model_validator(mode="after")
+    def _distinct_issuers(self) -> Self:
+        if (
+            self.sign_in_claims is not None
+            and self.sign_in_claims.issuer == self.claims.issuer
+        ):
+            raise ValueError("sign_in_claims repeats the issuer of claims")
+        return self
 
     @model_validator(mode="after")
     def _registry(self) -> Self:
@@ -197,15 +245,18 @@ class ModelBatchIngestOverlay(BaseModel):
 
 
 def load_overlay(
-    environ: Mapping[str, str] | None = None, *, explicit: object | None = None
+    environ: Mapping[str, str] | None = None,
+    *,
+    explicit: object | None = None,
+    store: ProtocolOverlayStore | None = None,
 ) -> ModelBatchIngestOverlay:
-    """The overlay document, from an explicit value, ``GATEWAY_BATCH_INGEST_OVERLAY_FILE`` or the overlay roots."""
-    return load_structured_overlay(
+    """The settings document, from an explicit value or the settings store; the node has no contract default."""
+    return load_store_setting(
         NODE_NAME,
         ModelBatchIngestOverlay,
         environ,
         explicit=explicit,
-        file_env=OVERLAY_FILE_ENV,
+        store=store,
     )
 
 
@@ -214,11 +265,11 @@ __all__ = [
     "KAFKA_MAX_TOPIC_CHARS",
     "MAX_SLUG_CHARS",
     "NODE_NAME",
-    "OVERLAY_FILE_ENV",
     "SLUG_PATTERN",
     "TENANT_PREFIX",
     "ModelBatchIngestOverlay",
     "ModelClaimsOverlay",
+    "ModelIssuerClaimsOverlay",
     "ModelKafkaOverlay",
     "ModelLimitsOverlay",
     "ModelOverlayTopic",

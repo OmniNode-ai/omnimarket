@@ -63,7 +63,8 @@ def test_golden_the_emission_mirror_reads_a_workspace_root_from_the_rendered_uni
     assert workspace_root(rendered_environment(tmp_path)) == tmp_path / "registry"
 
 
-def test_error_the_workspace_config_root_alone_gives_the_mirror_no_workspace_root() -> (
-    None
-):
-    assert workspace_root({"ONEX_WORKSPACE_CONFIG_ROOT": "/workspace-config"}) is None
+def test_golden_the_workspace_config_root_alone_gives_the_mirror_that_root() -> None:
+    assert workspace_root({"ONEX_WORKSPACE_CONFIG_ROOT": "/workspace-config"}) == Path(
+        "/workspace-config"
+    )
+    assert workspace_root({}) is None

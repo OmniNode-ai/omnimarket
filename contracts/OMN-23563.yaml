@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-23563
 title: The dev identity node creates its probe tenant through the runtime, since the separate API is gone from dev
 summary: "node_dev_identity_provision_effect no longer posts to the retired onex-api provision route: after it creates the dev user and signs in, it asks the runtime's tenant provision command over the bus (a typed request on the declared command topic, answered on the completed topic for its own command id), the overlay's api block is optional and never read, and a bus that cannot be opened or no answer is a typed runtime_unreachable result."
+delivers:
+- AC9
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -17,20 +19,11 @@ requirements:
     statement: 'AC3: the declared topics are the tenant provision node''s own, the request is a command that node accepts and its answer is readable by this node -- falsifier: uv run pytest tests/nodes/node_dev_identity_provision_effect/test_runtime_tenant_provision.py -q -k "declared_topics or accepts or readable"'
   - id: AC4
     statement: 'AC4: a deployed overlay document that still holds the retired api block loads and the block is never read -- falsifier: uv run pytest tests/nodes/node_dev_identity_provision_effect -q -k retired_api_block'
-  - id: AC6
-    statement: 'AC6: a broker that refuses the read of the completed topic (InfraConnectionError) is a typed runtime_unreachable result, not a traceback -- falsifier: uv run pytest tests/nodes/node_dev_identity_provision_effect/test_tenant_provisioner_bus_refusal.py -q'
-- id: req-omn23563-setting-set-one-bus
-  statement: The settings store set command holds one lane bus at a time, so a provisioning setting can be written through the settings store route.
+- id: req-omn23563-runtime-image-workflow
+  statement: A dispatch-only workflow builds the omnimarket runtime image from a commit on main lineage and never writes a pinned tag.
   acceptance:
-  - id: AC5
-    statement: 'AC5: a set run holds at most one lane bus open at once and still reads the live record then publishes the record and its audit row -- falsifier: uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_one_bus.py -q --no-cov -n 0 -p no:randomly'
-- id: req-omn23563-probe-user-cleanup
-  statement: A dev identity run deletes the Keycloak user it created when it ends, and the node reads and deletes one named dev user, so a probe that creates no tenant leaves no user behind.
-  acceptance:
-  - id: AC7
-    statement: 'AC7: a run deletes the user it created after every typed failure past the create and after an exception, and after a success only when the command declares the user disposable; a user that existed before the run and a protected username are never deleted -- falsifier: uv run pytest tests/nodes/node_dev_identity_provision_effect/test_user_cleanup.py -q -k "leaves_no_user or keeps_the_user or never_deleted or cleanup_that_fails or nothing_to_clean_up or exception_after_the_create"'
-  - id: AC8
-    statement: 'AC8: the lookup verb reads one named dev user and the delete verb removes only that user and reads it gone, refusing the overlay user, a protected username and any lane or realm the dev_only block does not declare -- falsifier: uv run pytest tests/nodes/node_dev_identity_provision_effect/test_user_cleanup.py -q -k "lookup or delete"'
+  - id: AC9
+    statement: 'AC9: the build-and-push workflow triggers only on workflow_dispatch, its lineage guard refuses a dev-only commit and the build needs the guard, and no pinned- tag is pushed -- falsifier: uv run pytest tests/ci/test_build_and_push_omnimarket_runtime.py -q'
 evidence_requirements:
 - kind: tests
   description: 'The node''s focused tests at the pushed head.'
@@ -112,6 +105,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_dev_identity_provision_effect/test_user_cleanup.py -k "lookup or delete" -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn23563-ac9-runtime-image-workflow
+  description: 'AC9: the workflow YAML is dispatch-only, the lineage guard script run in a throwaway repo exits 0 for a main commit and non-zero with an error line for a dev-only commit, the build job needs the guard, and no pinned- tag is pushed.'
+  source: manual
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/ci/test_build_and_push_omnimarket_runtime.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn23563-integration-proof
   description: 'The pushed head ran the node''s tests on a lab host through the lab work runner and exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check. The node is not run against the live dev runtime in this change: the tenant operator login and the dev roll are the next reading.'
   source: manual
@@ -120,3 +122,28 @@ dod_evidence:
   - check_type: command
     check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23563 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_dev_identity_provision_effect -q --no-cov'
     cwd: .
+  supersedes_ac_binding:
+  - item: dod-omn23563-ac5-setting-set-one-bus
+    label: AC5
+    reason_kind: no_longer_applicable
+    reason: OMN-23563 carries no AC5 on the ticket now (AC1 to AC4 remain, about removing the separate HTTP API); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.
+    retired_by: q-auto6794-0513
+    retired_at: '2026-12-06T05:40:00Z'
+  - item: dod-omn23563-ac6-bus-refusal
+    label: AC6
+    reason_kind: no_longer_applicable
+    reason: OMN-23563 carries no AC6 on the ticket now (AC1 to AC4 remain, about removing the separate HTTP API); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.
+    retired_by: q-auto6794-0513
+    retired_at: '2026-12-06T05:40:00Z'
+  - item: dod-omn23563-ac7-cleanup-on-exit
+    label: AC7
+    reason_kind: no_longer_applicable
+    reason: OMN-23563 carries no AC7 on the ticket now (AC1 to AC4 remain, about removing the separate HTTP API); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.
+    retired_by: q-auto6794-0513
+    retired_at: '2026-12-06T05:40:00Z'
+  - item: dod-omn23563-ac8-lookup-delete
+    label: AC8
+    reason_kind: no_longer_applicable
+    reason: OMN-23563 carries no AC8 on the ticket now (AC1 to AC4 remain, about removing the separate HTTP API); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.
+    retired_by: q-auto6794-0513
+    retired_at: '2026-12-06T05:40:00Z'

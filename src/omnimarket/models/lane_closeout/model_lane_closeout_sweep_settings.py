@@ -18,6 +18,10 @@ class ModelLaneCloseoutSweepSettings(BaseModel):
     runs_root: str = Field(
         description="Directory holding each launched lane's run directory and its .ctx context directory."
     )
+    extra_runs_roots: tuple[str, ...] = Field(
+        default=(),
+        description="More run roots the sweep scans beside runs_root, for a host whose runner writes lane run directories to more than one root (a launcher's work root on another volume). Each root is read and closed out the same way.",
+    )
     worktrees_dir: str = Field(
         description="Directory under the registry root holding one directory per lane."
     )
@@ -55,4 +59,13 @@ class ModelLaneCloseoutSweepSettings(BaseModel):
     end_records_dir: str | None = Field(
         default=None,
         description="Absolute directory the lane guard writes its end records into (the guard overlay's record_dir); None reads no end records.",
+    )
+    receipts_root: str = Field(
+        default="~/.local/state/omni/remote-lanes",
+        description="Directory holding one directory per lane, each with the remote-lane receipts the sweep ends when their runner died.",
+    )
+    receipt_min_age_seconds: int = Field(
+        default=600,
+        ge=0,
+        description="A receipt younger than this is never ended: its runner may still be starting.",
     )

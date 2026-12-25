@@ -63,6 +63,9 @@ terminal_event: onex.evt.omnimarket.floor-simple-written.v1
 # The cycle runs as a step of the factory floor publish, from the registry module tick; the command topic lets the runtime dispatch it too.
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.floor-simple-cycle-requested.v1
+  on_demand:
+    command: python -m omnimarket.nodes.node_floor_simple_effect
+    owner: OmniNode Platform Team
   external_trigger: python -m omnimarket.nodes.node_floor_simple_effect, and as a step of python -m omnimarket.nodes.node_factory_floor_publish_effect, from the registry module tick that the host installer contract declares.
 
 event_bus:
@@ -181,7 +184,7 @@ runtime:
   ledger:
     route: command
     command_env: ONEX_LEDGER_BUS_READ_COMMAND
-    timeout_seconds: 60
+    timeout_seconds: 90
     row_limit: 100000
   sources:
     record_relpath: .claude_scratch/factory-floor/factory-floor.json

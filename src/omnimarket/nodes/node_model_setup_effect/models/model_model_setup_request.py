@@ -65,6 +65,8 @@ class ModelModelSetupRequest(BaseModel):
     url: str | None = None
     #: OMN-21267: the rule ``set_only`` records.
     only: Literal["local", "free"] | None = None
+    #: OMN-26620: ``test`` runs one delegation for every model, not one a provider.
+    each_model: bool = False
 
 
 __all__ = ["ModelModelSetupRequest", "ModelProvider"]

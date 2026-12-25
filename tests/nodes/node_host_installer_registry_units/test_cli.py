@@ -262,3 +262,12 @@ def test_error_chain_a_rollback_with_nothing_kept_exits_one_through_the_node(
     code = cli.main(golden_arguments(tmp_path, branch, revision, "--rollback"))
     assert code == 1
     assert "nothing to roll back" in capsys.readouterr().err
+
+
+def test_the_held_flag_declares_a_hold_and_a_bare_command_declares_none() -> None:
+    """A drift run holds a stopped timer through an install by naming --held; without it nothing is held (OMN-27660)."""
+    held = cli.build_request(["u", "--install", "--held"], {"OMNI_HOME": "/r"}, "/h")
+    assert held.held is True
+    assert held.mode == "install"
+    bare = cli.build_request(["u", "--install"], {"OMNI_HOME": "/r"}, "/h")
+    assert bare.held is False

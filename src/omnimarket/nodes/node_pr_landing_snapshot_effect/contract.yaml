@@ -26,7 +26,8 @@ description: >
   the declared write-facts source in one batched read, fills pr_node_id and
   failed_run_ids into the tick's facts (a read at another head fills nothing),
   reads liveness for open PR heads without a current verdict when read_liveness
-  is enabled, and records the filled facts of that tick: appended to the recorder and
+  is enabled, reads each open PR's merged-tree fact from its local clone and expects it of every PR when
+  merged_tree_clone_root is set (OMN-27385), and records the filled facts of that tick: appended to the recorder and
   published on the overlay's record topic. During the cutover period it also carries the old
   controller's finished tick onto the facts (its state, bounded to the pull requests the tick holds, and the external
   blockers its sidecar holds as judged) and publishes the controller's decision rows (kind, subject, outcome, reason),
@@ -99,6 +100,9 @@ runtime_dispatch:
   terminal_events:
     success: "onex.evt.omnimarket.pr-landing-tick-facts-recorded.v1"
     failure: "onex.evt.omnimarket.pr-landing-snapshot-failed.v1"
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_pr_landing_snapshot_effect
+    owner: OmniNode Platform Team
   external_trigger: "A snapshot command once per landing tick; sources, recorder and publisher are injected. On the controller's host a unit runs python -m omnimarket.nodes.node_pr_landing_snapshot_effect each pass: it takes the tick the facts file holds and records it unless already recorded."
 descriptor:
   node_archetype: effect

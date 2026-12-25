@@ -14,6 +14,9 @@ from typing import Any
 import pytest
 import yaml
 
+from omnimarket.nodes.node_dod_verify.services.ac_binding_retirements import (
+    resolve_retirements,
+)
 from omnimarket.nodes.node_dod_verify.services.occ_replay import (
     carried_evidence_ids,
     must_fail_control_line,
@@ -40,26 +43,43 @@ def _declared_acs(document: dict[str, Any]) -> set[str]:
     return {ac["id"] for req in document["requirements"] for ac in req["acceptance"]}
 
 
-def test_criterion_ids_are_unique_and_the_item_owns_its_own() -> None:
+def _retired(document: dict[str, Any]) -> dict[str, set[str]]:
+    retired: dict[str, set[str]] = {}
+    for item in document["dod_evidence"]:
+        for entry in item.get("supersedes_ac_binding", []):
+            retired.setdefault(entry["item"], set()).add(entry["label"])
+    return retired
+
+
+def test_criterion_ids_are_unique() -> None:
     document = _document()
     ids = [ac["id"] for req in document["requirements"] for ac in req["acceptance"]]
-    own = [
-        ac["id"]
-        for req in document["requirements"]
-        if req["id"] == "req-omn25856-tenant-provision-answers"
-        for ac in req["acceptance"]
-    ]
-    assert own, "the tenant provisioning requirement declares no criterion"
-    for ac_id in own:
-        assert ids.count(ac_id) == 1, f"{ac_id} is declared more than once"
-    assert set(own) == set(_item(document).get("binds_ac", []))
+    assert len(ids) == len(set(ids)), "a criterion is declared more than once"
 
 
-def test_item_binds_a_declared_criterion() -> None:
+def test_item_binds_a_declared_or_retired_criterion() -> None:
+    # The item's criterion was retired from the ticket, and the contract records that retirement.
     document = _document()
-    bound = _item(document).get("binds_ac")
+    bound = set(_item(document).get("binds_ac", []))
     assert bound, "the tenant provisioning item binds no criterion"
-    assert set(bound) <= _declared_acs(document)
+    assert bound <= _declared_acs(document) | _retired(document).get(ITEM_ID, set())
+
+
+def test_retired_binding_does_not_count_for_a_reused_label() -> None:
+    # The ticket reused AC16 for the recorded-copy criterion. The verifier must keep this item's claim on
+    # the old AC16 withdrawn, and another item must be the one that binds the new one.
+    document = _document()
+    reused = _retired(document).get(ITEM_ID, set()) & _declared_acs(document)
+    assert reused == {"AC16"}
+    withdrawn = resolve_retirements(document["dod_evidence"]).pairs
+    for label in reused:
+        assert (ITEM_ID, label) in withdrawn
+        assert [
+            item["id"]
+            for item in document["dod_evidence"]
+            if label in item.get("binds_ac", [])
+            and (item["id"], label) not in withdrawn
+        ] == ["dod-omn25856-ac16-recorded-copy"]
 
 
 def test_control_accepts_the_item_as_own_evidence() -> None:

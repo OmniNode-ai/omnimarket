@@ -7,7 +7,7 @@ Frozen dataclasses, not pydantic: the request carries callables and the tick pas
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -25,7 +25,10 @@ from omnimarket.models.model_backlog_item import (
 from omnimarket.models.model_backlog_item import (
     backlog_item_refusal as backlog_item_refusal,
 )
+from omnimarket.models.model_priority_rules import ModelRedCheckReading
 from omnimarket.models.stop_gate import ModelStopGateFacts
+
+from .model_idle_slot_fill_overlay import ModelFillPriorityOverlay
 
 
 @dataclass(frozen=True)
@@ -36,11 +39,15 @@ class ModelBacklogSources:
     ticket_rule delegates ticket admission to omnimarket. All None generates nothing."""
 
     linear_snapshot: Path | None = None
+    # OMN-26762: open launch work through ProtocolTicketService (operator, issues); replaces the snapshot file.
+    tickets: Callable[[], tuple[str, list[dict[str, Any]]]] | None = None
     m4_carriers: Path | None = None
     scope: Path | None = None
     experiments: Callable[[], list[dict[str, Any]]] | None = None
     ledger_tickets: Callable[[], tuple[set[str], dict[str, str]]] | None = None
     ticket_rule: Callable[[dict[str, Any]], dict[str, Any]] | None = None
+    # OMN-24520: the ledger's TERMINAL rows of the last ``hours`` hours, raising when the ledger cannot be read
+    ticket_terminals: Callable[[int], Sequence[str]] | None = None
 
 
 @dataclass(frozen=True)
@@ -78,6 +85,9 @@ class ModelIdleSlotFillRequest:
     )  # experiment key -> "<lane> at <ended_at>"
     fixer_holds: Mapping[str, str] = field(default_factory=dict)
     fixer_holds_unread: str = ""
+    # OMN-26214: the latest RULING allows Codex lanes. A lane runs on Codex only when its item or brief also carries
+    # codexOk; with either missing the fill places sonnet.
+    codex_ruling_allows: bool = False
     # Kinds whose items must name a repository (ModelBacklogItem), read by the caller from the
     # idle_slot_fill overlay; none by default.
     repo_required_kinds: Collection[str] = ()
@@ -89,6 +99,14 @@ class ModelIdleSlotFillRequest:
     # selects no lane for that engine or repository and the skip names the stop and its swarm lane; a class
     # in ``observe`` refuses nothing. None: no gate is installed.
     stop_gate: ModelStopGateFacts | None = None
+    # OMN-24520: the send order (None keeps the backlog order) and {ticket: why it is not sent}; with
+    # ``ticket_held_unread`` set the holds could not be read and no item that names a ticket is sent.
+    priority: ModelFillPriorityOverlay | None = None
+    ticket_held: Mapping[str, str] = field(default_factory=dict)
+    ticket_held_unread: str = ""
+    # OMN-26624: what the caller read of the delegation check results (``read_red_checks``). An item naming a red
+    # declared check is sent first under the contract's class; None means nothing was read.
+    red_check_reading: ModelRedCheckReading | None = None
 
 
 @dataclass(frozen=True)
@@ -105,6 +123,9 @@ class ModelIdleSlotFillResult:
     backlog_mismatched: int = 0
     # ``stop_gate``'s line for each lane sent into a scope an observed stop names (it refuses nothing).
     stop_observed: list[dict[str, str]] = field(default_factory=list)
+    # OMN-26624: red declared checks no item names and no lane was sent for, and why a result could not be read.
+    red_check_unplaced: tuple[str, ...] = ()
+    red_check_report: str | None = None
 
 
 @dataclass(frozen=True)
@@ -149,9 +170,16 @@ class ModelLabFillRequest:
     record: Callable[[str, str, str], str | None] | None = None
     sources: ModelBacklogSources | None = None
     out_of_scope: Mapping[str, str] | str | None = None
+    # OMN-26624: the delegation check readers by the contract's source name; a source with no reader is unreadable.
+    red_check_readers: Mapping[str, Callable[[], Iterable[str]]] = field(
+        default_factory=dict
+    )
     queue_reserved: Mapping[str, int] = field(
         default_factory=dict
     )  # reserved against this tick's lab_headroom snapshot
+    # OMN-26762: takes one item (key, holder lane, now) under the shared claim lock and answers whether this
+    # placement holds it; None reads the lock the selection overlay names, and none declared means no claim.
+    claim: Callable[[str, str, str], bool] | None = None
 
 
 @dataclass(frozen=True)

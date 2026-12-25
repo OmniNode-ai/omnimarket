@@ -17,6 +17,7 @@ from omnibase_core.validators.no_unguarded_git_subprocess import (
 from omnimarket.nodes.node_clone_parity_compute.handlers.handler_clone_parity import (
     CLONE_PARITY_PY,
     PROVISION_FAST_FORWARD_SH,
+    PROVISION_HOOK_SH,
     git_identity_failure,
     parse_git_identity,
 )
@@ -192,3 +193,149 @@ def test_provision_fast_forward_still_refuses_a_branch_that_is_not_the_remote_de
         in out
     )
     assert "PROVISIONED" not in out
+
+
+def _remote_with_incoming_commit(tmp_path: Path) -> tuple[Path, Path]:
+    """A clone on main one commit behind origin/main; the incoming commit changes ``a.txt`` and adds ``new.txt``."""
+    remote = tmp_path / "remote.git"
+    seed = tmp_path / "seed"
+    _git("init", "-q", "--bare", "-b", "main", str(remote))
+    _git("init", "-q", "-b", "main", str(seed))
+    (seed / "a.txt").write_text("a\n")
+    (seed / "b.txt").write_text("b\n")
+    _git("add", ".", cwd=seed)
+    _git("commit", "-q", "-m", "one", cwd=seed)
+    _git("push", "-q", str(remote), "main", cwd=seed)
+    clone = tmp_path / "clone"
+    _git("clone", "-q", str(remote), str(clone))
+    _git(
+        "config",
+        "remote.origin.url",
+        "git@github.com:OmniNode-ai/fixture.git",
+        cwd=clone,
+    )
+    _git(
+        "config",
+        f"url.{remote}.insteadOf",
+        "git@github.com:OmniNode-ai/fixture.git",
+        cwd=clone,
+    )
+    (seed / "a.txt").write_text("a2\n")
+    (seed / "new.txt").write_text("new\n")
+    _git("add", ".", cwd=seed)
+    _git("commit", "-q", "-m", "two", cwd=seed)
+    _git("push", "-q", str(remote), "main", cwd=seed)
+    return clone, seed
+
+
+def test_provision_restores_dirty_paths_identical_to_the_ref(tmp_path: Path) -> None:
+    clone, _ = _remote_with_incoming_commit(tmp_path)
+    (clone / "a.txt").write_text("a2\n")  # tracked, equals origin/main
+    (clone / "new.txt").write_text("new\n")  # untracked, equals origin/main
+    out = _provision_fast_forward(clone)
+    assert "FAIL" not in out
+    assert "PROVISIONED clone:repo fast-forward" in out
+    assert _git("status", "--porcelain", cwd=clone) == ""
+
+
+def test_provision_keeps_the_refusal_and_content_of_a_differing_path(
+    tmp_path: Path,
+) -> None:
+    clone, _ = _remote_with_incoming_commit(tmp_path)
+    (clone / "a.txt").write_text("a2\n")  # identical: restorable
+    (clone / "new.txt").write_text("MINE\n")  # differs from the ref: never discarded
+    out = _provision_fast_forward(clone)
+    assert "FAIL clone:repo fast-forward" in out
+    assert "new.txt" in out
+    assert "PROVISIONED" not in out
+    assert (clone / "new.txt").read_text() == "MINE\n"
+
+
+def test_provision_keeps_a_differing_tracked_path(tmp_path: Path) -> None:
+    clone, _ = _remote_with_incoming_commit(tmp_path)
+    (clone / "a.txt").write_text("MINE\n")
+    out = _provision_fast_forward(clone)
+    assert "FAIL clone:repo fast-forward" in out
+    assert "a.txt" in out
+    assert (clone / "a.txt").read_text() == "MINE\n"
+
+
+def test_provision_unsets_core_worktree_naming_a_linked_worktree(
+    tmp_path: Path,
+) -> None:
+    clone, _ = _remote_with_incoming_commit(tmp_path)
+    linked = tmp_path / "linked"
+    _git("worktree", "add", "-q", "--detach", str(linked), "HEAD", cwd=clone)
+    _git("config", "--local", "core.worktree", str(linked), cwd=clone)
+    out = _provision_fast_forward(clone)
+    assert "FAIL" not in out
+    assert (
+        subprocess.run(
+            ["git", "-C", str(clone), "config", "--local", "--get", "core.worktree"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+            env={
+                **scrub_git_location_env(os.environ),
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_GLOBAL": "/dev/null",
+            },
+        ).stdout
+        == ""
+    )
+
+
+def test_provision_keeps_core_worktree_naming_a_foreign_directory(
+    tmp_path: Path,
+) -> None:
+    clone, _ = _remote_with_incoming_commit(tmp_path)
+    foreign = tmp_path / "foreign"
+    foreign.mkdir()
+    _git("config", "--local", "core.worktree", str(foreign), cwd=clone)
+    _provision_fast_forward(clone)
+    assert _git("config", "--local", "--get", "core.worktree", cwd=clone) == str(
+        foreign
+    )
+
+
+def _provision_hook(clone: Path) -> str:
+    script = (
+        'fail() { printf "FAIL %s %s %s\\n" "$1" "$2" "$3"; }\n'
+        f'n=repo; D="{clone}"\n' + PROVISION_HOOK_SH
+    )
+    return subprocess.run(
+        ["bash", "-c", script],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+        env={
+            **scrub_git_location_env(os.environ),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+        },
+    ).stdout
+
+
+def test_provision_hook_is_none_when_the_default_branch_has_no_config(
+    tmp_path: Path,
+) -> None:
+    clone, _ = _remote_with_incoming_commit(tmp_path)
+    out = _provision_hook(clone)
+    assert "PROVISIONED hook:repo hook none" in out
+    assert "FAIL" not in out
+
+
+def test_provision_hook_still_fails_when_the_default_branch_holds_a_config(
+    tmp_path: Path,
+) -> None:
+    clone, seed = _remote_with_incoming_commit(tmp_path)
+    (seed / ".pre-commit-config.yaml").write_text("repos: []\n")
+    _git("add", ".", cwd=seed)
+    _git("commit", "-q", "-m", "cfg", cwd=seed)
+    _git("push", "-q", str(tmp_path / "remote.git"), "main", cwd=seed)
+    _git("fetch", "-q", "origin", cwd=clone)
+    out = _provision_hook(clone)
+    assert "FAIL hook:repo hook" in out
+    assert "none" not in out

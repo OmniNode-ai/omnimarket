@@ -135,7 +135,7 @@ class HandlerSetupPluginLifecycle:
             target_fd, name = tempfile.mkstemp(prefix=".plugins-", dir=self._home)
             temporary = Path(name)
             try:
-                with os.fdopen(target_fd, "w") as target:
+                with os.fdopen(target_fd, "w", encoding="utf-8") as target:
                     target.write(rendered)
                     target.flush()
                     os.fsync(target.fileno())

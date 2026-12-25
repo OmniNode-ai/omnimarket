@@ -144,6 +144,8 @@ _SRC_ROOT = Path(__file__).resolve().parents[3] / "src" / "omnimarket"
 _RESOLVE_TIER_COST_CALLERS = {
     ("pricing.py", "recompute_actual_cost_and_savings"),
     ("models/priced_spend.py", "historical_unpriced_zero"),
+    # OMN-27474 AC2: None (the tenant overlay, or a tier with no cost model) is not a free route.
+    ("models/priced_spend.py", "_free_run"),
     (
         "nodes/node_projection_delegation/handlers/handler_budget_state.py",
         "materialize_budget_state",
@@ -151,6 +153,11 @@ _RESOLVE_TIER_COST_CALLERS = {
     (
         "nodes/node_projection_delegation/handlers/handler_delegation.py",
         "_materialize_budget_state_async",
+    ),
+    # The receipt's route lookup (OMN-27508); None reads as no_cost_model there.
+    (
+        "nodes/node_workflow_gateway_effect/handlers/workflow_receipt_render.py",
+        "resolve_route_cost",
     ),
 }
 

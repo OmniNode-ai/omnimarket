@@ -5,6 +5,14 @@ summary: ModelRecordStopped declares the needs field the floor compute writes in
 is_seam_ticket: true
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn23464-ac1-accepted-20261129t2345z:
+    - label: AC1
+      criterion_hash: b6de09ecdbd798be9bf4de2bb19012a025105d671be05b54c90ac8badbb00ecb
+      proposed_by: lane=dod-closeout-bind-2026-11-29T2345Z-c3
+      accepted_by: lane=dod-closeout-accept-2026-11-29T2345Z-c3
+      accepted_at: '2026-11-30T00:16:00Z'
 requirements:
 - id: req-omn23464-needs-reader
   statement: A stopped lane whose closing row carries a typed needs cell gets a continuation brief that names the ask, and the cell reaches the brief through the writer's row, the stopped compute and the candidates compute without a rename on either side.
@@ -29,7 +37,7 @@ dod_evidence:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest src/omnimarket/nodes/node_floor_fill_candidates_compute/tests/test_floor_fill_stopped_needs.py -q --no-cov -p no:randomly
+    check_value: uv run pytest src/omnimarket/nodes/node_floor_fill_candidates_compute/tests/test_floor_fill_stopped_needs.py -q --no-cov -p no:randomly
     cwd: .
 - id: dod-omn23464-needs-join
   description: Runs the join test of the writer's closing row, the stopped compute and the candidates compute, with a planted rename of the cell on the row and of the field in the record, each reading broken; the in-memory leg runs everywhere and the Redpanda leg runs against the broker FLOOR_FILL_PARITY_BOOTSTRAP names.
@@ -38,7 +46,7 @@ dod_evidence:
   - AC2
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_floor_fill_candidates_compute/test_join_closing_row_needs_to_fill.py -q --no-cov -p no:randomly
+    check_value: uv run pytest tests/nodes/node_floor_fill_candidates_compute/test_join_closing_row_needs_to_fill.py -q --no-cov -p no:randomly
     cwd: .
 - id: dod-omn23464-integration-proof-lab
   description: Runs the reader tests and the join test at the pushed head on a lab host through the lab work runner. Hosted CI cannot reach the lab runner, so only the local Done gate runs this unbound item. The live read of the fill on the dev runtime is a separate step recorded in the pull request.
@@ -47,4 +55,13 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23464 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest src/omnimarket/nodes/node_floor_fill_candidates_compute/tests/test_floor_fill_stopped_needs.py tests/nodes/node_floor_fill_candidates_compute/test_join_closing_row_needs_to_fill.py -q --no-cov -p no:randomly'
+    cwd: .
+- id: dod-omn23464-ac1-accepted-20261129t2345z
+  description: 'AC1: the candidates compute puts "The predecessor asked for next: <needs>" in the continuation brief for a stopped entry with a readable needs cell, adds nothing for a missing or unparsed cell, and the record model declares the needs field. Fails with the product change of the OMN-23464 fix reverted (3 of 5 tests).'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest src/omnimarket/nodes/node_floor_fill_candidates_compute/tests/test_floor_fill_stopped_needs.py -q --no-cov
     cwd: .

@@ -11,7 +11,11 @@ Detection (the rule and its blind spots are stated in the pull request that adds
 - a contract with a top-level ``overlay:`` block requires an overlay, named by ``overlay.node`` (else the directory name);
 - a node directory holding ``overlay.example.yaml`` (the shape every node that reads an overlay ships) requires one named by
   the directory;
-- ``overlay.required: false`` in the contract declares the overlay optional and the node is not judged.
+- ``overlay.required: false`` in the contract declares the overlay optional and the node is not judged;
+- (OMN-23963) a node with an example file whose every top-level setting is a contract default (``overlay.defaults``, a mapping
+  keyed by setting) or a settings store reference (``overlay.store_refs``, a list of setting names) needs no overlay file: settings
+  go in overlay files only to bootstrap or as default contract parameters, the rest lives in the store. One setting with neither keeps
+  the requirement, and an example that cannot be read as a mapping of settings keeps it too.
 
 What it reads (OMN-26490): overlays main (the bootstrap source) and, when a host names one, the host's snapshot of the settings
 store: ``<root>/<overlay id>/overlay.yaml`` with its stamp, the layout ``node_overlay_store_read_effect`` writes and the runtime
@@ -43,6 +47,7 @@ from omnimarket.nodes.node_overlay_main_load_check_effect.handlers.adapter_git_o
     NODES_DIR,
 )
 from omnimarket.nodes.node_overlay_main_load_check_effect.models.model_overlay_required_check import (
+    ModelGainedOverlayRead,
     ModelOverlayRequiredCommand,
     ModelOverlayRequiredFinding,
     ModelOverlayRequiredResult,
@@ -50,6 +55,7 @@ from omnimarket.nodes.node_overlay_main_load_check_effect.models.model_overlay_r
 )
 
 EXAMPLE_FILE_NAME = "overlay.example.yaml"
+SETTER_NODE = "node_overlay_setting_set_effect"
 UNOWNED = "unowned"
 _OVERLAYS_PR = re.compile(
     r"(?:\bOmniNode-ai/overlays#|(?<![\w/-])overlays#|github\.com/OmniNode-ai/overlays/pull/)(\d+)"
@@ -74,15 +80,59 @@ def overlay_requirement(node_dir: Path) -> ModelOverlayRequirement | None:
             ) from None
         if isinstance(raw, dict) and isinstance(raw.get("overlay"), dict):
             block = raw["overlay"]
-    has_example = (node_dir / EXAMPLE_FILE_NAME).is_file()
+    example = node_dir / EXAMPLE_FILE_NAME
+    has_example = example.is_file()
     if block is None and not has_example:
         return None
     named = (block or {}).get("node")
+    uncovered = _uncovered_settings(example, block) if has_example else ()
+    covered = has_example and block is not None and _covers_example(example, block)
     return ModelOverlayRequirement(
         node=node_dir.name,
         overlay_id=named if isinstance(named, str) and named else node_dir.name,
-        required=(block or {}).get("required") is not False,
+        required=(block or {}).get("required") is not False and not covered,
         source="contract_block" if block is not None else "example_file",
+        uncovered_settings=uncovered,
+    )
+
+
+def _example_settings(example: Path) -> tuple[str, ...] | None:
+    """The top-level setting names of the example file, or ``None`` when it is not a non-empty mapping."""
+    try:
+        raw = yaml.safe_load(example.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError):
+        return None
+    if not isinstance(raw, dict) or not raw:
+        return None
+    return tuple(str(key) for key in raw)
+
+
+def _declared_settings(block: dict[object, object] | None) -> frozenset[str]:
+    """Settings the contract answers for: the keys of ``overlay.defaults`` and the names in ``overlay.store_refs``."""
+    declared: set[str] = set()
+    defaults = (block or {}).get("defaults")
+    if isinstance(defaults, dict):
+        declared.update(str(key) for key in defaults)
+    refs = (block or {}).get("store_refs")
+    if isinstance(refs, list):
+        declared.update(ref for ref in refs if isinstance(ref, str) and ref)
+    return frozenset(declared)
+
+
+def _uncovered_settings(
+    example: Path, block: dict[object, object] | None
+) -> tuple[str, ...]:
+    settings = _example_settings(example)
+    if settings is None:
+        return ()
+    declared = _declared_settings(block)
+    return tuple(name for name in settings if name not in declared)
+
+
+def _covers_example(example: Path, block: dict[object, object]) -> bool:
+    """True only when the example is a readable mapping of settings and the contract answers for every one."""
+    return _example_settings(example) is not None and not _uncovered_settings(
+        example, block
     )
 
 
@@ -113,6 +163,17 @@ def store_reading(store_snapshot_root: str | None) -> str:
             "and the pull request body were judged"
         )
     return f"the settings store snapshot at {store_snapshot_root} was read and does not hold it"
+
+
+def nodes_requiring_overlay(repo_root: Path, nodes: tuple[str, ...]) -> tuple[str, ...]:
+    """The ``nodes`` whose own directory shows a required overlay; a node that reads none needs no overlay repo to be judged."""
+    nodes_dir = repo_root / NODES_DIR
+    return tuple(
+        name
+        for name in nodes
+        if (requirement := overlay_requirement(nodes_dir / name)) is not None
+        and requirement.required
+    )
 
 
 def missing_overlays(
@@ -147,6 +208,67 @@ def missing_overlays(
     return tuple(missing)
 
 
+def consumes_topics(node_dir: Path) -> bool:
+    """True when the node's contract subscribes to a topic: a runtime hosts it, in a pod that reads the settings store."""
+    contract = node_dir / "contract.yaml"
+    if not contract.is_file():
+        return False
+    try:
+        raw = yaml.safe_load(contract.read_text(encoding="utf-8"))
+    except (UnicodeError, yaml.YAMLError) as exc:
+        raise OverlayContractUnreadableError(
+            f"{contract} is unreadable ({type(exc).__name__})"
+        ) from None
+    bus = raw.get("event_bus") if isinstance(raw, dict) else None
+    return isinstance(bus, dict) and bool(bus.get("subscribe_topics"))
+
+
+def settable_overlay_ids(repo_root: Path) -> frozenset[str]:
+    """The overlay ids the settings setter of this tree declares; only these can be written to the store."""
+    contract = repo_root / NODES_DIR / SETTER_NODE / "contract.yaml"
+    raw = yaml.safe_load(contract.read_text(encoding="utf-8"))
+    rows = raw.get("settable_settings") if isinstance(raw, dict) else None
+    return frozenset(
+        str(row["overlay_id"]) for row in rows or () if isinstance(row, dict)
+    )
+
+
+def unsettable_reads(
+    repo_root: Path, gained: tuple[ModelGainedOverlayRead, ...]
+) -> tuple[ModelOverlayRequiredFinding, ...]:
+    """One finding per gained read of a required overlay that no declared setting can write (OMN-28242).
+
+    A file on the overlay repository's main branch does not satisfy this one: a pod that starts reading another node's overlay holds no such file, so the
+    store is its source, and an overlay the setter does not declare can never be there.
+    """
+    if not gained:
+        return ()
+    settable = settable_overlay_ids(repo_root)
+    findings: list[ModelOverlayRequiredFinding] = []
+    for read in gained:
+        requirement = overlay_requirement(repo_root / NODES_DIR / read.reads)
+        if (
+            requirement is None
+            or not requirement.required
+            or requirement.overlay_id in settable
+        ):
+            continue
+        findings.append(
+            ModelOverlayRequiredFinding(
+                node=read.node,
+                overlay_id=requirement.overlay_id,
+                looked_for=f"{SETTER_NODE} settable_settings",
+                detail=(
+                    f"{requirement.overlay_id}: {read.node} starts reading this overlay and consumes a topic, so it runs in a "
+                    f"pod that reads the settings store; {SETTER_NODE} declares no settable_settings row for it, so no record "
+                    "can be written. Declare the row, and set the record on the lab before the roll "
+                    f"(onex settings set {requirement.overlay_id} <key> <json>); this check does not read the store"
+                ),
+            )
+        )
+    return tuple(findings)
+
+
 def named_overlay_prs(body: str) -> tuple[int, ...]:
     """The overlays pull request numbers a body names: ``overlays#n``, ``OmniNode-ai/overlays#n`` or the pull request URL."""
     return tuple(int(n) for n in _OVERLAYS_PR.findall(body))
@@ -166,12 +288,60 @@ def owner_of(node_dir: Path, first_commit_subject: Callable[[str], str]) -> str:
     return f"{UNOWNED} ({match.group(0)})" if match else UNOWNED
 
 
-class HandlerOverlayRequiredCheck:
-    """Judges the nodes a pull request adds against the overlays tree."""
+def _uncovered_phrase(requirement: ModelOverlayRequirement) -> str:
+    if not requirement.uncovered_settings:
+        return ""
+    return (
+        "settings with neither a contract default (overlay.defaults) nor a store reference (overlay.store_refs): "
+        + ", ".join(requirement.uncovered_settings)
+        + "; "
+    )
 
-    def __init__(self, *, merged_pr_adds: Callable[[Path, int, str], bool]) -> None:
-        """``merged_pr_adds(checkout, pr, overlay_id)`` says whether a merged overlays pull request added the document."""
+
+class HandlerOverlayRequiredCheck:
+    """Judges the nodes a pull request adds, and the other nodes' documents its consumer nodes start reading."""
+
+    def __init__(
+        self,
+        *,
+        merged_pr_adds: Callable[[Path, int, str], bool],
+        open_pair_refusal: Callable[[Path, str, int, str, str], str | None]
+        | None = None,
+    ) -> None:
+        """``merged_pr_adds(checkout, pr, overlay_id)`` says whether a merged overlay-repo pull request added the document.
+
+        ``open_pair_refusal(checkout, documents_dir, pr, overlay_id, head_sha)`` (OMN-24052) says why an open overlay-repo pull request does not
+        satisfy the requirement, or ``None`` when it does; unset, the paired route is off.
+        """
         self._merged_pr_adds = merged_pr_adds
+        self._open_pair_refusal = open_pair_refusal
+
+    def _pair_verdict(
+        self, command: ModelOverlayRequiredCommand, overlay_id: str
+    ) -> tuple[str | None, list[str]]:
+        """``(paired line, refusal reasons)``: the line when a named open pull request satisfies the requirement."""
+        if (
+            self._open_pair_refusal is None
+            or command.overlays_checkout is None
+            or command.pair_head_sha is None
+        ):
+            return None, []
+        checkout = Path(command.overlays_checkout)
+        try:
+            documents_dir = (
+                Path(command.overlays_root).resolve().relative_to(checkout.resolve())
+            ).as_posix()
+        except ValueError:
+            return None, ["the documents root is not inside the checkout"]
+        reasons: list[str] = []
+        for pr in named_overlay_prs(command.pr_body):
+            reason = self._open_pair_refusal(
+                checkout, documents_dir, pr, overlay_id, command.pair_head_sha
+            )
+            if reason is None:
+                return f"overlay-repo PR {pr}", []
+            reasons.append(reason)
+        return None, reasons
 
     def _named_pr_adds(
         self, command: ModelOverlayRequiredCommand, overlay_id: str
@@ -208,8 +378,14 @@ class HandlerOverlayRequiredCheck:
                 )
             )
             missing = ()
+        findings.extend(unsettable_reads(Path(command.repo_root), command.gained_reads))
+        paired: list[str] = []
         for requirement in missing:
             if self._named_pr_adds(command, requirement.overlay_id):
+                continue
+            pair, pair_reasons = self._pair_verdict(command, requirement.overlay_id)
+            if pair is not None:
+                paired.append(f"paired {requirement.node} with {pair}")
                 continue
             looked_for = overlay_path(overlays_root, requirement.overlay_id)
             findings.append(
@@ -220,12 +396,18 @@ class HandlerOverlayRequiredCheck:
                     detail=(
                         f"{requirement.node} requires the overlay {requirement.overlay_id} (detected from its "
                         f"{requirement.source}) and overlays main has no {looked_for}; "
+                        f"{_uncovered_phrase(requirement)}"
                         f"{store_reading(command.store_snapshot_root)}. Either merge the overlay "
                         f"first, or name the merged overlays pull request that adds it in the pull request body "
                         f"(a merged overlays pull request, as overlays#<number>)."
+                        f" Or pair it with an open overlay-repo pull request that pins it at this head."
+                        + "".join(f" Pair refused: {r}." for r in pair_reasons)
                     ),
                 )
             )
         return ModelOverlayRequiredResult(
-            ok=not findings, judged=command.nodes, findings=tuple(findings)
+            ok=not findings,
+            judged=command.nodes,
+            findings=tuple(findings),
+            paired=tuple(paired),
         )

@@ -128,6 +128,19 @@ class _Delegations:
         self.answer_backend: str | None = None
         self.fail: str | None = None
 
+    def _endpoint(self, backend_id: str) -> str:
+        """Where the pinned run went: a receipt names the server it was sent to."""
+        overlay = self.tmp_path / "state" / "bifrost_overrides.yaml"
+        stored = yaml.safe_load(overlay.read_text("utf-8")) if overlay.exists() else {}
+        return next(
+            (
+                str(b["endpoint_url"])
+                for b in stored.get("backends") or []
+                if b["backend_id"] == backend_id
+            ),
+            "stub",
+        )
+
     def __call__(self, backend_id: str) -> tuple[int, str, str]:
         self.pinned.append(backend_id)
         if self.fail is not None:
@@ -140,7 +153,7 @@ class _Delegations:
                     "status": "success",
                     "backend_id": self.answer_backend or backend_id,
                     "model": self.answer_model,
-                    "endpoint": "stub",
+                    "endpoint": self._endpoint(backend_id),
                 }
             ),
             encoding="utf-8",
@@ -157,6 +170,12 @@ def state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setattr(
         "omnimarket.inference.local_byok_credential_adapter.default_evidence_db_path",
         lambda: db_path,
+    )
+    # OMN-26867: delegation reads the overlay only when BIFROST_OVERLAY_PATH is bound
+    # next to BIFROST_CONTRACT_PATH (bound for every test in tests/conftest.py), so
+    # setup must write the overlay that binding names.
+    monkeypatch.setenv(
+        "BIFROST_OVERLAY_PATH", str(state_dir / "bifrost_overrides.yaml")
     )
     return state_dir
 
@@ -393,8 +412,13 @@ def test_model_setup_local_url_list_test_and_remove(
             json.loads(line) for line in _models("list", "--json").output.splitlines()
         )
     }
-    assert rows["local"]["set_up"] is False
-    assert "not set up" in _models("test", "local").output
+    # OMN-26620 AC189 (2026-12-23): onboarding's own entry is what a run uses now,
+    # so the list shows it and its test reaches it.
+    own = yaml.safe_load(_OLLAMA_OVERLAY)["backends"][0]
+    assert rows["local"]["models"] == [own["model_name"]]
+    delegations.answer_model = own["model_name"]
+    assert _models("test", "local").exit_code == 0
+    assert delegations.pinned[-1] == "local-coder"
 
 
 def test_model_setup_local_url_overlay_with_no_backends_list_gains_one(

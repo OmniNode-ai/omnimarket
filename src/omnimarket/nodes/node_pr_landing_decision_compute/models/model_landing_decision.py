@@ -122,14 +122,15 @@ BRIEF_INSTRUCTIONS: Final[dict[EnumLandingBriefClass, str]] = {
         "make it current. Bring the branch up to date with its base and push."
     ),
     EnumLandingBriefClass.CONFLICT_MECHANICAL: (
-        "This head conflicts with its base. Rebase onto the base, resolving only "
-        "mechanical conflicts (imports, lockfiles, adjacent edits), and push with "
-        "force-with-lease naming the head you rebased."
+        "This head conflicts with its base. Merge the base into the head, never "
+        "rebase, resolving only mechanical conflicts (imports, lockfiles, adjacent "
+        "edits), commit the merge, and push a plain fast-forward."
     ),
     EnumLandingBriefClass.CONFLICT_SUBSTANTIVE: (
         "This head conflicts with its base and an earlier mechanical attempt did not "
-        "resolve it. Resolve the conflict preserving both sides' behaviour, run the "
-        "focused tests, and push with force-with-lease naming the head you rebased."
+        "resolve it. Merge the base into the head, never rebase, resolve the "
+        "conflict preserving both sides' behaviour, run the focused tests, commit "
+        "the merge, and push a plain fast-forward."
     ),
     EnumLandingBriefClass.COMPANION_RED: (
         "This change-control companion is red while every member is eligible and at "
@@ -152,6 +153,19 @@ BRIEF_INSTRUCTIONS: Final[dict[EnumLandingBriefClass, str]] = {
         "companion contention, minimal unblock only; or not shared); fix it once at "
         "the source; draft code through the code delegation step and text through "
         "the landing text step."
+    ),
+    EnumLandingBriefClass.PROOF: (
+        "This head is green and clean but no Lab line names it: the newest Lab line "
+        "names an older head, or there is none. Install this exact head where it runs, "
+        "read one real run, and put that reading on the Lab line of a PR comment that "
+        "starts `Lab: head=<full head sha>`. Do not merge, arm or push."
+    ),
+    EnumLandingBriefClass.MERGED_TREE: (
+        "This head shares an affected area with files merged into its base since it "
+        "branched. Apply the head on the current base head, run on a lab host through "
+        "the lab run path the union of the tests both sides select plus the declared "
+        "whole-repo invariant tests, and put the merged-tree check row (base head, "
+        "tests run, verdict) in a PR comment. Do not merge, arm or push."
     ),
     EnumLandingBriefClass.CAUSE_DIAGNOSIS: (
         "Earlier attempts at this shared cause failed; they are listed in "
@@ -379,6 +393,21 @@ class ModelLandingGateRow(BaseModel):
     released: bool = False
 
 
+class ModelLandingBlockedHold(BaseModel):
+    """One head parked by two blocked results in a row at one red set.
+
+    The first blocked result holds nothing: the next worker goes out. The park ends when the
+    head or its red set changes, and names its owner until then.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    pr: str = Field(..., pattern=PR_KEY_PATTERN)
+    head_sha: str = Field(..., pattern=SHA_PATTERN)
+    red_checks: tuple[str, ...]
+    reason: str = Field(..., min_length=1)
+
+
 class ModelLandingLandSkip(BaseModel):
     """Why one open, green, CLEAN PR got no merge on this head this tick."""
 
@@ -490,6 +519,13 @@ class ModelLandingDecision(BaseModel):
             "Open red PRs held because their base branch's required contexts were not read."
         ),
     )
+    blocked_holds: tuple[ModelLandingBlockedHold, ...] = Field(
+        default=(),
+        description=(
+            "Heads parked this tick because two workers in a row ended blocked at the same "
+            "head and red set; one row per park, naming the red checks and the reason."
+        ),
+    )
     next_state: ModelLandingControllerState
 
     def tick_cells(self) -> tuple[str, ...]:
@@ -515,6 +551,7 @@ __all__: list[str] = [
     "RESULT_RULE",
     "VALID_RESULT_KINDS",
     "ModelLandingAction",
+    "ModelLandingBlockedHold",
     "ModelLandingCauseBrief",
     "ModelLandingCompanionVerdictRow",
     "ModelLandingDecision",

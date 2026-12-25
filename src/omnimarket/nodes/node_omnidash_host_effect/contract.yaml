@@ -20,7 +20,9 @@ description: >
   one interface address, and keeps it on the newest remote branch: an updater polls the origin, builds
   the branch with the newest committer date in a directory named by its commit, health-checks a
   candidate on a scratch port, switches only when both pass, keeps the last good build otherwise and
-  writes a status file.
+  writes a status file. A host row in serve mode instead pins one ref (a commit or a branch), runs the
+  declared build and renders a unit that runs the dashboard's server entry with the row's env files and
+  port.
 input_model: omnimarket.models.model_omnidash_host.ModelOmnidashHostUpdateCommand
 output_model: omnimarket.models.model_omnidash_host.ModelOmnidashHostUpdateResult
 handler:
@@ -55,6 +57,13 @@ schedule:
   health_path: /
   keep_builds: 2
   mirror_directory: mirror
+  # Serve mode (a host row with mode: serve): the unit runs the dashboard's own server entry, from the
+  # build's own tsx, instead of the Vite dev server. The build is the same declared one (npm ci,
+  # generate:config, then the build script) and the row's serve_ref names the commit or branch served.
+  serve_runner: node_modules/.bin/tsx
+  serve_entry: server/index.ts
+  # The dashboard answers 401 at / to a probe once sign-in is on; its probe route answers 200 unauthenticated.
+  serve_health_path: /api/health-probe
   current_link: current
   schedulers:
     systemd-user: installed by this node (install) as a systemd user service, updater service and timer

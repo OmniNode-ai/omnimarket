@@ -106,7 +106,7 @@ def central(
     monkeypatch.setattr(
         cli_secret,
         "_central_secret_handler",
-        lambda: HandlerSecretStore(store=remote, overlay=_overlay()),
+        lambda _environment=None: HandlerSecretStore(store=remote, overlay=_overlay()),
     )
     monkeypatch.setattr(cli_secret, "_tenant_key_store", lambda: local)
     monkeypatch.setattr(cli_secret, "_tenant_key_event_bus", lambda: bus)
@@ -245,7 +245,9 @@ def test_register_tenant_key_central_refusal_identity_unresolved(
     monkeypatch.setattr(
         cli_secret,
         "_central_secret_handler",
-        lambda: HandlerSecretStore(onex_home=tmp_path / "empty-onex-home"),
+        lambda _environment=None: HandlerSecretStore(
+            onex_home=tmp_path / "empty-onex-home"
+        ),
     )
     result = _register()
     assert result.exit_code != 0

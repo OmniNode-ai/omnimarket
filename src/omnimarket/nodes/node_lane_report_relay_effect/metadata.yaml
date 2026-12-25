@@ -2,12 +2,7 @@
 # SPDX-License-Identifier: MIT
 name: node_lane_report_relay_effect
 version: 1.0.0
-description: 'A remote lane writes its report under the running host''s claude_scratch
-  reports directory; at close the launching host copies the lane''s own report files
-  into its own reports directory in one remote call, or leaves the lane''s final message
-  there when the lane wrote none. It never raises and never changes the lane''s outcome.
-  It follows the delegation receipt relay: the runner already holds the ssh path to
-  the host at close, so no second store is added.'
+description: A lane's close-time report is a typed request event; any host serving it in the lane-report-relay consumer group answers with a result event carrying the report document and its document id, and a projection fed by those events is the read path a brief cites. No file or ssh copy triggers it.
 pack: distributed_validation
 node_role: effect
 display_name: Lane Report Relay Effect
@@ -18,7 +13,7 @@ entry_points:
 capabilities:
   standalone: false
   full_runtime: false
-  requires_network: true
+  requires_network: false
   requires_repo: false
   requires_secrets: false
   requires_docker: false

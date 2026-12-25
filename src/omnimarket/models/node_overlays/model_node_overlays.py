@@ -21,6 +21,7 @@ from pydantic import (
     PrivateAttr,
     StringConstraints,
     field_validator,
+    model_validator,
 )
 
 NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -65,6 +66,50 @@ class ModelLabDiskHygieneOverlay(_ModelOverlayDocument):
     """``node_lab_disk_hygiene_effect``: the lane census the sweep reads, relative to the registry root."""
 
     census_path: NonBlank
+
+
+class ModelPrincipalGrantAuditBrokerLogin(_ModelOverlayDocument):
+    """Where a pod's broker login comes from (OMN-24239): the secret store node writes the two stored values to ``env_file``.
+
+    ``user_env`` and ``password_env`` are the names of the stored values in the settings store's ``/shared/env``
+    folder, and the names the env file gives them. ``env_file`` is an absolute path under the pod's home.
+    """
+
+    user_env: NonBlank
+    password_env: NonBlank
+    env_file: NonBlank
+
+
+class ModelPrincipalGrantAuditOverlay(_ModelOverlayDocument):
+    """``node_principal_grant_audit_effect``: the audit script, grants file, issuer container and role the machine principal grant audit runs (OMN-21622)
+
+    ``issuer_container`` is null on a host with no container that holds the broker identity (a pod on the lab cluster):
+    the audit then reads the identity from its environment, which the optional ``broker_login`` section tells the secret
+    store node to write from the settings store (OMN-24239).
+    """
+
+    infra_checkout: NonBlank
+    script: NonBlank
+    grants_file: NonBlank
+    issuer_container: NonBlank | None
+    overlay_source: NonBlank
+    ledger_file: NonBlank
+    role: NonBlank
+    timeout_seconds: Annotated[int, Field(gt=0, strict=True)]
+    broker_login: ModelPrincipalGrantAuditBrokerLogin | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_legacy_mount_target_key(cls, data: object) -> object:
+        """A document that still names ``overlay_mount_target`` carries the same value under ``overlay_source``."""
+        if (
+            isinstance(data, dict)
+            and "overlay_mount_target" in data
+            and "overlay_source" not in data
+        ):
+            data = dict(data)
+            data["overlay_source"] = data.pop("overlay_mount_target")
+        return data
 
 
 class ModelSharedCatalogLine(_ModelOverlayDocument):
@@ -156,6 +201,8 @@ __all__ = [
     "ModelIntegrationSweepOverlay",
     "ModelLabDiskHygieneOverlay",
     "ModelLabSliPackOverlay",
+    "ModelPrincipalGrantAuditBrokerLogin",
+    "ModelPrincipalGrantAuditOverlay",
     "ModelPytestHostGuardOverlay",
     "ModelRouteCheckOverlay",
     "ModelRuntimeHostOverlay",

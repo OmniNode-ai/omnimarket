@@ -69,3 +69,33 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-omn24535 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_work_ledger_append_effect/test_running_path_seam.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn24535-ac1-accepted-20261205t1745z
+  description: 'AC1 accepted binding: the ledger row grammar refuses a done or handed-off TERMINAL row with no running-path cell and admits the row carrying the cell or none-ci-only with a reason.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/handlers/test_ledger_row_grammar_running_path.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn24535-ac2-accepted-20261205t1745z
+  description: 'AC2 accepted binding: an integration reading in state running with no running path and no latest-run line is refused at construction.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_integration_projection_compute/test_running_path_cell.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+context:
+  ac_binding_provenance:
+    dod-omn24535-ac1-accepted-20261205t1745z:
+    - label: AC1
+      criterion_hash: 43399da004d28b2af713755c71e3579e8e97dd6dbcff634fd4890cd3c489651d
+      proposed_by: lane=dod-closeout-bind-2026-12-05T1745Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-12-05T1745Z-c1
+    dod-omn24535-ac2-accepted-20261205t1745z:
+    - label: AC2
+      criterion_hash: 9ffc10e16bf2ae5b58309bd5aa95756d905ee456ae8d517742e9ab5bac03591e
+      proposed_by: lane=dod-closeout-bind-2026-12-05T1745Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-12-05T1745Z-c1

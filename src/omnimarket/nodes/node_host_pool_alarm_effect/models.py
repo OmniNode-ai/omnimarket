@@ -4,8 +4,8 @@ Frozen dataclasses, not pydantic: throughput_tick.py, which calls the handler, r
 installed plugin copies, where only the standard library is installed.
 """
 
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from omnimarket.models.model_host_pool_reading import ModelHostPoolReading
@@ -17,6 +17,16 @@ from omnimarket.models.model_host_pool_reading import ModelHostPoolReading
 SWAP_IN_BOUND_KB_S = 20000.0
 MEM_PSI_BOUND = 20.0
 MEM_PRESSURE_CRITICAL = 4
+# Swap-in counts as paging only with memory pressure behind it: swap in use, or memory PSI over a low floor. The five
+# recorded rows of 2026-11-20 read swap 29 to 31 percent and mempsi 0.31 to 5.68 (OMN-27075).
+SWAP_USED_PRESSURE_FLOOR = 0.10
+MEM_PSI_PRESSURE_FLOOR = 0.25
+# A paging host that has not read clean twice within this window is the one case no code resolves: one decision row
+# (OMN-27121). Inside it the host's slots are held and its memory holders are drained by their declared release path.
+ESCALATE_AFTER = timedelta(minutes=120)
+# The release path declared for each holder kind the pool read can name. A lane worker is left to finish (the held
+# slots stop new ones) and an unowned process is never touched.
+RELEASE_PATHS = {"lab-stack": "node_lab_stack_reaper_effect"}
 
 
 @dataclass(frozen=True)
@@ -38,8 +48,20 @@ class ModelHostPoolAlarmRequest:
 
 
 @dataclass(frozen=True)
+class ModelHostDrain:
+    """One memory holder of a paging host and the declared node that releases it (the tick runs that node)."""
+
+    host: str
+    holder: str
+    path: str
+    rss_mb: float
+
+
+@dataclass(frozen=True)
 class ModelHostPoolAlarm:
-    """The findings as (level, loop, why, fix), and the hosts whose free-headroom line the tick must not act on."""
+    """The findings as (level, loop, why, fix), the hosts whose free-headroom line the tick must not act on, and the
+    drains it asks for (each once per episode)."""
 
     found: list[tuple[str, str, str, str]]
     silenced: frozenset[str]
+    drains: list[ModelHostDrain] = field(default_factory=list)

@@ -1,0 +1,100 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: 1.0.0
+ticket_id: OMN-28238
+title: "Hermes and Jarvis wake on a message addressed to them and answer it on their own, within declared limits"
+summary: "A message sent to an agent on the agent message topic waited until a person started a turn. A waker now starts one turn per message and sends the answer back, inside declared limits. AC4, the install on both agent machines, is not proven here and is not listed: the second host is not installed."
+delivers: [AC1, AC2, AC5, AC6, AC7]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-agent-wake
+    statement: A message addressed to an agent starts one turn and one answer, inside declared limits.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a message from an allowed sender addressed to the agent starts exactly one turn and one answer, and the same message is never answered twice across restarts -- falsifier: tests/cli/test_agent_wake.py fails at the merge base, where there is no waker"
+      - id: AC2
+        statement: "AC2: the waker keeps to its declared limits (turns an hour, one turn at a time, exchanges in one thread, an answer never wakes) and stops after the declared number of consecutive failures with one alarm -- falsifier: a flood case starts more turns than the limit, or a second alarm is sent"
+      - id: AC3
+        statement: "AC3: integrated: on each running agent host a message sent through Concord is answered in Concord with no person starting a turn -- falsifier: the message is sent to the running waker and no answer on its thread reaches Concord, read from the running Concord store"
+      - id: AC5
+        statement: "AC5: the turn socket of an agent starts at boot when the address it listens on is not there yet -- falsifier: the unit fails with Cannot assign requested address when the address arrives after the socket starts"
+      - id: AC6
+        statement: "AC6: the declared installer renders the wake and turn units, applies them to a listed agent host only, and its rollback restores what it replaced -- falsifier: the installer cases of tests/cli/test_agent_wake.py fail at the merge base, where there is no installer"
+      - id: AC7
+        statement: "AC7: an unsigned or unverified message starts no turn and is recorded with a typed refusal, whatever the accept_legacy setting says -- falsifier: a wake test with an unsigned message from an allowed sender name fails at the merge base and passes on the change"
+evidence_requirements:
+  - kind: tests
+    description: The waker cases pass at the pushed head.
+    command: uv run pytest tests/cli/test_agent_wake.py -q --no-cov -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28238-agent-wake
+    description: "AC1 and AC2: the waker against a fake topic and a fake turn, and the turn socket and chat turns against real local sockets. The cases fail at the merge base, where the waker does not exist. AC3 is not proven by this item."
+    source: manual
+    binds_ac: [AC1, AC2]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/cli/test_agent_wake.py -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
+  - id: dod-omn28238-concord-answer-chain
+    description: >-
+      AC3 in the repository: a message said in a fake Concord store is answered there with no further step, through the
+      real relay, waker, turn socket adapter and the turn unit's own command line, for a command turn and for a chat
+      turn. It fails at the merge base, where there is no waker. It does not read the running agent hosts or the running
+      Concord store; that reading is the Lab line of the pull request.
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/cli/test_agent_wake_concord_chain.py -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
+  - id: dod-omn28238-turn-socket-late-address
+    description: >-
+      AC5: the turn socket template binds before its address exists and is not ordered after the network. The first case fails at
+      the merge base. The behaviour on a host was read with a test copy of the socket on an address added after the start; that
+      reading is the Lab line of the pull request.
+    source: manual
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/cli/test_agent_wake_turn_socket.py -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
+  - id: dod-omn28238-agent-wake-installer
+    description: >-
+      AC6: the installer's rendered units, its staged install and sudo apply commands, the refusal of an unlisted host before
+      any command, and a run of the generated apply and rollback scripts against a temporary directory with a fake uv and
+      systemctl. The cases fail at the merge base, where there is no installer. It installs on no host; AC4 is not proven by
+      this item.
+    source: manual
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/cli/test_agent_wake.py -q --no-cov -p no:randomly --refuse-skips -k "install or unlisted or apply_script"
+        cwd: .
+  - id: dod-omn28238-unsigned-wake
+    description: >-
+      AC7: an unsigned message under an allowed sender name starts no turn and gets one typed refusal, at the waker and
+      through the real message node and client adapter with accept_legacy both true and false, over a fake bus and a
+      fake sender directory. The cases fail at the merge base. It reads no running host.
+    source: manual
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/cli/test_agent_wake.py -q --no-cov -p no:randomly --refuse-skips -k unsigned
+        cwd: .
+  - id: "dod-omn28238-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the waker's test files run through the lab work unit, real local sockets
+      included. It binds no acceptance criterion; the Lab line carries the live reading on the two agent hosts.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28238 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/cli/test_agent_wake.py tests/cli/test_agent_wake_concord_chain.py -q --no-cov -p no:randomly"
+        cwd: "."

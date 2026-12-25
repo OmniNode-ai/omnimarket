@@ -60,6 +60,9 @@ output_model:
 
 runtime_dispatch:
   external_trigger: python -m omnimarket.nodes.node_floor_delegation_history_effect run, as the delegation_history step of python -m omnimarket.nodes.node_factory_floor_publish_effect, from the registry module tick that the host installer contract declares.
+  on_demand:
+    command: python -m omnimarket.nodes.node_floor_delegation_history_effect run
+    owner: OmniNode Platform Team
 
 event_bus:
   subscribe_topics: []

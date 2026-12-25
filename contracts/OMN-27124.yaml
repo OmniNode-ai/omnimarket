@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27124"
+title: "A shared red cause with no resolvable ticket gets its own ticket in code, not reported again"
+summary: >-
+  The lane_dispatch overlay file is selected by LANE_DISPATCH_OVERLAY_PATH in both the dispatcher's loader and the
+  cause-ticket-unresolved actor, so the overlay's standing_tickets key reaches the dispatcher and the recorded
+  merge-sweep diagnose row resolves under its standing ticket.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27124-overlay-selector"
+    statement: >-
+      The dispatcher and the actor read one pinned lane_dispatch overlay file when LANE_DISPATCH_OVERLAY_PATH is set.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a detector reads a cause whose ticket does not resolve and an actor mints or binds the right ticket in code, with a friction replay scenario -- falsifier: uv run pytest tests -q -k cause_ticket_unresolved_mechanized fails at the merge base and passes on the change"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27124-pinned-overlay-replay"
+    description: >-
+      With LANE_DISPATCH_OVERLAY_PATH set and no overlay root declared, the dispatcher loader returns the standing_tickets
+      map and the actor resolves the recorded row under OMN-22143; with the selector unset the case stays open.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_cause_ticket_unresolved_effect -q --no-cov -n 0 -p no:randomly -k cause_ticket_unresolved_mechanized"
+        cwd: "."
+  - id: "dod-omn27124-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the pinned-overlay replay tests run through the lab work unit (hosted CI holds no lab
+      bus, so only the local Done gate runs this unbound check). It binds no acceptance criterion; the Lab line carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27124 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_cause_ticket_unresolved_effect -q --no-cov -k cause_ticket_unresolved_mechanized"
+        cwd: "."

@@ -40,10 +40,12 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
+from omnimarket.handlers import ledger_blocked_cell as blocked_cell
 from omnimarket.handlers import ledger_claim_contract as claim_contract
 from omnimarket.handlers import ledger_running_path_cell as running_path_cell
 from omnimarket.handlers import ledger_worktree_cell as worktree_cell
 from omnimarket.handlers.ledger_accounting_cells import accounting_cells
+from omnimarket.handlers.ledger_host_reads import host_reads_enabled
 
 __all__ = [
     "CANONICAL_TYPES",
@@ -285,6 +287,9 @@ GRAMMAR: dict[str, dict[str, object]] = {
             "worktree",
             "running_path",
             "running_line",
+            "refused-by",
+            "exit",
+            "needs",
         ],
         "rules": [
             "friction=none, or friction=<one line> naming this lane's FRICTION row(s), which "
@@ -301,6 +306,10 @@ GRAMMAR: dict[str, dict[str, object]] = {
             "running_line=<one line from its latest run>, or "
             "running_path=none-ci-only:<reason> (OMN-24535); enforced from the stamp in "
             "ONEX_LEDGER_REQUIRE_RUNNING_PATH (default OFF)",
+            "outcome=blocked or partial whose text names a credential word carries "
+            "refused-by=<command that was run> with exit=<code or HTTP status>, or "
+            "needs=operator:<what> (OMN-20872); enforced from the stamp in "
+            "ONEX_LEDGER_REQUIRE_BLOCKED_CELL (default OFF)",
         ],
     },
     "FRICTION": {
@@ -784,6 +793,23 @@ _PAREN_REASON_AFTER_ZERO = re.compile(
 _DELEGATION_NA_REASON_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
 _DELEGATION_NA_PLACEHOLDERS = frozenset({"-", "none", "n/a", "x"})
 _LANE_AUTHORED_PREFIX = "lane-authored:"
+# OMN-27494: the one closed list of reasons a governed lane may give for `delegated=0`.
+LANE_END_STATUSES = (
+    "blocked",
+    "partial",
+    "handed-off",
+    "done",
+    "skipped-owned",
+    "unknown",
+)
+DELEGATED_ZERO_REASON_RE = re.compile(
+    r"route-unavailable:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+    r"|route-refused:[A-Za-z0-9][A-Za-z0-9_.-]*"
+    rf"|not-attempted:(?:{'|'.join(LANE_END_STATUSES)})"
+    r"|lane-authored:\S.*"
+    r"|no-text-or-code"
+    r"|read-only-lane"
+)
 
 
 def _delegation_na_value(row: Row, cells: dict[str, str]) -> str | None:
@@ -863,6 +889,18 @@ def _lane_authored_reason(row: Row, cells: dict[str, str]) -> str | None:
     return None
 
 
+def _closed_zero_reason(line: str, reason: str) -> bool:
+    """Whether the delegation_reason cell is one closed-list reason and no prose after it."""
+    if DELEGATED_ZERO_REASON_RE.fullmatch(reason) is None:
+        return False
+    # `reason` is the first token; words after it in the same cell are prose.
+    match = re.search(r"delegation_reason=\S+((?:(?! \| ).)*)", line)
+    for word in match.group(1).split() if match else []:
+        if re.match(r"[A-Za-z_-]+=", word) is None:
+            return False
+    return True
+
+
 def _delegation_shape_reason(line: str) -> str | None:
     """Require explicit delegation accounting on new human/agent TERMINAL rows."""
     row = _governed_terminal_row(line)
@@ -902,6 +940,17 @@ def _delegation_shape_reason(line: str) -> str | None:
         cells.get("delegation_reason", "").strip(" ,;.")
         or _PAREN_REASON_AFTER_ZERO.search(line)
     ):
+        reason = cells.get("delegation_reason", "").strip(" ,;.")
+        if reason.startswith(_LANE_AUTHORED_PREFIX.rstrip(":")):
+            return _lane_authored_reason(row, cells)
+        if not reason or not _closed_zero_reason(line, reason):
+            return (
+                f"delegated=0 delegation_reason={reason or '(...)'} is not in the closed list "
+                "(OMN-27494, RULING 2026-12-12T17:51:35Z): route-unavailable:<run id uuid>, "
+                "route-refused:<status>, not-attempted:<lane end status "
+                f"{'|'.join(LANE_END_STATUSES)}>, lane-authored:<why> with pr= or diff=, "
+                "no-text-or-code or read-only-lane"
+            )
         return _lane_authored_reason(row, cells)
     # lab_agent= is interim-crush use, recorded but never a delegation cell (OMN-20299).
     engines = [cells.get(k, "").strip(" ,;.") for k in ("runs", "codex", "jev")]
@@ -922,7 +971,7 @@ def _delegation_shape_reason(line: str) -> str | None:
 def _undisposed_receipt_reason(line: str) -> str | None:
     """Refuse named successful delegation receipts that have no disposition."""
     row = _governed_terminal_row(line)
-    if row is None:
+    if row is None or not host_reads_enabled():
         return None
     home = os.environ.get("OMNI_HOME")
     lane = row.token("lane")
@@ -1242,6 +1291,26 @@ def running_path_refusal(line: str, from_stamp: str | None) -> str | None:
     )
 
 
+def blocked_cell_refusal(line: str, from_stamp: str | None) -> str | None:
+    """The credential-cell refusal of a blocked or partial TERMINAL (OMN-20872), or None."""
+    row = _governed_terminal_row(line)
+    if row is None:
+        return None
+    outcomes = row.fields.get("outcome", [])
+    judged = [v for v in outcomes if v.strip().lower() in blocked_cell.JUDGED_OUTCOMES]
+    chosen = judged[0] if judged else (outcomes[0] if outcomes else None)
+    return blocked_cell.terminal_refusal(
+        stamp=row.stamp,
+        outcome=chosen,
+        text=blocked_cell.free_text(row.cells, row.fields.get("blocker", [])),
+        refused_by=row.fields.get("refused-by", []),
+        exit_codes=row.fields.get("exit", []),
+        needs=row.fields.get("needs", []),
+        from_stamp=from_stamp,
+        words=blocked_cell.credential_words(),
+    )
+
+
 def row_refusals(line: str) -> list[str]:
     """Every reason `line` (one row-opening line) breaks the grammar. Empty
     when it conforms."""
@@ -1300,6 +1369,9 @@ def row_refusals(line: str) -> list[str]:
         if check:
             reasons.append(check)
         check = running_path_refusal(line, running_path_cell.enforced_from())
+        if check:
+            reasons.append(check)
+        check = blocked_cell_refusal(line, blocked_cell.enforced_from())
         if check:
             reasons.append(check)
 
@@ -1603,7 +1675,13 @@ class _ClaimIndex:
 def _terminal_worktree_refusal(terminal: Row, claims: _ClaimIndex) -> str | None:
     closed = claims.closed_by(terminal)
     claimed_value = closed.value("worktree") if closed is not None else None
-    claimed = claimed_value if worktree_cell.names_a_worktree(claimed_value) else None
+    # OMN-22196: through `claimed_path`, so a CLAIM cell spelled as a TERMINAL disposition is
+    # compared path against path.
+    claimed = (
+        worktree_cell.claimed_path(claimed_value)
+        if claimed_value is not None and worktree_cell.names_a_worktree(claimed_value)
+        else None
+    )
     values = terminal.fields.get("worktree", [])
     if not values:
         if claimed is not None and not worktree_cell.exempt_identity(terminal.text):
@@ -1619,6 +1697,8 @@ def _terminal_worktree_refusal(terminal: Row, claims: _ClaimIndex) -> str | None
 # ACK, HOLD), a HOLD's surface lease, and the CLAIM a TERMINAL closes.
 ID_ROW_TYPES = frozenset({"MSG", "ACK", "HOLD"})
 STATE_ROW_TYPES = ID_ROW_TYPES | {"TERMINAL"}
+# The rows of the ledger the state half folds: declared ids, surface leases with their RELEASE, and CLAIMs.
+_STATE_FOLDED_TYPES = ID_ROW_TYPES | {"RELEASE", "CLAIM"}
 
 
 def refusal_for_state(payload: str, existing: str, ledger_name: str) -> str | None:
@@ -1658,7 +1738,8 @@ def refusal_for_state(payload: str, existing: str, ledger_name: str) -> str | No
     leases = _SurfaceLeases()
     claims = _ClaimIndex()
     for line in existing.splitlines():
-        row = parse_row(line)
+        # OMN-28167: only the types folded below are split into cells, not the STATUS rows between them.
+        row = parse_row(line, types=_STATE_FOLDED_TYPES)
         if row is not None:
             if row.row_type in ID_ROW_TYPES:
                 value = row.token("id")

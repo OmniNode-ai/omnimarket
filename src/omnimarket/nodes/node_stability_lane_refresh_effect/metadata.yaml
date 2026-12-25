@@ -20,6 +20,7 @@ capabilities:
   side_effect_class: write
 dependencies:
   - "pyyaml>=6.0"
+  - "omnibase-spi>=0.23.15,<0.24.0"
 authors: ["OmniNode Platform Team"]
 license: "MIT"
 tags: ["effect", "stability-lane", "OMN-21613"]

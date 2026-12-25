@@ -2,23 +2,26 @@
 #
 # A systemd USER unit, one-shot, fired by onex-retention-cleanup.timer. It runs
 # node_retention_cleanup with --files: the contract's file_retention paths on
-# this host, plus the declared tables when OMNIDASH_ANALYTICS_DB_URL is set in
-# the environment file. Replace __OMNIMARKET_DIR__ with a clean omnimarket
-# checkout on dev and write ONEX_RETENTION_ARCHIVE_ROOT=<archive folder> and
-# OMNI_HOME=<registry root> into %h/.config/onex/retention-cleanup.env. With no
-# archive root, an archive entry removes nothing.
+# this host. It takes no database: the declared tables belong to the node's
+# scheduled run on the lab runtime, and this unit unsets the database variable
+# so an environment file cannot point it at one. The archive folder is the
+# settings store's archive_roots.{host} row of the node_retention_cleanup
+# overlay. A host with no row falls back to ONEX_RETENTION_ARCHIVE_ROOT, and
+# with neither, an archive entry removes nothing.
+# Replace __OMNIMARKET_DIR__ with a clean omnimarket checkout on dev and write
+# OMNI_HOME=<registry root> into %h/.config/onex/retention-cleanup.env.
 #
 # Check: systemctl --user list-timers onex-retention-cleanup.timer
 #        journalctl --user -u onex-retention-cleanup.service -n 50
 
 [Unit]
-Description=ONEX retention cleanup, tables and files, lab host
+Description=ONEX retention cleanup, files, lab host
 
 [Service]
 Type=oneshot
 EnvironmentFile=%h/.config/onex/retention-cleanup.env
 WorkingDirectory=__OMNIMARKET_DIR__
-ExecStart=/bin/bash -c 'exec env -u PYTHONPATH uv run --frozen --project "__OMNIMARKET_DIR__" python -m omnimarket.nodes.node_retention_cleanup --files'
+ExecStart=/bin/bash -c 'exec env -u PYTHONPATH -u OMNIDASH_ANALYTICS_DB_URL uv run --frozen --no-sync --project "__OMNIMARKET_DIR__" python -m omnimarket.nodes.node_retention_cleanup --files'
 TimeoutStartSec=4h
 Nice=10
 IOSchedulingClass=idle

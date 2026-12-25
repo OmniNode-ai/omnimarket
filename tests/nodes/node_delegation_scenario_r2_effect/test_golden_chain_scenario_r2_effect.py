@@ -44,7 +44,6 @@ RUNTIME = load_runtime()
 KEY = "sk-the-customer-key-value"
 SETTINGS = {
     RUNTIME.onboarding.provider_env: "openai_compatible",
-    RUNTIME.onboarding.provider_url_env: "http://provider.invalid/v1",
     RUNTIME.onboarding.key_env: KEY,
     RUNTIME.onboarding.model_env: "provider-model",
     RUNTIME.local_first_env: "http://lab-a.invalid:8000/v1|model-a",

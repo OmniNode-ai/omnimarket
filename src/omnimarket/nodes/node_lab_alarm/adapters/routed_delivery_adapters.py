@@ -16,6 +16,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple
 
+from omnimarket.nodes.node_lab_alarm.adapters.capture_queue_depth import (
+    FileCaptureQueueDepth,
+)
 from omnimarket.nodes.node_lab_alarm.handlers.alarm_route import (
     GatedAlarmChannel,
     HandlerAlarmSeverityRoute,
@@ -25,17 +28,22 @@ from omnimarket.nodes.node_lab_alarm.handlers.handler_alarm_digest import (
     HandlerAlarmDigest,
 )
 from omnimarket.nodes.node_lab_alarm.models.model_alarm_severity import (
+    EnumAlarmSeverity,
     ModelAlarmSeverityTable,
 )
 from omnimarket.nodes.node_lab_alarm.overlay import ModelLabAlarmOverlay
+from omnimarket.nodes.node_lab_alarm.protocols import ProtocolCaptureQueueDepth
 from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.inmemory_adapters import (
     InMemoryAlarmChannel,
     InMemoryAlarmLedger,
     InMemoryDeliveryState,
 )
+from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.owner_adapters import (
+    delivery_alarm_owners,
+)
 from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.runtime_adapters import (
     BusLedger,
-    ChannelFromLibrary,
+    ChannelFromSlackApi,
     FileDeliveryState,
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_deliver import (
@@ -76,9 +84,7 @@ def _runtime_parts(
 ) -> _Parts:
     state_path = Path(overlay.state_path)
     return _Parts(
-        ChannelFromLibrary(
-            Path(overlay.channel.library_path), overlay.channel.timeout_seconds
-        ),
+        ChannelFromSlackApi(overlay.channel.timeout_seconds),
         BusLedger(
             overlay.ledger.bus_lane,
             Path(overlay.ledger.workspace_root),
@@ -126,6 +132,12 @@ def build_routed_delivery(
         ledger=parts.ledger,
         state=parts.state,
         clock=clock,
+        owners=delivery_alarm_owners(),
+        # A held or dropped condition's post never reaches the channel, so it has no repeat.
+        repeats=lambda condition: (
+            table.source(condition).severity
+            in (EnumAlarmSeverity.PAGE, EnumAlarmSeverity.FIX_CAUSE)
+        ),
     )
     return HandlerAlarmSeverityRoute(
         table=table,
@@ -141,6 +153,7 @@ def build_alarm_digest(
     delivery_overlay: ModelDeliveryOverlay,
     *,
     table: ModelAlarmSeverityTable | None = None,
+    capture_depth: ProtocolCaptureQueueDepth | None = None,
     clock: Callable[[], datetime] = _utc_now,
 ) -> HandlerAlarmDigest:
     """The daily digest on the same channel, ledger and digest store the router holds into."""
@@ -151,6 +164,7 @@ def build_alarm_digest(
         channel=parts.channel,
         ledger=parts.ledger,
         digest=parts.digest,
+        capture_depth=capture_depth or FileCaptureQueueDepth(),
         lane=delivery_overlay.ledger.lane,
         actor=delivery_overlay.ledger.actor,
         request_namespace=delivery_overlay.ledger.request_namespace,

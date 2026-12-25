@@ -55,6 +55,7 @@ from typing import cast
 from uuid import uuid4
 
 import pytest
+from omnibase_core.container import ModelONEXContainer
 from omnibase_core.models.contracts.subcontracts.model_event_bus_subcontract import (
     ModelEventBusSubcontract,
 )
@@ -116,7 +117,7 @@ _SRC_ROOT = Path(__file__).resolve().parents[2] / "src" / "omnimarket" / "nodes"
 # whole `ModelBifrostDelegationConfig` schema validation (missing `tier`),
 # taking every task type down with it. Keeping this id in sync with the local
 # tier's real first pick is therefore load-bearing, not cosmetic.
-_LOCAL_TIER_BACKEND_ID = "local-heavy-reasoning"
+_LOCAL_TIER_BACKEND_ID = "local-coder"
 
 # The discard port. Syntactically a COMPLETE chat-completions URL (a bare base is
 # rejected, OMN-12815) and deliberately unreachable: the node under gate is a
@@ -322,7 +323,7 @@ async def _run_chain(case: ChainCase) -> ChainRun:
             local_node_names=frozenset({contract.name})
         ),
         event_bus=bus,
-        container=None,
+        container=ModelONEXContainer(),
         # The REAL checked-in topology. A contract that declares db_io is
         # refused outright without one, so passing None would make this row
         # fail for a harness reason instead of the defect under gate.

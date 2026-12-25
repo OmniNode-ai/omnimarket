@@ -49,6 +49,14 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/handlers/test_tenant_mirror_declared_host_tenant.py -q --no-cov -k 'in_process_delegate_with_declared_tenant_completes'"
         cwd: "."
+  - id: "dod-omn23371-hostname-fallback-house-stamp"
+    description: "With ONEX_LANE_HOST unset, the lab_hosts row matching the native short hostname declares the tenant (h105 resolves 820272f9); readiness legs stamp the house tenant on the run while the probe slug stays in the local mirror; a probe tenant the mirror cannot resolve is refused before sending."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/handlers/test_tenant_mirror_declared_host_tenant.py tests/nodes/node_delegation_scenario_r7_effect/test_omn23371_probe_stamps_house_tenant.py -q --no-cov"
+        cwd: "."
   - id: "dod-omn23371-integration-proof-lab-delegate"
     description: "After the branch is installed on a lab host, a lab lane's in-process delegate under the lab tenant returns a receipt with status success. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound item; the lane records the host, run id and receipt in the pull request."
     source: "manual"

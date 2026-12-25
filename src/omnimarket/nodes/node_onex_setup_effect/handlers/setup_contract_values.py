@@ -22,7 +22,7 @@ _NODE = Path(__file__).resolve().parents[1]
 
 @cache
 def _mapping(name: str, key: str | None) -> dict[str, object]:
-    document = yaml.safe_load((_NODE / name).read_text())
+    document = yaml.safe_load((_NODE / name).read_text(encoding="utf-8"))
     section = document.get(key) if key and isinstance(document, dict) else document
     if not isinstance(section, dict):
         raise ValueError(f"The setup node's {name} carries no {key or 'mapping'}")

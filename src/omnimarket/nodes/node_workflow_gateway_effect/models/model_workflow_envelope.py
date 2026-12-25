@@ -17,7 +17,7 @@ from uuid import UUID
 from omnibase_core.models.delegation.wire.model_quality_gate import (
     ModelQualityRuleEvaluation,
 )
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from omnimarket.models.delegation.wire.model_tests_outcome import EnumTestsOutcome
 
@@ -136,6 +136,9 @@ class ModelWorkflowStatus(BaseModel):
     terminal_model_used: str | None = None
     terminal_total_tokens: int | None = None
     terminal_latency_ms: int | None = None
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    cost_usd: float | None = None
     terminal_failure_class: str | None = None
     terminal_failure_code: str | None = None
     terminal_failure_reason: str | None = None
@@ -173,7 +176,18 @@ class ModelWorkflowReceipt(BaseModel):
     terminal_latency_ms: int
     route: str | None = None
     provider: str | None = None
+    # OMN-28107: set when the tenant's own machine answered; absent on every other receipt.
+    answering_backend: Literal["customer_local"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    target_runtime_id: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     credential_source: Literal["customer_key", "house", "none"] | None = None
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    cost_usd: float | None = None
+    cost_measurement_source: str = "no_cost_model"
     result_content: str | None
     terminal_failure_class: str | None
     terminal_failure_code: str | None

@@ -10,12 +10,14 @@ stores NULL. The database is the INTEGRATION_POSTGRES_* one CI configures; the m
 
 from __future__ import annotations
 
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
 
+from omnimarket.nodes.node_projection_delegation.handlers import byok_actual_cost
 from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation import (
     DelegationProjectionRunner,
 )
@@ -92,6 +94,38 @@ async def test_a_zero_cost_terminal_on_a_byok_endpoint_is_priced_and_stored_mete
             cost=0.0,
             model="glm-5.3-flash",
             endpoint_url="https://api.z.ai/api/paas/v4/chat/completions",
+        )
+        row = await admin_conn.fetchrow(_SELECT, cid)
+        assert row is not None
+        assert row["cost_measurement_source"] == "metered"
+        assert row["cost_usd"] is not None
+        assert float(row["cost_usd"]) > 0.0
+
+
+@pytest.mark.integration
+async def test_a_zero_cost_terminal_on_openrouter_with_a_models_dev_priced_model_is_stored_metered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # OMN-26953: the catalogue declares no price for this OpenRouter model, so the terminal's own endpoint lookup priced it at
+    # 0.0 and the run was stored with no cost. byok_priced_actual_cost now resolves the catalogue row from the endpoint (a real
+    # terminal carries no backend_id) and prices the model from models.dev, so the run is stored metered with a positive cost.
+    # The suite serves no models.dev copy (conftest empties the index), so the test serves the one price it needs, as the
+    # unit tests of this change do.
+    monkeypatch.setattr(
+        byok_actual_cost,
+        "models_dev_price_with_read_time",
+        lambda _provider, model: (
+            ((Decimal("1"), Decimal("2")), "2026-12-02T11:56:57+00:00")
+            if model == "qwen/qwen3-coder"
+            else None
+        ),
+    )
+    async with _provisioned_runner() as (runner, admin_conn, _schema):
+        cid = await _complete(
+            runner,
+            cost=0.0,
+            model="qwen/qwen3-coder",
+            endpoint_url="https://openrouter.ai/api/v1/chat/completions",
         )
         row = await admin_conn.fetchrow(_SELECT, cid)
         assert row is not None

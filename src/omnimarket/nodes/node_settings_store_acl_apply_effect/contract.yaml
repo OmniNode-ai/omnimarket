@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+# Config control plane Task 21: the Valkey logins of the settings store are applied by this node. Exemplar: node_broker_acl_reconcile_effect.
+# The store address and every login name come from the host's bootstrap inputs, never from here; the passwords are created in the dev secret store.
+name: settings_store_acl_apply_effect
+lifecycle: experimental
+node_type: effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+description: Applies the settings store's writer, reader and cache Valkey logins, each with a new credential held only in the secret store, connecting from the bootstrap inputs.
+handler:
+  module: omnimarket.nodes.node_settings_store_acl_apply_effect.handlers.handler_settings_store_acl_apply
+  class: HandlerSettingsStoreAclApply
+  input_model: omnimarket.nodes.node_settings_store_acl_apply_effect.models.model_settings_store_acl_apply_request.ModelSettingsStoreAclApplyRequest
+  output_model: omnimarket.nodes.node_settings_store_acl_apply_effect.models.model_settings_store_acl_apply_result.ModelSettingsStoreAclApplyResult
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: true
+  side_effects: [valkey-acl, secret-store-write]
+  timeout_ms: 60000
+  runtime_profiles: [effects]
+runtime_dispatch:
+  external_trigger: "a lane runs this node once per lane after the store is deployed, with the host's bootstrap inputs"
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_settings_store_acl_apply_effect --bootstrap-file <bootstrap.env> [--dry-run]; the entry is settings_store_acl_apply, which builds the contract's adapters and runs the handler
+    owner: OmniNode Platform Team
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+acl_apply:
+  bootstrap_inputs:
+    - ONEX_SETTINGS_STORE_ADDRESS
+    - ONEX_SETTINGS_STORE_PORT
+    - ONEX_SETTINGS_STORE_DATABASE
+    - ONEX_SETTINGS_STORE_KEY_PREFIX
+    - ONEX_SETTINGS_STORE_ADMIN_LOGIN
+    - ONEX_SETTINGS_STORE_WRITER_LOGIN
+    - ONEX_SETTINGS_STORE_READER_LOGIN
+    - ONEX_SETTINGS_STORE_CACHE_LOGIN
+    - ONEX_SETTINGS_STORE_CACHE_KEY_PATTERN
+  adapters:
+    secrets: omnimarket.nodes.node_settings_store_acl_apply_effect.adapters.adapter_acl_secrets.AclSecrets
+    valkey_client_factory: omnimarket.nodes.node_settings_store_acl_apply_effect.adapters.adapter_acl_secrets.connect_valkey_admin
+    secret_folder: /settings-store
+  secrets_read: [SETTINGS_STORE_ADMIN_PASSWORD]
+  secrets_created: [SETTINGS_STORE_WRITER_PASSWORD, SETTINGS_STORE_READER_PASSWORD, SETTINGS_STORE_CACHE_PASSWORD]
+metadata:
+  transport_type: kafka

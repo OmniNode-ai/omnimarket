@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -36,6 +37,10 @@ from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
 from omnimarket.events.runtime_deployment import (
     EnumDeployRejectionReason,
     EnumRuntimeLane,
+)
+from omnimarket.handlers.node_overlay_reader import (
+    OVERLAY_ROOTS_ENV,
+    resolved_overlay_roots,
 )
 from omnimarket.nodes.node_redeploy_deploy_effect.handlers.handler_deploy_publish_monitor import (
     TOPIC_REBUILD_COMPLETED,
@@ -58,6 +63,32 @@ _PRODUCTION_TIMEOUT_S = 600.0
 _LIVE_CORRELATION = "2d3ccad1-6d0d-4f61-9f1d-5c5a8bd12d90"
 
 
+@pytest.fixture(autouse=True)
+def _no_installed_roll_window_gate_overlay(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Run with no overlay root, so a host's live roll window gate cannot hold the command.
+
+    A host that installs the dev roll window gate overlay in live mode hands every dev
+    command to the gate, and these tests, which count the commands the effect publishes,
+    then read zero (the lab host that runs the Done gate is such a host). The resolver
+    also searches the registry root and the home directory, so those are emptied too.
+    """
+    monkeypatch.setenv(OVERLAY_ROOTS_ENV, str(tmp_path / "no-overlay-root"))
+    monkeypatch.delenv("OMNIBASE_PATH", raising=False)
+    monkeypatch.delenv("OMNI_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+
+@pytest.mark.unit
+def test_hermetic_no_overlay_root_outside_the_test_directory(tmp_path: Path) -> None:
+    """The repeat skip tests resolve no overlay root from the host (OMN-26906)."""
+    for root in resolved_overlay_roots():
+        assert Path(root).is_relative_to(tmp_path), (
+            f"the overlay resolver searches {root}, which a host install can fill"
+        )
+
+
 class _CountingBus(EventBusInmemory):
     """The in-memory bus, counting rebuild commands and monitor subscriptions."""
 
@@ -65,9 +96,14 @@ class _CountingBus(EventBusInmemory):
         super().__init__(environment="test", group="omn19377")
         self.commands: list[str] = []
         self.monitor_subscriptions = 0
+        # Every publish and subscribe the bus served, whatever the topic. A repeat
+        # that is skipped touches the bus not at all, which is the property the
+        # backlog tests pin without reading a clock (OMN-19377 flaky bound).
+        self.operations = 0
         self._fail_next_command_publish = fail_first_command_publish
 
     async def publish(self, topic: str, key: Any, value: Any, **kwargs: Any) -> Any:
+        self.operations += 1
         if topic == TOPIC_REBUILD_REQUESTED:
             if self._fail_next_command_publish:
                 self._fail_next_command_publish = False
@@ -76,6 +112,7 @@ class _CountingBus(EventBusInmemory):
         return await super().publish(topic, key, value, **kwargs)
 
     async def subscribe(self, topic: str, **kwargs: Any) -> Any:
+        self.operations += 1
         if topic in (TOPIC_REBUILD_COMPLETED, TOPIC_REBUILD_REJECTED):
             self.monitor_subscriptions += 1
         return await super().subscribe(topic, **kwargs)
@@ -198,10 +235,9 @@ async def test_ac1_a_repeat_of_an_answered_correlation_is_not_published() -> Non
         handler = HandlerDeployPublishMonitor(event_bus=bus)
         await handler.handle(_envelope(_LIVE_CORRELATION))
         subscriptions_after_first = bus.monitor_subscriptions
+        operations_after_first = bus.operations
 
-        started = time.monotonic()
         await handler.handle(_envelope(_LIVE_CORRELATION))
-        elapsed = time.monotonic() - started
     finally:
         await bus.close()
 
@@ -209,7 +245,11 @@ async def test_ac1_a_repeat_of_an_answered_correlation_is_not_published() -> Non
         f"the repeat reached the agent again: {len(bus.commands)} rebuild commands"
     )
     assert bus.monitor_subscriptions == subscriptions_after_first
-    assert elapsed < 1.0, f"the repeat held the effect for {elapsed:.2f}s"
+    # The repeat returns without waiting because it never reaches the bus: no publish,
+    # no subscription, so there is no answer to wait for. Counted, not timed.
+    assert bus.operations == operations_after_first, (
+        f"the repeat used the bus {bus.operations - operations_after_first} times"
+    )
 
 
 @pytest.mark.unit
@@ -243,16 +283,25 @@ async def test_ac2_a_backlog_of_repeats_does_not_hold_the_next_command() -> None
         await handler.handle(_envelope(_LIVE_CORRELATION))
 
         real = str(uuid4())
-        started = time.monotonic()
+        operations_before_backlog = bus.operations
         for _ in range(1000):
             await handler.handle(_envelope(_LIVE_CORRELATION))
+        operations_after_backlog = bus.operations
+        commands_after_backlog = list(bus.commands)
         await handler.handle(_envelope(real))
-        elapsed = time.monotonic() - started
     finally:
         await bus.close()
 
+    # Ordering and counts, no clock: the 1000 repeats cost the broker nothing, so
+    # the real command is the very next thing the bus serves and goes out at once.
+    assert commands_after_backlog == [_LIVE_CORRELATION], (
+        "the repeats produced a rebuild command"
+    )
+    assert operations_after_backlog == operations_before_backlog, (
+        f"the backlog used the bus {operations_after_backlog - operations_before_backlog} "
+        "times; each use is a broker round trip the real command waits behind"
+    )
     assert bus.commands == [_LIVE_CORRELATION, real]
-    assert elapsed < 5.0, f"the real command waited {elapsed:.1f}s behind the repeats"
 
 
 @pytest.mark.unit

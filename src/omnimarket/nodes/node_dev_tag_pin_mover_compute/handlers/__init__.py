@@ -5,5 +5,8 @@
 from omnimarket.nodes.node_dev_tag_pin_mover_compute.handlers.handler_dev_tag_pin_mover import (
     HandlerDevTagPinMover,
 )
+from omnimarket.nodes.node_dev_tag_pin_mover_compute.handlers.handler_dev_tag_pin_supersede import (
+    HandlerDevTagPinSupersede,
+)
 
-__all__ = ["HandlerDevTagPinMover"]
+__all__ = ["HandlerDevTagPinMover", "HandlerDevTagPinSupersede"]

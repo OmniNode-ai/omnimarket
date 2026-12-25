@@ -131,7 +131,15 @@ def connect_command(
 @click.option("--json", "as_json", is_flag=True)
 def connections_command(as_json: bool) -> None:
     """List named endpoint configuration and recorded proofs without mutation."""
-    _emit(HandlerEndpointConnections().handle(_request(operation="list")), as_json)
+    result = HandlerEndpointConnections().handle(_request(operation="list"))
+    # OMN-26620 AC57: nothing to list is said, never an empty answer.
+    if not as_json and result.status == "ready" and not result.connections:
+        click.echo(
+            "No named model connections yet. See your models with onex models list,"
+            " or add a connection with onex models connect NAME --url URL."
+        )
+        return
+    _emit(result, as_json)
 
 
 @click.command("refresh-connection")
@@ -165,9 +173,12 @@ def select_connection_command(name: str, model: str | None, as_json: bool) -> No
 
 @click.command("remove-connection")
 @click.argument("name")
+@click.option("--model", help="Remove only this saved model from the connection.")
 @click.option("--yes", is_flag=True)
 @click.option("--json", "as_json", is_flag=True)
-def remove_connection_command(name: str, yes: bool, as_json: bool) -> None:
+def remove_connection_command(
+    name: str, yes: bool, as_json: bool, model: str | None = None
+) -> None:
     """Remove only this connection's owned routes and credential."""
     if not yes:
         raise click.ClickException(
@@ -175,7 +186,9 @@ def remove_connection_command(name: str, yes: bool, as_json: bool) -> None:
         )
     _emit(
         HandlerEndpointConnections().handle(
-            _request(operation="remove", connection_id=name)
+            _request(
+                operation="remove", connection_id=name, models=(model,) if model else ()
+            )
         ),
         as_json,
     )

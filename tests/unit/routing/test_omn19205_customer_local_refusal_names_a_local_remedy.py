@@ -82,7 +82,9 @@ def test_the_customer_local_boundary_line_is_local_and_survives_the_sanitizer(
     sanitized = sanitize_error_message(exc)
 
     assert "[REDACTED" not in sanitized
-    assert "on this machine" in sanitized
+    # Amended 2026-12-07 (OMN-26620, Amendment 23): onex says "this computer",
+    # not "this machine", in every customer-facing line.
+    assert "on this computer" in sanitized
     assert "local model" in sanitized
     assert _CLOUD_ENDPOINT not in sanitized
     assert "Register a provider key for this tenant" not in sanitized
@@ -151,6 +153,8 @@ def test_the_no_local_model_refusal_also_offers_a_provider_key() -> None:
     sanitized = sanitize_error_message(exc_info.value)
     assert "[REDACTED" not in sanitized
     assert "No local model is declared" in sanitized
-    assert "register your own provider key on this machine" in sanitized
+    # Amended 2026-12-07 (OMN-26620, Amendment 23): onex says "this computer",
+    # not "this machine", in every customer-facing line.
+    assert "register your own provider key on this computer" in sanitized
     assert _CLOUD_ENDPOINT not in sanitized
     assert "truncated" not in sanitized

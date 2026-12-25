@@ -16,8 +16,10 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from omnimarket.models.model_priority_rules import ModelRedCheckReading
+
 from .model_lab_fill_effect import LANE_PATTERN, RUN_KEY_PATTERN
-from .model_lab_fill_send_gate import DEFAULT_FACT_HOSTS
+from .model_lab_fill_send_gate import DEFAULT_FACT_HOSTS, DEFAULT_FROZEN_REPOS
 
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
 PriorityClass = Literal["mvp-landing", "process-fix", "other"]
@@ -76,6 +78,9 @@ class ModelLabFillTickRequest(BaseModel):
     mvp_repos: tuple[str, ...] = ()
     process_repos: tuple[str, ...] = ()
     window_end_epoch_s: int | None = None
+    # When the step that runs this pass is ended by its scheduler: no candidate is started unless a whole launch slice still
+    # fits before it, so the pass ends itself and prints its result instead of being killed with none (OMN-19998).
+    pass_end_epoch_s: int | None = None
     # The tick's memory between fires: the idle streak, the diagnose lane's last dispatch
     # and the parked candidates. Empty keeps no memory, so there is no alarm and no parking.
     state_path: str = ""
@@ -92,9 +97,16 @@ class ModelLabFillTickRequest(BaseModel):
     # A host absent from host_reach reaches no other host, so an h200-bound brief is sent only where it is declared.
     host_reach: Mapping[str, tuple[str, ...]] = Field(default_factory=dict)
     fact_hosts: tuple[str, ...] = DEFAULT_FACT_HOSTS
+    # OMN-27371: repo -> destination for repositories ruled no-new-work, read from the settings store by the overlay.
+    frozen_repos: Mapping[str, str] = Field(
+        default_factory=lambda: dict(DEFAULT_FROZEN_REPOS)
+    )
     # OMN-19998, the select step's held tickets (ticket -> skip reason, ModelLabFillSelectResult.holds()): a row whose ticket
     # is held there is skipped with reason "selection:<reason>" and never launched.
     selection_holds: Mapping[str, str] = Field(default_factory=dict)
+    # OMN-26624: what the caller read of the delegation check results (``read_red_checks``). A row whose goal or
+    # acceptance check names a red declared check is placed before every other row; None: the caller read none.
+    red_check_reading: ModelRedCheckReading | None = None
 
     @field_validator("ledger_path", "approved_work_path", "brief_dir")
     @classmethod
@@ -122,10 +134,13 @@ class ModelLabFillTickDispatch(BaseModel):
     ticket: str
     row_id: str
     host: str
-    priority: PriorityClass
+    # The fill's own class, or the contract's red-check class for a row naming a red delegation check (OMN-26624).
+    priority: str
     receipt: str = ""
     # ``auto`` when the lane went with --placement auto (OMN-21881); empty otherwise.
     placement: str = ""
+    # Seconds from the first check of this candidate to the runner's answer.
+    elapsed_s: int = 0
 
 
 class ModelLabFillTickSkip(BaseModel):
@@ -139,6 +154,19 @@ class ModelLabFillTickSkip(BaseModel):
     detail: str = ""
 
 
+class ModelLabFillTickWaiting(BaseModel):
+    """A ticket the tick skipped on a remembered typed refusal: its reason kind and the state it waits on (OMN-27768)."""
+
+    model_config = _FROZEN
+
+    ticket: str
+    row_id: str
+    kind: Literal["merged-implementation", "stale-ack", "held-by-live-lane"]
+    awaits: str
+    # The node that closes a merged implementation out (the proof-close path); empty for the other kinds.
+    routed_to: str = ""
+
+
 class ModelLabFillTickRefusal(BaseModel):
     """A lane the tick made for a candidate or would have made, and did not place, with the reason."""
 
@@ -150,6 +178,8 @@ class ModelLabFillTickRefusal(BaseModel):
     host: str
     reason: str
     detail: str = ""
+    # Seconds the candidate's checks took before it was refused; 0 for one never tried.
+    elapsed_s: int = 0
 
 
 class ModelLabFillTickAlarm(BaseModel):
@@ -193,6 +223,8 @@ class ModelLabFillTickResult(BaseModel):
     free_slots: int
     dispatched: tuple[ModelLabFillTickDispatch, ...] = ()
     skipped: tuple[ModelLabFillTickSkip, ...] = ()
+    # OMN-27768: each ticket skipped on a remembered typed refusal, once, with its reason kind and the state it waits on.
+    waiting: tuple[ModelLabFillTickWaiting, ...] = ()
     untried: tuple[str, ...] = ()
     stopped: str = ""
     detail: str = ""
@@ -208,6 +240,11 @@ class ModelLabFillTickResult(BaseModel):
     # OMN-21881: one line - the cloud placement verdict and why, the age of the newest
     # host=cloud CLAIM in the ledger, and the cloud credit left (``unmeasured`` when unread).
     cloud_line: str = ""
+    # OMN-26624: red declared checks that no approved-work row names, so no lane is placed on them; the tick cannot
+    # make a row for them, and they are never dropped from the result.
+    red_checks_unplaced: tuple[str, ...] = ()
+    # ``RED-CHECK-UNREADABLE: ...`` when the check results could not be read: the checks are not read as green.
+    red_check_report: str | None = None
 
 
 __all__: list[str] = [
@@ -219,6 +256,7 @@ __all__: list[str] = [
     "ModelLabFillTickRequest",
     "ModelLabFillTickResult",
     "ModelLabFillTickSkip",
+    "ModelLabFillTickWaiting",
     "PriorityClass",
     "render_refusals",
 ]

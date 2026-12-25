@@ -30,8 +30,22 @@
 # token can be had (a personal token is never a fallback) or with
 # minted_permissions_insufficient when the minted grant lacks either write or is
 # not narrowed to the one repository. Reads and re-runs keep GITHUB_TOKEN.
+#
+# 1.5.0 (OMN-27675): the landing controller's post-decision writes: close (the
+# comment, then the PR closed), comment, retarget (the base moved), and the
+# re-run of a cancelled job, of the summary job alone and of one named
+# check-run copy's run. Close, comment and retarget are sent as the writer App;
+# the re-runs keep GITHUB_TOKEN. handlers/ghops_rows.py folds their results,
+# and the class plan's deferred actions, into the controller's row kinds and
+# outcome words.
+#
 name: node_pr_landing_github_effect
-contract_version: {major: 1, minor: 4, patch: 0}
+# 1.6.0 (OMN-28008): an arm or enqueue may carry the frozen base_ref and base_sha it was decided on;
+# the effect compares them with its own read and fails base_moved, naming the member.
+#
+# 1.7.0 (OMN-20866): the final check uses the orchestrator contract's
+# landing_gate_facts and state_io blocks, including on recovered commands.
+contract_version: {major: 1, minor: 7, patch: 0}
 node_type: EFFECT_GENERIC
 node_version: {major: 1, minor: 0, patch: 0}
 
@@ -43,7 +57,22 @@ description: >
   request. An arm or enqueue first reads the PR's head, draft flag, hold
   markers, open state and the repository's live merge policy in one call, and
   refuses on a draft, a hold, a moved head or a policy that does not fit; its
-  mutation carries the expected head. dry_run records the requests it would
+  mutation carries the expected head. Before a new arm, immediate merge or
+  enqueue, read current ledger holds and required proof for that head.
+  Require that the orchestrator's authoritative state_io row is READY
+  with that exact request in flight. The policy read must still report
+  the same merge state as the row and pass the current arm gate (CLEAN),
+  even after restart. Missing or unknown states withhold new writes.
+  First reconcile any arm or queue entry already applied. Match the policy read's target branch
+  to the branch used to assess the checks, and the merge method to the
+  method sent by the orchestrator. A completed refusal cancels the
+  command even if its original facts become favorable on redelivery.
+  This read does not serialize simultaneous deliveries.
+  Check the target branch returned by the policy read against the lane's
+  served branches both before and after reading the facts. This does not
+  lock the branch against a later retarget.
+  A withdrawn authorization or missing, stale or unreadable facts produce
+  gate_withheld with only the reason code and no mutation. dry_run records the requests it would
   send and calls nothing; enforce sends them. Every result carries a
   ModelGithubQuotaReading parsed from the response's x-ratelimit-* headers,
   and a call is refused with the typed reason quota_floor when the last
@@ -56,7 +85,7 @@ description: >
 
 input_model:
   name: ModelPrLandingGithubRequest
-  module: omnimarket.events.pr_landing_github.model_pr_landing_github_request
+  module: omnimarket.models.pr_landing_github.model_pr_landing_github_request
 
 operations:
   - name: rerun_runs
@@ -66,7 +95,7 @@ operations:
     description: "PUT /repos/{owner}/{repo}/pulls/{pull_number}/update-branch with expected_head_sha."
     transport: rest
   - name: arm_auto_merge
-    description: "GraphQL landing policy read (head, draft, title, labels, state, merged, mergeStateStatus, autoMergeAllowed, isMergeQueueEnabled), then enablePullRequestAutoMerge with expectedHeadOid (merge method from the command, SQUASH by default). Refused without a mutation on a draft, a hold marker, a closed or merged PR, a moved head, auto-merge not allowed, or a merge queue on the base. No mutation when auto-merge is already armed. When mergeStateStatus is CLEAN, UNSTABLE or HAS_HOOKS, GitHub refuses the arm, so mergePullRequest with expectedHeadOid is sent instead (OMN-20866)."
+    description: "GraphQL landing policy read (head, draft, title, labels, state, merged, mergeStateStatus, autoMergeAllowed, isMergeQueueEnabled), then enablePullRequestAutoMerge with expectedHeadOid (merge method from the command, SQUASH by default). Refused without a mutation on a draft, a hold marker, a closed or merged PR, a moved head, auto-merge not allowed, or a merge queue on the base. No mutation when auto-merge is already armed. After all gates pass, a CLEAN head uses mergePullRequest with expectedHeadOid because GitHub refuses auto-merge for an immediately mergeable PR. UNSTABLE and HAS_HOOKS cannot pass the current arm gate (OMN-20866)."
     transport: graphql
   - name: enqueue
     description: "GraphQL landing policy read, then enqueuePullRequest with expectedHeadOid into the base branch's merge queue. Refused without a mutation on a draft, a hold marker, a closed or merged PR, a moved head, or no merge queue on the base."
@@ -80,10 +109,33 @@ operations:
   - name: read_pr_state
     description: "GET /repos/{owner}/{repo}/pulls/{pull_number}, conditional on the last ETag (a 304 costs no quota): head, draft, title, labels, state, merged and auto-merge state."
     transport: rest
+  - name: close
+    description: "POST /repos/{owner}/{repo}/issues/{pull_number}/comments with comment_body, then PATCH /repos/{owner}/{repo}/pulls/{pull_number} with state closed."
+    transport: rest
+  - name: comment
+    description: "POST /repos/{owner}/{repo}/issues/{pull_number}/comments with comment_body."
+    transport: rest
+  - name: retarget
+    description: "PATCH /repos/{owner}/{repo}/pulls/{pull_number} with base new_base."
+    transport: rest
+  - name: rerun_cancelled_job
+    description: "POST /repos/{owner}/{repo}/actions/jobs/{job_id}/rerun for a cancelled required job."
+    transport: rest
+  - name: rerun_summary_job
+    description: "POST /repos/{owner}/{repo}/actions/jobs/{job_id}/rerun for the summary job alone."
+    transport: rest
+  - name: rerun_check_copy
+    description: "POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs for the one run that holds a named check-run copy."
+    transport: rest
 
 modes:
   - dry_run
   - enforce
+
+# The landing orchestrator and merge override alarm both read the v1 reply.
+# Enable only after both deployed readers accept the optional timestamp.
+check_run_evidence:
+  publish_started_at: false
 
 quota_floor:
   # Quota is read only from response headers (x-ratelimit-*), never from the
@@ -111,6 +163,22 @@ runtime_profiles:
 runtime_lanes:
   - compose-dev
 
+# The final mutation check uses the orchestrator's landing_gate_facts source
+# and landing_config mode overrides. The policy owns the mode defaults.
+env_dependencies:
+  OMNIBASE_INFRA_DB_URL:
+    required: true
+    description: "Read the landing orchestrator's existing state_io row before a new arm, merge or enqueue."
+  OMNINODE_INTERNAL_DB_URL:
+    required: true
+    description: "Read-only projection connection for holds and lab proof. Without it the effect withholds arm, merge and enqueue."
+  ONEX_PR_LANDING_GITHUB_MODE:
+    required: false
+    description: "Lane override for the repository's GitHub operations."
+  ONEX_PR_LANDING_ARM_ACTION_MODE:
+    required: false
+    description: "Lane override for the arm policy at the time of the write."
+
 secrets:
   # The same contract-declared ref node_ci_rerun_effect and
   # node_merge_sweep_auto_merge_arm_effect use. No other credential.
@@ -128,6 +196,12 @@ secrets:
   ONEXBOT_OCC_INSTALLATION_ID:
     description: "Optional writer installation id; absent means discover the installation on the repository's owner."
     required: false
+
+# The landing orchestrators publish this node's command; the lifecycle
+# orchestrator's red triage names it.
+runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_pr_lifecycle_orchestrator/handlers/handler_ci_red_triage.py
 
 event_bus:
   version:
@@ -158,9 +232,15 @@ handler_routing:
         module: "omnimarket.nodes.node_pr_landing_github_effect.handlers.handler_pr_landing_github"
       event_model:
         name: "ModelPrLandingGithubRequest"
-        module: "omnimarket.events.pr_landing_github.model_pr_landing_github_request"
+        module: "omnimarket.models.pr_landing_github.model_pr_landing_github_request"
       topic: onex.cmd.omnimarket.pr-landing-github-requested.v1
       description: "One GitHub landing operation from the orchestrator; answered by one completed or failed event."
 
 metadata:
   transport_type: kafka
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run sends the check rerun again, and no longer finds the arm it made."

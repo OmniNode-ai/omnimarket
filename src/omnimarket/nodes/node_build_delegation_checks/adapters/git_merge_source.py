@@ -44,6 +44,13 @@ class GitMergeSource:
     def merges_between(
         self, base_sha: str, head_sha: str
     ) -> tuple[ModelAttributionCandidate, ...]:
+        if not (self._clone / ".git").exists():
+            # The runtime image carries the source tree without its history: there is nothing for git to read, so the
+            # range is unresolvable by name rather than left to git's rc=128.
+            raise UnresolvableRangeError(
+                f"merge-history-unavailable: {self._clone} holds no .git, so the merges "
+                f"{base_sha[:12]}..{head_sha[:12]} cannot be read here"
+            )
         done = subprocess.run(
             [
                 "git",

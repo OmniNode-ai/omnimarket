@@ -77,6 +77,14 @@ handler_routing:
       event_model:
         name: ModelGenerateKeyRequest
         module: omnimarket.models.secret_store.model_generate_key_request
+    # OMN-24611: deliver a declared generated key into the host env file its env_file_deliveries entry names; the answer never carries the value.
+    - operation: deliver_key_to_env_file
+      handler:
+        name: HandlerDeliverKeyToEnvFile
+        module: omnimarket.nodes.node_secret_store_effect.handlers.handler_deliver_key
+      event_model:
+        name: ModelDeliverKeyRequest
+        module: omnimarket.models.secret_store.model_deliver_key_request
     # OMN-22417: a house model key (LLM_<PROVIDER>_API_KEY) is the secret of that
     # name in the house folder /shared/env. In process the result carries the
     # value to the host's harness login; on the bus it carries the outcome, the
@@ -98,6 +106,26 @@ handler_routing:
         module: omnimarket.nodes.node_secret_store_effect.models.model_secret_env_file
       output_model: omnimarket.nodes.node_secret_store_effect.models.model_secret_env_file.ModelSecretEnvFileResult
 
+    # OMN-28006: write one stored secret, possibly many lines, to the file its secret_files binding names; the answer carries the digest only.
+    - operation: write_secret_file
+      handler:
+        name: HandlerSecretFileOperation
+        module: omnimarket.nodes.node_secret_store_effect.handlers.handler_secret_file
+      event_model:
+        name: ModelSecretFileRequest
+        module: omnimarket.nodes.node_secret_store_effect.models.model_secret_file
+      output_model: omnimarket.nodes.node_secret_store_effect.models.model_secret_file.ModelSecretFileResult
+
+    # OMN-24239: write the bus logins one lane_credential_maps binding names into one YAML file; the answer carries names and digests only.
+    - operation: write_lane_credential_map
+      handler:
+        name: HandlerLaneCredentialMapOperation
+        module: omnimarket.nodes.node_secret_store_effect.handlers.handler_lane_credential_map
+      event_model:
+        name: ModelLaneCredentialMapRequest
+        module: omnimarket.nodes.node_secret_store_effect.models.model_lane_credential_map
+      output_model: omnimarket.nodes.node_secret_store_effect.models.model_lane_credential_map.ModelLaneCredentialMapResult
+
 # Bind each allowed destination to its consumer's overlay and store folder.
 # The request chooses a binding. Only the overlay supplies its path and names.
 secret_env_files:
@@ -105,6 +133,44 @@ secret_env_files:
     overlay: node_floor_fill_orchestrator
     names_from: [store_dsn_env]
     folder: /shared/env
+  # OMN-24239: the broker login a pod's principal grant audit reads (RPK_USER and RPK_PASS are set from these two names by the
+  # pod's command). The stored names and the file's path come from the audit node's overlay section broker_login.
+  broker_login.env_file:
+    overlay: node_principal_grant_audit_effect
+    names_from: [user_env, password_env]
+    folder: /shared/env
+
+# Files written whole from one stored value (OMN-28006), for content an env file cannot carry: a private key, a known-hosts file.
+# `key` is the stored name; `encoding: base64` means the stored text is the file's base64 form (the seed path is a dotenv file and
+# holds one line, so a multi-line file is stored encoded and decoded here); `home_relative_path` is the file under the unit's home,
+# in a directory under it, written mode 0600. The request names only the binding id.
+secret_files:
+  fill_tick_ssh_id_ed25519:
+    folder: /shared/env
+    key: FILL_TICK_SSH_ID_ED25519_B64
+    encoding: base64
+    home_relative_path: .ssh/id_ed25519
+  fill_tick_ssh_known_hosts:
+    folder: /shared/env
+    key: FILL_TICK_SSH_KNOWN_HOSTS_B64
+    encoding: base64
+    home_relative_path: .ssh/known_hosts
+  fill_tick_ssh_config:
+    folder: /shared/env
+    key: FILL_TICK_SSH_CONFIG_B64
+    encoding: base64
+    home_relative_path: .ssh/config
+
+# Credential maps the bus forwarder reads its logins from (OMN-24239): one YAML mapping of credential ref to username and password.
+# `setting` is the settings store record whose section lane_credential_names gives each ref its two stored names,
+# username then password; `folder` is the
+# store folder they are read from; `home_relative_path` is the file under the unit's home, in a directory under it, mode 0600. No
+# stored name, host or address is here. The request names only the binding id.
+lane_credential_maps:
+  lane_mirror:
+    setting: node_bus_forwarder_effect
+    folder: /shared/env
+    home_relative_path: .lane-mirror/lane-credentials.yaml
 
 # Keys the node generates itself (OMN-23695): the value is made inside the runtime from the system's random source, stored create-only
 # under `folder`/`key`, and never printed, serialized, logged or put on a command line. A request names only the id.
@@ -131,6 +197,18 @@ generated_keys:
   # (OMN-26476) the dev gateway proof keys of node_stability_gateway_key_provision_effect's dev_lane block: the live key and the key that expires.
   dev_gateway_api_key: {folder: /shared/env, key: DEV_GATEWAY_PROOF_API_KEY, bytes: 32, prefix: "onxk_"}
   dev_gateway_api_key_expiry: {folder: /shared/env, key: DEV_GATEWAY_PROOF_EXPIRY_API_KEY, bytes: 32, prefix: "onxk_"}
+  # (OMN-24052) the dev settings store's login passwords, read by node_settings_store_provision_effect. The writer's key name is the
+  # secret name the store's Valkey backend asks for (ONEX_SETTINGS_STORE_PASSWORD); the reader's and cache's are declared with it and
+  # generated only once a consent names them.
+  settings_store_writer_password: {folder: /shared/env, key: ONEX_SETTINGS_STORE_PASSWORD, bytes: 32, prefix: ""}
+  settings_store_reader_password: {folder: /shared/env, key: ONEX_SETTINGS_STORE_READER_PASSWORD, bytes: 32, prefix: ""}
+  settings_store_cache_password: {folder: /shared/env, key: ONEX_SETTINGS_STORE_CACHE_PASSWORD, bytes: 32, prefix: ""}
+  # (OMN-24611) the dev-only signing key of the dev deploy agent; the live agent's key is a different name and is never read or written here.
+  deploy_agent_dev_signing_key: {folder: /shared/env, key: DEPLOY_AGENT_DEV_HMAC_SECRET, bytes: 32, prefix: ""}
+
+# No delivery is declared; the dev deploy agent reads its key from the store (OMN-27053);
+# an entry here must not target a file the host drift settings-file check flags (OMN-24239).
+env_file_deliveries: {}
 
 # A reference's first segment, when it names one of these, maps through it:
 # secret://onex/captured/<digest> is key CAPTURED_<digest> in folder /captured
@@ -147,6 +225,11 @@ reference_namespaces:
   tenant:
     folder: /tenant-inference-credentials
     key_template: "{name}"
+  # A tenant's gateway key kept in the dev secret store (`onex tenant key mint --store-dev-secret`):
+  # secret://onex/gateway_key/<name> is key <name> in /tenant-gateway-keys. A caller holds the reference, never the folder.
+  gateway_key:
+    folder: /tenant-gateway-keys
+    key_template: "{name}"
   # OMN-21921: a provider key a backend's routing declares (llm.<provider>.<name>)
   # is key <ref> in /provider-credentials: secret://onex/provider/<ref>. The
   # overlay may point a name at the path its own store keeps it under
@@ -155,6 +238,12 @@ reference_namespaces:
     folder: /provider-credentials
     key_template: "{name}"
     overlay_mapped: true
+  # OMN-21148: a pool label's Claude OAuth token is key <label> in /claude-oauth-tokens:
+  # secret://onex/claude_oauth/<label>. The pool reads it by this reference on a machine whose
+  # overlay names a store; no lab host keeps the token in a file or its local credential table.
+  claude_oauth:
+    folder: /claude-oauth-tokens
+    key_template: "{name}"
 
 terminal_event: onex.evt.omnimarket.secret-store-completed.v1
 published_events:
@@ -167,6 +256,15 @@ event_bus:
     - onex.evt.omnimarket.secret-store-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.secret-store-requested.v1
+  # A pod's init container and the host units run the module's command line: write-env-file writes a declared env file
+  # (OMN-24239) and write-file writes the file a binding names (OMN-28006), so a stored secret reaches its file by reference,
+  # never from a Kubernetes Secret.
+  on_demand:
+    command: python -m omnimarket.nodes.node_secret_store_effect write-env-file --overlay-key <section.key> --folder <folder>
+    owner: OmniNode Platform Team
+# The node's callers run its command line (runtime_dispatch.on_demand); none sends its command topic yet. The next caller is the
+# init container of the lab's capacity mirror, OMN-24239 AC28.
+caller_owed: {ticket: OMN-24239, criterion: AC28}
 externally_consumed_topics:
   - onex.evt.omnimarket.secret-store-completed.v1
 
@@ -191,3 +289,4 @@ metadata:
     - "OMN-21921"
     - "OMN-22417"
     - "OMN-23695"
+    - "OMN-24611"

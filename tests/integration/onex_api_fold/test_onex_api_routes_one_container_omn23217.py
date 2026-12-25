@@ -98,9 +98,11 @@ async def read_from_the_runtime(
     contract_paths: Iterable[Path], wanted: list[dict[str, str]], monkeypatch: Any
 ) -> dict[tuple[str, str], str | None]:
     """For each identity, the mount prefix that answered it, or None on a fall-through."""
-    monkeypatch.setattr(
-        AsgiMounts, "_build", staticmethod(lambda mount: stand_in(mount.path_prefix))
-    )
+
+    def build(_self: Any, mount: Any, _contract_path: Any) -> Any:
+        return stand_in(mount.path_prefix)
+
+    monkeypatch.setattr(AsgiMounts, "_build", build)
     manifest = discover_contracts_from_paths(list(contract_paths))
     assert manifest.total_errors == 0
     server = ServiceHealth(runtime=MagicMock(), port=0, host="127.0.0.1")
@@ -131,10 +133,13 @@ async def read_from_the_runtime(
     return answers
 
 
-def test_the_record_is_the_14_public_identities_of_the_t18a_inventory() -> None:
+def test_the_record_is_the_14_public_identities_of_the_t18a_inventory_and_the_api_key_routes() -> (
+    None
+):
     items = identities()
     keys = {(i["method"], i["path"]) for i in items}
-    assert len(items) == len(keys) == 14
+    # 14 from the T18a inventory, then the three /v1/api-keys identities the customer dashboard calls.
+    assert len(items) == len(keys) == 14 + 3
     assert {i["state"] for i in items} <= {
         "served",
         "pending",

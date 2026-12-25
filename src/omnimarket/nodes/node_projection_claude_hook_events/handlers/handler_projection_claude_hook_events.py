@@ -110,7 +110,11 @@ class HandlerProjectionClaudeHookEvents:
             correlation_id=lineage.correlation_id,
             causation_id=lineage.causation_id,
             emitted_at=event.emitted_at,
-            payload=dict(event.payload),
+            payload=(
+                {**event.payload, "envelope": dict(event.envelope)}
+                if event.envelope
+                else dict(event.payload)
+            ),
             content_ref_ids=tuple(
                 str(ref.content_record_id) for ref in event.content_refs
             ),
@@ -129,6 +133,7 @@ class HandlerProjectionClaudeHookEvents:
             cache_read_input_tokens=event.cache_read_input_tokens,
             assistant_message_count=event.assistant_message_count,
             producer_seq=event.producer_seq,
+            actor=event.actor,
         )
 
         span_update: ModelClaudeAgentSpanUpdate | None = None

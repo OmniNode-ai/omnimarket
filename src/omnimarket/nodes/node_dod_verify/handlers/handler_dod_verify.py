@@ -13,9 +13,14 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
+from collections.abc import Mapping
 from contextlib import ExitStack
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import TYPE_CHECKING, Final, Protocol
+
+import yaml
 
 from omnimarket.enums.enum_check_proof_class import EnumCheckProofClass
 from omnimarket.enums.enum_dod_acceptance_basis import EnumDodAcceptanceBasis
@@ -54,9 +59,18 @@ from omnimarket.nodes.node_dod_verify.models.model_durable_evidence_gate import 
     EnumDurableEvidenceCheck,
     ModelDurableEvidenceGateRun,
 )
+from omnimarket.nodes.node_dod_verify.services.covered_verdicts import (
+    covering_verdict,
+)
+from omnimarket.nodes.node_dod_verify.services.covered_verdicts import (
+    keep as keep_verdict,
+)
 from omnimarket.nodes.node_dod_verify.services.criteria_drift import (
     ProtocolDodTicketCriteriaReader,
     invalidate_drifted_results,
+)
+from omnimarket.nodes.node_dod_verify.services.criterion_results import (
+    resolve_criterion_results,
 )
 from omnimarket.nodes.node_dod_verify.services.dispatch_budget import (
     DISPATCH_BUDGET_MARKER,
@@ -84,6 +98,16 @@ DURABLE_GATE_VERDICT_CHECKS: tuple[EnumDurableEvidenceCheck, ...] = (
 )
 
 
+_GATE_READ_FAULTS: Final = {
+    EnumDodVerifyUnresolvedCause.CHECK_RUN_READ_FAILED: (
+        EnumEvidenceUnverifiableCause.CHECK_RUN_READ_FAILED
+    ),
+    EnumDodVerifyUnresolvedCause.TICKET_UNAVAILABLE: (
+        EnumEvidenceUnverifiableCause.TICKET_UNAVAILABLE
+    ),
+}
+
+
 def durable_gate_check_results(
     gate_run: ModelDurableEvidenceGateRun,
 ) -> list[ModelEvidenceCheckResult]:
@@ -93,10 +117,17 @@ def durable_gate_check_results(
         if check.check not in DURABLE_GATE_VERDICT_CHECKS:
             continue
         message = check.message
-        if not check.passed and gate_run.ticket_read_detail:
+        if (
+            not check.passed
+            and gate_run.ticket_read_detail
+            and check.unresolved_cause
+            is not EnumDodVerifyUnresolvedCause.TICKET_UNAVAILABLE
+        ):
             message = f"{message} (ticket unreadable: {gate_run.ticket_read_detail})"
-        read_fault = not check.passed and check.unresolved_cause is (
-            EnumDodVerifyUnresolvedCause.CHECK_RUN_READ_FAILED
+        read_fault = (
+            None
+            if check.passed or check.unresolved_cause is None
+            else _GATE_READ_FAULTS.get(check.unresolved_cause)
         )
         results.append(
             ModelEvidenceCheckResult(
@@ -109,15 +140,30 @@ def durable_gate_check_results(
                     if read_fault
                     else EnumEvidenceCheckStatus.FAILED
                 ),
-                unverifiable_cause=(
-                    EnumEvidenceUnverifiableCause.CHECK_RUN_READ_FAILED
-                    if read_fault
-                    else None
-                ),
+                unverifiable_cause=read_fault,
                 message=message,
             )
         )
     return results
+
+
+_CONTRACT: Final = Path(__file__).resolve().parents[1] / "contract.yaml"
+_VERDICT_EVENT_TYPE: Final = "dod_verify.completed"
+
+
+class ProtocolVerdictPublisher(Protocol):
+    """Sends a verdict on the bus; the caller that owns the broker injects it (OMN-26729)."""
+
+    def publish(
+        self,
+        *,
+        topic: str,
+        event_type: str,
+        payload: Mapping[str, object],
+        event_id: str,
+        correlation_id: str | None = None,
+        partition_key: str | None = None,
+    ) -> bool: ...
 
 
 class HandlerDodVerify:
@@ -129,11 +175,16 @@ class HandlerDodVerify:
     """
 
     def __init__(
-        self, *, ticket_reader: ProtocolDodTicketCriteriaReader | None = None
+        self,
+        *,
+        ticket_reader: ProtocolDodTicketCriteriaReader | None = None,
+        verdict_publisher: ProtocolVerdictPublisher | None = None,
     ) -> None:
         """``ticket_reader`` reads the live ticket for the criteria-drift check
-        (OMN-20858); None means the Linear effect."""
+        (OMN-20858); None means the Linear effect. ``verdict_publisher`` sends a
+        local_done_gate verdict on the bus (OMN-26729); None publishes nothing."""
         self._ticket_reader = ticket_reader
+        self._verdict_publisher = verdict_publisher
 
     def handle(
         self,
@@ -189,7 +240,26 @@ class HandlerDodVerify:
         rather than starting after the slowest part of it.
         """
         started_at = datetime.now(tz=UTC)
+        # OMN-27919: a duplicate record of a ticket verified to a decided verdict inside
+        # the overlay-declared window is answered from that verdict, under its own ids.
+        caller_supplied_evidence = evidence_results is not None
+        if evidence_results is None:
+            covering = covering_verdict(command)
+            if covering is not None:
+                covered, first_correlation_id = covering
+                logger.info(
+                    "dod_verify_covered_duplicate ticket=%s correlation_id=%s "
+                    "covered_by=%s status=%s",
+                    command.ticket_id,
+                    command.correlation_id,
+                    first_correlation_id,
+                    covered.status.value,
+                )
+                return covered
         contract_subject: ModelDodContractSubject | None = None
+        contract_groups: list[
+            tuple[ModelDodContractSubject, list[ModelEvidenceCheckResult]]
+        ] = []
         # OMN-17022: the first PR/repo lookup failure of this run, as a typed
         # cause. None on the caller-supplied ``evidence_results`` path, which
         # never performed a lookup at all.
@@ -253,16 +323,25 @@ class HandlerDodVerify:
                         execution_audience=execution_audience,
                     )
                 else:
+                    # OMN-23771: only passed when set, so a stub collector that
+                    # predates the argument is called as it always was.
+                    full_contract = (
+                        {"full_contract_path": command.full_contract_path}
+                        if command.full_contract_path is not None
+                        else {}
+                    )
                     evidence_results = collector.collect(
                         ticket_id=command.ticket_id,
                         contract_path=command.contract_path,
                         execution_audience=execution_audience,
+                        **full_contract,
                     )
                 # ``getattr`` because ``_make_collector`` is the documented seam a
                 # dozen suites replace with a stub; a stub that never derived
                 # anything reads as "not measured", never as "no checks".
                 acceptance_summary = getattr(collector, "acceptance_summary", None)
                 contract_subject = getattr(collector, "contract_subject", None)
+                contract_groups = list(getattr(collector, "contract_groups", []))
                 # OMN-17022: read the same way — typed provenance the collector
                 # already holds, never a message string parsed back out.
                 lookup_failure_cause = collector.lookup_failure_cause
@@ -334,6 +413,11 @@ class HandlerDodVerify:
             for r in unverifiable
             if r.unverifiable_cause
             is EnumEvidenceUnverifiableCause.CHECK_RUN_READ_FAILED
+        ]
+        ticket_read_faults = [
+            r
+            for r in unverifiable
+            if r.unverifiable_cause is EnumEvidenceUnverifiableCause.TICKET_UNAVAILABLE
         ]
         # OMN-15391: executed, exited 0, and its exit status cannot depend on
         # the product change — a bare ``gh pr view`` (green for every PR on
@@ -427,6 +511,12 @@ class HandlerDodVerify:
             overall = EnumDodVerifyStatus.UNRESOLVED
             unresolved_cause = EnumDodVerifyUnresolvedCause.CHECK_RUN_READ_FAILED
             lookup_failure_code = lookup_failure_code or check_read_faults[0].message
+        elif ticket_read_faults and failed == 0:
+            # OMN-28325. Where causes meet: the criteria read above wins (it
+            # voids every result), then a check-run fault (retry eligible), then
+            # this one. A check that really failed wins over both gate faults.
+            overall = EnumDodVerifyStatus.UNRESOLVED
+            unresolved_cause = EnumDodVerifyUnresolvedCause.TICKET_UNAVAILABLE
         elif lookup_failure_cause is not None and verified == 0:
             # OMN-17022 (off-rails A15). The run could not resolve the PR or
             # repo binding its checks are written against, and NOTHING verified.
@@ -652,6 +742,13 @@ class HandlerDodVerify:
                 "not a verdict about the work. The closeout sweep, which has no "
                 "dispatch deadline, verifies them."
             )
+        elif unresolved_cause is EnumDodVerifyUnresolvedCause.TICKET_UNAVAILABLE and (
+            criteria_check is None or not criteria_check.unavailable_reason
+        ):
+            error_message = (
+                f"VERIFICATION_UNRESOLVED: {unresolved_cause.value} — "
+                f"{ticket_read_faults[0].message}"
+            )
         elif unresolved_cause is EnumDodVerifyUnresolvedCause.TICKET_UNAVAILABLE:
             error_message = (
                 f"VERIFICATION_UNRESOLVED: {unresolved_cause.value} — the live "
@@ -845,6 +942,23 @@ class HandlerDodVerify:
         # Built before the state: nothing may branch once the verdict is
         # constructed (test_omn18901 asserts the return is unconditional).
         contract_sha = contract_subject.commit_sha if contract_subject else None
+        # OMN-26725: a multi-contract ticket's aggregate subject is UNBOUND, so
+        # its receipts are one per governing contract, over that contract's own
+        # results under their unprefixed item ids.
+        per_contract = [
+            receipt
+            for subject, group in contract_groups
+            if (
+                receipt := receipt_from_results(
+                    ticket_id=command.ticket_id,
+                    contract_sha=subject.commit_sha,
+                    run_id=str(command.correlation_id),
+                    results=group,
+                    execution_audience=execution_audience,
+                )
+            )
+            is not None
+        ]
         local_done_gate_receipt = receipt_from_results(
             ticket_id=command.ticket_id,
             contract_sha=contract_sha,
@@ -912,6 +1026,11 @@ class HandlerDodVerify:
             acceptance_unbound_criteria=(
                 acceptance_summary.unbound_criteria if acceptance_summary else ()
             ),
+            criterion_results=resolve_criterion_results(
+                acceptance_summary.declared_criteria if acceptance_summary else (),
+                checks,
+                drift_refused=criteria_drift_refused,
+            ),
             criteria_revision=(
                 criteria_check.criteria_revision if criteria_check else None
             ),
@@ -920,8 +1039,10 @@ class HandlerDodVerify:
             criteria_delegated=bool(criteria_check and criteria_check.delegated),
             unresolved_cause=unresolved_cause,
             local_done_gate_receipt=local_done_gate_receipt,
+            local_done_gate_receipts=tuple(per_contract),
         )
 
+        keep_verdict(command, state, caller_supplied_evidence=caller_supplied_evidence)
         return state
 
     def run_verification(
@@ -941,7 +1062,39 @@ class HandlerDodVerify:
         """
         state = self._handle_typed(command, evidence_results)
         completed = self.make_completed_event(state)
+        self._publish_local_verdict(command, completed)
         return state, completed
+
+    def _publish_local_verdict(
+        self,
+        command: ModelDodVerifyStartCommand,
+        completed: ModelDodVerifyCompletedEvent,
+    ) -> None:
+        """OMN-26729: put a local_done_gate verdict that carries a receipt on the bus.
+
+        A hosted or dry run publishes nothing, and a verdict with no receipt has
+        nothing for the receipt store. The topic is the one this node's contract declares.
+        """
+        if self._verdict_publisher is None or (
+            command.dry_run
+            or command.execution_audience
+            is not EnumDodVerifyExecutionAudience.LOCAL_DONE_GATE
+            or not (
+                completed.local_done_gate_receipt is not None
+                or completed.local_done_gate_receipts
+            )
+        ):
+            return
+        contract = yaml.safe_load(_CONTRACT.read_text(encoding="utf-8"))
+        topic = str(contract["event_bus"]["publish_topics"][0])
+        if self._verdict_publisher.publish(
+            topic=topic,
+            event_type=_VERDICT_EVENT_TYPE,
+            payload=completed.model_dump(mode="json"),
+            event_id=str(completed.correlation_id),
+            correlation_id=str(completed.correlation_id),
+        ):
+            sys.stderr.write(f"verdict published on {topic}\n")
 
     def make_completed_event(
         self,
@@ -970,7 +1123,12 @@ class HandlerDodVerify:
             contract_repo_path=state.contract_repo_path,
             started_at=state.started_at,
             completed_at=state.completed_at,
-            checks=state.checks,
+            # OMN-28224: ``test_commands`` is read from the state document the
+            # CLI prints; the event keeps the shape its consumers validate.
+            checks=[
+                c.model_copy(update={"test_commands": ()}) if c.test_commands else c
+                for c in state.checks
+            ],
             total_checks=state.total_checks,
             verified_count=state.verified_count,
             failed_count=state.failed_count,
@@ -995,12 +1153,15 @@ class HandlerDodVerify:
             acceptance_retired_bindings=state.acceptance_retired_bindings,
             acceptance_refused_retirements=state.acceptance_refused_retirements,
             acceptance_unbound_criteria=state.acceptance_unbound_criteria,
+            criterion_results=state.criterion_results,
             criteria_revision=state.criteria_revision,
             criteria_drift=state.criteria_drift,
             criteria_amendment=state.criteria_amendment,
             criteria_delegated=state.criteria_delegated,
             error_message=state.error_message,
             unresolved_cause=state.unresolved_cause,
+            local_done_gate_receipt=state.local_done_gate_receipt,
+            local_done_gate_receipts=state.local_done_gate_receipts,
         )
 
     def serialize_completed(self, event: ModelDodVerifyCompletedEvent) -> bytes:

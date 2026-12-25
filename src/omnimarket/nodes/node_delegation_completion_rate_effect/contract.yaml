@@ -16,7 +16,8 @@ lifecycle: experimental
 runtime_profiles: [effects]
 
 description: >
-  The delegation completion rate of the last window as a ledger row. A NOT WORKING reading still writes its row (the row is the
+  The delegation completion rate of the last window as a ledger row, with the unfinished share and the failed runs with
+  no reason over the overlay's day window. A NOT WORKING reading still writes its row (the row is the
   reading); rows that cannot be read write an UNKNOWN row naming why, and a row that cannot be appended is a failed run.
 
 handler:
@@ -54,8 +55,18 @@ output_model:
 
 terminal_event: onex.evt.omnimarket.delegation-completion-rate-run-completed.v1
 
+lab_proof_surface:
+  runs_by: command
+  reason: "The node runs from its own CLI (read, probe, burn); it subscribes to no topic, so no runtime attaches it."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, and one probe pass against the lab dev lane"
+    host_classes: [lab]
+
 runtime_dispatch:
   external_trigger: true
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_delegation_completion_rate_effect
+    owner: OmniNode Platform Team
 
 topics:
   delegation_rate_run_requested: onex.cmd.omnimarket.delegation-completion-rate-run-requested.v1
@@ -63,11 +74,32 @@ topics:
   delegation_rate_run_completed: onex.evt.omnimarket.delegation-completion-rate-run-completed.v1
   delegation_rate_run_failed: onex.evt.omnimarket.delegation-completion-rate-run-failed.v1
 
+# OMN-19998: the declared broker grants for the topics this contract's event_bus lists (the permission coverage check, OMN-24005).
+# The principal is the dev runtime's login, read from the environment where the reconcile runs; no login name is written in a repository.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_DEV_RUNTIME_EFFECTS_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.delegation-completion-rate-run-requested.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.delegation-completion-rate-run-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-completion-rate-run-started.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-completion-rate-run-started.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-completion-rate-run-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-completion-rate-run-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-completion-rate-run-failed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-completion-rate-run-failed.v1, operation: DESCRIBE}
+# OMN-19998: boot provisioning reads only event_bus; the topics are listed as publish topics so they
+# exist on the broker, never as subscriptions, because the handler takes constructor arguments and a
+# subscription would make the runtime wire it.
 event_bus:
   subscribe_topics: []
-  publish_topics: []
+  publish_topics:
+    - onex.cmd.omnimarket.delegation-completion-rate-run-requested.v1
+    - onex.evt.omnimarket.delegation-completion-rate-run-started.v1
+    - onex.evt.omnimarket.delegation-completion-rate-run-completed.v1
+    - onex.evt.omnimarket.delegation-completion-rate-run-failed.v1
 
 externally_consumed_topics:
+  - onex.cmd.omnimarket.delegation-completion-rate-run-requested.v1
   - onex.evt.omnimarket.delegation-completion-rate-run-started.v1
   - onex.evt.omnimarket.delegation-completion-rate-run-completed.v1
   - onex.evt.omnimarket.delegation-completion-rate-run-failed.v1
@@ -80,3 +112,9 @@ overlay:
 metadata:
   ticket: OMN-23108
   transport_type: inmemory
+
+# OMN-19998: listed in event_bus.publish_topics only so the topic is provisioned and granted at boot; this node's Python does not publish it.
+provisioning_only_publish_topics:
+  - onex.cmd.omnimarket.delegation-completion-rate-run-requested.v1
+  - onex.evt.omnimarket.delegation-completion-rate-run-failed.v1
+  - onex.evt.omnimarket.delegation-completion-rate-run-started.v1

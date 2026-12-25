@@ -33,6 +33,7 @@ name: Subscriber Dispatcher Resolution
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [main, dev]
   push:
     branches: [main]
@@ -47,8 +48,12 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  UV_VERSION: "0.8.3"
+
 jobs:
   subscriber-dispatcher-resolution:
+    if: ${{ !github.event.pull_request.draft }}
     name: subscriber-dispatcher-resolution
     runs-on: >-
       ${{
@@ -119,6 +124,8 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5
+        with:
+          version: ${{ env.UV_VERSION }}
 
       - name: Sync omnimarket environment
         run: uv sync

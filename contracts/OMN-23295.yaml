@@ -21,6 +21,14 @@ emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
+context:
+  ac_binding_provenance:
+    "dod-omn23295-ac1-ac2-splits-fix":
+      - label: "AC2"
+        criterion_hash: "1dfc2725b2fe173facdd5722234650f3acb202889cbfc038f9f2bbbd57798812"
+        proposed_by: "lane=dod-closeout-bind-2026-11-29T0745Z-c2"
+        accepted_by: "lane=dod-closeout-accept-2026-11-29T0745Z-c2"
+        accepted_at: "2026-11-29T08:21:45Z"
 dod_evidence:
 - id: dod-omn23295-ac1-ac2-splits-fix
   description: The duplicate-guard tests ask the open-PR source injected in memory, and the ledger stamp shape pattern refuses 2026-11-06T24:00:00Z while still matching 23:59:59. The duplicate-guard change is test-side only, so no test of it can fail at the merge base on a runner without a bus; the stamp test does fail there (the old shape pattern matches hour 24), and that failure is the control for this item. Both checks must pass at the head.
@@ -30,10 +38,10 @@ dod_evidence:
   - AC2
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/unit/handlers/scm/test_scm_duplicate_guard.py -q --no-cov -k stale_watcher_asks_the_injected_gateway
+    check_value: uv run pytest tests/unit/handlers/scm/test_scm_duplicate_guard.py -q --no-cov -k stale_watcher_asks_the_injected_gateway
     cwd: .
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_factory_floor_effect/test_floor_publish_speed.py -q --no-cov -k stamp_shape_pattern_excludes_hour_24
+    check_value: uv run pytest tests/nodes/node_factory_floor_effect/test_floor_publish_speed.py -q --no-cov -k stamp_shape_pattern_excludes_hour_24
     cwd: .
 - id: dod-omn23295-ac3-splits-green
   description: Read Split 2/20 and Split 11/20 on three affected open pull requests at their newest heads from the PR watcher state, with no test skipped. Hosted CI cannot read the watcher, so only the local Done gate runs this check.

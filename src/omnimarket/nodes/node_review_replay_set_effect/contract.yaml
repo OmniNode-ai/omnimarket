@@ -80,6 +80,9 @@ runtime_dispatch:
     published. Each rollout freezes a set on demand before the first roster is scored.
   terminal_events:
     success: onex.evt.omnimarket.review-replay-set-frozen.v1
+  on_demand:
+    command: onex run-node node_review_replay_set_effect --input <request-json>
+    owner: OmniNode Platform Team
 
 terminal_event: onex.evt.omnimarket.review-replay-set-frozen.v1
 

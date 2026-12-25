@@ -58,12 +58,7 @@ class RecordedRows:
 def test_cli_writes_json_to_the_contract_declared_path_and_reports_unread_sources(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ledger = tmp_path / "ledger" / "ROLLING_WORK_LEDGER.md"
-    ledger.parent.mkdir()
-    ledger.write_text(
-        "2026-10-30T10:00:00Z | FRICTION | lane=a | actor=claude:sonnet:x | class=gate-conflict | cost=~5 lane-minutes | text\n",
-        encoding="utf-8",
-    )
+    recorded = "2026-10-30T10:00:00Z | FRICTION | lane=a | actor=claude:sonnet:x | class=gate-conflict | cost=~5 lane-minutes | text\n"
     state = tmp_path / "state"
     home = tmp_path / "home"
     home.mkdir()
@@ -72,11 +67,10 @@ def test_cli_writes_json_to_the_contract_declared_path_and_reports_unread_source
     overlay = tmp_path / "process-health-overlay.yaml"
     overlay.write_text("process_health:\n  graph_bucket_hours: 3\n")
     monkeypatch.setenv("PROCESS_HEALTH_CONFIG_OVERLAY", str(overlay))
-    monkeypatch.setenv("ONEX_LEDGER_PATH", str(ledger))
     monkeypatch.setenv("ONEX_STATE_DIR", str(state))
     monkeypatch.setenv("OMNI_HOME", str(home))
     monkeypatch.setenv("HOME", str(home))
-    rows = RecordedRows(ledger.read_text(encoding="utf-8"))
+    rows = RecordedRows(recorded)
     assert main(["--generated-at", "2026-10-30T12:00:00Z"], rows_reader=rows) == 0
     assert rows.calls[0][0] == load_runtime_io()["ledger"]["reader"]
     assert (
@@ -111,7 +105,6 @@ def test_cli_output_path_can_be_overridden_by_the_declared_environment_variable(
     for name in _SOURCE_ENV:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv(load_runtime_io()["output"]["env_var"], str(target))
-    monkeypatch.setenv("ONEX_LEDGER_PATH", str(tmp_path / "missing.md"))
     monkeypatch.setenv("ONEX_STATE_DIR", str(tmp_path))
     monkeypatch.setenv("OMNI_HOME", str(tmp_path))
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -127,7 +120,6 @@ def test_a_clone_root_that_does_not_exist_makes_git_merges_unread(
     for name in _SOURCE_ENV:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv(load_runtime_io()["output"]["env_var"], str(target))
-    monkeypatch.setenv("ONEX_LEDGER_PATH", str(tmp_path / "missing.md"))
     monkeypatch.setenv("ONEX_STATE_DIR", str(tmp_path))
     monkeypatch.setenv("OMNI_HOME", str(tmp_path / "no-such-home"))
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -161,12 +153,10 @@ def test_range_policy_overlay_uses_the_typed_contract_config(tmp_path: Path) -> 
 def test_hold_and_release_rows_of_any_age_are_read_beside_the_window(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ledger = tmp_path / "ledger.md"
-    ledger.write_text(
+    recorded = (
         "2026-03-01T10:00:00Z | HOLD | id=h1 | lane=a | an old hold\n"
         "2026-03-02T10:00:00Z | FRICTION | lane=a | actor=x | class=c | cost=~9 lane-minutes | old\n"
-        "2026-10-30T10:00:00Z | FRICTION | lane=a | actor=x | class=c | cost=~5 lane-minutes | new\n",
-        encoding="utf-8",
+        "2026-10-30T10:00:00Z | FRICTION | lane=a | actor=x | class=c | cost=~5 lane-minutes | new\n"
     )
     target = tmp_path / "out.json"
     for name in _SOURCE_ENV:
@@ -175,7 +165,7 @@ def test_hold_and_release_rows_of_any_age_are_read_beside_the_window(
     monkeypatch.setenv("ONEX_STATE_DIR", str(tmp_path))
     monkeypatch.setenv("OMNI_HOME", str(tmp_path))
     monkeypatch.setenv("HOME", str(tmp_path))
-    rows = RecordedRows(ledger.read_text(encoding="utf-8"))
+    rows = RecordedRows(recorded)
     assert main(["--generated-at", "2026-10-30T12:00:00Z"], rows_reader=rows) == 0
     (_, window_since, _, window_kinds), (_, hold_since, _, hold_kinds) = rows.calls
     assert window_kinds == ()

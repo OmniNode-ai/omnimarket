@@ -8,6 +8,12 @@ from .model_closer_staleness_alarm import (
 from .model_closer_staleness_alarm import (
     ModelCloserStalenessResult as ModelCloserStalenessResult,
 )
+from .model_controller_merges_alarm import (
+    ModelControllerMergesRequest as ModelControllerMergesRequest,
+)
+from .model_controller_merges_alarm import (
+    ModelControllerMergesResult as ModelControllerMergesResult,
+)
 from .model_drainer_alarm import ModelDrainerObservation as ModelDrainerObservation
 from .model_drainer_alarm import ModelDrainerRepair as ModelDrainerRepair
 from .model_drainer_alarm import ModelDrainerRequest as ModelDrainerRequest

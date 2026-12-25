@@ -14,7 +14,11 @@ from enum import StrEnum
 from typing import Literal
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from omnimarket.models.model_contract_section_layering import (
+    lay_contract_section_under,
+)
 
 OVERLAY_ID = "node_job_log_filler_effect"
 OVERLAY_FILE_ENV = "ONEX_JOB_LOG_FILLER_OVERLAY"
@@ -27,6 +31,26 @@ class ModelJobLogFillerBusProfile(BaseModel):
 
     kind: Literal["inmemory", "kafka"]
     lane: str | None = Field(default=None, min_length=1)
+
+
+class ModelScheduledWorkflow(BaseModel):
+    """One workflow whose newest failed default-branch and scheduled runs are filled ahead."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    repo: str = Field(min_length=1, description="owner/name")
+    workflow: str = Field(min_length=1, description="Workflow file name or id.")
+    default_branch: str = Field(min_length=1)
+    #: Newest failed runs listed per pass.
+    max_runs: int = Field(ge=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def contract_workflow_defaults(cls, data: object) -> object:
+        """A workflow that names no run count takes the node contract's ``workflow_defaults``."""
+        return lay_contract_section_under(
+            "node_job_log_filler_effect", "workflow_defaults", data
+        )
 
 
 class ModelJobLogFillerOverlay(BaseModel):
@@ -71,6 +95,25 @@ class ModelJobLogFillerOverlay(BaseModel):
     #: Most failure lines one record keeps (the last ones) and the characters each line keeps.
     red_facts_max_lines: int = Field(ge=1)
     red_facts_line_chars: int = Field(ge=1)
+    #: Most bytes of a red job's log, taken from its end in cache-only windows, the record is built from. A job with a
+    #: service container ends its log with that container's output, so the last window alone misses the failing step.
+    red_facts_max_log_bytes: int = Field(default=1048576, ge=1)
+    #: Seconds between two ticks of the filler unit; a not-cached answer of ``onex scm job-log`` names the wait.
+    filler_tick_seconds: int = Field(default=120, ge=1)
+    #: Runs one batched cache probe covers when the reader can probe in batches (one round trip per batch, not per run).
+    probe_batch_size: int = Field(default=50, ge=1)
+    #: Environment variable naming a JSON list of ``owner/name#number`` pull requests that hold a live CLAIM or a handoff;
+    #: their red jobs are filled before every other red job. Absent: no ownership ordering.
+    owned_prs_file_env: str | None = Field(default=None, min_length=1)
+    #: Oldest ``last_tick`` (seconds before now) of the PR watcher state a pass will read; an older state's writer
+    #: has stopped, so the pass ends failed instead of reporting coverage over a frozen world. An overlay that omits
+    #: the key gets 3600; only an explicit null turns the bound off.
+    max_state_age_seconds: int | None = Field(default=3600, ge=1)
+    #: Share of merge-relevant runs whose log must be cached after a pass; below it the tick writes an alarm row.
+    coverage_floor: float | None = Field(default=None, ge=0, le=1)
+    #: Workflows whose runs have no pull request (schedule and default branch) and are filled ahead; each costs
+    #: one run list and one job list per listed run on every pass. Empty: only pull request runs.
+    scheduled_workflows: tuple[ModelScheduledWorkflow, ...] = ()
     profiles: dict[str, ModelJobLogFillerBusProfile] = Field(min_length=1)
     default_profile: str = Field(min_length=1)
 
@@ -86,15 +129,21 @@ class ModelJobLogFillerOverlay(BaseModel):
 class EnumJobLogFillReason(StrEnum):
     RED = "red"
     NAMED = "named"
+    SCHEDULED = "scheduled"
 
 
 class ModelMergeRelevantRun(BaseModel):
-    """One job of an open pull request's current head that decides its merge."""
+    """One job whose log a pass fills.
+
+    Either a job of an open pull request's current head that decides its merge, or a failed
+    job of a run with no pull request (``reason`` scheduled; it carries ``run_id``).
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     repo: str = Field(description="owner/name")
-    pr_number: int = Field(ge=1)
+    pr_number: int | None = Field(default=None, ge=1)
+    run_id: int | None = Field(default=None, ge=1)
     head_sha: str
     job_name: str
     job_id: int = Field(ge=1)
@@ -187,10 +236,26 @@ class ModelJobLogFillResult(BaseModel):
     records_written: int = Field(
         default=0, ge=0, description="Red-facts records this pass wrote (OMN-23832)."
     )
+    owned_first: int = Field(
+        default=0,
+        ge=0,
+        description="Runs ordered ahead of the rest because their pull request holds a live CLAIM or a handoff.",
+    )
     records_failed: int = Field(
         default=0,
         ge=0,
         description="Red jobs whose record could not be built or written; the fill itself still counts.",
+    )
+    state_file: str | None = Field(
+        default=None,
+        description="The watcher state file a pass refused as too old (set only with state_age_seconds).",
+    )
+    state_age_seconds: int | None = Field(
+        default=None, ge=0, description="Age of that file's last_tick when refused."
+    )
+    scheduled_errors: tuple[str, ...] = Field(
+        default=(),
+        description="One line per scheduled workflow whose runs could not be listed.",
     )
     items: tuple[ModelJobLogFillItem, ...] = ()
     error: str | None = Field(default=None, max_length=2000)
@@ -209,4 +274,5 @@ __all__ = [
     "ModelJobLogFillerOverlay",
     "ModelJobLogHold",
     "ModelMergeRelevantRun",
+    "ModelScheduledWorkflow",
 ]

@@ -47,7 +47,7 @@ class HandlerSetupPlugins:
             return
         if builtins is None:
             source = Path(__file__).resolve().parents[1] / "setup_plugins.yaml"
-            document = yaml.safe_load(source.read_text())
+            document = yaml.safe_load(source.read_text(encoding="utf-8"))
             builtins = tuple(
                 ModelSetupPlugin.model_validate(row) for row in document["plugins"]
             )

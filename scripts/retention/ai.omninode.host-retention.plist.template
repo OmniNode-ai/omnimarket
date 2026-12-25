@@ -30,7 +30,7 @@
   <array>
     <string>/bin/bash</string>
     <string>-c</string>
-    <string>exec env -u PYTHONPATH uv run --frozen --project "__OMNIMARKET_DIR__" python -m omnimarket.nodes.node_host_retention_effect run --host __HOST_NAME__ --class lane_results --dry-run</string>
+    <string>exec env -u PYTHONPATH uv run --frozen --no-sync --project "__OMNIMARKET_DIR__" python -m omnimarket.nodes.node_host_retention_effect run --host __HOST_NAME__ --class lane_results --dry-run</string>
   </array>
 
   <key>StartCalendarInterval</key>

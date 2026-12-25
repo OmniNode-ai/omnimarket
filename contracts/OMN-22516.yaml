@@ -11,6 +11,8 @@ requirements:
   acceptance:
   - id: AC13
     statement: 'AC13: the recorded retained-byte fixture is reclaimed through the node and its declared bus route; active jobs, missing lifecycle proof, unsafe roots and concurrent cleanup refuse mutation; runner controls and symlink targets survive -- falsifier: uv run --frozen pytest tests/nodes/node_runner_workspace_retention_effect/test_runner_workspace_retention.py -q --no-cov -n 0 -p no:randomly'
+  - id: AC14
+    statement: 'AC14: the cold store class of the host retention node moves files older than the declared bound to the archive target in the order copy, sha256 read back, manifest line, delete source; a failed verify deletes nothing; excluded and protected paths, symlinks and an unset or unmounted target refuse mutation -- falsifier: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_cold_store.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
 - kind: tests
   description: Add runner lifecycle retention node
@@ -45,4 +47,13 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-22516 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_runner_workspace_retention_effect/test_runner_workspace_retention.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn22516-cold-store-move
+  description: The cold store class of the host retention node moves files older than the declared bound to the archive target in the order copy, sha256 read back on the target, manifest line, delete source; a failed verify deletes nothing; the age bound, the excluded and protected paths, symlinks and an unset or unmounted target (a dry run that reports count and bytes per source) are each covered. This asserts the node's class and its daily launchd unit declaration, not a real move to the operator's drive.
+  source: manual
+  binds_ac:
+  - AC14
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_cold_store.py tests/nodes/node_host_retention_effect/test_runtime_host_retention_cold_store_tick.py tests/nodes/node_host_installer_registry_units/test_dev_host_config_unit.py -q --no-cov -n 0 -p no:randomly
     cwd: .

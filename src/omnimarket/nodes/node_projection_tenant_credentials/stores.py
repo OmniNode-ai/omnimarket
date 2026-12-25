@@ -16,10 +16,18 @@ import sqlite3
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from datetime import UTC, datetime
+from functools import cache
+from importlib.resources import files
 from typing import TYPE_CHECKING, Any, Protocol
+
+import yaml
 
 from omnimarket.models.model_credential_route_write import ModelCredentialRouteWrite
 from omnimarket.models.model_credential_row_write import ModelCredentialRowWrite
+from omnimarket.models.model_local_install_schema import (
+    bounded_store_step,
+    store_step_bound_seconds,
+)
 from omnimarket.protocols.protocol_credential_last_used_write import (
     credential_used_at_instant,
 )
@@ -43,6 +51,9 @@ CREATE TABLE IF NOT EXISTS tenant_inference_credentials (
     expires_at  TEXT,
     bound_host  TEXT,
     workspace_id TEXT,
+    key_slot    TEXT,
+    member_id   TEXT,
+    winner_revision INTEGER,
     models      TEXT,
     version     INTEGER NOT NULL DEFAULT 1,
     last_used_at TEXT
@@ -61,6 +72,10 @@ _TENANT_INFERENCE_CREDENTIALS_ADDED_COLUMNS: dict[str, object] = {
     "bound_host": None,
     # 0008 (OMN-20967): the Anthropic workspace the key belongs to.
     "workspace_id": None,
+    # 0011 (OMN-26992 AC16): the key slot and the writer's revision for it.
+    "key_slot": None,
+    "member_id": None,
+    "winner_revision": None,
     "models": None,
     # 0009 (OMN-21217): the row's version, published with it on the compacted
     # credential-state topic. The local store never replays that topic, but it
@@ -138,8 +153,41 @@ else:
     _PgBase = object
 
 
+@cache
+def _busy_timeout_seconds() -> float:
+    """How long a connection waits on another writer's lock, from the contract.
+
+    Read from the file and not through the node package, which imports the
+    handlers that import this module.
+    """
+    text = (
+        files("omnimarket")
+        .joinpath("nodes/node_projection_delegation/contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    contract = yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+    return int(contract["local_store"]["busy_timeout_ms"]) / 1000
+
+
 class CredentialSqliteStore(_SqliteBase):
     """The credential writes and store steps of ``SqliteDatabaseAdapter``."""
+
+    @staticmethod
+    def _open_connection(db_path: str) -> sqlite3.Connection:
+        """A connection to the local store that waits out another writer's lock."""
+        return sqlite3.connect(  # no-contract-check: projection boundary
+            db_path, timeout=_busy_timeout_seconds()
+        )
+
+    @staticmethod
+    def _run_bounded_step(
+        conn: sqlite3.Connection,
+        step: str,
+        apply: Callable[[sqlite3.Connection], None],
+    ) -> None:
+        """OMN-26739: one store step under its declared bound; past it, fail typed and name the step."""
+        with bounded_store_step(conn, step, store_step_bound_seconds()):
+            apply(conn)
 
     def _ensure_credential_route_columns(self, conn: sqlite3.Connection) -> None:
         self._ensure_columns(

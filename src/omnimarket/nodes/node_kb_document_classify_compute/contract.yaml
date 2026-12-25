@@ -1,0 +1,75 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_kb_document_classify_compute
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_type: compute
+node_version:
+  major: 1
+  minor: 0
+  patch: 0
+description: Classify each knowledge base document as current, outdated or retired against the retired names, count current references outside the History section, and decide whether the hygiene refresh opens its pull request (an old automation branch with no open pull request does not stop it).
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+  - operation: kb_document_classify
+    handler:
+      name: HandlerKbDocumentClassify
+      module: omnimarket.nodes.node_kb_document_classify_compute.handlers.handler_kb_document_classify
+handler:
+  module: omnimarket.nodes.node_kb_document_classify_compute.handlers.handler_kb_document_classify
+  class: HandlerKbDocumentClassify
+  input_model: omnimarket.nodes.node_kb_document_classify_compute.models.model_kb_document_classify_request.ModelKbDocumentClassifyRequest
+descriptor:
+  node_archetype: compute
+  purity: pure  # deterministic over the document snapshot; no I/O
+  idempotent: true
+  timeout_ms: 30000
+  runtime_profiles:
+  - main
+inputs:
+  documents:
+    type: tuple
+    required: true
+    description: Knowledge base documents (path and text).
+  retired_names:
+    type: tuple
+    required: true
+    description: Names that are retired and must not be presented as current.
+  refresh:
+    type: ModelKbRefreshState
+    required: true
+    description: Automation branch name, whether it exists, and its open pull request numbers.
+outputs:
+  classifications:
+    type: tuple
+  current_reference_count:
+    type: int
+  refresh_decision:
+    type: str
+  pr_body:
+    type: str
+terminal_event: onex.evt.omnimarket.kb-document-classified.v1
+event_bus:
+  subscribe_topics:
+  - onex.cmd.omnimarket.kb-document-classify-requested.v1
+  publish_topics:
+  - onex.evt.omnimarket.kb-document-classified.v1
+metadata:
+  transport_type: kafka
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.kb-document-classify-requested.v1
+externally_consumed_topics:
+- onex.evt.omnimarket.kb-document-classified.v1
+
+# The broker grants the node's two topics need (OMN-24005 coverage gate): the runtime login reads the request and
+# writes the answer.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.kb-document-classify-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.kb-document-classify-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.kb-document-classified.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.kb-document-classified.v1, operation: DESCRIBE}

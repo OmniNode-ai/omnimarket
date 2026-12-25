@@ -47,6 +47,10 @@ KNOWN_NO_LIVE_CONSUMER_COMMAND_TOPICS: dict[str, str] = {
         "no publisher or consumer exists yet; the host disk orchestrator is a later ticket"
     ),
     "onex.cmd.omnimarket.test-selector-slot-check-requested.v1": _COLLECTOR_OWN_PROCESS_REASON,
+    "onex.cmd.omnimarket.host-drain-requested.v1": (
+        "node_host_drain_effect builds its handlers from ports the drain command line supplies, which the runtime's "
+        "auto-wiring cannot supply, so it subscribes none; the command line publishes and runs the command itself"
+    ),
 }
 
 

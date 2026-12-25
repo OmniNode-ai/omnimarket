@@ -10,7 +10,10 @@ format and the two-tier bounded policy only -- publish/drain sequencing
 lives in ``handlers/handler_event_emit_effect.py``.
 
 Format: one JSON file per pending **(event, fan-out topic)** pair, filename
-``{monotonic_seq:020d}_{event_id}.json``, sorted lexically for FIFO.
+``{monotonic_seq:020d}{D|T}_{event_id}.json``, sorted lexically for FIFO. The letter is
+the tier, so that storing an event opens none of the others (OMN-26620 AC215). An older
+onex wrote no letter: such a file is opened once, and its tier is kept in
+``older-tiers``.
 Contents: ``event_id``, ``event_type``, ``topic``, ``tier``, ``payload``,
 ``partition_key``, ``correlation_id``, ``queued_at`` (UTC, tz-aware).
 
@@ -31,6 +34,13 @@ Bounded policy (two tiers, per-topic ``tier`` from
     telemetry: bounded (message-count and byte caps), drop-oldest on
         overflow, with an explicit dropped count returned from ``append()``.
 
+Rights (OMN-28240): a record may hold the text of a task and of its answer. In
+the folder onex chooses itself (``owner_only``) the folder is 0700 and every
+record 0600 from its first moment. Any other file there, one of an older onex or
+a marker of the publish path, is closed to others when the next event is stored.
+A folder of another account or a link in its place is refused. A folder that
+somebody named is used as it is.
+
 R1 scope note: this spool is tier-aware and functional but not the
 formalized, contract-declared durability-tier surface -- that, plus the two
 hard backpressure/degrade proof tests, are R2's job (OMN-15966).
@@ -42,11 +52,18 @@ import contextlib
 import json
 import logging
 import os
+import re
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import IO
 
+from omnimarket.handlers.private_files import (
+    close_to_others,
+    own_private_folder,
+    private_new,
+)
 from omnimarket.nodes.node_event_emit_effect.spool.model_quarantine_reason import (
     ModelQuarantineReason,
 )
@@ -55,6 +72,20 @@ from omnimarket.nodes.node_event_emit_effect.spool.topic_resolver import (
 )
 
 logger = logging.getLogger(__name__)
+
+_REASON_SUFFIX = ".reason.json"
+_STAGING_SUFFIX = ".quarantining"
+_TIER_LETTER = {
+    EnumDurabilityTier.DUTY_CRITICAL: "D",
+    EnumDurabilityTier.TELEMETRY: "T",
+}
+_TIER_OF = {letter: tier for tier, letter in _TIER_LETTER.items()}
+_RECORD_NAME = re.compile(
+    rf"\d{{20}}(?P<tier>[{''.join(_TIER_OF)}]?)_(?P<event_id>.+)\.json"
+)
+#: The tiers of the records an older onex left, by file name. Not a ``.json`` file:
+#: every onex takes those for records.
+_OLDER_TIERS = "older-tiers"
 
 JsonType = dict[str, object] | list[object] | str | int | float | bool | None
 
@@ -190,6 +221,7 @@ class SpoolOutbox:
         self,
         spool_dir: Path,
         *,
+        owner_only: bool = False,
         max_duty_critical_messages: int = DEFAULT_MAX_DUTY_CRITICAL_MESSAGES,
         max_duty_critical_bytes: int = DEFAULT_MAX_DUTY_CRITICAL_BYTES,
         max_telemetry_messages: int = DEFAULT_MAX_TELEMETRY_MESSAGES,
@@ -204,13 +236,27 @@ class SpoolOutbox:
         if max_telemetry_bytes < 1:
             raise ValueError("max_telemetry_bytes must be >= 1")
         self._spool_dir = spool_dir
+        self._owner_only = owner_only
         self._max_duty_critical_messages = max_duty_critical_messages
         self._max_duty_critical_bytes = max_duty_critical_bytes
         self._max_telemetry_messages = max_telemetry_messages
         self._max_telemetry_bytes = max_telemetry_bytes
         # Fail fast: a spool that cannot create its directory is not safe to
         # operate -- never silently degrade to in-memory-only loss.
-        self._spool_dir.mkdir(parents=True, exist_ok=True)
+        self._make_folder(self._spool_dir)
+        if owner_only:
+            close_to_others(self._spool_dir)
+
+    def _make_folder(self, folder: Path) -> None:
+        if self._owner_only:
+            own_private_folder(folder)
+        else:
+            folder.mkdir(parents=True, exist_ok=True)
+
+    def _new_file(self, path: Path) -> IO[str]:
+        if self._owner_only:
+            return private_new(path)
+        return path.open("w", encoding="utf-8")
 
     @property
     def spool_dir(self) -> Path:
@@ -221,14 +267,52 @@ class SpoolOutbox:
 
     def _tier_paths(self, tier: EnumDurabilityTier) -> list[Path]:
         result: list[Path] = []
+        older: list[Path] = []
         for path in self._pending_paths():
-            try:
-                record = self.read(path)
-            except (OSError, ValueError):
-                continue
-            if record.tier is tier:
+            name = _RECORD_NAME.fullmatch(path.name)
+            letter = name["tier"] if name is not None else ""
+            if not letter:
+                older.append(path)
+            elif _TIER_OF[letter] is tier:
                 result.append(path)
+        if older:
+            tiers = self._tiers_of_older(older)
+            result.extend(p for p in older if tiers.get(p.name) == tier.value)
+            result.sort()
         return result
+
+    def _tiers_of_older(self, older: list[Path]) -> dict[str, str]:
+        """The tier of each record an older onex left; each is opened once."""
+        kept = self._spool_dir / _OLDER_TIERS
+        known: dict[str, str] = {}
+        with contextlib.suppress(OSError, ValueError):
+            read = json.loads(kept.read_text(encoding="utf-8"))
+            known = read if isinstance(read, dict) else {}
+        there = {path.name: known.get(path.name) for path in older}
+        unread = [path for path in older if there[path.name] is None]
+        for path in unread:
+            # One that cannot be read counts for no tier, as before.
+            there[path.name] = ""
+            with contextlib.suppress(OSError, ValueError):
+                there[path.name] = self.read(path).tier.value
+        tiers = {name: str(tier) for name, tier in there.items()}
+        if unread:
+            # What is not kept is only read again next time.
+            with contextlib.suppress(OSError):
+                self._replace(kept, json.dumps(tiers))
+        return tiers
+
+    def _replace(self, path: Path, text: str) -> None:
+        """Write ``path`` beside its place and move it there in one step."""
+        tmp_path = path.with_suffix(f".tmp-{os.getpid()}-{_next_monotonic_seq()}")
+        try:
+            with self._new_file(tmp_path) as stream:
+                stream.write(text)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(tmp_path, path)
+        finally:
+            tmp_path.unlink(missing_ok=True)
 
     def pending_count(self) -> int:
         return len(self._pending_paths())
@@ -279,23 +363,14 @@ class SpoolOutbox:
         filesystem, so readers only ever see the file fully absent or fully
         present.
         """
-        body = record.to_json()
-        filename = f"{_next_monotonic_seq():020d}_{record.event_id}.json"
-        path = self._spool_dir / filename
-        tmp_path = path.with_suffix(f".tmp-{os.getpid()}-{_next_monotonic_seq()}")
+        place = f"{_next_monotonic_seq():020d}{_TIER_LETTER[record.tier]}"
+        path = self._spool_dir / f"{place}_{record.event_id}.json"
+        self._replace(path, record.to_json())
+        directory = os.open(self._spool_dir, os.O_RDONLY)
         try:
-            with tmp_path.open("w", encoding="utf-8") as stream:
-                stream.write(body)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(tmp_path, path)
-            directory = os.open(self._spool_dir, os.O_RDONLY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
+            os.fsync(directory)
         finally:
-            tmp_path.unlink(missing_ok=True)
+            os.close(directory)
         return path
 
     def _append_duty_critical(self, record: SpoolRecord) -> AppendOutcome:
@@ -380,32 +455,45 @@ class SpoolOutbox:
         it would make a missing authorization indistinguishable from data that
         never existed.
 
-        The reason is written FIRST and the record moved second. In the other
-        order a crash between the two leaves a quarantined record with no
-        reason, which reads exactly like a lost one; in this order it leaves an
-        orphan reason beside a still-pending record, which is inert and
-        self-correcting on the next attempt.
+        The record and its reason change as one transition, and only the
+        caller that owns the record writes a reason (OMN-27776). Ownership is
+        taken first, by an atomic rename of the pending file into a staging
+        name inside the quarantine directory; a caller whose source is already
+        gone lost the race to a peer, returns without touching the peer's
+        reason, and writes nothing. The winner then publishes the reason and
+        renames the staged record to its final name, so a record is never
+        visible in quarantine without the reason that names it. If the reason
+        cannot be written the record goes back to pending.
         """
-        self.quarantine_dir.mkdir(parents=True, exist_ok=True)
-        reason_path = self.quarantine_dir / f"{path.stem}.reason.json"
-        tmp_reason = reason_path.with_suffix(
-            f".tmp-{os.getpid()}-{_next_monotonic_seq()}"
-        )
-        tmp_reason.write_text(reason.model_dump_json(indent=2), encoding="utf-8")
-        os.replace(tmp_reason, reason_path)
+        self._make_folder(self.quarantine_dir)
         destination = self.quarantine_dir / path.name
+        staging = self.quarantine_dir / f"{path.name}{_STAGING_SUFFIX}"
         try:
-            os.replace(path, destination)
+            os.replace(path, staging)
         except FileNotFoundError:
             # A peer emitter drained the same record first (it published and acked it,
             # or quarantined it with its own reason). The record has left the pending
-            # queue either way, which is all this call owes; the orphan reason beside
-            # an acked record is inert, as the order above documents.
+            # queue either way, which is all this call owes. The peer's reason, if any,
+            # is not ours to rewrite.
             logger.info(
                 "Spool record %s left the pending queue before this quarantine",
                 path.name,
             )
             return destination
+        reason_path = self.quarantine_dir / f"{path.stem}{_REASON_SUFFIX}"
+        tmp_reason = reason_path.with_suffix(
+            f".tmp-{os.getpid()}-{_next_monotonic_seq()}"
+        )
+        try:
+            with self._new_file(tmp_reason) as stream:
+                stream.write(reason.model_dump_json(indent=2))
+            os.replace(tmp_reason, reason_path)
+            os.replace(staging, destination)
+        except BaseException:
+            tmp_reason.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                os.replace(staging, path)
+            raise
         logger.warning(
             "Quarantined spool record %s: %s (topic %s, event %s). It is moved, "
             "not deleted -- provision the grant and replay it.",
@@ -415,6 +503,99 @@ class SpoolOutbox:
             reason.event_id,
         )
         return destination
+
+    def _record_path_for(self, reason_path: Path) -> Path | None:
+        """The record a reason file names: its terminal ``.reason.json`` swapped for ``.json``.
+
+        Only the terminal suffix is removed. An event id that itself contains
+        ``.reason`` keeps it (OMN-27776).
+        """
+        name = reason_path.name
+        if not name.endswith(_REASON_SUFFIX) or name == _REASON_SUFFIX:
+            return None
+        return self.quarantine_dir / f"{name.removesuffix(_REASON_SUFFIX)}.json"
+
+    def _matched_pair(
+        self, reason_path: Path
+    ) -> tuple[Path, ModelQuarantineReason] | None:
+        """The quarantined record and reason of one sidecar, or None unless they agree.
+
+        The sidecar must be a regular file that parses strictly as a
+        :class:`ModelQuarantineReason` (unknown fields refused). The record it
+        names must be a regular file, parse as a spool record, carry a
+        ``{seq:020d}{D|T}_{event_id}.json`` filename (an older one has no letter),
+        and match the sidecar on event id, event type, topic and queue time. Anything short of that selects
+        nothing (OMN-27776).
+        """
+        record_path = self._record_path_for(reason_path)
+        if record_path is None:
+            return None
+        try:
+            if reason_path.is_symlink() or record_path.is_symlink():
+                return None
+            reason = ModelQuarantineReason.model_validate_json(
+                reason_path.read_text(encoding="utf-8")
+            )
+            record = self.read(record_path)
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        if reason.schema_version != 1:
+            return None
+        name = _RECORD_NAME.fullmatch(record_path.name)
+        if name is None or name["event_id"] != reason.event_id:
+            return None
+        if (
+            record.event_id != reason.event_id
+            or record.event_type != reason.event_type
+            or record.topic != reason.topic
+            or record.queued_at != reason.queued_at
+        ):
+            return None
+        return record_path, reason
+
+    def quarantined_count_for(self, reason_code: str) -> int:
+        """How many quarantined records carry this ``reason_code``."""
+        if not self.quarantine_dir.is_dir():
+            return 0
+        count = 0
+        for reason_path in self.quarantine_dir.glob(f"*{_REASON_SUFFIX}"):
+            matched = self._matched_pair(reason_path)
+            if matched is not None and matched[1].reason_code == reason_code:
+                count += 1
+        return count
+
+    def requeue_quarantined(self, reason_code: str, *, fits_within_bytes: int) -> int:
+        """Move quarantined records of one class back to pending; return how many.
+
+        A size refusal is a verdict about the producer's limit at the time, not
+        about the record (OMN-27212): when the limit is raised the record is
+        owed again. A record is requeued only when its sidecar names it with a
+        full identity match (see :meth:`_matched_pair`) and its file size, which
+        is at least its payload size, is within ``fits_within_bytes``, so a
+        limit that is still too small leaves it quarantined rather than cycling
+        it. The move is an atomic ``os.replace`` and the reason file is removed
+        after it, so a crash leaves an inert orphan reason, never a lost record.
+        """
+        if not self.quarantine_dir.is_dir():
+            return 0
+        requeued = 0
+        for reason_path in sorted(self.quarantine_dir.glob(f"*{_REASON_SUFFIX}")):
+            matched = self._matched_pair(reason_path)
+            if matched is None:
+                continue
+            record_path, reason = matched
+            if reason.reason_code != reason_code:
+                continue
+            try:
+                if record_path.stat().st_size > fits_within_bytes:
+                    continue
+                os.replace(record_path, self._spool_dir / record_path.name)
+            except FileNotFoundError:
+                continue
+            with contextlib.suppress(FileNotFoundError):
+                reason_path.unlink()
+            requeued += 1
+        return requeued
 
     def quarantined_count(self) -> int:
         """How many records are currently quarantined. Zero when none ever were."""

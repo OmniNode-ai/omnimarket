@@ -11,9 +11,10 @@ phases, so they are never ranked.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from omnimarket.nodes.node_landing_tick_bounds_compute.models.model_landing_tick_bounds import (
+    ModelLandingTickReplay,
     ModelLandingTickTarget,
     ModelLandingTickTargetRequest,
 )
@@ -27,6 +28,12 @@ TICK_DEADLINE_S = 1500.0
 DEADLINE_ENV = "LANDING_TICK_DEADLINE_S"
 TICK_TARGET_S = 120.0
 TARGET_ENV = "LANDING_TICK_TARGET_S"
+# A tick's wall-clock budget for starting heavy optional phases (OMN-20413): the controller's own interval. Once a tick
+# has spent this long, pre_heal, escalation and release sweeps are left to the next tick; read, decide and merge always
+# run. On 2026-12-15 tick 16728 ran 929.8 s against the 300 s interval and the next tick started 20.5 minutes later.
+DEFER_AFTER_S = 300.0
+DEFER_AFTER_ENV = "LANDING_TICK_DEFER_AFTER_S"
+HEAVY_OPTIONAL_PHASES = frozenset({"pre_heal", "escalation", "release"})
 PHASE_SUMS = frozenset({"total_s", "read_s", "perform_s"})
 TOP_PHASES = 3
 
@@ -50,6 +57,34 @@ def deadline_s(env: Mapping[str, str]) -> float:
 
 def target_s(env: Mapping[str, str]) -> float:
     return _float_or(env, TARGET_ENV, TICK_TARGET_S)
+
+
+def defer_after_s(env: Mapping[str, str]) -> float:
+    return _float_or(env, DEFER_AFTER_ENV, DEFER_AFTER_S)
+
+
+def should_defer(phase: str, elapsed_s: float, env: Mapping[str, str]) -> bool:
+    """True when ``phase`` is a heavy optional one and the tick has already spent more than its budget."""
+    return phase in HEAVY_OPTIONAL_PHASES and elapsed_s > defer_after_s(env)
+
+
+def replay_with_budget(
+    phases: Sequence[tuple[str, float]], env: Mapping[str, str]
+) -> ModelLandingTickReplay:
+    """Walk a tick's ``(<phase>_s, seconds)`` sequence in order under the budget; a deferred phase spends nothing."""
+    elapsed = 0.0
+    ran: list[str] = []
+    deferred: list[str] = []
+    for key, seconds in phases:
+        name = key.removesuffix("_s")
+        if should_defer(name, elapsed, env):
+            deferred.append(name)
+            continue
+        ran.append(name)
+        elapsed += seconds
+    return ModelLandingTickReplay(
+        defer_after_s=defer_after_s(env), ran=ran, deferred=deferred, total_s=elapsed
+    )
 
 
 class HandlerLandingTickBounds:

@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_agent_performance_review_store_effect
+node_type: EFFECT_GENERIC
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: "0.1.0"
+lifecycle: experimental
+runtime_profiles: []
+description: Native local performance review store effect.
+input_model:
+  name: ModelAgentPerformanceReviewStoreRequest
+  module: omnimarket.models.agent_performance_review.model_agent_performance_review_store_entry
+output_model:
+  name: ModelAgentPerformanceReviewStoreResult
+  module: omnimarket.models.agent_performance_review.model_agent_performance_review_store_entry
+handler:
+  module: omnimarket.nodes.node_agent_performance_review_store_effect.handlers.handler_store
+  class: HandlerAgentPerformanceReviewStore
+  input_model: omnimarket.models.agent_performance_review.model_agent_performance_review_store_entry.ModelAgentPerformanceReviewStoreRequest
+  output_model: omnimarket.models.agent_performance_review.model_agent_performance_review_store_entry.ModelAgentPerformanceReviewStoreResult
+dependency_ownership:
+  overlay: The local APR composition supplies the store settings.
+  clock: The local APR composition provides ProtocolClock through the contract binding.
+protocol_dependencies:
+  - name: CLK
+    protocol: omnibase_spi.protocols.core.protocol_clock:ProtocolClock
+    bind_as: clock
+    required: true
+runtime:
+  build: omnimarket.nodes.node_agent_performance_review_store_effect.runtime_agent_performance_review_store:build_handler
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: The local start and finish orchestrator handlers invoke the store handler in process.
+  on_demand:
+    command: onex performance-review, which builds the handler in process for the local start and finish flows
+    owner: OmniNode Platform Team
+metadata:
+  transport_type: local
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 30000

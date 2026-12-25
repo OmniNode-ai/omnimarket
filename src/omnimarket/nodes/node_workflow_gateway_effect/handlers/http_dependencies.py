@@ -26,11 +26,19 @@ from omnimarket.handlers.edge_bearer_jwt_identity import (
     BearerJwtTenantIdentity,
     JwksSigningKeyProvider,
 )
+from omnimarket.handlers.lazy_kafka_bus_provider import LazyKafkaBusProvider
 from omnimarket.handlers.node_overlay_reader import (
     OVERLAY_ROOTS_ENV,
     NodeOverlayError,
     NodeOverlayNotFoundError,
     load_structured_overlay,
+)
+from omnimarket.nodes.node_workflow_gateway_effect.container.container_workflow_gateway import (
+    build_tenant_key_register,
+    build_workflow_contracts_read,
+    build_workflow_receipt_read,
+    build_workflow_status_read,
+    build_workflow_submit,
 )
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.adapters_memory import (
     InProcessTokenBucketLimiter,
@@ -54,7 +62,7 @@ from omnimarket.nodes.node_workflow_gateway_effect.handlers.handler_workflow_sub
     HandlerWorkflowSubmit,
 )
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.identity_api_key_postgres import (
-    PostgresApiKeyTenantIdentity,
+    DeferredApiKeyTenantIdentity,
 )
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.publisher_bus import (
     KafkaWorkflowPublisher,
@@ -218,14 +226,16 @@ class OverlayWorkflowGatewayDependencies:
             clock=lambda: datetime.now(UTC),
         )
         publisher = KafkaWorkflowPublisher(
-            bootstrap_servers_env=config["broker"]["bootstrap_servers_env"],
+            bus_provider=LazyKafkaBusProvider(
+                bootstrap_servers_env=config["broker"]["bootstrap_servers_env"]
+            ),
             timeout_seconds=overlay.publish_timeout_seconds,
         )
         identity = CompositeCallerIdentity(
             bearer=BearerJwtTenantIdentity(
                 overlay.identity, JwksSigningKeyProvider(overlay.identity)
             ),
-            api_key=PostgresApiKeyTenantIdentity(
+            api_key=DeferredApiKeyTenantIdentity(
                 pool=pool, header=overlay.api_key.header, prefix=overlay.api_key.prefix
             ),
             api_key_header=overlay.api_key.header,
@@ -239,7 +249,7 @@ class OverlayWorkflowGatewayDependencies:
         return WorkflowGatewayDependencies(
             identity=identity,
             api_key_header=overlay.api_key.header,
-            submit=HandlerWorkflowSubmit(
+            submit=build_workflow_submit(
                 catalog=catalog,
                 store=store,
                 publisher=publisher,
@@ -248,12 +258,12 @@ class OverlayWorkflowGatewayDependencies:
                 clock=lambda: datetime.now(UTC),
                 new_uuid=uuid4,
             ),
-            status=HandlerWorkflowStatusRead(store=store),
-            receipt=HandlerWorkflowReceiptRead(store=store),
-            contracts=HandlerWorkflowContractsRead(catalog=catalog),
+            status=build_workflow_status_read(store=store),
+            receipt=build_workflow_receipt_read(store=store),
+            contracts=build_workflow_contracts_read(catalog=catalog),
             max_body_bytes=int(config["http"]["max_body_bytes"]),
             # No injected store or bus: the intake builds its own, with its writer identity.
-            tenant_keys=HandlerTenantKeyRegister(),
+            tenant_keys=build_tenant_key_register(),
             closers=(publisher.close, pool.close),
         )
 

@@ -5,7 +5,7 @@
 The unit passes ``--omni-home`` and ``--state-dir`` and declares ``ONEX_LEDGER_BUS_READ_COMMAND`` (how MSG rows are read from the
 ledger of record over the bus), ``ONEX_LANE_DISPATCH_BUS_APPEND`` (the bus publisher command rows are written through),
 ``ONEX_LEDGER_HOST_NAME``, ``ONEX_LANE_DISPATCH_PARENT`` and ``ONEX_LANE_DISPATCH_PLUGIN_ROOT`` (the omni plugin's root, where the runner and the lane-brief skill live). Exit 0: every request this tick took was placed.
-Exit 1: a placement failed or no host admitted a lane. Exit 3: the unit supplies no read or append command.
+Exit 1: a placement failed or no host admitted a lane. Exit 3: the unit supplies no read or append command, or the first word of either is not an executable file on this host.
 """
 
 from __future__ import annotations
@@ -46,7 +46,8 @@ NOMINAL_LEDGER = ".onex_state/ledger-mirror/host-ledger-mirror.md"
 RUNNER_RELATIVE = "skills/remote-lane/scripts/onex_remote_lane.py"
 READ_COMMAND_ENV = "ONEX_LEDGER_BUS_READ_COMMAND"
 APPEND_COMMAND_ENV = "ONEX_LANE_DISPATCH_BUS_APPEND"
-READ_TIMEOUT_SECONDS = 25.0
+# Measured on a loaded lab host (OMN-26412): one page of the 24 h MSG read took 70.4 s while the host load was 12; 25 s timed it out.
+READ_TIMEOUT_SECONDS = 120.0
 WINDOW_SECONDS = 86400
 MAX_PAGES = 10
 PAGE_SIZE = 200
@@ -99,6 +100,20 @@ def main(argv: list[str] | None = None) -> int:
             json.dumps({"ran_at": ran_at, "exit_code": 3, "indeterminate": message}),
         )
         return 3
+    for env_name, command in (
+        (READ_COMMAND_ENV, read_command),
+        (APPEND_COMMAND_ENV, append_command),
+    ):
+        if not (os.path.isfile(command[0]) and os.access(command[0], os.X_OK)):
+            message = f"{env_name} names {command[0]}, which is not an executable file on this host: the unit declares an interpreter this host does not provision"
+            sys.stderr.write(f"INDETERMINATE: {message}\n")
+            _write_atomically(
+                args.state_dir / "last-run.json",
+                json.dumps(
+                    {"ran_at": ran_at, "exit_code": 3, "indeterminate": message}
+                ),
+            )
+            return 3
     plugin_root = Path(os.environ[PLUGIN_ROOT_ENV])
     ledger = args.registry_root / NOMINAL_LEDGER
     handler = HandlerLaneDispatchIntake(

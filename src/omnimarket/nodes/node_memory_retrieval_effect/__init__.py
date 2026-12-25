@@ -9,14 +9,12 @@ memory DTO imports are compatibility shims to canonical omnimemory models.
 """
 
 from omnimarket.nodes.node_memory_retrieval_effect.models import (
-    ModelHandlerMemoryRetrievalConfig,
     ModelMemoryRetrievalRequest,
     ModelMemoryRetrievalResponse,
     ModelSearchResult,
 )
 
 __all__ = [
-    "ModelHandlerMemoryRetrievalConfig",
     "ModelMemoryRetrievalRequest",
     "ModelMemoryRetrievalResponse",
     "ModelSearchResult",

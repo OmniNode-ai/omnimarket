@@ -14,6 +14,16 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
+class ModelMemoryHolder:
+    """One process group the probe read holding memory on a host: its owner kind (``lab-stack``, ``lane-worker`` or
+    ``other``), its name and its resident size in MB (OMN-27121)."""
+
+    kind: str
+    name: str
+    rss_mb: float
+
+
+@dataclass(frozen=True)
 class ModelHostPoolReading:
     """One declared host's pool read, from the probe's own fields (landing_placement's ``Reading``)."""
 
@@ -29,3 +39,6 @@ class ModelHostPoolReading:
     swap_out_kb_s: float | None = None
     mem_psi_avg60: float | None = None
     mem_pressure: int | None = None
+    mem_holders: tuple[
+        ModelMemoryHolder, ...
+    ] = ()  # the largest memory holders the probe read, if it read any

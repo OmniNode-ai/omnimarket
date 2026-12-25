@@ -28,6 +28,23 @@ emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
+context:
+  ac_binding_provenance:
+    dod-omn23867-ac1:
+    - label: AC1
+      criterion_hash: d7319b1e7f2c9d115fe6129cb2260ab9b0df5889a5d0c0d4aa7b922afbe0251e
+      proposed_by: lane=dod-closeout-bind-2026-12-01T1745Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-12-01T1745Z-c1
+    dod-omn23867-ac2-accepted-20261202t0545z:
+    - label: AC2
+      criterion_hash: d0bb8d04e31fc4d608e6365c8e8329edf4d1a671d5dd3918c8b5b89799b0ae4a
+      proposed_by: lane=dod-closeout-bind-2026-12-02T0545Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-12-02T0545Z-c1
+    dod-omn23867-ac4-accepted-20261202t0545z:
+    - label: AC4
+      criterion_hash: d6eec9ac98bb1618ac1e205f8dd1e864c06011c7b51788661e2dc617965df7fa
+      proposed_by: lane=dod-closeout-bind-2026-12-02T0545Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-12-02T0545Z-c1
 dod_evidence:
 - id: dod-omn23867-ac1
   description: 'AC1 is the typed commands: a docker class prune, the entry commands, the typed refusals of an undeclared host or class, and no scheduler in the node.'
@@ -81,4 +98,31 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23867 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_storage_effect tests/chains/host_disk/test_chain_host_disk_effect.py -q --no-cov
+    cwd: .
+- id: dod-omn23867-ac1-accept
+  description: 'AC1 acceptance by a second lane: the typed disk command suite passes at this PR''s head, run with the file selected by node id so the check differs from the merged item.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_storage_effect/test_typed_disk_commands.py -q -n 0 -p no:randomly --no-cov -rA
+    cwd: .
+- id: dod-omn23867-ac2-accepted-20261202t0545z
+  description: 'AC2 accepted binding: the live safety module, five tests (real holder processes, a real leased worktree, symlink, relative and .. entries refused, free entries removed); 5 passed on lab host h051 at dev 3eb107b5e6, and the module does not collect with the merged fix (46f858fac4) reverted.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_storage_effect/test_disk_command_safety_live.py -q --no-cov
+    cwd: .
+- id: dod-omn23867-ac4-accepted-20261202t0545z
+  description: 'AC4 accepted binding: the failing-control module, five tests (intact build passes; removed root, in-use and lease checks and a dropped typed result each turn their scenario red); 5 passed on lab host h051 at dev 3eb107b5e6, and the module does not collect with the merged fix (46f858fac4) reverted.'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_storage_effect/test_disk_command_controls.py -q --no-cov
     cwd: .

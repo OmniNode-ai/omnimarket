@@ -25,5 +25,10 @@ class NodeCauseTicketUnresolvedEffect:
         from .container.container_cause_ticket_unresolved_effect import (
             build_handler_cause_ticket_unresolved,
         )
+        from .handler import overlay_standing_tickets
 
+        if not request.standing_tickets:
+            request = request.model_copy(
+                update={"standing_tickets": overlay_standing_tickets()}
+            )
         return build_handler_cause_ticket_unresolved().handle(request)

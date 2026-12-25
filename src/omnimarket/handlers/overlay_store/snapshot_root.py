@@ -12,6 +12,7 @@ written by rename; the hash shows whether a reader caught a mismatched pair.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import tempfile
 from collections.abc import Mapping
@@ -58,7 +59,7 @@ def render_document(document: Mapping[str, JsonValue]) -> bytes:
     ).encode("utf-8")
 
 
-def _write_atomic(path: Path, payload: bytes) -> None:
+def write_atomic(path: Path, payload: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
@@ -77,6 +78,10 @@ class FileOverlaySnapshot:
 
     def __init__(self, root: Path) -> None:
         self._root = root
+
+    @property
+    def root(self) -> Path:
+        return self._root
 
     def path_of(self, overlay_id: str) -> Path:
         return self._root / overlay_id / OVERLAY_FILE_NAME
@@ -97,12 +102,35 @@ class FileOverlaySnapshot:
             loaded_at=loaded.loaded_at,
             written_at=written_at,
         )
-        _write_atomic(self.path_of(loaded.overlay_id), payload)
-        _write_atomic(
+        write_atomic(self.path_of(loaded.overlay_id), payload)
+        write_atomic(
             self._stamp_of(loaded.overlay_id),
             stamp.model_dump_json(indent=2).encode("utf-8"),
         )
+        # Beside the stamp, not in it: a reader of an earlier version refuses a stamp with a field it does not know.
+        write_atomic(
+            self._revision_of(loaded.overlay_id),
+            json.dumps({"digest": stamp.digest, "revision": loaded.revision}).encode(
+                "utf-8"
+            ),
+        )
         return stamp
+
+    def _revision_of(self, overlay_id: str) -> Path:
+        path = self.path_of(overlay_id)
+        return path.with_name(path.name + ".revision.json")
+
+    def read_revision(self, overlay_id: str) -> int | None:
+        """The store revision the snapshot holds; ``None`` when it is not recorded for the document held."""
+        try:
+            held = json.loads(self._revision_of(overlay_id).read_bytes())
+            digest = self.read_stamp(overlay_id).digest
+        except (OSError, ValueError, OverlaySnapshotError):
+            return None
+        if not isinstance(held, dict) or held.get("digest") != digest:
+            return None
+        revision = held.get("revision")
+        return revision if isinstance(revision, int) and revision > 0 else None
 
     def read_stamp(self, overlay_id: str) -> ModelOverlaySnapshotStamp:
         """The stamp, once the file on disk is shown to be what it describes."""

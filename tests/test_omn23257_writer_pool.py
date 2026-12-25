@@ -64,7 +64,7 @@ class _Connection:
         self._pool.owner.fetches += 1
         if self._pool.gate is not None:
             await asyncio.to_thread(self._pool.gate.wait)
-        return self._pool.rows_for(query, self._pool.owner.fetches)
+        return self._pool.rows_for(query, self._pool.owner.fetches, params)
 
 
 class _Acquire:
@@ -91,7 +91,17 @@ class _FakePool:
         self.event_ids: tuple[Any, ...] = ()
         self.visible_after = 0
 
-    def rows_for(self, query: str, nth: int) -> list[dict[str, Any]]:
+    def rows_for(
+        self, query: str, nth: int, params: tuple[Any, ...] = ()
+    ) -> list[dict[str, Any]]:
+        # The hook writer's batch statements take one jsonb document of rows.
+        if "jsonb_populate_recordset" in query:
+            return [
+                {**row, "event_inserted": True, "parent_resolution": "main"}
+                for row in json.loads(params[0])
+            ]
+        if "unnest(" in query:
+            return []
         if (
             "omninode_internal.claude_hook_events" in query
             and "event_id = any" in query
@@ -331,20 +341,28 @@ def test_writer_pool_failure_exhausted_pool_raises_typed_without_new_pool(
         min_size=1, max_size=2, acquire_timeout_seconds=0.3, command_timeout_seconds=5
     )
     writer = _hook_writer(pool_settings=settings)
+    holding = threading.Semaphore(0)
+
+    async def hold_a_connection() -> str:
+        holding.release()
+        await asyncio.to_thread(gate.wait)
+        return "released"
+
     try:
         with ThreadPoolExecutor(max_workers=3) as executor:
-            held = [executor.submit(writer.handle, _hook_message(i)) for i in range(2)]
-            while fake.opened == [] or fake.opened[0].in_use < 2:
-                threading.Event().wait(0.01)
+            # Messages in flight are written as one batch on one connection, so
+            # two other users of the pool hold its two connections instead.
+            held = [
+                executor.submit(writer._pool_host.run, lambda _db: hold_a_connection())
+                for _ in range(2)
+            ]
+            assert holding.acquire(timeout=10)
+            assert holding.acquire(timeout=10)
             with pytest.raises(WriterPoolExhaustedError):
                 writer.handle(_hook_message(9))
             gate.set()
-            assert [future.result()["rows_upserted"] >= 1 for future in held] == [
-                True,
-                True,
-            ]
+            assert [future.result() for future in held] == ["released", "released"]
         assert len(fake.opened) == 1
-        assert fake.opened[0].peak_in_use == 2
     finally:
         gate.set()
         writer.close_pool()

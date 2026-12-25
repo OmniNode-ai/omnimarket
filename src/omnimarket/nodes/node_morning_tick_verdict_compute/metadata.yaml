@@ -1,0 +1,22 @@
+name: node_morning_tick_verdict_compute
+version: "0.1.0"
+description: "Morning tick verdict: the pure phase, exit and notice of one fire from its declared reader"
+omnibase_core_compat: ">=0.47.31,<0.48.0"
+entry_points:
+  onex.nodes:
+    node_morning_tick_verdict_compute: "omnimarket.nodes.node_morning_tick_verdict_compute"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: read_only
+dependencies: []
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["compute", "morning-workflows", "pure"]
+pack: "operator_tooling"
+display_name: "Morning Tick Verdict"
+node_role: "compute"
