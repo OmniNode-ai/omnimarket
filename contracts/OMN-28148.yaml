@@ -35,6 +35,17 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_hand_back_omn28148.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn28148-hand-back-needs-a-redelivering-bus"
+    description: >-
+      On a bus without the module that delivers a cancelled delivery again, an interrupted run keeps the typed
+      runtime_shutdown ending and nothing is handed back, so no run is left without a terminal.
+    source: "manual"
+    binds_ac: ["AC7"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_hand_back_omn28148.py -q --no-cov -p no:randomly -k a_bus_that_drops"
+        cwd: "."
   - id: "dod-omn28148-hand-back-integration-proof"
     description: >-
       On a lab host, at the pushed sha, the delegate-skill node's tests run through the lab work unit. It binds no

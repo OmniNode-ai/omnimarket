@@ -10,13 +10,19 @@ The claim store here is the real one over SQLite, the file standing for the
 store both processes read. The workflow stand-in lives outside either process,
 as the delegation workflow's own state does: it makes one model call per
 correlation and absorbs a repeated request.
+
+Whether the installed bus delivers a cancelled delivery again is stood in
+through ``sys.modules``, so every case reads the same whatever bus the test
+environment has installed.
 """
 
 from __future__ import annotations
 
 import asyncio
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -59,6 +65,14 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_delegation_cla
 from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
 
 pytestmark = pytest.mark.unit
+
+# The bus module that delivers a cancelled delivery again (omnibase_infra#6923).
+_SETTLER = "omnibase_infra.models.event_bus.model_failed_delivery_settler"
+
+
+@pytest.fixture(autouse=True)
+def _bus_that_delivers_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, _SETTLER, ModuleType(_SETTLER))
 
 
 class _Workflow:
@@ -123,7 +137,8 @@ async def _until(predicate: Any) -> None:
         while not predicate():
             await asyncio.sleep(0.01)
 
-    await asyncio.wait_for(_wait(), timeout=10)
+    # A hang bound, not a speed check: twelve claims on a loaded runner take over 10 s.
+    await asyncio.wait_for(_wait(), timeout=45)
 
 
 async def _stop_mid_run(
@@ -329,3 +344,22 @@ async def test_a_claim_store_inside_the_runtime_keeps_the_typed_ending(
     assert isinstance(terminal, ModelDelegateSkillFailed)
     assert terminal.terminal_failure_cause is not None
     assert terminal.terminal_failure_cause.value == "runtime_shutdown"
+
+
+@pytest.mark.asyncio
+async def test_a_bus_that_drops_a_cancelled_delivery_keeps_the_typed_ending(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Handed back on such a bus, a run would get no terminal at all."""
+    monkeypatch.setitem(sys.modules, _SETTLER, None)
+    request, delivery_id, task = await _stop_mid_run(tmp_path, _Workflow())
+    assert not task.cancelled()
+    terminal = task.result()
+    assert isinstance(terminal, ModelDelegateSkillFailed)
+    assert terminal.terminal_failure_cause is not None
+    assert terminal.terminal_failure_cause.value == "runtime_shutdown"
+    port = _claims(tmp_path / "claims.sqlite")
+    assert (
+        port.hand_backs(delivery_id=delivery_id, correlation_id=request.correlation_id)
+        == 0
+    )

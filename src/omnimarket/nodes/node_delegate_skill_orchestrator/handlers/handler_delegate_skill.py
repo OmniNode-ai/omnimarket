@@ -154,6 +154,7 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_delegation_cla
     ProtocolDelegationCorrelationGuardPort,
     ProtocolDelegationHandBackPort,
     ProtocolDelegationIdempotencyPort,
+    bus_redelivers_cancelled_delivery,
     failed_delivery_redelivers,
     request_input_identity,
 )
@@ -2217,13 +2218,14 @@ class HandlerDelegateSkill:
     ) -> bool:
         """Whether a second take of this run would repeat nothing (OMN-28148).
 
-        The claim must outlive the process, the contract must allow a second
-        delivery, and the run must go through the delegation workflow, which
+        The claim must outlive the process, the installed bus must deliver a
+        cancelled delivery again, the contract must allow a second delivery, and the run must go through the delegation workflow, which
         absorbs a repeated request for a correlation it already holds. A harness
         run has no such record: a second take would start the harness again.
         """
         return (
             port.survives_process
+            and bus_redelivers_cancelled_delivery()
             and failed_delivery_redelivers()
             and self._harness_route(request.backend_id) is None
         )
@@ -2262,24 +2264,13 @@ class HandlerDelegateSkill:
                 input_identity=request_input_identity(request),
             )
             if other is not None:
-                return ModelDelegateSkillFailed(
-                    status="failed",
-                    prompt_text=request.prompt,
-                    correlation_id=request.correlation_id,
-                    task_type=request.task_type,
-                    tenant_id=_request_tenant_id(request),
-                    provenance=request.provenance,
-                    error_message=(
-                        "correlation_reused_by_different_command: "
-                        f"command_id={other} holds this correlation with "
-                        "different content, so no rung was run; issue the "
-                        "command on a new correlation_id"
-                    ),
-                    terminal_failure_cause=(
-                        EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
-                    ),
-                    attempts_count=0,
-                    command_id=delivery_id,
+                return _refused_reuse(
+                    request,
+                    delivery_id,
+                    "correlation_reused_by_different_command: "
+                    f"command_id={other} holds this correlation with "
+                    "different content, so no rung was run; issue the "
+                    "command on a new correlation_id",
                 )
 
         context = _request_reap_context(request)
@@ -2288,6 +2279,16 @@ class HandlerDelegateSkill:
             correlation_id=request.correlation_id,
             reap_context=context,
         )
+        # OMN-27774: the delivery id is the replay key, so it must not answer
+        # different content. The first command keeps its terminal slot.
+        if outcome.content_conflict:
+            return _refused_reuse(
+                request,
+                delivery_id,
+                "delivery_id_reused_by_different_command: "
+                f"delivery_id={delivery_id} already holds different content, "
+                "so no rung was run; publish the command as a new message",
+            )
         hand_backs = port if isinstance(port, ProtocolDelegationHandBackPort) else None
         resumed: ModelDelegationHandBack | None = None
         if (
@@ -2349,6 +2350,26 @@ class HandlerDelegateSkill:
             # second terminal for the command.
             return None
         return terminal
+
+
+def _refused_reuse(
+    request: ModelDelegateSkillRequest, delivery_id: UUID, error_message: str
+) -> ModelDelegateSkillFailed:
+    """The typed terminal for an identifier reused by a different command."""
+    return ModelDelegateSkillFailed(
+        status="failed",
+        prompt_text=request.prompt,
+        correlation_id=request.correlation_id,
+        task_type=request.task_type,
+        tenant_id=_request_tenant_id(request),
+        provenance=request.provenance,
+        error_message=error_message,
+        terminal_failure_cause=(
+            EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
+        ),
+        attempts_count=0,
+        command_id=delivery_id,
+    )
 
 
 def _hand_back_of(
