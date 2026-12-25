@@ -55,6 +55,13 @@ handler_routing:
         name: ModelPrMergedEvent
         module: omnimarket.events.github
 
+# OMN-21504: under a dispatch budget, this many dod_evidence items run at once.
+# The settings-store record of overlay_id replaces the default; a hosted runner
+# with no store uses the default.
+check_concurrency:
+  overlay_id: node_dod_verify_check_concurrency
+  max_concurrent_items: 4
+
 descriptor:
   node_archetype: compute
   purity: pure

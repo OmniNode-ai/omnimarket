@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import atexit
 import contextlib
+import copy
 import glob
 import hashlib
 import importlib.util
@@ -31,8 +32,10 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any, Final, cast
 from uuid import UUID, uuid4
@@ -154,6 +157,11 @@ from omnimarket.nodes.node_dod_verify.services.behavior_check_execution import (
     scrub_broker_environment,
     scrub_database_environment,
 )
+from omnimarket.nodes.node_dod_verify.services.check_concurrency import (
+    KeyedLocks,
+    load_check_concurrency,
+    run_in_order,
+)
 from omnimarket.nodes.node_dod_verify.services.check_proof_class import (
     classify_check,
     classify_item_checks,
@@ -175,6 +183,7 @@ from omnimarket.nodes.node_dod_verify.services.criteria_drift import (
 from omnimarket.nodes.node_dod_verify.services.dispatch_budget import (
     DISPATCH_BUDGET_MARKER,
     budget_exhausted,
+    budget_is_open,
     clamp_to_budget,
 )
 from omnimarket.nodes.node_dod_verify.services.dispatch_budget import (
@@ -2492,7 +2501,13 @@ class EvidenceCollector:
         # collector's own lock-exact environments.
         self._must_fail_runner = must_fail_runner
         # OMN-20768: the directory of the local ``gh`` shim, made on first use.
-        self._gh_shim_dir: Path | None = None
+        # A list so the per-item copies of a concurrent run share one directory.
+        self._gh_shim_dirs: list[Path] = []
+        # OMN-21504: items run side by side under a dispatch budget, so the
+        # per-run memos below are each built behind a lock.
+        self._build_lock = threading.RLock()
+        self._clone_lock = threading.RLock()
+        self._outcome_locks = KeyedLocks()
         # OMN-20858: reads the live ticket whose criteria the contract is pinned
         # to. None means the Linear effect, built on first use.
         self._ticket_reader = ticket_reader
@@ -3269,21 +3284,22 @@ class EvidenceCollector:
                 )
 
         # Phase 1 — execute everything that is neither malformed nor a target.
-        executed: dict[int, list[ModelEvidenceCheckResult]] = {}
-        for index, item in enumerate(dod_items):
-            if index in supersession.malformed or index in unrepresentable:
-                continue
-            if index < declared_count and (id_at[index] or None) in target_ids:
-                continue
-            executed[index] = self._execute_item_in_phase(
-                item,
-                ticket_id,
-                path,
-                index,
-                execution_audience,
-                goal_id,
-                contract_schema_version,
-            )
+        phase_one = [
+            index
+            for index in range(len(dod_items))
+            if index not in supersession.malformed
+            and index not in unrepresentable
+            and not (index < declared_count and (id_at[index] or None) in target_ids)
+        ]
+        executed = self._execute_items(
+            dod_items,
+            phase_one,
+            ticket_id,
+            path,
+            execution_audience,
+            goal_id,
+            contract_schema_version,
+        )
 
         # Phase 2 — an edge takes effect only if the item that ultimately
         # carries the verdict proved something in its own right.
@@ -4004,6 +4020,63 @@ class EvidenceCollector:
         except GatePhaseBoundExceeded as exc:
             self._gate_ended = exc
             return [self._gate_phase_result(label, description, started=True)]
+
+    def _execute_items(
+        self,
+        dod_items: list[Any],
+        indices: list[int],
+        ticket_id: str,
+        path: Path | None,
+        execution_audience: EnumDodVerifyExecutionAudience,
+        goal_id: UUID | None,
+        contract_schema_version: str | None,
+    ) -> dict[int, list[ModelEvidenceCheckResult]]:
+        """Execute the items at ``indices``, side by side under a dispatch budget.
+
+        OMN-21504: run one at a time, a large contract outlasts its budget and
+        its later checks are never run. A hosted run with an open budget runs
+        the declared number of items at once, each on its own copy of this
+        collector so the per-item state stays its own. Every other run (the
+        local Done gate, the closer sweeps without a budget) stays serial.
+        """
+
+        def run(
+            collector: EvidenceCollector, index: int
+        ) -> list[ModelEvidenceCheckResult]:
+            return collector._execute_item_in_phase(
+                dod_items[index],
+                ticket_id,
+                path,
+                index,
+                execution_audience,
+                goal_id,
+                contract_schema_version,
+            )
+
+        workers: int | None = None
+        if (
+            budget_is_open()
+            and execution_audience is EnumDodVerifyExecutionAudience.HOSTED
+        ):
+            own_contract = self._load_yaml(_CONTRACT_PATH)
+            if own_contract is None:
+                raise ValueError(
+                    f"unreadable node contract: {self.contract_load_error}"
+                )
+            workers = load_check_concurrency(own_contract).max_concurrent_items
+        if workers is None or len(indices) <= 1:
+            return {index: run(self, index) for index in indices}
+
+        copies = [copy.copy(self) for _ in indices]
+        groups = run_in_order(
+            [partial(run, c, i) for c, i in zip(copies, indices, strict=True)],
+            workers,
+        )
+        # In declaration order, so the first lookup failure is the same one a
+        # serial run would have kept.
+        for item_copy in copies:
+            self._record_lookup_failure(item_copy.lookup_failure_code)
+        return dict(zip(indices, groups, strict=True))
 
     def _read_disposition_receipts(
         self,
@@ -6239,12 +6312,13 @@ class EvidenceCollector:
         # same run. Re-read its HEAD when an exact deployment pin is required.
         if env_flag(_REQUIRE_EXACT_PRODUCT_CLONE_PIN_ENV, safe_default=False):
             return self._compute_product_clone_resolution(run_cwd)
-        cached = self._product_clone_cache.get(run_cwd)
-        if cached is not None:
-            return cached
-        resolution = self._compute_product_clone_resolution(run_cwd)
-        self._product_clone_cache[run_cwd] = resolution
-        return resolution
+        with self._clone_lock:
+            cached = self._product_clone_cache.get(run_cwd)
+            if cached is not None:
+                return cached
+            resolution = self._compute_product_clone_resolution(run_cwd)
+            self._product_clone_cache[run_cwd] = resolution
+            return resolution
 
     def _compute_product_clone_resolution(
         self, run_cwd: str
@@ -6709,6 +6783,13 @@ class EvidenceCollector:
     def _ensure_hermetic_uv_env(
         self, project_root: Path
     ) -> tuple[Path | None, str | None]:
+        """One build per project, however many items ask at once."""
+        with self._build_lock:
+            return self._ensure_hermetic_uv_env_locked(project_root)
+
+    def _ensure_hermetic_uv_env_locked(
+        self, project_root: Path
+    ) -> tuple[Path | None, str | None]:
         """Build (once) a lock-exact uv environment for ``project_root``.
 
         ``uv sync --frozen`` in EXACT mode: it installs precisely what
@@ -6839,6 +6920,13 @@ class EvidenceCollector:
         return result
 
     def _ensure_hermetic_node_env(
+        self, project_root: Path
+    ) -> tuple[Path | None, str | None]:
+        """One build per project, however many items ask at once."""
+        with self._build_lock:
+            return self._ensure_hermetic_node_env_locked(project_root)
+
+    def _ensure_hermetic_node_env_locked(
         self, project_root: Path
     ) -> tuple[Path | None, str | None]:
         """Build (once) a lock-exact staged tree for a JS ``project_root``.
@@ -7436,23 +7524,36 @@ class EvidenceCollector:
                 # every call and would defeat the memo.
                 max(_check_timeout_s(), proof_ceiling_s or 0.0),
             )
+        if outcome_key is None:
+            return self._execute_command_check(
+                cmd_str, run_cwd, run_env, timeout_s, interpreter_routed
+            )
+        # One run per shared command: a second item waits for the first's result.
+        with self._outcome_locks.get(outcome_key):
             remembered = self._command_outcomes.get(outcome_key)
             if remembered is not None:
                 ok, message, failure, budget_exceeded = remembered
                 self._last_command_failure = failure
                 self._last_check_budget_exceeded = budget_exceeded
                 return ok, message
-        outcome = self._execute_command_check(
-            cmd_str, run_cwd, run_env, timeout_s, interpreter_routed
-        )
-        if outcome_key is not None and not budget_exhausted():
-            self._command_outcomes[outcome_key] = (
-                outcome[0],
-                outcome[1],
-                self._last_command_failure,
-                self._last_check_budget_exceeded,
+            if budget_exhausted():
+                self._last_check_budget_exceeded = True
+                return False, dispatch_budget_exhausted_message()
+            outcome = self._execute_command_check(
+                cmd_str,
+                run_cwd,
+                run_env,
+                clamp_to_budget(timeout_s),
+                interpreter_routed,
             )
-        return outcome
+            if not budget_exhausted():
+                self._command_outcomes[outcome_key] = (
+                    outcome[0],
+                    outcome[1],
+                    self._last_command_failure,
+                    self._last_check_budget_exceeded,
+                )
+            return outcome
 
     def _execute_command_check(
         self,
@@ -7520,16 +7621,18 @@ class EvidenceCollector:
         ``REAL_GH_ENV`` for every invocation the shim does not answer.
         """
         out = dict(env if env is not None else os.environ)
-        if self._gh_shim_dir is None:
-            shim_dir = Path(tempfile.mkdtemp(prefix="dod-verify-gh-"))
-            install_gh_shim(shim_dir)
-            atexit.register(shutil.rmtree, shim_dir, True)
-            self._gh_shim_dir = shim_dir
+        with self._build_lock:
+            if not self._gh_shim_dirs:
+                shim_dir = Path(tempfile.mkdtemp(prefix="dod-verify-gh-"))
+                install_gh_shim(shim_dir)
+                atexit.register(shutil.rmtree, shim_dir, True)
+                self._gh_shim_dirs.append(shim_dir)
+        gh_shim_dir = self._gh_shim_dirs[0]
         real_gh = shutil.which("gh", path=out.get("PATH"))
         if real_gh:
             out[REAL_GH_ENV] = real_gh
-        out[SCM_CACHE_DIR_ENV] = str(self._gh_shim_dir)
-        out["PATH"] = os.pathsep.join([str(self._gh_shim_dir), out.get("PATH", "")])
+        out[SCM_CACHE_DIR_ENV] = str(gh_shim_dir)
+        out["PATH"] = os.pathsep.join([str(gh_shim_dir), out.get("PATH", "")])
         return out
 
     def _run_released_check(self, check: dict[str, Any]) -> tuple[bool, str]:
