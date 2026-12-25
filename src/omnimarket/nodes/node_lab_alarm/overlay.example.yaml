@@ -106,6 +106,19 @@ hygiene_last_run_stale:
     persist_runs: 1
     streak_path: .onex_state/lab-alarm/hygiene-last-run-stale-streaks.json
 
+# The delegation queue-wait condition. Needed by the delegation-queue-wait verbs only. A delegation receipt
+# modified inside the window alarms when it waited longer than queue_wait_above_ms for a handler and then ran for
+# less than execution_below_ms. An optional pickup_wait block (window_seconds, wait_above_ms, share_above,
+# timeout_seconds, tenant; all required) adds the share of every machine's runs that waited too long; without it that reading
+# says it has no bound. Its values are held in the settings store and are not repeated here. The two bounds sit far from the measured controls: a breach at
+# 244799 ms wait against 9728 ms run, and healthy waits of 51 to 552 ms. In 5380 receipts of one host that carried
+# both figures, the median wait was 501 ms and the 90th percentile 4608 ms; 28 were past both bounds.
+delegation_queue_wait:
+  runs_dir: $OMNI_HOME/.onex_state/runs
+  recent_window_seconds: 900
+  queue_wait_above_ms: 30000
+  execution_below_ms: 10000
+
 # The dev-tag heartbeat condition (OMN-24400). Needed by the dev-tag-heartbeat verbs only; the other verbs run without it.
 # The deploy agent re-reads every followed repository each minute and publishes a beat every 15 minutes, so the alarm script's
 # 30 minute bound (two publish periods) is held here as data. A repository alarms only after persist_runs consecutive
@@ -498,6 +511,22 @@ condition_schedules:
   hygiene-last-run-stale:
     unit_name: example-lab-alarm-hygiene-last-run-stale
     launchd_label: example.lab-alarm-hygiene-last-run-stale
+    state_directory: .onex_state/lab-alarm
+    interval_seconds: 300
+    timeout_seconds: 120
+    hosts:
+      - name: example-mac
+        scheduler: launchd
+        venv: examplepkg/.venv
+        environment:
+          EXAMPLE_SETTING: $OMNI_HOME/example
+      - name: example-linux
+        scheduler: systemd-user
+        venv: examplepkg/.venv
+        environment: {}
+  delegation-queue-wait:
+    unit_name: example-lab-alarm-delegation-queue-wait
+    launchd_label: example.lab-alarm-delegation-queue-wait
     state_directory: .onex_state/lab-alarm
     interval_seconds: 300
     timeout_seconds: 120

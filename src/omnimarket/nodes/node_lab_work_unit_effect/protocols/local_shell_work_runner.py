@@ -243,6 +243,7 @@ class LocalShellLabWorkExecutor:
                 else EnumDelegationTrafficClass.UNCLASSIFIED
             ),
             source_surface=draft.source_surface,
+            code_interface=draft.code_interface,
         )
         request_file = self._root / "requests" / f"{request.work_unit_id}.json"
         request_file.parent.mkdir(parents=True, exist_ok=True)
