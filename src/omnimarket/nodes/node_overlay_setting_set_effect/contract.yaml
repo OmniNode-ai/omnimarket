@@ -608,6 +608,27 @@ settable_settings:
     path: required_local_model
     document_model: "omnimarket.models.overlay_documents.model_delegation_health_overlay:ModelDelegationHealthOverlay"
     first_document: {schema_version: 1}
+  # OMN-18925: the model failure share alarm's bound, window and read limit. Set required_local_model first.
+  - overlay_id: node_delegation_health_compute
+    loader_asserted: false
+    key: model_failure_share_percent
+    path: model_failure_share_percent
+    document_model: "omnimarket.models.overlay_documents.model_delegation_health_overlay:ModelDelegationHealthOverlay"
+  - overlay_id: node_delegation_health_compute
+    loader_asserted: false
+    key: model_failure_min_attempts
+    path: model_failure_min_attempts
+    document_model: "omnimarket.models.overlay_documents.model_delegation_health_overlay:ModelDelegationHealthOverlay"
+  - overlay_id: node_delegation_health_compute
+    loader_asserted: false
+    key: model_failure_window_minutes
+    path: model_failure_window_minutes
+    document_model: "omnimarket.models.overlay_documents.model_delegation_health_overlay:ModelDelegationHealthOverlay"
+  - overlay_id: node_delegation_health_compute
+    loader_asserted: false
+    key: model_failure_row_limit
+    path: model_failure_row_limit
+    document_model: "omnimarket.models.overlay_documents.model_delegation_health_overlay:ModelDelegationHealthOverlay"
   # OMN-24901: the file the prove-running workflow keeps each merge sha it has read in, so a retried read step resumes. Empty (the
   # default) keeps no file. The hosts record is the store's, so a set needs that record; the value is a path and holds no secret.
   - overlay_id: node_prove_running_workflow
@@ -690,16 +711,23 @@ settable_settings:
   # OMN-19998 (RULING 2026-12-10T12:18:31Z): the repository variables the GitHub write node's repo_variable_set / repo_variable_get may
   # touch. The list is operational: a new variable is set here, never added to the overlay file (its bootstrap-only check refuses).
   # An entry may carry its value inline (`value`, no `source`). A set replaces the whole repo_variables block and is validated against
-  # the whole document; the record must exist. The node still refuses a refused name or value marker. No value is a secret.
+  # the whole document; the record must exist. The set refuses a refused name marker, and a refused value marker in an inline value
+  # (OMN-27928); the write node refuses both again. No value is a secret.
   - overlay_id: node_github_repo_write_effect
     key: repo_variables
     path: repo_variables
-    document_model: "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteOverlay"
+    document_model: "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteSettableOverlay"
   # OMN-27927: logins whose comments count as the pull request's own; operational, so a new login is set here, never added to the overlay file.
   - overlay_id: node_github_repo_write_effect
     key: comment_author_logins
     path: comment_author_logins
-    document_model: "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteOverlay"
+    # One whole-document model per overlay (the drift check reads it that way), so this row and lab_parity name the repo_variables row's model.
+    document_model: "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteSettableOverlay"
+  # OMN-18257: where a repository keeps its lab parity manifest; with it pr_create and pr_edit supply the manifest's statements.
+  - overlay_id: node_github_repo_write_effect
+    key: lab_parity
+    path: lab_parity
+    document_model: "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteSettableOverlay"
   # OMN-21947: the work-ledger parity receipt writer's database login (host, database, db_user and the secret store reference of
   # the password). The record holds the reference only, never the password. The writer's required keys have no default, so the value
   # is the whole document, and the first set creates the record.
@@ -710,6 +738,25 @@ settable_settings:
     document_model: "omnimarket.nodes.node_work_ledger_parity_receipt_effect.models.model_parity_receipt:ModelParityReceiptDsnDocument"
     first_document: {}
     whole_document: true
+  # OMN-28366: the database standby alarm's login and limits. The record holds the password's secret NAME, never the secret.
+  # Its required keys have no default, so the first set writes the whole document; a limit is then set alone by its own key.
+  - overlay_id: node_lab_alarm_db_standby
+    loader_asserted: false
+    key: standby
+    path: standby
+    document_model: "omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_db_standby:ModelDbStandbySettings"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_lab_alarm_db_standby
+    loader_asserted: false
+    key: max_behind_bytes
+    path: max_behind_bytes
+    document_model: "omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_db_standby:ModelDbStandbySettings"
+  - overlay_id: node_lab_alarm_db_standby
+    loader_asserted: false
+    key: max_retained_wal_bytes
+    path: max_retained_wal_bytes
+    document_model: "omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_db_standby:ModelDbStandbySettings"
   # OMN-27589: node_branch_deploy_command_effect's settings are no longer settable. It deployed a branch to the Docker dev
   # copy, which is removed; a branch reaches the lab dev namespace through node_lab_rollout_scheduled_effect's branch deploy.
   # OMN-27327: the bus lane of the stability refresh serve tick. The reader lays the store's serve.bus_lane over the file's
@@ -770,6 +817,14 @@ settable_settings:
     key: hosts
     path: hosts
     document_model: "omnimarket.models.model_omnidash_host:ModelOmnidashHostOverlay"
+    first_document: {}
+  # OMN-28278: how long PR polish waits for the answers to its repair requests. It has no default in the repository: without the
+  # record no request is sent and the run says so. A first set creates the record.
+  - overlay_id: node_pr_polish
+    loader_asserted: false
+    key: delegation_answer_wait_seconds
+    path: delegation_answer_wait_seconds
+    document_model: "omnimarket.nodes.node_pr_polish.models.model_repair_request:ModelPrPolishSettings"
     first_document: {}
   # OMN-28078: the address of the projection API that serves pull request state, read by the reading's piece 9 and by `onex pr-state`.
   # Both read it from the store first, so the address moves with one set and no file edit. A first set creates the record. A declared
@@ -1493,6 +1548,14 @@ settable_settings:
     key: model
     path: model
     document_model: "omnimarket.models.overlay_documents.model_own_model_check_overlay:ModelOwnModelCheckOverlay"
+    first_document: {}
+  # OMN-27955: the most the customer-key readiness check may spend on the organisation's provider key in one calendar
+  # month. The check reads it before its model call and refuses while it is absent. Not a secret.
+  - overlay_id: c29_customer_byo_key_check
+    loader_asserted: false
+    key: monthly_spend_limit_usd
+    path: monthly_spend_limit_usd
+    document_model: "omnimarket.models.overlay_documents.model_c29_customer_byo_key_check_overlay:ModelC29CustomerByoKeyCheckOverlay"
     first_document: {}
   - overlay_id: node_c28_check_trigger_effect
     loader_asserted: false

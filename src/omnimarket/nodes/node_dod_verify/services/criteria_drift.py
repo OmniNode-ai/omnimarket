@@ -109,6 +109,7 @@ __all__ = [
     "merge_criteria_pins",
     "rebind_command",
     "rebind_contract",
+    "requirements_by_label",
 ]
 
 
@@ -453,7 +454,7 @@ def _retired_criteria(
     return labels, items
 
 
-def _variants_by_label(description: str) -> dict[str, list[str]]:
+def requirements_by_label(description: str) -> dict[str, list[str]]:
     """Every distinct normalised text per label, in reading order."""
     description = _without_prose_label_lines(description)
     variants: dict[str, list[str]] = {}
@@ -483,7 +484,7 @@ def doubled_labels(description: str) -> tuple[str, ...]:
     """The labels ``description`` carries with more than one text: what ``compare_criteria`` refuses (OMN-28357)."""
     return tuple(
         label
-        for label, texts in _variants_by_label(description).items()
+        for label, texts in requirements_by_label(description).items()
         if len(texts) > 1
     )
 
@@ -497,7 +498,7 @@ def criteria_revision(description: str) -> str:
     """
     lines = sorted(
         f"{label}\t{criterion_hash(text)}"
-        for label, texts in _variants_by_label(description).items()
+        for label, texts in requirements_by_label(description).items()
         for text in texts
     )
     return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
@@ -518,7 +519,7 @@ def compare_criteria(
     """
     description = _without_prose_label_lines(description)
     resolved = criteria_by_label(description)
-    variants = _variants_by_label(description)
+    variants = requirements_by_label(description)
     live_hash = {label: criterion_hash(text) for label, text in resolved.items()}
     by_label: dict[str, list[ModelCriterionPin]] = {}
     for pin in pins.bindings:

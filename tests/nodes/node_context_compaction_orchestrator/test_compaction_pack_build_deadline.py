@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import logging
+import time
 
 import pytest
 from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory
@@ -40,11 +41,10 @@ def _warnings(caplog):
 
 def test_compaction_pack_build_barrier_publish_consumes_reply_budget(deadline_bus):
     clock = _Clock()
-    publish = deadline_bus.publisher
 
     def slow_publish(topic, payload):
         clock.sleep(0.75)
-        publish(topic, payload)
+        deadline_bus.publish_and_await_reply(topic, payload)
 
     result = deadline_bus.handler(
         binding=_binding(), monotonic=clock.monotonic, event_publisher=slow_publish
@@ -52,6 +52,36 @@ def test_compaction_pack_build_barrier_publish_consumes_reply_budget(deadline_bu
     assert result.reply.status == "built"
     assert len(deadline_bus.commands) == 1
     assert deadline_bus.consumer.waits[0][1] == 0.5
+
+
+class _SlowPackOrchestrator(_PackOrchestrator):
+    """Take longer in real time than the reply budget the fake clock leaves."""
+
+    def handle(self, command):
+        time.sleep(0.8)
+        return super().handle(command)
+
+
+@pytest.mark.parametrize(
+    "bus_class",
+    [EventBusInmemory, EventBusSemanticFake],
+    ids=["inmemory", "broker-semantics"],
+)
+def test_compaction_pack_build_barrier_slow_host_reply_still_builds(
+    compaction_bus, bus_class
+):
+    bus = compaction_bus(_SlowPackOrchestrator(), bus_class=bus_class)
+    clock = _Clock()
+
+    def slow_publish(topic, payload):
+        clock.sleep(0.75)
+        bus.publish_and_await_reply(topic, payload)
+
+    result = bus.handler(
+        binding=_binding(), monotonic=clock.monotonic, event_publisher=slow_publish
+    ).handle(_request())
+    assert result.reply.status == "built"
+    assert bus.consumer.waits[0][1] == 0.5
 
 
 @pytest.mark.parametrize("phase", ["publish", "reply"])
