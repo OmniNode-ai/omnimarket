@@ -30,6 +30,7 @@ from omnimarket.models.model_brief_prerequisites import (
 from omnimarket.models.model_repo_commit_checks import (
     ModelRepoCommitChecksRequest,
 )
+from omnimarket.models.model_ticket_io import CRITERION_LINE_RE
 from omnimarket.models.model_umbrella_ticket import (
     ModelUmbrellaTicketRequest,
 )
@@ -39,6 +40,7 @@ from omnimarket.nodes.node_brief_prerequisites_compute.container.container_brief
 from omnimarket.nodes.node_dod_verify.services.ac_delivered_by import (
     contract_delivers,
 )
+from omnimarket.nodes.node_dod_verify.services.criteria_drift import doubled_labels
 from omnimarket.nodes.node_floor_simple_effect.handlers.sources import read_admissions
 from omnimarket.nodes.node_repo_commit_checks_compute.container.container_repo_commit_checks_compute import (
     create_handler_repo_commit_checks,
@@ -46,6 +48,7 @@ from omnimarket.nodes.node_repo_commit_checks_compute.container.container_repo_c
 from omnimarket.nodes.node_umbrella_ticket_compute.container.container_umbrella_ticket_compute import (
     create_handler_umbrella_ticket,
 )
+from omnimarket.occ_contract_pin import canonical_ac_label, item_text
 
 LAB_INPUT_FIX = "inline the content into the brief or the ticket comment, or run the line where it exists"
 _CONTINUES = re.compile(r"continues-pr=([\w.-]+#\d+)")
@@ -418,6 +421,11 @@ _PROVES_LINE = re.compile(
 )
 _APPENDS = re.compile(r"^[ \t]*appends-criterion:[ \t]*(AC\d+)\b", re.MULTILINE)
 _LABEL = re.compile(r"\bAC\d+\b")
+#: The label a criterion's text opens with, and its separator: what the repair line writes again in one form.
+_LABEL_PREFIX = re.compile(
+    r"^[\s*_]*AC[-_ .]?\d+[a-zA-Z]?\b[*_]*\s*(?:(?::|\.|\)|\]|--|-|\u2014|\u2013)[*_]*\s*)?",
+    re.IGNORECASE,
+)
 #: The ``proves:`` line as the remote-lane runner reads it for the CLAIM's ``delivers=`` cell: commas only.
 _RUNNER_PROVES = re.compile(
     r"^[ \t]*[-*]?[ \t]*proves:[ \t]*(AC\d+(?:[ \t]*,[ \t]*AC\d+)*)[ \t]*$",
@@ -626,6 +634,41 @@ def _criteria_refusals(
             "live criterion; fix: copy the criteria from the live ticket"
         ]
     return []
+
+
+def _repair(ticket: str, label: str, description: str) -> str:
+    """The command that leaves ``label`` one text, or that the ticket is edited by hand.
+
+    ``replace-criterion`` changes a checkbox line only, so a command is offered when replacing one such line with the
+    later text of the body leaves one text."""
+    said = [
+        (line, text)
+        for line in description.splitlines()
+        if (text := item_text(line)) and canonical_ac_label(text) == label
+    ]
+    if said:
+        newer = _LABEL_PREFIX.sub("", " ".join(said[-1][1].split()), count=1)
+        replacement = f"- [ ] {label}: {newer}"
+        for old, _text in said[:-1]:
+            repaired = description.replace(old, replacement)
+            if CRITERION_LINE_RE.match(old) and label not in doubled_labels(repaired):
+                return (
+                    f"fix: onex ticket replace-criterion {ticket} --line-file <old> "
+                    f"--replacement-line-file <new>, with these two lines as <old> and <new>:\n{old}\n{replacement}"
+                )
+    return f"fix: edit {ticket} by hand so that one line carries {label}"
+
+
+def doubled_label_refusals(ticket: str, brief: str, description: str) -> list[str]:
+    """One refusal for each label the job proves that has two texts on its ticket; none for a read-only brief."""
+    if is_read_only(brief):
+        return []
+    doubled = doubled_labels(description)
+    return [
+        f"DOUBLED-LABEL {ticket} {label}: two texts; {_repair(ticket, label, description)}"
+        for label in delivers_of(brief)
+        if label in doubled
+    ]
 
 
 def _own_lines(brief: str) -> str:

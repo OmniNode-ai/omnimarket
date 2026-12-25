@@ -149,6 +149,9 @@ from omnimarket.nodes.node_lane_settlement_compute.handlers.handler_lane_settlem
 from omnimarket.nodes.node_queue_backfill_compute.handlers.handler_queue_backfill import (
     HandlerQueueBackfill,
 )
+from omnimarket.nodes.node_unworked_repair_line_compute.handlers.handler_unworked_repair_line import (
+    HandlerUnworkedRepairLine,
+)
 
 if TYPE_CHECKING:
     from omnibase_spi.protocols.storage import ProtocolOverlayStore
@@ -405,6 +408,7 @@ def main(
     floor_command: Sequence[str] | None = None,
     limits_store: ProtocolOverlayStore | None = None,
     read_job_history: JobHistoryReader | None = None,
+    read_notices: JobHistoryReader | None = None,
 ) -> int:
     parser = argparse.ArgumentParser(
         prog="node_lane_fill_tick_effect", description=__doc__
@@ -535,7 +539,13 @@ def main(
             backfill=HandlerQueueBackfill(),
             ends=until,
             open_changes_step=open_change_step(
-                queue, env, clock, snapshot_dirs, HandlerOpenChangeBackfill()
+                queue,
+                env,
+                clock,
+                snapshot_dirs,
+                HandlerOpenChangeBackfill(),
+                HandlerUnworkedRepairLine(),
+                read_notices or ledger_history_reader(config, env, kinds=("MSG",)),
             ),
             job_history=read_job_history or ledger_history_reader(config, env),
         )

@@ -1196,13 +1196,42 @@ def _require_task_class_max_escalations(task_type: str) -> int:
     return max_escalations
 
 
+def _request_seconds_left(request: ModelDelegationRequest | None) -> float | None:
+    """Seconds left of the request's own time limit; None when it declares none.
+
+    Counted from ``emitted_at``, when the caller started waiting, so time spent
+    queued or on earlier attempts is already spent (OMN-18925).
+    """
+    if request is None or request.requested_timeout_seconds is None:
+        return None
+    elapsed_ns = time.time_ns() - int(request.emitted_at.timestamp() * 1_000_000_000)
+    return request.requested_timeout_seconds - elapsed_ns / 1_000_000_000
+
+
+def _request_time_passed(request: ModelDelegationRequest | None) -> bool:
+    """Whether no provider call can still fit inside the request's time limit.
+
+    A provider call is bounded at one second or more, so less than that left
+    cannot hold one (OMN-18925).
+    """
+    seconds_left = _request_seconds_left(request)
+    return seconds_left is not None and seconds_left < 1.0
+
+
 def _inference_timeout_seconds(workflow: DelegationWorkflowState) -> float:
-    """Return the selected backend timeout in seconds, within wire-model bounds."""
+    """Return the selected backend timeout in seconds, within wire-model bounds.
+
+    Never longer than what is left of the request's time limit (OMN-18925).
+    """
     if workflow.routing_decision is None:
         return 30.0
+    timeout = workflow.routing_decision.timeout_ms / 1000.0
+    seconds_left = _request_seconds_left(workflow.request)
+    if seconds_left is not None:
+        timeout = min(timeout, seconds_left)
     # ModelInferenceIntent.timeout_seconds is bounded at 600 by the core wire
     # model; a longer routed timeout is clamped here, not at routing.
-    return max(1.0, min(600.0, workflow.routing_decision.timeout_ms / 1000.0))
+    return max(1.0, min(600.0, timeout))
 
 
 def _resolve_tenant_id(workflow: DelegationWorkflowState) -> str | None:
@@ -1805,7 +1834,13 @@ def _evaluate_compliance(
     # Always update the running token total.
     workflow.accumulated_tokens = result.tokens_to_compliance
 
-    if result.compliant or result.repair_prompt == "":
+    if (
+        result.compliant
+        or result.repair_prompt == ""
+        # OMN-18925: a repair is another provider call; past the request's time
+        # limit none starts, and the answer in hand goes to the gate.
+        or _request_time_passed(workflow.request)
+    ):
         # Compliant or budget ABORT — record this attempt and forward to gate.
         advance(workflow, EnumDelegationState.INFERENCE_COMPLETED)
         _record_inference_response(workflow, response)
@@ -3589,7 +3624,7 @@ class HandlerDelegationWorkflow:
     def handle_routing_decision(
         self,
         decision: ModelRoutingDecision,
-    ) -> list[ModelInferenceIntent]:
+    ) -> list[BaseModel]:
         """Handle routing decision from the routing reducer.
 
         Transitions RECEIVED -> ROUTED, then emits intent to LLM inference.
@@ -3604,6 +3639,16 @@ class HandlerDelegationWorkflow:
                 cid,
             )
             return []
+
+        # OMN-18925: every first attempt, escalation and retry passes here, so
+        # this is where a rung past the request's time limit is refused.
+        if (
+            workflow.state in (EnumDelegationState.RECEIVED, EnumDelegationState.ROUTED)
+            and not workflow.inference_intent_in_flight
+            and workflow.inference_content is None
+            and _request_time_passed(workflow.request)
+        ):
+            return self._close_request_time_passed(workflow)
 
         if workflow.state == EnumDelegationState.RECEIVED:
             self._advance(workflow, EnumDelegationState.ROUTED)
@@ -3729,6 +3774,113 @@ class HandlerDelegationWorkflow:
                 task_type=workflow.request.task_type,
             )
         ]
+
+    def _close_request_time_passed(
+        self,
+        workflow: DelegationWorkflowState,
+    ) -> list[BaseModel]:
+        """Close a run whose request time limit passed before the next rung (OMN-18925).
+
+        No provider is called. The terminal reports the last call that did run,
+        if any: with one the outcome is a timeout, with none it is a boundary
+        failure, as the terminal contract allows a zero-attempt run no other.
+        """
+        assert workflow.request is not None
+        request = workflow.request
+        attempts = workflow.compliance_attempts
+        last_served = workflow.last_served_attempt
+        last_route = workflow.last_served_routing_decision
+        model_used, endpoint_url = "none", "none"
+        prompt_tokens, completion_tokens = 0, 0
+        cost_tier_name, backend_ref = "", None
+        prior_cost_usd = workflow.cumulative_attempt_cost_usd
+        prior_prompt_tokens = workflow.cumulative_attempt_prompt_tokens
+        prior_completion_tokens = workflow.cumulative_attempt_completion_tokens
+        if last_served is not None:
+            # Its usage is already banked; report it once, as the current usage.
+            model_used = last_served.model_used
+            endpoint_url = last_route.endpoint_url if last_route else "none"
+            prompt_tokens = last_served.prompt_tokens
+            completion_tokens = last_served.completion_tokens
+            cost_tier_name = last_served.tier_name
+            backend_ref = last_served.backend_ref
+            prior_cost_usd -= last_served.cost_usd
+            prior_prompt_tokens -= prompt_tokens
+            prior_completion_tokens -= completion_tokens
+        elif workflow.escalation_history:
+            # A failed call served no tokens, so nothing was banked for it; the
+            # history still says which model was tried last.
+            model_used = workflow.escalation_history[-1].model_used
+        content, history_dicts = _terminal_response_fields(workflow, "")
+        reason = (
+            f"the request time limit of {request.requested_timeout_seconds}s "
+            f"passed before the next model could be tried; {attempts} attempt(s) "
+            f"ran and no further one was started."
+        )
+        terminal_inputs = TerminalEmissionInputs(
+            completed=False,
+            correlation_id=workflow.correlation_id,
+            task_type=request.task_type,
+            model_used=model_used,
+            endpoint_url=endpoint_url,
+            content=content,
+            quality_passed=False,
+            quality_score=None,
+            operational_outcome=(
+                EnumDelegationOperationalOutcome.TIMEOUT
+                if attempts
+                else EnumDelegationOperationalOutcome.BOUNDARY_FAILURE
+            ),
+            content_verdict=EnumDelegationContentVerdict.NOT_APPLICABLE,
+            latency_ms=(time.time_ns() - workflow.started_at_ns) // 1_000_000,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=prompt_tokens + completion_tokens,
+            fallback_to_claude=False,
+            failure_reason=reason,
+            tokens_to_compliance=workflow.accumulated_tokens,
+            compliance_attempts=attempts or 1,
+            cost_tier_name=cost_tier_name,
+            premium_counterfactual=None,
+            escalation_count=workflow.escalation_count,
+            escalation_history=history_dicts,
+            terminal_failure_reason=(
+                None if attempts else "delegation_request_time_passed"
+            ),
+            terminal_failure_cause=(
+                EnumDelegationTerminalFailureCause.TIMEOUT if attempts else None
+            ),
+            routing_tiers_hash=None,
+            escalation_config_hash=None,
+            attempts_count=attempts,
+            model_name=model_used,
+            session_id=None,
+            tenant_id=_resolve_tenant_id(workflow),
+            quality_gates_checked=[],
+            quality_gates_failed=[],
+            llm_call_id="",
+            context_pack_hash=workflow.context_pack_hash,
+            provenance=request.provenance,
+            route=workflow.inference_route,
+            provider=workflow.inference_provider,
+            credential_source=workflow.inference_credential_source,
+            prior_attempt_cost_usd=prior_cost_usd,
+            prior_attempt_prompt_tokens=prior_prompt_tokens,
+            prior_attempt_completion_tokens=prior_completion_tokens,
+            backend_ref=backend_ref,
+            pricing_manifest_version=(
+                workflow.pricing_manifest_version if backend_ref else None
+            ),
+        )
+        _logger.warning(
+            "OMN-18925: request time limit passed, no further model tried: "
+            "correlation_id=%s limit_seconds=%s attempts=%d",
+            workflow.correlation_id,
+            request.requested_timeout_seconds,
+            attempts,
+        )
+        self._advance(workflow, EnumDelegationState.FAILED)
+        return self._emit_terminal(terminal_inputs)
 
     def handle_boundary_failure_terminal(
         self,

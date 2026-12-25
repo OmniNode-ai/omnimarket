@@ -195,6 +195,17 @@ open_change_decision:
     module: omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_open_change_backfill
     class: HandlerOpenChangeBackfill
 
+# Handed-off changes the landing controller says nobody works (OMN-28126 AC8). The step above reads the ledger's MSG
+# rows this far back, for at most read_max_s, and this decision chooses the repair lines it stores first. The reasons
+# that get a line are the compute node's own contract.
+unworked_notices:
+  lookback_s: 86400
+  read_max_s: 60
+unworked_repair_decision:
+  handler:
+    module: omnimarket.nodes.node_unworked_repair_line_compute.handlers.handler_unworked_repair_line
+    class: HandlerUnworkedRepairLine
+
 # The floor step's pure decision, built by the node's CLI: which lines the step derives and whether it alarms.
 floor_decision:
   handler:

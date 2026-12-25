@@ -192,7 +192,8 @@ ONEX_LANE=<registered relay sender> onex agent-message relay-agent-hub \
 answering with no person starting a turn. It takes the topic from its end with no consumer group; a record addressed
 to the agent wakes it, and one pass over the client's own read decides what to answer. For each message from an
 allowed sender on its thread it asks the turn socket for one turn and sends the answer back as kind `answer`,
-addressed by first word to the Concord sender the relay named.
+addressed by first word to the Concord sender the relay named. A message whose sender did not verify starts no
+turn, whatever `accept_legacy` says.
 
 The settings are the contract's `agent_wake` block with the file laid over it. The limits it keeps: at most
 `max_turns_per_hour` turns (never above 30), one at a time; a message answered once; an `answer` never starts a turn
@@ -297,3 +298,7 @@ state_file: <dir>/concord-relay-state.json
 - A pass that Concord or the bus fails says `FAILED` on stderr, marks nothing unsent as sent, and is
   retried with a growing wait; `--passes 1` exits 3. A Concord message that is not yet sent stays
   in Concord's store.
+
+Install: `onex-host-install-units agent-wake-units --install --host-name <host> --agent-hosts-file <file>`
+(--status compares the host with the render, --rollback restores what the last install replaced). The file is host
+data, kept outside this repository; its shape is model_agent_wake_install in node_host_installer_registry_units.

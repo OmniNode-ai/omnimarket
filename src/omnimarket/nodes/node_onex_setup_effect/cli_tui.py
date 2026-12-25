@@ -19,6 +19,7 @@ import shlex
 import shutil
 import signal
 import sys
+import threading
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Iterable, Sequence
@@ -26,6 +27,7 @@ from datetime import datetime
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
+from urllib.parse import quote, urlencode
 
 import click
 from omnibase_core.errors.model_onex_error import ModelOnexError
@@ -41,6 +43,7 @@ from textual.theme import Theme
 from textual.widgets import Input, OptionList, Static
 from textual.worker import Worker
 
+from omnimarket.handlers.shown_values import shown_money
 from omnimarket.handlers.task_context import FEWER, LEFT_OUT, STAYS
 from omnimarket.models.model_catalog_entry import ModelCatalogEntry
 from omnimarket.nodes.node_onex_setup_effect import cli_config_page
@@ -77,13 +80,19 @@ from omnimarket.nodes.node_onex_setup_effect.doctor_page import (
     DoctorPage,
     render_doctor_page,
 )
+from omnimarket.nodes.node_onex_setup_effect.handlers import system_programs
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command import (
     SEPARATE_RUNS,
     HandlerOnexCommand,
+    on_daemon_thread,
+    route_commands,
     stop_running,
 )
 from omnimarket.nodes.node_onex_setup_effect.handlers.project_files import names_here
-from omnimarket.nodes.node_onex_setup_effect.metering_page import parse_metering
+from omnimarket.nodes.node_onex_setup_effect.metering_page import (
+    MeteringTable,
+    parse_metering,
+)
 from omnimarket.nodes.node_onex_setup_effect.model_readiness import models_that_can_run
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
     setup_provider_traits,
@@ -128,6 +137,7 @@ from omnimarket.nodes.node_onex_setup_effect.tui_base import (
     _delegation_fix,
     _delegation_read,
     _delegation_state,
+    _failed_cost,
     _failure_reason,
     _finite,
     _hint,
@@ -135,7 +145,6 @@ from omnimarket.nodes.node_onex_setup_effect.tui_base import (
     _hosted,
     _is_customer_command,
     _json_rows,
-    _kept_back,
     _key_host,
     _label,
     _last_json_object,
@@ -164,7 +173,9 @@ from omnimarket.nodes.node_onex_setup_effect.tui_base import (
     _summary_text,
     _tested_line,
     _tests_stamp,
+    _too_long,
     _version,
+    _where_it_went,
     _whole,
     apply_theme,
     claude_code_state,
@@ -206,6 +217,7 @@ from omnimarket.nodes.node_onex_setup_effect.tui_models import (
 )
 from omnimarket.nodes.node_onex_setup_effect.tui_output import (
     AnswerMarkdown,
+    DoneTask,
     KeyFooter,
     OutputBlock,
     OutputPane,
@@ -218,10 +230,12 @@ from omnimarket.nodes.node_onex_setup_effect.tui_output import (
     answer_renderable,
     facts_renderable,
     flow_renderable,
+    goodbye,
     summary_renderable,
     task_echo_renderable,
     welcome_renderable,
 )
+from omnimarket.nodes.node_onex_setup_effect.tui_privacy import PrivacyScreen
 from omnimarket.nodes.node_onex_setup_effect.tui_providers import ProvidersScreen
 from omnimarket.nodes.node_onex_setup_effect.tui_settings import (
     CloudSetupScreen,
@@ -231,7 +245,6 @@ from omnimarket.nodes.node_onex_setup_effect.tui_settings import (
     ThemeScreen,
 )
 from omnimarket.nodes.node_onex_setup_effect.tui_tabs import (
-    _HISTORY_POLL_S,
     KeyScreen,
     KeysScreen,
     PromptInput,
@@ -254,7 +267,6 @@ if TYPE_CHECKING:
 #: What moved to the other files of the onex TUI, ``tui_*.py``, and is still taken from here.
 __all__ = [
     "_CATALOG",
-    "_HISTORY_POLL_S",
     "_STATE_GROUPS",
     "AgentStore",
     "AnswerMarkdown",
@@ -275,6 +287,7 @@ __all__ = [
     "OutputBlock",
     "OutputPane",
     "PastTask",
+    "PrivacyScreen",
     "PromptInput",
     "ProviderModelsScreen",
     "ProvidersScreen",
@@ -533,6 +546,12 @@ class OnexTui(OnexApp):
             load_usage=load_usage or _load_usage,
             check_updates=check_updates,
         )
+        #: Stops the update that is running, or its look at the package list; None while
+        #: there is none.
+        self._update_stop: Callable[[], object] | None = None
+        #: What the sign-in screen shows of an update, and the note below it.
+        self._update_said: str | Text = ""
+        self._update_below: tuple[Text, ...] = ()
 
     def compose(self) -> ComposeResult:
         # OMN-23413: the log grows with what it holds and the live line sits
@@ -631,6 +650,7 @@ class OnexTui(OnexApp):
                 )
         finally:
             SEPARATE_RUNS.reset(separate)
+        self.run_worker(self._find_example(), group="example")
         if self._check_updates:
             self.run_worker(self._daily_update_check(), group="update-check")
 
@@ -650,7 +670,7 @@ class OnexTui(OnexApp):
         _note_update_check()
         try:
             plan = await asyncio.wait_for(
-                asyncio.to_thread(_updater().plan, ModelOnexUpdateRequest()),
+                on_daemon_thread(partial(_updater().plan, ModelOnexUpdateRequest())),
                 timeout=_UPDATE_CHECK_TIMEOUT,
             )
         except (ModelOnexError, OSError, TimeoutError, ValueError):
@@ -668,57 +688,94 @@ class OnexTui(OnexApp):
         from omnimarket.models.onex_update import (
             EnumOnexUpdateStatus,
             ModelOnexUpdateRequest,
+            ModelOnexUpdateStep,
         )
+
+        def tell(line: str, role: str = "") -> None:
+            said = Text(line, style=_style(role)) if role else line
+            self._write(said)
+            self._tell_gate(said)
 
         updater = _updater()
         request = ModelOnexUpdateRequest()
+        doing = _say("job_stoppable", job=_say("update_step_reading"))
+        tell(doing, "muted")
+        pane = self._main().query_one("#output", OutputPane)
+        first = pane.blocks[-1]
+
+        def found(line: str, role: str = "") -> None:
+            said = Text(line, style=_style(role) if role else "")
+            first.redraw(said)  # in the place of the line about the package list
+            self._tell_gate(said)
+
+        reading = asyncio.create_task(on_daemon_thread(partial(updater.plan, request)))
+        self._update_stop = reading.cancel
         try:
-            plan = await asyncio.to_thread(updater.plan, request)
+            await asyncio.wait({reading})
+        finally:
+            self._update_stop = None
+            reading.cancel()  # onex may be closing
+        if reading.cancelled():
+            found(_say("update_not_now"))
+            return
+        try:
+            plan = reading.result()
         except ModelOnexError as error:
-            self._write(Text(error.message, style=_style("warning")))
+            found(error.message, "warning")
             return
         if plan.status is EnumOnexUpdateStatus.CURRENT:
-            self._write(_say("update_current", version=plan.installed))
+            found(_say("update_current", version=plan.installed))
+            await asyncio.to_thread(updater.remove_leftovers)
             return
         if plan.status is EnumOnexUpdateStatus.AHEAD:
-            self._write(
-                _say("update_ahead", installed=plan.installed, target=plan.target)
-            )
+            found(_say("update_ahead", installed=plan.installed, target=plan.target))
+            await asyncio.to_thread(updater.remove_leftovers)
             return
-        self._write(_say("update_installed", version=plan.installed))
+        found(_say("update_installed", version=plan.installed))
         wanted = await self.push_screen_wait(UpdateScreen(plan.target))
         answered = "update_answered_yes" if wanted else "update_answered_no"
         self._write(_say(answered, version=plan.target))
         if not wanted:
-            self._write(_say("update_not_now"))
+            tell(_say("update_not_now"))
             return
-        self._write(_say("update_updating", version=plan.target))
-        pane = self._main().query_one("#output", OutputPane)
+        tell(_say("update_updating", version=plan.target))
         self._write(update_bar_renderable(0))
         bar = pane.blocks[-1]
         shown = [0]
 
-        def progress(percent: int) -> None:
-            # Called from uv's thread; the bar only ever moves forward.
-            if percent > shown[0]:
-                shown[0] = percent
-                self.call_from_thread(bar.redraw, update_bar_renderable(percent))
+        def draw(step: ModelOnexUpdateStep) -> None:
+            # The bar only ever moves forward.
+            shown[0] = max(shown[0], step.percent)
+            drawn = update_bar_renderable(shown[0], step.line)
+            bar.redraw(drawn)
+            below = self._update_below
+            if step.note:
+                below = (*below, Text(step.note, style=_style("info")))
+                self._write(below[-1])
+            self._tell_gate(drawn, *below)
 
+        def progress(step: ModelOnexUpdateStep) -> None:
+            self.call_from_thread(draw, step)  # it comes from the update's thread
+
+        stop = threading.Event()
+        self._update_stop = stop.set
         try:
-            await asyncio.to_thread(updater.apply, request, plan, progress)
+            await asyncio.to_thread(updater.apply, request, plan, progress, stop)
         except ModelOnexError as error:
-            self._write(Text(error.message, style=_style("error")))
+            bar.redraw(update_bar_renderable(shown[0]))
+            tell(error.message, "warning" if stop.is_set() else "error")
             return
+        finally:  # onex may be closing: the thread must end too
+            stop.set()
+            self._update_stop = None
         bar.redraw(update_bar_renderable(100))
-        self._write(
-            Text(_say("update_done", version=plan.target), style=_style("success"))
-        )
+        tell(_say("update_done", version=plan.target), "success")
         with contextlib.suppress(OSError):
             await asyncio.to_thread(updater.repair_delegation)
         if await self.push_screen_wait(RestartScreen()):
             self.exit(RESTART)
             return
-        self._write(_say("update_restart"))
+        tell(_say("update_restart"))
 
     def _restyle(self, _theme: Theme) -> None:
         """The theme changed: the text on screen is drawn again in its colours (AC5)."""
@@ -961,12 +1018,7 @@ class OnexTui(OnexApp):
         # only), delegation and the last run.
         gaps = (1 if mode else 0) + (0 if self._cloud else 1) + 1
         last = ""
-        for receipt in (
-            self._last_run,
-            self._last_run_short,
-            self._last_run_cost,
-            self._last_run_cost_tight,
-        ):
+        for receipt in (self._last_run, self._last_run_short):
             gap_room = room - cell_len(receipt)
             if receipt and gap_room >= 2 * gaps:  # every gap at least two cells
                 if gap_room < gaps * cell_len(sep[0]):
@@ -1057,8 +1109,9 @@ class OnexTui(OnexApp):
         if isinstance(screen, _TabbedScreen):
             self._menu_from = screen.TAB
             screen.close_page()
-        elif isinstance(screen, SettingsScreen):
-            self._menu_from = "settings"
+        elif isinstance(screen, SettingsScreen | PrivacyScreen):
+            settings = isinstance(screen, SettingsScreen)
+            self._menu_from = "settings" if settings else "privacy"
             screen.dismiss(None)
         elif screen is not self._main():
             return
@@ -1095,13 +1148,22 @@ class OnexTui(OnexApp):
                 prompt.value, self._before_menu = self._before_menu, ""
                 prompt.cursor_position = len(prompt.value)
             self._layout()
-        else:
+        elif not self.stop_update():
             self.cancel_task()
+
+    def stop_update(self) -> bool:
+        """Stop the update that is running, if one is: the installed onex stays (AC228)."""
+        if self._update_stop is None:
+            return False
+        self._update_stop()
+        return True
 
     def action_interrupt(self) -> None:
         """Ctrl+C cancels the running task (AC29). While a page's own job runs (a
         model test, key save, model add, Docker or dashboard job) it asks "Stop it
         and quit?" first (AC39); with nothing running it quits."""
+        if self.stop_update():
+            return
         if self.busy():
             self.cancel_task()
         elif isinstance(self.screen, QuitWhileBusyScreen):
@@ -1195,9 +1257,21 @@ class OnexTui(OnexApp):
             verb=self._sign_in_verb("login"),
         )
 
+    def _gate(self) -> SignInScreen | None:
+        gates = [s for s in self._screen_stack if isinstance(s, SignInScreen)]
+        return gates[-1] if gates else None
+
+    def _tell_gate(self, said: str | Text, *below: Text) -> None:
+        """/update runs behind the sign-in screen too, which hides the output (AC228).
+        The answer to a second one and a note stand below what is said."""
+        self._update_said, self._update_below = said, below
+        gate = self._gate()
+        if gate:
+            gate.update_says(said, *below)
+
     def gated(self) -> bool:
         """Whether the sign-in screen is up (OMN-25070)."""
-        return any(isinstance(screen, SignInScreen) for screen in self._screen_stack)
+        return self._gate() is not None
 
     def _watch_gate(self) -> None:
         """Look again before showing the sign-in: a file being saved reads as none."""
@@ -1560,7 +1634,11 @@ class OnexTui(OnexApp):
 
     async def _fill_when_read(self, screen: Screen[object]) -> None:
         selection = await self._first_selection()
-        if isinstance(screen, _TabbedScreen) and screen in self.screen_stack:
+        if not isinstance(screen, _TabbedScreen):
+            return
+        # A page that is not on the screen yet keeps it until it is; one that was
+        # closed meanwhile needs it no more.
+        if screen in self.screen_stack or not screen.is_mounted:
             screen.selection_read(selection)
 
     def _refresh_tab(self, screen: Screen[object]) -> None:
@@ -1762,9 +1840,9 @@ class OnexTui(OnexApp):
         _LOG.debug("onex logout: %s", line)
         self._finish_welcome()
         self._write(Text(_say("logout_unconfirmed"), style=_style("warning")))
-        gates = [s for s in self._screen_stack if isinstance(s, SignInScreen)]
-        if gates:  # the stored sign-in went before the command ended
-            gates[-1].say(_say("logout_unconfirmed"))
+        gate = self._gate()
+        if gate:  # the stored sign-in went before the command ended
+            gate.say(_say("logout_unconfirmed"))
         else:
             self.gate_notice = "logout_unconfirmed"
         self.toast(_say("logout_unconfirmed"), "warning")
@@ -1778,12 +1856,21 @@ class OnexTui(OnexApp):
                 return
             self._finish_welcome()
             self._write(task_echo_renderable("/update"), kind="user")
+            if self._update_stop is not None:  # a second one would end it
+                running = Text(_say("update_running"), style=_style("warning"))
+                self._write(running)
+                below = self._update_below
+                if running not in below:
+                    below = (running, *below)
+                self._tell_gate(self._update_said, *below)
+                return
             self.run_worker(self._update_flow(), exclusive=True, group="update")
             return
-        # /metering is the Dashboard with its Usage panel focused (AC48).
-        usage_wanted = action == "metering"
-        if usage_wanted:
-            action = "dashboard"
+        if action == "metering":  # the numbers no page shows (AC206)
+            self._finish_welcome()
+            self._write(task_echo_renderable("/metering"), kind="user")
+            self.run_worker(self._print_metering(), exclusive=True, group="metering")
+            return
         if action == "dashboard" and self.must_sign_in():
             # AC10: signed out, the dashboard opens nothing and says what to do.
             self._write(Text(_say("dashboard_signed_out"), style=_style("warning")))
@@ -1793,6 +1880,16 @@ class OnexTui(OnexApp):
             return
         if action == "settings":
             await self.push_screen(SettingsScreen())
+            return
+        if action == "privacy":
+            await self.push_screen(PrivacyScreen())
+            return
+        if action == "feedback":
+            self._finish_welcome()
+            self._write(task_echo_renderable("/feedback"), kind="user")
+            _: Worker[None] = self.run_worker(
+                self._open_feedback, exclusive=True, group="feedback"
+            )
             return
         if action == "quit":
             self.exit(0)
@@ -1812,16 +1909,57 @@ class OnexTui(OnexApp):
             self.query_one(
                 "#prompt", Input
             ).placeholder = tui_design().prompt_placeholder
+            self._last_run = self._last_run_short = ""  # nothing is left to copy
+            self._render_status()
         elif action in {spec.id for spec in tui_design().tabs} | {
             "themes",
             "resume",
         }:
             # A tab stays open until Esc; its actions run while it is open.
             screen = await self.tab_screen(action)
-            if usage_wanted and isinstance(screen, DashboardScreen):
-                screen.focus_usage = True
             if not self.gated():
                 await self.push_screen(screen)
+
+    async def _open_feedback(self) -> None:
+        """Have the browser open a new issue in which this onex and its system are filled
+        in. onex itself sends nothing (AC226)."""
+        page = system_programs.issue_page()
+        used = _say(
+            "feedback_used",
+            version=_version() or "?",  # run from its source
+            system=system_programs.system_name(),
+            width=self.size.width,
+            height=self.size.height,
+        )
+        form = {
+            "title": _say("feedback_title"),
+            "body": _say("feedback_body", used=used),
+        }
+        address = f"{page}?{urlencode(form, quote_via=quote)}"
+        if await on_daemon_thread(partial(system_programs.open_page, address)):
+            self._write(Text(_say("feedback_opened")))
+            return
+        by_hand = _say("feedback_by_hand", page=page, used=used)
+        self._write(Text(by_hand, style=_style("warning")))
+
+    async def _print_metering(self) -> None:
+        """Print what `onex metering` counts, so both views agree (AC48, AC206)."""
+        line, role = "problem_metering", "warning"
+        try:
+            code, out, err = await asyncio.wait_for(
+                self.capture_command(("metering", "--json")), _status_timeout()
+            )
+            found = None if code else parse_metering(out or err)
+            if found is not None and (found.tasks or found.models):
+                table = MeteringTable(found)
+                output = self._main().query_one("#output", OutputPane)
+                output.write(table, kind="facts", plain=table.plain)
+                return
+            if found is not None or (code and metering_never_used(f"{out}\n{err}")):
+                line, role = "metering_empty", "muted"
+        except Exception as error:  # a read is a convenience; say it plainly
+            _LOG.warning("the usage read failed: %r", error)
+        self._write(Text(_say(line), style=_style(role)))
 
     async def apply_setup(
         self,
@@ -2520,7 +2658,7 @@ class OnexTui(OnexApp):
             "seconds": waited,
             "cost": None,
             "where": _say(
-                "card_where_cloud",
+                "went_to_cloud",
                 where=_say("mode_cloud_where", badge=badge) if badge else "",
             ),
         }
@@ -2543,9 +2681,8 @@ class OnexTui(OnexApp):
             )
         self.toast(_say("task_done"), "success")
         self._notify_desktop(title, ok=True, started=started)
-        self._last_run = self._last_run_short = _say("last_cloud_run", model=model)
-        self._last_run_cost = self._last_run_cost_tight = ""
-        self._render_status()
+        self.tasks_done.append(DoneTask(cloud=True))
+        self._offer_to_copy(run)
 
     async def _delegate(self, typed: str) -> None:
         self._write(task_echo_renderable(typed), kind="user")
@@ -2574,6 +2711,7 @@ class OnexTui(OnexApp):
             # provider's own text go to the log only, and no exit line is drawn.
             raw = (_failure_reason(document) if document else None) or err.strip()
             _LOG.warning("task failed (exit %s): %r", code, raw)
+            self.tasks_done.append(DoneTask(_failed_cost(document), failed=True))
             if no_model_set_up(raw):
                 # Typed before onex had read the setup, which decides. With a model set
                 # up it is a failure like any other: kept, it would be sent again.
@@ -2583,10 +2721,10 @@ class OnexTui(OnexApp):
                     await self._keep_task(typed)
                     return
             asked = _model_asked(document)
-            kept_back = _kept_back(document)
+            too_long = _too_long(document)
             said = (
                 task_too_long(_say, follows=bool(along.earlier))
-                if kept_back
+                if too_long
                 else task_failure(
                     _printable(raw),
                     _printable(str(asked or self._status.model or "")),
@@ -2596,7 +2734,7 @@ class OnexTui(OnexApp):
             self._write(
                 Text(f"{tui_design().glyphs.failed} {said}", style=_style("error"))
             )
-            if kept_back or STAYS in raw:  # no model got it: it can be changed
+            if too_long or STAYS in raw:  # no model took it: it can be changed
                 self._give_back(typed)
             elif along.earlier:
                 self._write(Text(_say("follow_up_failed"), style=_style("muted")))
@@ -2604,6 +2742,7 @@ class OnexTui(OnexApp):
             self._notify_desktop(title, ok=False, started=started)
             await self._mark_not_working(_printable(raw), asked)
             return
+        where = await on_daemon_thread(partial(_where_it_went, document))
         self.toast(_say("task_done"), "success")
         self._notify_desktop(title, ok=True, started=started)
         metrics = result.get("metrics")
@@ -2613,6 +2752,7 @@ class OnexTui(OnexApp):
         model = model or _say("run_unknown_model")
         cost = _measured_cost(metrics)
         savings = _finite(metrics.get("cost_savings_usd"))
+        self.tasks_done.append(DoneTask(cost, savings))
         record: dict[str, object] = {
             "model": model,
             "state": STATE_DONE,
@@ -2622,11 +2762,11 @@ class OnexTui(OnexApp):
             "total_tokens": _whole(metrics.get("total_tokens")),
             "seconds": waited,
             "cost": cost,
-            "where": _say("card_where_local"),
+            "where": where,
         }
         saved: list[tuple[str, str]] = []
         if cost is not None and savings:
-            saved.append((_say("run_saved", saved=f"{savings:.4f}"), "saved"))
+            saved.append((_say("run_saved", saved=shown_money(savings)), "saved"))
         elif cost is None:
             saved.append((_say("run_saved_unmeasured"), "detail"))
         run_id = _printable(str(document.get("run_id") or "")) if document else ""
@@ -2651,28 +2791,28 @@ class OnexTui(OnexApp):
             kind="facts",
             plain="\n".join(line.plain for line in lines),
         )
-        # The model that answered is the last run's, not the one tried first.
-        if cost is None:
-            self._last_run_short = _say("last_run_unmeasured", model=model)
-            self._last_run_cost = self._last_run_cost_tight = ""
-        else:
-            amount = f"{cost:.4f}"
-            self._last_run_short = _say("last_run", model=model, cost=amount)
-            self._last_run_cost = _say("last_run_cost", cost=amount)
-            self._last_run_cost_tight = _say("last_run_cost_tight", cost=amount)
-        self._last_run = self._last_run_short + (
-            _say("hint_separator") + _say("run_id", run=run_id[:8]) if run_id else ""
-        )
+        self._offer_to_copy(run_id[:8])
+
+    def _offer_to_copy(self, run: str) -> None:
+        """The bottom line after a task: the key that copies its answer, and its run."""
+        self._last_run = self._last_run_short = _say("last_copy")
+        if run:
+            self._last_run += _say("hint_separator") + _say("run_id", run=run)
         self._render_status()
 
 
 @click.command("tui")
 def tui_command() -> None:
     """Open the full-screen onex terminal UI."""
-    if OnexTui(check_updates=True).run() == RESTART:
+    tui = OnexTui(check_updates=True)
+    route_commands()
+    if tui.run() == RESTART:
         # Restart now after /update: the updated onex takes this terminal and
         # opens its TUI, as typing onex would (OMN-25070 AC33).
         program = sys.argv[0]
         if os.sep not in program:
             program = shutil.which(program) or program
         os.execv(program, [program])
+    elif not tui.return_code:
+        for line in goodbye(tui.tasks_done):
+            click.echo(line)
