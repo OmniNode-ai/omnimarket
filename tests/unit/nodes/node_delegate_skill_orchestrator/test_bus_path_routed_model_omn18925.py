@@ -33,6 +33,9 @@ from omnibase_infra.runtime.service_delegation_dispatch_port import (
 from omnimarket.models.delegation.wire.model_delegate_skill_request import (
     ModelDelegateSkillRequest,
 )
+from omnimarket.models.delegation.wire.model_delegate_skill_response import (
+    ModelDelegateSkillResponse,
+)
 from omnimarket.models.delegation.wire.model_routing_decision import (
     ModelRoutingDecision,
 )
@@ -165,11 +168,11 @@ def _port(bus: _RoutingOnlyBus, *, wait: int) -> RuntimeDelegationDispatchPort:
     )
 
 
-def _assert_names_the_routed_model(terminal: object) -> None:
-    assert terminal.status == "timeout"  # type: ignore[attr-defined]
-    assert terminal.terminal_failure_cause == "timeout"  # type: ignore[attr-defined]
-    assert terminal.model_name == _MODEL  # type: ignore[attr-defined]
-    assert terminal.provider == _BACKEND  # type: ignore[attr-defined]
+def _assert_names_the_routed_model(terminal: ModelDelegateSkillResponse) -> None:
+    assert terminal.status == "timeout"
+    assert terminal.terminal_failure_cause == "timeout"
+    assert terminal.model_name == _MODEL
+    assert terminal.provider == _BACKEND
 
 
 async def test_the_routing_topic_is_the_one_the_orchestrator_declares() -> None:
