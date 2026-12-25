@@ -5,6 +5,9 @@
 ``broker-lag``  read the declared nodes' live consumer groups and keep the sample (what a schedule runs).
 ``probe``       the same read, keeping nothing.
 ``schedule``    install | uninstall | status | run-now, for a host in the overlay's schedule hosts.
+``delegation-consumer-live``       read the delegation node's consumer groups on the delegate-skill topic; no live member
+                        alarms at once. The delegation-chain-canary verbs run it first.
+``delegation-consumer-live-probe`` the same read, delivering nothing.
 ``effects-held``        read the delegate-skill consumer groups, keep the hold clock and open one lane when no live
                         member has held past the bound (what a schedule runs).
 ``effects-held-probe``  the same read, keeping nothing and opening nothing.
@@ -61,6 +64,16 @@ from omnimarket.nodes.node_lab_alarm.adapters.bus_adapters import (
     BusProjectionNewest,
     GatewayCanaryRunSource,
     ledger_newest_reader,
+)
+from omnimarket.nodes.node_lab_alarm.adapters.delegation_consumer_adapters import (
+    KafkaDelegationConsumerGroups,
+    lane_admin_config,
+)
+from omnimarket.nodes.node_lab_alarm.adapters.delegation_consumer_adapters import (
+    load_settings as delegation_consumer_live_load_settings,
+)
+from omnimarket.nodes.node_lab_alarm.adapters.delegation_consumer_adapters import (
+    load_topics as delegation_consumer_live_load_topics,
 )
 from omnimarket.nodes.node_lab_alarm.adapters.inmemory_adapters import (
     InMemoryCanaryRunSource,
@@ -123,6 +136,12 @@ from omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_chain_canary im
 from omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_chain_canary import (
     load_topics as delegation_chain_canary_load_topics,
 )
+from omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_consumer_live import (
+    HandlerDelegationConsumerLive,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_consumer_live import (
+    events_for as delegation_consumer_live_events_for,
+)
 from omnimarket.nodes.node_lab_alarm.handlers.handler_dev_tag_heartbeat import (
     HandlerDevTagHeartbeat,
 )
@@ -169,6 +188,13 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_chain_can
     EnumDelegationChainCanaryOutcome,
     ModelDelegationChainCanaryCommand,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_consumer_live import (
+    EnumDelegationConsumerLiveFault,
+    EnumDelegationConsumerLiveOutcome,
+    ModelDelegationConsumerGroup,
+    ModelDelegationConsumerLiveCommand,
+    ModelDelegationConsumerLiveSettings,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_dev_tag_heartbeat import (
     EnumDevTagHeartbeatFault,
     EnumDevTagHeartbeatOutcome,
@@ -195,6 +221,8 @@ from omnimarket.nodes.node_lab_alarm.overlay import (
     load_overlay,
 )
 from omnimarket.nodes.node_lab_alarm.protocols import (
+    DelegationGroupsUnreadableError,
+    ProtocolDelegationConsumerSource,
     ProtocolGroupLagReader,
     ProtocolHeartbeatSource,
     ProtocolListenerProbe,
@@ -793,6 +821,152 @@ def run_delegation_chain_canary(
     return _CANARY_EXIT[result.outcome]
 
 
+_CONSUMER_EXIT = {
+    EnumDelegationConsumerLiveOutcome.OK: 0,
+    EnumDelegationConsumerLiveOutcome.ALARM: 2,
+    EnumDelegationConsumerLiveOutcome.INDETERMINATE: 3,
+}
+
+
+class _NoFixtureGroups:
+    """The in-memory backend reads no broker, so its groups are unread, never absent."""
+
+    def read(self) -> tuple[ModelDelegationConsumerGroup, ...]:
+        raise DelegationGroupsUnreadableError("no fixture groups")
+
+
+def _declared_admin_config(overlay: ModelLabAlarmOverlay) -> dict[str, str]:
+    assert overlay.bus.bootstrap_servers is not None  # the overlay's own validator
+    return {"bootstrap.servers": overlay.bus.bootstrap_servers}
+
+
+def _inmemory_consumer_source(
+    overlay: ModelLabAlarmOverlay, settings: ModelDelegationConsumerLiveSettings
+) -> ProtocolDelegationConsumerSource:
+    return _NoFixtureGroups()
+
+
+def _lane_consumer_source(
+    overlay: ModelLabAlarmOverlay, settings: ModelDelegationConsumerLiveSettings
+) -> ProtocolDelegationConsumerSource:
+    return KafkaDelegationConsumerGroups(
+        settings,
+        client_config=lambda: lane_admin_config(
+            overlay.bus.lane, settings.read_timeout_seconds
+        ),
+    )
+
+
+def _declared_broker_consumer_source(
+    overlay: ModelLabAlarmOverlay, settings: ModelDelegationConsumerLiveSettings
+) -> ProtocolDelegationConsumerSource:
+    return KafkaDelegationConsumerGroups(
+        settings, client_config=lambda: _declared_admin_config(overlay)
+    )
+
+
+_CONSUMER_SOURCES: dict[
+    str,
+    Callable[
+        [ModelLabAlarmOverlay, ModelDelegationConsumerLiveSettings],
+        ProtocolDelegationConsumerSource,
+    ],
+] = {
+    "inmemory": _inmemory_consumer_source,
+    "runtime": _lane_consumer_source,
+    "runtime_admin": _declared_broker_consumer_source,
+}
+
+
+def run_delegation_consumer_live(
+    verb: str,
+    fault: EnumDelegationConsumerLiveFault,
+    *,
+    overlay: ModelLabAlarmOverlay,
+    handler: HandlerDelegationConsumerLive | None = None,
+    out: Callable[[str], object] = sys.stdout.write,
+) -> int:
+    """One delegation-consumer-live read; the topic and bounds come from the node's contract."""
+    if handler is None:
+        settings = delegation_consumer_live_load_settings()
+        handler = HandlerDelegationConsumerLive(
+            settings=settings,
+            source=_CONSUMER_SOURCES[overlay.bus.backend](overlay, settings),
+            delivery=_delivery_for(overlay),
+        )
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    result = handler.handle(
+        ModelDelegationConsumerLiveCommand(
+            correlation_id=f"lab-alarm-delegation-consumer-live-{now}",
+            write=verb == "delegation-consumer-live",
+            fault=fault,
+        )
+    )
+    for topic, body in delegation_consumer_live_events_for(
+        result, delegation_consumer_live_load_topics()
+    ):
+        out(f"EVENT topic={topic} correlation_id={body['correlation_id']}\n")
+    out(
+        f"DELEGATION-CONSUMER-LIVE outcome={result.outcome.value} fault={result.fault.value} "
+        f"subject={result.subject} alarms={len(result.alarms)} "
+        f"reasons={','.join(result.reasons) or 'none'} evidence={result.evidence}\n"
+    )
+    for alarm in result.alarms:
+        out(f"ALARM {alarm}\n")
+    for entry in result.delivery:
+        out(f"DELIVERY {entry}\n")
+    if "delivery-failed" in result.failure or "delivery-unavailable" in result.failure:
+        return _CONSUMER_EXIT[EnumDelegationConsumerLiveOutcome.ALARM]
+    return _CONSUMER_EXIT[result.outcome]
+
+
+#: Which exit code wins when one tick runs two conditions: the run record unwritable, then an alarm,
+#: then a refusal, then an unread surface.
+_EXIT_PRECEDENCE = (_EXIT_RECORD_UNWRITABLE, 2, 1, 3, 0)
+
+
+def run_delegation_tick(
+    verb: str,
+    fault: EnumDelegationChainCanaryFault,
+    *,
+    overlay: ModelLabAlarmOverlay,
+    consumer: HandlerDelegationConsumerLive | None = None,
+    canary: HandlerDelegationChainCanary | None = None,
+    out: Callable[[str], object] = sys.stdout.write,
+) -> int:
+    """The delegation-chain-canary tick: the consumer read, then the canary (a canary drill runs alone)."""
+    codes: list[int] = []
+    if fault is EnumDelegationChainCanaryFault.NONE:
+        consumer_verb = (
+            "delegation-consumer-live"
+            if verb == "delegation-chain-canary"
+            else "delegation-consumer-live-probe"
+        )
+        codes.append(
+            journal_exit(
+                consumer_verb,
+                run_delegation_consumer_live(
+                    consumer_verb,
+                    EnumDelegationConsumerLiveFault.NONE,
+                    overlay=overlay,
+                    handler=consumer,
+                    out=out,
+                ),
+                overlay=overlay,
+            )
+        )
+    codes.append(
+        journal_exit(
+            verb,
+            run_delegation_chain_canary(
+                verb, fault, overlay=overlay, handler=canary, out=out
+            ),
+            overlay=overlay,
+        )
+    )
+    return min(codes, key=_EXIT_PRECEDENCE.index)
+
+
 _PROJECTION_EXIT = {
     EnumWorkLedgerProjectionStaleOutcome.OK: 0,
     EnumWorkLedgerProjectionStaleOutcome.ALARM: 2,
@@ -934,6 +1108,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             choices=[f.value for f in EnumDelegationChainCanaryFault],
             default="none",
         )
+    for verb in ("delegation-consumer-live", "delegation-consumer-live-probe"):
+        consumer = sub.add_parser(verb)
+        consumer.add_argument(
+            "--fault",
+            choices=[f.value for f in EnumDelegationConsumerLiveFault],
+            default="none",
+        )
     for verb in ("work-ledger-projection-stale", "work-ledger-projection-stale-probe"):
         projection = sub.add_parser(verb)
         projection.add_argument(
@@ -991,10 +1172,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.verb in CONDITION_VERBS:
         return run_condition_verb(args.verb, args.fault, overlay=overlay)
     if args.verb.startswith("delegation-chain-canary"):
+        return run_delegation_tick(
+            args.verb, EnumDelegationChainCanaryFault(args.fault), overlay=overlay
+        )
+    if args.verb.startswith("delegation-consumer-live"):
         return journal_exit(
             args.verb,
-            run_delegation_chain_canary(
-                args.verb, EnumDelegationChainCanaryFault(args.fault), overlay=overlay
+            run_delegation_consumer_live(
+                args.verb, EnumDelegationConsumerLiveFault(args.fault), overlay=overlay
             ),
             overlay=overlay,
         )

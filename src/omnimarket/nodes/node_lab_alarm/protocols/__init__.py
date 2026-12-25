@@ -16,6 +16,9 @@ from omnimarket.models.model_repo_write_io import ModelRepoWriteRunner
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_chain_canary import (
     ModelCanaryRun,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_consumer_live import (
+    ModelDelegationConsumerGroup,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_effects_held import (
     ModelEffectsGroupReading,
     ModelEscalationBrief,
@@ -223,6 +226,16 @@ class CanaryRunsUnreadableError(Exception):
 class ProtocolCanaryRunSource(Protocol):
     def read(self) -> tuple[ModelCanaryRun, ...]:
         """The newest runs of the canary workflow; raises CanaryRunsUnreadableError when they cannot be read."""
+        ...
+
+
+class DelegationGroupsUnreadableError(Exception):
+    """The delegation consumer groups could not be read from the broker."""
+
+
+class ProtocolDelegationConsumerSource(Protocol):
+    def read(self) -> tuple[ModelDelegationConsumerGroup, ...]:
+        """The owning node's groups on the topic; raises DelegationGroupsUnreadableError when unread."""
         ...
 
 
@@ -442,6 +455,7 @@ __all__ = [
     "CanaryRunsUnreadableError",
     "CensusUnreadableError",
     "ContainerUnreadableError",
+    "DelegationGroupsUnreadableError",
     "DevImageSourceUnreadableError",
     "EffectsGroupReadError",
     "GroupNeverCommittedError",
@@ -466,6 +480,7 @@ __all__ = [
     "ProtocolCaptureQueueDepth",
     "ProtocolCensusSource",
     "ProtocolContainerRestartReader",
+    "ProtocolDelegationConsumerSource",
     "ProtocolDeliveredShaSource",
     "ProtocolDevImageSource",
     "ProtocolDigestStore",

@@ -32,6 +32,7 @@ _OPERATIONS = {
     "dev_tag_heartbeat",
     "dev_image_stale",
     "delegation_chain_canary",
+    "delegation_consumer_live",
     "work_ledger_projection_stale",
     "lane_drift",
     "container_unhealthy",

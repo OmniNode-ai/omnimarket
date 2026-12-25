@@ -1782,6 +1782,7 @@ def run_condition_verb(
 JOURNALED_EXIT_VERBS: tuple[str, ...] = (
     "dev-tag-heartbeat",
     "delegation-chain-canary",
+    "delegation-consumer-live",
     "work-ledger-projection-stale",
 )
 
