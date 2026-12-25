@@ -1,21 +1,34 @@
 schema_version: "1.0.0"
 ticket_id: OMN-27492
 title: "One quote-recall measurement per compaction, beside the native baseline"
-summary: node_compaction_loss_compute takes the injected restore text as a second input and publishes one compaction-restore-measured event per request. It reports the share of ledger-recorded quotes restored, or INCOMPLETE, or no candidates. No producer of its command exists yet.
-delivers: [AC1]
+summary: The hook adapter's SessionStart recovery path queues the restore measure command after a compaction restore, and the emit drainer publishes it. That path holds no ledger rows and no precompact or compact item, so its measurements read INCOMPLETE and carry no share.
+delivers: [AC2]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: [events]
 requirements:
+  - id: req-omn27492-pack-test-real-time
+    statement: The compaction pack build tests do not depend on how fast the host delivers the in-memory reply.
+    acceptance:
+      - id: AC4
+        statement: "AC4: a compaction pack build test that expects a built package still gets one when the in-memory pack reply takes longer in real time than the reply budget its fake clock leaves -- falsifier: uv run pytest tests/nodes/node_context_compaction_orchestrator/test_compaction_pack_build_deadline.py -q -k slow_host_reply"
   - id: req-omn27492-restore-quote-recall
     statement: A compaction's restored context is scored for the quotes it brought back.
     acceptance:
       - id: AC1
         statement: "AC1: a fixture compaction with a known quote set scores the expected share; a quote 25 days before t is a candidate and 31 days is not; a missing restore event or precompact item reads INCOMPLETE and an empty window reads no candidates -- falsifier: uv run pytest -k \"restore_measure\" -q --no-cov"
+  - id: req-omn27492-restore-measure-producer
+    statement: A declared producer emits the restore measure command after a compaction restore.
+    acceptance:
+      - id: AC2
+        statement: "AC2: a declared producer emits the restore measure command after a compaction restore, so a measurement is published without a person -- falsifier: uv run pytest tests/nodes/node_compaction_loss_compute -q -k restore_measure_has_a_producer fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: tests
     description: The restore measurement tests pass; the operation does not exist at the merge base.
     command: uv run pytest tests/test_restore_measure_compaction.py -q --no-cov
+  - kind: tests
+    description: The restore producer tests pass; at the merge base nothing journals the command.
+    command: uv run pytest tests/nodes/node_compaction_loss_compute -q -k restore_measure_has_a_producer --no-cov
 emergency_bypass:
   enabled: false
   justification: ""
@@ -28,6 +41,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/test_restore_measure_compaction.py -k restore_measure -q --no-cov
+        cwd: .
+  - id: dod-omn27492-pack-test-real-time
+    description: A pack reply slower in real time than the remaining reply budget still builds in the test transport.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_context_compaction_orchestrator/test_compaction_pack_build_deadline.py -q -k slow_host_reply --no-cov
         cwd: .
   - id: dod-omn27492-integration-proof
     description: The pushed head, run on a lab host, passes the restore measurement tests. A hosted runner cannot reach the lab, so only the local Done gate runs it and it binds no criterion.
@@ -45,4 +66,29 @@ dod_evidence:
       - check_type: command
         check_value: |-
           bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_compaction_loss_compute/contract.yaml?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -E "name: HandlerCompactionRestore" > /dev/null'
+        cwd: .
+  - id: dod-omn27492-restore-producer
+    description: The recovery path journals the command, the registry routes it to the restore topic and the node validates it.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_compaction_loss_compute -q -k restore_measure_has_a_producer --no-cov
+        cwd: .
+  - id: dod-omn27492-producer-deploy-probe
+    description: "Deploy probe: the adapter contract at the checked-out commit declares the restore command topic, which the merge base does not."
+    source: manual
+    checks:
+      - check_type: command
+        check_value: |-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_claude_code_hook_adapter_effect/contract.yaml?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -E "topic: onex.cmd.omnimarket.compaction-restore-requested.v1" > /dev/null'
+        cwd: .
+  - id: dod-omn27492-producer-lab-proof
+    description: The pushed head, run on a lab host, passes the restore producer tests. A hosted runner cannot reach the lab, so only the local Done gate runs it and it binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: |-
+          uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-5wcompactprod-0412c -- uv run --frozen pytest tests/nodes/node_compaction_loss_compute -q --no-cov
         cwd: .

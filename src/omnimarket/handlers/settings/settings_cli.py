@@ -465,6 +465,11 @@ def _live_table(ctx: click.Context) -> tuple[ProtocolOverlayStore, Any]:
     if injected is not None:
         table: ProtocolOverlayStore = injected
         return table, None
+    return open_live_settings_table()
+
+
+def open_live_settings_table() -> tuple[ProtocolOverlayStore, Any]:
+    """The settings table as a host process reads it: the snapshot topic on the loader's bus, and its bus opener."""
     from omnimarket.handlers.node_overlay_reader import load_structured_overlay
     from omnimarket.handlers.overlay_store.bus_opener import (
         open_lane_bus,

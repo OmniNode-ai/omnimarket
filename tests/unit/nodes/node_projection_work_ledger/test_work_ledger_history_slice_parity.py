@@ -10,6 +10,9 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.models.work_ledger_history import (
+    ModelHistoryImportPlan,
+)
 from omnimarket.nodes.node_projection_work_ledger.handlers.work_ledger_history_files import (
     read_ledger_history,
 )
@@ -19,9 +22,6 @@ from omnimarket.nodes.node_projection_work_ledger.handlers.work_ledger_history_i
     file_parity_digest,
     plan_history_import,
     slice_plan,
-)
-from omnimarket.nodes.node_projection_work_ledger.models.model_work_ledger_history import (
-    ModelHistoryImportPlan,
 )
 
 from .ledger_history_fixture import two_day_ledger

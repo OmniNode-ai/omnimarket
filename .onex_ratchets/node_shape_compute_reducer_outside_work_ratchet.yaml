@@ -297,53 +297,14 @@ entries:
     rule: clock
     text: datetime.now(...)
   - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
-    rule: clock
-    text: datetime.now(...)
-  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
-    rule: clock
-    text: datetime.now(...)
-  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
-    rule: clock
-    text: time.monotonic(...)
-  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
-    rule: clock
-    text: time.monotonic(...)
-  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
     rule: env_read
     text: os.environ.get(...)
   - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
     rule: env_read
     text: os.environ.get(...)
-  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
-    rule: env_read
-    text: os.environ.get(...)
-  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
-    rule: env_read
-    text: os.environ.get(...)
-  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
-    rule: env_read
-    text: os.environ.get(...)
-  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
-    rule: env_read
-    text: os.environ[...]
-  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
-    rule: env_read
-    text: os.environ[...]
   - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
     rule: file_read
     text: marker_path.read_text(...)
-  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
-    rule: filesystem_write
-    text: artifact_path.write_text(...)
-  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
-    rule: filesystem_write
-    text: command_path.write_text(...)
-  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
-    rule: filesystem_write
-    text: dispatch_dir.mkdir(...)
-  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
-    rule: filesystem_write
-    text: execution_path.write_text(...)
   - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
     rule: filesystem_write
     text: marker_dir.mkdir(...)
@@ -351,15 +312,6 @@ entries:
     rule: filesystem_write
     text: marker_path.write_text(...)
   - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
-    rule: filesystem_write
-    text: mkdir(...)
-  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
-    rule: filesystem_write
-    text: result_path.write_text(...)
-  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
-    rule: filesystem_write
-    text: run_dir.mkdir(...)
-  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
     rule: git_invocation
     text: subprocess.run(...)
   - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
@@ -368,12 +320,6 @@ entries:
   - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
     rule: git_invocation
     text: subprocess.run(...)
-  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
-    rule: node_purity_env-access
-    text: 'Forbidden call: os.environ.pop()'
-  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
-    rule: node_purity_env-access
-    text: 'Forbidden call: os.environ.update()'
   - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
     rule: subprocess_execution
     text: import of subprocess
