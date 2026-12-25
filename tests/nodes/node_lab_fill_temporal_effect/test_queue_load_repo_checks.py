@@ -6,12 +6,14 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
 from omnimarket.models.model_repo_commit_checks import ModelRepoCommitChecksRequest
@@ -246,7 +248,7 @@ repos:
     assert block == [
         "- marked-commit (omnimarket@dev:src/a.py)",
         "  > # before-writing: at commit.",
-        "- marked-push (omnimarket@dev:src/a.py)",
+        "- marked-push (omnimarket@dev:src/a.py, omnimarket@dev:contracts/OMN-1.yaml)",
         "  > # A push check.",
         "  > # before-writing: at push, no pattern.",
     ]
@@ -284,3 +286,46 @@ def test_marked_hooks_of_this_repository_are_told_to_a_queued_line(
         assert any(t.startswith("  > # before-writing: ") for t in comment), (
             f"{hook_id} carries no quoted marker sentence"
         )
+
+
+def test_a_code_line_is_told_every_declared_ticket_contract_rule(
+    tmp_path: Path,
+) -> None:
+    """The line declares a src/ site only; its ticket contract is written too (OMN-24650 AC11).
+
+    Which hooks judge a ticket contract, and what each rule says, is read from this repository's config here as
+    queue-load reads it, so a rule declared there and absent from the brief fails this test.
+    """
+    declared: dict[str, list[str]] = {}
+    for repo in yaml.safe_load(CONFIG.read_text(encoding="utf-8"))["repos"]:
+        for hook in repo["hooks"]:
+            declared[hook["id"]] = [str(hook.get("files") or "")]
+    text = CONFIG.read_text(encoding="utf-8").splitlines()
+    rules: dict[str, str] = {}
+    for number, line in enumerate(text):
+        found = re.match(r"\s*- id: (\S+)", line)
+        if not found or not declared.get(found[1], [""])[0].startswith(
+            ("^contracts/OMN-", "^(contracts/OMN-")
+        ):
+            continue
+        above = number - 1
+        while above >= 0 and text[above].strip().startswith("#"):
+            if text[above].strip().startswith("# before-writing:"):
+                rules[found[1]] = text[above].strip()
+            above -= 1
+    assert {
+        "dod-evidence-binds-listed-criterion",
+        "ticket-contract-schema",
+        "provisioning-ratchet",
+    } <= set(rules)
+
+    _clone(tmp_path)
+    store = InMemoryFloorStateStore()
+    src = _line("q-src", 7, "fix-site: omnimarket@dev:src/omnimarket/x.py")
+    assert _load(tmp_path, store, src) == 0
+
+    brief = _stored(store, "q-src")
+    for hook_id, rule in rules.items():
+        assert f"- {hook_id} (" in brief, f"{hook_id} is not named"
+        assert f"  > {rule}" in brief, f"the rule of {hook_id} is absent"
+    assert "omnimarket@dev:contracts/OMN-7.yaml" in brief
