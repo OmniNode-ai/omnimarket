@@ -53,11 +53,13 @@ from omnimarket.handlers.exact_parts import (
     in_use,
     listed,
     load,
+    loaded,
     read_list,
     this_system,
 )
 from omnimarket.handlers.tool_environment_swap import (
     between_tasks,
+    installation_runs,
     only_installation,
     put_in_place,
 )
@@ -309,25 +311,27 @@ def _put_together(
 
 
 def load_command(options: argparse.Namespace) -> int:
-    folder = Path(options.home) / ".onex" / "parts"
+    folder, tools = Path(options.home) / ".onex" / "parts", Path(options.live).parent
     try:
         release = _release(options, folder)
         _, missing = _missing(options, release)
+        rest = sum(part.size for part in missing) - loaded(missing, folder)
+        if rest and installation_runs(tools):
+            return BUSY  # with nothing left to load it is waited for
         _say("list", len(release.parts), len(missing))
         clear(folder, release.parts)  # of a version that is no longer wanted
         _have_room(options, missing, folder)
         _load(options, missing, folder)
         _say("together")
-        with (
-            only_installation(Path(options.live).parent, options.seconds),
-            in_use(folder),
-        ):
+        with only_installation(tools, options.seconds), in_use(folder):
             # What another installation did meanwhile is looked at again.
             from_installed, missing = _missing(options, release)
             _load(options, missing, folder)
             _say("together")
             _put_together(options, release.parts, from_installed, folder)
     except _NoListError as why:
+        if installation_runs(tools):
+            return BUSY
         _say("nolist", why)
         return NO_LIST
     except _FailedError as error:

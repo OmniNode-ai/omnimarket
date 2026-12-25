@@ -47,6 +47,7 @@ W22 The update ends while the window draws, and enter closes the window instead 
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import json
 import os
@@ -68,6 +69,8 @@ from textual.widgets import Input
 from omnimarket.models.onex_update import EnumOnexUpdateStatus
 from omnimarket.nodes.node_onex_setup_effect import cli_tui, tui_update
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import OnexTui
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
+from omnimarket.nodes.node_onex_update_effect.handlers import handler_onex_update
 from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update import (
     OnexUpdateRefusedError,
 )
@@ -620,6 +623,40 @@ async def test_ac232_a_typed_task_stays_and_no_key_of_the_window_lands_in_it(
         assert prompt.value == "fix the tests!"
 
 
+async def test_ac232_typed_words_stay_through_a_whole_update(updater: Updater) -> None:
+    """W7: "Work on", stop, "Try again" and "Later", each with the words in the prompt."""
+    made = app()
+    async with made.run_test(size=(80, 24)) as pilot:
+        await start(pilot)
+        prompt = made.query_one("#prompt", Input)
+
+        async def update() -> None:
+            await pilot.press("ctrl+p")
+            assert await until(pilot, lambda: prompt.value == "/")
+            await pilot.press(*"update", "enter")
+            assert await until(pilot, lambda: _open(made))
+
+        await pilot.press(*"fix the tests")
+        await update()
+        await _shows(pilot, "Update now")
+        await _press(pilot, "enter")
+        updater.say(listing(1), loading(21))
+        await _shows(pilot, "21 of 33 MB")
+        await _press(pilot, "x", "w")
+        assert await until(pilot, lambda: not _open(made))
+        assert prompt.value == "fix the tests"
+        await update()
+        await _shows(pilot, "21 of 33 MB")
+        await _press(pilot, "x", "escape")
+        await _shows(pilot, "Try again")
+        await _press(pilot, "x", "enter")
+        updater.say(loading(21, seconds=0), together(), ready())
+        await _shows(pilot, f"onex {NEW} is ready.")
+        await _press(pilot, "x", "escape")
+        assert await until(pilot, lambda: not _open(made))
+        assert prompt.value == "fix the tests"
+
+
 @pytest.mark.parametrize("name", ["config", "settings", "privacy"])
 async def test_ac232_typed_words_stay_when_another_page_is_opened(name: str) -> None:
     """W7: a page that ctrl+p opens takes the words no more than /update does."""
@@ -642,11 +679,12 @@ async def test_ac232_typed_words_stay_when_another_page_is_opened(name: str) -> 
 # W8, W13: stopping, and what goes wrong
 
 
+@pytest.mark.parametrize("size", SIZES, ids=lambda s: f"{s[0]}x{s[1]}")
 async def test_ac232_stop_ends_the_update_and_try_again_goes_on(
-    updater: Updater,
+    updater: Updater, size: tuple[int, int]
 ) -> None:
     made = app()
-    async with made.run_test(size=(80, 24)) as pilot:
+    async with made.run_test(size=size) as pilot:
         await start(pilot)
         await _running(pilot, updater)
         await _press(pilot, "right", "enter")
@@ -708,6 +746,30 @@ async def test_ac232_what_goes_wrong_is_said_and_try_again_goes_on(
         await _press(pilot, "enter")
         updater.say(loading(22))
         await _shows(pilot, "22 of 33 MB")
+
+
+def test_ac232_every_sentence_of_what_goes_wrong_says_that_onex_still_works() -> None:
+    """W13: read from the update itself, so a sentence that is added later counts too. Left out
+    is what does not end an update that has begun: an onex that another program has to update,
+    and a word after --to that is no version. And the one case in which no onex works."""
+    others = {"another_way", "a_copy", "not_a_release", "not_complete"}
+    source = Path(handler_onex_update.__file__).read_text(encoding="utf-8")
+    named = {
+        str(part.value)
+        for call in ast.walk(ast.parse(source))
+        if isinstance(call, ast.Call)
+        and getattr(call.func, "id", "") == "OnexUpdateRefusedError"
+        for part in ast.walk(call.args[0])
+        if isinstance(part, ast.Constant) and str(part.value).startswith("update_")
+    } - {f"update_{name}" for name in others}
+    said = {
+        name: str(sentence)
+        for name, sentence in tui_design().words.items()
+        if name in named or name.startswith("update_load_")
+    }
+    assert len(said) > 20
+    works = re.compile(r"onex \{now\} (still works|stays|is still installed)")
+    assert not [name for name, sentence in said.items() if not works.search(sentence)]
 
 
 async def test_ac232_a_hidden_update_that_fails_says_so_in_its_line(

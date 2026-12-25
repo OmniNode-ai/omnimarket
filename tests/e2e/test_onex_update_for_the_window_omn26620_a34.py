@@ -25,6 +25,8 @@ Failure modes, listed before the code:
   V13 the second onex is made file by file where the disk could clone it; or while that
       takes long, the time stands still and nobody can stop it.
   V14 the person waits until every file of the old onex is deleted; or these files stay.
+  V15 what stops the update is said only when everything has been loaded: a folder that
+      cannot be written, another installation that runs, sudo.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 import shutil
 import threading
 import time
@@ -144,6 +147,15 @@ def _stays(condition: Callable[[], bool], seconds: float = 1.5) -> bool:
             return False
         time.sleep(0.1)
     return True
+
+
+def _refused(window: Window) -> str:
+    """What the update says when it ends before a part of the new onex is asked for."""
+    window.start()
+    assert window.ended()
+    assert window.failed is not None
+    assert not [one for one in window.machine.index.asked if _CHANGED in one]
+    return window.failed.message
 
 
 def test_ac233_the_new_onex_waits_for_the_word(window: Window) -> None:
@@ -290,17 +302,77 @@ def test_ac236_what_an_older_version_left_makes_room(
 def test_ac236_too_little_room_is_said_before_a_part_is_loaded(
     window: Window, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """V11."""
+    """V11: two megabytes to load, twice as many when they are unpacked, and 20 MB for the
+    rest."""
     disk = shutil.disk_usage(window.machine.home)
-    monkeypatch.setattr(shutil, "disk_usage", lambda _: disk._replace(free=1_000))
-    window.start()
-    assert window.ended()
-    assert window.failed is not None
-    said = window.failed.message
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: disk._replace(free=7_654_321))
+    said = _refused(window)
     assert "There is not enough room on the disk." in said
+    assert "The update needs 26 MB, and 7.7 MB are free." in said
     assert f"Nothing was changed: onex {OLD} still works" in said
-    assert not [one for one in window.machine.index.asked if _CHANGED in one]
     assert window.machine.onex() == f"onex {OLD}"
+
+
+@pytest.mark.parametrize("which", ["tools", "omninode-onex", "bin", ".onex"])
+def test_ac236_a_folder_that_cannot_be_written_is_said_before_a_part_is_loaded(
+    window: Window, which: str
+) -> None:
+    """V15."""
+    if os.geteuid() == 0:
+        pytest.skip("root may write everywhere")
+    machine = window.machine
+    place = {
+        "tools": machine.live.parent,
+        "omninode-onex": machine.live,
+        "bin": machine.launchers,
+        ".onex": machine.home / ".onex",
+    }[which]
+    place.mkdir(exist_ok=True)
+    if which == "bin":  # only a command that has no launcher needs that folder
+        (place / "onex").unlink()
+    mode = place.stat().st_mode
+    place.chmod(0o500)
+    try:
+        said = _refused(window)
+    finally:
+        place.chmod(mode)
+    named = re.search(r"write to (\S+?)[,.] ", said)
+    assert named, said
+    assert which in Path(named[1]).parts, said
+    assert f"onex {OLD} stays" in said or f"onex {OLD} still works" in said
+
+
+def test_ac236_another_installation_is_said_before_a_part_is_loaded(
+    window: Window,
+) -> None:
+    """V15: at once, and not after a minute in which it might have ended."""
+    with (window.machine.live.parent / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        began = time.monotonic()
+        said = _refused(window)
+        assert time.monotonic() - began < 30
+    assert "Another installation is running on this computer" in said
+    assert f"onex {OLD} stays" in said
+
+
+@pytest.mark.parametrize("who", ["someone", ""])
+def test_ac236_sudo_is_said_before_a_part_is_loaded(
+    window: Window, monkeypatch: pytest.MonkeyPatch, who: str
+) -> None:
+    """V15: with sudo the files would belong to root, and the next update could not change
+    them. Root itself may update, as in a container."""
+    monkeypatch.setenv("SUDO_USER", who)
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    if who:
+        said = _refused(window)
+        assert "without sudo" in said
+        assert f"onex {OLD} still works" in said
+    else:
+        window.go.set()
+        window.start()
+        assert window.ended()
+        assert window.failed is None
+        assert window.machine.onex() == f"onex {NEW}"
 
 
 @pytest.mark.parametrize(

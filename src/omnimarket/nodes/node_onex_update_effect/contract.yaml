@@ -90,6 +90,10 @@ env_dependencies:
     required: false
     default: ""
     description: "Set by continuous-integration runners. When set, onex update shows no live progress line. Unset: live progress when stdout is a terminal."
+  SUDO_USER:
+    required: false
+    default: ""
+    description: "Who started a program with sudo; sudo sets it. onex update refuses to run as root for somebody else: the files of their onex would belong to root. Unset: nobody used sudo, and root may update its own onex, as in a container."
   NO_COLOR:
     required: false
     default: ""

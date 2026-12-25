@@ -41,6 +41,7 @@ from omnimarket.nodes.node_onex_installer_render_compute.handlers.handler_onex_i
 from omnimarket.nodes.node_onex_installer_render_compute.models.model_onex_installer import (
     ModelOnexInstallerRequest,
 )
+from omnimarket.nodes.node_onex_update_effect.handlers import handler_onex_update
 from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update import (
     HandlerOnexUpdate,
     step_of,
@@ -179,6 +180,19 @@ def test_ac231_command_and_installer_say_the_same_time(
     """F15."""
     assert time_left(seconds) == words
     assert _said_by(script, "time_left", str(seconds)) == words
+
+
+def test_ac228_a_wait_is_explained_after_a_minute(script: str) -> None:
+    """F15: the tests of the wait itself make it a second, so they cannot see this number."""
+    told = subprocess.run(
+        ["/bin/bash", "-s"],
+        input=f'{script}\necho "$LONG_SECONDS"',
+        env={"HOME": "/nonexistent", "PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert (handler_onex_update._LONG_SECONDS, told.strip()) == (60, "60")
 
 
 def test_ac231_command_window_and_installer_judge_by_the_same_numbers(

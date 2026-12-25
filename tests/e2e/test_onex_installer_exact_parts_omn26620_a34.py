@@ -333,6 +333,37 @@ def test_ac231_the_numbers_are_those_of_the_bytes_that_arrived(
     line.wait("esc close")
 
 
+def test_ac231_the_speed_and_the_time_left_are_those_of_the_server(
+    machine: Machine, terminal: Callable[..., Terminal]
+) -> None:
+    """E5: two files come at once, and twenty seconds are counted for the steps after a first
+    load."""
+    publish(machine.index, NEW)
+    machine.index.rate = 300_000
+    line = terminal()
+    line.wait("esc cancel")
+    line.press(ENTER)
+    line.wait(" left")
+    seen = []
+    for _ in range(8):
+        time.sleep(1)
+        numbers = re.search(
+            r"([\d.]+) of ([\d.]+) MB\s+·\s+([\d.]+) MB/s.*?(\d+) seconds? left",
+            line.shown(),
+            re.DOTALL,
+        )
+        if numbers:
+            seen.append([float(number) for number in numbers.groups()])
+    assert len(seen) >= 4, line.shown()
+    assert 0.5 < max(speed for _, _, speed, _ in seen) / 0.6 < 1.5, seen
+    for there, everything, speed, left in seen:
+        rest = everything - there
+        slowest, fastest = max(speed - 0.05, 0.01), speed + 0.05  # one digit is shown
+        assert rest / fastest + 18 <= left <= rest / slowest + 22, seen
+    machine.index.rate = None
+    line.wait("esc close")
+
+
 def test_ac231_a_narrow_window_has_one_row_for_each_step(
     machine: Machine, terminal: Callable[..., Terminal]
 ) -> None:
@@ -680,6 +711,22 @@ def test_ac236_a_first_installation_says_that_another_one_runs(
     assert "another installation is running" in line.said()
     assert "Nothing was installed." in line.said()
     assert not machine.live.exists()
+    assert _files(machine.index) <= {f"/files/{_ONEX}"}, "it was seen after the load"
+
+
+def test_ac236_an_update_says_that_another_installation_runs_before_the_parts(
+    machine: Machine, terminal: Callable[..., Terminal]
+) -> None:
+    """E9."""
+    _had(machine)
+    publish(machine.index, NEW)
+    with (machine.live.parent / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        line = terminal("-y")
+        assert line.end(60) == 1, line.shown()
+    assert "another installation is running" in line.said()
+    assert _files(machine.index) <= {f"/files/{_ONEX}"}, "it was seen after the load"
+    assert installed(machine) == OLD
 
 
 def test_ac235_repair_loads_every_part_again(

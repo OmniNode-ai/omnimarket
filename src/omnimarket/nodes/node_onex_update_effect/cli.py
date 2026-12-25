@@ -201,6 +201,8 @@ def update_command(
             click.echo("")
             click.echo("Run onex update to update.")
             return
+        if first := handler.comes_first():
+            click.echo(say("update_other_first", path=first, own=handler.launcher))
         if to_load := _to_load(plan):
             click.echo(to_load)
         click.echo("")

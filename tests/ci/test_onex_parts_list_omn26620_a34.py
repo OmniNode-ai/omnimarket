@@ -653,7 +653,8 @@ def test_ac238_the_release_workflow_writes_checks_and_tries_before_it_publishes(
     publish = at("uv publish")
     assert clean < write < build < look < tried < publish
     assert render < tried
-    for number in (write, look, tried):
+    for number in (write, look, tried, publish):  # each runs only after the one before
         assert "if" not in steps[number]
         assert "continue-on-error" not in steps[number]
         assert "||" not in steps[number]["run"]
+    assert "continue-on-error" not in workflow["jobs"]["release"]

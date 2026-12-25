@@ -78,6 +78,7 @@ from omnimarket.handlers.exact_parts import (
 )
 from omnimarket.handlers.tool_environment_swap import (
     between_tasks,
+    installation_runs,
     only_installation,
     put_in_place,
     recorded_commands,
@@ -469,6 +470,36 @@ class HandlerOnexUpdate:
             return None
         return rest / speed + _FINISH_SECONDS
 
+    @property
+    def launcher(self) -> Path:
+        """The file that starts this onex."""
+        return self._launchers() / "onex"
+
+    def comes_first(self) -> Path | None:
+        """Another onex that a terminal starts when onex is typed (OMN-26620 AC236)."""
+        first = shutil.which("onex")
+        own = (self._env / "bin").resolve()
+        if first is None or Path(first).resolve().parent == own:
+            return None
+        return Path(first)
+
+    def _look_first(self, now: str) -> None:
+        """Say what would stop an update later, before anything is loaded (AC236)."""
+        if os.geteuid() == 0 and terminal_environment().get("SUDO_USER"):
+            raise OnexUpdateRefusedError(say("update_sudo", now=now))
+        tools = self._env.parent
+        places = [tools, self._env]
+        if (tools / ".lock").exists():
+            places.append(tools / ".lock")
+        for command in recorded_commands(self._env).values():
+            if not os.path.lexists(command):  # an update puts it there again
+                places.append(next(x for x in command.parents if x.exists()))
+        for place in places:
+            if not os.access(place, os.W_OK):
+                raise OnexUpdateRefusedError(
+                    say("update_cannot_write", folder=place, now=now)
+                )
+
     def task_runs(self) -> bool:
         """Whether a task runs with this onex now, also in another window."""
         return task_is_running(self._env)
@@ -512,6 +543,7 @@ class HandlerOnexUpdate:
         """
         now = self._now()  # another update may have ended while the question waited
         plan = plan.model_copy(update={"installed": now or plan.installed})
+        self._look_first(plan.installed)
         report = _Report(plan.installed, progress)
         report.step(0, say("update_step_reading"))
         command = [self._uv(), "tool", "install", "--python", PYTHON, "--no-build"]
@@ -700,6 +732,9 @@ class HandlerOnexUpdate:
         self._have_room(plan, exact)
         slowly: dict[str, Any] = {"together": 1, "speed": _QUIET_SPEED} if ahead else {}
         rest = exact.size - loaded(exact.missing, self.parts_folder)
+        if rest and not ahead and installation_runs(self._env.parent):
+            # With nothing left to load it is waited for: often it is this same update.
+            raise OnexUpdateRefusedError(say("update_another_runs", now=plan.installed))
         began = time.monotonic()
         with self._in_words(plan, stop):
             load(exact.missing, self.parts_folder, report.loading, stop=stop, **slowly)
@@ -989,7 +1024,11 @@ class HandlerOnexUpdate:
                 continue
             if set(item) - _CARRIED_KEYS:
                 raise OnexUpdateRefusedError(
-                    say("update_added_package_unsupported", package=name)
+                    say(
+                        "update_added_package_unsupported",
+                        package=name,
+                        now=self._now(),
+                    )
                 )
             extras = item.get("extras")
             suffix = f"[{','.join(extras)}]" if isinstance(extras, list) else ""
@@ -1008,7 +1047,7 @@ class HandlerOnexUpdate:
             response = httpx.get(url, timeout=20, follow_redirects=True)
         except ImportError as error:  # httpx lacks what this proxy needs
             raise OnexUpdateRefusedError(
-                say("update_socks_proxy", line=INSTALL_LINE)
+                say("update_socks_proxy", now=self._now(), line=INSTALL_LINE)
             ) from error
         response.raise_for_status()
         return response.content
@@ -1131,6 +1170,7 @@ class HandlerOnexUpdate:
             say(
                 "update_uv_too_old" if found else "update_uv_missing",
                 minimum=UV_MIN_VERSION,
+                now=self._now(),
                 line=INSTALL_LINE,
             )
         )

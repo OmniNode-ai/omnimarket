@@ -15,6 +15,7 @@ E6  the prompt is stuck until the browser has opened
 from __future__ import annotations
 
 import platform
+import socket
 import sys
 import threading
 from importlib.metadata import PackageNotFoundError, metadata
@@ -137,6 +138,30 @@ async def test_ac226_a_slow_browser_does_not_hold_the_prompt_up(
             assert not opened.is_set()
         finally:
             opened.set()
+
+
+async def test_ac226_onex_itself_connects_to_nobody(
+    browser: _Browser, models: _Models, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """E4: the browser is a stand-in, so any connection would be onex's own."""
+    reached: list[object] = []
+
+    def reach(*to: object) -> None:
+        reached.append(to[-1])
+
+    the_app = _app(models)
+    async with the_app.run_test(size=(100, 30)) as pilot:
+        await settle(pilot, 6)
+        with monkeypatch.context() as patch:
+            for name in ("connect", "connect_ex", "sendto"):
+                patch.setattr(socket.socket, name, reach)
+            patch.setattr(socket, "getaddrinfo", reach)
+            await _ask(pilot, "/feedback", lambda: bool(browser.asked))
+            await settle(pilot, 20)
+            assert reached == []
+            with socket.socket() as own:  # the positive control
+                own.connect(("192.0.2.1", 9))
+            assert reached == [("192.0.2.1", 9)]
 
 
 async def test_ac226_the_menu_lists_it(browser: _Browser, models: _Models) -> None:

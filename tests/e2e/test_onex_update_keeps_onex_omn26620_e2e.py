@@ -431,7 +431,7 @@ def test_ac228_an_update_that_cannot_work_there_says_so(
                 pytest.skip("root may write everywhere")
             machine.data.chmod(0o500)
             tools.chmod(0o500)
-            expected = f"onex could not write to {machine.data}"
+            expected = f"onex could not write to {tools}"
         try:
             update = machine.update()
             said, _ = update.communicate(timeout=60)

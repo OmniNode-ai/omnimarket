@@ -220,6 +220,18 @@ def only_installation(
             return
 
 
+def installation_runs(tools: Path) -> bool:
+    """Whether another program installs a tool in this folder. It is looked at for a second:
+    an onex that looks too, or switches to its new version, has the lock for a moment only."""
+    if not (tools / ".lock").exists():
+        return False
+    try:
+        with only_installation(tools, 1):
+            return False
+    except BlockingIOError:
+        return True
+
+
 @contextlib.contextmanager
 def between_tasks(
     live: Path,
