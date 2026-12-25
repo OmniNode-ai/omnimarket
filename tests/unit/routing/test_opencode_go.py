@@ -45,6 +45,7 @@ from omnimarket.nodes.node_llm_delegation_call_effect.models.model_llm_delegatio
 )
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import KeyScreen
+from tests.unit.nodes.node_onex_setup_effect import tui_parts
 from tests.unit.nodes.node_onex_setup_effect.test_config_providers_table import (
     _box_text,
     _config,
@@ -53,6 +54,9 @@ from tests.unit.nodes.node_onex_setup_effect.test_config_providers_table import 
     _runner,
     _settle,
 )
+
+#: A name replaced in cli_tui is replaced in every file of the onex TUI (OMN-26620 AC203).
+monkeypatch = tui_parts.monkeypatch
 
 _GO_CHAT = "https://opencode.ai/inference/go/openai/v1/chat/completions"
 _OPENROUTER_CHAT = "https://openrouter.ai/api/v1/chat/completions"
@@ -89,7 +93,10 @@ def test_config_offers_opencode_go_before_the_local_model() -> None:
     names = [entry.provider for entry in offered]
     declared = {entry.provider for entry in cli_tui.setup_provider_traits().picker}
     assert names.index("opencode-go") < names.index("local")
-    assert [name for name in names if name in declared][-1] == "local"
+    assert [name for name in names if name in declared][-2:] == [
+        "local",
+        "openai_compatible",
+    ]
 
 
 def test_a_go_request_names_onex_and_its_conversation() -> None:

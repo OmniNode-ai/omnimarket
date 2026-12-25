@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import subprocess
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,6 +28,7 @@ from omnimarket.nodes.node_automation_liveness_watchdog_effect.handlers.alert_ch
     AlertChannelAlarmSender,
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.protocols import (
+    FiveWhysStartError,
     LedgerAppendError,
     LedgerReadError,
 )
@@ -65,7 +67,7 @@ class ChannelFromSlackApi:
     The alert-channel library's ``alert_channel_alarm`` returns 0 on a delivered post and prints no timestamp, so the
     library sender can only answer with the constant exit-0 reference, never the Slack timestamp the digest records. The credentials resolve the way the library's
     alarm class resolves them: the environment first, then the named keys of ``OMNIBASE_OPERATOR_ENV_FILE`` (default
-    ``~/.omnibase/.env``), read and never sourced.
+    ``~/.omnibase/.env``), read and never sourced, then the settings store by reference.
     """
 
     def __init__(
@@ -97,6 +99,36 @@ class ChannelFromSlackApi:
                 delivered=False, failure=f"{category}: {exc}"[:200]
             )
         return ModelAlarmSendReceipt(delivered=True, message_ref=stamp)
+
+
+class CommandFiveWhysStarter:
+    """Writes the brief beside the delivery state and runs the overlay's argv, without a shell."""
+
+    def __init__(
+        self, command: tuple[str, ...], brief_dir: Path, timeout_seconds: float
+    ) -> None:
+        self._command = command
+        self._brief_dir = brief_dir
+        self._timeout = timeout_seconds
+
+    def start(self, *, lane: str, ticket: str, brief: str) -> None:
+        try:
+            self._brief_dir.mkdir(parents=True, exist_ok=True)
+            path = self._brief_dir / f"{lane}.brief.md"
+            path.write_text(brief, encoding="utf-8")
+            argv = [
+                part.format(lane=lane, ticket=ticket, brief_path=path)
+                for part in self._command
+            ]
+            done = subprocess.run(
+                argv, capture_output=True, text=True, timeout=self._timeout, check=False
+            )
+        except (OSError, subprocess.SubprocessError, KeyError, IndexError) as exc:
+            raise FiveWhysStartError(f"{type(exc).__name__}: {exc}") from exc
+        if done.returncode != 0:
+            raise FiveWhysStartError(
+                f"exit {done.returncode}: {done.stderr.strip()[-200:]}"
+            )
 
 
 class BusLedger:

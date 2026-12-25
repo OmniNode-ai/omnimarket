@@ -15,6 +15,7 @@ from omnimarket.models.model_validator_verdict import (
     ModelRatchetReading,
     ModelValidatorOutcome,
     ModelVerdictFoldRequest,
+    ratchet_baseline_key,
 )
 from omnimarket.nodes.node_validator_verdict_reducer.adapters.verdict_store import (
     InMemoryVerdictStore,
@@ -59,4 +60,5 @@ def scenario_ratchet_roundtrip(
     for pr, value in ((1, 5), (2, 4), (3, 6)):
         handler = HandlerValidatorVerdictReducer(overlay=overlay, store=store)
         verdicts.append(handler.handle(_request(pr, value)).verdict.verdict.value)
-    return {"verdicts": verdicts, "baseline": store.load().baselines[RATCHET_KEY].value}
+    held = store.load().baselines[ratchet_baseline_key("example/repo", RATCHET_KEY)]
+    return {"verdicts": verdicts, "baseline": held.value}

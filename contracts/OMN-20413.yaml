@@ -6,6 +6,7 @@ delivers:
   - AC9
   - AC10
   - AC11
+  - AC12
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -46,7 +47,7 @@ requirements:
       - id: AC8
         statement: 'AC8: the census counts 186 files against the ratchet row of 186 -- falsifier: uv run pytest tests/unit/validators/test_ledger_file_census.py -q --no-cov -k at_or_under_its_ratchet_row fails at the base head with ratchet-grew omnimarket=188>186'
   - id: req-omn20413-blocked-head-hold
-    statement: A landing worker that ends blocked at a head holds that head, naming the red checks and the reason, and no new worker is dispatched there until the head or its red set changes.
+    statement: Two landing workers in a row that end blocked at one head and red set park that head with a named owner, naming the red checks and the reason, and no new worker is dispatched there until the head or its red set changes. The first blocked result sends the next worker.
     acceptance:
       - id: AC9
         statement: 'AC9: two consecutive blocked results at one head with the same red set produce zero further dispatches and one hold row, and a changed head or red set dispatches again -- falsifier: uv run pytest tests/unit/nodes/node_pr_landing_decision_compute/test_landing_blocked_head_hold.py -q fails at the merge base'
@@ -60,6 +61,11 @@ requirements:
     acceptance:
       - id: AC11
         statement: 'AC11: replaying the recorded 2026-12-15 timing of ticks 16728 and 16729 under a declared budget defers only pre_heal, escalation and release and runs read, decide and merge -- falsifier: uv run pytest tests/nodes/node_landing_tick_bounds_compute/test_tick_deferral_omn20413.py -q --no-cov -p no:randomly fails at the merge base'
+  - id: req-omn20413-snapshot-facts-read-once
+    statement: One snapshot pass reads and validates the controller's facts file once, however many of its consumers ask for it, and rereads it when the file is rewritten.
+    acceptance:
+      - id: AC12
+        statement: 'AC12: one run_once pass of the snapshot node reads the controller facts file once, where the merge base reads it three times -- falsifier: uv run pytest tests/nodes/node_pr_landing_snapshot_effect/test_facts_file_read_once_omn20413.py -q --no-cov -p no:randomly fails at the merge base'
 evidence_requirements:
   - kind: tests
     description: The deploy-gate run step hands the validator the title and the body, and the validator stays at its pin and mode.
@@ -161,7 +167,7 @@ dod_evidence:
     binds_ac:
       - AC8
   - id: dod-omn20413-ac9-blocked-head-hold
-    description: The landing decision node records a blocked worker result with its head and red set and dispatches no further worker at that head while both are unchanged; the hold row names the red checks and the reason, and a new head or red set dispatches again.
+    description: The landing decision node sends the next worker after one blocked result, and parks the head after a second in a row at the same head and red set; the hold row names the red checks and the reason, every tick of the park names its owner, and a new head or red set dispatches again.
     source: manual
     checks:
       - check_type: test_passes
@@ -187,3 +193,12 @@ dod_evidence:
         cwd: .
     binds_ac:
       - AC11
+  - id: dod-omn20413-snapshot-facts-file-read-once
+    description: One snapshot pass reads the controller's facts file once. The cutover overlay points the facts source and the controller carry at one file holding every open pull request's facts, and a pass read and validated it three times; the test counts the reads of that file in one run_once pass, fails at the merge base with 3 reads, and rereads the file when it is rewritten.
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_pr_landing_snapshot_effect -q --no-cov -p no:randomly
+        cwd: .
+    binds_ac:
+      - AC12

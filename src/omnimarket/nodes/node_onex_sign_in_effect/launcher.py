@@ -16,6 +16,10 @@ that cannot be read or renewed refuses with the same sentence, never a traceback
 The contract's ``require_browser_login`` (default false, OMN-26044) makes an API key a complete sign-in: with
 it false the key sign-in commands run signed out and a stored key or the contract's variable passes the check.
 ``python -m omnibase_core.cli.cli_commands`` does not pass through here and stays as it was.
+
+Before the check, the line is read by ``handlers/front_door.py`` (OMN-26620 AC193): a task
+in quotes becomes ``delegate``, which the check then covers, and the help page is onex's own.
+``onex doctor`` and ``onex health`` show their result through ``omnimarket.handlers.doctor_view``.
 """
 
 from __future__ import annotations
@@ -26,6 +30,21 @@ from typing import Final
 
 import click
 
+from omnimarket.handlers.adapter_run_environment import (
+    run_environment,
+    set_run_environment,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice import (
+    EnvironmentFlagError,
+    badge_for,
+    take_environment_flags,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.front_door import (
+    OwnHelp,
+    help_page,
+    meant,
+    refuse_unknown_word,
+)
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_settings import (
     browser_login_required,
 )
@@ -73,7 +92,11 @@ ALLOWED_SIGNED_OUT: Final[frozenset[tuple[str, ...]]] = frozenset(
 def _core_cli() -> click.Group:
     from omnibase_core.cli.cli_commands import cli
 
-    return cli
+    from omnimarket.handlers.doctor_view import with_own_checks
+
+    group = with_own_checks(cli)
+    group.context_class = OwnHelp
+    return group
 
 
 def _answers_alone(command: click.Command, ctx: click.Context) -> frozenset[str | None]:
@@ -180,6 +203,36 @@ def _signed_in() -> bool:
     return True
 
 
+def _take_environment(args: list[str]) -> list[str]:
+    """Take ``--dev``/``--staging`` off the line into ``ONEX_ENV``; label a CLI run off prod.
+
+    The label goes to stderr, so ``--json`` output stays one object. Bare ``onex``
+    (the onex TUI) shows the environment in its own header instead.
+    """
+    rest, flagged = take_environment_flags(args)
+    if flagged is not None:
+        set_run_environment(flagged)
+    current = run_environment()
+    if (
+        current
+        and badge_for(current)
+        and rest
+        and rest[0] not in ("tui",)
+        and _person_reads_stderr()
+    ):
+        click.echo(f"[{badge_for(current)}] onex is using {current}.", err=True)
+    return rest
+
+
+def _person_reads_stderr() -> bool:
+    """Whether stderr is a terminal. The onex TUI and scripts read a child's stderr
+    with its stdout, so a label there would break the JSON they parse."""
+    try:
+        return sys.stderr.isatty()
+    except (AttributeError, ValueError):
+        return False
+
+
 def hand_over(args: list[str]) -> None:
     """Run omnibase_core's cli with ``args`` as the command line."""
     _core_cli().main(args=args, prog_name="onex")
@@ -188,19 +241,39 @@ def hand_over(args: list[str]) -> None:
 def main(argv: Sequence[str] | None = None) -> None:
     """The ``onex`` command: refuse unless signed in or on the allow list."""
     args = list(sys.argv[1:] if argv is None else argv)
+    try:
+        args = _take_environment(args)
+    except EnvironmentFlagError as exc:
+        click.echo(str(exc), err=True)
+        sys.exit(2)
+    if "delegate" in args[:2] and "--help" not in args:
+        from omnimarket.handlers import task_context
+
+        task_context.connect()  # what the onex TUI gives with a task (AC201)
+    if args[:1] == ["delegate"] and "--help" not in args:
+        # Loading onex takes seconds; the code of the model call loads beside it (OMN-26620 AC198).
+        from omnimarket.handlers import model_process, run_progress
+
+        run_progress.connect()
+        model_process.load_ahead()
     group = _core_cli()
+    args = meant(args, group)
+    page = help_page(args, group)
+    if page is not None:
+        click.echo(page)
+        return
     if _gate_applies() and not _runs_signed_out(args, group) and not _signed_in():
         path, _ = resolve(args, group)
-        if path == CLOUD_DELEGATE and _cloud_delegate_credential_present():
-            hand_over(args)
-            return
-        if (
-            _api_key_signs_in()
-        ):  # OMN-26044: an API key is a complete sign-in, no browser
-            hand_over(args)
-            return
-        click.echo(SIGN_IN_FIRST, err=True)
-        sys.exit(1)
+        cloud = path == CLOUD_DELEGATE and _cloud_delegate_credential_present()
+        # OMN-26044: an API key is a complete sign-in, no browser
+        if not cloud and not _api_key_signs_in():
+            click.echo(SIGN_IN_FIRST, err=True)
+            sys.exit(1)
+    try:
+        refuse_unknown_word(args, group)
+    except click.UsageError as refused:
+        refused.show()
+        sys.exit(refused.exit_code)
     hand_over(args)
 
 

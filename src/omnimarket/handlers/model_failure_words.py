@@ -12,6 +12,16 @@ from __future__ import annotations
 
 import re
 
+#: How a try says that it ended before its model was asked (OMN-26620 AC188).
+NOT_ASKED = (
+    "failed health probe",  # its server did not answer
+    "credential_absent",  # the key it needs is missing
+    "model_attribution_mismatch",  # its server does not have the model
+    "BYOK_MODEL_NOT_CHOSEN",  # its key has no model
+    "BYOK_NO_PREFERRED_MODEL",  # its key has no model that onex uses
+    "no request was sent",  # its key's models could not be read
+    "declared grounding budget",  # the task is larger than it may take
+)
 #: Words only delegation's internals use. A reason carrying one is translated.
 _INTERNAL = re.compile(
     r"returned_to_caller|do the task in this session|backend|tenant|\brung\b"
@@ -25,7 +35,10 @@ _KINDS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("account", re.compile(r"PROVIDER_ACCOUNT_REFUSED")),
     (
         "key",
-        re.compile(r"credential_rejected|key_rejected|AUTH_FAILED|HTTP 40[13]|\b401\b"),
+        re.compile(
+            r"credential_rejected|key_rejected|AUTH_FAILED|provider_auth_failed"
+            r"|HTTP 40[13]|\b401\b"
+        ),
     ),
     (
         "model",
@@ -88,7 +101,16 @@ def plain_failure(
         return said
     if kind == "key":
         fix = (
-            f"If it needs one, add it{'' if app else ' with --key'}"
+            # OMN-27629: a Local Provider takes no key (there is no --key), so a
+            # server that wants one is added as OpenAI-compatible instead.
+            (
+                "A Local Provider takes no key: add a server that needs one as "
+                + (
+                    "OpenAI-Compatible"
+                    if app
+                    else "onex models add openai_compatible --url <address>"
+                )
+            )
             if local
             else "Check the key and add it again"
         )

@@ -11,10 +11,13 @@ anyone but the requesting principal is refused before any Linear write.
 from __future__ import annotations
 
 import hashlib
+from datetime import UTC, datetime
 from types import SimpleNamespace
+from typing import NoReturn
 
 import pytest
 
+from omnimarket.models.model_ticket_io import ModelTicketStateTransition
 from omnimarket.nodes.node_create_ticket.handlers.handler_create_ticket import (
     HandlerCreateTicket,
     ModelCreateTicketRequest,
@@ -40,13 +43,17 @@ class _Tracker:
         self.updates: list[dict[str, str]] = []
         self.comments: list[str] = []
         self.closed = False
+        self.history: list[ModelTicketStateTransition] = []
+
+    def read_state_history(self, ticket_id: str) -> list[ModelTicketStateTransition]:
+        return list(self.history)
 
     def _issue(self, issue_id: str) -> SimpleNamespace:
         return SimpleNamespace(
             identifier=issue_id,
             title="T",
             description=self.description,
-            state="Backlog",
+            state="Done" if self.history else "Backlog",
             assignee=self.assignee,
             url="https://linear.app/x",
         )
@@ -58,6 +65,16 @@ class _Tracker:
         self, issue_id: str, updates: dict[str, str]
     ) -> SimpleNamespace:
         self.updates.append(updates)
+        if "stateId" in updates:
+            self.history.append(
+                ModelTicketStateTransition(
+                    from_state="Backlog",
+                    from_type="backlog",
+                    to_state="Done",
+                    to_type="completed",
+                    at=datetime(2026, 12, 24, tzinfo=UTC),
+                )
+            )
         if "description" in updates:
             self.description = updates["description"]
         return SimpleNamespace(**{**self._issue(issue_id).__dict__, "state": "Done"})
@@ -110,6 +127,12 @@ class _Handler(HandlerCreateTicket):
 
     def _get_tracker(self) -> _Client:
         return _Client(self._ticket_state)
+
+    def _get_history_reader(self) -> _Tracker:
+        return self._ticket_state
+
+    def _get_chain_reader(self) -> NoReturn:
+        raise RuntimeError("no live Linear read in a unit test")
 
 
 def _handler(tracker: _Tracker) -> HandlerCreateTicket:
@@ -273,3 +296,65 @@ def test_assignee_matching_principal_and_unassigned_are_admitted() -> None:
         result = _handler(tracker).handle(_append())
         assert result.ok is True, assignee
         assert result.status == "criteria_appended"
+
+
+_ADMITTED_ENV = "ONEX_TICKET_WRITE_ADMITTED_ASSIGNEES"
+
+
+def test_assignee_admitted_set_admits_append_with_no_principal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(_ADMITTED_ENV, "Other-Name, Operator-Name")
+    tracker = _Tracker(assignee="operator-name")
+    result = _handler(tracker).handle(_append(requesting_principal=""))
+    assert result.ok is True
+    assert result.status == "criteria_appended"
+    assert tracker.updates != []
+
+
+def test_assignee_outside_admitted_set_is_still_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(_ADMITTED_ENV, "operator-name")
+    tracker = _Tracker(assignee="someone-else")
+    result = _handler(tracker).handle(_append(requesting_principal=""))
+    assert result.ok is False
+    assert result.refusal == "assigned_to_other_principal"
+    assert tracker.updates == []
+
+
+def test_assignee_admitted_set_admits_transition(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(_ADMITTED_ENV, "operator-name")
+    tracker = _Tracker(assignee="operator-name")
+    result = _handler(tracker).handle(
+        ModelCreateTicketRequest.model_validate(
+            {"operation": "transition", "ticket_id": "OMN-91002", "state": "Done"}
+        )
+    )
+    assert result.ok is True
+    assert tracker.updates != []
+    other = _Tracker(assignee="someone-else")
+    refused = _handler(other).handle(
+        ModelCreateTicketRequest.model_validate(
+            {"operation": "transition", "ticket_id": "OMN-91002", "state": "Done"}
+        )
+    )
+    assert refused.ok is False
+    assert other.updates == []
+
+
+def test_assignee_empty_admitted_set_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for value in (None, "", " , "):
+        if value is None:
+            monkeypatch.delenv(_ADMITTED_ENV, raising=False)
+        else:
+            monkeypatch.setenv(_ADMITTED_ENV, value)
+        tracker = _Tracker(assignee="operator-name")
+        result = _handler(tracker).handle(_append(requesting_principal=""))
+        assert result.ok is False, value
+        assert result.refusal == "assigned_to_other_principal"
+        assert tracker.updates == []

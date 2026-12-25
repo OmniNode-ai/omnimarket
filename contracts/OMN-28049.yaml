@@ -1,0 +1,44 @@
+schema_version: 1.0.0
+ticket_id: OMN-28049
+title: The lane-pr-open unit appends over the dispatch venv that every lab host carries
+summary: The onex-lane-pr-open unit named an installed-units venv that exists only on the host that installed that reading, so every append on the host running the unit ended ENOENT and its backlog outgrew the run limit. The unit now appends from the dispatch venv under the registry root.
+delivers:
+- AC1
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn28049-append-from-dispatch-venv
+  statement: The rendered lane-pr-open unit runs its ledger append from the dispatch venv under the registry root.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: the lane-pr-open unit ONEX_LEDGER_BUS_APPEND_COMMAND names the dispatch venv python under the registry root, not a path under installed-units'
+evidence_requirements:
+- kind: tests
+  description: The lane-pr-open append command test passes at the pushed head and fails at the merge base.
+  command: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_lane_pr_open_append_command.py -q --no-cov -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28049-lane-pr-open-append-command
+  description: The lane-pr-open append command test passes at the pushed head; the declaration test fails at the merge base.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_lane_pr_open_append_command.py -q --no-cov -p no:randomly
+    cwd: .
+  - check_type: command
+    check_value: grep -qF "OMN-28049" src/omnimarket/nodes/node_host_installer_registry_units/contract.yaml
+    cwd: .
+- id: dod-omn28049-integration-proof
+  description: The pushed head, run on a lab host, passes the lane-pr-open append command test. Hosted CI does not reach the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28049 --kind test -- uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_lane_pr_open_append_command.py -q --no-cov -p no:randomly
+    cwd: .

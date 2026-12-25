@@ -1,21 +1,22 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""``onex settings``: the account view, and ``set|get|list|bootstrap-file|seed`` over the central settings store.
+"""``onex settings``: the account view, and ``set|remove|get|list|bootstrap-file|seed`` over the central settings store.
 
 Run alone, ``onex settings`` is the customer's account view: the signed-in account, the environment and the dashboard
-address, from node_onex_sign_in_effect (OMN-25070). The five subcommands are operator-only; omnibase_core's command surface
+address, from node_onex_sign_in_effect (OMN-25070). The six subcommands are operator-only; omnibase_core's command surface
 keeps them out of a customer's help and refuses them without the operator switch.
 
 
-A shim over ``node_overlay_setting_set_effect`` (the set), the table (get, list and the seed's agreement check) and
+A shim over ``node_overlay_setting_set_effect`` (the set and the remove), the table (get, list and the seed's agreement check) and
 ``render_bootstrap_file`` (the host's bootstrap file); it holds no store address, kind or setting of its own. The table is
 the settings store of record: the database the projection writes, read through the snapshot topic the projection publishes
 after it commits (nothing but a runtime connects to a database). A set publishes the declared loaded event and the store's
-reply names the committed row; a get or list reads the table, never a cache (OMN-24028).
+reply names the committed row; a get or list reads the table, never a cache (OMN-24028), and reads the snapshot topic to its
+end, so every read answers with the newest revision. ``get --with-revision`` names that revision and ``set --expect-revision``
+refuses a value read from an older one.
 
-A set that succeeded in the store also rewrites that overlay's local file (``<root>/<overlay>/overlay.yaml`` under
-``ONEX_SKILL_OVERLAY_ROOTS``) with the new value and a ``# settings-set:`` provenance line (path, actor, time and the value's
-digest, never the value), so the next bootstrap seeds the latest value.
+A set writes the store only (OMN-27741): the overlay's file under ``ONEX_SKILL_OVERLAY_ROOTS`` is a tracked file in a canonical
+clone and is never rewritten, so a bootstrap seeds its defaults from the committed file and the store holds every later value.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ import asyncio
 import io
 import json
 import os
+import re
 import sys
 from collections.abc import Coroutine, Iterator, Mapping
 from contextlib import contextmanager, redirect_stderr
@@ -39,7 +41,6 @@ from pydantic import JsonValue
 
 from omnimarket.handlers.cli_failure import fail, log_detail, say
 from omnimarket.handlers.node_overlay_reader import (
-    OVERLAY_ROOTS_ENV,
     find_node_overlay,
 )
 from omnimarket.handlers.overlay_store.bootstrap_file import (
@@ -51,8 +52,6 @@ from omnimarket.handlers.overlay_store.bootstrap_file import (
 from omnimarket.handlers.overlay_store.setting_paths import (
     MISSING,
     get_at,
-    set_at,
-    value_digest,
 )
 from omnimarket.handlers.overlay_store.settings_seed import seed_defaults
 from omnimarket.nodes.node_onex_sign_in_effect.cli import settings_command
@@ -63,6 +62,10 @@ from omnimarket.nodes.node_overlay_setting_set_effect.models.model_settable_sett
     ModelSettableSetting,
 )
 from omnimarket.nodes.node_overlay_setting_set_effect.runtime_overlay_setting_set import (
+    EXIT_NO_ANSWER,
+    EXIT_NO_GRANT,
+    EXIT_REVISION_MOVED,
+    EXIT_STORE_UNREAD,
     _contract,
 )
 from omnimarket.nodes.node_overlay_setting_set_effect.runtime_overlay_setting_set import (
@@ -71,12 +74,17 @@ from omnimarket.nodes.node_overlay_setting_set_effect.runtime_overlay_setting_se
 
 BOOTSTRAP_FILE_ENV = "ONEX_BOOTSTRAP_FILE"
 ACTOR_ENV = "ONEX_ACTOR"
-PROVENANCE_PREFIX = "# settings-set:"
 UNSET = "<unset>"
 _SET_NODE = "node_overlay_setting_set_effect"
 PROVISION_NODE = "node_settings_store_provision_effect"
 PROVISION_BOOTSTRAP_KEY = "bootstrap_file"
 SEED_ACTOR = "onex-settings-seed"
+# The two refusals whose next step differs from the general one, by the class name the setter reports (OMN-27741): the
+# reported class picks its sentence even when the exit code does not name the cause.
+_REFUSAL_REASONS = {
+    "SettingReplyTimeoutError": EXIT_NO_ANSWER,
+    "SettingBaseRevisionStaleError": EXIT_REVISION_MOVED,
+}
 
 
 def _declared() -> tuple[ModelSettableSetting, ...]:
@@ -97,15 +105,49 @@ def _resolve(overlay: str, key: str) -> tuple[ModelSettableSetting, str]:
     raise click.ClickException(say("settings_unknown_key", key=key, overlay=overlay))
 
 
+_SETTER_LINE = re.compile(r"^(?:[a-z][a-z0-9_]*: )?(\w+): (.*)$")
+
+
+def _typed_refusal(class_name: str, message: str) -> str:
+    """``Class: first line of the message``: the names an operator needs, redacted like the log, never the rest."""
+    from omnimarket.nodes.node_onboarding_clean_vm_walk_effect.handlers.receipt_redaction import (
+        redact,
+    )
+
+    first = next((ln.strip() for ln in message.splitlines() if ln.strip()), "")
+    return redact(f"{class_name}: {first}" if first else class_name)
+
+
+def _setter_refusal(text: str) -> tuple[str, str]:
+    """The refusal class (``""`` when no line names one) and the typed line, from the setter's stderr.
+
+    The setter writes ``<node>: <Class>: <message>``. That line is taken over any line written before it.
+    """
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    first = next(
+        (ln for ln in lines if ln.startswith(f"{_SET_NODE}: ")),
+        lines[0] if lines else "",
+    )
+    found = _SETTER_LINE.match(first)
+    if found is None:
+        return "", _typed_refusal("", first).lstrip(": ")
+    return found.group(1), _typed_refusal(found.group(1), found.group(2))
+
+
 @contextmanager
-def _plain_failure(command: str, name: str) -> Iterator[None]:
-    """Turn any failure inside the block into the onex sentence ``name``; the raw text goes to the log."""
+def _plain_failure(
+    command: str, name: str, *, show_typed: bool = False
+) -> Iterator[None]:
+    """Turn any failure inside the block into the onex sentence ``name``; the raw text goes to the log.
+    ``show_typed`` also prints the failure's class and first message line to stderr after the sentence."""
     try:
         yield
     except (click.ClickException, click.Abort, click.exceptions.Exit, SystemExit):
         raise
     except Exception as exc:
-        fail(name, command=command, detail=f"{type(exc).__name__}: {exc}")
+        log_detail(command, f"{type(exc).__name__}: {exc}")
+        typed = _typed_refusal(type(exc).__name__, str(exc)) if show_typed else ""
+        raise click.ClickException(say(name) + (f"\n{typed}" if typed else "")) from exc
 
 
 def _env_secrets(names: tuple[str, ...]) -> Mapping[str, str]:
@@ -128,16 +170,30 @@ async def _read(store: ProtocolOverlayStore, overlay: str) -> Mapping[str, Any] 
     return await store.read_current(overlay)
 
 
-def _current(store: ProtocolOverlayStore, path: str, overlay: str) -> JsonValue | None:
-    """The stored value at ``path``, or ``None`` when the store holds no record or the path holds nothing."""
+def _current_with_revision(
+    store: ProtocolOverlayStore, path: str, overlay: str, *, whole: bool = False
+) -> tuple[JsonValue | None, int]:
+    """The stored value at ``path`` (``None`` when the store holds no record or the path holds nothing) and the revision
+    of the record it was read from (0 when there is none). With ``whole`` the value is the document itself: the key of a
+    whole-document setting names no path in it, so a path lookup found nothing and ``get`` said it was unset (OMN-24028)."""
     record = _run_on_one_loop(_read(store, overlay))
     if record is None:
-        return None
+        return None, 0
+    revision = int(cast(int, record.get("revision") or 0))
     document = record.get("document")
     if not isinstance(document, dict):
-        return None
+        return None, revision
+    if whole:
+        return cast(JsonValue, document), revision
     found = get_at(document, path)
-    return None if found is MISSING else cast(JsonValue, found)
+    return (None if found is MISSING else cast(JsonValue, found)), revision
+
+
+def _current(
+    store: ProtocolOverlayStore, path: str, overlay: str, *, whole: bool = False
+) -> JsonValue | None:
+    """The stored value at ``path``, or ``None`` when the store holds no record or the path holds nothing."""
+    return _current_with_revision(store, path, overlay, whole=whole)[0]
 
 
 bootstrap_option = click.option(
@@ -175,15 +231,30 @@ def settings_group(ctx: click.Context, /, **account_view: Any) -> None:
 @settings_group.command("get")
 @click.argument("overlay")
 @click.argument("key")
+@click.option(
+    "--with-revision",
+    is_flag=True,
+    help='print {"revision": N, "value": ...}; pass N to `settings set --expect-revision`',
+)
 @click.pass_context
-def get_command(ctx: click.Context, overlay: str, key: str) -> None:
+def get_command(
+    ctx: click.Context, overlay: str, key: str, with_revision: bool
+) -> None:
     """Print one declared setting's stored value as JSON."""
-    _setting, path = _resolve(overlay, key)
-    with _plain_failure("onex settings get", "settings_store_unreachable"):
-        value = _current(_live_table(ctx)[0], path, overlay)
+    setting, path = _resolve(overlay, key)
+    with _plain_failure(
+        "onex settings get", "settings_store_unreachable", show_typed=True
+    ):
+        value, revision = _current_with_revision(
+            _live_table(ctx)[0], path, overlay, whole=setting.whole_document
+        )
     if value is None:
         raise click.ClickException(say("settings_no_value", key=key, overlay=overlay))
-    click.echo(json.dumps(value))
+    click.echo(
+        json.dumps({"revision": revision, "value": value})
+        if with_revision
+        else json.dumps(value)
+    )
 
 
 @settings_group.command("list")
@@ -199,34 +270,43 @@ def list_command(ctx: click.Context, overlay: str | None) -> None:
                 continue
             value: JsonValue | None = None
             if "{" not in setting.path:  # a placeholder key has no one value to show
-                value = _current(table, setting.path, setting.overlay_id)
+                value = _current(
+                    table,
+                    setting.path,
+                    setting.overlay_id,
+                    whole=setting.whole_document,
+                )
             shown = UNSET if value is None else json.dumps(value)
             rows.append(f"{setting.overlay_id}\t{setting.key}\t{shown}")
     for row in rows:
         click.echo(row)
 
 
-@settings_group.command("set")
-@click.argument("overlay")
-@click.argument("key")
-@click.argument("value_json")
-@click.option(
-    "--actor",
-    envvar=ACTOR_ENV,
-    required=True,
-    help="who sets it: the audit row names it",
-)
-def set_command(overlay: str, key: str, value_json: str, actor: str) -> None:
-    """Set one declared setting in the store, with an audit row, then rewrite the overlay's local file."""
-    setting, path = _resolve(overlay, key)
-    try:
-        value = json.loads(value_json)
-    except json.JSONDecodeError as exc:
-        fail(
-            "settings_value_not_json",
-            command="onex settings set",
-            detail=f"{type(exc).__name__}: {exc}",
-        )
+def _why_not_set(code: int, overlay: str, key: str) -> str:
+    """The one sentence that says why the setter changed nothing and what to do next (OMN-24028)."""
+    if code == EXIT_NO_GRANT:
+        topic = _contract()["event_bus"]["publish_topics"][0]
+        return say("settings_set_no_grant", topic=topic)
+    if code == EXIT_NO_ANSWER:
+        config = _contract()["config"]
+        waited = round(float(config["reply_timeout_s"]) * int(config["max_attempts"]))
+        return say("settings_set_no_answer", seconds=waited, overlay=overlay, key=key)
+    if code == EXIT_REVISION_MOVED:
+        return say("settings_set_revision_moved", overlay=overlay, key=key)
+    if code == EXIT_STORE_UNREAD:
+        return say("settings_set_store_unread")
+    return say("settings_setter_failed")
+
+
+def _run_setter(
+    command: str,
+    overlay: str,
+    key: str,
+    actor: str,
+    expect_revision: int | None,
+    change: list[str],
+) -> None:
+    """Run the setter node's command line for one change; a failure exits with its exit code."""
     # The setter writes its own failure line to stderr (class name and text); it is kept for support,
     # not shown. Its exit code is the command's exit code.
     setter_stderr = io.StringIO()
@@ -240,29 +320,95 @@ def set_command(overlay: str, key: str, value_json: str, actor: str) -> None:
                     key,
                     "--actor",
                     actor,
-                    "--value-json",
-                    value_json,
+                    *change,
+                    *(
+                        []
+                        if expect_revision is None
+                        else ["--expect-revision", str(expect_revision)]
+                    ),
                 ]
             )
     except Exception as exc:
-        log_detail("onex settings set", f"{type(exc).__name__}: {exc}")
+        log_detail(command, f"{type(exc).__name__}: {exc}")
+        setter_stderr.write(f"{type(exc).__name__}: {exc}\n")
         code = 1
     if code != 0:
-        log_detail("onex settings set", setter_stderr.getvalue().strip())
-        click.echo(say("settings_setter_failed"), err=True)
+        log_detail(command, setter_stderr.getvalue().strip())
+        refusal, typed = _setter_refusal(setter_stderr.getvalue())
+        reason = _REFUSAL_REASONS.get(refusal, code)
+        click.echo(_why_not_set(reason, overlay, key), err=True)
+        if typed:
+            click.echo(typed, err=True)
         sys.exit(code)
     sys.stderr.write(setter_stderr.getvalue())
-    with _plain_failure("onex settings set", "settings_overlay_file_unusable"):
-        rewritten = write_back_overlay_file(
-            setting, path, value, actor, datetime.now(UTC), os.environ
+
+
+@settings_group.command("set")
+@click.argument("overlay")
+@click.argument("key")
+@click.argument("value_json")
+@click.option(
+    "--actor",
+    envvar=ACTOR_ENV,
+    required=True,
+    help="who sets it: the audit row names it",
+)
+@click.option(
+    "--expect-revision",
+    type=click.IntRange(min=0),
+    default=None,
+    help="the revision the value was read from (`settings get --with-revision`); refused when the store holds another",
+)
+def set_command(
+    overlay: str, key: str, value_json: str, actor: str, expect_revision: int | None
+) -> None:
+    """Set one declared setting in the store, with an audit row; no overlay file is written."""
+    _resolve(overlay, key)
+    try:
+        json.loads(value_json)
+    except json.JSONDecodeError as exc:
+        fail(
+            "settings_value_not_json",
+            command="onex settings set",
+            detail=f"{type(exc).__name__}: {exc}",
         )
-    if rewritten is None:
-        click.echo(
-            f"no local overlay file for {overlay} under {OVERLAY_ROOTS_ENV}; "
-            "the store holds the new value, nothing was rewritten"
-        )
-    else:
-        click.echo(f"rewrote {rewritten}")
+    _run_setter(
+        "onex settings set",
+        overlay,
+        key,
+        actor,
+        expect_revision,
+        ["--value-json", value_json],
+    )
+    # The store is the settings home (OMN-27741): the overlay file under the roots is a tracked file in a canonical clone and a
+    # set never rewrites it.
+    click.echo(f"set {overlay} {key} in the store; no overlay file was rewritten")
+
+
+@settings_group.command("remove")
+@click.argument("overlay")
+@click.argument("key")
+@click.option(
+    "--actor",
+    envvar=ACTOR_ENV,
+    required=True,
+    help="who removes it: the audit row names it",
+)
+@click.option(
+    "--expect-revision",
+    type=click.IntRange(min=0),
+    default=None,
+    help="the revision the value was read from (`settings get --with-revision`); refused when the store holds another",
+)
+def remove_command(
+    overlay: str, key: str, actor: str, expect_revision: int | None
+) -> None:
+    """Delete one declared setting's stored value, with an audit row; no overlay file is written."""
+    _resolve(overlay, key)
+    _run_setter(
+        "onex settings remove", overlay, key, actor, expect_revision, ["--remove"]
+    )
+    click.echo(f"removed {overlay} {key} from the store; no overlay file was rewritten")
 
 
 class _OverlayRef(NamedTuple):
@@ -276,47 +422,6 @@ def _local_overlay_file(
 ) -> Path | None:
     """The local overlay file an overlay id names under the roots, or ``None``."""
     return find_node_overlay(setting.overlay_id, environ)
-
-
-def write_back_overlay_file(
-    setting: ModelSettableSetting,
-    path: str,
-    value: JsonValue,
-    actor: str,
-    now: datetime,
-    environ: Mapping[str, str],
-) -> Path | None:
-    """Put ``value`` into the overlay's local file with one more provenance line; ``None`` when no file is under the roots."""
-    file = _local_overlay_file(setting, environ)
-    if file is None:
-        return None
-    text = file.read_text(
-        encoding="utf-8"
-    )  # an unreadable file is the caller's plain failure
-    provenance = [
-        line for line in text.splitlines() if line.startswith(PROVENANCE_PREFIX)
-    ]
-    document = yaml.safe_load(text)
-    if not isinstance(document, dict):
-        raise click.ClickException(
-            say("settings_overlay_file_shape", overlay=setting.overlay_id)
-        )
-    if setting.whole_document:
-        if not isinstance(value, dict):
-            raise click.ClickException(
-                say("settings_value_not_mapping", key=setting.key)
-            )
-        document.update(value)
-        marked = ",".join(sorted(value))
-    else:
-        set_at(document, path, value)
-        marked = path
-    provenance.append(
-        f"{PROVENANCE_PREFIX} path={marked} actor={actor} at={now.isoformat()} digest={value_digest(value)}"
-    )
-    body = yaml.safe_dump(document, sort_keys=False)
-    file.write_text("\n".join(provenance) + "\n" + body, encoding="utf-8")
-    return file
 
 
 def _declared_bootstrap_path(environ: Mapping[str, str]) -> Path | None:
@@ -396,6 +501,12 @@ def _live_table(ctx: click.Context) -> tuple[ProtocolOverlayStore, Any]:
             topic=contract["snapshot_read"]["topic"],
             group_prefix=contract["config"]["group_prefix"],
             window_s=float(contract["config"]["read_window_s"]),
+            # A fresh group replays the snapshot topic from its earliest offset and an overlay's newest record comes last:
+            # a fixed window ended part way and each read answered with whichever older revision it had reached
+            # (revisions 38, 45, 52 and 56 in four reads, measured 2026-12-15, OMN-24028). Read to the end, as the set does.
+            idle_stop_s=float(contract["config"]["read_idle_stop_s"]),
+            max_window_s=float(contract["config"]["read_max_window_s"]),
+            tail_max_age_s=float(contract["config"]["read_tail_max_age_s"]),
         ),
         (open_bus, contract["event_bus"]["publish_topics"][0]),
     )
@@ -455,7 +566,7 @@ def seed_command(
     """Load each declared overlay's default into the store through the seed, never over a live value.
 
     An overlay the store already holds is kept as it is and reported; a second run writes nothing. The bootstrap file is
-    ``--bootstrap-file``, ``ONEX_BOOTSTRAP_FILE`` or the path the store provision node's overlay declares.
+    --bootstrap-file, ONEX_BOOTSTRAP_FILE or the path the store provision node's overlay declares.
     """
     command = "onex settings seed"
     path = bootstrap_file
@@ -534,4 +645,4 @@ def bootstrap_file_command(intake: Path, out: Path) -> None:
     click.echo(f"wrote {out}")
 
 
-__all__ = ["settings_group", "write_back_overlay_file"]
+__all__ = ["settings_group"]

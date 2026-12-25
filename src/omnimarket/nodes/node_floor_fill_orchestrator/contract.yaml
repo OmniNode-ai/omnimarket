@@ -47,7 +47,9 @@ handler:
   output_model: "omnimarket.nodes.node_floor_fill_orchestrator.models.ModelFloorFillEntryResult"
 # HandlerFloorFillCommand and HandlerFloorFillWorkQueue take their seams (config, orchestrator, runner, the conditional
 # store) in their constructors, so neither is boot-resolvable or dispatched by the runtime; the runtime modules build and
-# run them (the census node's form). handler_routing.default_handler names the work queue handler so the contract binds
+# run them (the census node's form). The work queue's enqueue_documents takes an optional not_before input (a time with
+# a UTC offset; a naive time is refused with NotBeforeError, and a re-import never moves it earlier): a key queued with
+# it is stored as a released row that lease() refuses until that time. handler_routing.default_handler names the work queue handler so the contract binds
 # every handler module of the node; the empty handlers list routes nothing to it.
 handler_routing:
   routing_strategy: operation_match

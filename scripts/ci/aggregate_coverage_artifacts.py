@@ -476,6 +476,8 @@ def parity_compare(
 # main
 # ---------------------------------------------------------------------------
 def main(argv: list[str] | None = None) -> int:
+    from omnimarket.nodes.node_coverage_sweep.container import container_coverage_sweep
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifacts-dir", required=True)
     parser.add_argument("--expected-head", required=True)
@@ -487,16 +489,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--out", default=None, help="Combined coverage.json path.")
     parser.add_argument(
-        "--compare-to",
-        default=None,
-        help="Authoritative coverage.json for shadow parity (optional).",
+        "--compare-to", help="Authoritative coverage.json for shadow parity (optional)."
     )
     parser.add_argument("--tolerance", type=float, default=0.5)
     parser.add_argument("--target-pct", type=float, default=50.0)
     parser.add_argument(
         "--max-age-seconds",
         type=int,
-        default=None,
         help="Reject artifacts older than this (defence-in-depth staleness).",
     )
     args = parser.parse_args(argv)
@@ -505,7 +504,8 @@ def main(argv: list[str] | None = None) -> int:
     target_dir = Path(args.target_dir).resolve()
     out_path = Path(args.out).resolve() if args.out else (target_dir / "coverage.json")
 
-    print("=== coverage census from shard artifacts (OMN-14680, OMN-18556) ===", flush=True)
+    banner = "=== coverage census from shard artifacts (OMN-14680, OMN-18556) ==="
+    print(banner, flush=True)
     print(f"aggregate: expected_head={args.expected_head}", flush=True)
     print(f"aggregate: split_count={args.split_count}", flush=True)
     print(f"aggregate: artifacts_dir={artifacts_dir}", flush=True)
@@ -533,7 +533,8 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_ENGINE
 
     # 3) Sweep the combined artifact (same handler the authoritative gate uses).
-    result = NodeCoverageSweep().handle(
+    sweep: NodeCoverageSweep = container_coverage_sweep.build_node_coverage_sweep()
+    result = sweep.handle(
         CoverageSweepRequest(target_dirs=[str(target_dir)], target_pct=args.target_pct)
     )
     print(json.dumps(result.model_dump(mode="json"), indent=2, default=str))

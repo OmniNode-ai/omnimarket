@@ -1,8 +1,8 @@
 schema_version: 1.0.0
 ticket_id: OMN-26690
 title: "A delegation handed back to Claude is stored as returned_to_caller, not quality_gate_refused"
-summary: "The local delegation port declares returned_to_caller on the row it writes when no rung of the ladder passed, by the same rule as the receipt the caller reads. It proves AC1 and AC2 only; AC3 needs the weekly delegation-quality figure, which is not on dev."
-delivers: [AC1, AC2]
+summary: "The local delegation port declares returned_to_caller on the row it writes when no rung of the ladder passed, by the same rule as the receipt the caller reads (AC1, AC2, omnimarket#7753). The weekly delegation-quality exposure then serves the third figure, ended with Claude: ended_with_claude and ended_with_claude_rate per week, task type and model, counting the rows stored returned_to_caller (AC3). The omnidash cell that reads Not measured today (omnidash#561) is a separate omnidash change under AC3."
+delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -14,10 +14,18 @@ requirements:
         statement: "AC1: a run handed back to Claude is stored with terminal_failure_cause returned_to_caller -- falsifier: a pytest that runs the local port on a ladder where no rung passes and fails on dev c6fc1f00 because the stored row reads quality_gate_refused."
       - id: AC2
         statement: "AC2: a run the quality gate refuses for a reason other than hand-back still stores quality_gate_refused -- falsifier: the same pytest's control case."
+  - id: req-omn26690-ended-with-claude-served
+    statement: The weekly delegation-quality exposure serves the third figure, the runs stored returned_to_caller, by week, task type and model, and a week with no runs serves no rate.
+    acceptance:
+      - id: AC3
+        statement: "AC3: the weekly delegation-quality exposure serves an ended-with-Claude count per week, task type and model, equal to the number of delegation_events rows with terminal_failure_cause returned_to_caller in that bucket -- falsifier: tests/projection/test_omn26690_ended_with_claude_weekly.py fails on dev 85df70c766 because the served cell has no ended_with_claude field."
 evidence_requirements:
   - kind: tests
     description: The local port stores returned_to_caller for a hand-back and quality_gate_refused for the controls.
     command: uv run --frozen pytest tests/test_omn26690_hand_back_stored_as_returned_to_caller.py -q --no-cov -n 0 -p no:randomly
+  - kind: tests
+    description: The weekly exposure serves ended_with_claude equal to a direct count of the returned_to_caller rows, a count of 0 for a week of gate refusals, and no rate for a week with no runs.
+    command: uv run --frozen pytest tests/projection/test_omn26690_ended_with_claude_weekly.py -q --no-cov -n 0 -p no:randomly
 emergency_bypass:
   enabled: false
   justification: ""
@@ -38,6 +46,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/test_omn26690_hand_back_stored_as_returned_to_caller.py -q --no-cov -n 0 -p no:randomly -k ac2_rule
+        cwd: .
+  - id: dod-omn26690-ac3-ended-with-claude-counted
+    description: "One hand-back, one gate refusal and one success written by the real local port serve ended_with_claude 1 over 3 runs; a week of refusals serves 0 over real runs; a week with no runs serves no rate; the served count equals a direct count of the recorded rows. At dev 85df70c766 all three tests fail with a missing ended_with_claude field."
+    binds_ac: [AC3]
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/projection/test_omn26690_ended_with_claude_weekly.py -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn26690-integration-proof
     description: On a lab host, at the pushed sha, the hand-back storage tests pass outside the lane's own tree. It binds no acceptance criterion.

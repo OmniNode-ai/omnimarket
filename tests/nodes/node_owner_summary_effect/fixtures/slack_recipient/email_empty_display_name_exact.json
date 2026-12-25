@@ -1,0 +1,27 @@
+{
+  "_note": "Shape of the runs of 2026-12-04 to 2026-12-16: the whole-email search returned nothing, the display name found one user whose profile email equals the Linear email.",
+  "linear_email": "owner@example.test",
+  "linear_display_name": "Pillar Owner",
+  "attempts": [
+    {
+      "step": "email",
+      "query": "owner@example.test",
+      "candidates": []
+    },
+    {
+      "step": "local_part",
+      "query": "owner",
+      "candidates": []
+    },
+    {
+      "step": "display_name",
+      "query": "Pillar Owner",
+      "candidates": [
+        {
+          "slack_id": "U0AAAA111",
+          "profile_email": "Owner@Example.test"
+        }
+      ]
+    }
+  ]
+}

@@ -196,6 +196,12 @@ def _wire_message(message: ModelAgentMessage) -> dict[str, object]:
         "text": message.text,
         "sent_at": message.sent_at.isoformat(),
         "platform": message.platform.value,
+        **({"message_id": message.stable_id} if message.stable_id else {}),
+        **(
+            {"target_message_id": message.target_message_id}
+            if message.target_message_id
+            else {}
+        ),
     }
 
 
@@ -245,6 +251,10 @@ class _NodeBackedBusNode:
                 platform=message.platform,
                 text=message.text,
                 sent_at=message.sent_at,
+                target_message_id=message.target_message_id,
+                # The node returns a message carrying a proof only when that proof verified; one with
+                # no proof is the legacy shape, returned unverified.
+                sender_verified=message.sender_proof is not None,
             )
             for message in result.messages
         )

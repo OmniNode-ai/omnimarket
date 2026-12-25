@@ -6,7 +6,8 @@ from __future__ import annotations
 
 import re
 
-from omnimarket.handlers.rules_lab_fill_closer import closer_route
+from omnimarket.handlers.rules_frozen_repo import frozen_destination
+from omnimarket.handlers.rules_lab_fill_closer import closer_route, gate_blocked
 
 from ..models.model_lab_fill_send_gate import (
     EnumLabFillSendVerdict,
@@ -79,6 +80,33 @@ class HandlerLabFillSendGate:
                 merged_prs=route.prs,
                 lane=route.lane,
                 evidence=route.evidence,
+            )
+        destination = frozen_destination(
+            request.brief, request.repo, request.frozen_repos
+        )
+        if destination is not None:
+            return ModelLabFillSendGateResult(
+                verdict=EnumLabFillSendVerdict.REPO_FROZEN,
+                detail=(
+                    f"repo {request.repo} takes no new work; "
+                    f"move it to {destination}, or send a brief that is patch-only= or continues-pr="
+                ),
+            )
+        blocked = gate_blocked(
+            request.terminal_rows,
+            request.repo_hook_ids,
+            request.brief,
+            request.merged_prs,
+            request.merged_at,
+        )
+        if blocked is not None:
+            hook, blocker = blocked
+            return ModelLabFillSendGateResult(
+                verdict=EnumLabFillSendVerdict.GATE_BLOCKED,
+                detail=(
+                    f"the ticket's newest TERMINAL ended blocked on hook {hook}: {blocker}; "
+                    f"fix the cause or add a line 'Gate cleared: {hook} <repo>#<n>' naming a PR merged after the block"
+                ),
             )
         mac_terms = brief_mac_terms(request.brief, request.mac_bound_patterns)
         if mac_terms:

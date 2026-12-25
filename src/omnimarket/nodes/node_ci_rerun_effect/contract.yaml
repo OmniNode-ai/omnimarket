@@ -13,6 +13,9 @@ description: >
   mode (OMN-13416) it pushes an empty commit on the PR head branch to re-fire
   workflow-dispatch events that GitHub dropped, when a required workflow
   produced ZERO runs on HEAD and there is no failed run to rerun.
+  In rerun_run mode (OMN-27739) it re-runs the WHOLE run, only when the run
+  is completed and failed, or completed while one of its jobs still reads
+  in_progress (a ghost check with no failed job to rerun).
   Serial-in-handler execution per Phase 1 audit. Idempotent per gh behavior.
 
 handler:
@@ -54,3 +57,14 @@ event_bus:
 
 metadata:
   transport_type: kafka
+
+# OMN-26490: the merge sweep workflow script runs this handler; the bus command comes from the sweep triage.
+runtime_dispatch:
+  callers:
+    - path: scripts/run_orchestrated_merge_sweep_workflow.py
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run can re-run the same workflow run again once the first re-run has finished."

@@ -30,7 +30,6 @@ from omnimarket.nodes.node_dev_keycloak_client_effect.overlay import (
 )
 
 from .fakes import (
-    FakeCredentialSource,
     FakeKeycloak,
     FakeKeyGenerator,
     FakeSettingStore,
@@ -86,22 +85,22 @@ class _Rig:
         **fake_options: Any,
     ) -> None:
         self.overlay = overlay or _overlay()
-        self.transport = FakeKeycloak(**fake_options)
+        self.transport = FakeKeycloak(
+            admin_username=self.overlay.bootstrap.username, **fake_options
+        )
         self.store = FakeSettingStore()
         self.store.set("/shared/env", "KEYCLOAK_DEV_CLIENT_SECRET", _SECRET)
         self.gen = FakeKeyGenerator(outcome="created", value=_SECRET)
-        self.credentials = FakeCredentialSource(
-            {
-                "ADMIN_USERNAME": "bootstrap-admin",
-                "ADMIN_PASSWORD": _ADMIN_PASSWORD,
-            }
+        self.store.set(
+            self.overlay.bootstrap.secret_folder,
+            self.overlay.bootstrap.secret_key,
+            _ADMIN_PASSWORD,
         )
         self.handler = HandlerDevKeycloakClient(
             overlay=self.overlay,
             transport=self.transport,
             settings_store=self.store,
             key_generator=self.gen,
-            credential_source=self.credentials,
             contract_path=CONTRACT_PATH,
         )
 
@@ -214,7 +213,6 @@ def test_a_sign_in_client_outside_the_contract_is_refused_before_any_call() -> N
     assert result.outcome.value == "refused_mapper_client_not_allowed"
     assert "rogue-spa" in result.detail
     assert rig.transport.call_log == []
-    assert rig.credentials.calls == []
     assert rig.store.calls == []
     assert rig.gen.calls == []
 
@@ -269,7 +267,6 @@ def test_mapper_update_failed_names_the_mapper() -> None:
         transport=second.transport,
         settings_store=second.store,
         key_generator=second.gen,
-        credential_source=second.credentials,
         contract_path=CONTRACT_PATH,
     )
 

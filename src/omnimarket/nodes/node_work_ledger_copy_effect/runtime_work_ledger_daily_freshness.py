@@ -4,7 +4,8 @@
 
 The host installer renders the unit as ``python -m <this module> --omni-home <root> --state-dir <dir>``; each tick reads the
 store host's verified markers and appends one STATUS row through the daily snapshot's own report path, with ``alert=raised``
-when the newest verified copy is older than the overlay's bound (26 hours). Exit codes: 0 fresh; 1 stale or none verified
+when the newest verified copy of the ledger, or of any store in ``LAB_STORES``, is older than the overlay's bound
+(26 hours) or missing; an overlay without a ``stores`` part counts for every store. Exit codes: 0 fresh; 1 stale or none verified
 (the alert is raised); 3 a deployment fact is missing; 4 the STATUS row could not be appended.
 """
 
@@ -74,6 +75,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "status": result.outcome.value,
             "newest_verified": result.newest_verified,
             "alert": result.alert,
+            "stores": {s.store: s.outcome.value for s in result.stores},
         },
     )
     return code

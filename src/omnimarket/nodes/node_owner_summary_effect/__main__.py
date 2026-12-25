@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Run one owner-summary command: facts, check, triage or mark-sent."""
+"""Run one owner-summary command: facts, check, triage, mark-sent or recipient."""
 
 from __future__ import annotations
 
@@ -33,18 +33,17 @@ def _parser() -> argparse.ArgumentParser:
                 default="",
                 help="where the full list of what the summary leaves out is published",
             )
-            command.add_argument(
-                "--now", default="", help="UTC instant used instead of the clock"
-            )
+            command.add_argument("--now", default="", help="UTC instant for the clock")
+            command.add_argument("--with-p0", action="store_true")
         else:
             command.add_argument("--until", required=True)
-    check = sub.add_parser("check")
-    check.add_argument("--draft", required=True)
-    check.add_argument("--facts", dest="facts_file", required=True)
-    triage = sub.add_parser("triage")
-    triage.add_argument("--draft", required=True)
-    triage.add_argument("--facts", dest="facts_file", required=True)
-    triage.add_argument("--findings", required=True)
+    for name in ("check", "triage"):
+        gated = sub.add_parser(name)
+        gated.add_argument("--draft", required=True)
+        gated.add_argument("--facts", dest="facts_file", required=True)
+        if name == "triage":
+            gated.add_argument("--findings", required=True)
+    sub.add_parser("recipient").add_argument("--attempts", required=True)
     return parser
 
 
@@ -57,11 +56,10 @@ def main(
     *,
     ledger_rows: Callable[[int], tuple[str, ...]] | None = None,
 ) -> int:
-    parser = _parser()
-    args = parser.parse_args(argv)
+    args = _parser().parse_args(argv)
     root = getattr(args, "root", None)
-    if args.command not in {"check", "triage"} and not root:
-        parser.error("--omni-home is required when OMNI_HOME is not set")
+    if args.command not in {"check", "triage", "recipient"} and not root:
+        _parser().error("--omni-home is required when OMNI_HOME is not set")
     request = ModelOwnerSummaryRequest(
         command=args.command,
         root=Path(root or "."),
@@ -73,8 +71,10 @@ def main(
         draft=_path(getattr(args, "draft", None)),
         facts_file=_path(getattr(args, "facts_file", None)),
         findings=_path(getattr(args, "findings", None)),
+        attempts=_path(getattr(args, "attempts", None)),
         now=getattr(args, "now", ""),
         full_list_link=getattr(args, "full_list_link", ""),
+        with_p0=getattr(args, "with_p0", False),
     )
     result = build_handler_owner_summary(ledger_rows).handle(request)
     if result.facts is not None:

@@ -65,7 +65,7 @@ from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import
     CommandLedgerAppender,
 )
 
-DETAIL_LIMIT = 240
+DETAIL_LIMIT = 2000
 Clock = Callable[[], datetime]
 
 
@@ -76,7 +76,8 @@ class ModelDevReadiness(BaseModel):
 
     #: Name of the environment variable that carries the lab host-table row name of the dev host.
     host_env: str = Field(min_length=1)
-    port: int = Field(gt=0, le=65535)
+    #: Name of the environment variable that carries the port dev answers /ready on (OMN-27963): no port is typed here.
+    port_env: str = Field(min_length=1)
     wait_seconds: int = Field(gt=0)
     poll_seconds: int = Field(gt=0)
 
@@ -161,10 +162,21 @@ def wait_for_dev_readiness(
     and records its own failure instead of hiding an outage as ``dev-not-ready``.
     """
     host_name = environment.get(settings.host_env, "").strip()
-    if not host_name:
-        raise RuntimeError(
-            f"dev readiness host is not configured: set {settings.host_env}"
+    port_text = environment.get(settings.port_env, "").strip()
+    missing = [
+        name
+        for name, value in (
+            (settings.host_env, host_name),
+            (settings.port_env, port_text),
         )
+        if not value
+    ]
+    if missing:
+        raise RuntimeError(
+            f"dev readiness address is not configured: set {' and '.join(missing)}"
+        )
+    if not (port_text.isdecimal() and 0 < int(port_text) <= 65535):
+        raise RuntimeError(f"{settings.port_env} {port_text!r} is not a port")
     try:
         hosts = resolve_lab_hosts_table(environment).hosts
     except NodeOverlayError as exc:
@@ -173,7 +185,7 @@ def wait_for_dev_readiness(
     if host is None:
         raise RuntimeError(f"dev readiness host {host_name} is undeclared")
     urls = [
-        f"http://{target}:{settings.port}/ready"
+        f"http://{target}:{int(port_text)}/ready"
         for target in (host.target, *host.fallback_targets)
     ]
     deadline = time.monotonic() + settings.wait_seconds
@@ -355,7 +367,7 @@ def scenario_main(
     node_module: str,
     scenario_id: str,
     schedule: ModelScenarioSchedule,
-    build: Callable[[EnumScenarioTrigger], ReadinessScenarioBase],
+    build: Callable[[EnumScenarioTrigger], ProtocolScenarioRunner],
 ) -> int:
     """``run`` runs the scenario once; ``schedule install|uninstall`` manages the node's own timer."""
     parser = argparse.ArgumentParser(prog=prog)

@@ -1,21 +1,24 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The duplicate guard's claims read: two bounded reads, each asked once more when it fails, never a skip (OMN-26433, OMN-26387).
+"""The duplicate guard's claims read: one open-claims point read, asked once more when it fails, never a skip (OMN-26433, OMN-26387).
 
 The guard's fold keeps a CLAIM live until a later TERMINAL or RELEASE, while its lane has written any row in the last 0.75
-hours. The rows that fold needs are therefore every row of the last hour (they name the live lanes) and the CLAIM, TERMINAL and
-RELEASE rows of those lanes over the window. Reading every row of 168 hours (about 84,000 rows, 84 reply pages) cannot answer when
-each reply page takes the dev broker 55 to 137 seconds (2026-11-22), and it did not finish in 400 seconds on h053 even when the
-one hour read answered in 11 seconds (2026-11-24); the one hour read is about 580 rows and the live lanes' claim rows are about
-200, a page each. Both reads go through the ledger reader node and none opens the ledger file. A read that fails or times out
-(``LedgerReadError``) is asked once more, the same read, because the answerer stalls for tens of seconds and then flushes; when
-the retry fails too, or the declared total budget is spent, the error reaches the caller, which refuses unchecked. The waits and
-the budget are the node contract's (``ModelLedgerClaimsReadConfig``), and the clock is the caller's.
+hours. The work-ledger query's ``open-claims`` point query answers exactly that set from its state table: each CLAIM opened inside
+the window that no later TERMINAL or RELEASE closed, with the newest row of its lane. The guard used to make two ``rows`` reads
+(the last hour's rows, then the lanes' CLAIM, TERMINAL and RELEASE rows); ``rows`` is not a point kind, so both waited in the one
+shared window-read queue of the answerer, whose consumer lag stood over its ceiling for days and timed the guard out at 121.6
+seconds (2026-12-15), while the point query answered 148 claims in 1.9 to 5.2 seconds. The read goes through the ledger reader
+node and none opens the ledger file. Each ``OPEN-CLAIM`` line is rendered as the two ledger rows the fold reads, the CLAIM at its
+claim stamp and a STATUS row at the lane's newest-row stamp, so the guard's own 0.75 hour quiet rule decides what is live. A read
+that fails or times out (``LedgerReadError``) is asked once more, the same read; when the retry fails too, or the declared total
+budget is spent, the error reaches the caller, which refuses unchecked. The waits and the budget are the node contract's
+(``ModelLedgerClaimsReadConfig``), and the clock is the caller's.
 """
 
 from __future__ import annotations
 
 import logging
+import re
 import time
 from collections.abc import Callable
 from functools import cache
@@ -23,8 +26,6 @@ from pathlib import Path
 
 import yaml
 
-from omnimarket.handlers.ledger_row_grammar import LANE_TOKEN_RE
-from omnimarket.handlers.rules_ledger_claims import claim_lane
 from omnimarket.models.model_ledger_claims_read import ModelLedgerClaimsReadConfig
 from omnimarket.protocols.protocol_ledger_rows_reader import (
     LedgerReadError,
@@ -69,53 +70,52 @@ def _bounded(
     raise LedgerReadError("; ".join(failures))
 
 
+_OPEN_CLAIM = re.compile(
+    r"^OPEN-CLAIM lane=(?P<lane>\S+) claim=(?P<claim>\S+) .*?\bnewest-row=(?P<newest>\S+)"
+)
+_HEADING = "open-claims since="
+
+
+def _rows_of(line: str) -> tuple[str, ...]:
+    """One ``OPEN-CLAIM`` line as the CLAIM row it opened and the STATUS row of its lane's newest row, or no row when it is no such line."""
+    head, *tail = line.strip().split(" | ")
+    match = _OPEN_CLAIM.match(head)
+    if match is None:
+        return ()
+    lane = match["lane"]
+    cells = [f"lane={lane}"]
+    for key in ("ticket", "pr", "plan"):
+        found = re.search(rf"\b{key}=(\S+)", head)
+        if found and found[1] != "none":
+            cells.append(f"{key}={found[1]}")
+    claim = " | ".join((match["claim"], "CLAIM", *cells, *tail))
+    heartbeat = " | ".join(
+        (match["newest"], "STATUS", f"lane={lane}", "open-claim newest row")
+    )
+    return (claim, heartbeat)
+
+
 def read_claims_text(
     reader_for: Callable[[float], ProtocolLedgerRowsReader],
     config: ModelLedgerClaimsReadConfig | None = None,
     *,
     clock: Callable[[], float] = time.monotonic,
 ) -> str:
-    """The ledger rows the claim fold reads; ``LedgerReadError`` when a read and its retry both fail.
+    """The ledger rows the claim fold reads; ``LedgerReadError`` when the read and its retry both fail.
 
     ``reader_for`` gives a reader that waits at most the seconds it is passed (the declared bound of the read) and ``clock``
     reads seconds, so the total budget is the caller's to measure.
     """
     config = config or load_ledger_read_config()
-    started = clock()
 
-    def bounded(
-        read: Callable[[ProtocolLedgerRowsReader], tuple[str, ...]],
-    ) -> tuple[str, ...]:
-        return _bounded(read, reader_for, config, clock, started)
-
-    def heartbeat_read(reader: ProtocolLedgerRowsReader) -> tuple[str, ...]:
-        rows = reader.rows(
-            reader=config.reader, window_hours=config.heartbeat_window_hours
+    def open_claims(reader: ProtocolLedgerRowsReader) -> tuple[str, ...]:
+        lines = reader.open_claims(
+            reader=config.reader, window_hours=config.window_hours
         )
-        if not any(claim_lane(row) for row in rows):
-            # A ledger always has a row in its last hour; an answer with none is not a read of it.
-            raise LedgerReadError(
-                f"the last {config.heartbeat_window_hours} hours held no lane row"
-            )
-        return rows
+        if not any(line.startswith(_HEADING) for line in lines):
+            # An answer with no heading is not an answer of the query; an unread ledger is never an empty one.
+            raise LedgerReadError("the open-claims answer carried no heading line")
+        return lines
 
-    heartbeat = bounded(heartbeat_read)
-    # Only a lane token can be named: the work-ledger query refuses a request whose `lanes` hold anything else (OMN-24562). A hook's
-    # FRICTION row named `wt:<repo>/<worktree>` on 2026-11-26, which made every claims read exit 69; such a cell holds no CLAIM.
-    lanes = sorted(
-        {
-            lane
-            for row in heartbeat
-            if (lane := claim_lane(row)) and LANE_TOKEN_RE.match(lane)
-        }
-    )
-    claims = bounded(
-        lambda reader: reader.rows(
-            reader=config.reader,
-            window_hours=config.window_hours,
-            kinds=config.claim_kinds,
-            lanes=lanes,
-        )
-    )
-    # A recent CLAIM is in both reads; a row listed twice would be a claim counted twice.
-    return "\n".join(dict.fromkeys((*claims, *heartbeat)))
+    lines = _bounded(open_claims, reader_for, config, clock, clock())
+    return "\n".join(row for line in lines for row in _rows_of(line))

@@ -1,0 +1,39 @@
+2026-12-15T22:42:42Z | TERMINAL | lane=landing-cause-L63235 | outcome=handed-off
+2026-12-15T22:43:02Z | TERMINAL | lane=landing-cause-L63253 | outcome=handed-off
+2026-12-15T22:43:43Z | TERMINAL | lane=fivewhys-landing-workers-end-no-r-1830 | outcome=done | delegation=na:read-only-analysis
+2026-12-15T22:44:30Z | TERMINAL | lane=tfill-exit70-0425 | outcome=handed-off | delegated=0 delegation_reason=not-attempted:handed-off
+2026-12-15T22:45:32Z | TERMINAL | lane=fivewhys-p0-lab-dev-runtime-image-1830 | outcome=done | delegation=na:read-only-analysis
+2026-12-15T22:46:02Z | TERMINAL | lane=fivewhys-landing-worker-push-refu-1830 | outcome=done | delegation=na:read-only-analysis
+2026-12-15T22:46:09Z | TERMINAL | lane=landing-L63276 | outcome=handed-off | delegated=1 runs=cde8b6f7-b9b0-4dab-bb4a-379d2793366c
+2026-12-15T22:46:40Z | TERMINAL | lane=landing-wrap-owner | outcome=done | delegation=na:live-cutover-on-local-state
+2026-12-15T22:46:53Z | TERMINAL | lane=q-bkmkab-1850c | outcome=done | delegated=0 delegation_reason=route-unavailable:none
+2026-12-15T22:47:09Z | TERMINAL | lane=landing-L63281 | outcome=handed-off | delegated=1 runs=3d0d4a1a-3b91-4c7d-b634-dea7c2b96787
+2026-12-15T22:47:10Z | TERMINAL | lane=q-bkacli-1850c | outcome=done | delegated=0 delegation_reason=route-unavailable:read-only-lane
+2026-12-15T22:47:43Z | TERMINAL | lane=q-bkmkaa-1850c | outcome=partial | delegated=0 delegation_reason=route-unavailable:not-attempted-read-only-verbatim-readings
+2026-12-15T22:47:54Z | TERMINAL | lane=q-bkovl-1850c | outcome=done | delegated=0 delegation_reason=not-attempted:read-only
+2026-12-15T22:51:17Z | TERMINAL | lane=activework-1920 | outcome=done | delegation=na:tracker-refresh
+2026-12-15T22:51:33Z | TERMINAL | lane=fivewhys-queue-line-names-a-prere-1830 | outcome=done | delegation=na:read-only-analysis
+2026-12-15T22:51:53Z | TERMINAL | lane=landing-L63275 | outcome=handed-off | delegated=1 runs=bcabdb57-09c8-4e6b-9a35-2b9c1bfac6d3
+2026-12-15T22:52:48Z | TERMINAL | lane=q-gpc29pr-1810c | outcome=blocked
+2026-12-15T22:55:21Z | TERMINAL | lane=integration-orchestrator-31d9-swarm-2250 | outcome=done | delegation=na:read-only-pass
+2026-12-15T22:57:12Z | TERMINAL | lane=q-portheal-0100c | outcome=blocked | delegated=0 delegation_reason=route-unavailable:none
+2026-12-15T22:57:52Z | TERMINAL | lane=landing-L63277 | outcome=handed-off | delegated=2 runs=eba4f344-2509-4f13-8ffb-25b8966c7348,c8eac020-9876-4850-bf17-602f4747c7a5
+2026-12-15T22:57:58Z | TERMINAL | lane=landing-L63285 | outcome=handed-off | delegated=0 delegation_reason=route-unavailable:not-attempted
+2026-12-15T22:58:31Z | TERMINAL | lane=landing-L63284 | outcome=handed-off | delegated=2 runs=d6e0991f-62b7-4f52-b49b-f657849215aa,73e70827-ef5e-4ae6-97be-1f1c64664dfe
+2026-12-15T22:58:40Z | TERMINAL | lane=integration-orchestrator-31d9-swarm-2250-act | outcome=done | delegated=0 delegation_reason=read-only-lane
+2026-12-15T22:58:44Z | TERMINAL | lane=fivewhys-hosted-dod-verify-red-on-1830 | outcome=done | delegation=na:read-only-analysis
+2026-12-15T22:58:52Z | TERMINAL | lane=dod-closeout-sweep
+2026-12-15T22:59:01Z | TERMINAL | lane=fivewhys-host-drift-alert-persist-1830 | outcome=done | delegation=na:read-only-analysis
+2026-12-15T23:00:43Z | TERMINAL | lane=tfill-exit3-0425 | outcome=handed-off | delegated=0 delegation_reason=not-attempted:handed-off
+2026-12-15T23:01:20Z | TERMINAL | lane=fivewhys-landing-lab-proof-on-h05-1830 | outcome=done | delegation=na:read-only-analysis
+2026-12-15T23:01:34Z | TERMINAL | lane=q-owminutes-0040r | outcome=blocked | delegated=1 runs=02348865-d477-482b-9bf9-6f6f1efd0edc
+2026-12-15T23:02:45Z | TERMINAL | lane=lc1898-proof-0905 | outcome=completed | delegation=na:one-ssh-run-one-comment
+2026-12-15T23:02:54Z | TERMINAL | lane=landing-L63283 | outcome=handed-off | delegated=1 runs=c1f2c472-5d2b-49ff-a9aa-f0a1ca4f2895
+2026-12-15T23:05:55Z | TERMINAL | lane=q-tfillbackfill-2115c | outcome=handed-off | delegation=na:two-bound-edit-and-fix
+2026-12-15T23:07:20Z | TERMINAL | lane=landing-L63287 | outcome=handed-off | delegated=1 runs=a51c41a4-1269-424c-afa1-ea9c9d529796
+2026-12-15T23:08:05Z | TERMINAL | lane=integration-orchestrator-31d9-swarm-2250-drain | outcome=done | delegation=na:backlog-placement
+2026-12-15T23:09:28Z | TERMINAL | lane=q-pb1897-0830c | outcome=blocked | delegation=na:ci-fix-merge-main
+2026-12-15T23:10:46Z | TERMINAL | lane=q-bkmkr-1950c | outcome=partial | delegated=0 delegation_reason=route-unavailable:not-attempted
+2026-12-15T23:11:00Z | TERMINAL | lane=landing-L63282 | outcome=handed-off | delegated=1 runs=a23fc89f-4b7f-45bf-94e1-d43ba440fd8e
+2026-12-15T23:14:34Z | TERMINAL | lane=fivewhys-delegation-checks-red-fr-1830 | outcome=done | delegation=na:read-only-analysis
+2026-12-15T23:16:02Z | TERMINAL | lane=q-portmerge-0100c | outcome=blocked | delegated=0 delegation_reason=route-unavailable:none

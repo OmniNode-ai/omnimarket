@@ -77,6 +77,11 @@ Rules this handler enforces:
   DELETE; a name GitHub does not register answers completed ``replayed`` with
   ``runner_removed`` false. Like a variable, a runner is read back from GitHub on
   every call, so runner operations keep no idempotency record.
+- **Runner group members.** runner_group_member_add moves one named runner into a
+  runner group and reads the members back; runner_group_member_list reads them. A
+  move is served only for a ``runner_group_moves`` entry, a list only for a
+  ``runner_group_reads`` pair. A runner already in the group answers completed
+  ``replayed`` with no PUT; a read back without the runner is refused.
 - **Claim.** pr_close is refused with ``claim_not_held`` unless the requesting
   lane and run hold a live claim on the PR in node_pr_claim_registry_effect.
   The claim is checked in dry_run too, since it needs no GitHub call.
@@ -90,7 +95,6 @@ Rules this handler enforces:
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import binascii
 import hashlib
@@ -101,7 +105,7 @@ import os
 import re
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -114,11 +118,9 @@ from omnimarket.events.pr_landing_github.model_github_quota_reading import (
     ModelGithubQuotaHeadersMissingError,
     ModelGithubQuotaReading,
 )
-from omnimarket.github_api import GitHubApiError
 from omnimarket.github_app_auth import (
     GitHubAppCredentialMissingError,
     GitHubAppIdentityError,
-    mint_installation_token,
 )
 from omnimarket.github_landing.github_landing_requests import (
     LIST_PAGE_SIZE,
@@ -146,6 +148,11 @@ from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubHttpRequest,
     ModelGithubHttpResponse,
 )
+from omnimarket.handlers.github_app_installation_token import (
+    EnumGithubIdentity,
+    GithubCredential,
+    github_credential_async,
+)
 from omnimarket.handlers.github_quota_readings import GithubQuotaReadings
 from omnimarket.handlers.handler_lane_write_identity import (
     ModelLaneWriteIdentity,
@@ -155,16 +162,17 @@ from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     pinned_overlay_root,
 )
-from omnimarket.inference.secret_store_resolver import (
-    SecretStoreConfigurationError,
-    resolve_api_key_async,
-)
 from omnimarket.models.model_github_quota_floor import ModelGithubQuotaFloor
 from omnimarket.nodes.contract_topics import contract_secret_ref
 from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
+    CALLER_WORKFLOW_PATH,
     M4_REPOSITORIES,
     cited_tickets,
     contract_prerequisite,
+    has_unbound_evidence,
+)
+from omnimarket.nodes.node_dod_verify.services.standard_ticket_contract import (
+    load_parent_tickets,
 )
 from omnimarket.nodes.node_github_repo_write_effect.handlers.handler_pr_claim_lookup import (
     HandlerPrClaimLookup,
@@ -180,12 +188,10 @@ from omnimarket.nodes.node_github_repo_write_effect.models import (
     ModelRepoWriteCompleted,
     ModelRepoWriteConfig,
     ModelRepoWriteFailed,
+    ModelRepoWriteLabParity,
     ModelRepoWriteRequest,
     ModelRepoWriteRunner,
     ModelRepoWriteRunnerGroup,
-)
-from omnimarket.nodes.node_github_repo_write_effect.models.model_repo_write_config import (
-    ModelRepoWriteCredentialChoice,
 )
 from omnimarket.nodes.node_github_repo_write_effect.overlay import (
     NODE_NAME,
@@ -199,6 +205,14 @@ from omnimarket.nodes.node_github_repo_write_effect.protocols import (
 )
 from omnimarket.nodes.node_github_repo_write_effect.services.commit_status import (
     commit_status_request,
+)
+from omnimarket.nodes.node_github_repo_write_effect.services.lab_parity import (
+    compare_request,
+    manifest_request,
+    missing_statements,
+    pr_files_request,
+    required_statements,
+    supply_statements,
 )
 from omnimarket.nodes.node_github_repo_write_effect.services.org_secret import (
     ModelOrgSecretPlan,
@@ -230,6 +244,7 @@ from omnimarket.nodes.node_github_repo_write_effect.services.pr_thread_resolve i
 from omnimarket.nodes.node_github_repo_write_effect.services.repo_variable import (
     create_variable_request,
     get_variable_request,
+    inline_variable_value,
     read_variable_source_value,
     update_variable_request,
     variable_digest,
@@ -239,9 +254,11 @@ from omnimarket.nodes.node_github_repo_write_effect.services.required_context im
     read_required_checks_request,
 )
 from omnimarket.nodes.node_github_repo_write_effect.services.runner_registration import (
+    add_runner_to_group_request,
     delete_runner_request,
     get_runner_group_request,
     list_runner_group_repositories_request,
+    list_runner_group_runners_request,
     list_runners_request,
 )
 
@@ -273,27 +290,6 @@ _RUNNERS_PAGE_SIZE = 100
 _PLANNED_NODE_ID = "<node id read from the pull request>"
 
 Result = ModelRepoWriteCompleted | ModelRepoWriteFailed
-
-
-async def _credential_from_store(ref: str) -> SecretStr | None:
-    """Absence permits the next choice; a broken resolver refuses safely."""
-    try:
-        return await resolve_api_key_async(ref, env_var_fallback=ref, required=False)
-    except SecretStoreConfigurationError as exc:
-        # This error names only variables and logical names, never a value
-        # (OMN-16984), so its message is what tells the lane which bootstrap
-        # variable its host lacks. Folding it into the generic text below left
-        # a lane on the in-memory fallback with no way to see the host defect.
-        raise GitHubAppCredentialMissingError(
-            f"GitHub write: the secret store for declared ref {ref!r} cannot be "
-            f"built on this host: {exc}"
-        ) from None
-    except Exception:
-        # A store/SDK error may carry a secret. Do not expose its message or cause.
-        raise GitHubAppCredentialMissingError(
-            f"GitHub write: credential lookup failed for declared ref {ref!r}; "
-            "check the secret resolver configuration and read permission"
-        ) from None
 
 
 def idempotency_marker(key: str) -> str:
@@ -363,14 +359,21 @@ class _Run:
         handler: HandlerGithubRepoWriteEffect,
         command: ModelRepoWriteRequest,
         transport: ProtocolGithubRepoWriteTransport,
+        *,
+        identity: str | None = None,
     ) -> None:
         self._handler = handler
         self.command = command
         self._transport = transport
+        # The credential label the quota readings of this run are kept under
+        # (OMN-27927): the App's name, or the personal token's ref.
+        self.identity = handler.identity if identity is None else identity
         self.sent: list[ModelGithubHttpRequest] = []
         self.statuses: list[int] = []
         self.quota: ModelGithubQuotaReading | None = None
         self.variable_plan: _VariablePlan | None = None
+        self.lab_parity_manifest = handler.lab_parity_manifest
+        self.lab_parity_limits = handler.lab_parity_limits
         self.org_secret_plan: ModelOrgSecretPlan | None = None
         # Keyed digest of the value this run sealed (never the value).
         self.org_secret_digest: str | None = None
@@ -423,10 +426,13 @@ class _Run:
         variable_in_sync: bool | None = None,
         runners: tuple[ModelRepoWriteRunner, ...] | None = None,
         runner_group: ModelRepoWriteRunnerGroup | None = None,
+        runner_group_members: tuple[ModelRepoWriteRunner, ...] | None = None,
+        runner_moved: bool | None = None,
         runner_name: str | None = None,
         runner_removed: bool | None = None,
         secret_name: str | None = None,
         secret_key_id: str | None = None,
+        notes: tuple[str, ...] = (),
     ) -> ModelRepoWriteCompleted:
         c = self.command
         return ModelRepoWriteCompleted(
@@ -454,10 +460,13 @@ class _Run:
             variable_in_sync=variable_in_sync,
             runners=runners,
             runner_group=runner_group,
+            runner_group_members=runner_group_members,
+            runner_moved=runner_moved,
             runner_name=runner_name,
             runner_removed=runner_removed,
             secret_name=secret_name,
             secret_key_id=secret_key_id,
+            notes=notes,
         )
 
     async def send(
@@ -469,7 +478,7 @@ class _Run:
     ) -> ModelGithubHttpResponse:
         """Send one request; raise :class:`_RefusedError` with the typed failure."""
         resource = _resource_of(request)
-        floor_reading = self._handler.floor_refusal(resource)
+        floor_reading = self._handler.floor_refusal(resource, self.identity)
         if floor_reading is not None:
             raise self.refused(
                 EnumRepoWriteRefusal.QUOTA_FLOOR,
@@ -487,7 +496,7 @@ class _Run:
         self.statuses.append(response.status)
         try:
             reading = ModelGithubQuotaReading.from_response_headers(
-                response.headers, identity=self._handler.identity
+                response.headers, identity=self.identity
             )
         except ModelGithubQuotaHeadersMissingError:
             pass  # a response without quota headers keeps the last reading
@@ -547,7 +556,9 @@ class HandlerGithubRepoWriteEffect:
 
     ``transport``, ``claim_lookup`` and ``fence_port`` are injected in tests
     (a recorded fake and stubs). Without a transport the handler builds the
-    live urllib transport per call from the contract-declared ``GITHUB_TOKEN`` ref.
+    live urllib transport per call from the contract's ``github_identity`` choice:
+    the writer App's cached installation token, or ``GITHUB_TOKEN`` for an
+    operation the App has no permission for (OMN-27927).
     """
 
     def __init__(
@@ -658,16 +669,23 @@ class HandlerGithubRepoWriteEffect:
                 "repo_variables overlay; no call made",
             )
         try:
-            root = self._variable_source_root or pinned_overlay_root(NODE_NAME)
-            source_value = read_variable_source_value(
-                root,
-                entry.source,
-                fmt=entry.format,
-                select=entry.select,
-                name=entry.name,
-                repository=entry.repository,
-                max_chars=MAX_VARIABLE_CHARS,
-            )
+            if entry.value is not None:
+                source_value = inline_variable_value(
+                    entry.value, fmt=entry.format, max_chars=MAX_VARIABLE_CHARS
+                )
+            else:
+                if entry.source is None:
+                    raise ValueError("the entry names neither a source nor a value")
+                root = self._variable_source_root or pinned_overlay_root(NODE_NAME)
+                source_value = read_variable_source_value(
+                    root,
+                    entry.source,
+                    fmt=entry.format,
+                    select=entry.select,
+                    name=entry.name,
+                    repository=entry.repository,
+                    max_chars=MAX_VARIABLE_CHARS,
+                )
         except ValueError:
             # The declared source cannot be read: a set refuses before any
             # call, a get still reads GitHub and reports in_sync as None.
@@ -691,6 +709,24 @@ class HandlerGithubRepoWriteEffect:
                     "carries a refuse marker; no call made",
                 )
         return _VariablePlan(value=source_value, source_value=source_value)
+
+    def lab_parity_limits(self) -> ModelRepoWriteLabParity:
+        """The contract's list limits; read only once a manifest path is known."""
+        if self._config.lab_parity is None:
+            raise ValueError("the write config declares no lab_parity limits")
+        return self._config.lab_parity
+
+    def lab_parity_manifest(self) -> tuple[str | None, str | None]:
+        """The overlay's manifest path, and why none could be read."""
+        if self._config.lab_parity is None:
+            return None, "lab parity not checked: the config declares no list limits"
+        try:
+            if self._write_overlay is None:
+                self._write_overlay = load_overlay()
+        except NodeOverlayError as exc:
+            return None, f"lab parity not checked: {exc}"
+        parity = self._write_overlay.lab_parity
+        return (None if parity is None else parity.manifest_path), None
 
     async def _org_secret_rotated(
         self, request: ModelRepoWriteRequest, key: tuple[str, str, str]
@@ -761,6 +797,8 @@ class HandlerGithubRepoWriteEffect:
             EnumRepoWriteOperation.RUNNER_LIST,
             EnumRepoWriteOperation.RUNNER_REMOVE,
             EnumRepoWriteOperation.RUNNER_GROUP_GET,
+            EnumRepoWriteOperation.RUNNER_GROUP_MEMBER_ADD,
+            EnumRepoWriteOperation.RUNNER_GROUP_MEMBER_LIST,
         ):
             return None
         try:
@@ -774,7 +812,26 @@ class HandlerGithubRepoWriteEffect:
             )
         organization, _ = split_repository(request.repo)
         lowered_organization = organization.lower()
-        if request.operation is EnumRepoWriteOperation.RUNNER_GROUP_GET:
+        if request.operation is EnumRepoWriteOperation.RUNNER_GROUP_MEMBER_ADD:
+            moves = self._write_overlay.runner_group_moves
+            if moves is not None and any(
+                entry.organization.lower() == lowered_organization
+                and entry.group_id == request.runner_group_id
+                and entry.name == request.runner_name
+                for entry in moves.entries
+            ):
+                return None
+            return self._preflight_refusal(
+                request,
+                EnumRepoWriteRefusal.RUNNER_NOT_ALLOWED,
+                f"moving runner {request.runner_name} into runner group "
+                f"{request.runner_group_id} on organization {organization} is not "
+                "in the node's runner_group_moves overlay; no call made",
+            )
+        if request.operation in (
+            EnumRepoWriteOperation.RUNNER_GROUP_GET,
+            EnumRepoWriteOperation.RUNNER_GROUP_MEMBER_LIST,
+        ):
             group_reads = self._write_overlay.runner_group_reads
             if group_reads is None:
                 return self._preflight_refusal(
@@ -787,7 +844,7 @@ class HandlerGithubRepoWriteEffect:
                 return self._preflight_refusal(
                     request,
                     EnumRepoWriteRefusal.RUNNER_NOT_ALLOWED,
-                    "runner_group_get requires runner_group_id; no call made",
+                    f"{request.operation.value} requires runner_group_id; no call made",
                 )
             if any(
                 entry.organization.lower() == lowered_organization
@@ -909,9 +966,11 @@ class HandlerGithubRepoWriteEffect:
 
     # --- quota ----------------------------------------------------------------
 
-    def floor_refusal(self, resource: str) -> ModelGithubQuotaReading | None:
-        """The last reading for ``resource`` when it is under the floor, in its window."""
-        reading = self.quota_readings.last(resource)
+    def floor_refusal(
+        self, resource: str, identity: str
+    ) -> ModelGithubQuotaReading | None:
+        """The last reading of ``identity`` for ``resource`` when under the floor, in its window."""
+        reading = self.quota_readings.last(resource, identity)
         if reading is None or self._clock() >= reading.reset:
             return None
         if self._floor.refusal(reading) is None:
@@ -982,13 +1041,32 @@ class HandlerGithubRepoWriteEffect:
                 pr_number=request.pr_number,
                 requests=planned_requests(request, secret_plan),
             )
-        try:
-            transport = self._transport or await self._live_transport(request.repo)
-        except (GitHubAppCredentialMissingError, GitHubAppIdentityError) as exc:
-            return self._preflight_refusal(
-                request, EnumRepoWriteRefusal.CREDENTIAL_UNAVAILABLE, str(exc)
+        identity: str | None = None
+        if self._transport is not None:
+            transport: ProtocolGithubRepoWriteTransport = self._transport
+        else:
+            try:
+                credential = await self._credential(
+                    request.repo, request.credential_operation
+                )
+            except (GitHubAppCredentialMissingError, GitHubAppIdentityError) as exc:
+                return self._preflight_refusal(
+                    request, EnumRepoWriteRefusal.CREDENTIAL_UNAVAILABLE, str(exc)
+                )
+            transport = UrllibGithubLandingTransport(credential.token)
+            identity = (
+                credential.reason
+                if credential.identity is EnumGithubIdentity.APP
+                else self.identity
             )
-        run = _Run(self, request, transport)
+            _log.info(
+                "repo-write identity %s %s -> %s (%s)",
+                request.operation.value,
+                request.repo,
+                credential.identity.value,
+                credential.reason,
+            )
+        run = _Run(self, request, transport, identity=identity)
         run.variable_plan = variable_plan
         run.org_secret_plan = secret_plan
         try:
@@ -1005,6 +1083,8 @@ class HandlerGithubRepoWriteEffect:
             EnumRepoWriteOperation.RUNNER_LIST,
             EnumRepoWriteOperation.RUNNER_REMOVE,
             EnumRepoWriteOperation.RUNNER_GROUP_GET,
+            EnumRepoWriteOperation.RUNNER_GROUP_MEMBER_ADD,
+            EnumRepoWriteOperation.RUNNER_GROUP_MEMBER_LIST,
         ):
             self._done[key] = (digests, result)
             if run.org_secret_digest is not None:
@@ -1136,75 +1216,23 @@ class HandlerGithubRepoWriteEffect:
             return f"no live claim on {request.pr_key}; pr_close needs one"
         return carried_claim_refusal(request.claim, request, now)
 
-    async def _live_transport(
-        self, repo: str | None = None
-    ) -> UrllibGithubLandingTransport:
-        choice = ModelRepoWriteCredentialChoice.from_contract(_CONTRACT_PATH)
-        ref = contract_secret_ref(_CONTRACT_PATH, choice.token_secret)
-        secret = await _credential_from_store(ref)
-        if secret is None:
-            secret = await self._app_token(choice, repo)
+    async def _credential(self, repo: str, operation: str) -> GithubCredential:
+        """The credential one write is sent with (OMN-27927).
+
+        The writer App's installation token for ``repo``, unless the contract's
+        ``github_identity.personal_operations`` names ``operation`` or the App's
+        refs are absent; see :mod:`omnimarket.handlers.github_app_installation_token`.
+        """
+        credential = await github_credential_async(_CONTRACT_PATH, operation, repo=repo)
+        secret = credential.token
+        if credential.identity is EnumGithubIdentity.APP:
+            return credential
         # A resolved but refused token never changes identities by taking the App path.
         assert_github_token_is_actor(
             ModelLaneWriteIdentity.from_env(os.environ),
             token=secret.get_secret_value(),
         )
-        return UrllibGithubLandingTransport(secret)
-
-    async def _app_token(
-        self, choice: ModelRepoWriteCredentialChoice, repo: str | None
-    ) -> SecretStr:
-        app = choice.fallback_app
-        resolved: list[SecretStr | None] = []
-        for name in (
-            app.app_id_secret,
-            app.private_key_secret,
-            app.installation_id_secret,
-        ):
-            ref = contract_secret_ref(_CONTRACT_PATH, name)
-            value = await _credential_from_store(ref)
-            if value is None and name != app.installation_id_secret:
-                raise GitHubAppCredentialMissingError(
-                    f"GitHub write: {choice.token_secret} is absent and App ref "
-                    f"{ref!r} is unreadable or missing from the secret store/environment"
-                )
-            resolved.append(value)
-        app_id, private_key, installation = resolved
-        assert app_id is not None
-        assert private_key is not None
-        installation_id = None
-        if installation is not None:
-            try:
-                installation_id = int(installation.get_secret_value())
-                if installation_id < 1:
-                    raise ValueError
-            except ValueError:
-                raise GitHubAppIdentityError(
-                    f"GitHub write: {app.installation_id_secret} must be a positive integer"
-                ) from None
-        owner, _, name = (repo or "OmniNode-ai").partition("/")
-        try:
-            # The existing synchronous minter must not block the runtime event loop.
-            token = await asyncio.to_thread(
-                mint_installation_token,
-                app_id=app_id.get_secret_value(),
-                private_key_pem=private_key.get_secret_value(),
-                private_key_ref=app.private_key_secret,
-                installation_id=installation_id,
-                org=owner,
-                repositories=[name] if name else None,
-            )
-        except Exception as exc:
-            # SDK/HTTP exceptions can contain response bodies or credential values.
-            # Never forward their text or chained traceback to runtime logging.
-            status = exc.status_code if isinstance(exc, GitHubApiError) else None
-            detail = f" (HTTP {status})" if status is not None else ""
-            raise GitHubAppIdentityError(
-                f"GitHub write App token mint refused{detail}; check permissions and "
-                f"declared refs {app.app_id_secret}, {app.private_key_secret}, "
-                f"{app.installation_id_secret}"
-            ) from None
-        return SecretStr(token)
+        return credential
 
     async def _run(self, run: _Run) -> ModelRepoWriteCompleted:
         op = run.command.operation
@@ -1234,6 +1262,10 @@ class HandlerGithubRepoWriteEffect:
             return await _runner_remove(run)
         if op is EnumRepoWriteOperation.RUNNER_GROUP_GET:
             return await _runner_group_get(run)
+        if op is EnumRepoWriteOperation.RUNNER_GROUP_MEMBER_ADD:
+            return await _runner_group_member_add(run)
+        if op is EnumRepoWriteOperation.RUNNER_GROUP_MEMBER_LIST:
+            return await _runner_group_member_list(run)
         if op is EnumRepoWriteOperation.ORG_SECRET_SET:
             return await _org_secret_set(run, self._org_secret_reader)
         if op is EnumRepoWriteOperation.PR_REVIEW_POST:
@@ -1264,8 +1296,19 @@ async def _pr_create(run: _Run) -> ModelRepoWriteCompleted:
             html_url=_str_at(pr, "html_url"),
             head_sha=_str_at(pr, "head", "sha"),
         )
-    if c.repo.rsplit("/", 1)[-1].lower() in M4_REPOSITORIES:
-        await _pr_create_contract_precondition(run)
+    notes: tuple[str, ...] = ()
+    if await _repo_runs_hosted_gate(run, base):
+        notes = await _pr_create_contract_precondition(run)
+    body = c.body or ""
+    head_ref = c.expected_head_sha or head
+    body, parity_notes = await _lab_parity_body(
+        run,
+        body,
+        lambda: _compared_files(run, base, head_ref),
+        base=base,
+        head=head_ref,
+    )
+    notes += parity_notes
     created = (
         await run.send(
             create_pull_request_request(
@@ -1273,7 +1316,7 @@ async def _pr_create(run: _Run) -> ModelRepoWriteCompleted:
                 title=title,
                 head=head,
                 base=base,
-                body=c.body or "",
+                body=body,
                 draft=bool(c.draft),
             )
         )
@@ -1282,10 +1325,31 @@ async def _pr_create(run: _Run) -> ModelRepoWriteCompleted:
         pr_number=_int_at(created, "number"),
         html_url=_str_at(created, "html_url"),
         head_sha=_str_at(created, "head", "sha"),
+        notes=notes,
     )
 
 
-async def _pr_create_contract_precondition(run: _Run) -> None:
+async def _repo_runs_hosted_gate(run: _Run, base: str) -> bool:
+    """Whether the contract precondition applies to this repository.
+
+    The known gated repositories apply it with no read. Any other applies it when
+    its base branch carries the caller workflow of the hosted evidence gate: a 404
+    reads not gated, and a read that cannot be made refuses with its reason.
+    """
+    c = run.command
+    if c.repo.rsplit("/", 1)[-1].lower() in M4_REPOSITORIES:
+        return True
+    response = await run.send(
+        ModelGithubHttpRequest(
+            method="GET",
+            path=f"/repos/{c.repo}/contents/{CALLER_WORKFLOW_PATH}?ref={quote(base, safe='')}",
+        ),
+        allow_not_found=True,
+    )
+    return response.status != 404
+
+
+async def _pr_create_contract_precondition(run: _Run) -> tuple[str, ...]:
     """Read each cited contract at one immutable head before sending POST."""
     c = run.command
     tickets = cited_tickets(c.title or "")
@@ -1305,37 +1369,30 @@ async def _pr_create_contract_precondition(run: _Run) -> None:
         raise run.refused(
             EnumRepoWriteRefusal.HEAD_MOVED, "PR head is unreadable or moved"
         )
+    base = c.base or ""
+    gated = c.repo.rsplit("/", 1)[-1].lower() not in M4_REPOSITORIES
+    parents: tuple[str, ...] | None = ()
+    notes: tuple[str, ...] = ()
+    if gated:
+        parents, note = load_parent_tickets()
+        if note is not None:
+            notes = (note,)
     for ticket in tickets:
-        response = await run.send(
-            ModelGithubHttpRequest(
-                method="GET",
-                path=f"/repos/{c.repo}/contents/contracts/{ticket}.yaml?ref={quote(sha, safe='')}",
-            ),
-            allow_not_found=True,
+        text = await _read_contract(run, ticket, sha)
+        # A known gated repository costs the base read only for an unbound item.
+        base_text = (
+            await _read_contract(run, ticket, base)
+            if text is not None and (gated or has_unbound_evidence(text))
+            else None
         )
-        text = None
-        if response.status != 404:
-            body = response.body or {}
-            content = _str_at(body, "content")
-            if (
-                body.get("type") != "file"
-                or body.get("encoding") != "base64"
-                or content is None
-            ):
-                raise run.refused(
-                    EnumRepoWriteRefusal.CONTRACT_REQUIRED,
-                    f"contracts/{ticket}.yaml: contract content is unreadable",
-                )
-            try:
-                text = base64.b64decode("".join(content.split()), validate=True).decode(
-                    "utf-8"
-                )
-            except (binascii.Error, UnicodeDecodeError, ValueError):
-                raise run.refused(
-                    EnumRepoWriteRefusal.CONTRACT_REQUIRED,
-                    f"contracts/{ticket}.yaml: contract content is unreadable",
-                ) from None
-        failure = contract_prerequisite(ticket, text)
+        failure = contract_prerequisite(
+            ticket,
+            text,
+            base_text=base_text,
+            parent_tickets=parents if gated else None,
+            cited=tickets,
+            refuse_carried=gated,
+        )
         if failure:
             raise run.refused(EnumRepoWriteRefusal.CONTRACT_REQUIRED, failure)
     # A branch can move while the content reads run. Refuse before creation.
@@ -1344,6 +1401,38 @@ async def _pr_create_contract_precondition(run: _Run) -> None:
         raise run.refused(
             EnumRepoWriteRefusal.HEAD_MOVED, "PR head moved during contract preflight"
         )
+    return notes
+
+
+async def _read_contract(run: _Run, ticket: str, ref: str) -> str | None:
+    """``contracts/<ticket>.yaml`` at ``ref``, or ``None`` when the path is absent."""
+    response = await run.send(
+        ModelGithubHttpRequest(
+            method="GET",
+            path=f"/repos/{run.command.repo}/contents/contracts/{ticket}.yaml?ref={quote(ref, safe='')}",
+        ),
+        allow_not_found=True,
+    )
+    if response.status == 404:
+        return None
+    body = response.body or {}
+    content = _str_at(body, "content")
+    if (
+        body.get("type") != "file"
+        or body.get("encoding") != "base64"
+        or content is None
+    ):
+        raise run.refused(
+            EnumRepoWriteRefusal.CONTRACT_REQUIRED,
+            f"contracts/{ticket}.yaml: contract content is unreadable",
+        )
+    try:
+        return base64.b64decode("".join(content.split()), validate=True).decode("utf-8")
+    except (binascii.Error, UnicodeDecodeError, ValueError):
+        raise run.refused(
+            EnumRepoWriteRefusal.CONTRACT_REQUIRED,
+            f"contracts/{ticket}.yaml: contract content is unreadable",
+        ) from None
 
 
 async def _pr_edit(run: _Run) -> ModelRepoWriteCompleted:
@@ -1357,6 +1446,28 @@ async def _pr_edit(run: _Run) -> ModelRepoWriteCompleted:
         fields["body"] = c.body
     if c.base is not None and c.base != _str_at(pr, "base", "ref"):
         fields["base"] = c.base
+    current = str(pr.get("body") or "")
+    head_sha = _str_at(pr, "head", "sha") or ""
+    base = c.base or _str_at(pr, "base", "ref") or ""
+    # A retarget changes the file list, so it is read against the new base.
+    retargeted = "base" in fields
+    body, notes = await _lab_parity_body(
+        run,
+        current if c.body is None else c.body,
+        lambda: (
+            _compared_files(run, base, head_sha)
+            if retargeted
+            else _pr_files(run, number)
+        ),
+        base=base,
+        head=head_sha,
+    )
+    # The published body decides: a replayed edit that omits the supplied
+    # statements must not write them away.
+    if body != current:
+        fields["body"] = body
+    else:
+        fields.pop("body", None)
     changed = bool(fields)
     if fields:
         await run.send(edit_pull_request_request(c.repo, number, fields))
@@ -1372,7 +1483,102 @@ async def _pr_edit(run: _Run) -> ModelRepoWriteCompleted:
         replayed=not changed,
         html_url=_str_at(pr, "html_url"),
         head_sha=_str_at(pr, "head", "sha"),
+        notes=notes,
     )
+
+
+# --- lab parity (OMN-18257) ----------------------------------------------------
+
+
+def _filenames(run: _Run, entries: object) -> list[str]:
+    if not isinstance(entries, list) or not all(
+        isinstance(e, dict) and isinstance(e.get("filename"), str) for e in entries
+    ):
+        raise run.refused(
+            EnumRepoWriteRefusal.LAB_PARITY_UNREADABLE,
+            "the changed-file list is unreadable; nothing published",
+        )
+    return [str(e["filename"]) for e in entries]
+
+
+async def _compared_files(run: _Run, base: str, head: str) -> list[str] | None:
+    """The files ``head`` changes against ``base``; None when the list is cut."""
+    response = await run.send(compare_request(run.command.repo, base, head))
+    files = _filenames(run, (response.body or {}).get("files"))
+    return None if len(files) >= run.lab_parity_limits().compare_files else files
+
+
+async def _pr_files(run: _Run, number: int) -> list[str] | None:
+    """Every page of a PR's changed files; None when the list is cut."""
+    request: ModelGithubHttpRequest | None = pr_files_request(run.command.repo, number)
+    files: list[str] = []
+    for _ in range(run.lab_parity_limits().pull_file_pages):
+        if request is None:
+            break
+        response = await run.send(request)
+        files += _filenames(run, (response.body or {}).get("value"))
+        request = next_page_request(response)
+    cut = request is not None or len(files) >= run.lab_parity_limits().pull_files
+    return None if cut else files
+
+
+async def _read_manifest(
+    run: _Run, path: str, ref: str
+) -> ModelGithubHttpResponse | None:
+    """The manifest at ``ref``, or None when that ref carries none."""
+    response = await run.send(
+        manifest_request(run.command.repo, path, ref), allow_not_found=True
+    )
+    return None if response.status == 404 else response
+
+
+async def _lab_parity_body(
+    run: _Run,
+    body: str,
+    read_changed: Callable[[], Awaitable[list[str] | None]],
+    *,
+    base: str,
+    head: str,
+) -> tuple[str, tuple[str, ...]]:
+    """``body`` carrying every statement the changed files require.
+
+    A repository is under lab parity when ``base`` carries the manifest the
+    overlay names; any other costs that one read, and with no path configured
+    nothing is read. The gate reads the manifest from the merge of head into
+    base, so a change that touches it is read at its head. A manifest that
+    cannot be read is refused before anything is published.
+    """
+    path, unconfigured = run.lab_parity_manifest()
+    if path is None:
+        return body, () if unconfigured is None else (unconfigured,)
+    response = await _read_manifest(run, path, base)
+    if response is None:
+        return body, ()
+    changed = await read_changed()
+    ref = base
+    if changed is not None and path in changed:
+        ref = head
+        response = await _read_manifest(run, path, head)
+        if response is None:
+            return body, ()
+    content = _str_at(response.body, "content")
+    try:
+        if content is None or _str_at(response.body, "encoding") != "base64":
+            raise ValueError("the manifest content is unreadable")
+        text = base64.b64decode("".join(content.split()), validate=True).decode()
+        statements = required_statements(text, changed)
+    except (binascii.Error, ValueError) as exc:
+        raise run.refused(
+            EnumRepoWriteRefusal.LAB_PARITY_UNREADABLE,
+            f"{path} at {ref}: {exc}; nothing published",
+        ) from None
+    missing = missing_statements(body, statements)
+    if not missing:
+        return body, ()
+    note = f"lab parity: supplied {len(missing)} manifest statement(s) in the body"
+    if changed is None:
+        note += " (file list cut short: every uncovered surface is named)"
+    return supply_statements(body, missing), (note,)
 
 
 async def _pr_ready(run: _Run) -> ModelRepoWriteCompleted:
@@ -1610,16 +1816,32 @@ async def _repo_variable_get(run: _Run) -> ModelRepoWriteCompleted:
     )
 
 
-async def _runners_pages(run: _Run, organization: str) -> list[ModelRepoWriteRunner]:
-    """Every runner the organization has registered, page after page.
+def _label_names(raw: object) -> tuple[str, ...]:
+    """The ``name`` of each label object GitHub lists for a runner."""
+    if not isinstance(raw, list):
+        return ()
+    return tuple(
+        str(label["name"])
+        for label in raw
+        if isinstance(label, dict) and label.get("name")
+    )
 
-    ``list_runners_request`` asks 100 runners per page; a page holding fewer
-    than that ends the paging.
+
+async def _runners_pages(
+    run: _Run,
+    organization: str,
+    page_request: Callable[[str, int], ModelGithubHttpRequest] = list_runners_request,
+) -> list[ModelRepoWriteRunner]:
+    """Every runner a listing answers with, page after page.
+
+    The default listing is the organization's registered runners; a group's
+    members are the same shape. Pages hold 100 runners, and a page holding
+    fewer than that ends the paging.
     """
     runners: list[ModelRepoWriteRunner] = []
     page = 1
     while True:
-        body = (await run.send(list_runners_request(organization, page))).body or {}
+        body = (await run.send(page_request(organization, page))).body or {}
         registered = body.get("runners")
         entries = registered if isinstance(registered, list) else []
         for entry in entries:
@@ -1635,6 +1857,7 @@ async def _runners_pages(run: _Run, organization: str) -> list[ModelRepoWriteRun
                     name=name,
                     status=str(entry.get("status", "")),
                     busy=entry.get("busy") is True,
+                    labels=_label_names(entry.get("labels")),
                 )
             )
         if len(entries) < _RUNNERS_PAGE_SIZE:
@@ -1736,6 +1959,74 @@ async def _runner_group_get(run: _Run) -> ModelRepoWriteCompleted:
             ),
             repositories=tuple(repositories),
         )
+    )
+
+
+async def _group_members(
+    run: _Run, organization: str, group_id: int
+) -> tuple[ModelRepoWriteRunner, ...]:
+    """Every runner in one runner group, as GitHub lists them."""
+    return tuple(
+        await _runners_pages(
+            run,
+            organization,
+            lambda org, page: list_runner_group_runners_request(org, group_id, page),
+        )
+    )
+
+
+async def _runner_group_member_list(run: _Run) -> ModelRepoWriteCompleted:
+    c = run.command
+    organization, _ = split_repository(c.repo)
+    return run.completed(
+        runner_group_members=await _group_members(
+            run, organization, c.runner_group_id or 0
+        )
+    )
+
+
+async def _runner_group_member_add(run: _Run) -> ModelRepoWriteCompleted:
+    """Move one named runner into one runner group and read the members back.
+
+    A runner already in the group is answered replayed with no PUT. GitHub
+    answers the PUT with no body, so only the read back shows the move: a
+    listing without the runner is a refusal, never a completed move.
+    """
+    c = run.command
+    name = c.runner_name or ""
+    group_id = c.runner_group_id or 0
+    organization, _ = split_repository(c.repo)
+    found = next(
+        (
+            runner
+            for runner in await _runners_pages(run, organization)
+            if runner.name == name
+        ),
+        None,
+    )
+    if found is None:
+        raise run.refused(
+            EnumRepoWriteRefusal.NOT_FOUND,
+            f"runner {name} is not registered on {organization}; no PUT sent",
+        )
+    members = await _group_members(run, organization, group_id)
+    if any(member.id == found.id for member in members):
+        return run.completed(
+            replayed=True,
+            runner_name=name,
+            runner_moved=False,
+            runner_group_members=members,
+        )
+    await run.send(add_runner_to_group_request(organization, group_id, found.id))
+    members = await _group_members(run, organization, group_id)
+    if all(member.id != found.id for member in members):
+        raise run.refused(
+            EnumRepoWriteRefusal.GITHUB_REFUSED,
+            f"runner {name} is not listed in runner group {group_id} on "
+            f"{organization} after the PUT",
+        )
+    return run.completed(
+        runner_name=name, runner_moved=True, runner_group_members=members
     )
 
 
@@ -1900,6 +2191,19 @@ def planned_requests(
         # runner is offline and idle; the DELETE it may send is only known
         # after that read answers.
         return (list_runners_request(split_repository(c.repo)[0], 1),)
+    if op is EnumRepoWriteOperation.RUNNER_GROUP_MEMBER_LIST:
+        return (
+            list_runner_group_runners_request(
+                split_repository(c.repo)[0], c.runner_group_id or 0, 1
+            ),
+        )
+    if op is EnumRepoWriteOperation.RUNNER_GROUP_MEMBER_ADD:
+        # The PUT is only known after the runner's id and the members are read.
+        organization = split_repository(c.repo)[0]
+        return (
+            list_runners_request(organization, 1),
+            list_runner_group_runners_request(organization, c.runner_group_id or 0, 1),
+        )
     if op is EnumRepoWriteOperation.ORG_SECRET_SET and secret_plan is not None:
         return planned_org_secret_requests(secret_plan.entry)
     if op is EnumRepoWriteOperation.RUNNER_GROUP_GET:

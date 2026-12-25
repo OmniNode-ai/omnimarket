@@ -26,6 +26,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+import yaml
 from omnibase_infra.adapters.llm.adapter_llm_provider_openai import (
     AdapterLlmProviderOpenai,
 )
@@ -53,11 +54,8 @@ _PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
 _SYSTEM_PROMPT_PATH = _PROMPTS_DIR / "system.md"
 _USER_TEMPLATE_PATH = _PROMPTS_DIR / "user_template.md"
 
-_PROVIDER_NAME = "qwen3_coder_local"
-_DEFAULT_MODEL_ID = "cyankiwi/Qwen3-Coder-30B-A3B-Instruct-AWQ-4bit"  # onex-allow-model-id OMN-10580 reason="experiment dev default; real deployments set LLM_CODER_MODEL_NAME"
-_DEFAULT_MAX_TOKENS = 4096
-_DEFAULT_TIMEOUT_SECONDS = 420.0
-_DEFAULT_TEMPERATURE = 0.1
+_PROVIDER_NAME = "local_openai_compatible"
+_CONTRACT = yaml.safe_load((_PROMPTS_DIR.parents[1] / "contract.yaml").read_bytes())
 
 
 class ModelTrackBConfig(BaseModel):
@@ -74,24 +72,24 @@ class ModelTrackBConfig(BaseModel):
         description="OpenAI-compatible endpoint base URL; a deployment fact with no default.",
     )
     model_id: str = Field(
-        default=_DEFAULT_MODEL_ID,
+        ...,
         min_length=1,
         description="Model identifier passed to the provider and the LLM request.",
     )
     max_tokens: int = Field(
-        default=_DEFAULT_MAX_TOKENS,
+        default=_CONTRACT["type_debt_scout"]["max_tokens"],
         ge=256,
         description="Maximum tokens for the single completion call.",
     )
     temperature: float = Field(
-        default=_DEFAULT_TEMPERATURE,
+        default=_CONTRACT["type_debt_scout"]["temperature"],
         ge=0.0,
         description="Sampling temperature; low values keep output deterministic.",
     )
     timeout_seconds: float = Field(
-        default=_DEFAULT_TIMEOUT_SECONDS,
+        ...,
         gt=0.0,
-        description="Max timeout for a single HTTP call.",
+        description="Max timeout for a single HTTP call; a deployment fact with no default.",
     )
     api_key: str | None = Field(
         default=None,

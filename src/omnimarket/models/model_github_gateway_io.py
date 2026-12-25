@@ -571,6 +571,12 @@ class ModelRunJob(BaseModel):
     completed_at: str | None = None
     html_url: str | None = None
     steps: list[ModelJobStep] = Field(default_factory=list)
+    labels: list[str] = Field(
+        default_factory=list, description="The runner labels the job asks for."
+    )
+    created_at: str | None = Field(
+        default=None, description="When GitHub created the job, so when it queued."
+    )
 
 
 class ModelRunJobsResult(_ModelBoundedList):
@@ -884,14 +890,17 @@ class ModelCodeScanningAlertsResult(_ModelBoundedList):
 
     A repository with no analysis for the ref, with scanning off, or whose token
     cannot read alerts is an ``available=False`` answer that names the reason; it
-    is not an error and it carries no alerts.
+    is not an error and it carries no alerts. Any other failed GitHub answer, or
+    no answer, is an ``available=False`` answer with reason ``transport_failure``.
     """
 
     operation: Literal["code_scanning_alerts"] = "code_scanning_alerts"
     repo: str
     ref: str
     available: bool
-    unavailable_reason: Literal["no_analysis", "not_enabled", "forbidden"] | None = None
+    unavailable_reason: (
+        Literal["no_analysis", "not_enabled", "forbidden", "transport_failure"] | None
+    ) = None
     alerts: list[ModelCodeScanningAlert] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -1044,6 +1053,31 @@ class ModelNotFoundResult(BaseModel):
     detail: str = Field(default="", description="The failure text, for a reader.")
 
 
+class ModelRateLimitedResult(BaseModel):
+    """GitHub refused the read for quota: HTTP 429, or 403 with no calls left (OMN-26674).
+
+    An expected answer, terminalized like any other result so a caller backs off for
+    ``retry_after_seconds`` instead of reading a fault. A plain 403 and a 5xx still raise.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    operation: Literal["rate_limited"] = "rate_limited"
+    outcome: Literal["rate_limited"] = "rate_limited"
+    http_status: int = Field(..., description="The HTTP status GitHub answered.")
+    requested_operation: str = Field(
+        ..., description="The gateway operation the quota refused."
+    )
+    repo: str
+    retry_after_seconds: int | None = Field(
+        default=None, description="GitHub's retry-after header, when it sent one."
+    )
+    remaining: int | None = Field(
+        default=None, description="GitHub's x-ratelimit-remaining header, when sent."
+    )
+    detail: str = Field(default="", description="The failure text, for a reader.")
+
+
 GithubGatewayResult = Annotated[
     ModelPrStatusResult
     | ModelCiChecksResult
@@ -1067,7 +1101,8 @@ GithubGatewayResult = Annotated[
     | ModelCodeScanningAlertsResult
     | ModelPrReviewThreadsResult
     | ModelOpenPrFactsResult
-    | ModelNotFoundResult,
+    | ModelNotFoundResult
+    | ModelRateLimitedResult,
     Field(discriminator="operation"),
 ]
 
@@ -1138,6 +1173,7 @@ __all__: list[str] = [
     "ModelPrReviewThreadsResult",
     "ModelPrStatusResult",
     "ModelPrTextResult",
+    "ModelRateLimitedResult",
     "ModelRelease",
     "ModelReleasesResult",
     "ModelRepoFileResult",

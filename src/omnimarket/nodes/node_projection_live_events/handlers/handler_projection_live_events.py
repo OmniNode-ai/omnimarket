@@ -29,6 +29,7 @@ from uuid import UUID, uuid4
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
+from omnimarket.nodes.node_projection_live_events.handlers import live_events_text
 from omnimarket.projection.protocol_database import DatabaseAdapter
 
 TABLE = "live_events"
@@ -88,8 +89,6 @@ def _resolve_summary(raw: dict[str, Any], topic: str) -> str:
         "message",
         "description",
         "reason",
-        "detail",
-        "task_description",
         "task_type",
         "status",
     ):
@@ -198,6 +197,8 @@ class ModelLiveEvent(BaseModel):
         so every consumer topic maps cleanly to the canonical model.
         """
         topic_type, topic_source = _classify_topic(topic)
+        # OMN-27474 AC41: the stored payload and summary never carry prompt or answer text.
+        stored = live_events_text.without_text(raw)
         return cls(
             event_id=str(envelope_id)
             if envelope_id is not None
@@ -209,8 +210,8 @@ class ModelLiveEvent(BaseModel):
             timestamp=_resolve_timestamp(raw),
             source=_resolve_source(raw, topic_source),
             topic=topic,
-            summary=_resolve_summary(raw, topic),
-            payload=json.dumps(raw, default=str),
+            summary=_resolve_summary(stored, topic),
+            payload=json.dumps(stored, default=str),
             correlation_id=_resolve_correlation_id(raw),
         )
 

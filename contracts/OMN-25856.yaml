@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-25856
 title: A timed-out DoD verify command check kills its whole process tree
 summary: The evidence collector runs each command check in its own process group and kills the group when the check times out, so a check's uv and pytest children no longer outlive it inside the runtime container.
-delivers: [AC4]
+delivers: [AC15]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -38,6 +38,11 @@ requirements:
   acceptance:
   - id: AC5
     statement: 'AC5: omnimarket 6335 has a clean review and the h053 alarm check runs from merged code -- falsifier: the review of omnimarket 6335 holds an open finding, or the h053 alarm check run reads a revision that is not the merged one'
+- id: req-omn25856-reads-take-no-write-lock
+  statement: A ticket read or search does not wait behind a write inside the ticket write node, so a Done write's verifier can read its own ticket through the handler.
+  acceptance:
+  - id: AC15
+    statement: 'AC15: in node_linear_ticket_write_effect a read, read_batch, list_open or search answers while a write is in flight in the handler, and a second write still waits for the first -- falsifier: tests/nodes/node_linear_ticket_write_effect/test_reads_take_no_write_lock_omn25856.py fails'
 evidence_requirements:
 - kind: tests
   description: The focused regression, failing first with the surviving child process, then passing.
@@ -448,4 +453,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_ticket_closer_scheduled_effect/test_contract_candidate_source.py tests/nodes/node_ticket_closer_scheduled_effect/test_bound_profile.py -k "status_line" -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25856-ac15-reads-take-no-write-lock
+  description: With a Done write held open, each read operation answers, the write's own read of its ticket answers, and a second write does not start until the first is released. The tests fail on a handler that holds one lock over every operation. They do not cover how many records the Kafka consumer dispatches at a time.
+  source: manual
+  binds_ac:
+  - AC15
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_linear_ticket_write_effect/test_reads_take_no_write_lock_omn25856.py -q --no-cov -n 0 -p no:randomly
     cwd: .

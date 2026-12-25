@@ -76,6 +76,9 @@ class ModelHourlyTickRequest(BaseModel):
         default=".claude_scratch/checkpoints/linear-sweep-last.txt",
         validation_alias="sweepStateFile",
     )
+    state_store: Literal["ledger", "files"] = Field(
+        default="ledger", validation_alias="stateStore"
+    )
     now: Timestamp | None = Field(
         default=None, pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$"
     )

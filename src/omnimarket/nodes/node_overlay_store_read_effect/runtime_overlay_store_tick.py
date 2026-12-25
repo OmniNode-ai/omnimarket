@@ -3,8 +3,9 @@
 """One tick of a host's overlay store reader, the unit the host installer renders.
 
 Refreshes every overlay this host keeps, then writes the fleet record the floor reads when the overlay
-names one. The unit passes ``--omni-home`` and ``--state-dir``. A store that does not answer is a reading,
-not a failed tick: only a host with no usable snapshot exits non-zero.
+names one. The unit passes ``--omni-home`` and ``--state-dir``. The tick exits non-zero when a host has no usable
+snapshot, and when a snapshot could not be replaced: the snapshot topic was not read to its end, or the store holds a
+newer revision the tick could not take (OMN-28081).
 """
 
 from __future__ import annotations
@@ -192,6 +193,7 @@ async def _publish_fleet_projection(
                 producer=f"{NODE}:{host}",
                 payload=dict(fleet_record),
             ),
+            size_warning_share=overlay.size_warning_share,
         )
 
 
@@ -208,9 +210,11 @@ def main(argv: list[str] | None = None) -> int:
     # ends the watchdog's cover: a hang after ``main`` returns is bounded only by the unit's ``run_timeout_s``.
     try:
         try:
-            # The reader mirrors the store: its own overlay is a bootstrap pointer, read from the file only.
+            # The reader mirrors the store: its own overlay is a bootstrap pointer, read from the file only, and only under a
+            # root the unit declares (OMN-26097). The resolver ranks its own snapshot and clone roots ahead of the declared
+            # ones, so a lab host's tick read a stale or hand-committed clone's kept list and never the one the unit names.
             overlay = load_structured_overlay(
-                NODE, ModelOverlayStoreReadOverlay, env, store=None
+                NODE, ModelOverlayStoreReadOverlay, env, store=None, declared_only=True
             )
             handler = build_handler(overlay, env)
         except NodeOverlayError as exc:

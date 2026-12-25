@@ -14,7 +14,7 @@ Failure modes:
       refused key reads as one broken model.
   P4  the Details do not name a failing model, give a raw cause, or offer no fix.
   P5  status is not the last column.
-  P6  Local Model is listed twice, or an available row says "not added".
+  P6  Local Provider is listed twice, or an available row says "not added".
   P7  Last test does not move when one of the provider's models is tested.
   P8  at 120x34 or 80x24 text is cut, or a model shares its line.
   P9  the panels, page head and hint line are not spaced.
@@ -26,10 +26,11 @@ import json
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import pytest
 
+from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import ModelTuiSelection
 from omnimarket.nodes.node_onex_setup_effect.cli_usage import _tests as read_tests
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
@@ -244,7 +245,7 @@ async def test_status_is_last_column(size: tuple[int, int]) -> None:
             "3 models",
             "● 1 of 3 not working",
         ]
-        assert _row(the_app, "local") == ["Local Model", "1 model", "● Ready"]
+        assert _row(the_app, "local") == ["Local Provider", "1 model", "● Ready"]
         listed = text_in(the_app, one(the_app, "#providers-panel")).splitlines()
         rows = [line for line in listed if "●" in line]
         assert len(rows) == 2, listed
@@ -259,7 +260,7 @@ async def test_local_model_listed_once() -> None:
         await start(pilot)
         await command(pilot, "config")
         listed = text_in(the_app, one(the_app, "#providers-panel"))
-        assert listed.count("Local Model") == 1, listed
+        assert listed.count("Local Provider") == 1, listed
         assert "add another server" not in listed, listed
         assert "not added" not in listed, listed
         assert not [k for k in _keys(the_app) if k.startswith("add:")]
@@ -306,12 +307,13 @@ async def test_last_test_updates(tmp_path: Path) -> None:
         assert "Last check" not in screen_text(the_app)
 
 
-@patch("omnimarket.nodes.node_onex_setup_effect.cli_tui.datetime", wraps=datetime)
-async def test_details_as_the_picture(page_clock: Mock) -> None:
+async def test_details_as_the_picture(monkeypatch: pytest.MonkeyPatch) -> None:
     """The mockup: titled by the provider, its facts, then its models; no
     keys line of its own, and one hint line for the page."""
     # The picture's usage sample records the OpenRouter test on December 4.
+    page_clock = Mock(wraps=datetime)
     page_clock.now.return_value = datetime(2026, 12, 4, 12)
+    monkeypatch.setattr(cli_tui, "datetime", page_clock)
     the_app = app()
     async with the_app.run_test(size=WIDE) as pilot:
         await start(pilot)
@@ -393,7 +395,9 @@ async def test_providers_page_spacing(size: tuple[int, int]) -> None:
         if size == WIDE:
             assert second.x == first.right + 1, (first, second)
         else:
-            assert second.y == first.bottom + 1, (first, second)
+            # Amended 2026-12-23 (OMN-26620 AC192): at 80x24 the blank rows between
+            # and inside the panels go, so all ten providers show.
+            assert second.y == first.bottom, (first, second)
         # P9 amended 2026-12-05 ("fit, pairs end together"): the panels end
         # where their words end, above the key line.
         assert second.bottom <= len(lines) - 2, (second, len(lines))
@@ -404,8 +408,9 @@ async def test_providers_page_spacing(size: tuple[int, int]) -> None:
                 line[panel.x + 1 : panel.right - 1].replace("\u258c", " ")
                 for line in lines[panel.y + 1 : panel.bottom - 1]
             ]
-            assert not inner[0].strip(), inner
-            assert not inner[-1].strip(), inner
+            if size == WIDE:
+                assert not inner[0].strip(), inner
+                assert not inner[-1].strip(), inner
             words = [line for line in inner if line.strip()]
             assert all(line.startswith("  ") for line in words), words
             # The scrollbar takes the cell beside the border, outside the padding.

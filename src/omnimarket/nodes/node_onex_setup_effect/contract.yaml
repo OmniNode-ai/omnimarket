@@ -158,6 +158,24 @@ handler_routing:
       handler_module: omnimarket.handlers.handler_local_model_setup
       event_model: omnimarket.handlers.handler_local_model_setup.ModelLocalModelSetupRequest
 
+# Bounds of the TUI (OMN-28228): how long a finished run's last progress lines are waited for.
+tui_bounds:
+  progress_drain_seconds: 0.5
+  # Bound on each git read of the offered file names.
+  git_read_seconds: 5
+  # The longest a held key waits for a command to answer.
+  key_hold_seconds: 1.0
+  # Re-read periods: Claude Code sign-in, the Docker tab, the sign-in gate, a store update, test records, history.
+  claude_recheck_seconds: 3.0
+  docker_poll_seconds: 5.0
+  gate_seconds: 3.0
+  update_poll_seconds: 0.4
+  tests_poll_seconds: 2.0
+  history_poll_seconds: 2.0
+  # Characters of a command's short help, and recent cloud runs listed.
+  command_help_chars: 72
+  recent_cloud_runs: 3
+
 descriptor:
   node_archetype: effect
   purity: effectful
@@ -185,6 +203,16 @@ runtime_dispatch:
   command_topic: onex.cmd.omnimarket.onex-setup-requested.v1
   terminal_events:
     success: onex.evt.omnimarket.onex-setup-completed.v1
+  # An operator runs setup by hand with `onex setup`; nothing on the bus starts this node.
+  on_demand:
+    command: uv run onex setup
+    owner: OmniNode Platform Team
+
+# The onex setup command (cli.py) sends this request itself and reads the topic name from this file,
+# so no other file names it. The ticket and criterion below are the ones that added that sender.
+caller_owed:
+  ticket: OMN-24455
+  criterion: AC4
 
 externally_consumed_topics:
   - onex.evt.omnimarket.onex-setup-completed.v1
@@ -200,7 +228,7 @@ dod_evidence:
       core command does.
 
 metadata:
-  transport_type: filesystem
+  transport_type: [filesystem, http]
   # T2 AC9: reviewed native Linux distribution identities, including Ubuntu on WSL 2.
   native_linux_distributions: [ubuntu]
   # OMN-23413: the loopback host of the processes setup starts (URL authority);
@@ -221,3 +249,7 @@ endpoints:
     url_ref: setup.dashboard_loopback_url
     method: GET
     description: "Read-only: is the dashboard this setup started answering for this install's tenant?"
+  cloud_gateway_health:
+    url_ref: setup.cloud_gateway_url
+    method: GET
+    description: "Read /health on the selected environment's gateway without following redirects."

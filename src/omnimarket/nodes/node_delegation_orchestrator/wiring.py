@@ -31,6 +31,9 @@ if TYPE_CHECKING:
     from omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_workflow import (
         HandlerDelegationWorkflow,
     )
+    from omnimarket.protocols.protocol_user_runtime_models import (
+        ProtocolUserRuntimeModels,
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +114,7 @@ async def wire_delegation_dispatchers(
     engine: MessageDispatchEngine,
     correlation_id: UUID | None = None,
     event_bus: ProtocolEventBus | None = None,
+    user_runtimes: ProtocolUserRuntimeModels | None = None,
 ) -> dict[str, list[str] | str]:
     """Wire delegation dispatchers into MessageDispatchEngine.
 
@@ -123,6 +127,10 @@ async def wire_delegation_dispatchers(
         engine: MessageDispatchEngine to register dispatchers with.
         correlation_id: Optional correlation ID for error tracking.
         event_bus: Optional event bus for output event publishing.
+        user_runtimes: Optional tenant model list. When given, a routing
+            decision for a model one of the tenant's connected machines serves
+            is published addressed to that machine; absent, every request is
+            published unaddressed.
 
     Returns:
         Summary dict with dispatchers, routes, and status.
@@ -132,6 +140,9 @@ async def wire_delegation_dispatchers(
     from omnimarket.nodes.node_delegation_orchestrator.dispatchers.dispatcher_delegation_workflow import (
         DispatcherDelegationWorkflow,
     )
+    from omnimarket.nodes.node_delegation_orchestrator.dispatchers.dispatcher_routing_decision import (
+        DispatcherRoutingDecision,
+    )
 
     dispatchers_registered: list[str] = []
     routes_registered: list[str] = []
@@ -140,6 +151,10 @@ async def wire_delegation_dispatchers(
     handler: HandlerDelegationWorkflow = get_shared_delegation_workflow_handler()
 
     dispatcher_workflow = DispatcherDelegationWorkflow(handler, event_bus=event_bus)
+    dispatcher_routing = DispatcherRoutingDecision(
+        handler, event_bus=event_bus, user_runtimes=user_runtimes
+    )
+    routing_dispatcher_id = f"{dispatcher_routing.dispatcher_id}.event"
     command_dispatcher_id = f"{dispatcher_workflow.dispatcher_id}.command"
     event_dispatcher_id = f"{dispatcher_workflow.dispatcher_id}.event"
 
@@ -165,15 +180,24 @@ async def wire_delegation_dispatchers(
             "ModelAgentTaskLifecycleEvent",
             "ModelInferenceResponseData",
             "ModelQualityGateResult",
-            "ModelRoutingDecision",
             "omnibase-infra.agent-task-lifecycle",
             "omnibase-infra.inference-response",
             "omnibase-infra.quality-gate-result",
-            "omnibase-infra.routing-decision",
         },
         node_kind=dispatcher_workflow.node_kind,
     )
     dispatchers_registered.append(event_dispatcher_id)
+
+    # A routing decision goes to this dispatcher alone: it publishes the
+    # inference request, addressed when the tenant's own machine serves the model.
+    engine.register_dispatcher(
+        dispatcher_id=routing_dispatcher_id,
+        dispatcher=dispatcher_routing.handle_with_context,
+        category=EnumMessageCategory.EVENT,
+        message_types=dispatcher_routing.message_types,
+        node_kind=dispatcher_routing.node_kind,
+    )
+    dispatchers_registered.append(routing_dispatcher_id)
 
     route_delegation_request = ModelDispatchRoute(
         route_id=ROUTE_ID_DELEGATION_REQUEST,
@@ -199,7 +223,7 @@ async def wire_delegation_dispatchers(
         route_id=ROUTE_ID_ROUTING_DECISION,
         topic_pattern="*.evt.*.routing-decision.*",
         message_category=EnumMessageCategory.EVENT,
-        handler_id=event_dispatcher_id,
+        handler_id=routing_dispatcher_id,
         message_type="omnibase-infra.routing-decision",
     )
     engine.register_route(route_routing_decision)

@@ -36,8 +36,6 @@ REQUIRED_CONTAINERS = [
     "omninode-agent-actions-consumer",
     "omninode-context-audit-consumer",
     "omninode-skill-lifecycle-consumer",
-    "omnibase-infra-postgres",
-    "omnibase-infra-redpanda",
     "omnibase-infra-valkey",
     "omnibase-infra-phoenix",
     "omnibase-infra-autoheal",

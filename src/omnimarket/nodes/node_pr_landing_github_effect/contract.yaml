@@ -30,8 +30,18 @@
 # token can be had (a personal token is never a fallback) or with
 # minted_permissions_insufficient when the minted grant lacks either write or is
 # not narrowed to the one repository. Reads and re-runs keep GITHUB_TOKEN.
+#
+# 1.5.0 (OMN-27675): the landing controller's post-decision writes: close (the
+# comment, then the PR closed), comment, retarget (the base moved), and the
+# re-run of a cancelled job, of the summary job alone and of one named
+# check-run copy's run. Close, comment and retarget are sent as the writer App;
+# the re-runs keep GITHUB_TOKEN. handlers/ghops_rows.py folds their results,
+# and the class plan's deferred actions, into the controller's row kinds and
+# outcome words.
 name: node_pr_landing_github_effect
-contract_version: {major: 1, minor: 4, patch: 0}
+# 1.6.0 (OMN-28008): an arm or enqueue may carry the frozen base_ref and base_sha it was decided on;
+# the effect compares them with its own read and fails base_moved, naming the member.
+contract_version: {major: 1, minor: 6, patch: 0}
 node_type: EFFECT_GENERIC
 node_version: {major: 1, minor: 0, patch: 0}
 
@@ -56,7 +66,7 @@ description: >
 
 input_model:
   name: ModelPrLandingGithubRequest
-  module: omnimarket.events.pr_landing_github.model_pr_landing_github_request
+  module: omnimarket.models.pr_landing_github.model_pr_landing_github_request
 
 operations:
   - name: rerun_runs
@@ -79,6 +89,24 @@ operations:
     transport: rest
   - name: read_pr_state
     description: "GET /repos/{owner}/{repo}/pulls/{pull_number}, conditional on the last ETag (a 304 costs no quota): head, draft, title, labels, state, merged and auto-merge state."
+    transport: rest
+  - name: close
+    description: "POST /repos/{owner}/{repo}/issues/{pull_number}/comments with comment_body, then PATCH /repos/{owner}/{repo}/pulls/{pull_number} with state closed."
+    transport: rest
+  - name: comment
+    description: "POST /repos/{owner}/{repo}/issues/{pull_number}/comments with comment_body."
+    transport: rest
+  - name: retarget
+    description: "PATCH /repos/{owner}/{repo}/pulls/{pull_number} with base new_base."
+    transport: rest
+  - name: rerun_cancelled_job
+    description: "POST /repos/{owner}/{repo}/actions/jobs/{job_id}/rerun for a cancelled required job."
+    transport: rest
+  - name: rerun_summary_job
+    description: "POST /repos/{owner}/{repo}/actions/jobs/{job_id}/rerun for the summary job alone."
+    transport: rest
+  - name: rerun_check_copy
+    description: "POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs for the one run that holds a named check-run copy."
     transport: rest
 
 modes:
@@ -129,6 +157,12 @@ secrets:
     description: "Optional writer installation id; absent means discover the installation on the repository's owner."
     required: false
 
+# The landing orchestrators publish this node's command; the lifecycle
+# orchestrator's red triage names it.
+runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_pr_lifecycle_orchestrator/handlers/handler_ci_red_triage.py
+
 event_bus:
   version:
     major: 1
@@ -158,9 +192,15 @@ handler_routing:
         module: "omnimarket.nodes.node_pr_landing_github_effect.handlers.handler_pr_landing_github"
       event_model:
         name: "ModelPrLandingGithubRequest"
-        module: "omnimarket.events.pr_landing_github.model_pr_landing_github_request"
+        module: "omnimarket.models.pr_landing_github.model_pr_landing_github_request"
       topic: onex.cmd.omnimarket.pr-landing-github-requested.v1
       description: "One GitHub landing operation from the orchestrator; answered by one completed or failed event."
 
 metadata:
   transport_type: kafka
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run sends the check rerun again, and no longer finds the arm it made."

@@ -1,0 +1,22 @@
+name: node_remote_lane_prepare_compute
+version: "0.1.0"
+description: "Typed prepare verdict: pr-closed is terminal, bare-flagged working-tree clones are read, unheld probe shas fall back to the merge-base"
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_remote_lane_prepare_compute: "omnimarket.nodes.node_remote_lane_prepare_compute"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: read_only
+dependencies: []
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["compute", "remote-lane", "pure"]
+pack: "distributed_validation"
+display_name: "Remote Lane Prepare"
+node_role: "compute"

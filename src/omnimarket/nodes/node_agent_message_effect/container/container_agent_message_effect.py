@@ -4,21 +4,23 @@
 
 Both operations dial the broker this node's contract overlay declares (``event_bus``, resolved by
 ``resolve_dialable_broker``), never ``KAFKA_BOOTSTRAP_SERVERS``. The publish adapter and the Kafka bus
-construction are the work-ledger emit node's, called with this node's name; a node with no declaration
+construction are the work-ledger emit node's, called with this node's name; the read takes only that bus's
+connection settings, for a consumer that joins no group. A node with no declaration
 raises ``NodeBrokerResolutionError``, which the handler answers as a typed ``broker_not_declared``.
 """
 
 from __future__ import annotations
 
 import os
-from collections.abc import Awaitable, Callable
-from typing import Any, Final
-
-from omnibase_infra.event_bus.models.model_event_message import ModelEventMessage
+from typing import Final, cast
 
 from omnimarket.handlers.bus_binding.node_broker import (
     NodeBrokerResolutionError,
     resolve_dialable_broker,
+)
+from omnimarket.handlers.bus_record_reader_kafka import (
+    KafkaBusRecordReader,
+    ProtocolOffsetConsumer,
 )
 from omnimarket.models.bus_binding.model_node_broker import ModelNodeBroker
 from omnimarket.nodes.node_agent_message_effect.adapters.adapter_settings_store_agent_directory import (
@@ -60,7 +62,9 @@ def create_directory() -> SettingsStoreAgentDirectory:
     )
 
     layout = load_contract()["message_contract"]["settings_store"]
-    return SettingsStoreAgentDirectory(SecretStoreSettingsReader(), layout)
+    return SettingsStoreAgentDirectory(
+        SecretStoreSettingsReader(reuse_login=True), layout
+    )
 
 
 def create_emitter() -> HandlerEventEmitEffect:
@@ -73,39 +77,25 @@ def create_emitter() -> HandlerEventEmitEffect:
 
 
 class DeclaredKafkaReadBus:
-    """The read side: a Kafka bus built only from the declaration, started on first use, closed by the handler."""
+    """The read side: the declared broker's topic read by offset, with no consumer group and nothing committed."""
 
-    def __init__(self, bus: Any) -> None:
-        self._bus = bus
-        self._started = False
+    def __init__(self, reader: KafkaBusRecordReader) -> None:
+        self._reader = reader
 
-    async def subscribe(
-        self,
-        topic: str,
-        *,
-        on_message: Callable[[ModelEventMessage], Awaitable[None]],
-        group_id: str,
-        auto_offset_reset: str,
-    ) -> Callable[[], Awaitable[None]]:
-        if not self._started:
-            await self._bus.start()
-            self._started = True
-        stop: Callable[[], Awaitable[None]] = await self._bus.subscribe(
-            topic,
-            on_message=on_message,
-            group_id=group_id,
-            auto_offset_reset=auto_offset_reset,
-        )
-        return stop
-
-    async def close(self) -> None:
-        if self._started:
-            await self._bus.close()
+    async def read_to_end(self, topic: str) -> list[bytes]:
+        return [record.value for record in await self._reader.read_to_end(topic)]
 
 
 def create_bus() -> DeclaredKafkaReadBus:
     """The read bus for the declared broker; raises ``NodeBrokerResolutionError`` when none is declared."""
-    return DeclaredKafkaReadBus(declared_kafka_bus(resolve_declared_broker()))
+    from omnibase_infra.event_bus.kafka_transport import create_offset_consumer
+
+    config = declared_kafka_bus(resolve_declared_broker()).config
+
+    def consumer() -> ProtocolOffsetConsumer:
+        return cast("ProtocolOffsetConsumer", create_offset_consumer(config))
+
+    return DeclaredKafkaReadBus(KafkaBusRecordReader(consumer))
 
 
 __all__: list[str] = [

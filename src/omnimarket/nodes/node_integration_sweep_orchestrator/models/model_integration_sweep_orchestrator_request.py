@@ -103,7 +103,7 @@ class ModelIntegrationSweepOrchestratorRequest(BaseModel):
         description="Redpanda container name on the runtime lane for the KAFKA probe.",
     )
     postgres_container: str = Field(
-        default="omnibase-infra-postgres",
+        default="",
         description="Postgres container name on the runtime lane for the DB probe.",
     )
     postgres_user: str = Field(

@@ -8,11 +8,20 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.models.closer_guard_facts import ModelCloserVerdictCounts
+
 
 class EnumCheckStatus(StrEnum):
     PASS = "pass"
     FAIL = "fail"
     NOT_RUN = "not_run"
+
+
+class EnumCheckRetryCause(StrEnum):
+    """An unrun check's cause that passes by itself, so a later read of the ticket can run the check."""
+
+    PRODUCT_CLONE_BEHIND = "product_clone_behind"
+    TICKET_READ_UNANSWERED = "ticket_read_unanswered"
 
 
 class EnumCloserVerdict(StrEnum):
@@ -27,6 +36,40 @@ class EnumCloserAction(StrEnum):
     NO_CHANGE = "no_change"
 
 
+class EnumFalsifierKind(StrEnum):
+    """What evidence a criterion's falsifier asks for, as far as the closer can tell."""
+
+    TEST_RUN = "test_run"
+    UNDETERMINED = "undetermined"
+
+
+class ModelTestTarget(BaseModel):
+    """One test file or directory a test command runs, with its selection."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    path: str
+    node: str = ""
+    keyword: str = Field(default="", description="The -k expression, empty for none.")
+    marker: str = Field(default="", description="The -m expression, empty for none.")
+
+
+class ModelCriterionFalsifier(BaseModel):
+    """One labelled criterion's falsifier, typed."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    label: str
+    kind: EnumFalsifierKind = EnumFalsifierKind.UNDETERMINED
+    targets: tuple[ModelTestTarget, ...] = ()
+    repository: str = Field(
+        default="", description="The repository the falsifier says it runs in."
+    )
+    reason: str = Field(
+        default="", description="Why the kind is undetermined; empty for a test run."
+    )
+
+
 class ModelCheckResult(BaseModel):
     """One dod_verify check as the verifier reported it."""
 
@@ -36,6 +79,16 @@ class ModelCheckResult(BaseModel):
     status: EnumCheckStatus
     binds: tuple[str, ...] = ()
     detail: str = ""
+    retry_cause: EnumCheckRetryCause | None = None
+    proof_class: str = Field(
+        default="", description="What dod_verify says a pass of this check bound."
+    )
+    test_commands: tuple[str, ...] = Field(
+        default=(), description="The commands the passing check ran."
+    )
+    repositories: tuple[str, ...] = Field(
+        default=(), description="Repository names the check ran in."
+    )
 
 
 class ModelTicketEvidence(BaseModel):
@@ -54,6 +107,9 @@ class ModelTicketEvidence(BaseModel):
     criteria_ticked: tuple[str, ...] = Field(
         default=(), description="AC labels whose checkbox is ticked."
     )
+    falsifiers: tuple[ModelCriterionFalsifier, ...] = Field(
+        default=(), description="The typed falsifier of each labelled criterion."
+    )
     contract_ref: str | None = Field(
         default=None, description="repo@sha:path of the contract dod_verify ran."
     )
@@ -64,6 +120,26 @@ class ModelTicketEvidence(BaseModel):
     seen_running: tuple[str, ...] = Field(
         default=(), description="Integration readings naming the change SEEN RUNNING."
     )
+    seen_running_error: str | None = Field(
+        default=None,
+        description="Why the integration readings could not be read; None when they were.",
+    )
+    merged_prs: tuple[str, ...] | None = Field(
+        default=None,
+        description="<repo>#<n> of each merged PR naming the ticket; None when the PR state was not read.",
+    )
+    open_prs: tuple[str, ...] = Field(
+        default=(), description="<repo>#<n> of each open PR naming the ticket."
+    )
+    child_count: int | None = Field(
+        default=None, description="Child tickets of the ticket; None when not read."
+    )
+
+
+class EnumCloserRefusal(StrEnum):
+    """A refusal the closer names by type, beside the text in ``missing``."""
+
+    MERGED_NOT_PROVEN_RUNNING = "merged_not_proven_running"
 
 
 class ModelEligibility(BaseModel):
@@ -71,11 +147,33 @@ class ModelEligibility(BaseModel):
 
     ticket_id: str
     verdict: EnumCloserVerdict
-    basis: str = Field(
-        default="", description="checks | seen_running | empty when left."
-    )
+    basis: str = Field(default="", description="checks | empty when left.")
+    refusal: EnumCloserRefusal | None = None
     evidence: tuple[str, ...] = ()
     missing: tuple[str, ...] = ()
+
+
+class ModelSprintCloserExclusions(BaseModel):
+    """The ``sprint_closer_exclusions`` overlay: the tickets the closer never sets Done.
+
+    The key is required: a deployment that excludes nothing says so with an empty list.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    excluded_ticket_ids: tuple[str, ...]
+
+
+class ModelCloseoutRuling(BaseModel):
+    """What the closeout decision node answered about one ticket the eligibility rule would close."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    may_close: bool
+    missing: tuple[str, ...] = ()
+    verdict: ModelCloserVerdictCounts | None = Field(
+        default=None, description="The verifier counters the answer rests on."
+    )
 
 
 class ModelTicketDecision(BaseModel):
@@ -108,6 +206,10 @@ class ModelTicketOutcome(BaseModel):
         default=None,
         description="Why the ticket activity failed after its last attempt; the ticket keeps its state.",
     )
+    integration_rows_error: str | None = Field(
+        default=None,
+        description="Error class of a refused or failed integration-rows read; the verdict rests on the other bases.",
+    )
 
 
 class ModelSprintCloserPlan(BaseModel):
@@ -128,6 +230,18 @@ class ModelSprintCloserPlan(BaseModel):
     retry_initial_seconds: int = 10
 
 
+class ModelSprintCloserTicketList(BaseModel):
+    """The list activity's answer: the tickets in reading order and the worker's limits for reading them."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_ids: tuple[str, ...]
+    batch_width: int = Field(ge=1, description="Tickets read at once.")
+    run_budget_seconds: int = Field(
+        ge=1, description="No batch starts after this long."
+    )
+
+
 class ModelSprintCloserRunResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -135,3 +249,7 @@ class ModelSprintCloserRunResult(BaseModel):
     trigger: str
     seen_running_marks: tuple[str, ...] = ()
     outcomes: tuple[ModelTicketOutcome, ...] = ()
+    not_reached: tuple[str, ...] = Field(
+        default=(),
+        description="Tickets no batch started before the run budget ran out; the next run reads them first.",
+    )

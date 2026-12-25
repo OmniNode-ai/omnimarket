@@ -57,6 +57,7 @@ from tests.nodes.node_reading_writer_effect.reading_support import (
     RUN_AT,
     START,
     healthy_ledger,
+    is_escalation_read,
     overlay_document,
 )
 
@@ -109,6 +110,8 @@ class StalledLedger(InMemoryLedger):
         self.source_calls = 0
 
     def read(self, query: ModelLedgerQuery) -> ModelLedgerRead:
+        if is_escalation_read(query):
+            return super().read(query)
         self.source_calls += 1
         index = self.source_calls - 1
         failing = index >= self.fail_from and (

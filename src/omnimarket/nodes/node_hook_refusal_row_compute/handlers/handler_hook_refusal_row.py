@@ -11,6 +11,7 @@ no clock, file or environment.
 """
 
 import hashlib
+import json
 import re
 
 from omnimarket.models.error_normalizer import (
@@ -29,7 +30,6 @@ from omnimarket.protocols.protocol_error_class_normalizer import (
 )
 
 ROW_CLASS = "FRICTION"
-MAX_DETAIL_CHARS = 240
 MAX_GUARD_CHARS = 64
 MAX_REASON_CHARS = 64
 MAX_REASON_SEGMENTS = 8
@@ -54,6 +54,16 @@ _SLUG_SPLIT = re.compile(r"[^a-z0-9]+")
 # The ledger is pipe-delimited and line-oriented: a pipe or newline inside a
 # field would forge a column or a row.
 _FIELD_BREAKERS = re.compile(r"[|\r\n]+")
+
+
+def detail_cell(text: str) -> str:
+    """*text*, whole, as one JSON string that can neither forge a column nor a row.
+
+    OMN-27212, RULING 2026-12-06T22:19:23Z: a refusal's text is neither cut at a
+    length nor redacted. The pipe is written as its JSON escape and a newline as
+    ``\\n``, so ``json.loads`` of the cell returns the text exactly.
+    """
+    return json.dumps(text).replace("|", "\\u007c")
 
 
 def redact(text: str) -> str:
@@ -88,7 +98,7 @@ class HandlerHookRefusalRowCompute:
     def handle(self, request: ModelHookRefusalRowRequest) -> ModelHookRefusalRowResult:
         guard = redact(request.guard)[:MAX_GUARD_CHARS] or "unknown-guard"
         reason = normalise_reason(redact(request.reason))
-        detail = redact(request.detail)[:MAX_DETAIL_CHARS]
+        detail = request.detail
         repeated_secret = guard == SECRET_REPEAT_GUARD
         # The secret guard's retry budget is per session, never shared by two
         # sessions that both left their lane unresolved.
@@ -111,10 +121,6 @@ class HandlerHookRefusalRowCompute:
                 facts=request.normalizer_facts,
             )
         )
-        # Redacted again at row build: a caller passing raw text must not be
-        # able to forge a column or a second row, and truncation can leave a
-        # trailing space the first pass never saw.
-        row_detail = redact(detail)[:MAX_DETAIL_CHARS]
         row = (
             f"{request.timestamp} | {ROW_CLASS} | "
             f"lane={redact(request.lane) or 'unresolved'} | "
@@ -123,7 +129,7 @@ class HandlerHookRefusalRowCompute:
             f"class_key={normalized.class_key} | key_version={normalized.key_version} | "
             "refusal_count=1 | "
             f"suppressed_since_last_row={request.suppressed} | "
-            f'detail="{row_detail}" | existing=OMN-18946 | cost=~1 lane-minute | '
+            f"detail={detail_cell(detail)} | existing=OMN-18946 | cost=~1 lane-minute | "
             "This row exists because a hook refusal is otherwise terminal-only "
             "and unaggregated (OMN-18946)"
         )

@@ -9,7 +9,9 @@ from collections.abc import Callable, Iterable, Mapping
 from datetime import timedelta
 from typing import Literal
 
+from omnimarket.handlers.admit_bars_overlay import load_admit_bars
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.models.model_admit_bars import ModelAdmitBars
 from omnimarket.models.model_host_capacity_advertisement import (
     ModelHostCapacityAdvertisement,
 )
@@ -19,8 +21,13 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader impo
     clone_writable_from_tools,
     cpu_temp_from_tools,
     disk_watermark_paged,
+    disk_watermark_reason,
     draining_until_from_tools,
+    environment_reading_from_tools,
     run_root_writable_from_tools,
+)
+from omnimarket.nodes.node_lane_guard_unit_effect.runtime_lane_guard_host import (
+    DEFAULT_MEM_BYTES,
 )
 
 from ..models import (
@@ -52,6 +59,43 @@ def newest_per_host(
     return [newest[name] for name in sorted(newest)]
 
 
+_GIB = 1024**3
+
+
+def _shared_load_refusal(
+    ad: ModelHostCapacityAdvertisement, bars: ModelAdmitBars
+) -> str:
+    """The shared load rule: a CPU or I/O pressure over its bar refuses; load per core judges only a reading that lacks one of them."""
+    over = [
+        f"{name} pressure {have:.1f}% > {bar:g}%"
+        for name, have, bar in (
+            ("CPU", ad.cpu_psi_avg60, bars.max_cpu_psi),
+            ("IO", ad.io_psi_avg60, bars.max_io_psi),
+        )
+        if have is not None and have > bar
+    ]
+    if over:
+        return f"PRESSURE-OVER-BAR: {', '.join(over)}"
+    unread = ad.cpu_psi_avg60 is None or ad.io_psi_avg60 is None
+    if unread and ad.load_per_core > bars.max_load_per_core:
+        return f"over the {bars.max_load_per_core:.2f} load/core bar"
+    return ""
+
+
+def _load_refusal(
+    ad: ModelHostCapacityAdvertisement,
+    stated_bar: float | None,
+    bars: ModelAdmitBars | None,
+) -> str:
+    """The caller's own load bar when it states one, else the shared rule."""
+    if stated_bar is None:
+        assert bars is not None
+        return _shared_load_refusal(ad, bars)
+    if ad.load_per_core > stated_bar:
+        return f"over the {stated_bar:.2f} load/core bar"
+    return ""
+
+
 class HandlerLabPoolPlace:
     """COMPUTE handler: table admission followed by capacity admission and ranking.
 
@@ -68,11 +112,15 @@ class HandlerLabPoolPlace:
         judge: HandlerLabPlacement | None = None,
         environ: Mapping[str, str] | None = None,
         down_hosts: Callable[[], tuple[str, ...]] | None = None,
+        bars_source: Callable[
+            [Mapping[str, str] | None], ModelAdmitBars
+        ] = load_admit_bars,
     ) -> None:
         self._table_source = table_source
         self._judge = judge
         self._environ = environ
         self._down_hosts = down_hosts or self._down_node_hosts
+        self._bars_source = bars_source
 
     def _down_node_hosts(self) -> tuple[str, ...]:
         from omnimarket.nodes.node_host_down_reading_effect.runtime_host_down import (
@@ -115,6 +163,20 @@ class HandlerLabPoolPlace:
                 f"down reading could not be read ({type(exc).__name__}: {exc}): "
                 "placement went on without it"
             )
+        bars: ModelAdmitBars | None = None
+        if request.max_load_per_core is None or request.min_free_bytes is None:
+            try:
+                bars = self._bars_source(self._environ)
+            except (OSError, ValueError, NodeOverlayError) as exc:
+                return ModelPlacement(
+                    decision=EnumPlacementDecision.REFUSED,
+                    refusal=EnumRefusalReason.ADMISSION_LIMITS_UNREAD,
+                    verdicts=[],
+                    detail=(
+                        "the shared admission limits could not be read "
+                        f"({type(exc).__name__}: {exc})"
+                    ),
+                )
         replaced_from = ""
         only_host = request.only_host
         if only_host is not None and only_host in down:
@@ -152,11 +214,18 @@ class HandlerLabPoolPlace:
             document.repo_tools.get(repo_name(request.repo), ()) if request.repo else ()
         )
         need = frozenset(request.need_tools) | frozenset(repo_tools)
+        environment_repo = (
+            repo_name(request.test_environment_repo)
+            if request.test_environment_repo
+            else ""
+        )
         verdicts: list[ModelHostVerdict] = []
         eligible: list[ModelHostCapacityAdvertisement] = []
         fresh_seen = False
         tools_refused = False
         capacity_refused = False
+        gate_causes: dict[str, EnumRefusalReason] = {}
+        fresh_hosts: set[str] = set()
         for ad in newest_per_host(request.advertisements):
             age = (request.evaluated_at - ad.advertised_at).total_seconds()
             bound = timedelta(seconds=2 * ad.cadence_seconds).total_seconds()
@@ -170,6 +239,7 @@ class HandlerLabPoolPlace:
                 reason = "not the requested host"
             else:
                 fresh_seen = True
+                fresh_hosts.add(ad.host_name)
                 until = draining_until_from_tools(ad.tools)
                 if ad.host_name in draining or (
                     until is not None and request.evaluated_at < until
@@ -185,10 +255,7 @@ class HandlerLabPoolPlace:
                 elif disk_watermark_paged(ad.tools) and not (
                     request.read_only and only_host == ad.host_name
                 ):
-                    reason = (
-                        "disk watermark: a volume is past its page mark, so this "
-                        "host takes no new unit before the admission floor"
-                    )
+                    reason = disk_watermark_reason(ad.tools)
                 elif run_root_writable_from_tools(ad.tools) is False:
                     reason = (
                         "run root: this host's lab-run runs directory is read-only, "
@@ -203,6 +270,22 @@ class HandlerLabPoolPlace:
                         f"clone: this host holds no writable clone of "
                         f"{repo_name(request.repo)}, so a unit of that repo would "
                         "fail in prepare or run stale code"
+                    )
+                elif (
+                    environment_repo
+                    and (
+                        current := environment_reading_from_tools(
+                            ad.tools, environment_repo
+                        )
+                    )
+                    is not True
+                ):
+                    reason = (
+                        f"test environment unknown: this host advertises no reading of "
+                        f"{environment_repo}'s test environment"
+                        if current is None
+                        else f"test environment stale: this host's test environment of "
+                        f"{environment_repo} is out of date"
                     )
                 elif table is None or not table.eligible:
                     reason = "host table: " + (
@@ -219,11 +302,13 @@ class HandlerLabPoolPlace:
                         else ""
                     )
                 else:
-                    bar = (
-                        int(table.min_free_gb * 1024**3)
-                        if table.min_free_gb is not None
-                        else request.min_free_bytes
-                    )
+                    if table.min_free_gb is not None:
+                        bar = int(table.min_free_gb * _GIB)
+                    elif request.min_free_bytes is not None:
+                        bar = request.min_free_bytes
+                    else:
+                        assert bars is not None
+                        bar = DEFAULT_MEM_BYTES + int(bars.headroom_gb * _GIB)
                     capacity_refused = True
                     temp = cpu_temp_from_tools(ad.tools)
                     if (
@@ -235,9 +320,21 @@ class HandlerLabPoolPlace:
                             f"hot: CPU {temp:.1f} C is over this host's "
                             f"{table.max_cpu_c:.1f} C hold bar (host table max_cpu_c)"
                         )
-                    elif ad.load_per_core > request.max_load_per_core:
+                    elif ad.capacity_refusal:
+                        reason = f"capacity: {ad.capacity_refusal}"
+                    elif load_reason := _load_refusal(
+                        ad, request.max_load_per_core, bars
+                    ):
+                        reason = load_reason
+                    elif (
+                        request.min_free_bytes is None
+                        and bars is not None
+                        and ad.swap_out_kb_s is not None
+                        and ad.swap_out_kb_s > bars.max_swap_out_kb_s
+                    ):
                         reason = (
-                            f"over the {request.max_load_per_core:.2f} load/core bar"
+                            f"swap-out {ad.swap_out_kb_s:.0f} KB/s > "
+                            f"{bars.max_swap_out_kb_s:.0f} KB/s"
                         )
                     elif ad.mem_available_bytes < bar:
                         reason = "short of free memory" + (
@@ -247,6 +344,16 @@ class HandlerLabPoolPlace:
                         )
                     elif ad.running_units >= ad.max_units:
                         reason = f"all {ad.max_units} unit slots busy"
+            if reason.startswith("disk watermark:"):
+                gate_causes[ad.host_name] = EnumRefusalReason.DISK_WATERMARK
+            elif reason.startswith("run root:"):
+                gate_causes[ad.host_name] = EnumRefusalReason.RUN_ROOT
+            elif reason.startswith("clone:"):
+                gate_causes[ad.host_name] = EnumRefusalReason.CLONE
+            elif reason.startswith("test environment stale:"):
+                gate_causes[ad.host_name] = EnumRefusalReason.TEST_ENVIRONMENT_STALE
+            elif reason.startswith("test environment unknown:"):
+                gate_causes[ad.host_name] = EnumRefusalReason.TEST_ENVIRONMENT_UNKNOWN
             if not reason:
                 eligible.append(ad)
             verdicts.append(
@@ -257,6 +364,7 @@ class HandlerLabPoolPlace:
                     load_per_core=round(ad.load_per_core, 3),
                     mem_available_gb=round(ad.mem_available_bytes / 1024**3, 1),
                     age_seconds=round(age, 1),
+                    cause=gate_causes.get(ad.host_name),
                 )
             )
         for host in sorted(down - {ad.host_name for ad in request.advertisements}):
@@ -288,6 +396,33 @@ class HandlerLabPoolPlace:
                 host_name=best.host_name,
                 verdicts=verdicts,
                 detail=detail,
+                replaced_from=replaced_from,
+            )
+        if fresh_hosts and fresh_hosts == set(gate_causes):
+            # OMN-27764: every fresh host is refused for disk, run root, clone or test environment: name that cause and each
+            # host's reason.
+            causes = set(gate_causes.values())
+            gate_refusal = next(
+                c
+                for c in (
+                    EnumRefusalReason.DISK_WATERMARK,
+                    EnumRefusalReason.RUN_ROOT,
+                    EnumRefusalReason.CLONE,
+                    EnumRefusalReason.TEST_ENVIRONMENT_STALE,
+                    EnumRefusalReason.TEST_ENVIRONMENT_UNKNOWN,
+                )
+                if c in causes
+            )
+            per_host = "; ".join(
+                f"{v.host_name}: {v.reason}"
+                for v in verdicts
+                if v.host_name in gate_causes
+            )
+            return ModelPlacement(
+                decision=EnumPlacementDecision.REFUSED,
+                refusal=gate_refusal,
+                verdicts=verdicts,
+                detail="; ".join(p for p in (detail, per_host) if p),
                 replaced_from=replaced_from,
             )
         if not fresh_seen:

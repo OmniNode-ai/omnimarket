@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -427,7 +428,8 @@ async def test_plain_text_is_delegated_and_its_receipt_reaches_the_status_bar() 
         assert "A receipt proves the run happened." in text
         assert "Qwen3.8-27B" in text
         assert "2.3k tokens" in text
-        assert "6.7 s" in text
+        # The time waited; test_card_time_omn26620_a29.py proves which (AC180).
+        assert re.search(r"\d+\.\d s", text), text
         assert "saved $0.0104" in text
         status = str(app.query_one("#status").render())
         assert "$0.0000" in status
@@ -631,7 +633,9 @@ async def test_config_finds_server_models_and_saves_the_ticked_ones(
             "--json",
         )
         text = _log_text(app)
-        assert "Ready: Local Model · llama3.2, qwen3:8b" in text
+        # The two models the save command above added, in order.
+        added = ", ".join(_actions(runner)[-1][6:9:2])
+        assert f"Ready: Local Provider · {added}" in text
         assert "Welcome To OmniNode Delegation Onboarding" not in text
 
 
@@ -1064,7 +1068,8 @@ async def test_model_lists_set_up_models_and_makes_the_choice_first() -> None:
             await pilot.pause()
         url = ("--url", "http://192.0.2.10:8001")
         assert _actions(runner)[-1] == ("models", "first", "local", "qwen3:8b", *url)
-        said = "qwen3:8b on 192.0.2.10:8001 is now tried first (Local Model)"
+        first_model = _actions(runner)[-1][3]
+        said = f"{first_model} on 192.0.2.10:8001 is now tried first (Local Provider)"
         assert said in " ".join(_log_text(app).split())
         # AC75: no Auto key on this page.
         # amendment 16 AC63: o (Auto) is gone; it runs nothing.
@@ -1205,26 +1210,21 @@ def test_config_providers_follow_declared_then_catalogue_order() -> None:
     )
     # One entry for every OpenAI-compatible server: no separate Ollama or vLLM.
     assert [e.provider for e in choices if e in traits.picker] == [
-        name
-        for name in [
-            "gemini",
-            "openai",
-            "openrouter",
-            "reflection",
-            # Operator 2026-11-26: more providers. setup already adds and lists
-            # both (onex models add anthropic|glm; each backend's models_url).
-            "anthropic",
-            "glm",
-            # Operator 2026-11-26, from its own docs (OMN-26688).
-            "hopscotch",
-            # Operator 2026-11-26, from its own docs (OMN-26688).
-            "opencode",
-            "opencode-go",
-            "local",
-        ]
-        if provider_turned_off("hopscotch") is None or name != "hopscotch"
+        "gemini",
+        "openai",
+        "openrouter",
+        "reflection",
+        "anthropic",
+        "glm",
+        "opencode",
+        "opencode-go",
+        "local",
+        "openai_compatible",
     ]
-    assert [e.provider for e in choices if not cli_tui._hosted(e.provider)] == ["local"]
+    assert [e.provider for e in choices if not cli_tui._hosted(e.provider)] == [
+        "local",
+        "openai_compatible",
+    ]
     assert not hasattr(cli_tui, "_default_url")  # no made-up server URL
     assert all(entry.hint for entry in choices)
     for entry in choices:

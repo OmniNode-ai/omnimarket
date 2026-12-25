@@ -46,6 +46,8 @@ It is also keyed on envelope id rather than correlation id.
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
 import threading
 from collections.abc import Callable
@@ -55,6 +57,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
 from uuid import UUID, uuid4
 
+from omnimarket.models.delegation.wire.model_delegate_skill_request import (
+    ModelDelegateSkillRequest,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_delegation_late_answer import (
+    ModelDelegationLateAnswer,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_delegation_reap_context import (
     ModelDelegationReapContext,
 )
@@ -97,11 +105,24 @@ class ModelDelegationClaimOutcome:
     loss and only once the original run has recorded one, which is why it is
     optional even when the claim was lost: a redelivery can arrive while the
     first attempt is still in flight, and the honest answer then is "somebody
-    else owns this and has not finished".
+    else owns this and has not finished". ``content_conflict`` marks a loss
+    where this delivery id first arrived with different content (OMN-27774).
     """
 
     won: bool
     served_terminal: dict[str, object] | None = None
+    content_conflict: bool = False
+
+
+def _stored_input_identity(raw: object) -> str | None:
+    """The input digest of a stored reap context, ``None`` when it names none."""
+    try:
+        context = ModelDelegationReapContext.model_validate_json(str(raw))
+    except ValueError:
+        return None
+    if context.request is None:
+        return None
+    return request_input_identity(context.request)
 
 
 @dataclass(frozen=True)
@@ -127,6 +148,48 @@ class ModelDelegationReapOutcome:
 
     won: bool
     terminal: dict[str, object]
+
+
+# OMN-27774: what makes two commands the same operation on the same input. The
+# correlation, the trace, the session and the delivery clock say who asked and when, never
+# what was asked; the timeout and wait choose how long to wait for the answer.
+_IDENTITY_EXCLUDED_FIELDS = frozenset(
+    {
+        "correlation_id",
+        "trace_id",
+        "span_id",
+        "published_at",
+        "session_id",
+        "requested_timeout_seconds",
+        "wait",
+    }
+)
+
+
+def request_input_identity(request: ModelDelegateSkillRequest) -> str:
+    """Digest of a command's operation and input, independent of its correlation.
+
+    OMN-27774: a correlation is the retry identity and callers reuse it, so it
+    cannot say whether a later command asks for the same thing as an earlier
+    one. A true replay carries the same digest; a different command on a reused
+    correlation does not.
+    """
+    canonical = json.dumps(
+        request.model_dump(mode="json", exclude=set(_IDENTITY_EXCLUDED_FIELDS)),
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+@runtime_checkable
+class ProtocolDelegationCorrelationGuardPort(Protocol):
+    """Find a command that holds the same correlation with a different input."""
+
+    def conflicting_delivery(
+        self, *, delivery_id: UUID, correlation_id: UUID, input_identity: str
+    ) -> UUID | None: ...
 
 
 @runtime_checkable
@@ -169,6 +232,12 @@ class ProtocolDelegationRecoveryPort(Protocol):
         self, *, delivery_id: UUID, terminal: dict[str, object]
     ) -> ModelDelegationTerminalOutcome: ...
 
+    def closed_run(
+        self, *, correlation_id: UUID
+    ) -> tuple[UUID, dict[str, object]] | None: ...
+
+    def keep_late_answer(self, answer: ModelDelegationLateAnswer) -> None: ...
+
 
 class _ProtocolClaimDatabase(
     ProtocolProjectionDatabaseSync, ProtocolProjectionAttestedWrite, Protocol
@@ -182,6 +251,39 @@ def _decode_terminal(raw: object) -> dict[str, object] | None:
     except (TypeError, ValueError):
         return None
     return decoded if isinstance(decoded, dict) else None
+
+
+# OMN-28298: one store call, or one check-then-claim pair, at a time in this
+# process. The event loop serialised them while they ran on it; off the loop
+# this lock does, so two commands on one correlation cannot both pass the check.
+_STORE_LOCK = threading.Lock()
+
+
+def _call_under_store_lock[T](call: Callable[[], T]) -> T:
+    with _STORE_LOCK:
+        return call()
+
+
+async def claim_store_call[T](call: Callable[[], T]) -> tuple[T, bool]:
+    """Run a blocking claim-store call off the event loop (OMN-28298).
+
+    A write that has started cannot be stopped, so a cancellation that arrives
+    meanwhile is held until the store answers, as it was while the call ran on
+    the loop. The flag says one arrived: a caller with more work to do cancels
+    its task again, and a caller about to answer returns its answer.
+    """
+
+    pending = asyncio.ensure_future(asyncio.to_thread(_call_under_store_lock, call))
+    cancelled = False
+    while not pending.done():
+        try:
+            await asyncio.wait({pending})
+        except asyncio.CancelledError:
+            cancelled = True
+            task = asyncio.current_task()
+            if task is not None:
+                task.uncancel()
+    return pending.result(), cancelled
 
 
 def _require_attested_write(
@@ -287,17 +389,30 @@ class DelegationClaimPort:
     ) -> ModelDelegationClaimOutcome:
         mine = datetime.now(UTC).isoformat()
         if reap_context is not None:
-            self._insert_only(
+            offered = reap_context.model_dump_json()
+            stored = self._insert_only(
                 f"{REAP_CONTEXT_PREFIX}{delivery_id}",
                 str(correlation_id),
-                reap_context.model_dump_json(),
+                offered,
                 mine,
             )
-        rows = self._insert_only(str(delivery_id), str(correlation_id), "", mine)
+            # OMN-27774: the row keeps the FIRST delivery's request, so the
+            # returned value says whether this delivery asks for the same thing.
+            first = _stored_input_identity(
+                stored[0].get("terminal_json") if stored else None
+            )
+            second = _stored_input_identity(offered)
+            if first is not None and second is not None and first != second:
+                return ModelDelegationClaimOutcome(won=False, content_conflict=True)
+        # OMN-27775: the verdict token is per attempt, not a bare instant. Two
+        # in-flight deliveries that read the same clock tick would otherwise
+        # both see their own value come back and both dispatch.
+        token = f"{mine}#{uuid4().hex}"
+        rows = self._insert_only(str(delivery_id), str(correlation_id), "", token)
         if not rows:
             return ModelDelegationClaimOutcome(won=False)
         row = rows[0]
-        if str(row.get(_CLAIMED_AT_COLUMN, "")) == mine:
+        if str(row.get(_CLAIMED_AT_COLUMN, "")) == token:
             return ModelDelegationClaimOutcome(won=True)
         raw = row.get("terminal_json")
         if not raw:
@@ -375,6 +490,48 @@ class DelegationClaimPort:
             )
         return outcome
 
+    def conflicting_delivery(
+        self, *, delivery_id: UUID, correlation_id: UUID, input_identity: str
+    ) -> UUID | None:
+        """The first other delivery on this correlation whose input differs.
+
+        OMN-27774: finished commands count as well as pending ones, because a
+        delayed completion of either can still arrive on the shared
+        correlation. A claim with no stored request cannot name its input and
+        is left alone.
+        """
+        for row in self._database().query(
+            CLAIMS_TABLE, {"correlation_id": str(correlation_id)}
+        ):
+            key = str(row.get(_DELIVERY_COLUMN, ""))
+            if key.startswith(
+                (REAP_CONTEXT_PREFIX, TERMINAL_SLOT_PREFIX, LATE_EVIDENCE_PREFIX)
+            ):
+                continue
+            try:
+                other = UUID(key)
+            except ValueError:
+                continue
+            if other == delivery_id:
+                continue
+            contexts = self._database().query(
+                CLAIMS_TABLE, {_DELIVERY_COLUMN: f"{REAP_CONTEXT_PREFIX}{other}"}
+            )
+            if not contexts:
+                continue
+            try:
+                context = ModelDelegationReapContext.model_validate_json(
+                    str(contexts[0].get("terminal_json", ""))
+                )
+            except ValueError:
+                continue
+            if (
+                context.request is not None
+                and request_input_identity(context.request) != input_identity
+            ):
+                return other
+        return None
+
     def _pending_claims(
         self, filters: dict[str, object]
     ) -> list[ModelStalledDelegationClaim]:
@@ -412,6 +569,64 @@ class DelegationClaimPort:
                 continue
         stalled.sort(key=lambda claim: claim.context.deadline_at)
         return stalled
+
+    def closed_run(
+        self, *, correlation_id: UUID
+    ) -> tuple[UUID, dict[str, object]] | None:
+        """The one command on this correlation and the terminal it holds."""
+        rows = self._database().query(
+            CLAIMS_TABLE, {"correlation_id": str(correlation_id)}
+        )
+        deliveries: list[UUID] = []
+        for row in rows:
+            try:
+                deliveries.append(UUID(str(row[_DELIVERY_COLUMN])))
+            except (KeyError, ValueError):
+                continue
+        if len(deliveries) != 1:
+            return None
+        slot = self._database().query(
+            CLAIMS_TABLE,
+            {_DELIVERY_COLUMN: f"{TERMINAL_SLOT_PREFIX}{deliveries[0]}"},
+        )
+        held = _decode_terminal(slot[0].get("terminal_json")) if slot else None
+        return None if held is None else (deliveries[0], held)
+
+    def keep_late_answer(self, answer: ModelDelegationLateAnswer) -> None:
+        """Store one late answer per command; a redelivery changes nothing."""
+        self._insert_only(
+            f"{LATE_EVIDENCE_PREFIX}{answer.delivery_id}:answer",
+            str(answer.correlation_id),
+            answer.model_dump_json(),
+            datetime.now(UTC).isoformat(),
+        )
+
+    def late_answer(self, *, correlation_id: UUID) -> ModelDelegationLateAnswer | None:
+        """Read a kept late answer by run correlation id, with its run's status.
+
+        A run whose one terminal is completed has no late answer.
+        """
+        rows = self._database().query(
+            CLAIMS_TABLE, {"correlation_id": str(correlation_id)}
+        )
+        for row in rows:
+            key = str(row.get(_DELIVERY_COLUMN, ""))
+            if not (key.startswith(LATE_EVIDENCE_PREFIX) and key.endswith(":answer")):
+                continue
+            answer = ModelDelegationLateAnswer.model_validate_json(
+                str(row.get("terminal_json", ""))
+            )
+            slot = self._database().query(
+                CLAIMS_TABLE,
+                {_DELIVERY_COLUMN: f"{TERMINAL_SLOT_PREFIX}{answer.delivery_id}"},
+            )
+            held = _decode_terminal(slot[0].get("terminal_json")) if slot else None
+            data = None if held is None else held.get("data")
+            status = str(data.get("status", "")) if isinstance(data, dict) else "open"
+            if status == "completed":
+                return None
+            return answer.model_copy(update={"run_status": status})
+        return None
 
     def pending_claims(
         self, *, correlation_id: UUID
@@ -566,6 +781,7 @@ __all__ = [
     "ProtocolDelegationIdempotencyPort",
     "ProtocolDelegationReaperPort",
     "ProtocolDelegationRecoveryPort",
+    "claim_store_call",
     "claims_schema",
     "default_claim_db_path",
     "resolve_delegation_claim_store",

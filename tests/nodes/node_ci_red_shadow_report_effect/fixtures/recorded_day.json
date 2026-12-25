@@ -1,0 +1,162 @@
+{
+  "report_date": "2026-12-05",
+  "records": [
+    {
+      "repo": "example-org/example-repo",
+      "pr": 1,
+      "head_sha": "0000000000000000000000000000000000000001",
+      "check_name": "tests",
+      "job_id": 10,
+      "run_attempt": 1,
+      "record_key": "key-1",
+      "adapter_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "decider": "model",
+      "confident": true,
+      "threshold": 0.9,
+      "latency_ms": 100,
+      "emitted_at": "2026-12-05T10:00:01Z",
+      "predicted_class": "real_failure",
+      "probabilities": {
+        "shared_cause": 0.05,
+        "flaky_or_base": 0.05,
+        "real_failure": 0.9
+      }
+    },
+    {
+      "repo": "example-org/example-repo",
+      "pr": 2,
+      "head_sha": "0000000000000000000000000000000000000002",
+      "check_name": "tests",
+      "job_id": 20,
+      "run_attempt": 1,
+      "record_key": "key-2",
+      "adapter_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "decider": "model",
+      "confident": true,
+      "threshold": 0.9,
+      "latency_ms": 200,
+      "emitted_at": "2026-12-05T10:00:02Z",
+      "predicted_class": "flaky_or_base",
+      "probabilities": {
+        "shared_cause": 0.05,
+        "flaky_or_base": 0.9,
+        "real_failure": 0.05
+      }
+    },
+    {
+      "repo": "example-org/example-repo",
+      "pr": 3,
+      "head_sha": "0000000000000000000000000000000000000003",
+      "check_name": "tests",
+      "job_id": 30,
+      "run_attempt": 1,
+      "record_key": "key-3",
+      "adapter_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "decider": "model",
+      "confident": false,
+      "threshold": 0.9,
+      "latency_ms": 300,
+      "emitted_at": "2026-12-05T10:00:03Z",
+      "predicted_class": "shared_cause",
+      "probabilities": {
+        "shared_cause": 0.9,
+        "flaky_or_base": 0.05,
+        "real_failure": 0.05
+      }
+    },
+    {
+      "repo": "example-org/example-repo",
+      "pr": 4,
+      "head_sha": "0000000000000000000000000000000000000004",
+      "check_name": "tests",
+      "job_id": 40,
+      "run_attempt": 1,
+      "record_key": "key-4",
+      "adapter_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "decider": "model",
+      "confident": true,
+      "threshold": 0.9,
+      "latency_ms": 400,
+      "emitted_at": "2026-12-05T10:00:04Z",
+      "predicted_class": "flaky_or_base",
+      "probabilities": {
+        "shared_cause": 0.05,
+        "flaky_or_base": 0.9,
+        "real_failure": 0.05
+      }
+    },
+    {
+      "repo": "example-org/example-repo",
+      "pr": 5,
+      "head_sha": "0000000000000000000000000000000000000005",
+      "check_name": "tests",
+      "job_id": 50,
+      "run_attempt": 1,
+      "record_key": "key-5",
+      "adapter_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "decider": "refused",
+      "confident": false,
+      "threshold": 0.9,
+      "latency_ms": 5000,
+      "emitted_at": "2026-12-05T10:00:05Z",
+      "refusal_reason": "endpoint_timeout"
+    }
+  ],
+  "attempts": [
+    {
+      "repo": "example-org/example-repo",
+      "pr": 1,
+      "head_sha": "0000000000000000000000000000000000000001",
+      "check_name": "tests",
+      "job_id": 10,
+      "run_attempt": 1,
+      "controller_label": "real_failure",
+      "resolved_label": "real_failure"
+    },
+    {
+      "repo": "example-org/example-repo",
+      "pr": 2,
+      "head_sha": "0000000000000000000000000000000000000002",
+      "check_name": "tests",
+      "job_id": 20,
+      "run_attempt": 1,
+      "controller_label": "real_failure",
+      "resolved_label": "flaky_or_base"
+    },
+    {
+      "repo": "example-org/example-repo",
+      "pr": 3,
+      "head_sha": "0000000000000000000000000000000000000003",
+      "check_name": "tests",
+      "job_id": 30,
+      "run_attempt": 1,
+      "controller_label": "shared_cause"
+    },
+    {
+      "repo": "example-org/example-repo",
+      "pr": 4,
+      "head_sha": "0000000000000000000000000000000000000004",
+      "check_name": "tests",
+      "job_id": 40,
+      "run_attempt": 1
+    },
+    {
+      "repo": "example-org/example-repo",
+      "pr": 5,
+      "head_sha": "0000000000000000000000000000000000000005",
+      "check_name": "tests",
+      "job_id": 50,
+      "run_attempt": 1,
+      "controller_label": "real_failure"
+    },
+    {
+      "repo": "example-org/example-repo",
+      "pr": 6,
+      "head_sha": "0000000000000000000000000000000000000006",
+      "check_name": "tests",
+      "job_id": 60,
+      "run_attempt": 1,
+      "controller_label": "flaky_or_base"
+    }
+  ]
+}

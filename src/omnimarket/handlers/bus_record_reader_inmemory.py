@@ -78,15 +78,19 @@ class _InmemoryReadSession:
         bus: ProtocolEventHistory,
         topics: tuple[str, ...],
         positions: tuple[ModelBusPosition, ...],
+        since: datetime | None = None,
     ) -> None:
         self._bus = bus
         self._topics = topics
+        self._since = since
         self._next = {(p.topic, p.partition): p.offset for p in positions}
 
     async def _held(self, max_records: int) -> tuple[ModelBusRecord, ...]:
         found: list[ModelBusRecord] = []
         for topic in self._topics:
             for held in await self._bus.get_event_history(_WHOLE_HISTORY, topic):
+                if self._since is not None and held.headers.timestamp < self._since:
+                    continue
                 record = _record(held)
                 if record.offset >= self._next.get((topic, record.partition), 0):
                     found.append(record)
@@ -118,6 +122,12 @@ class InmemoryBusRecordReader:
         self, topics: tuple[str, ...], positions: tuple[ModelBusPosition, ...]
     ) -> AsyncIterator[_InmemoryReadSession]:
         yield _InmemoryReadSession(self._bus, topics, positions)
+
+    @asynccontextmanager
+    async def open_since(
+        self, topics: tuple[str, ...], since: datetime
+    ) -> AsyncIterator[_InmemoryReadSession]:
+        yield _InmemoryReadSession(self._bus, topics, (), since)
 
     async def read_since(
         self, topic: str, since: datetime

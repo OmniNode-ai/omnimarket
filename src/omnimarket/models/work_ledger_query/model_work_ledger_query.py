@@ -11,12 +11,20 @@ difference caused by a row the database lacks from a difference in logic.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from enum import StrEnum
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from omnimarket.models.work_ledger_query.model_work_ledger_latest import (
     EnumWorkLedgerLatestSubject,
@@ -32,6 +40,10 @@ from omnimarket.models.work_ledger_query.model_work_ledger_refusal import (
 _LANE = r"^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
 _TICKET = r"^OMN-\d+$"
 _PR = r"^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?#\d+$"
+#: A sender is a token of these characters; anything else (a space, a newline, a control character) is
+#: replaced, so a sender can never split or forge a log line (OMN-27953).
+_SENDER_UNSAFE = re.compile(r"[^A-Za-z0-9_.:/@-]")
+MAX_SENDER_CHARS = 128
 
 
 class EnumWorkLedgerQueryKind(StrEnum):
@@ -45,6 +57,10 @@ class EnumWorkLedgerQueryKind(StrEnum):
     RULINGS = "rulings"
     OPEN_RULINGS = "open-rulings"
     LATEST_STATE = "latest-state"
+    # Two window reads answered on the point lane from the store's narrowed rows (OMN-27896): catchup's
+    # digest lines of a window, and pause_check's pause rows plus the rows naming one repository.
+    WINDOW_DIGEST = "window-digest"
+    REPO_ROWS = "repo-rows"
 
 
 #: The queries answered from ``work_ledger_state`` (OMN-21948): a page of the
@@ -57,6 +73,12 @@ POINT_QUERY_KINDS = frozenset(
         EnumWorkLedgerQueryKind.OPEN_RULINGS,
     }
 )
+#: The window reads the point lane answers from the store's narrowed rows (OMN-27896): a window of at most
+#: WINDOW_POINT_MAX_HOURS. A window-digest is one answer; a repo-rows read is paged by the rows keyset cursor.
+WINDOW_POINT_KINDS = frozenset(
+    {EnumWorkLedgerQueryKind.WINDOW_DIGEST, EnumWorkLedgerQueryKind.REPO_ROWS}
+)
+WINDOW_POINT_MAX_HOURS = 72
 #: A point query page holds this many entities unless the request names a size.
 DEFAULT_POINT_PAGE_SIZE = 500
 MAX_POINT_PAGE_SIZE = 5000
@@ -146,7 +168,8 @@ class ModelWorkLedgerQueryRequest(BaseModel):
     # of requests whose callers timed out cannot become a backlog that every new read waits behind.
     # Absent means no deadline, and the request is worked whatever its age.
     deadline: AwareDatetime | None = None
-    # A paged rows answer carries lines and no typed rows; the reader prints lines only.
+    # A paged rows answer carries lines and no typed rows; a point answer carries lines and no typed
+    # entities (OMN-27756). The reader prints lines only.
     lines_only: bool = False
     # latest-state (OMN-23606): which kind of subject to read (a lane or a ticket), the tickets to read
     # (``tickets``; a lane filter is ``lanes``), and the row types (``kinds``) and the newest-at start
@@ -159,6 +182,21 @@ class ModelWorkLedgerQueryRequest(BaseModel):
     # request with no send time cannot be aged and is answered as before.
     requested_at: AwareDatetime | None = None
     max_age_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    # Who asked (OMN-27953): the caller's lane or unit name, stamped by the shared client from its
+    # environment. It only labels the member's counting line, so a request that names a sender no
+    # different from one that names none: a sender that is not a bounded token is cut to one, and one
+    # with nothing left is read as absent, never refused.
+    sender: str | None = None
+
+    @field_validator("sender", mode="before")
+    @classmethod
+    def _sender_token(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("sender is a string")
+        token = _SENDER_UNSAFE.sub("_", value.strip())[:MAX_SENDER_CHARS]
+        return token or None
 
     @model_validator(mode="after")
     def _history_boundary(self) -> ModelWorkLedgerQueryRequest:
@@ -174,10 +212,29 @@ class ModelWorkLedgerQueryRequest(BaseModel):
                 raise ValueError(
                     "open-rulings names exactly one of a ticket, a lane or a row_ref"
                 )
+        if self.query in WINDOW_POINT_KINDS:
+            if self.since is None:
+                raise ValueError(f"a {self.query.value} read names its since")
+            if self.history is not None or (
+                self.cursor is not None
+                and self.query is not EnumWorkLedgerQueryKind.REPO_ROWS
+            ):
+                raise ValueError(f"a {self.query.value} read is one answer of a window")
+        if self.query is EnumWorkLedgerQueryKind.REPO_ROWS and not self.repo:
+            raise ValueError("a repo-rows read names its repo")
         if self.query is EnumWorkLedgerQueryKind.INBOX and not (
             self.lane or self.lanes
         ):
             raise ValueError("inbox requires a lane or lanes")
+        if (
+            self.query
+            in (EnumWorkLedgerQueryKind.HOLDS, EnumWorkLedgerQueryKind.OPEN_CLAIMS)
+            and self.since is not None
+        ):
+            raise ValueError(
+                "since narrows a rows, inbox, latest-state or open-rulings lane read; "
+                "an open-claims read names claims_since"
+            )
         if self.query is not EnumWorkLedgerQueryKind.LATEST_STATE and (
             self.subject_kind is not None or self.tickets
         ):
@@ -190,11 +247,18 @@ class ModelWorkLedgerQueryRequest(BaseModel):
         paged_rows = (
             self.query is EnumWorkLedgerQueryKind.ROWS and self.page_size is not None
         )
-        if self.lines_only and not paged_rows:
-            raise ValueError("lines_only applies to a paged rows query only")
+        if self.lines_only and not (
+            paged_rows
+            or self.query in POINT_QUERY_KINDS
+            or self.query in WINDOW_POINT_KINDS
+        ):
+            raise ValueError(
+                "lines_only applies to a paged rows query or a point query only"
+            )
         if (
             self.page_size is not None
             and self.query not in POINT_QUERY_KINDS
+            and self.query not in WINDOW_POINT_KINDS
             and self.query
             not in {EnumWorkLedgerQueryKind.ROWS, EnumWorkLedgerQueryKind.LATEST_STATE}
         ):
@@ -218,6 +282,7 @@ class ModelWorkLedgerQueryRequest(BaseModel):
             self.cursor is not None
             and self.query not in POINT_QUERY_KINDS
             and self.query is not EnumWorkLedgerQueryKind.LATEST_STATE
+            and self.query is not EnumWorkLedgerQueryKind.REPO_ROWS
             and not paged_rows
         ):
             raise ValueError("cursor requires a history range or a paged query")
@@ -283,11 +348,31 @@ class ModelWorkLedgerHoldCounts(BaseModel):
     legacy_no_id: int = 0
 
 
+class EnumWorkLedgerPromiseState(StrEnum):
+    """Where an open MSG that carries a due time or a condition stands (OMN-27483)."""
+
+    OVERDUE = "overdue"
+    PENDING = "pending"
+    CONDITIONAL = "conditional"
+
+
 class ModelWorkLedgerInboxEntry(BaseModel):
+    """One open inbox row. The promise fields are set for a MSG carrying ``due=``, ``after=`` or
+    ``until=``, and are left out of a dump when unset, so a plain entry keeps the shape a reader on an
+    older model accepts."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     row: ModelWorkLedgerRowRecord
     needs_action: bool
+    due: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    overdue: bool = Field(default=False, exclude_if=lambda value: value is False)
+    promise: EnumWorkLedgerPromiseState | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    # The cell that makes the entry conditional (``after=...``, ``until=...``, or a ``due=`` that is no
+    # zoned time). It is listed, never evaluated here.
+    condition: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ModelWorkLedgerInbox(BaseModel):
@@ -391,6 +476,7 @@ __all__ = [
     "MAX_POINT_PAGE_SIZE",
     "POINT_QUERY_KINDS",
     "EnumWorkLedgerParityStatus",
+    "EnumWorkLedgerPromiseState",
     "EnumWorkLedgerQueryKind",
     "ModelWorkLedgerCompleteness",
     "ModelWorkLedgerFreshness",

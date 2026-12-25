@@ -158,6 +158,9 @@ class ModelBatchIngestOverlay(BaseModel):
     claims: Annotated[
         ModelClaimsOverlay | ModelIssuerClaimsOverlay, Field(discriminator="verifier")
     ]
+    # A second verifier beside `claims`: the sign-in issuer whose attach token a customer's machine holds. Absent, the
+    # door trusts `claims` alone. Which of the two checks a token is chosen by its issuer, so the two must differ.
+    sign_in_claims: ModelIssuerClaimsOverlay | None = None
     # Retirements and held slugs only. A tenant the verified token names and this list does not hold is admitted on
     # its own tenant-<slug> topics, so a sign-up needs no row here.
     tenants: tuple[ModelTenantBinding, ...] = ()
@@ -165,6 +168,15 @@ class ModelBatchIngestOverlay(BaseModel):
     proxy_headers: tuple[ModelProxyHeader, ...] = ()
     limits: ModelLimitsOverlay
     kafka: ModelKafkaOverlay
+
+    @model_validator(mode="after")
+    def _distinct_issuers(self) -> Self:
+        if (
+            self.sign_in_claims is not None
+            and self.sign_in_claims.issuer == self.claims.issuer
+        ):
+            raise ValueError("sign_in_claims repeats the issuer of claims")
+        return self
 
     @model_validator(mode="after")
     def _registry(self) -> Self:

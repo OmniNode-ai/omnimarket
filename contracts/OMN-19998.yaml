@@ -194,6 +194,51 @@ requirements:
     acceptance:
       - id: AC2
         statement: 'AC2: of two hosts that read one request exactly one serves the tick and the other writes nothing; a tick whose host died is retaken after its lease deadline and not before; the next tick on another host decides from the state the first recorded on the bus; a holder past its deadline cannot record state over the tick that replaced it -- falsifier: uv run --frozen pytest tests/nodes/node_pr_landing_bus_tick_effect -q --no-cov -n 0 -p no:randomly -m "not kafka"'
+  - id: req-omn19998-workflow-lane-orphan-claim
+    statement: A workflow lane whose agent ended with error authentication_failed leaves a TERMINAL row and a requeue request when its CLAIM is still open, and no other agent does.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: of 9 recorded agents (6 error with authentication_failed, 3 done) the judge returns 6 TERMINAL rows (outcome=failed, cause=auth-lapse, closes-CLAIM=<claim time>) and 6 requeues, and returns none for another error, a closed claim or a completed agent -- falsifier: uv run --frozen pytest tests/nodes/node_workflow_lane_orphan_claim_compute -q --no-cov -n 0 -p no:randomly, which fails to collect at the merge base where the node does not exist'
+  - id: req-omn19998-binds-check-hosted-bound
+    statement: The authoring-time binds check refuses a diff whose new or changed dod_evidence items bind nothing that runs hosted, naming the item ids and the listed criterion labels, and keeps the per-item exemptions.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: a diff with one unbound command item and one unbound local_done_gate item is refused, a bound local_done_gate item is refused, and one bound test_passes item stays clean -- falsifier: uv run --frozen pytest tests/ci/test_dod_evidence_binds_hosted_omn19998.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-mac-step-ledger-row
+    statement: A Mac-bound brief the send gate refuses leaves one typed mac-step STATUS row per queue id, and the open-step node returns the steps no CLAIM item=mac-step:<id> has taken and drops the ones it has.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: a Mac-bound send writes one mac-step row (step, ticket, repo, terms, brief-sha; a resend carries the same request id), a plain brief and a merged-ticket skip write none, and the open-step node returns an unclaimed step, drops a claimed or closed one, caps oldest first and flags a stale one -- falsifier: uv run --frozen pytest tests/nodes/node_mac_step_compute tests/nodes/node_lab_fill_effect/test_lab_fill_mac_step.py -q --no-cov -n 0 -p no:randomly, which fails at the merge base where the node and the row do not exist'
+  - id: req-omn19998-lane-toolchain-kubectl
+    statement: The lane toolchain table declares kubectl for the operator Mac, probes the client, and installs it through the host overlay argv when missing.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: the table declares kubectl with the probe kubectl version --client, and a missing client is installed by the overlay argv and re-probed -- falsifier: uv run --frozen pytest tests/nodes/node_lane_toolchain_provision_effect/test_kubectl_declared.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-repo-variable-inline-value
+    statement: A repository variable entry of the GitHub write node may carry its value inline, so a settings store record alone holds the entry, and the setting set declares the write node's repo_variables block.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: an inline json_compact or text entry is rendered, written and read back in sync with no source file, refuses a refuse marker, and the setting set contract declares repo_variables of node_github_repo_write_effect -- falsifier: uv run --frozen pytest tests/unit/nodes/node_github_repo_write_effect/test_repo_variable_inline_value.py -q --no-cov -n 0 -p no:randomly, which fails at the merge base where the inline entry and the declaration do not exist'
+  - id: req-omn19998-integration-rows-read-by-position
+    statement: The lab fill and the sprint closer read the compacted integration rows topic to its end with no consumer group, and a tombstone on it deletes its key instead of holding the read.
+  - id: req-omn19998-lab-fill-reads-only-what-it-needs
+    statement: The scheduled lab fill asks the ledger for one ticket's rows, takes the operator from the settings store, does not fence a red pull request by itself, sees every open claim, and ends its own pass before its scheduler does.
+  - id: req-omn19998-lab-fill-store-record-and-pinned-no-host
+    statement: The fill work sources can be set on a store record that holds the whole overlay, and a no-host answer of a line pinned to one host does not end a queue pass for the other lines.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: settings set writes integration_rows and a null ledger on a whole-overlay record and refuses a wrong topic, an unknown key and a home ledger path -- falsifier: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_lab_fill_whole_overlay_record_omn19998.py -q --no-cov -n 0 -p no:randomly'
+      - id: AC2
+        statement: 'AC2: no-host answers of host-pinned lines do not stop a pass while host faults still do -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_no_host_run_omn28116.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-fill-placements-side-by-side
+    statement: A lab fill pass tries leased lines side by side up to the ceiling's room, starts lines only until the floor's room is placed, and never places past the ceiling.
+  - id: req-omn19998-mirror-seed-from-host
+    statement: A mirror tick with no mirror of its own, given the mirror directory a timer on the same machine keeps, copies its window from there and reads nothing from the bus while that mirror is within the delivery bound.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: with ONEX_LEDGER_MIRROR_SEED_FROM naming a fresh mirror the tick writes exactly the window rows and runs no read command, and a stale, empty or absent mirror is read from the bus -- falsifier: uv run --frozen pytest tests/nodes/node_work_ledger_host_mirror_effect/test_seed_from_host_mirror_omn19998.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-fill-rows-limit-fence
+    statement: A lab fill pass appends the rows of the lines it closes together after its placements, takes the placements it runs side by side from the settings store alone, and leases no line of a ticket that a running lane or a line in flight holds.
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -1986,4 +2031,108 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19998-landbus --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_pr_landing_bus_tick_effect -q --no-cov
+        cwd: .
+  - id: dod-omn19998-workflow-lane-orphan-claim
+    description: The workflow lane orphan-CLAIM judge returns 6 TERMINAL rows and 6 requeues for the recorded 9-agent sample (6 authentication_failed errors, 3 done), none for another error, a closed claim or a completed agent, and its rows fed back close the claims. The tests fail to collect at the merge base, where the node does not exist.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_workflow_lane_orphan_claim_compute -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-binds-check-hosted-bound
+    description: Drives the dod_evidence binds check over a diff of one unbound command item and one unbound local_done_gate item, over one bound local_done_gate item, and over one bound test_passes item beside the exempt ones. The first two are refused naming the item ids and the listed labels; the third stays clean; unchanged items are not judged. With the rule reverted the two refusal cases fail. This scoped proof does not assert the controller criteria.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_dod_evidence_binds_hosted_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-mac-step-ledger-row
+    description: A Mac-bound send writes one typed mac-step row per queue id through the node's ledger appender, a resend carries the same request id, and the open-step node returns the unclaimed step and drops the claimed one. The compute tests fail to collect and the send tests fail with an unexpected appender argument at the merge base.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_mac_step_compute tests/nodes/node_lab_fill_effect/test_lab_fill_mac_step.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-lab-fallback-dns-declared
+    description: The hosts that take the systemd-resolved fallback DNS drop-in are a declared setting of the settings store (overlay node_host_installer_net_units, key lab_fallback_dns_hosts). A first set with three hosts creates the record; an empty list, a host with no servers, a server that is not an IPv4 address, a duplicate host name and an undeclared sibling key are refused with nothing published. The resolved-dropin unit kind writes the drop-in, restarts systemd-resolved and never stops it. This scoped proof does not assert the controller criteria.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_lab_fallback_dns.py tests/nodes/node_host_installer_net_units/test_host_net_units_resolved.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-lane-toolchain-kubectl
+    description: The committed lane toolchain table declares kubectl for the operator Mac with the probe kubectl version --client, and a missing client is installed by the overlay argv and re-probed. The test file does not exist at the merge base.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lane_toolchain_provision_effect/test_kubectl_declared.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-kubectl-integration-proof
+    description: On a lab host, at the pushed sha, the kubectl declaration test file runs through the lab work unit. Hosted CI holds no lab bus, so only the local Done gate runs this unbound check.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19998-kubectl --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_toolchain_provision_effect/test_kubectl_declared.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-repo-variable-inline-value
+    description: An inline repository variable entry is rendered as compact JSON or text, set and read back in sync with no source file, refuses a refuse marker, and the setting set declares the write node's repo_variables block. The test file does not exist at the merge base.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_github_repo_write_effect/test_repo_variable_inline_value.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-integration-rows-read-by-position
+    description: The integration rows read applies a tombstone as a delete, joins no group and keeps its declared time bound. This does not assert that a lab host's fill has read the live topic.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_integration_rows_projection_source.py tests/nodes/node_lab_fill_effect/test_live_work_source.py tests/nodes/node_lab_fill_temporal_effect/test_launch_step_reads_the_planned_work_omn19998.py tests/nodes/node_lab_fill_effect/test_ticket_read_command_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-lab-fill-reads-only-what-it-needs
+    description: The fill's narrow reads, operator setting, pull request fence, open claims and pass end behave as stated. This does not assert that a lab host's scheduled pass has placed a lane.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_fill_reads_only_what_it_needs_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-fill-store-and-pinned-host
+    description: The setting set accepts the fill work sources on a whole-overlay store record, and pinned lines that find no host leave the pass running. The setting test file does not exist at the merge base. This does not assert that a lab host's fill reads the stored rows.
+    source: manual
+    binds_ac: [AC1, AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_lab_fill_whole_overlay_record_omn19998.py tests/nodes/node_lab_fill_temporal_effect/test_queue_no_host_run_omn28116.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-fill-placements-side-by-side
+    description: A lab fill pass tries leased lines side by side up to the ceiling's room while still starting them only until the floor's room is placed, and never places past the ceiling. The side-by-side test fails at the merge base.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_lane_fill_tick.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-mirror-seed-from-host
+    description: The mirror tick runs against a kept mirror on disk and a recording read command; a fresh mirror is copied with no read, and a stale, empty or absent one is read from the bus. The test file does not exist at the merge base.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_work_ledger_host_mirror_effect/test_seed_from_host_mirror_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-fill-rows-limit-fence
+    description: Refusal rows are one append after the placements; an absent, invalid or unanswered limit record is a named refusal that leases nothing; a second line of one ticket is not sent beside the first. Both test files do not exist at the merge base.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_fill_tick_rows_limit_fence_omn19998.py tests/nodes/node_lab_fill_temporal_effect/test_one_ticket_one_lane_omn19998.py -q --no-cov -n 0 -p no:randomly
         cwd: .

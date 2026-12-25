@@ -29,13 +29,15 @@ from omnimarket.handlers.emission_sink import (
     JsonlEmissionSink,
     ProtocolEmissionSink,
 )
-from omnimarket.handlers.floor_projection import ProtocolSnapshotSource
+from omnimarket.handlers.floor_projection import (
+    ProtocolSnapshotSource,
+    fold_publications,
+)
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     load_structured_overlay,
 )
 from omnimarket.models.floor_projection import (
-    ModelFloorProjectionEnvelope,
     ModelFloorProjectionPublishOverlay,
     ModelFloorProjectionPublishResult,
     ModelFloorProjectionReadOverlay,
@@ -60,6 +62,11 @@ from omnimarket.nodes.node_integration_projection_compute.handlers import (
 from omnimarket.nodes.node_integration_reading_publish_effect.handlers import (
     IntegrationReadingPublishPass,
 )
+from omnimarket.nodes.node_integration_reading_publish_effect.handlers.owner_check import (
+    check_owners,
+    load_open_claim_lanes,
+)
+from omnimarket.protocols.protocol_ledger_rows_reader import LedgerReadError
 
 NODE = "node_integration_reading_publish_effect"
 EXIT_NOT_PUBLISHED = 1
@@ -143,13 +150,14 @@ async def retain_previous_readings(
     projection_id: str,
 ) -> ModelIntegrationReadingBatch:
     """Merge the new readings with the latest bus snapshot before replacing it."""
-    latest = None
-    for payload in await source.publications(topic):
-        item = ModelFloorProjectionEnvelope.model_validate_json(payload)
-        if item.projection_id == projection_id and (
-            latest is None or item.as_of >= latest.as_of
-        ):
-            latest = item
+    folded = fold_publications(await source.publications(topic), projection_id)
+    latest = folded.envelope
+    if folded.unparsable:
+        raise ValueError(
+            f"{folded.unparsable} integration publications are not projection envelopes"
+        )
+    if folded.incomplete:
+        raise ValueError(folded.incomplete)
     if latest is None:
         raise ValueError(
             "no existing integration snapshot was readable for incremental publication"
@@ -249,6 +257,17 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.write(
             f"{NODE}: the batch is not a ModelIntegrationReadingBatch: {exc}\n"
         )
+        return EXIT_UNREADABLE
+    # OMN-27837: only the new batch is judged, before the incremental merge retains older rows.
+    try:
+        refusals = check_owners(batch, lambda: load_open_claim_lanes(env))
+    except LedgerReadError as exc:
+        refuse("integration_owner_claims_unread", str(exc), sink)
+        sys.stderr.write(f"{NODE}: the open claims could not be read: {exc}\n")
+        return EXIT_NOT_PUBLISHED
+    if refusals:
+        refuse("integration_batch_invalid", "; ".join(refusals), sink)
+        sys.stderr.write("\n".join(refusals) + "\n")
         return EXIT_UNREADABLE
     host = env.get("HOSTNAME", "") or os.uname().nodename
     try:

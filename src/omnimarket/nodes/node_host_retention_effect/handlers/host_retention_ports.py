@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -32,6 +33,9 @@ from omnimarket.nodes.node_host_retention_effect.models.model_host_retention imp
     ModelLedgerLoader,
     ModelUvArchiveEntry,
 )
+from omnimarket.nodes.node_retention_cleanup.handlers.archive_root_setting import (
+    stored_archive_root,
+)
 from omnimarket.nodes.node_retention_cleanup.handlers.handler_file_retention import (
     _ensure_archive,
     _has_marker,
@@ -43,6 +47,20 @@ from omnimarket.nodes.node_temp_retention_effect.handlers.handler_temp_retention
     ProcessReferences,
     read_process_references,
 )
+
+
+class NotFinishedError(OSError):
+    """A command that did not answer in time; what it started may still be going on."""
+
+
+def use_idle_io() -> None:
+    """Put this pass, and every program it starts, behind all other work on the disk (OMN-28183).
+
+    On 2026-12-22 one pass read a spinning disk 1570 times a second beside the CI runners, and 172 processes waited for it.
+    A host with no ``ionice`` (macOS) keeps its own order.
+    """
+    if shutil.which("ionice"):
+        subprocess.run(["ionice", "-c3", "-p", str(os.getpid())], check=False)
 
 
 def _run(
@@ -59,7 +77,9 @@ def _run(
             env=env,
         )
     except subprocess.TimeoutExpired:
-        raise OSError(f"{argv[0]} {argv[1]}: no answer in {timeout_s:.0f} s") from None
+        raise NotFinishedError(
+            f"{argv[0]} {argv[1]}: no answer in {timeout_s:.0f} s"
+        ) from None
     except FileNotFoundError:
         raise OSError(f"{argv[0]}: not installed") from None
 
@@ -83,10 +103,38 @@ def read_references_portable() -> ProcessReferences | None:
     return ProcessReferences(blobs=list(lines), commands=list(lines))
 
 
+class RemovalDeniedError(OSError):
+    """``rm`` was refused only over files another user holds; ``paths`` names them and they are left (OMN-28189)."""
+
+    def __init__(self, paths: tuple[str, ...]) -> None:
+        super().__init__(
+            errno.EACCES, "removal denied over another user's files", paths[0]
+        )
+        self.paths = paths
+
+
+#: One line of GNU ``rm`` that was refused for permission.
+_RM_DENIED = re.compile(r"rm: cannot remove .+: Permission denied")
+
+# The runner user seals a CI env read-only (``chmod -R a-w``), so it lifts its own write bit before it removes; a symlink is
+# never followed. When rm still fails, the entries under the path that another user owns are printed for the caller.
+_REMOVE_SCRIPT = (
+    'p="$HOME/$1"; nice=""; command -v ionice >/dev/null && nice="ionice -c3"; '
+    '[ -L "$p" ] || $nice chmod -R u+w -- "$p" 2>/dev/null; '
+    '$nice rm -rf -- "$p"; rc=$?; '
+    '[ "$rc" -eq 0 ] || find "$p" ! -user "$(id -u)" -print 2>/dev/null | head -n 20; '
+    'exit "$rc"'
+)
+
+
 class CiHostStatePort(Protocol):
     """Whether a runner container is idle."""
 
     def is_idle(self, container: str) -> bool | None:  # None = state could not be read
+        ...
+
+    def between_jobs(self, container: str, setup_seconds: int) -> bool:
+        """No job runs, or one began at most ``setup_seconds`` ago and has not reached a step of its own."""
         ...
 
 
@@ -94,8 +142,23 @@ class CiHostRemovePort(Protocol):
     """Remove a path under the home of a runner container user."""
 
     def remove(
-        self, container: str, user: str, home_relative_path: str
+        self,
+        container: str,
+        user: str,
+        home_relative_path: str,
+        timeout_s: float | None = None,
     ) -> None:  # raises OSError on failure
+        ...
+
+    def set_aside(
+        self,
+        container: str,
+        user: str,
+        container_root: str,
+        names: Sequence[str],
+        aside: str,
+    ) -> None:  # raises OSError on failure
+        """Rename direct entries of a mounted folder into ``aside``, a path under the same folder."""
         ...
 
 
@@ -199,6 +262,24 @@ class ContainerMountPort(Protocol):
         ...
 
 
+class SupersededFolderPort(Protocol):
+    """What the removal of a superseded cache folder reads and does."""
+
+    def mount_sources(self) -> set[str] | None:  # None = unreadable
+        """The mount sources of every container, running or stopped."""
+        ...
+
+    def unseen_holder(self, owner_uid: int) -> bool | None:  # None = unreadable
+        """True when a process of ``owner_uid`` runs outside every container."""
+        ...
+
+    def empty_as(
+        self, folder: str, uid: int, gid: int, image: str, timeout_s: float
+    ) -> None:  # raises OSError on failure
+        """Delete everything inside ``folder`` from a throwaway container running as ``uid``."""
+        ...
+
+
 class UnitFilesPort(Protocol):
     """The text of every installed unit file under the declared unit directories."""
 
@@ -227,7 +308,7 @@ class PreCommitStorePort(Protocol):
 class ArchivePort(Protocol):
     """Verified copies of aging entries, written outside the trees the pass removes."""
 
-    def root(self) -> Path | None:
+    def root(self, host: str) -> Path | None:
         """The archive root, or None when none is declared or it is not a directory."""
 
     def archive(self, source: Path, dest: Path) -> int:
@@ -241,6 +322,91 @@ class ArchivePort(Protocol):
 
     def archivable(self, source: Path) -> bool:
         """True when everything under ``source`` goes into the copy: no symlink and nothing the archive code leaves out."""
+
+    def save_evidence(
+        self, source: Path, dest_dir: Path, globs: Sequence[str], max_bytes: int
+    ) -> int:
+        """Copy the small evidence files of ``source`` named by ``globs`` into ``dest_dir``, read back; return the bytes copied."""
+
+
+_SECRET_NAME_PARTS = (
+    "secret",
+    "token",
+    "credential",
+    "password",
+    "passwd",
+    "id_rsa",
+    ".pem",
+    ".key",
+    ".env",
+)
+
+
+def _secret_named(name: str) -> bool:
+    """True for a file name that may hold a secret: such a file is never copied as evidence."""
+    lowered = name.lower()
+    return any(part in lowered for part in _SECRET_NAME_PARTS)
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def copy_evidence(
+    source: Path, dest_dir: Path, globs: Sequence[str], max_bytes: int
+) -> int:
+    """Copy the regular files of ``source`` that ``globs`` name into ``dest_dir``, each read back by checksum.
+
+    A glob is relative to ``source``. A symlink, a file under a symlinked folder, a file whose name may hold a secret and a
+    file that would take the total past ``max_bytes`` are left out; a copy whose read-back differs raises ``OSError`` and the
+    caller keeps the folder. Returns the bytes copied.
+    """
+    real_source = Path(os.path.realpath(source))
+    seen: set[Path] = set()
+    total = 0
+    for pattern in globs:
+        for candidate in sorted(source.glob(pattern)):
+            if candidate in seen:
+                continue
+            seen.add(candidate)
+            if (
+                candidate.is_symlink()
+                or not candidate.is_file()
+                or _secret_named(candidate.name)
+                or Path(os.path.realpath(candidate)).parent.parts[
+                    : len(real_source.parts)
+                ]
+                != real_source.parts
+            ):
+                continue
+            size = candidate.stat().st_size
+            if total + size > max_bytes:
+                continue
+            target = dest_dir / candidate.relative_to(source)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            partial = target.with_name(target.name + ".partial")
+            shutil.copyfile(candidate, partial)
+            if _sha256(partial) != _sha256(candidate):
+                partial.unlink(missing_ok=True)
+                raise OSError(f"{candidate}: evidence copy differs on read-back")
+            os.replace(partial, target)
+            total += size
+    return total
+
+
+def _is_gitlink_file(path: Path) -> bool:
+    """True for a worktree's ``.git`` pointer: a regular file whose first line is ``gitdir: <path>``."""
+    if path.name != ".git" or path.is_symlink() or not path.is_file():
+        return False
+    try:
+        with path.open("rb") as handle:
+            return handle.read(8).startswith(b"gitdir: ")
+    except OSError:
+        return False
 
 
 class DockerCiHostState:
@@ -261,6 +427,26 @@ class DockerCiHostState:
             return None
         return all("Runner.Worker" not in line for line in proc.stdout.splitlines())
 
+    def between_jobs(self, container: str, setup_seconds: int) -> bool:
+        """False too when the state could not be read: an unread runner is never touched."""
+        try:
+            proc = _run(
+                ["docker", "top", container, "-eo", "pid,etimes,args"],
+                timeout_s=self.timeout_s,
+            )
+        except OSError:
+            return False
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return False
+        for line in proc.stdout.splitlines():
+            if "Runner.Worker" not in line:
+                continue
+            _, _, rest = line.strip().partition(" ")
+            age, _, _ = rest.strip().partition(" ")
+            if not age.isdigit() or int(age) > setup_seconds:
+                return False
+        return True
+
 
 class DockerCiHostRemove:
     """Remove one path under a runner container user's home, as that user, after refusing unsafe paths.
@@ -271,7 +457,13 @@ class DockerCiHostRemove:
     def __init__(self, timeout_s: float) -> None:
         self.timeout_s = timeout_s
 
-    def remove(self, container: str, user: str, home_relative_path: str) -> None:
+    def remove(
+        self,
+        container: str,
+        user: str,
+        home_relative_path: str,
+        timeout_s: float | None = None,
+    ) -> None:
         path = home_relative_path
         parts = [part for part in path.split("/") if part]
         if not path or path.startswith("/"):
@@ -289,9 +481,56 @@ class DockerCiHostRemove:
                 container,
                 "sh",
                 "-c",
-                'rm -rf -- "$HOME/$1"',
+                _REMOVE_SCRIPT,
                 "sh",
                 path,
+            ],
+            timeout_s=timeout_s or self.timeout_s,
+        )
+        if proc.returncode != 0:
+            foreign = tuple(line for line in proc.stdout.splitlines() if line)
+            refused = [line for line in proc.stderr.splitlines() if line]
+            if foreign and refused and all(map(_RM_DENIED.fullmatch, refused)):
+                raise RemovalDeniedError(foreign)
+            raise OSError(proc.stderr[:200])
+
+    def set_aside(
+        self,
+        container: str,
+        user: str,
+        container_root: str,
+        names: Sequence[str],
+        aside: str,
+    ) -> None:
+        """Rename the named direct entries into a new folder under ``aside``, as the runner's user.
+
+        Both paths are in one mount, so each move is a rename and takes no longer for a large entry. A name that is gone is skipped.
+        """
+        for path in (container_root, aside):
+            if not path or path.startswith("/") or os.path.normpath(path) != path:
+                raise OSError(f"{path!r} is not a plain path relative to the home")
+        for name in names:
+            if not name or "/" in name or name in (".", ".."):
+                raise OSError(f"{name!r} is not the name of a direct entry")
+        proc = _run(
+            [
+                "docker",
+                "exec",
+                "--user",
+                user,
+                container,
+                "sh",
+                "-c",
+                'root="$HOME/$1"; aside="$HOME/$2"; shift 2; '
+                'mkdir -p -- "$aside" && dest="$(mktemp -d "$aside/XXXXXX")" || exit 1; '
+                'for name in "$@"; do e="$root/$name"; [ -e "$e" ] || continue; '
+                # A folder moved to another parent needs its own write bit.
+                '[ -L "$e" ] || [ ! -d "$e" ] || chmod u+w -- "$e" 2>/dev/null; '
+                'mv -- "$e" "$dest/" || exit 1; done',
+                "sh",
+                container_root,
+                aside,
+                *names,
             ],
             timeout_s=self.timeout_s,
         )
@@ -317,13 +556,45 @@ class ProcessUvCache:
         return int(match.group(0))
 
     def prune(self, uv_binary: str, cache_dir: str, ci: bool, timeout_s: float) -> None:
+        # uv takes the cache lock shared for the whole life of every `uv run` and exclusive for a prune, so a prune waits
+        # until no uv process uses the cache. A lab host always has one (measured on a lab host 2026-12-18: two `uv run`
+        # processes held the lock shared), so the prune waited out uv's own 300 s lock timeout and failed every pass.
+        # The wait is bounded here and an in-use cache is a reading, not a failure; `--force` is never passed, because
+        # it removes entries a running install may be reading.
         env = {**os.environ, "UV_CACHE_DIR": cache_dir}
+        env["UV_LOCK_TIMEOUT"] = str(PRUNE_LOCK_WAIT_S)
         argv = [os.path.expanduser(uv_binary), "cache", "prune"]
         if ci:
             argv.append("--ci")
         proc = _run(argv, timeout_s=timeout_s, env=env)
         if proc.returncode != 0:
+            if _IN_USE.search(proc.stderr):
+                raise UvCacheInUseError(proc.stderr[-200:])
+            # uv stops the whole prune at the first entry it cannot remove (OMN-26097: a lab host's cache held 4,794
+            # entries a root process wrote), so the error names that entry instead of only the cache.
+            if denied := _DENIED.search(proc.stderr):
+                raise PermissionError(
+                    errno.EACCES, "uv cache prune: entry not removable", denied.group(1)
+                )
             raise OSError(proc.stderr[:200])
+
+
+#: How long a prune waits for the uv cache lock before it reads the cache as in use (seconds).
+PRUNE_LOCK_WAIT_S = 30
+#: What uv prints when it gave up waiting for the cache lock (uv 0.11 and 0.12).
+_IN_USE = re.compile(
+    r"Timeout \(\d+s\) when waiting for lock|Cache is currently in-use"
+)
+
+
+#: What uv prints when one entry of the prune cannot be removed; group 1 is the entry.
+_DENIED = re.compile(
+    r"failed to remove (?:file|directory) `([^`]+)`: Permission denied"
+)
+
+
+class UvCacheInUseError(OSError):
+    """``uv cache prune`` found the cache in use by another uv process and did not prune it."""
 
 
 class ScanIncompleteError(OSError):
@@ -343,6 +614,10 @@ class ScanIncompleteError(OSError):
     ) -> None:
         super().__init__(code, message, filename)
         self.entries = entries
+
+
+class ScanDeadlineError(ScanIncompleteError):
+    """The scan ran out of its time budget with every tree it met readable."""
 
 
 class FilesystemUvArchive:
@@ -366,7 +641,7 @@ class FilesystemUvArchive:
         try:
             entries.extend(self.walk(bucket_dir, depth, timeout_s, marker_suffix))
         except ScanIncompleteError as exc:
-            raise ScanIncompleteError(
+            raise type(exc)(
                 exc.errno or errno.EIO,
                 exc.strerror or "scan incomplete",
                 str(exc.filename),
@@ -391,7 +666,15 @@ class FilesystemUvArchive:
 
         def check_time() -> None:
             if time.monotonic() > deadline:
-                raise ScanIncompleteError(
+                if first_failure:  # an unreadable tree outranks the spent budget
+                    failure = first_failure[0]
+                    raise ScanIncompleteError(
+                        failure.errno or errno.EIO,
+                        failure.strerror or "unreadable entry",
+                        str(failure.filename),
+                        entries=[],
+                    )
+                raise ScanDeadlineError(
                     errno.ETIMEDOUT,
                     "scan past the deadline",
                     bucket_dir,
@@ -715,9 +998,12 @@ class DockerContainerMounts:
     def __init__(self, timeout_s: float) -> None:
         self.timeout_s = timeout_s
 
+    #: ``-q`` lists the running containers; ``-aq`` lists the stopped ones too.
+    LIST_FLAGS = "-q"
+
     def mount_sources(self) -> set[str] | None:
         try:
-            listing = _run(["docker", "ps", "-q"], timeout_s=self.timeout_s)
+            listing = _run(["docker", "ps", self.LIST_FLAGS], timeout_s=self.timeout_s)
         except OSError:
             return None
         if listing.returncode != 0:
@@ -741,6 +1027,72 @@ class DockerContainerMounts:
         if inspected.returncode != 0:
             return None
         return {line for line in inspected.stdout.splitlines() if line.startswith("/")}
+
+
+#: A cgroup path that names a container: Docker, containerd and Kubernetes put their processes under one of these.
+_CONTAINER_CGROUP = re.compile(r"docker|containerd|kubepods|libpod")
+
+
+class DockerSupersededFolders(DockerContainerMounts):
+    """Mounts of every container, the owner's host processes, and an emptying that runs as the owner."""
+
+    LIST_FLAGS = "-aq"
+
+    def __init__(self, timeout_s: float, proc_root: str = "/proc") -> None:
+        super().__init__(timeout_s)
+        self.proc_root = Path(proc_root)
+
+    def unseen_holder(self, owner_uid: int) -> bool | None:
+        if not (self.proc_root / "self").exists():
+            return None
+        for entry in self.proc_root.iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                if entry.stat().st_uid != owner_uid:
+                    continue
+                cgroup = (entry / "cgroup").read_text(encoding="utf-8")
+            except FileNotFoundError:
+                continue  # gone since it was listed
+            except OSError:
+                return None
+            if not _CONTAINER_CGROUP.search(cgroup):
+                return True
+        return False
+
+    def empty_as(
+        self, folder: str, uid: int, gid: int, image: str, timeout_s: float
+    ) -> None:
+        if uid == 0:
+            raise OSError("a folder is never emptied as root")
+        if "," in folder:
+            raise OSError(f"{folder!r} holds a comma, which a docker mount cannot name")
+        proc = _run(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "--pull",
+                "never",
+                "--network",
+                "none",
+                "--user",
+                f"{uid}:{gid}",
+                "--mount",
+                f"type=bind,src={folder},dst=/superseded",
+                "--entrypoint",
+                "find",
+                image,
+                "/superseded",
+                "-xdev",
+                "-mindepth",
+                "1",
+                "-delete",
+            ],
+            timeout_s=timeout_s,
+        )
+        if proc.returncode != 0:
+            raise OSError(proc.stderr[:200])
 
 
 class FilesystemUnitFiles:
@@ -825,8 +1177,9 @@ class RetentionCleanupArchive:
     remove it, and ``synced`` reads the contract's ``synced_marker_xattr`` off the copy.
     """
 
-    def root(self) -> Path | None:
+    def root(self, host: str) -> Path | None:
         raw = os.environ.get(load_file_policy().archive_root_env)
+        raw = stored_archive_root(host, load_file_policy()) or raw
         if not raw:
             return None
         path = Path(raw)
@@ -838,18 +1191,27 @@ class RetentionCleanupArchive:
     def verify(self, source: Path, dest: Path) -> None:
         _verify_archive(source, dest)
 
+    def save_evidence(
+        self, source: Path, dest_dir: Path, globs: Sequence[str], max_bytes: int
+    ) -> int:
+        return copy_evidence(source, dest_dir, globs, max_bytes)
+
     def archivable(self, source: Path) -> bool:
         """The archive code copies regular files and leaves out symlinks and its own protected names (.git, memory,
-        the ledger); an entry holding any of them would lose them at removal, so it is not archivable."""
+        the ledger); an entry holding any of them would lose them at removal, so it is not archivable. A lane's
+        worktree holds a ``.git`` file that only points at the canonical clone's object store (``gitdir: <path>``):
+        the commits live there, so leaving the pointer out loses nothing, and the entry is archivable (OMN-27964: every
+        lane run folder holds one, so the pass kept all 4628 as not_archivable and freed nothing)."""
         if source.is_symlink() or _is_protected(source):
             return False
         if not source.is_dir():
             return True
         for current, dirs, files in os.walk(source, followlinks=False):
             for name in (*dirs, *files):
-                if _is_protected(Path(name)) or os.path.islink(
-                    os.path.join(current, name)
-                ):
+                path = os.path.join(current, name)
+                if os.path.islink(path):
+                    return False
+                if _is_protected(Path(name)) and not _is_gitlink_file(Path(path)):
                     return False
         return True
 
@@ -860,7 +1222,7 @@ class RetentionCleanupArchive:
 
 @dataclass(frozen=True)
 class HostRetentionPorts:
-    """The twelve ports a handler needs, with a ``default()`` of the real adapters."""
+    """The thirteen ports a handler needs, with a ``default()`` of the real adapters."""
 
     runner_state: CiHostStatePort
     runner_remove: CiHostRemovePort
@@ -874,6 +1236,9 @@ class HostRetentionPorts:
     lane_closure: LaneClosurePort = field(default_factory=LoaderLaneClosure)
     lane_receipts: LaneReceiptsPort = field(default_factory=FilesystemLaneReceipts)
     archive: ArchivePort = field(default_factory=RetentionCleanupArchive)
+    superseded: SupersededFolderPort = field(
+        default_factory=lambda: DockerSupersededFolders(120)
+    )
 
     @classmethod
     def default(cls, docker_timeout_s: float) -> HostRetentionPorts:
@@ -890,4 +1255,5 @@ class HostRetentionPorts:
             lane_closure=LoaderLaneClosure(),
             lane_receipts=FilesystemLaneReceipts(),
             archive=RetentionCleanupArchive(),
+            superseded=DockerSupersededFolders(docker_timeout_s),
         )

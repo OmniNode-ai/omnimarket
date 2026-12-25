@@ -1,0 +1,71 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_operator_ask_register_compute
+node_type: compute
+runtime_profiles: [main]
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: "1.0.0"
+description: >-
+  The operator ask register (OMN-27725). Maps each person-held row, with the ask, ACK, RULING and consent rows the
+  caller read from the ledger, to one action: ASK (one question in words, the exact command, asked_at, due_at = asked_at
+  + 24 hours), RE_ASK at due_at, CLOSE on an answer after asked_at or a done step, DERIVED or PARKED from a standing
+  RULING, ROUTE_OTHER for a collaborator or cloud-owner step, WORKER for a ticketing-node write or lab-doable change.
+  Reads no file, runs no process, has no clock.
+input_model:
+  name: ModelOperatorAskRegisterRequest
+  module: omnimarket.nodes.node_operator_ask_register_compute.models.model_operator_ask_register
+output_model:
+  name: ModelOperatorAskRegisterResult
+  module: omnimarket.nodes.node_operator_ask_register_compute.models.model_operator_ask_register
+handler:
+  module: omnimarket.nodes.node_operator_ask_register_compute.handlers.handler_operator_ask_register
+  class: HandlerOperatorAskRegister
+  input_model: omnimarket.nodes.node_operator_ask_register_compute.models.model_operator_ask_register.ModelOperatorAskRegisterRequest
+  output_model: omnimarket.nodes.node_operator_ask_register_compute.models.model_operator_ask_register.ModelOperatorAskRegisterResult
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_operator_ask_register_compute.handlers.handler_operator_ask_register:HandlerOperatorAskRegister
+  handlers:
+    - operation: register_operator_asks
+      topic: onex.cmd.omnimarket.operator-ask-register-requested.v1
+      handler:
+        name: HandlerOperatorAskRegister
+        module: omnimarket.nodes.node_operator_ask_register_compute.handlers.handler_operator_ask_register
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 1000
+inputs:
+  now: {type: str, required: true, description: ISO-Z time of the read.}
+  rows: {type: list, required: true}
+  ledger: {type: list, required: false}
+  reask_hours: {type: int, required: false}
+outputs:
+  actions: {type: list}
+terminal_event: onex.evt.omnimarket.operator-ask-register-completed.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.operator-ask-register-requested.v1
+  on_demand:
+    command: uv run onex run-node node_operator_ask_register_compute --input <request.json>, which reads the person-held rows and ledger ask rows and prints one action per row
+    owner: OmniNode Platform Team
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.operator-ask-register-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.operator-ask-register-completed.v1
+externally_consumed_topics:
+  - onex.evt.omnimarket.operator-ask-register-completed.v1
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.operator-ask-register-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.operator-ask-register-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.operator-ask-register-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.operator-ask-register-completed.v1, operation: DESCRIBE}
+metadata:
+  transport_type: inmemory
+  description: The operator ask register
+  author: OmniNode Team
+  created: "2026-12-17"
+  related_tickets: [OMN-27725]

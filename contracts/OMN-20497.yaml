@@ -3,6 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-20497"
 title: "A queue commit on dev carries the repo-evidence context that dev's ruleset requires"
 summary: "dev's repo-evidence ruleset requires repo-evidence / dod-verify. Its caller runs on pull_request_target and the reusable it calls refuses any other event, so a merge-queue commit never carries the context and a queue entry would wait until the queue's check timeout. merge-group-pr-scoped-contexts.yml gains one job named for the context that reads the verdict the same context already reached on the queued pull request head, the way its other jobs do, and runs on merge_group only."
+delivers: ["AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -17,6 +18,11 @@ requirements:
     acceptance:
       - id: "AC2"
         statement: "AC2: the workflow's only trigger is merge_group and the caller keeps pull_request_target without merge_group -- falsifier: a pull_request trigger on the shim workflow, or a merge_group trigger on the caller"
+  - id: "req-strict-plan-merge-queue-base"
+    statement: "A strict base whose pull requests land through a merge queue gets no update_branch action from the landing strict plan."
+    acceptance:
+      - id: "AC5"
+        statement: "AC5: with merge_queue_of true for a strict base the plan defers every update_branch there and leaves its merges as the decision named them, and a strict base without a merge queue still plans one update a tick -- falsifier: uv run pytest tests/unit/nodes/node_pr_landing_strict_plan_compute/test_landing_strict_plan.py -q -k merge_queue"
 evidence_requirements:
   - kind: "tests"
     description: "AC1 and AC2: the workflow files are read and the job name and triggers asserted."
@@ -40,3 +46,24 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/workflows/test_merge_group_repo_evidence_context_omn20497.py -q -p no:randomly --no-cov -n 0"
     binds_ac: ["AC2"]
+  - id: "dod-omn20497-strict-plan-merge-queue-base"
+    description: "The landing strict plan plans no update_branch on a strict base that lands through a merge queue and leaves its merges as the decision named them; a strict base with no merge queue still plans one update a tick. "
+    source: "manual"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_pr_landing_strict_plan_compute/test_landing_strict_plan.py -q -p no:randomly --no-cov -n 0 -k merge_queue"
+  - id: "dod-omn20497-strict-plan-on-demand-trigger"
+    description: "The strict plan compute node's contract declares the command that runs it, and the repository's trigger declaration check finds no finding for it, so the node whose merge-queue behaviour AC5 proves is runnable."
+    source: "manual"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/contracts/test_landing_strict_plan_declares_on_demand_trigger_omn20497.py -q -p no:randomly --no-cov -n 0"
+  - id: "dod-omn20497-integration-proof"
+    description: "On a lab host, at the pushed sha, the landing strict plan node tests run through the lab work unit. It binds no acceptance criterion."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-20497 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_pr_landing_strict_plan_compute -q --no-cov -n 0 -p no:randomly"

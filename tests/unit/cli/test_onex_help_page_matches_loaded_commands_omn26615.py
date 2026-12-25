@@ -42,27 +42,31 @@ _RENDER = r"""
 import sys
 mode, target = sys.argv[1], sys.argv[2]
 import omnibase_core.cli.cli_commands as cc
+import omnibase_core.models.cli.model_cli_help_lines as hl
 
-real = cc._entry_points
+real = hl.entry_points
 
 
 class _Changed:
-    def __init__(self, entry, value):
-        self.name, self.value, self.group, self.dist = entry.name, value, entry.group, entry.dist
+    def __init__(self, entry, prefix):
+        self.name, self._entry, self._prefix = entry.name, entry, prefix
+
+    def load(self):
+        return self._prefix + self._entry.load()
 
 
 def _patched(**kwargs):
     entries = list(real(**kwargs))
-    if kwargs.get("group") != cc._HELP_GROUP:
+    if kwargs.get("group") != hl.HELP_GROUP:
         return entries
     if "loaded" in mode:
         return []
     if mode == "mutated":
-        return [_Changed(e, sys.argv[3] + e.value) if e.name == target else e for e in entries]
+        return [_Changed(e, sys.argv[3]) if e.name == target else e for e in entries]
     return entries
 
 
-cc._entry_points = _patched
+hl.entry_points = _patched
 if "dropped" in mode:
     _listed = cc.cli.list_commands
     cc.cli.list_commands = lambda ctx: [n for n in _listed(ctx) if n != target]

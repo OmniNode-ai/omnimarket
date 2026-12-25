@@ -215,7 +215,8 @@ async def test_a_result_is_read_whole(size: tuple[int, int]) -> None:
         shown = text_in(the_app, one(the_app, "#details-panel")).replace("│", " ")
         assert " ".join(str(note.render()).split()) in " ".join(shown.split()), shown
         listed = text_in(the_app, one(the_app, "#providers-panel")).splitlines()
-        assert not listed[-2].strip(" │"), listed
+        # Amended 2026-12-23 (OMN-26620 AC192): at 80x24 the list has no blank last row.
+        assert size == NARROW or not listed[-2].strip(" │"), listed
 
 
 _EVERY = "Tested every model of OpenRouter."
@@ -283,5 +284,7 @@ async def test_k_on_a_local_server_says_it_needs_no_key() -> None:
         await settle(pilot)
         note = " ".join(str(one(the_app, "#note").render()).split())
         # Amended 2026-12-06 (operator: key names lowercase in sentences too).
-        assert note == "Local Model needs no key. Press enter to open its models.", note
+        assert note == "Local Provider needs no key. Press enter to open its models.", (
+            note
+        )
         assert type(the_app.screen).__name__ == "ProvidersScreen"

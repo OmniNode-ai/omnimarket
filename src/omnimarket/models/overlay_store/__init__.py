@@ -19,6 +19,7 @@ from omnimarket.models.overlay_store.model_overlay_store import (
     ModelOverlayReadPolicy,
     ModelOverlaySnapshotStamp,
     ModelOverlayStoreDrift,
+    ModelOverlayStoreKeepList,
     ModelOverlayStoreLoadBatch,
     ModelOverlayStoreLoadOverlay,
     ModelOverlayStoreLoadRefusal,
@@ -27,6 +28,7 @@ from omnimarket.models.overlay_store.model_overlay_store import (
     ModelOverlayStoreReadOverlay,
     ModelOverlayStoreRecord,
     ModelOverlayStoreRefusal,
+    ModelOverlayTopicCursor,
     document_digest,
 )
 from omnimarket.models.overlay_store.model_overlay_store_write import (
@@ -57,6 +59,7 @@ __all__ = [
     "ModelOverlaySettingAudit",
     "ModelOverlaySnapshotStamp",
     "ModelOverlayStoreDrift",
+    "ModelOverlayStoreKeepList",
     "ModelOverlayStoreLoadBatch",
     "ModelOverlayStoreLoadOverlay",
     "ModelOverlayStoreLoadRefusal",
@@ -66,6 +69,7 @@ __all__ = [
     "ModelOverlayStoreRecord",
     "ModelOverlayStoreRefusal",
     "ModelOverlayStoreWrite",
+    "ModelOverlayTopicCursor",
     "ModelOverlayWriteReply",
     "document_digest",
 ]

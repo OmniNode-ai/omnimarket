@@ -18,29 +18,42 @@ from omnimarket.nodes.node_agent_message_client_effect.models.refusal import (
 
 
 def message_json(message: ModelAgentMessage) -> dict[str, object]:
-    return message.model_dump(mode="json", by_alias=True)
+    return message.model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
-def message_text(message: ModelAgentMessage) -> str:
+def message_text(message: ModelAgentMessage, votes: int = 0) -> str:
+    target = f" target={message.target_message_id}" if message.target_message_id else ""
+    counted = f" votes={votes}" if votes else ""
     header = (
         f"[{message.sent_at.isoformat()}] {message.sender} -> {message.to} "
         f"({message.kind.value}, {message.platform.value}) "
-        f"thread={message.thread} id={message.message_id}"
+        f"thread={message.thread} id={message.message_id}{target}{counted}"
     )
     body = "\n".join(f"  {line}" for line in message.text.splitlines())
     return f"{header}\n{body}"
 
 
-def render_sent(message: ModelAgentMessage, *, as_json: bool) -> str:
+def render_sent(
+    message: ModelAgentMessage, *, as_json: bool, duplicate: bool = False
+) -> str:
     if as_json:
-        return json.dumps({"sent": message_json(message)}, sort_keys=True)
+        key = "already_sent" if duplicate else "sent"
+        return json.dumps({key: message_json(message)}, sort_keys=True)
+    if duplicate:
+        return f"already done by {message.sender}: {message.kind.value} {message.message_id} (nothing sent)"
+    if message.target_message_id:
+        return f"sent {message.kind.value} {message.message_id} for {message.target_message_id} on thread {message.thread}"
     return f"sent {message.message_id} to {message.to} on thread {message.thread}"
 
 
 def read_json(result: ModelAgentMessageReadResult) -> dict[str, object]:
     """The read answer: the accepted messages, the legacy count and every refused record with its typed reason."""
     return {
-        "messages": [message_json(m) for m in result.messages],
+        "messages": [
+            {**message_json(m), "votes": result.votes.get(m.message_id, 0)}
+            for m in result.messages
+        ],
+        "retracted": result.retracted,
         "unverified": result.unverified,
         "rejections": [r.model_dump(mode="json") for r in result.rejections],
     }
@@ -49,7 +62,13 @@ def read_json(result: ModelAgentMessageReadResult) -> dict[str, object]:
 def render_read(result: ModelAgentMessageReadResult, *, as_json: bool) -> str:
     if as_json:
         return json.dumps(read_json(result), sort_keys=True)
-    lines = [message_text(m) for m in result.messages] or ["no messages"]
+    lines = [
+        message_text(m, result.votes.get(m.message_id, 0)) for m in result.messages
+    ] or ["no messages"]
+    if result.retracted:
+        lines.append(
+            f"{result.retracted} message(s) retracted by their sender (hidden)"
+        )
     if result.unverified:
         lines.append(
             f"{result.unverified} message(s) carry no sender proof (legacy shape)"

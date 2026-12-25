@@ -56,6 +56,11 @@ from pathlib import Path
 from typing import Any, Protocol
 from uuid import UUID, uuid4
 
+from omnibase_infra.enums.enum_kafka_permanent_failure import EnumKafkaPermanentFailure
+from omnibase_infra.handlers.kafka_permanent_failure import (
+    classify_permanent_kafka_failure,
+)
+
 from omnimarket.nodes.node_event_emit_effect.enrichment import (
     apply_transform,
     content_event_id,
@@ -140,50 +145,11 @@ _SPOOL_ONLY_ENV_VAR = "ONEX_EMIT_EFFECT_SPOOL_ONLY"
 _SPOOL_ONLY_TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 
 
-def _is_topic_authorization_refusal(exc: BaseException) -> bool:
-    """Is this failure a broker ACL refusal, anywhere in its cause chain?
-
-    Keyed on the AIOKAFKA error type, walking ``__cause__``/``__context__``,
-    and deliberately NOT on any wrapper type the transport happens to raise
-    today (OMN-18627).
-
-    Three reasons, in order of how much they cost to learn:
-
-    1. It is what is actually true across the boundary. The transport wraps the
-       refusal (``raise EventTopicAuthorizationError(...) from last_exception``),
-       so the aiokafka error is reachable from the wrapper in the fixed
-       transport AND is the bare exception in any path that does not wrap. One
-       predicate covers both without this node knowing which it is talking to.
-    2. Never by message text. A string match is a second definition of the same
-       fact that diverges silently the first time a broker rewords a response,
-       and the transport sanitizes its messages before they get here anyway.
-    3. This node must not import ``node_emit_daemon``'s modules, and it
-       resolves its transport through a Protocol rather than a concrete class,
-       so binding the classification to a specific transport's exception type
-       would put a second, tighter coupling where the file's own docstring says
-       there is none.
-
-    The bound is depth: a chain is walked with a visited set, because
-    ``__cause__`` and ``__context__`` can form a cycle and this runs inside the
-    drain's publish budget.
-    """
-    from aiokafka.errors import TopicAuthorizationFailedError
-
-    seen: set[int] = set()
-    current: BaseException | None = exc
-    while current is not None and id(current) not in seen:
-        if isinstance(current, TopicAuthorizationFailedError):
-            return True
-        seen.add(id(current))
-        current = current.__cause__ or current.__context__
-    return False
-
-
 def _is_payload_too_large_refusal(exc: BaseException) -> bool:
     """Is this failure the producer's size refusal, anywhere in its cause chain?
 
     OMN-19513: a record over the producer's request limit is refused on every
-    attempt, so it is a verdict exactly like the ACL refusal above and takes the
+    attempt, so it is a verdict exactly like the ACL refusal and takes the
     same quarantine. Keyed on the aiokafka error types, walked the same way.
     """
     from aiokafka.errors import MessageSizeTooLargeError, RecordTooLargeError
@@ -411,6 +377,18 @@ class KafkaEventPublisher:
             except Exception:
                 logger.warning("Failed to close Kafka publish session", exc_info=True)
 
+    @property
+    def max_request_size(self) -> int:
+        """The producer's request limit as the bus config resolves it.
+
+        Read from the same settings-driven config the publish uses
+        (``KAFKA_MAX_REQUEST_SIZE``), never a number in this module (OMN-27212).
+        """
+        config = self._bus_config_cls(
+            bootstrap_servers=self._bootstrap_servers,
+        ).apply_environment_overrides()
+        return int(config.max_request_size)
+
     def _build_default_bus(self) -> Any:
         # OMN-16049: do NOT seed ``environment`` from a bespoke, omniclaude-
         # namespaced variable. ``os.environ.get(..., "")`` returned "" on every
@@ -531,8 +509,18 @@ class KafkaEventPublisher:
                 await bus.close()
 
 
-def _default_spool_dir() -> Path:
+#: Where the default folder stands when the computer names no run folder.
+_SHARED_PLACE = Path("/tmp")  # local-path-ok: documented fallback
+
+#: Windows has no rights of this kind.
+_HAS_RIGHTS = os.name == "posix"
+
+
+def _default_spool_dir() -> tuple[Path, bool]:
     """Default spool directory: env override, else XDG_RUNTIME_DIR, else /tmp.
+
+    With it, whether onex chose it itself: then only its owner may read it
+    (OMN-28240). A folder that somebody set is used as it is.
 
     Deliberately a *new* directory name (``event-emit-effect-spool``),
     distinct from ``node_emit_daemon``'s existing ``event-spool`` /
@@ -541,13 +529,11 @@ def _default_spool_dir() -> Path:
     """
     override = os.environ.get("ONEX_EMIT_EFFECT_SPOOL_DIR")
     if override:
-        return Path(override)
+        return Path(override), False
     xdg = os.environ.get("XDG_RUNTIME_DIR")
     if xdg:
-        return Path(xdg) / "onex" / "event-emit-effect-spool"
-    return (
-        Path("/tmp") / "onex-event-emit-effect-spool"
-    )  # local-path-ok: documented fallback
+        return Path(xdg) / "onex" / "event-emit-effect-spool", _HAS_RIGHTS
+    return _SHARED_PLACE / "onex-event-emit-effect-spool", _HAS_RIGHTS
 
 
 class HandlerEventEmitEffect:
@@ -963,7 +949,9 @@ class HandlerEventEmitEffect:
             # the broker is reachable, so the pre-existing backlog still gets its
             # opportunistic drain.
             drained_count = 0
+            requeued_count = 0
             if not publish_failed:
+                requeued_count = self._requeue_size_refusals(adapter, spool)
                 drained_count, backlog_quarantined, publish_failed = (
                     self._drain_backlog(
                         adapter,
@@ -973,6 +961,7 @@ class HandlerEventEmitEffect:
                     )
                 )
                 quarantined_count += backlog_quarantined
+        self._write_size_alarm(spool)
 
         failure_count: int | None = None
         circuit_open = False
@@ -995,7 +984,58 @@ class HandlerEventEmitEffect:
             drained_count=drained_count,
             dropped_count=dropped_count,
             quarantined_count=quarantined_count,
+            requeued_count=requeued_count,
             correlation_id=result_correlation_id,
+        )
+
+    def _requeue_size_refusals(
+        self, adapter: ProtocolPublishAdapter, spool: SpoolOutbox
+    ) -> int:
+        """Return size-quarantined records to pending once the limit admits them."""
+        limit = getattr(adapter, "max_request_size", None)
+        if not isinstance(limit, int) or isinstance(limit, bool):
+            return 0
+        try:
+            return spool.requeue_quarantined(
+                "payload_too_large", fits_within_bytes=limit
+            )
+        except OSError:
+            logger.warning("Requeue of size-refused records failed", exc_info=True)
+            return 0
+
+    def _write_size_alarm(self, spool: SpoolOutbox) -> None:
+        """Keep one alarm row, with a count, while records wait for a bigger limit.
+
+        One file, rewritten in place: the count is the number of records now
+        quarantined for size, so the alarm clears itself (file removed) when the
+        last one is resent (OMN-27212).
+        """
+        alarm = spool.spool_dir / "alarms" / "payload_too_large.alarm.json"
+        count = spool.quarantined_count_for("payload_too_large")
+        try:
+            if count == 0:
+                alarm.unlink(missing_ok=True)
+                return
+            alarm.parent.mkdir(parents=True, exist_ok=True)
+            tmp = alarm.with_suffix(f".tmp-{os.getpid()}")
+            tmp.write_text(
+                json.dumps(
+                    {
+                        "alarm": "payload_too_large",
+                        "count": count,
+                        "updated_at": datetime.now(UTC).isoformat(),
+                    }
+                ),
+                encoding="utf-8",
+            )
+            os.replace(tmp, alarm)
+        except OSError:
+            logger.warning("Could not write the size-refusal alarm", exc_info=True)
+            return
+        logger.error(
+            "ALARM payload_too_large: %d record(s) refused for size are kept "
+            "quarantined and resent when the producer limit admits them",
+            count,
         )
 
     @staticmethod
@@ -1140,7 +1180,8 @@ class HandlerEventEmitEffect:
         except Exception as exc:
             refusal = (
                 "topic_authorization_denied"
-                if _is_topic_authorization_refusal(exc)
+                if classify_permanent_kafka_failure(exc)
+                is EnumKafkaPermanentFailure.TOPIC_AUTHORIZATION_REFUSED
                 else "payload_too_large"
                 if _is_payload_too_large_refusal(exc)
                 else None
@@ -1233,10 +1274,10 @@ class HandlerEventEmitEffect:
         return drained, quarantined, False
 
     def _build_default_spool(self) -> SpoolOutbox:
-        spool_dir = (
-            self._spool_dir if self._spool_dir is not None else _default_spool_dir()
-        )
-        return SpoolOutbox(spool_dir)
+        if self._spool_dir is not None:
+            return SpoolOutbox(self._spool_dir)
+        spool_dir, owner_only = _default_spool_dir()
+        return SpoolOutbox(spool_dir, owner_only=owner_only)
 
     def _build_default_adapter(self) -> ProtocolPublishAdapter | None:
         """Resolve the Kafka publish target via the shared config model (OMN-16167).

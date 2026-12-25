@@ -3,7 +3,7 @@
 ---
 name: node_tailscale_key_expiry_alarm_effect
 version: 1.0.0
-description: Checks Tailscale key expiry on a host timer and pushes owned expiry alarms to Slack.
+description: Checks Tailscale key expiry on a host timer and hands owned expiry alarms to the alarm delivery node.
 omnibase_core_compat: '>=0.39.0,<1.0.0'
 pack: core
 node_role: effect

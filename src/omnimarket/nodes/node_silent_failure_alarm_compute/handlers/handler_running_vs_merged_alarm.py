@@ -302,6 +302,15 @@ def _surface(
             "(node_host_installer_registry_units; it rewrites the pinned tree at the clone's "
             "declared ref and its omnimarket.install-record.json), then read the unit's next run",
         )
+    if item.kind == "claude-session":
+        # A running claude session takes its hook set at start: one that began before the plugin
+        # tree's hooks/hooks.json changed never loads the change (OMN-23275). The item's
+        # observed text carries the pid, the start time and the tree change time.
+        return (
+            f"session-hooks-stale:{name}",
+            f"on {host}: restart the session or run /reload-plugins in it (pid {name}; "
+            "a session takes its hook set at start)",
+        )
     if item.kind == "launchd-plist" and any(
         marker in item.observed for marker in LIB_MARKERS
     ):
@@ -440,7 +449,10 @@ class HandlerRunningVsMergedAlarm:
         holds: dict[str, ModelRunningVsMergedHeld] = {}
         homes = {row.host: row.home for row in request.host_homes}
         warn = timedelta(minutes=request.hold_lapse_warn_minutes)
+        read_only = frozenset(request.read_only_hosts)
         for item in request.items:
+            if item.host in read_only:
+                continue
             lapse = _hold_lapse(item, request.now, warn)
             if lapse is not None:
                 findings.setdefault(lapse.loop, lapse)
@@ -694,8 +706,11 @@ def request_from_fleet(
     *,
     bound_minutes: int = 60,
     acknowledgements: tuple[ModelRunningVsMergedAcknowledgement, ...] = (),
+    read_only_hosts: tuple[str, ...] = (),
 ) -> ModelRunningVsMergedRequest:
     """The request for a host-drift fleet fold payload (fleet.json).
+
+    ``read_only_hosts`` are the hosts the overlay declares read-only; their open items raise nothing.
 
     A malformed fold is unreadable."""
     try:
@@ -729,6 +744,7 @@ def request_from_fleet(
                 "items": tuple(items),
                 "bound_minutes": bound_minutes,
                 "acknowledgements": acknowledgements,
+                "read_only_hosts": read_only_hosts,
             }
         )
     except (KeyError, TypeError, ValidationError) as exc:
@@ -738,4 +754,5 @@ def request_from_fleet(
             fleet_readable=False,
             unreadable_why=f"malformed: {why}",
             acknowledgements=acknowledgements,
+            read_only_hosts=read_only_hosts,
         )

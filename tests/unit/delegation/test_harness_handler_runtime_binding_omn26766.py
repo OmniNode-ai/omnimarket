@@ -47,7 +47,7 @@ def runtime_roots(
     tiers = tmp_path / "claude_harness_tiers"
     tiers.mkdir()
     (tiers / "overlay.yaml").write_text(
-        "tiers:\n  harness-claude-sonnet:\n    credential_order: [subscription]\n"
+        "tiers:\n  harness-claude-stub:\n    credential_order: [subscription]\n"
     )
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path))
     monkeypatch.setenv("OMN26766_PROBE", "present")
@@ -62,7 +62,7 @@ def test_the_runtime_binds_both_declared_protocols_with_no_installed_overlay(
     assert process_environment(bound).environment()["OMN26766_PROBE"] == "present"
     document = overlay_documents(bound).read("claude_harness_tiers")
     assert document is not None
-    assert document["tiers"]["harness-claude-sonnet"]["credential_order"] == [
+    assert document["tiers"]["harness-claude-stub"]["credential_order"] == [
         "subscription"
     ]
     assert overlay_documents(bound).read("absent_document") is None

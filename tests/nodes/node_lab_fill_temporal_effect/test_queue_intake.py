@@ -43,6 +43,7 @@ NOW = datetime(2026, 12, 15, 21, 30, tzinfo=UTC)
 def _line(lane: str, **changes: str) -> str:
     row = {**RECORDED[lane], **changes}
     brief = row["brief"].replace("{MAC_USER_HOME}", MAC_USER_HOME)
+    brief += "\nkind: analysis\nRead at: 2026-12-15T21:00:00Z"
     return "\t".join(
         (
             row["lane"],
@@ -86,17 +87,24 @@ def test_the_line_continuing_a_pull_request_its_pr_cell_lacks_is_refused_at_load
 
 
 def test_the_recorded_lines_the_runner_placed_are_not_refused() -> None:
-    """The report path relative to the registry and the path under a lab host's own home are the host's to answer."""
-    for lane in ("q-owprove1-2150c", "q-5wsecoptional-0520c"):
-        assert list(lane_queue.read_lines(_line(lane))) == [lane]
+    """The path under a lab host's own home is the host's to answer; the report path under the registry's scratch folder is
+    refused by the runner's own prerequisites check, which the door now asks."""
+    assert list(lane_queue.read_lines(_line("q-5wsecoptional-0520c"))) == [
+        "q-5wsecoptional-0520c"
+    ]
+    with pytest.raises(lane_queue.LaneQueueError) as refused:
+        lane_queue.read_lines(_line("q-owprove1-2150c"))
+    assert "LAB-INPUT-MISSING" in str(refused.value)
 
 
 def test_an_umbrella_line_carrying_its_evidence_or_a_child_ticket_passes() -> None:
-    plain = RECORDED["q-5wqsreaders-1830c"]["brief"]
+    plain = RECORDED["q-5wqsreaders-1830c"]["brief"] + "\nkind: analysis"
     assert intake_problems("OMN-17427", "-", plain)
-    assert not intake_problems(
-        "OMN-17427", "-", plain + "\nUmbrella evidence: no child"
-    )
+    evidenced = plain + "\nUmbrella evidence: no child"
+    assert intake_problems(
+        "OMN-17427", "-", evidenced
+    )  # lane-kind rule 3 still refuses a Sonnet line
+    assert not intake_problems("OMN-17427", "-", evidenced + "\nLane kind: open-ended")
     assert intake_problems("OMN-17427", "-", plain + "\nUmbrella evidence: <reason>")
     assert not intake_problems("OMN-9", "-", plain)
     quoted = plain + "\n```\nUmbrella evidence: shown as an example\n```\n"
@@ -104,7 +112,7 @@ def test_an_umbrella_line_carrying_its_evidence_or_a_child_ticket_passes() -> No
 
 
 def test_a_fenced_example_declares_and_names_nothing() -> None:
-    fenced = f"fix it\n```\ncontinues-pr=omnimarket#1\n{MAC_USER_HOME}/x/y.md\n```\n"
+    fenced = f"fix it\nkind: analysis\n```\ncontinues-pr=omnimarket#1\n{MAC_USER_HOME}/x/y.md\n```\n"
     assert not intake_problems("OMN-9", "-", fenced)
 
 
@@ -137,24 +145,25 @@ def _run(
     return fill.run_verb(parser.parse_args(argv), store=store, environ=environ)
 
 
-def test_queue_load_stores_none_of_a_file_with_a_refused_line_and_says_which(
+def test_queue_load_stores_the_passing_lines_of_a_file_with_a_refused_line_and_says_which(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     store = InMemoryFloorStateStore()
     source = tmp_path / "queue.tsv"
     source.write_text(
-        _line("q-owprove1-2150c") + "\n" + _line("q-5wqsreaders-1830c") + "\n",
+        _line("q-5wsecoptional-0520c") + "\n" + _line("q-5wqsreaders-1830c") + "\n",
         encoding="utf-8",
     )
     root = ["--registry-root", str(tmp_path)]
     assert _run(["queue-load", "--file", str(source), *root], store, {}) == (
         fill.EXIT_LINE_REFUSED
     )
-    err = capsys.readouterr().err
+    out, err = capsys.readouterr()
     assert "q-5wqsreaders-1830c refused at intake" in err
-    assert "q-owprove1-2150c" not in err
+    assert "q-5wsecoptional-0520c" not in err
+    assert [r["lane"] for r in json.loads(out)["refused"]] == ["q-5wqsreaders-1830c"]
     assert _run(["queue-read", *root], store, {}) == 0
-    assert json.loads(capsys.readouterr().out) == {"counts": {}}
+    assert json.loads(capsys.readouterr().out) == {"counts": {"queued": 1}}
 
 
 def test_a_refused_line_already_in_the_store_takes_no_slot_of_the_run() -> None:
@@ -162,7 +171,7 @@ def test_a_refused_line_already_in_the_store_takes_no_slot_of_the_run() -> None:
     queue = HandlerFloorFillWorkQueue(
         store=InMemoryFloorStateStore(), now=lambda: NOW, lease_ttl_seconds=600
     )
-    good = lane_queue.read_lines(_line("q-owprove1-2150c"))
+    good = lane_queue.read_lines(_line("q-5wsecoptional-0520c"))
     stored: dict[str, Any] = {
         "q-5wqsreaders-1830c": _line("q-5wqsreaders-1830c"),
         "q-5wctldispatch-1205c-frz": _line("q-5wctldispatch-1205c-frz"),
@@ -171,9 +180,11 @@ def test_a_refused_line_already_in_the_store_takes_no_slot_of_the_run() -> None:
     }
     queue.enqueue_documents(stored)
     bounds = lane_queue.ModelLaneQueueBounds(
-        max_per_tick=1,
+        shortfall_percent=25,
         max_parallel=1,
         max_attempts=3,
+        max_stop_answers_in_a_row=3,
+        pool_host="lab",
         settle_seconds=900,
         claim_grace_seconds=900,
         claim_lookback_seconds=10800,
@@ -182,7 +193,7 @@ def test_a_refused_line_already_in_the_store_takes_no_slot_of_the_run() -> None:
     plan = lane_queue.plan_tick(
         queue, placer="run-1", room=1, claimed=set(), now=NOW, bounds=bounds
     )
-    assert plan.take == ("q-owprove1-2150c",)
+    assert plan.take == ("q-5wsecoptional-0520c",)
     assert set(plan.malformed) == {
         "q-5wqsreaders-1830c",
         "q-5wctldispatch-1205c-frz",
@@ -191,3 +202,101 @@ def test_a_refused_line_already_in_the_store_takes_no_slot_of_the_run() -> None:
     row = queue.row("q-5wqsreaders-1830c") or {}
     assert row["state"] == "refused"
     assert "umbrella ticket OMN-17427" in str(row["reason"])
+
+
+QUOTE_AC1 = (
+    "ticket-criteria: OMN-1\n"
+    "> AC1: the door refuses an unsited row -- falsifier: pytest -k door"
+)
+QUOTE_AC1_TO_AC4 = "ticket-criteria: OMN-1\n" + "\n".join(
+    f"> AC{n}: criterion {n} -- falsifier: pytest -k c{n}" for n in range(1, 5)
+)
+FIX_SITE = "fix-site: pkg@dev:src/pkg/mod.py"
+APPEND_STEP = "onex ticket append-criteria OMN-1 --label AC5 --line-file f.txt"
+
+
+def _fit_line(lane: str, *extra: str) -> str:
+    brief = "\\n".join(
+        [FIX_SITE, *QUOTE_AC1.splitlines(), *extra, "Read at: 2026-12-15T21:00:00Z"]
+    )
+    return "\t".join((lane, "OMN-1", "pkg", "lab", "-", brief, "sonnet"))
+
+
+def test_queue_load_refuses_criteria_fit(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = InMemoryFloorStateStore()
+    root = ["--registry-root", str(tmp_path)]
+    bare = tmp_path / "bare.tsv"
+    bare.write_text(_fit_line("q-nofit-0001c") + "\n", encoding="utf-8")
+    assert _run(["queue-load", "--file", str(bare), *root], store, {}) == (
+        fill.EXIT_LINE_REFUSED
+    )
+    out, _ = capsys.readouterr()
+    refused = json.loads(out)["refused"]
+    assert [r["lane"] for r in refused] == ["q-nofit-0001c"]
+    assert "CRITERIA-FIT OMN-1 lists no criterion" in refused[0]["reason"]
+    assert "add `proves: AC<n>` with a quoted label" in refused[0]["reason"]
+    assert _run(["queue-read", *root], store, {}) == 0
+    assert json.loads(capsys.readouterr().out) == {"counts": {}}
+    fitted = tmp_path / "fitted.tsv"
+    fitted.write_text(
+        _fit_line("q-nofit-0001c", "proves: AC1") + "\n", encoding="utf-8"
+    )
+    assert _run(["queue-load", "--file", str(fitted), *root], store, {}) == 0
+    capsys.readouterr()
+    assert _run(["queue-read", *root], store, {}) == 0
+    assert json.loads(capsys.readouterr().out) == {"counts": {"queued": 1}}
+
+
+def test_criteria_fit_matches_door_verdicts() -> None:
+    def verdict(*lines: str) -> tuple[str, ...]:
+        return intake_problems("OMN-1", "-", "\n".join(lines))
+
+    none = verdict(FIX_SITE, QUOTE_AC1_TO_AC4)
+    assert len(none) == 1
+    assert none[0].startswith("CRITERIA-FIT OMN-1 lists no criterion")
+    assert "it carries no `proves:` line and no `appends-criterion:` line" in none[0]
+    assert "`appends-criterion: ACn`" in none[0]
+    stray = verdict(FIX_SITE, QUOTE_AC1_TO_AC4, "proves: AC9")
+    assert len(stray) == 1
+    assert (
+        "`proves:` names AC9, not a label of the quote (AC1, AC2, AC3, AC4)"
+        in (stray[0])
+    )
+    assert verdict(FIX_SITE, QUOTE_AC1_TO_AC4, "proves: AC1") == ()
+    assert verdict(FIX_SITE, QUOTE_AC1_TO_AC4, "  - Proves: AC1, AC2") == ()
+    assert verdict(FIX_SITE, QUOTE_AC1_TO_AC4, "proves: AC1 AC2") == ()
+    assert (
+        verdict(FIX_SITE, QUOTE_AC1_TO_AC4, "appends-criterion: AC5", APPEND_STEP) == ()
+    )
+    assert verdict(FIX_SITE, QUOTE_AC1_TO_AC4, "appends-criterion: AC5")
+    assert verdict("kind: analysis", QUOTE_AC1_TO_AC4) == ()
+    assert verdict(FIX_SITE, "proves: AC1")[0].count("(none)") == 1
+
+
+def test_stored_line_without_proves_is_refused() -> None:
+    queue = HandlerFloorFillWorkQueue(
+        store=InMemoryFloorStateStore(), now=lambda: NOW, lease_ttl_seconds=600
+    )
+    good = lane_queue.read_lines(_fit_line("q-fitted-0001c", "proves: AC1"))
+    queue.enqueue_documents({"q-nofit-0001c": _fit_line("q-nofit-0001c"), **good})
+    bounds = lane_queue.ModelLaneQueueBounds(
+        shortfall_percent=25,
+        max_parallel=1,
+        max_attempts=3,
+        max_stop_answers_in_a_row=3,
+        pool_host="lab",
+        settle_seconds=900,
+        claim_grace_seconds=900,
+        claim_lookback_seconds=10800,
+        max_restarts=1,
+    )
+    plan = lane_queue.plan_tick(
+        queue, placer="run-1", room=1, claimed=set(), now=NOW, bounds=bounds
+    )
+    assert plan.take == ("q-fitted-0001c",)
+    assert set(plan.malformed) == {"q-nofit-0001c"}
+    row = queue.row("q-nofit-0001c") or {}
+    assert row["state"] == "refused"
+    assert "CRITERIA-FIT OMN-1" in str(row["reason"])

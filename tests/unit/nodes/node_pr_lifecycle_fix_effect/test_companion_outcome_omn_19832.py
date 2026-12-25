@@ -38,6 +38,10 @@ from omnimarket.events.topics import PR_LANDING_COMPANION_OUTCOME_TOPIC_V1
 from omnimarket.nodes.node_pr_lifecycle_fix_effect.handlers.companion_outcome import (
     companion_outcome_for_fix_run,
 )
+from omnimarket.nodes.node_pr_lifecycle_fix_effect.handlers.handler_pr_lifecycle_fix import (
+    _NOT_DELEGATED,
+    HandlerPrLifecycleFix,
+)
 from omnimarket.nodes.node_pr_lifecycle_fix_effect.handlers.handler_pr_lifecycle_fix_runtime import (
     HandlerPrLifecycleFixRuntime,
 )
@@ -353,15 +357,85 @@ def _events(output: object) -> list[object]:
     return list(cast("Any", output).events)
 
 
+def _outcomes(output: object) -> list[ModelPrLandingCompanionOutcome]:
+    return [
+        cast("ModelPrLandingCompanionOutcome", event)
+        for event in _events(output)
+        if isinstance(event, ModelPrLandingCompanionOutcome)
+    ]
+
+
 @pytest.mark.unit
 class TestRuntimeHandlerEmitsTheOutcome:
     async def test_a_push_driven_command_is_answered_with_no_command_id(
         self, reporter: _Reporter
     ) -> None:
         output = await _runtime(_Adapter()).handle(_command(command_id=None))
-        outcome = cast("ModelPrLandingCompanionOutcome", _events(output)[1])
+        (outcome,) = _outcomes(output)
+        assert len(_events(output)) == 2
         assert outcome.command_id is None
         assert outcome.op is EnumPrLandingCompanionOp.DERIVE
+
+    @pytest.mark.parametrize(
+        ("reason", "kind"),
+        [
+            (_AUTHORED, EnumPrLandingCompanionOutcomeKind.MINTED),
+            ("skip:LEASE_HELD — busy", EnumPrLandingCompanionOutcomeKind.DECLINED),
+            (None, EnumPrLandingCompanionOutcomeKind.ERROR),
+        ],
+        ids=["minted", "declined", "error"],
+    )
+    async def test_one_command_yields_exactly_one_outcome_matching_the_marker(
+        self,
+        reporter: _Reporter,
+        monkeypatch: pytest.MonkeyPatch,
+        reason: str | None,
+        kind: EnumPrLandingCompanionOutcomeKind,
+    ) -> None:
+        """MINTED and DECLINED need a stubbed route: no real one returns them."""
+
+        async def _route(
+            _self: HandlerPrLifecycleFix, _command: ModelPrLifecycleFixCommand
+        ) -> tuple[str, object]:
+            if reason is None:
+                raise RuntimeError("boom")
+            return reason, _NOT_DELEGATED
+
+        monkeypatch.setattr(HandlerPrLifecycleFix, "_route", _route)
+
+        output = await _runtime(_Adapter()).handle(_command())
+
+        (outcome,) = _outcomes(output)
+        (marker,) = reporter.calls
+        assert outcome.kind is kind
+        assert marker["outcome"].value == kind.value
+        assert marker["head_sha"] == outcome.head_sha == _HEAD
+        assert outcome.command_id == "landing-cmd-1"
+
+    async def test_the_real_route_answers_once_with_an_error_and_cannot_mint(
+        self, reporter: _Reporter
+    ) -> None:
+        adapter = _Adapter()
+
+        output = await _runtime(adapter).handle(_command())
+
+        (outcome,) = _outcomes(output)
+        (marker,) = reporter.calls
+        assert outcome.kind is EnumPrLandingCompanionOutcomeKind.ERROR
+        assert "retired" in str(outcome.error_reason)
+        assert marker["outcome"].value == "ERROR"
+        assert adapter.ops == []
+
+    async def test_each_delivery_of_one_command_holds_exactly_one_outcome(
+        self, reporter: _Reporter
+    ) -> None:
+        runtime = _runtime(_Adapter())
+
+        outputs = [await runtime.handle(_command()) for _ in range(2)]
+
+        for output in outputs:
+            (outcome,) = _outcomes(output)
+            assert outcome.command_id == "landing-cmd-1"
 
     async def test_no_head_means_no_typed_outcome_but_the_marker_still_posts(
         self, reporter: _Reporter
@@ -378,6 +452,7 @@ class TestRuntimeHandlerEmitsTheOutcome:
             _command(block_reason=EnumPrBlockReason.CI_FAILURE, command_id=None)
         )
         assert [type(e) for e in _events(output)] == [ModelPrLifecycleFixResult]
+        assert _outcomes(output) == []
         assert reporter.calls == []
 
 

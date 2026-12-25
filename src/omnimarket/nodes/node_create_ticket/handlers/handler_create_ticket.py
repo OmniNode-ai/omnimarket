@@ -39,10 +39,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import os
 import re
 import subprocess
 import sys
+import time
+import urllib.error
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -53,6 +56,8 @@ import yaml
 from omnibase_infra.adapters.project_tracker.linear_graphql_project_tracker_adapter import (
     AdapterLinearGraphQLProjectTracker,
 )
+from omnibase_infra.errors import InfraRateLimitedError
+from omnibase_infra.handlers.done_write_receipt_guard import DoneWriteRefusedError
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.config.service_endpoints import service_endpoint_url
@@ -71,17 +76,24 @@ from omnimarket.handlers.ticket_guard_locator import (
     TicketGuardUnavailableError,
     locate_ticket_guard,
 )
+from omnimarket.handlers.ticket_read_batch_bound import read_batch_concurrency
+from omnimarket.handlers.ticket_write_admission import admitted_assignees
 from omnimarket.inference.secret_store_resolver import resolve_api_key_loop_safe
 from omnimarket.models.model_ticket_io import (
     EnumTicketOperation,
     ModelCreateTicketRequest,
     ModelCreateTicketResult,
+    ModelTicketBatchEntry,
+    ModelTicketChild,
+    ModelTicketSearchEntry,
+    ModelTicketStateTransition,
 )
 from omnimarket.models.secret_store.model_secret_resolution_error import (
     SecretResolutionError,
 )
 from omnimarket.nodes.contract_topics import contract_secret_ref
 from omnimarket.nodes.node_create_ticket.handlers.core_ticket_criteria import (
+    edit_criterion,
     insert_criterion,
 )
 from omnimarket.nodes.node_create_ticket.handlers.core_ticket_draft import (
@@ -106,6 +118,9 @@ _SEAM_INFRA = {"docker", "deploy", "k8s", "kubernetes", "infra", "compose"}
 _PARENT_RE = re.compile(r"^OMN-\d+$")
 
 _CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
+
+
+_LOG = logging.getLogger(__name__)
 
 
 def _contract_linear_graphql_url(contract_path: Path) -> str:
@@ -161,10 +176,61 @@ query($id: String!, $after: String) {
 }
 """
 
+_SEARCH_ISSUES_QUERY = """
+query SearchIssues($term: String!, $first: Int!, $filter: IssueFilter) {
+  searchIssues(term: $term, first: $first, filter: $filter) {
+    nodes {
+      identifier
+      title
+      url
+      state { name }
+      assignee { name }
+      parent { identifier }
+    }
+  }
+}
+"""
+
+_ISSUE_CHAIN_QUERY = """
+query GetIssueChain($identifier: String!) {
+  issue(id: $identifier) {
+    identifier
+    parent { identifier }
+    project { id name }
+  }
+}
+"""
+
+_ISSUE_STATE_HISTORY_QUERY = """
+query GetIssueStateHistory($identifier: String!, $after: String) {
+  issue(id: $identifier) {
+    history(first: 100, after: $after) {
+      pageInfo { hasNextPage endCursor }
+      nodes { createdAt actor { id } fromState { name type } toState { name type } }
+    }
+  }
+}
+"""
+
+_ISSUE_RELATIONS_QUERY = """
+query GetIssueRelations($identifier: String!) {
+  issue(id: $identifier) {
+    children(first: 100) {
+      pageInfo { hasNextPage }
+      nodes { identifier state { type } }
+    }
+    attachments(first: 50) {
+      pageInfo { hasNextPage }
+      nodes { url }
+    }
+  }
+}
+"""
+
 _ISSUE_TEAM_STATE_QUERY = """
 query GetIssueTeamState($identifier: String!, $name: String!) {
   issue(id: $identifier) {
-    team { states(filter: { name: { eq: $name } }) { nodes { id } } }
+    team { states(filter: { name: { eq: $name } }) { nodes { id type } } }
   }
 }
 """
@@ -426,10 +492,79 @@ class OpenIssueListerProtocol(Protocol):
     def open_issue_ids(self, project_id: str) -> list[str]: ...
 
 
+class TicketChainReaderProtocol(Protocol):
+    """Reads a ticket's parent and project (OMN-28009)."""
+
+    def read_chain(self, ticket_id: str) -> tuple[str, str, str]:
+        """``(parent identifier, project id, project name)``, each empty when none."""
+        ...
+
+
+class TicketSearcherProtocol(Protocol):
+    """Searches tickets by text with optional filters."""
+
+    def search_issues(
+        self,
+        query: str,
+        *,
+        team: str,
+        state: str,
+        parent: str,
+        assignee: str,
+        limit: int,
+    ) -> list[ModelTicketSearchEntry]: ...
+
+
+def search_filter(
+    *, team: str, state: str, parent: str, assignee: str
+) -> dict[str, object]:
+    """The Linear issue filter for a search: the team always, the others when given."""
+    out: dict[str, object] = {"team": {"name": {"eq": team}}}
+    if state.strip():
+        out["state"] = {"name": {"eqIgnoreCase": state.strip()}}
+    if parent.strip():
+        key, _, number = parent.strip().rpartition("-")
+        out["parent"] = {
+            "team": {"key": {"eq": key}},
+            "number": {"eq": int(number)},
+        }
+    if assignee.strip():
+        needle = assignee.strip()
+        out["assignee"] = {
+            "or": [
+                {"name": {"containsIgnoreCase": needle}},
+                {"displayName": {"containsIgnoreCase": needle}},
+            ]
+        }
+    return out
+
+
+class TicketHistoryReaderProtocol(Protocol):
+    """Reads one ticket's state transitions, oldest first."""
+
+    def read_state_history(
+        self, ticket_id: str
+    ) -> list[ModelTicketStateTransition]: ...
+
+
+@runtime_checkable
+class TicketRelationsReaderProtocol(Protocol):
+    def read_relations(
+        self, ticket_id: str
+    ) -> tuple[list[ModelTicketChild], list[str]]: ...
+
+
 class TicketStateResolverProtocol(Protocol):
     """Resolves a workflow state name to its Linear id for one ticket's team."""
 
     def resolve_state_id(self, ticket_id: str, state: str) -> str: ...
+
+
+@runtime_checkable
+class TicketStateTypeResolverProtocol(Protocol):
+    """A resolver that can also say which type a named state is (OMN-28270)."""
+
+    def resolve_state_type(self, ticket_id: str, state: str) -> str: ...
 
 
 def _sha256(text: str) -> str:
@@ -511,6 +646,16 @@ class LinearTicketClientProtocol(Protocol):
 # ---------------------------------------------------------------------------
 # Real Linear HTTP gateway (GraphQL)
 # ---------------------------------------------------------------------------
+
+
+_RATE_LIMITED = "rate_limited"
+
+
+def _is_rate_limit(exc: Exception) -> bool:
+    """A rate-limit answer, from the adapter or from the HTTP gateway's urllib transport."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code == 429
+    return isinstance(exc, InfraRateLimitedError)
 
 
 class _LinearGraphQLError(RuntimeError):
@@ -716,8 +861,129 @@ class LinearTicketHttpGateway:
                 return sorted(out)
             after = str(page["endCursor"])
 
+    def search_issues(
+        self,
+        query: str,
+        *,
+        team: str,
+        state: str,
+        parent: str,
+        assignee: str,
+        limit: int,
+    ) -> list[ModelTicketSearchEntry]:
+        """Tickets matching ``query`` in ``team``, any state unless ``state`` is given."""
+        data = self._post(
+            _SEARCH_ISSUES_QUERY,
+            {
+                "term": query.strip(),
+                "first": limit,
+                "filter": search_filter(
+                    team=team, state=state, parent=parent, assignee=assignee
+                ),
+            },
+        )
+        nodes = ((data.get("data") or {}).get("searchIssues") or {}).get("nodes") or []
+        return [
+            ModelTicketSearchEntry(
+                ticket_id=str(node["identifier"]),
+                title=str(node.get("title") or ""),
+                ticket_status=str((node.get("state") or {}).get("name") or ""),
+                assignee=str((node.get("assignee") or {}).get("name") or ""),
+                parent_id=str((node.get("parent") or {}).get("identifier") or ""),
+                ticket_url=str(node.get("url") or ""),
+            )
+            for node in nodes[:limit]
+        ]
+
+    def read_chain(self, ticket_id: str) -> tuple[str, str, str]:
+        """``(parent identifier, project id, project name)`` of ``ticket_id``, each empty when none.
+
+        Raises ``LookupError`` for a ticket Linear does not know, so an unknown ticket is never read as one with no parent.
+        """
+        data = self._post(_ISSUE_CHAIN_QUERY, {"identifier": ticket_id})
+        issue = (data.get("data") or {}).get("issue")
+        if not isinstance(issue, dict):
+            raise LookupError(f"{ticket_id} not found in the project tracker")
+        parent = issue.get("parent") or {}
+        project = issue.get("project") or {}
+        return (
+            str(parent.get("identifier") or ""),
+            str(project.get("id") or ""),
+            str(project.get("name") or ""),
+        )
+
+    def read_relations(
+        self, ticket_id: str
+    ) -> tuple[list[ModelTicketChild], list[str]]:
+        """``(children, attachment URLs)``; a truncated or missing page raises (OMN-28270)."""
+        data = self._post(_ISSUE_RELATIONS_QUERY, {"identifier": ticket_id})
+        issue = (data.get("data") or {}).get("issue") or {}
+        pages = [issue.get(name) for name in ("children", "attachments")]
+        if any(
+            not isinstance(page, dict) or page["pageInfo"]["hasNextPage"]
+            for page in pages
+        ):
+            raise LookupError(f"{ticket_id} children or attachments were not all read")
+        children, attachments = cast("list[dict[str, Any]]", pages)
+        return (
+            [
+                ModelTicketChild(
+                    ticket_id=node["identifier"], state_type=node["state"]["type"]
+                )
+                for node in children["nodes"]
+            ],
+            [str(node["url"]) for node in attachments["nodes"]],
+        )
+
+    def read_state_history(self, ticket_id: str) -> list[ModelTicketStateTransition]:
+        """Every state transition of ``ticket_id``, oldest first, over all history pages.
+
+        Linear's history also records changes that move no state (both states null); those are
+        not transitions. Anything that leaves the list possibly incomplete raises: an unknown
+        ticket, a missing page, a cursor that does not advance or a transition with one side.
+        """
+        transitions: list[ModelTicketStateTransition] = []
+        after: str | None = None
+        while True:
+            data = self._post(
+                _ISSUE_STATE_HISTORY_QUERY, {"identifier": ticket_id, "after": after}
+            )
+            issue = (data.get("data") or {}).get("issue")
+            history = issue.get("history") if isinstance(issue, dict) else None
+            if not isinstance(history, dict):
+                raise LookupError(f"{ticket_id} has no readable history")
+            for node in history["nodes"]:
+                before, moved_to = node["fromState"], node["toState"]
+                if before is None and moved_to is None:
+                    continue
+                if before is None or moved_to is None:
+                    raise LookupError(f"{ticket_id} has a transition with one state")
+                transitions.append(
+                    ModelTicketStateTransition(
+                        from_state=before["name"],
+                        from_type=before["type"],
+                        to_state=moved_to["name"],
+                        to_type=moved_to["type"],
+                        at=node["createdAt"],
+                        actor_id=str((node.get("actor") or {}).get("id") or ""),
+                    )
+                )
+            page = history["pageInfo"]
+            if not page["hasNextPage"]:
+                return sorted(transitions, key=lambda t: t.at)
+            if not page["endCursor"] or page["endCursor"] == after:
+                raise RuntimeError(f"{ticket_id} history cursor did not advance")
+            after = str(page["endCursor"])
+
     def resolve_state_id(self, ticket_id: str, state: str) -> str:
         """Return the id of workflow state ``state`` on ``ticket_id``'s own team."""
+        return str(self._team_state(ticket_id, state)["id"])
+
+    def resolve_state_type(self, ticket_id: str, state: str) -> str:
+        """Return the type (``completed``, ``started``, ...) of that same state."""
+        return str(self._team_state(ticket_id, state)["type"])
+
+    def _team_state(self, ticket_id: str, state: str) -> dict[str, Any]:
         data = self._post(
             _ISSUE_TEAM_STATE_QUERY, {"identifier": ticket_id, "name": state}
         )
@@ -727,7 +993,7 @@ class LinearTicketHttpGateway:
             raise RuntimeError(
                 f"Linear ticket {ticket_id!r} has no workflow state named {state!r}"
             )
-        return str(nodes[0]["id"])
+        return cast("dict[str, Any]", nodes[0])
 
 
 def linear_api_key() -> str:
@@ -810,6 +1076,62 @@ class HandlerCreateTicket:
             return cast(OpenIssueListerProtocol, self._injectable_client)
         return LinearTicketHttpGateway(self._linear_api_key())
 
+    def _get_searcher(self) -> TicketSearcherProtocol:
+        if self._injectable_client is not None and hasattr(
+            self._injectable_client, "search_issues"
+        ):
+            return cast(TicketSearcherProtocol, self._injectable_client)
+        return LinearTicketHttpGateway(self._linear_api_key())
+
+    def _get_chain_reader(self) -> TicketChainReaderProtocol:
+        if self._injectable_client is not None and hasattr(
+            self._injectable_client, "read_chain"
+        ):
+            return cast(TicketChainReaderProtocol, self._injectable_client)
+        if self._injectable_tracker is not None:
+            # The caller supplied the read transport and no chain reader: no live Linear call is made behind it.
+            raise RuntimeError("no chain reader is injected beside the tracker")
+        return LinearTicketHttpGateway(self._linear_api_key())
+
+    def _get_history_reader(self) -> TicketHistoryReaderProtocol:
+        if self._injectable_client is not None and hasattr(
+            self._injectable_client, "read_state_history"
+        ):
+            return cast(TicketHistoryReaderProtocol, self._injectable_client)
+        if self._injectable_tracker is not None:
+            # As for the chain: no live Linear call is made behind an injected read transport.
+            raise RuntimeError("no history reader is injected beside the tracker")
+        return LinearTicketHttpGateway(self._linear_api_key())
+
+    def _relations_of(
+        self, ticket_id: str
+    ) -> tuple[list[ModelTicketChild], list[str]] | None:
+        """Children and attachment URLs, or None when not read."""
+        try:
+            if isinstance(self._injectable_client, TicketRelationsReaderProtocol):
+                return self._injectable_client.read_relations(ticket_id)
+            if self._injectable_tracker is not None:
+                return None  # no live call behind an injected read transport
+            return LinearTicketHttpGateway(self._linear_api_key()).read_relations(
+                ticket_id
+            )
+        except Exception:
+            return None
+
+    def _writer_id(self) -> str:
+        """The actor this node's writes carry, or "" when it could not be read."""
+        try:
+            if self._injectable_principal_resolver is not None:
+                return self._injectable_principal_resolver()
+            viewer = getattr(self._injectable_client, "viewer_id", None)
+            if viewer is None:
+                if self._injectable_tracker is not None:
+                    return ""
+                viewer = LinearTicketHttpGateway(self._linear_api_key()).viewer_id
+            return str(viewer())
+        except Exception:
+            return ""
+
     def _get_state_resolver(self) -> TicketStateResolverProtocol:
         if self._injectable_state_resolver is not None:
             return self._injectable_state_resolver
@@ -863,14 +1185,23 @@ class HandlerCreateTicket:
         """Process one create, read or comment request."""
         if request.operation is EnumTicketOperation.READ:
             return self._read(request)
+        if request.operation is EnumTicketOperation.READ_BATCH:
+            return self._read_batch(request)
         if request.operation is EnumTicketOperation.COMMENT:
             return self._comment(request)
         if request.operation is EnumTicketOperation.LIST_OPEN:
             return self._list_open(request)
+        if request.operation is EnumTicketOperation.SEARCH:
+            return self._search(request)
         if request.operation is EnumTicketOperation.TRANSITION:
             return self._transition(request)
         if request.operation is EnumTicketOperation.APPEND_CRITERIA:
             return self._append_criteria(request)
+        if request.operation in (
+            EnumTicketOperation.REPLACE_CRITERION,
+            EnumTicketOperation.REMOVE_CRITERION,
+        ):
+            return self._edit_criterion(request)
         if request.operation in (
             EnumTicketOperation.CLEAR_PROJECT,
             EnumTicketOperation.REPAIR_PROJECT,
@@ -906,6 +1237,8 @@ class HandlerCreateTicket:
         assignee = str(getattr(issue, "assignee", "") or "").strip()
         principal = request.requesting_principal.strip()
         if not assignee or assignee == principal:
+            return None
+        if assignee.casefold() in admitted_assignees():
             return None
         return ModelCreateTicketResult(
             status="refused",
@@ -953,7 +1286,57 @@ class HandlerCreateTicket:
         if refusal is not None:
             return refusal
         digest = _sha256(str(getattr(before_issue, "description", "") or ""))
-        state_id = self._get_state_resolver().resolve_state_id(ticket_id, state)
+        resolver = self._get_state_resolver()
+        state_id = resolver.resolve_state_id(ticket_id, state)
+        if isinstance(resolver, TicketStateTypeResolverProtocol):
+            done = resolver.resolve_state_type(ticket_id, state) == "completed"
+        else:
+            done = state.casefold() == "done"
+
+        def moved(new_state: str, url: str) -> ModelCreateTicketResult:
+            return ModelCreateTicketResult(
+                status="transitioned",
+                operation=EnumTicketOperation.TRANSITION,
+                ticket_id=ticket_id,
+                ticket_url=url,
+                team=request.team,
+                ticket_status=new_state,
+                guard_path=decision.guard_path,
+                description_sha256_before=digest,
+                description_sha256_after=digest,
+            )
+
+        if done:
+            unconfirmed = self._write_done(
+                request,
+                prior=str(getattr(before_issue, "state", "") or ""),
+                state_id=state_id,
+                resolver=resolver,
+            )
+            if unconfirmed is None:
+                return moved(state, str(getattr(before_issue, "url", "") or ""))
+            return ModelCreateTicketResult(
+                status="refused",
+                operation=EnumTicketOperation.TRANSITION,
+                ticket_id=ticket_id,
+                team=request.team,
+                ok=False,
+                refusal=unconfirmed,
+                finding_codes=[unconfirmed],
+                description_sha256_before=digest,
+                description_sha256_after=digest,
+            )
+
+        issue = self._move_issue(ticket_id, state_id)
+        new_state = str(getattr(issue, "state", "") or "")
+        if not new_state:
+            raise RuntimeError(
+                f"node_create_ticket: Linear reported no state for {ticket_id} after "
+                "the update; refusing to report status='transitioned'."
+            )
+        return moved(new_state, str(getattr(issue, "url", "") or ""))
+
+    def _move_issue(self, ticket_id: str, state_id: str) -> Any:
         tracker = self._get_tracker()
 
         async def _move() -> Any:
@@ -962,24 +1345,97 @@ class HandlerCreateTicket:
             finally:
                 await tracker.close()
 
-        issue = _run_coroutine(_move)
-        new_state = str(getattr(issue, "state", "") or "")
-        if not new_state:
-            raise RuntimeError(
-                f"node_create_ticket: Linear reported no state for {ticket_id} after "
-                "the update; refusing to report status='transitioned'."
-            )
-        return ModelCreateTicketResult(
-            status="transitioned",
-            operation=EnumTicketOperation.TRANSITION,
-            ticket_id=ticket_id,
-            ticket_url=str(getattr(issue, "url", "") or ""),
-            team=request.team,
-            ticket_status=new_state,
-            guard_path=decision.guard_path,
-            description_sha256_before=digest,
-            description_sha256_after=digest,
+        return _run_coroutine(_move)
+
+    def _state_of(self, ticket_id: str) -> str | None:
+        """The ticket's state now, or None when it could not be read."""
+        try:
+            return str(self._read_issue(ticket_id).state or "") or None
+        except Exception:
+            return None
+
+    def _write_done(
+        self,
+        request: ModelCreateTicketRequest,
+        *,
+        prior: str,
+        state_id: str,
+        resolver: TicketStateResolverProtocol,
+    ) -> str | None:
+        """Write a Done and read it back; None when confirmed, else what happened (OMN-28270).
+
+        Confirmed means the ticket reads in the requested state and its history carries a
+        move into it that the read before the write did not have. An unconfirmed write is
+        restored once, and only while the ticket still reads as the write left it, so a
+        change made by someone in between stands and no restore can loop. A write whose
+        restore target or history could not be read first is not made.
+        """
+        ticket_id = str(request.ticket_id)
+        state = request.state.strip()
+        if prior.casefold() == state.casefold():
+            return "done_already_in_state"
+        before, _ = self._history_of(ticket_id)
+        if before is None:
+            return "done_history_unread"
+        if not prior:
+            return "done_prior_state_unread"
+        try:
+            prior_id = resolver.resolve_state_id(ticket_id, prior)
+        except Exception:
+            return "done_prior_state_unread"
+        try:
+            self._move_issue(ticket_id, state_id)
+        except DoneWriteRefusedError:
+            raise
+        except Exception as exc:
+            # The outcome is unknown, so the readback decides it. The type name alone.
+            _LOG.warning("done write raised (%s)", type(exc).__name__)
+        seen = {(t.at, t.to_state) for t in before}
+        current: str | None = None
+        for attempt in range(request.readback_attempts):
+            if attempt:
+                time.sleep(request.readback_delay_s)
+            current = self._state_of(ticket_id)
+            history, _ = self._history_of(ticket_id)
+            if (
+                current is not None
+                and current.casefold() == state.casefold()
+                and any(
+                    t.to_state.casefold() == state.casefold()
+                    and (t.at, t.to_state) not in seen
+                    for t in history or []
+                )
+            ):
+                return None
+        if current is None:
+            return "done_unconfirmed_state_unread"
+        if current.casefold() == prior.casefold():
+            return "done_unconfirmed_reads_prior_state"
+        if current.casefold() != state.casefold():
+            return "done_unconfirmed_left_as_changed"
+        try:
+            self._move_issue(ticket_id, prior_id)
+        except Exception as exc:
+            _LOG.warning("done restore raised (%s)", type(exc).__name__)
+        restored = (self._state_of(ticket_id) or "").casefold() == prior.casefold()
+        outcome = (
+            "done_unconfirmed_restored"
+            if restored
+            else "done_unconfirmed_restore_failed"
         )
+        try:
+            self._post_comment(
+                ticket_id,
+                f"The move to {state} could not be read back. "
+                + (
+                    f"The ticket is in {prior} again, its state before the write."
+                    if restored
+                    else f"Restoring {prior} could not be read back either: check this ticket."
+                ),
+            )
+        except Exception as exc:
+            _LOG.warning("done restore comment failed (%s)", type(exc).__name__)
+        return outcome
 
     def _append_criteria(
         self, request: ModelCreateTicketRequest
@@ -1046,6 +1502,72 @@ class HandlerCreateTicket:
             )
         return result("criteria_appended", after=written, added=added)
 
+    def _edit_criterion(
+        self, request: ModelCreateTicketRequest
+    ) -> ModelCreateTicketResult:
+        """Replace or remove the one criterion line named by its text (OMN-27663)."""
+        ticket_id = str(request.ticket_id)
+        operation = request.operation
+        removing = operation is EnumTicketOperation.REMOVE_CRITERION
+        replacement = None if removing else request.replacement_line
+        issue = self._read_issue(ticket_id)
+        refusal = self._assignee_refusal(request, issue)
+        if refusal is not None:
+            return refusal
+        current = str(issue.description or "")
+        before = _sha256(current)
+        status, updated = edit_criterion(current, request.criterion_line, replacement)
+
+        def result(
+            outcome: str,
+            codes: list[str] | None = None,
+            after: str | None = None,
+            added: list[str] | None = None,
+        ) -> ModelCreateTicketResult:
+            return ModelCreateTicketResult(
+                status=outcome,
+                operation=operation,
+                ticket_id=ticket_id,
+                team=request.team,
+                finding_codes=codes or [],
+                ok=outcome != "error",
+                description_sha256_before=before,
+                description_sha256_after=before if after is None else _sha256(after),
+                lines_added=added or [],
+                dry_run=request.dry_run,
+            )
+
+        if status == "missing":
+            return result("error", ["criterion_line_not_found"])
+        if status == "conflict":
+            return result("error", ["criterion_label_conflict"])
+        if status == "unchanged":
+            return result("criteria_unchanged")
+        added = _added_lines(current, updated)
+        if request.dry_run:
+            return result("dry_run", after=updated, added=added)
+        self._assert_lane_actor(operation.value)
+        tracker = self._get_tracker()
+
+        async def _write() -> Any:
+            try:
+                return await tracker.update_issue(ticket_id, {"description": updated})
+            finally:
+                await tracker.close()
+
+        written = str(getattr(_run_coroutine(_write), "description", "") or "")
+        # The named line has one copy fewer, and a replacement one copy more.
+        old, new = request.criterion_line, written.split("\n")
+        if new.count(old) != current.split("\n").count(old) - 1 or (
+            replacement is not None and replacement not in new
+        ):
+            raise RuntimeError(
+                f"node_create_ticket: Linear's readback of {ticket_id} does not show "
+                "the criterion edit; refusing to report it done."
+            )
+        outcome = "criterion_removed" if removing else "criterion_replaced"
+        return result(outcome, after=written, added=added)
+
     def _read(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
         ticket_id = str(request.ticket_id)
         tracker = self._get_tracker()
@@ -1057,6 +1579,9 @@ class HandlerCreateTicket:
                 await tracker.close()
 
         issue = _run_coroutine(_get)
+        chain = self._chain_of(str(issue.identifier))
+        history, history_unread_reason = self._history_of(str(issue.identifier))
+        relations = self._relations_of(str(issue.identifier))
         return ModelCreateTicketResult(
             status="read",
             operation=EnumTicketOperation.READ,
@@ -1066,9 +1591,141 @@ class HandlerCreateTicket:
             team=request.team,
             ticket_status=str(issue.state),
             assignee=str(getattr(issue, "assignee", "") or ""),
+            chain_read=chain is not None,
+            parent_id=chain[0] if chain else "",
+            project_id=chain[1] if chain else "",
+            project_name=chain[2] if chain else "",
+            relations_read=relations is not None,
+            children=relations[0] if relations else None,
+            attachment_urls=relations[1] if relations else None,
+            writer_id=self._writer_id(),
+            state_history_read=history is not None,
+            state_history=history,
+            state_history_unread_reason=history_unread_reason,
             description_body=str(issue.description or ""),
             description_sha256_before=_sha256(str(issue.description or "")),
             description_sha256_after=_sha256(str(issue.description or "")),
+        )
+
+    def _chain_of(self, ticket_id: str) -> tuple[str, str, str] | None:
+        """``(parent, project id, project name)`` of one ticket, or None when they could not be read.
+
+        A read that fails is None and never an empty chain: an empty parent says the ticket has none.
+        """
+        try:
+            return self._get_chain_reader().read_chain(ticket_id)
+        except Exception:
+            return None
+
+    def _history_of(
+        self, ticket_id: str
+    ) -> tuple[list[ModelTicketStateTransition] | None, str]:
+        """``(transitions, "")``, or ``(None, exception type name)`` when they were not read."""
+        try:
+            return self._get_history_reader().read_state_history(ticket_id), ""
+        except Exception as exc:
+            # The type name alone: exception text can carry adapter headers.
+            return None, type(exc).__name__
+
+    def _read_batch(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
+        """Read every requested ticket through one client; an unreadable one is marked unread.
+
+        Each ticket's parent and project are read beside its status (OMN-28009); a chain that could not be
+        read leaves the ticket read with ``chain_read`` False and the exception's type name.
+
+        The first rate-limit answer ends the batch's Linear calls: a ticket not yet read is marked
+        unread with ``rate_limited``, a chain not yet read likewise. At most
+        ``read_batch_concurrency`` tickets are read at once, so only those are already in flight then.
+        """
+        bound = read_batch_concurrency(_CONTRACT_PATH)
+        tracker = self._get_tracker()
+        ids = list(dict.fromkeys(request.ticket_ids))
+        rate_limited = False
+        chain_reader: TicketChainReaderProtocol | None = None
+        chain_setup_failure = ""
+        try:
+            chain_reader = self._get_chain_reader()
+        except Exception as exc:
+            chain_setup_failure = type(exc).__name__
+
+        async def _chain(
+            ticket_id: str,
+        ) -> tuple[tuple[str, str, str] | None, str]:
+            nonlocal rate_limited
+            if chain_reader is None:
+                return None, chain_setup_failure
+            if rate_limited:
+                return None, _RATE_LIMITED
+            try:
+                found = await asyncio.wait_for(
+                    asyncio.to_thread(chain_reader.read_chain, ticket_id),
+                    timeout=request.read_timeout_s,
+                )
+            except TimeoutError:
+                return None, "timeout"
+            except Exception as exc:
+                if _is_rate_limit(exc):
+                    rate_limited = True
+                    return None, _RATE_LIMITED
+                return None, type(exc).__name__
+            return found, ""
+
+        async def _one(ticket_id: str) -> ModelTicketBatchEntry:
+            nonlocal rate_limited
+            if rate_limited:
+                return ModelTicketBatchEntry(
+                    ticket_id=ticket_id, read=False, unread_reason=_RATE_LIMITED
+                )
+            try:
+                issue = await asyncio.wait_for(
+                    tracker.get_issue(ticket_id), timeout=request.read_timeout_s
+                )
+            except TimeoutError:
+                return ModelTicketBatchEntry(
+                    ticket_id=ticket_id, read=False, unread_reason="timeout"
+                )
+            except Exception as exc:
+                if _is_rate_limit(exc):
+                    rate_limited = True
+                    return ModelTicketBatchEntry(
+                        ticket_id=ticket_id, read=False, unread_reason=_RATE_LIMITED
+                    )
+                # The type name alone: exception text can carry adapter headers.
+                return ModelTicketBatchEntry(
+                    ticket_id=ticket_id, read=False, unread_reason=type(exc).__name__
+                )
+            chain, chain_failure = await _chain(ticket_id)
+            return ModelTicketBatchEntry(
+                ticket_id=ticket_id,
+                read=True,
+                ticket_status=str(issue.state),
+                assignee=str(getattr(issue, "assignee", "") or ""),
+                title=str(issue.title),
+                ticket_url=str(issue.url or ""),
+                chain_read=chain is not None,
+                chain_unread_reason=chain_failure,
+                parent_id=chain[0] if chain else "",
+                project_id=chain[1] if chain else "",
+                project_name=chain[2] if chain else "",
+            )
+
+        async def _all() -> list[ModelTicketBatchEntry]:
+            slots = asyncio.Semaphore(bound)
+
+            async def _bounded(ticket_id: str) -> ModelTicketBatchEntry:
+                async with slots:
+                    return await _one(ticket_id)
+
+            try:
+                return list(await asyncio.gather(*(_bounded(t) for t in ids)))
+            finally:
+                await tracker.close()
+
+        return ModelCreateTicketResult(
+            status="read_batch",
+            operation=EnumTicketOperation.READ_BATCH,
+            team=request.team,
+            batch=_run_coroutine(_all),
         )
 
     def _list_open(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
@@ -1081,6 +1738,34 @@ class HandlerCreateTicket:
             candidate_ids=sorted(ids),
         )
 
+    def _search(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
+        """Tickets whose text matches the query, in the request's team, with the filters applied."""
+        matches = self._get_searcher().search_issues(
+            request.query,
+            team=request.team,
+            state=request.state,
+            parent=request.parent or "",
+            assignee=request.assignee,
+            limit=request.limit,
+        )
+        return ModelCreateTicketResult(
+            status="searched",
+            operation=EnumTicketOperation.SEARCH,
+            team=request.team,
+            matches=matches,
+        )
+
+    def _post_comment(self, ticket_id: str, body: str) -> Any:
+        tracker = self._get_tracker()
+
+        async def _post() -> Any:
+            try:
+                return await tracker.add_comment(ticket_id, body)
+            finally:
+                await tracker.close()
+
+        return _run_coroutine(_post)
+
     def _comment(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
         ticket_id = str(request.ticket_id)
         if request.dry_run:
@@ -1092,15 +1777,7 @@ class HandlerCreateTicket:
                 dry_run=True,
             )
         self._assert_lane_actor("comment")
-        tracker = self._get_tracker()
-
-        async def _post() -> Any:
-            try:
-                return await tracker.add_comment(ticket_id, request.body)
-            finally:
-                await tracker.close()
-
-        comment = _run_coroutine(_post)
+        comment = self._post_comment(ticket_id, request.body)
         comment_id = str(getattr(comment, "id", "") or "")
         if not comment_id:
             raise RuntimeError(
@@ -1278,7 +1955,7 @@ class HandlerCreateTicket:
             is_seam_ticket=is_seam,
             interfaces_touched=interfaces,
             contract_completeness=contract_completeness,
-            description_body=description,
+            description_sha256_before=_sha256(""),
             description_sha256_after=_sha256(description),
             lines_added=description.split("\n") if description else [],
             dry_run=False,

@@ -12,12 +12,23 @@ from omnimarket.models.lab_alarm_delivery import (
     ModelLabAlarmDeliveryRequest,
     ModelLabAlarmDeliveryResult,
 )
+from omnimarket.models.model_repo_write_io import ModelRepoWriteRunner
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_chain_canary import (
     ModelCanaryRun,
 )
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_effects_held import (
     ModelEffectsGroupReading,
     ModelEscalationBrief,
+)
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_house_route_drift import (
+    ModelHouseRoute,
+    ModelLadderRung,
+)
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_idle_runner import (
+    ModelQueuedJobsReading,
+)
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_onex_dev_image_stale import (
+    ModelDevImageReadings,
 )
 
 
@@ -148,6 +159,60 @@ class ProtocolUnitStateSource(Protocol):
         ...
 
 
+class DevImageSourceUnreadableError(Exception):
+    """One of the dev image reads (workloads, registry, merge) failed or came back empty; ``source`` names which."""
+
+    def __init__(self, source: str, detail: str) -> None:
+        super().__init__(f"{source}: {detail}")
+        self.source = source
+        self.detail = detail
+
+
+class HygieneSourceUnreadableError(Exception):
+    """A host's hygiene evidence could not be read; ``host`` names the host, ``detail`` the cause."""
+
+    def __init__(self, host: str, detail: str) -> None:
+        super().__init__(f"{host}: {detail}")
+        self.host = host
+        self.detail = detail
+
+
+class ProtocolHygieneLastRunSource(Protocol):
+    def read(self, host: str) -> tuple[bool, int, int]:
+        """Read one host's evidence file mtime and the host clock; returns (missing, mtime, host_now).
+
+        When *missing* is True the evidence file does not exist and mtime is 0.
+        Raises HygieneSourceUnreadableError when the host cannot be reached.
+        """
+        ...
+
+
+class ProtocolDevImageSource(Protocol):
+    def read(self) -> ModelDevImageReadings:
+        """The running workloads, the registry tags and the newest merge time; raises DevImageSourceUnreadableError."""
+        ...
+
+
+class RunnersUnreadableError(Exception):
+    """The registered runners could not be listed: the write node did not answer or refused."""
+
+
+class QueuedJobsUnreadableError(Exception):
+    """A repository's queued jobs could not be read through the gateway."""
+
+
+class ProtocolRunnerReader(Protocol):
+    def read(self, repository: str) -> tuple[ModelRepoWriteRunner, ...]:
+        """Every runner of the repository's organization; raises RunnersUnreadableError."""
+        ...
+
+
+class ProtocolQueuedJobReader(Protocol):
+    def read(self, repository: str) -> ModelQueuedJobsReading:
+        """The queued jobs of one repository; raises QueuedJobsUnreadableError."""
+        ...
+
+
 class CanaryRunsUnreadableError(Exception):
     """The canary workflow's runs could not be read: the gateway did not answer or answered something untyped."""
 
@@ -178,6 +243,26 @@ class ProtocolProjectionNewestReader(Protocol):
         ...
 
 
+class HandoffRowsUnreadableError(Exception):
+    """The ledger rows the handoff-refusal condition reads could not be read whole."""
+
+
+class OpenPrsUnreadableError(Exception):
+    """A repository's open pull requests could not be listed whole."""
+
+
+class ProtocolHandoffRowReader(Protocol):
+    def read(self, since: datetime) -> tuple[str, ...]:
+        """The first line of every MSG, ACK and CLAIM row since ``since``; raises HandoffRowsUnreadableError."""
+        ...
+
+
+class ProtocolOpenPrReader(Protocol):
+    def open_numbers(self, repository: str) -> frozenset[int]:
+        """The open pull request numbers of ``owner/name``; raises OpenPrsUnreadableError."""
+        ...
+
+
 class ContainerUnreadableError(Exception):
     """Docker could not answer, the container is absent, or the answer is not ``<int> <status>``."""
 
@@ -199,6 +284,68 @@ class ProtocolContainerRestartReader(Protocol):
 
     def crash_line(self, container: str, timeout: float) -> str:
         """The last crash line in the container's logs (a fault, abort or assert), or an empty string when none is found."""
+        ...
+
+
+class JobsUnreadableError(Exception):
+    """The cluster could not answer for a namespace, or the answer is not a Kubernetes Job list."""
+
+
+class ProtocolJobReader(Protocol):
+    def read(self, namespace: str, timeout: float) -> str:
+        """The namespace's Jobs as one ``kubectl get jobs -o json`` document, or raise JobsUnreadableError."""
+        ...
+
+    def read_cronjob(self, namespace: str, cronjob: str, timeout: float) -> str:
+        """One CronJob as ``kubectl get cronjob -o json``; empty when it does not exist, or raise JobsUnreadableError."""
+        ...
+
+
+class K3sDatastoreUnreadableError(Exception):
+    """The server's journal or database size could not be read; the message names the cause."""
+
+
+class ProtocolK3sDatastoreReader(Protocol):
+    def read_compaction_journal(self, window_seconds: float, timeout: float) -> str:
+        """The compaction lines of the server's journal inside the window, or raise K3sDatastoreUnreadableError."""
+        ...
+
+    def unit_logged(self, window_seconds: float, timeout: float) -> bool:
+        """Whether the server's unit wrote anything inside the window, or raise K3sDatastoreUnreadableError."""
+        ...
+
+    def read_database_bytes(self, timeout: float) -> int:
+        """The size of the database file, or raise K3sDatastoreUnreadableError."""
+        ...
+
+
+class HouseRouteRowsUnreadableError(Exception):
+    """The house routing rows could not be read, or the answer is not a list of rows."""
+
+
+class RouteLadderUnreadableError(Exception):
+    """The delegation routing overlay could not be read."""
+
+
+class ServedModelsUnreadableError(Exception):
+    """A model server did not answer with the models it serves."""
+
+
+class ProtocolHouseRouteRowReader(Protocol):
+    def read(self) -> tuple[ModelHouseRoute, ...]:
+        """The house rows of the routing overlay table, or raise HouseRouteRowsUnreadableError."""
+        ...
+
+
+class ProtocolRouteLadderReader(Protocol):
+    def read(self) -> tuple[ModelLadderRung, ...]:
+        """The delegation ladder's addresses and declared models, or raise RouteLadderUnreadableError."""
+        ...
+
+
+class ProtocolServedModelReader(Protocol):
+    def read(self, base_url: str, timeout: float) -> tuple[str, ...]:
+        """The model ids served at ``base_url``, or raise ServedModelsUnreadableError."""
         ...
 
 
@@ -276,16 +423,23 @@ __all__ = [
     "CanaryRunsUnreadableError",
     "CensusUnreadableError",
     "ContainerUnreadableError",
+    "DevImageSourceUnreadableError",
     "EffectsGroupReadError",
     "GroupNeverCommittedError",
     "GroupUnreadableError",
+    "HandoffRowsUnreadableError",
     "HeartbeatUnreadableError",
+    "HouseRouteRowsUnreadableError",
+    "HygieneSourceUnreadableError",
+    "JobsUnreadableError",
+    "K3sDatastoreUnreadableError",
     "LaneDispatchError",
     "LedgerUnreadableError",
     "ListenerRefusedError",
     "ListenerUnresolvableError",
     "ManifestUnreachableError",
     "ManifestUnreadableError",
+    "OpenPrsUnreadableError",
     "ProjectionUnreadableError",
     "ProtocolAlarmDelivery",
     "ProtocolCanaryRunSource",
@@ -293,30 +447,45 @@ __all__ = [
     "ProtocolCensusSource",
     "ProtocolContainerRestartReader",
     "ProtocolDeliveredShaSource",
+    "ProtocolDevImageSource",
     "ProtocolDigestStore",
     "ProtocolEffectsGroupReader",
     "ProtocolGroupLagReader",
     "ProtocolGrowthStreakStore",
+    "ProtocolHandoffRowReader",
     "ProtocolHeartbeatSource",
     "ProtocolHeldStateStore",
+    "ProtocolHouseRouteRowReader",
+    "ProtocolHygieneLastRunSource",
+    "ProtocolJobReader",
+    "ProtocolK3sDatastoreReader",
     "ProtocolLabPassReceiptSource",
     "ProtocolLaneDispatcher",
     "ProtocolLedgerNewestReader",
     "ProtocolListenerProbe",
     "ProtocolManifestCache",
     "ProtocolManifestSource",
+    "ProtocolOpenPrReader",
     "ProtocolProjectionNewestReader",
+    "ProtocolQueuedJobReader",
     "ProtocolRestartBoundSource",
+    "ProtocolRouteLadderReader",
     "ProtocolRunRecordReader",
     "ProtocolRunRecordStore",
+    "ProtocolRunnerReader",
     "ProtocolSampleStore",
+    "ProtocolServedModelReader",
     "ProtocolUnitStateSource",
+    "QueuedJobsUnreadableError",
     "ReceiptAbsentError",
     "ReceiptMalformedError",
     "ReceiptSurfaceUnreadableError",
     "RestartBoundsUnreadableError",
+    "RouteLadderUnreadableError",
     "RunRecordUnreadableError",
     "RunRecordUnwritableError",
+    "RunnersUnreadableError",
+    "ServedModelsUnreadableError",
     "ShaUnresolvedError",
     "UnitStateUnreadableError",
 ]

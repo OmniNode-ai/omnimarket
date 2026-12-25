@@ -1,0 +1,81 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-28273"
+title: "The ticket closer that runs asks the decision node before it sets Done, with facts read live"
+summary: >-
+  The sprint closer asks node_dod_closeout_sweep_compute before any Done, with the facts read live: ticket children,
+  attachments and history from the ticket node, pull request state from the watcher, merges from the clones. The
+  exclusion list and the verdict a reopened Done rested on each have one stored source. A refusal, an error, no answer
+  or an unread fact holds the ticket and names itself. The replay over real tickets is a separate criterion.
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28273-asks-decision"
+    statement: "Done is sent only when the decision node answered that the ticket may close."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: the sprint closer sends Done only when `node_dod_closeout_sweep_compute` answered that the ticket may close, and a refusal, an error or no answer from it holds the ticket with the reason named -- falsifier: uv run pytest tests/nodes/node_sprint_closer_effect -k asks_decision_node -v in omnimarket, with one case per refusal rule of OMN-28270, failing at the merge base"
+  - id: "req-omn28273-live-facts"
+    statement: "The facts come from live reads and an unread one arrives unread."
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: the facts are gathered from live reads (ticket children, attachments and history from the ticket node, pull request state from the watcher) and a fact that could not be read reaches the decision as unread, never as empty or allowed -- falsifier: uv run pytest tests/chains -k closer_facts_from_reads -v in omnimarket, with one case per unread source"
+  - id: "req-omn28273-stored-facts"
+    statement: "The exclusion list and the reopened verdict each have one stored source."
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: the exclusion list and the verdict a person reopened each have one named stored source that the closer reads, and an unread source holds the ticket -- falsifier: uv run pytest tests/chains -k closer_stored_facts -v in omnimarket"
+evidence_requirements:
+  - kind: tests
+    description: "The tests of this change."
+    command: "uv run pytest tests/nodes/node_sprint_closer_effect tests/chains/sprint_closer_facts -q --no-cov"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28273-asks-decision"
+    description: "Done is sent only when the decision node answered that the ticket may close."
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_sprint_closer_effect -k asks_decision_node -q --no-cov"
+        cwd: "."
+  - id: "dod-omn28273-live-facts"
+    description: "The facts come from live reads and an unread one arrives unread."
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/chains/sprint_closer_facts -k closer_facts_from_reads -q --no-cov"
+        cwd: "."
+  - id: "dod-omn28273-stored-facts"
+    description: "The exclusion list and the reopened verdict each have one stored source."
+    source: "manual"
+    binds_ac: ["AC3"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/chains/sprint_closer_facts -k closer_stored_facts -q --no-cov"
+        cwd: "."
+  - id: "dod-omn28273-deploy-head-content"
+    description: >-
+      Deploy-gate evidence: a handler changes and no topic, migration or image is added. The sprint closer's sources
+      at the checked-out head wire the closeout decision, read from GitHub at that sha; the base does not.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "bash -o pipefail -c 'gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_sprint_closer_effect/handlers/sprint_closer_sources.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -F \"closeout = CloseoutDecision(\"'"
+        cwd: "."
+  - id: "dod-omn28273-integration-proof"
+    description: "On a lab host, at the pushed sha, the closer's tests and chains pass."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28273 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_sprint_closer_effect tests/chains/sprint_closer_facts -q --no-cov"
+        cwd: "."

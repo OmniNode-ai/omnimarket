@@ -29,7 +29,6 @@ from omnimarket.models.floor_17a.model_mvp_launch_reads import (
     ModelMvpSourceRead,
 )
 from omnimarket.models.model_source_read_cache import (
-    EnumSourceCacheOutcome,
     ModelSourceCacheKey,
 )
 from omnimarket.nodes.node_source_read_cache_effect.handlers.cached_source_reader import (
@@ -39,8 +38,12 @@ from omnimarket.nodes.node_source_read_cache_effect.handlers.repo_revision impor
     cached_repo_head,
 )
 from omnimarket.nodes.node_source_read_cache_effect.handlers.schedule_revision import (
-    SLOT_STAMP,
     schedule_slot,
+)
+from omnimarket.nodes.node_source_read_cache_effect.handlers.slot_read import (
+    SlotReadShape,
+    declared_runtime_int,
+    read_through_slot,
 )
 
 # Runs a command and returns (exit code, stdout, stderr). The tests replace it.
@@ -114,6 +117,16 @@ def is_missing_workflow(read: ModelMvpSourceRead) -> bool:
 
 def _encode_read(read: ModelMvpSourceRead) -> str:
     return read.model_dump_json()
+
+
+# How the shared slot read judges, stamps and marks a producer workflow's list.
+_LIST_SHAPE: SlotReadShape[ModelMvpSourceRead] = SlotReadShape(
+    is_current=list_is_current,
+    is_storable=lambda read: read.error is None,
+    read_time=lambda read: read.read_at,
+    mark_pending=lambda read: read.model_copy(update={"pending": True}),
+    stamp=lambda read, at: read.model_copy(update={"read_at": at}),
+)
 
 
 def _run_from(raw: Mapping[str, Any]) -> ModelMvpRun:
@@ -288,6 +301,7 @@ def refresh(
                 absent_key,
                 ModelMvpSourceRead.model_validate_json,
                 usable=is_missing_workflow,
+                absent=True,
             )
             if remembered is not None:
                 result[key] = remembered.model_copy(update={"read_at": clock()})
@@ -303,29 +317,19 @@ def refresh(
                 cache.store(absent_key, result[key], _encode_read)
             continue
 
-        def current(read: ModelMvpSourceRead, slot: datetime = slot) -> bool:
-            return list_is_current(read, slot)
-
-        listed, outcome = cache.read(
-            ModelSourceCacheKey(
-                source_id=f"mvp-runs:{repo}:{workflow}",
-                params_digest=ModelSourceCacheKey.digest(
-                    {"limit": limit, "events": list(events)}
-                ),
-                revision=slot.strftime(SLOT_STAMP),
-            ),
-            fetch,
-            _encode_read,
-            ModelMvpSourceRead.model_validate_json,
-            usable=current,
-            store_if=current,
+        listed = read_through_slot(
+            cache,
+            source_id=f"mvp-runs:{repo}:{workflow}",
+            params={"limit": limit, "events": list(events)},
+            slot=slot,
+            fetch=fetch,
+            encode=_encode_read,
+            decode=ModelMvpSourceRead.model_validate_json,
+            shape=_LIST_SHAPE,
+            now=clock,
+            recheck_seconds=declared_runtime_int("pending_recheck_seconds"),
         )
-        # A hit is current by its key (the same slot, nothing running, the slot's run seen): it carries this cycle's read time.
-        result[key] = (
-            listed.model_copy(update={"read_at": clock()})
-            if outcome == EnumSourceCacheOutcome.HIT
-            else listed
-        )
+        result[key] = listed
         if cache is not None and absent_key is not None and is_missing_workflow(listed):
             cache.store(absent_key, listed, _encode_read)
     record = ModelMvpReads(

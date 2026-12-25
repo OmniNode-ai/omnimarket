@@ -7,7 +7,7 @@ summary: >-
   omnimarket runs omnibase_core's handler-di-gate as a pre-commit hook and as a ci.yml step, with a per-file
   baseline of today's findings that can only shrink. AC1 and AC2 are delivered by the core change and are not
   delivered here.
-delivers: ["AC3"]
+delivers: ["AC3", "AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -19,6 +19,17 @@ requirements:
     acceptance:
       - id: "AC3"
         statement: "AC3: omnimarket runs the check on every change with a list of today's cases that can only shrink -- falsifier: a change adding one new self-built handler to omnimarket passes its checks"
+  - id: "req-omn27602-script-callers"
+    statement: >-
+      Apply the same handler rule to the repaired script and benchmark callers. Preserve the
+      historical R6-03 input as text for both the prompt builder and scorer.
+    acceptance:
+      - id: "AC4"
+        statement: >-
+          AC4: the 15 script and benchmark modules pass the pinned handler check with an empty
+          baseline. The frozen R6-03 test is served byte for byte under its original logical
+          name without a Python module at that path. Falsifier: restore a self-built handler
+          in a checked caller or change the fixture bytes and the shipped tests fail.
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -34,6 +45,19 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/test_handler_di_gate_wiring_omn27602.py -q --no-cov"
         cwd: "."
+  - id: "dod-omn27602-baseline-names-existing-files"
+    description: >-
+      The baseline is shrink-only and keys files by path, so a node rename that leaves an entry behind makes the moved
+      file read as a new finding and fails the gate for every open change. The red-first test fails when an entry names
+      a file that does not exist. It is absent at the merge base (the selector matches no test and pytest exits 5) and
+      fails at the commit that adds only the test, while the stale baseline lines still name node_baseline_capture.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/test_handler_di_gate_wiring_omn27602.py -k names_only_files_that_exist -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn27602-integration-proof"
     description: >-
       On a lab host, at the pushed sha, the handler dependency injection wiring tests run through the lab work unit
@@ -44,4 +68,16 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27602 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_handler_di_gate_wiring_omn27602.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27602-script-callers"
+    description: >-
+      Check the 15 real modules with the hook's Core pin and no allowances, then compare the
+      R6-03 prompt to the committed bundle and the scorer input to the original SHA-256.
+      The merge base constructs handlers in these callers and stores the fixture as Python.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/test_handler_di_gate_wiring_omn27602.py -k test_shipped_ -q --no-cov -n 0 -p no:randomly"
         cwd: "."

@@ -49,6 +49,14 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_lab_fill_effect/test_lab_fill_integration_rows_store_omn27693.py -k lab_fill_recorded_refusal_integration_rows -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
+  - id: "dod-omn27693-rows-topic-guard"
+    description: "The settings overlay refuses integration_rows.topic floor-integration.v1 and accepts floor-integration-rows.v1 at the head."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_effect/test_lab_fill_integration_rows_store_omn27693.py -k topic_is_the_rows_topic -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
   - id: "dod-omn27693-deploy-probe"
     description: "Deploy probe: the lab-fill tick at the checked-out commit carries load_lab_fill_overlay, which the merge base does not."
     source: "manual"

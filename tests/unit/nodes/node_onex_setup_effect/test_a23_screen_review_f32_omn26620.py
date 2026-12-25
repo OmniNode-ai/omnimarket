@@ -35,6 +35,8 @@ import io
 import pytest
 from rich.console import Console
 
+from omnimarket.models.model_local_server import ModelFoundServer
+from omnimarket.nodes.node_model_setup_effect.handlers import local_server_search
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_shell import Panel
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import ModelTuiSelection
@@ -197,8 +199,20 @@ async def test_a_dialog_stands_on_the_dimmed_page_with_a_margin(
 # P1, P2 ---------------------------------------------------------------------
 
 
-async def test_a_list_longer_than_its_panel_says_more_are_below() -> None:
-    """P1: nine providers to add at 80x24, the panel shows a few."""
+async def test_a_list_longer_than_its_panel_says_more_are_below(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P1: more to add at 80x24 than the panel can show.
+
+    Amended 2026-12-23 (OMN-26620 AC190, AC192): the ten providers fit now, with four
+    model servers of this computer before them too, so eight stand there."""
+    found = tuple(
+        ModelFoundServer(
+            name=f"Server {n}", base_url=f"http://127.0.0.1:900{n}", models=("m",)
+        )
+        for n in range(8)
+    )
+    monkeypatch.setattr(local_server_search, "find_local_servers", lambda **_: found)
     the_app = app(chosen=_empty, reading=no_usage)
     async with the_app.run_test(size=SMALL) as pilot:
         await _open(pilot, "config")
