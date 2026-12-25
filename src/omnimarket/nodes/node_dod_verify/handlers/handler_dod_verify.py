@@ -98,6 +98,16 @@ DURABLE_GATE_VERDICT_CHECKS: tuple[EnumDurableEvidenceCheck, ...] = (
 )
 
 
+_GATE_READ_FAULTS: Final = {
+    EnumDodVerifyUnresolvedCause.CHECK_RUN_READ_FAILED: (
+        EnumEvidenceUnverifiableCause.CHECK_RUN_READ_FAILED
+    ),
+    EnumDodVerifyUnresolvedCause.TICKET_UNAVAILABLE: (
+        EnumEvidenceUnverifiableCause.TICKET_UNAVAILABLE
+    ),
+}
+
+
 def durable_gate_check_results(
     gate_run: ModelDurableEvidenceGateRun,
 ) -> list[ModelEvidenceCheckResult]:
@@ -107,10 +117,17 @@ def durable_gate_check_results(
         if check.check not in DURABLE_GATE_VERDICT_CHECKS:
             continue
         message = check.message
-        if not check.passed and gate_run.ticket_read_detail:
+        if (
+            not check.passed
+            and gate_run.ticket_read_detail
+            and check.unresolved_cause
+            is not EnumDodVerifyUnresolvedCause.TICKET_UNAVAILABLE
+        ):
             message = f"{message} (ticket unreadable: {gate_run.ticket_read_detail})"
-        read_fault = not check.passed and check.unresolved_cause is (
-            EnumDodVerifyUnresolvedCause.CHECK_RUN_READ_FAILED
+        read_fault = (
+            None
+            if check.passed or check.unresolved_cause is None
+            else _GATE_READ_FAULTS.get(check.unresolved_cause)
         )
         results.append(
             ModelEvidenceCheckResult(
@@ -123,11 +140,7 @@ def durable_gate_check_results(
                     if read_fault
                     else EnumEvidenceCheckStatus.FAILED
                 ),
-                unverifiable_cause=(
-                    EnumEvidenceUnverifiableCause.CHECK_RUN_READ_FAILED
-                    if read_fault
-                    else None
-                ),
+                unverifiable_cause=read_fault,
                 message=message,
             )
         )
@@ -401,6 +414,11 @@ class HandlerDodVerify:
             if r.unverifiable_cause
             is EnumEvidenceUnverifiableCause.CHECK_RUN_READ_FAILED
         ]
+        ticket_read_faults = [
+            r
+            for r in unverifiable
+            if r.unverifiable_cause is EnumEvidenceUnverifiableCause.TICKET_UNAVAILABLE
+        ]
         # OMN-15391: executed, exited 0, and its exit status cannot depend on
         # the product change — a bare ``gh pr view`` (green for every PR on
         # GitHub) or a ticket-independent foreign suite. It is provenance, and
@@ -493,6 +511,12 @@ class HandlerDodVerify:
             overall = EnumDodVerifyStatus.UNRESOLVED
             unresolved_cause = EnumDodVerifyUnresolvedCause.CHECK_RUN_READ_FAILED
             lookup_failure_code = lookup_failure_code or check_read_faults[0].message
+        elif ticket_read_faults and failed == 0:
+            # OMN-28325. Where causes meet: the criteria read above wins (it
+            # voids every result), then a check-run fault (retry eligible), then
+            # this one. A check that really failed wins over both gate faults.
+            overall = EnumDodVerifyStatus.UNRESOLVED
+            unresolved_cause = EnumDodVerifyUnresolvedCause.TICKET_UNAVAILABLE
         elif lookup_failure_cause is not None and verified == 0:
             # OMN-17022 (off-rails A15). The run could not resolve the PR or
             # repo binding its checks are written against, and NOTHING verified.
@@ -717,6 +741,13 @@ class HandlerDodVerify:
                 "run are reported SKIPPED and are not counted as passed; this is "
                 "not a verdict about the work. The closeout sweep, which has no "
                 "dispatch deadline, verifies them."
+            )
+        elif unresolved_cause is EnumDodVerifyUnresolvedCause.TICKET_UNAVAILABLE and (
+            criteria_check is None or not criteria_check.unavailable_reason
+        ):
+            error_message = (
+                f"VERIFICATION_UNRESOLVED: {unresolved_cause.value} — "
+                f"{ticket_read_faults[0].message}"
             )
         elif unresolved_cause is EnumDodVerifyUnresolvedCause.TICKET_UNAVAILABLE:
             error_message = (
