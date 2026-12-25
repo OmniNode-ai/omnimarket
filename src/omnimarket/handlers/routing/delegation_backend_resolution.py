@@ -685,6 +685,22 @@ def _select_backend_by_id(
     return None
 
 
+def read_backend_row_reasoning_effort(backend_ref: str) -> str | None:
+    """The ``reasoning_effort`` of one backend row, or ``None`` when it declares none.
+
+    OMN-18925. For a caller that holds a routing decision and no resolved backend,
+    which is the bus dispatch path: the rows come from the same merge the local
+    dispatch path reads. A decision naming no row reads nothing.
+    """
+    if not backend_ref:
+        return None
+    for backend in load_bifrost_backends(announce=False):
+        if backend.get("backend_id") == backend_ref:
+            effort = backend.get("reasoning_effort")
+            return None if effort is None else str(effort)
+    return None
+
+
 def describe_model_name_source(
     model_id: str,
     endpoint_url: str,

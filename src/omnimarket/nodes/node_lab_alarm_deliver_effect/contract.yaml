@@ -145,3 +145,9 @@ delivery_binding:
 metadata:
   ticket: OMN-23906
   transport_type: kafka
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run can post the same alarm message to Slack again: the post has no key and the posted mark is saved once, at the end."

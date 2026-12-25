@@ -148,6 +148,13 @@ projection_api:
   # OMN-28236: the writer is deployed and materializes the table, so the read is served; without this the API answers 503
   # not_yet_bus_backed.
   bus_backed: true
+  # OMN-28387: exposure-reader-coverage (omnibase_infra) knows omnidash components, omnidash local pages and status page
+  # slots as readers. The change that makes it read the factory floor page, or adds one of those, deletes both keys.
+  consumers: none
+  consumers_reason: >-
+    The messages view of the factory floor page reads this exposure
+    (node_factory_floor_publish_effect, page/floor/index.html). No omnidash
+    component, omnidash local page or typed status-page reader does.
   key_columns:
     - "source_partition"
     - "source_offset"
