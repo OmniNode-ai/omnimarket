@@ -13,6 +13,7 @@ import yaml
 from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory
 from omnibase_infra.enums import EnumDispatchStatus
 from omnibase_infra.models.dispatch.model_dispatch_result import ModelDispatchResult
+from omnibase_infra.models.model_node_identity import ModelNodeIdentity
 from omnibase_infra.runtime.event_bus_subcontract_wiring import (
     load_event_bus_subcontract,
     load_published_events_map,
@@ -178,3 +179,89 @@ async def test_legacy_default_profile_keeps_delegation_orchestration_ownership()
 
     assert result.success
     assert "dispatch_engine not available" in result.message
+
+
+class _TopicRecordingEventBus(EventBusInmemory):
+    """In-memory bus that records the topic of each subscribe call."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.subscribed_topics: list[str] = []
+
+    async def subscribe(self, topic: str, *args: object, **kwargs: object) -> object:
+        self.subscribed_topics.append(topic)
+        return await super().subscribe(topic, *args, **kwargs)
+
+
+async def _start_under_selection(
+    monkeypatch: pytest.MonkeyPatch, **env: str
+) -> tuple[bool, list[str]]:
+    for name in (
+        "ONEX_RUNTIME_NODE_SELECTION",
+        "ONEX_RUNTIME_NODE_EXCLUSION",
+        "ONEX_ACTIVE_RUNTIME_PACKAGES",
+        "ONEX_RUNTIME_LANE",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+
+    bus = _TopicRecordingEventBus()
+    await bus.start()
+    config = _plugin_config()
+    config.event_bus = bus
+    config.dispatch_engine = RecordingDispatchEngine()
+    config.node_identity = ModelNodeIdentity(
+        env="local",
+        service="omnimarket",
+        node_name="runtime_config",
+        version="1.0.0",
+    )
+    config.container.service_registry = None
+    plugin = PluginDelegation()
+    plugin._handler_wiring_succeeded = True
+    plugin._dispatcher_wiring_succeeded = True
+
+    result = await plugin.start_consumers(config)
+    await plugin.shutdown(config)
+    await bus.close()
+    return result.success, bus.subscribed_topics
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"ONEX_RUNTIME_NODE_SELECTION": "node_a,node_b"},
+        {"ONEX_RUNTIME_NODE_EXCLUSION": "node_delegation_orchestrator"},
+    ],
+    ids=["selection_omits_orchestrator", "exclusion_names_orchestrator"],
+)
+async def test_plugin_selection_without_orchestrator_subscribes_nothing(
+    monkeypatch: pytest.MonkeyPatch, env: dict[str, str]
+) -> None:
+    success, topics = await _start_under_selection(monkeypatch, **env)
+
+    assert success
+    assert topics == []
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "env",
+    [{}, {"ONEX_RUNTIME_NODE_SELECTION": "node_a,node_delegation_orchestrator"}],
+    ids=["selection_unset", "selection_names_orchestrator"],
+)
+async def test_plugin_selection_with_orchestrator_subscribes_contract_topics(
+    monkeypatch: pytest.MonkeyPatch, env: dict[str, str]
+) -> None:
+    subcontract = load_event_bus_subcontract(_CONTRACT_PATH)
+    assert subcontract is not None
+    assert subcontract.subscribe_topics
+
+    success, topics = await _start_under_selection(monkeypatch, **env)
+
+    assert success
+    assert len(topics) == len(subcontract.subscribe_topics)

@@ -19,6 +19,8 @@ cause and reads the settings again at most once in 60 seconds (OMN-28229). It ne
 
 The runtime's shared tick arrives every second, so the contract-built handler scans once per the settings'
 ``scan_interval_seconds`` of tick time; the ticks between return nothing and read neither GitHub nor the ledger (OMN-28211).
+The same interval must also have passed on this process's monotonic clock: a consumer behind on the tick topic reads hours
+of tick time in minutes, and without this it scanned at the speed it consumed (OMN-28211).
 
 A tick with no ledger route cannot scan. It returns every watched check as unread with the missing setting named, and hands
 one alarm that says the scan cannot run to the same delivery path; the next tick that reads the ledger ends that episode.
@@ -36,6 +38,7 @@ import yaml
 from pydantic import BaseModel
 
 from omnimarket.config.state_root import resolve_onex_state_root
+from omnimarket.handlers.delegation_model_failure_share import describe, over_bound
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.handlers.schedule_gate import REFUSED_DECLARATION_RETRY_SECONDS
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
@@ -73,6 +76,7 @@ from omnimarket.nodes.node_delegation_check_transition_effect.protocols import (
     ProbeRunsUnreadableError,
     ProtocolChangeSource,
     ProtocolLiveClaims,
+    ProtocolModelFailureSource,
     ProtocolProbeRunSource,
     ProtocolRegressionPublisher,
     ProtocolSeenStore,
@@ -165,7 +169,9 @@ class RegressionScan:
         publisher: ProtocolRegressionPublisher,
         topics: dict[str, str] | None = None,
         ends_refusal: bool = False,
+        model_failures: ProtocolModelFailureSource | None = None,
     ) -> None:
+        self._model_failures = model_failures
         #: True when this scan read the ledger route the runtime uses, so it ends a refused scan episode.
         self._ends_refusal = ends_refusal
         self._settings = settings
@@ -306,6 +312,12 @@ class RegressionScan:
                     outcome=EnumDeliveryCondition.OK,
                 )
             )
+        model_failures_unread = ""
+        if self._model_failures is not None and not request.check_ids:
+            share_alarm, model_failures_unread = self._model_failure_alarm(
+                now, self._model_failures
+            )
+            alarms.append(share_alarm)
         if request.write:
             failures = self._write(events, alarms, fix_lanes)
             if not failures:
@@ -319,6 +331,7 @@ class RegressionScan:
             fix_lanes=tuple(fix_lanes),
             held_fixes=tuple(held),
             unread=tuple(unread),
+            model_failures_unread=model_failures_unread,
             skipped_seen=tuple(skipped),
             publish_failures=tuple(failures),
         )
@@ -340,6 +353,77 @@ class RegressionScan:
                     }
                 )
         return result
+
+    def _model_failure_alarm(
+        self, now: datetime, source: ProtocolModelFailureSource
+    ) -> tuple[ModelLabAlarmDeliveryRequest, str]:
+        """The one delivery request of the model failure share, and why it was not judged (OMN-18925).
+
+        ALARM names each model at or above the stored bound; OK ends the episodes; an unreadable bound or rows is
+        INDETERMINATE, which neither starts nor ends an episode.
+        """
+        settings = self._settings
+        condition = settings.model_failure_condition
+        reading = source.read(now)
+        if reading.unreadable or reading.bound is None:
+            reason = reading.unreadable or "no stored bound"
+            return (
+                ModelLabAlarmDeliveryRequest(
+                    correlation_id=str(
+                        uuid5(NAMESPACE_URL, f"model-failure-unread:{_stamp(now)}")
+                    ),
+                    condition=condition,
+                    outcome=EnumDeliveryCondition.INDETERMINATE,
+                    evidence=f"UNREADABLE: {reason}",
+                ),
+                reason,
+            )
+        over = over_bound(reading.counts, reading.bound)
+        if not over:
+            return (
+                ModelLabAlarmDeliveryRequest(
+                    correlation_id=str(
+                        uuid5(NAMESPACE_URL, f"model-failure-clear:{_stamp(now)}")
+                    ),
+                    condition=condition,
+                    outcome=EnumDeliveryCondition.OK,
+                    recovery_detail="every model's unanswered share is under the bound again",
+                ),
+                "",
+            )
+        alarms = tuple(
+            ModelLabAlarm(
+                condition=condition,
+                subject=f"{c.model}@{c.backend_id}",
+                detail=(
+                    f"DEGRADED {describe(c)} in {reading.window_minutes}m (bound "
+                    f"{reading.bound.share_percent}% of at least {reading.bound.min_attempts}); "
+                    f"owner {settings.owner}, to {settings.alarm_lane}"
+                ),
+            )
+            for c in over
+        )
+        alarming = {a.subject for a in alarms}
+        return (
+            ModelLabAlarmDeliveryRequest(
+                correlation_id=str(
+                    uuid5(
+                        NAMESPACE_URL,
+                        "model-failure-alarm:" + "|".join(sorted(alarming)),
+                    )
+                ),
+                condition=condition,
+                outcome=EnumDeliveryCondition.ALARM,
+                alarms=alarms,
+                cleared_subjects=tuple(
+                    subject
+                    for c in reading.counts
+                    if (subject := f"{c.model}@{c.backend_id}") not in alarming
+                ),
+                evidence=f"raised to {settings.alarm_lane}, owner {settings.owner}",
+            ),
+            "",
+        )
 
     def _regression_detail(self, event: ModelRegressionEvent) -> str:
         changed = (
@@ -477,7 +561,8 @@ class HandlerDelegationCheckRegression:
         self._topics = topics
         self._refused_at: float | None = None
         self._refusals: ScheduledOverlayRefusalLatch | None = None
-        self._scanned_at: datetime | None = None
+        #: Tick time and monotonic time of the last scan.
+        self._scanned: tuple[datetime, float] | None = None
         given = (settings, runs, changes, claims, seen, publisher)
         if any(p is not None for p in given):
             if (
@@ -509,13 +594,14 @@ class HandlerDelegationCheckRegression:
         settings = self._loaded_settings()
         if settings is None or settings.registry_root is None:
             return None
-        if (
-            self._scanned_at is not None
-            and (request.now - self._scanned_at).total_seconds()
-            < settings.scan_interval_seconds
-        ):
-            return None
-        self._scanned_at = request.now
+        if self._scanned is not None:
+            tick_at, clock_at = self._scanned
+            since_last = min(
+                (request.now - tick_at).total_seconds(), time.monotonic() - clock_at
+            )
+            if since_last < settings.scan_interval_seconds:
+                return None
+        self._scanned = (request.now, time.monotonic())
         try:
             with open_ports(
                 settings,
@@ -537,6 +623,7 @@ class HandlerDelegationCheckRegression:
                     seen=ports.seen,
                     publisher=ports.publisher,
                     topics=self._topics,
+                    model_failures=ports.model_failures,
                 ).handle(request)
         except LedgerRouteError as exc:
             self._refuse_once_per_hour(str(exc), request.now)

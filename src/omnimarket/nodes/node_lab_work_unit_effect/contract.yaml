@@ -103,6 +103,12 @@ capacity:
   lane_scope_command: [systemctl, --user, list-units, --type=scope, --state=active, --no-legend, --plain, "onexlane-*.scope"]
   lane_scope_pattern: '^onexlane-(?P<lane>.+)-[0-9a-f]{6}\.scope$'
   lane_scope_timeout_seconds: 10
+  # A repository's test environment on a pool host (OMN-28225), relative to its clone under the registry root: a clone with the
+  # requirements file is read, and its environment is current when the interpreter runs and the stamp holds that file's sha256.
+  test_environment:
+    requirements: tests/skill_suites_requirements.txt
+    stamp: .venv/.onex-proof-env.sha256
+    interpreter: .venv/bin/python
 # HOW THE CALLER READS. The caller (omnimarket.lab_work.bus.LabWorkCaller, behind
 # `onex lab-work run` and `onex lab-work hosts`) is a one-shot reader: it listens for
 # one capacity window and one receipt and leaves. It joins no consumer group

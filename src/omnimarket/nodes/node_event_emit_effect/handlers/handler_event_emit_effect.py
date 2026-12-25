@@ -48,14 +48,21 @@ import hashlib
 import json
 import logging
 import os
+import socket
 import threading
 import time
 from collections.abc import Callable, Coroutine, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import UUID, uuid4
 
+from omnibase_infra.enums.enum_kafka_permanent_failure import EnumKafkaPermanentFailure
+from omnibase_infra.handlers.kafka_permanent_failure import (
+    classify_permanent_kafka_failure,
+)
+
+from omnimarket.nodes.contract_topics import lab_alarm_delivery_requested_topic
 from omnimarket.nodes.node_event_emit_effect.enrichment import (
     apply_transform,
     content_event_id,
@@ -77,6 +84,9 @@ from omnimarket.nodes.node_event_emit_effect.spool.enum_publish_outcome import (
 )
 from omnimarket.nodes.node_event_emit_effect.spool.model_quarantine_reason import (
     ModelQuarantineReason,
+)
+from omnimarket.nodes.node_event_emit_effect.spool.quarantine_report import (
+    report_quarantine,
 )
 from omnimarket.nodes.node_event_emit_effect.spool.spool_outbox import (
     SpoolFile,
@@ -140,50 +150,11 @@ _SPOOL_ONLY_ENV_VAR = "ONEX_EMIT_EFFECT_SPOOL_ONLY"
 _SPOOL_ONLY_TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 
 
-def _is_topic_authorization_refusal(exc: BaseException) -> bool:
-    """Is this failure a broker ACL refusal, anywhere in its cause chain?
-
-    Keyed on the AIOKAFKA error type, walking ``__cause__``/``__context__``,
-    and deliberately NOT on any wrapper type the transport happens to raise
-    today (OMN-18627).
-
-    Three reasons, in order of how much they cost to learn:
-
-    1. It is what is actually true across the boundary. The transport wraps the
-       refusal (``raise EventTopicAuthorizationError(...) from last_exception``),
-       so the aiokafka error is reachable from the wrapper in the fixed
-       transport AND is the bare exception in any path that does not wrap. One
-       predicate covers both without this node knowing which it is talking to.
-    2. Never by message text. A string match is a second definition of the same
-       fact that diverges silently the first time a broker rewords a response,
-       and the transport sanitizes its messages before they get here anyway.
-    3. This node must not import ``node_emit_daemon``'s modules, and it
-       resolves its transport through a Protocol rather than a concrete class,
-       so binding the classification to a specific transport's exception type
-       would put a second, tighter coupling where the file's own docstring says
-       there is none.
-
-    The bound is depth: a chain is walked with a visited set, because
-    ``__cause__`` and ``__context__`` can form a cycle and this runs inside the
-    drain's publish budget.
-    """
-    from aiokafka.errors import TopicAuthorizationFailedError
-
-    seen: set[int] = set()
-    current: BaseException | None = exc
-    while current is not None and id(current) not in seen:
-        if isinstance(current, TopicAuthorizationFailedError):
-            return True
-        seen.add(id(current))
-        current = current.__cause__ or current.__context__
-    return False
-
-
 def _is_payload_too_large_refusal(exc: BaseException) -> bool:
     """Is this failure the producer's size refusal, anywhere in its cause chain?
 
     OMN-19513: a record over the producer's request limit is refused on every
-    attempt, so it is a verdict exactly like the ACL refusal above and takes the
+    attempt, so it is a verdict exactly like the ACL refusal and takes the
     same quarantine. Keyed on the aiokafka error types, walked the same way.
     """
     from aiokafka.errors import MessageSizeTooLargeError, RecordTooLargeError
@@ -568,6 +539,12 @@ def _default_spool_dir() -> tuple[Path, bool]:
     if xdg:
         return Path(xdg) / "onex" / "event-emit-effect-spool", _HAS_RIGHTS
     return _SHARED_PLACE / "onex-event-emit-effect-spool", _HAS_RIGHTS
+
+
+def event_folder() -> tuple[Path, bool]:
+    """The folder of this computer in which each event is kept, and whether onex lets
+    only its owner read it (OMN-26620 AC220)."""
+    return _default_spool_dir()
 
 
 class HandlerEventEmitEffect:
@@ -995,6 +972,17 @@ class HandlerEventEmitEffect:
                     )
                 )
                 quarantined_count += backlog_quarantined
+            if not publish_failed:
+                report_quarantine(
+                    spool.quarantine_dir,
+                    spool.spool_dir / "alarms" / "quarantine.alarm.json",
+                    host=socket.gethostname(),
+                    topic=lab_alarm_delivery_requested_topic(),
+                    publish=adapter.publish,
+                    now=datetime.now(UTC),
+                    # A refused request waits as long as an unreachable broker does.
+                    retry_after=timedelta(seconds=self._unreachable_backoff_seconds),
+                )
         self._write_size_alarm(spool)
 
         failure_count: int | None = None
@@ -1214,7 +1202,8 @@ class HandlerEventEmitEffect:
         except Exception as exc:
             refusal = (
                 "topic_authorization_denied"
-                if _is_topic_authorization_refusal(exc)
+                if classify_permanent_kafka_failure(exc)
+                is EnumKafkaPermanentFailure.TOPIC_AUTHORIZATION_REFUSED
                 else "payload_too_large"
                 if _is_payload_too_large_refusal(exc)
                 else None
@@ -1352,6 +1341,20 @@ class HandlerEventEmitEffect:
             ),
         )
 
+    @classmethod
+    def message_server(cls) -> str:
+        """The message server that gets each event as well, "" when none is named
+        (OMN-26620 AC220): the one ``_build_default_adapter`` sends to."""
+        if cls._spool_only_opt_out():
+            return ""
+        from omnibase_infra.event_bus.models.config import ModelKafkaEventBusConfig
+
+        try:
+            config = ModelKafkaEventBusConfig().apply_environment_overrides()
+        except KeyError:  # none is named: the events stay in the folder
+            return ""
+        return config.bootstrap_servers
+
     @staticmethod
     def _spool_only_opt_out() -> bool:
         raw = os.environ.get(_SPOOL_ONLY_ENV_VAR, "")
@@ -1362,4 +1365,5 @@ __all__: list[str] = [
     "HandlerEventEmitEffect",
     "KafkaEventPublisher",
     "ProtocolPublishAdapter",
+    "event_folder",
 ]

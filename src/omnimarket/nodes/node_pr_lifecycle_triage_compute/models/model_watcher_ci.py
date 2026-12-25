@@ -3,6 +3,7 @@
 """The PR watcher record's ``ci`` block, as the landing red rules read it.
 
 Rows of ``runs`` are ``[name, status, conclusion, completed_at]``; several rows per name when older copies exist.
+``last_red_completed_at`` is when the head's red last completed, the fallback age for a context with no stamp.
 A key the watcher never wrote stays unset, and ``cancelled`` set to null is not the same as absent: the rules
 read ``model_fields_set`` through ``model_dump(exclude_unset=True)``.
 """
@@ -21,6 +22,7 @@ class ModelWatcherCi(BaseModel):
     pending: tuple[str, ...] | None = None
     cancelled: tuple[str, ...] | None = None
     runs: tuple[tuple[str | None, ...], ...] | None = None
+    last_red_completed_at: str | None = None
 
 
 __all__: list[str] = ["ModelWatcherCi"]

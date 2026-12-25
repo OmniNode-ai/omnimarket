@@ -52,6 +52,13 @@ output_model:
   module: omnimarket.topic_archive.models
   description: One manifest per file with readback and source verification, and an overall verdict.
 
+lab_proof_surface:
+  runs_by: command
+  reason: "An operator or a script runs the node through its module entry point; it subscribes to no topic, and the declared daily schedule installs no unit yet."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one entry-point run asking for a full-text topic with no cipher, which must be refused"
+    host_classes: [lab]
+
 descriptor:
   node_archetype: effect
   purity: effectful
@@ -88,6 +95,16 @@ config:
       - onex.evt.omnimarket.consumer-flow-stall-alert-evaluated.v1
       - onex.snapshot.projection.consumer-flow.v1  # onex-topic-allow: projection snapshot topics use onex.snapshot.* prefix by convention
       - onex.snapshot.projection.live-events.v1  # onex-topic-allow: projection snapshot topics use onex.snapshot.* prefix by convention
+      # The two full-text capture topics: hook events and captured content,
+      # prompts included.
+      - onex.evt.omniclaude.hook-event.v1
+      - onex.cmd.omniintelligence.content-captured.v1
+    # Source topics that carry full text, never read by a plaintext cipher,
+    # whatever the sink: a request naming any of them is refused before anything
+    # is read, and the default request leaves them out and says so.
+    encrypted_only_topics:
+      - onex.evt.omniclaude.hook-event.v1
+      - onex.cmd.omniintelligence.content-captured.v1
     format: jsonl
     compression: gzip
     partitioning: topic/partition/utc-day
@@ -110,6 +127,23 @@ config:
         # object under the same key. Credentials: the process's AWS chain.
         kms_key_ref: alias/omninode-claude-session-archive
         requires_encryption: true
+
+# The daily archive run on a lab host: the encrypted local sink, the age
+# recipient named by its settings reference and never written here. This block
+# declares the run; it installs no unit and nothing resolves recipient_ref yet.
+# Under runtime dispatch the recipient comes from ONEX_TOPIC_ARCHIVE_AGE_RECIPIENT
+# and the directory from the sink's location_env; the module entry point takes
+# --age-recipient and --staging-dir.
+schedule:
+  unit_name: onex-topic-archive-daily
+  cadence:
+    on_calendar: "*-*-* 01:00:00"
+    randomized_delay: 300s
+    persistent: true
+    description: daily at 01:00 UTC, after the previous UTC day has closed
+  sink: local_dir
+  cipher: age-x25519
+  recipient_ref: topic_archive.age.recipient
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.topic-archive-requested.v1

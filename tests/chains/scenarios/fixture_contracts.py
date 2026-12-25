@@ -50,7 +50,7 @@ _DECLARED = yaml.safe_load(
     )
 )
 (IN,) = _DECLARED["event_bus"]["subscribe_topics"]
-OPENED, READ, STAMPED = _DECLARED["event_bus"]["publish_topics"]
+OPENED, READ, STAMPED, SEND = _DECLARED["event_bus"]["publish_topics"]
 MODULE = "tests.chains.scenarios.fixture_contracts"
 
 
@@ -99,6 +99,19 @@ class ModelFixtureStamped(BaseModel):
     number: int
 
 
+# The id a node gives a command of its own.
+OWN_ID = "00000000-0000-4000-8000-00000000c0de"
+
+
+class ModelFixtureSend(BaseModel):
+    """A command the node sends under an id of its own."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    correlation_id: str
+    number: int
+
+
 def opened(number: int) -> ModelFixtureOpened:
     return ModelFixtureOpened(
         state=ModelFixtureState(state="READY", number=number),
@@ -118,6 +131,26 @@ class HandlerWrongStamp:
 
     async def handle(self, request: ModelFixtureOpen) -> list[BaseModel]:
         return [ModelFixtureStamped(correlation_id=str(uuid4()), number=request.number)]
+
+
+class HandlerSends:
+    """Answers with a state event, then a command under its own id."""
+
+    async def handle(self, request: ModelFixtureOpen) -> list[BaseModel]:
+        send = ModelFixtureSend(correlation_id=OWN_ID, number=request.number)
+        return [opened(request.number), send]
+
+
+class HandlerEndsOnAnEvent:
+    """Answers with a state event, then a second event."""
+
+    async def handle(self, request: ModelFixtureOpen) -> list[BaseModel]:
+        return [
+            opened(request.number),
+            ModelFixtureStamped(
+                correlation_id=request.correlation_id, number=request.number
+            ),
+        ]
 
 
 class HandlerOpened:

@@ -2,6 +2,10 @@
 # SPDX-License-Identifier: MIT
 """Run one contract-declared scenario case through the node's real bus adapter.
 
+The handler run is the one whose routing entry takes the input topic: the contract is
+read with the runtime's own parser and the topics are assigned by the runtime's rule, so
+a topic that no entry or more than one entry claims is refused before anything is built.
+
 The input is published on the overlay's bus. The node's own handler, built with the
 case's bindings, is attached to the input topic by ``LocalRuntimeBusAdapter``, the
 adapter ``RuntimeLocal`` uses, with the handler's event model and the contract's
@@ -11,8 +15,10 @@ break is injected at that same seam (a dropped terminal publish, a rewritten
 correlation id) or at the reducer-state binding (a skipped update), never in the test.
 
 A handler that answers with several events sends each in an envelope. The event judged is
-the envelope's payload; the correlation id on the envelope and the one in the payload must
-both be the chain's.
+the envelope's payload. The correlation id on the envelope must be the chain's. An id in
+the payload is kept beside it: it is a node's own id when the case states it, and must be
+the chain's otherwise. The dropped-terminal break also drops the last topic the case
+states, so a case that ends on a command is broken too.
 
 The ledger failure row and the reading come from the observation relay below. It is the
 reference of the observability contract: any event that matches a declared failure
@@ -46,6 +52,7 @@ from omnibase_core.enums.enum_chain_scenario_fault_kind import (
     EnumChainScenarioFaultKind,
 )
 from omnibase_core.enums.enum_chain_scenario_reading import EnumChainScenarioReading
+from omnibase_core.enums.enum_execution_shape import EnumMessageCategory
 from omnibase_core.models.contracts.subcontracts.model_chain_scenario_case import (
     ModelChainScenarioCase,
 )
@@ -60,11 +67,22 @@ from omnibase_core.protocols.runtime.protocol_local_runtime_message import (
     ProtocolLocalRuntimeMessage,
 )
 from omnibase_core.runtime.runtime_local_adapter import LocalRuntimeBusAdapter
+from omnibase_infra.event_bus.topic_constants import (
+    derive_event_type_alias_for_topic,
+)
+from omnibase_infra.runtime.auto_wiring.discovery import _parse_contract
+from omnibase_infra.runtime.auto_wiring.models.model_discovered_contract import (
+    ModelDiscoveredContract,
+)
+from omnibase_infra.runtime.auto_wiring.models.model_handler_routing_entry import (
+    ModelHandlerRoutingEntry,
+)
 from pydantic import BaseModel, JsonValue
 
 from omnimarket.handlers.chain_scenarios.assertions import fields_match
 from omnimarket.handlers.chain_scenarios.bus_factory import create_bus
 from omnimarket.handlers.chain_scenarios.doubles import BindingContext
+from omnimarket.handlers.chain_scenarios.errors import ChainScenarioRouteError
 from omnimarket.handlers.chain_scenarios.model_chain_scenario_observed_event import (
     ModelChainScenarioObservedEvent,
 )
@@ -80,6 +98,61 @@ from omnimarket.handlers.chain_scenarios.model_chain_scenario_run import (
 def _resolve(path: str) -> Any:
     module, _, name = path.partition(":")
     return getattr(importlib.import_module(module), name)
+
+
+def _entry_topics(
+    contract: ModelDiscoveredContract, entry: ModelHandlerRoutingEntry
+) -> tuple[str, ...]:
+    """The subscribe topics the runtime assigns to ``entry``.
+
+    The same rule as the auto-wiring's topic assignment; ``test_handler_route.py``
+    fails on any contract there where the two differ.
+    """
+    if contract.event_bus is None:
+        return ()
+    topics = contract.event_bus.subscribe_topics
+    own_topic = (entry.topic or "").strip()
+    if own_topic:
+        return (own_topic,) if own_topic in topics else ()
+    alias = (entry.event_type or "").strip()
+    if alias:
+        return tuple(
+            topic
+            for topic in topics
+            if alias in (topic, derive_event_type_alias_for_topic(topic))
+        )
+    routing = contract.handler_routing
+    sole = routing is not None and len(routing.handlers) == 1
+    if entry.event_model is None or len(topics) == 1 or sole:
+        return topics
+    return ()
+
+
+def claiming_entry(contract_path: Path, topic: str) -> ModelHandlerRoutingEntry:
+    """The one routing entry that takes ``topic``, by the runtime's assignment."""
+    contract = _parse_contract(
+        contract_path=contract_path,
+        entry_point_name=contract_path.parent.name,
+        package_name="local",
+        package_version="0.0.0",
+    )
+    routing = contract.handler_routing
+    entries = routing.handlers if routing is not None else ()
+    claimants = [entry for entry in entries if topic in _entry_topics(contract, entry)]
+    if len(claimants) == 1:
+        return claimants[0]
+    named = ", ".join(
+        f"{entry.handler.name} (topic={entry.topic}, operation={entry.operation})"
+        for entry in claimants or entries
+    )
+    problem = (
+        f"{len(claimants)} handler entries claim"
+        if claimants
+        else "no handler entry claims"
+    )
+    raise ChainScenarioRouteError(
+        f"{contract.name}: {problem} topic {topic}; entries: {named or 'none'}"
+    )
 
 
 class ChainScenarioNode:
@@ -100,36 +173,9 @@ class ChainScenarioNode:
             self.contract["chain_scenarios"]
         )
 
-    def _handler_class(self) -> type[Any]:
-        routing = self.contract.get("handler_routing", {})
-        entries = routing.get("handlers", []) if isinstance(routing, dict) else []
-        if entries:
-            spec = entries[0]["handler"]
-            return cast(
-                "type[Any]",
-                getattr(importlib.import_module(spec["module"]), spec["name"]),
-            )
-        spec = self.contract["handler"]
-        return cast(
-            "type[Any]", getattr(importlib.import_module(spec["module"]), spec["class"])
-        )
-
-    def _input_model(self, topic: str) -> type[BaseModel] | None:
-        """The run handler's declared event model, for the topic its entry claims.
-
-        An entry that names another topic says nothing about this input, so the
-        handler then gets the payload as it is.
-        """
-        routing = self.contract.get("handler_routing") or {}
-        entries = routing.get("handlers") or []
-        entry = entries[0] if entries else {}
-        spec = entry.get("event_model")
-        if not isinstance(spec, dict) or entry.get("topic", topic) != topic:
-            return None
-        return cast(
-            "type[BaseModel]",
-            getattr(importlib.import_module(spec["module"]), spec["name"]),
-        )
+    def route(self, topic: str) -> ModelHandlerRoutingEntry:
+        """The handler entry a case with this input topic runs."""
+        return claiming_entry(self.contract_path, topic)
 
     def _published_events(self) -> dict[str, str]:
         """The contract's event class to topic map, which routes a returned event."""
@@ -139,7 +185,10 @@ class ChainScenarioNode:
         }
 
     def _build_handler(
-        self, case: ModelChainScenarioCase, context: BindingContext
+        self,
+        entry: ModelHandlerRoutingEntry,
+        case: ModelChainScenarioCase,
+        context: BindingContext,
     ) -> tuple[Any, dict[str, Any]]:
         kwargs: dict[str, Any] = {}
         attributes: dict[str, Any] = {}
@@ -160,7 +209,8 @@ class ChainScenarioNode:
                 kwargs[binding.attribute] = dependency
             else:
                 attributes[binding.attribute] = dependency
-        handler = self._handler_class()(**kwargs)
+        handler_class = _resolve(f"{entry.handler.module}:{entry.handler.name}")
+        handler = handler_class(**kwargs)
         for attribute, dependency in attributes.items():
             setattr(handler, attribute, dependency)
         if (
@@ -198,29 +248,47 @@ class ChainScenarioNode:
             if injected_break is EnumChainScenarioBreak.WRONG_CORRELATION_ID
             else correlation
         )
+        entry = self.route(case.input.topic)
         with tempfile.TemporaryDirectory(prefix="chain-scenario-") as scratch:
-            handler, built = self._build_handler(case, BindingContext(Path(scratch)))
+            handler, built = self._build_handler(
+                entry, case, BindingContext(Path(scratch))
+            )
             if injected_break is EnumChainScenarioBreak.SKIPPED_REDUCER_UPDATE:
                 for binding in self.scenario.bindings:
                     if binding.role is EnumChainScenarioBindingRole.REDUCER_STATE:
                         built[binding.name].skip_writes = True
+            model = entry.event_model
+            input_model = (
+                None
+                if model is None
+                else cast("type[BaseModel]", _resolve(f"{model.module}:{model.name}"))
+            )
             return await self._drive(
-                case, handler, built, correlation, seen_correlation, injected_break
+                case,
+                handler,
+                input_model,
+                built,
+                correlation,
+                seen_correlation,
+                injected_break,
             )
 
     async def _drive(
         self,
         case: ModelChainScenarioCase,
         handler: Any,
+        input_model: type[BaseModel] | None,
         built: dict[str, Any],
         correlation: str,
         seen_correlation: str,
         injected_break: EnumChainScenarioBreak | None,
     ) -> ModelChainScenarioRun:
         scenario = self.scenario
-        terminal_topics = {scenario.success_topic} | {
-            f.topic for f in scenario.failures
-        }
+        terminal_topics = (
+            {scenario.success_topic}
+            | {f.topic for f in scenario.failures}
+            | {event.topic for event in case.expected_events[-1:]}
+        )
         bus = _SeamBus(create_bus(self.overlay))
         original_publish = bus.deliver
         done = asyncio.Event()
@@ -264,6 +332,12 @@ class ChainScenarioNode:
                 (i for i in ids if i != correlation),
                 correlation if ids else seen_correlation,
             )
+            enveloped = [
+                str(c.get("correlation_id")) for c in carriers if c is envelope
+            ]
+            stated_in_payload = (
+                str(payload.get("correlation_id")) if source == "payload" else None
+            )
             failure = next(
                 (
                     f.name
@@ -277,6 +351,8 @@ class ChainScenarioNode:
                     topic=topic,
                     payload=payload,
                     correlation_id=carried,
+                    envelope_correlation_id=next(iter(enveloped), None),
+                    payload_correlation_id=stated_in_payload,
                     correlation_source=source,
                     failure=failure,
                 )
@@ -311,7 +387,7 @@ class ChainScenarioNode:
             adapter = LocalRuntimeBusAdapter(
                 handler=handler,
                 handler_name=type(handler).__name__,
-                input_model_cls=self._input_model(case.input.topic),
+                input_model_cls=input_model,
                 output_topic=scenario.success_topic,
                 bus=bus,
                 on_error=on_error,
@@ -366,6 +442,13 @@ class ChainScenarioNode:
             ),
             handler_error=handler_error[0] if handler_error else None,
             timed_out=timed_out,
+            command_topics=tuple(
+                topic
+                for topic in (self.contract.get("event_bus") or {}).get(
+                    "publish_topics", ()
+                )
+                if EnumMessageCategory.from_topic(topic) is EnumMessageCategory.COMMAND
+            ),
         )
 
 
@@ -433,4 +516,4 @@ def _raising_handle(*_args: object, **_kwargs: object) -> object:
     raise RuntimeError("injected handler error")
 
 
-__all__ = ["ChainScenarioNode"]
+__all__ = ["ChainScenarioNode", "claiming_entry"]

@@ -29,6 +29,7 @@ from omnibase_core.enums.enum_delegation_traffic_class import (
 )
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from omnimarket.models.model_code_job import ModelCodeInterface
 from omnimarket.models.model_delegated_code_edit import (
     MAX_TURNS_CEILING,
     ModelCodeEditResult,
@@ -153,6 +154,9 @@ class ModelLabCodeDraft(BaseModel):
     max_diff_bytes: int = Field(..., ge=1, le=MAX_DRAFT_DIFF_BYTES)
     #: Optional empty finish limit. Omission uses the code-edit loop's default.
     max_no_change_finishes: int | None = Field(default=None, ge=1, le=10)
+    #: The names the job must write. With one, the loop sizes the job before its first model turn and splits it when
+    #: over the stored limit; omission leaves the job whole and unmeasured (OMN-28244).
+    code_interface: ModelCodeInterface | None = None
 
 
 class ModelLabWorkUnitRequest(BaseModel):

@@ -21,6 +21,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Input, OptionList, Static
 from textual.widgets.option_list import Option, OptionDoesNotExist
 
+from omnimarket.handlers.shown_values import shown_money
 from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import cloud_ready, team_run
 from omnimarket.nodes.node_onex_setup_effect.cli_feedback import NotificationStore
 from omnimarket.nodes.node_onex_setup_effect.cli_history import (
@@ -649,7 +650,7 @@ def _task_row(task: PastTask, width: int) -> Text:
     glyphs = tui_design().glyphs
     mark = glyphs.done if task.ok else glyphs.failed
     wide = width >= 80
-    saved = "" if task.saved_usd is None else f"${task.saved_usd:.2f}"
+    saved = "" if task.saved_usd is None else shown_money(task.saved_usd, 2)
     tail = f"{set_cell_size(task.model, 24)}  {mark}  {saved:>7}" if wide else mark
     room = max(width - cell_len(when) - cell_len(tail) - 4, 8)
     title = task.title
@@ -765,19 +766,6 @@ class ResumeScreen(_TabbedScreen[None]):
         if self._tasks:
             search.focus()
         self._fill()
-        app = self.app
-        if isinstance(app, OnexApp) and app.resume_open is not None:
-            wanted, app.resume_open = app.resume_open, None
-            self._open(
-                next(
-                    (
-                        i
-                        for i, task in enumerate(self._shown_tasks)
-                        if (task.at, task.title) == wanted
-                    ),
-                    None,
-                )
-            )
 
     def _fill(self) -> None:
         typed = self.query_one("#resume-search", Input).value
@@ -841,7 +829,7 @@ class ResumeScreen(_TabbedScreen[None]):
         saved = (
             _say("resume_not_measured")
             if task.saved_usd is None
-            else _say("resume_saved", usd=f"{task.saved_usd:.2f}")
+            else _say("resume_saved", saved=shown_money(task.saved_usd, 2))
         )
         outcome = _say("resume_ok" if task.ok else "resume_failed")
         text.append(
