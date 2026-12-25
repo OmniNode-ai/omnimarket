@@ -26,7 +26,7 @@ services:
       - onex-redpanda-data:/var/lib/redpanda/data
     restart: unless-stopped
 
-# Named, so a stop and start keeps the task history and events (OMN-26620 AC158);
+# Named, so a stop and start keeps what the services hold (OMN-26620 AC158);
 # `onex stack reset` is the one command that removes them (AC163).
 volumes:
   onex-postgres-data:

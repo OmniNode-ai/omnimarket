@@ -2,22 +2,16 @@
 # SPDX-License-Identifier: MIT
 """Check-run facts read by the read_head_checks operation (OMN-19826).
 
-Facts only. The per-check verdict belongs to the triage compute's
-classify_head_checks operation, not to this effect.
-
-``run_id`` and ``run_attempt`` (contract 1.1.0, OMN-19831, plan revision 1
-change F7): the Actions run a check belongs to, parsed from its details URL,
-and the run attempt that produced it. The check-runs API carries no attempt, so
-the effect reads it from the run's jobs list (every attempt, keyed by job id,
-which is the check-run id) for each run with a failed copy. A copy the effect
-did not look up keeps ``run_attempt`` None.
+Triage orders copies by start time and id. The details URL identifies the
+Actions run. For failed copies the jobs API supplies the attempt by job id
+(check-run id). Other copies may have no attempt.
 """
 
 from __future__ import annotations
 
 import re
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 _RUN_IN_DETAILS_URL = re.compile(r"/actions/runs/(\d+)(?:/|$)")
 
@@ -48,6 +42,10 @@ class ModelGithubCheckRunFact(BaseModel):
     details_url: str | None
     app_slug: str | None
     check_suite_id: int | None
+    # A rerun can start after a higher-numbered job of the same name.
+    started_at: AwareDatetime | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     run_id: int | None = Field(default=None, gt=0)
     run_attempt: int | None = Field(default=None, ge=1)
 
@@ -77,6 +75,7 @@ class ModelGithubCheckRunFact(BaseModel):
                     check_run_id=run["id"],
                     name=run["name"],
                     status=run["status"],
+                    started_at=run.get("started_at"),
                     conclusion=run.get("conclusion"),
                     head_sha=run["head_sha"],
                     details_url=details_url,

@@ -201,6 +201,7 @@ class UnitPlan:
     active_services: list[str] = field(default_factory=list)
     package: str = ""
     binaries: list[str] = field(default_factory=list)
+    keeps_running: bool = False
 
 
 @dataclass(frozen=True)
@@ -346,6 +347,7 @@ class HandlerNetUnits:
             service=service,
             slice=slice_name,
             restart=str(spec.get("restarts_service") or ""),
+            keeps_running=bool(spec.get("keeps_running")),
         )
         plan.serving = bool(unit.get("serving"))
         plan.gpu_budget = unit.get("gpu_budget")
@@ -1018,11 +1020,51 @@ class HandlerNetUnits:
         todo = [item for item in plan.files if item.state != "identical"]
         if plan.slice:
             return self.install_slice(request, plan, todo)
+        if plan.keeps_running:
+            return self.install_keeping_running(request, plan, todo)
         if plan.service:
             return self.install_service(request, plan, todo)
         if plan.restart:
             return self.install_restarted(request, plan, todo)
         return self.install_dropins(request, plan, todo)
+
+    def install_keeping_running(
+        self, request: ModelNetUnitsRequest, plan: UnitPlan, todo: list[FilePlan]
+    ) -> ModelNetUnitsResult:
+        """Write a packaged service's drop-ins and start it when it is enabled and down; never restart or stop it."""
+        out = ""
+        for item in todo:
+            self.write(item.path, item.data, item.mode, item.group)
+            out += f"wrote {item.destination} (sha256 {item.digest})\n"
+        if todo:
+            self.systemctl("daemon-reload")
+        if self.enabled_and_down(plan.service):
+            self.systemctl("start", plan.service)
+            out += f"started {plan.service}\n"
+            if not self.is_active(plan.service):
+                return self.result(
+                    request,
+                    1,
+                    out=out,
+                    error=f"{plan.service} is not active after the start\n",
+                    plan=plan,
+                    changed=True,
+                )
+        if not out:
+            out = f"no change: {plan.name} already matches its declaration\n"
+            return self.result(request, 0, out=out, plan=plan)
+        return self.result(request, 0, out=out, plan=plan, changed=True)
+
+    def enabled_and_down(self, service: str) -> bool:
+        """A loaded, enabled service that is not running; a disabled or absent one is left as it is."""
+        read = self.slice_properties(
+            service, ["LoadState", "UnitFileState", "ActiveState"]
+        )
+        return (
+            read.get("LoadState") == "loaded"
+            and read.get("UnitFileState") == "enabled"
+            and read.get("ActiveState") in ("inactive", "failed")
+        )
 
     def install_service(
         self, request: ModelNetUnitsRequest, plan: UnitPlan, todo: list[FilePlan]
@@ -1269,6 +1311,12 @@ class HandlerNetUnits:
             if present:
                 self.systemctl("restart", plan.restart)
                 out += f"restarted {plan.restart}\n"
+        elif plan.keeps_running:
+            for item in present:
+                self.remove(item.path)
+                out += f"removed {item.destination}\n"
+            if present:
+                self.systemctl("daemon-reload")
         elif plan.service:
             if present:
                 self.systemctl("disable", "--now", plan.service)
@@ -1405,11 +1453,11 @@ class HandlerNetUnits:
         return None
 
     def needs_start(self, plan: UnitPlan) -> bool:
-        return (
-            bool(plan.service)
-            and all(i.state == "identical" for i in plan.files)
-            and not self.is_active(plan.service)
-        )
+        if not plan.service or any(i.state != "identical" for i in plan.files):
+            return False
+        if plan.keeps_running:
+            return self.enabled_and_down(plan.service)
+        return not self.is_active(plan.service)
 
     def write(self, path: Path, data: bytes, mode: int, group: str = "root") -> None:
         if self.sudo:

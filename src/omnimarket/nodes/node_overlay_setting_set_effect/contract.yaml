@@ -270,6 +270,14 @@ settable_settings:
     path: lane_miss_fill_max
     document_model: "omnimarket.nodes.node_github_repo_gateway_effect.models.model_job_log_cache:ModelJobLogCachePolicy"
     first_document: {}
+  # OMN-23032: the workflows whose failed scheduled and default-branch runs the job-log filler fills ahead. Each row is a
+  # ModelScheduledWorkflow (repo, workflow, default_branch, max_runs). No first document: a stored record replaces the
+  # overlay file whole, so the first record is the whole file, loaded by `onex settings seed --overlay node_job_log_filler_effect`.
+  - overlay_id: node_job_log_filler_effect
+    loader_asserted: false
+    key: scheduled_workflows
+    path: scheduled_workflows
+    document_model: "omnimarket.nodes.node_job_log_filler_effect.models.model_job_log_filler:ModelJobLogFillerOverlay"
   # OMN-23936: the repository whose scheduled chain canary the delegation-chain-canary alarm reads. The canary moved to another
   # repository and the alarm kept reading the switched-off copy; the first record is set as the whole ``document``.
   - overlay_id: node_lab_alarm
@@ -489,11 +497,35 @@ settable_settings:
     document_model: "omnimarket.models.overlay_documents.model_ticket_write_admission_overlay:ModelTicketWriteAdmissionOverlay"
     first_document: {}
     whole_document: true
+  # OMN-28174: the disk full stall alarm of the lab hosts. Neither value is in code or a contract; while one is absent the
+  # scheduled host readback raises an alarm that says so.
+  - overlay_id: host_io_stall_alarm
+    loader_asserted: false
+    key: limit_percent
+    path: limit_percent
+    document_model: "omnimarket.models.overlay_documents.model_host_io_stall_alarm_overlay:ModelHostIoStallAlarmOverlay"
+    first_document: {}
+    whole_document: true
+  - overlay_id: host_io_stall_alarm
+    loader_asserted: false
+    key: hold_seconds
+    path: hold_seconds
+    document_model: "omnimarket.models.overlay_documents.model_host_io_stall_alarm_overlay:ModelHostIoStallAlarmOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-27938: how many tickets the ticket node's read_batch reads at once. With no record the node's contract value holds.
   - overlay_id: node_create_ticket
     loader_asserted: false
     key: read_batch_max_concurrent_reads
     path: read_batch_max_concurrent_reads
+    document_model: "omnimarket.models.overlay_documents.model_ticket_read_batch_overlay:ModelTicketReadBatchOverlay"
+    first_document: {}
+    whole_document: true
+  # OMN-27938: the oldest kept copy of a ticket a read may be answered with. With no record every read is live.
+  - overlay_id: node_create_ticket
+    loader_asserted: false
+    key: read_copy_max_age_ceiling_s
+    path: read_copy_max_age_ceiling_s
     document_model: "omnimarket.models.overlay_documents.model_ticket_read_batch_overlay:ModelTicketReadBatchOverlay"
     first_document: {}
     whole_document: true
@@ -537,6 +569,14 @@ settable_settings:
     document_model: "omnimarket.nodes.node_delegate_skill_orchestrator.models.model_handler_execution_budget:ModelDelegationReaperConfig"
     first_document: {}
     whole_document: true
+  # OMN-27465: a site's per-class delegation execution budget. With no record, or no entry for a class, the task class
+  # contract holds. A changed entry is read by the next budget resolution.
+  - overlay_id: delegation_budgets
+    loader_asserted: false
+    key: execution_budgets.{task_class}
+    path: execution_budgets/{task_class}
+    document_model: "omnimarket.models.delegation.model_execution_budget_overlay:ModelExecutionBudgetOverlay"
+    first_document: {execution_budgets: {}}
   # OMN-28167: the delegate skill's time budget. A record replaces the measured default of
   # configs/delegation_limits.v1.yaml at the next runtime start; with no record the default holds.
   - overlay_id: delegate_skill_time_budget
@@ -692,6 +732,14 @@ settable_settings:
     loader_asserted: false
     key: work_sources.integration_ledger
     path: work_sources/integration_ledger
+    document_model: "omnimarket.models.overlay_documents.model_lab_fill_work_sources_settings_overlay:ModelLabFillSettingsOverlay"
+    first_document: {schema_version: 1, work_sources: {}}
+  # OMN-19998: whose assigned tickets the lab fill may work, in the form the ticket read answers an assignee. Unset, every assigned
+  # ticket is refused as another principal's.
+  - overlay_id: node_lab_fill_effect
+    loader_asserted: false
+    key: operator_id
+    path: operator_id
     document_model: "omnimarket.models.overlay_documents.model_lab_fill_work_sources_settings_overlay:ModelLabFillSettingsOverlay"
     first_document: {schema_version: 1, work_sources: {}}
   # OMN-27500: the units the unit tree installer installs (host, clone, ref, install path, record path, sync and smoke commands). The
@@ -967,6 +1015,15 @@ settable_settings:
     path: excluded_ticket_ids
     document_model: "omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer:ModelSprintCloserExclusions"
     first_document: {}
+  # OMN-28343: the bar a judgement trial is read against. The set value replaces the record whole, and the model needs all
+  # its keys, so a record that lacks one is refused. No file and no code holds a value.
+  - overlay_id: judgement_trial_bar
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.eval_classify.model_judgement_trial_bar:ModelJudgementTrialBar"
+    first_document: {}
+    whole_document: true
   # OMN-26461: the goal's ticket rule roots, the tickets and epics whose pull requests the landing goal admits. A set of the list is
   # validated against the whole overlay document, so a non-ticket string or a wrong type is refused with nothing written. The row holds no
   # secret: the list is OMN-<n> ticket ids.
@@ -1103,12 +1160,66 @@ settable_settings:
     path: batch_size
     document_model: "omnimarket.models.overlay_documents.model_hook_cloud_forward_overlay:ModelHookCloudForwardOverlay"
     first_document: {schema_version: 1}
+  - overlay_id: hook_cloud_forward
+    loader_asserted: false
+    key: max_batch_bytes
+    path: max_batch_bytes
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_forward_overlay:ModelHookCloudForwardOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: hook_cloud_forward
+    loader_asserted: false
+    key: max_record_bytes
+    path: max_record_bytes
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_forward_overlay:ModelHookCloudForwardOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: hook_cloud_forward
+    loader_asserted: false
+    key: max_intake_records
+    path: max_intake_records
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_forward_overlay:ModelHookCloudForwardOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: hook_cloud_forward
+    loader_asserted: false
+    key: concurrent_posts
+    path: concurrent_posts
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_forward_overlay:ModelHookCloudForwardOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: hook_cloud_forward
+    loader_asserted: false
+    key: send_budget_seconds
+    path: send_budget_seconds
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_forward_overlay:ModelHookCloudForwardOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: hook_cloud_forward
+    loader_asserted: false
+    key: request_timeout_seconds
+    path: request_timeout_seconds
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_forward_overlay:ModelHookCloudForwardOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: hook_cloud_forward
+    loader_asserted: false
+    key: backoff_initial_seconds
+    path: backoff_initial_seconds
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_forward_overlay:ModelHookCloudForwardOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: hook_cloud_forward
+    loader_asserted: false
+    key: backoff_max_seconds
+    path: backoff_max_seconds
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_forward_overlay:ModelHookCloudForwardOverlay"
+    first_document: {schema_version: 1}
 
   # OMN-24489: a lab host's lane cap. The ``hosts`` list is addressed by each row's name, so the value lands on that host's row only.
   # The host row refuses a cap below 0 or above the ``cores`` it declares, so a cap outside that is refused with nothing written.
   - overlay_id: lab_hosts
     key: hosts.{name}.cap
     path: hosts/[name={name}]/cap
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  # OMN-28320: the repository copies a lab host holds, the whole list of one host's row. An entry names repo, ref and path; one
+  # with a missing or unknown field is refused with nothing written. The list is replaced as a whole.
+  - overlay_id: lab_hosts
+    key: hosts.{name}.clones
+    path: hosts/[name={name}]/clones
     document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
   # OMN-27654: where a host's serve environment puts its temp and cache folders (TMPDIR; XDG_CACHE_HOME with UV_CACHE_DIR under it). The
   # serve unit installer reads both from the host row, so they are set through the store and never by a hand edit of the unit.
@@ -1383,6 +1494,14 @@ settable_settings:
     path: model
     document_model: "omnimarket.models.overlay_documents.model_own_model_check_overlay:ModelOwnModelCheckOverlay"
     first_document: {}
+  # OMN-27955: the most the customer-key readiness check may spend on the organisation's provider key in one calendar
+  # month. The check reads it before its model call and refuses while it is absent. Not a secret.
+  - overlay_id: c29_customer_byo_key_check
+    loader_asserted: false
+    key: monthly_spend_limit_usd
+    path: monthly_spend_limit_usd
+    document_model: "omnimarket.models.overlay_documents.model_c29_customer_byo_key_check_overlay:ModelC29CustomerByoKeyCheckOverlay"
+    first_document: {}
   - overlay_id: node_c28_check_trigger_effect
     loader_asserted: false
     key: compose_project
@@ -1496,6 +1615,82 @@ settable_settings:
     key: declared_repo_variables
     path: declared_repo_variables
     document_model: "omnimarket.models.overlay_documents.model_registry_documents:ModelDeclaredSettingsOverlay"
+  # OMN-26424: the same register's build-argument list, which the undeclared-read check also reads, under the same line rule.
+  - overlay_id: declared_settings
+    key: declared_build_args
+    path: declared_build_args
+    document_model: "omnimarket.models.overlay_documents.model_registry_documents:ModelDeclaredSettingsOverlay"
+  # OMN-28283: operating records that hold the lab's limits and switches. Once a document is set, the store wins over the file for every
+  # process that declares a store. Some values are run on a lab host once read (the pool's steering.verdict_argv, the drain's probe, stop
+  # and read commands, the observability images and host mounts), so a set of these can run a command there. No value is a secret.
+  - overlay_id: merged_change_runners
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_merged_change_reading_effect.models.model_mcr_runner_document:ModelMcrRunnerDocument"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_claude_token_pool_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_rotation:ModelRotationOverlay"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_claude_token_pool_effect
+    loader_asserted: false
+    key: spread
+    path: spread
+    document_model: "omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_rotation:ModelRotationOverlay"
+  - overlay_id: node_claude_token_pool_effect
+    loader_asserted: false
+    key: steering
+    path: steering
+    document_model: "omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_rotation:ModelRotationOverlay"
+  - overlay_id: node_claude_token_pool_effect
+    loader_asserted: false
+    key: limit_recheck
+    path: limit_recheck
+    document_model: "omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_rotation:ModelRotationOverlay"
+  - overlay_id: node_claude_token_pool_effect
+    loader_asserted: false
+    key: revoke_recheck
+    path: revoke_recheck
+    document_model: "omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_rotation:ModelRotationOverlay"
+  - overlay_id: node_host_drain_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_host_drain_effect.overlay:ModelHostDrainOverlay"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_host_drain_effect
+    loader_asserted: false
+    key: drain
+    path: drain
+    document_model: "omnimarket.nodes.node_host_drain_effect.overlay:ModelHostDrainOverlay"
+  - overlay_id: node_host_drain_effect
+    loader_asserted: false
+    key: runner_stop
+    path: runner_stop
+    document_model: "omnimarket.nodes.node_host_drain_effect.overlay:ModelHostDrainOverlay"
+  - overlay_id: node_host_observability_install_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.overlay_documents.model_observability_overlay:ModelObservabilityOverlay"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_host_observability_install_effect
+    loader_asserted: false
+    key: alerts
+    path: alerts
+    document_model: "omnimarket.models.overlay_documents.model_observability_overlay:ModelObservabilityOverlay"
+  - overlay_id: node_host_observability_install_effect
+    loader_asserted: false
+    key: targets
+    path: targets
+    document_model: "omnimarket.models.overlay_documents.model_observability_overlay:ModelObservabilityOverlay"
 config:
   # The live record the set builds on must have been loaded within this many seconds: the loader asserts every overlay
   # each cycle, so an older record means the read did not reach the newest one, and a set built on it would replace newer settings.

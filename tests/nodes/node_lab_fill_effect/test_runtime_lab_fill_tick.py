@@ -129,6 +129,7 @@ def write_watcher_state(root: Path, *, tickets: int) -> None:
     prs = {
         f"omnimarket#{n}": {
             "facts": {
+                "author": "operator-login",
                 "draft": False,
                 "head_ref": f"omn-{n}-change",
                 "head_sha": f"{n:040d}",

@@ -421,10 +421,7 @@ case "$1 ${2:-}" in
     "--version ") echo "uv 0.13.8" ;;
     "tool dir") echo "$UV_TOOL_BIN_DIR" ;;
     "tool list") ;;
-    "tool install")
-        printf '#!/bin/sh\necho installed-onex\n' > "$UV_TOOL_BIN_DIR/onex"
-        chmod +x "$UV_TOOL_BIN_DIR/onex"
-        ;;
+    "tool install") echo ran > "$HOME/install-ran" ;;
     *) exit 2 ;;
 esac
 """,
@@ -452,13 +449,13 @@ esac
         assert result.returncode == 1, result.stderr
         assert str(foreign / "onex") in result.stderr
         assert "would hide the one installed here" in result.stderr
-        assert not (bin_dir / "onex").exists()
+        assert not (home / "install-ran").exists()
     else:
         # The stand-in uv has no tool environment, so the installer's last
         # checks fail; what matters is that it got past the PATH check and ran
-        # the install, which is when the stand-in writes onex.
+        # the install.
         assert "would hide the one installed here" not in result.stderr, result.stderr
-        assert (bin_dir / "onex").is_file(), result.stderr
+        assert (home / "install-ran").is_file(), result.stderr
 
 
 @pytest.mark.e2e

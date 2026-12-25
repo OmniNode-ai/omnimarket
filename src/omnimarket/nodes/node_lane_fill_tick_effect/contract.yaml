@@ -150,6 +150,12 @@ floor_backfill:
   # skipped, and one that is running stops store_reserve_s before the end, which is left for storing lines and the alarm.
   derive_min_s: 30
   store_reserve_s: 20
+  # OMN-28285: the queue backfill derives no line after two unchanged jobs. The ledger's TERMINAL rows this far back are
+  # read, and a lane's rows this close together are one job's (a remote job writes two, seconds apart).
+  history_lookback_s: 259200
+  history_one_job_s: 120
+  # The whole paged read ends here, and derive_min_s is always left after it; a read cut off is printed unread.
+  history_read_max_s: 90
 
 # A placement host that takes no lane while lines wait (OMN-28116 AC15). On 2026-12-22 one host was refused for every line from
 # 20:00Z to 00:27Z while the others ran 11 to 21 lanes, so the floor alarm, raised once at 16:55Z, said nothing new. A host is
@@ -188,6 +194,17 @@ open_change_decision:
   handler:
     module: omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_open_change_backfill
     class: HandlerOpenChangeBackfill
+
+# Handed-off changes the landing controller says nobody works (OMN-28126 AC8). The step above reads the ledger's MSG
+# rows this far back, for at most read_max_s, and this decision chooses the repair lines it stores first. The reasons
+# that get a line are the compute node's own contract.
+unworked_notices:
+  lookback_s: 86400
+  read_max_s: 60
+unworked_repair_decision:
+  handler:
+    module: omnimarket.nodes.node_unworked_repair_line_compute.handlers.handler_unworked_repair_line
+    class: HandlerUnworkedRepairLine
 
 # The floor step's pure decision, built by the node's CLI: which lines the step derives and whether it alarms.
 floor_decision:

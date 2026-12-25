@@ -46,6 +46,18 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_hand_back_omn28148.py -q --no-cov -p no:randomly -k a_bus_that_drops"
         cwd: "."
+  - id: "dod-omn28148-losing-claim-waits"
+    description: >-
+      The next runtime gets the command while the first one still runs it. The delivery that lost the claim keeps
+      the record until the first answers or hands the run back, then takes it up: one answer and one model call.
+      The take-up case fails without the change.
+    source: "manual"
+    binds_ac: ["AC7"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_delegate_skill_orchestrator/test_losing_claim_waits_omn27775.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn28148-hand-back-integration-proof"
     description: >-
       On a lab host, at the pushed sha, the delegate-skill node's tests run through the lab work unit. It binds no

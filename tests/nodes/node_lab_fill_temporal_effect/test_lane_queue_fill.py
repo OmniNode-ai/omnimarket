@@ -364,6 +364,8 @@ def test_load_and_read_count_both_sides_and_a_plan_without_settings_is_refused(
                 "reason": "the PR watcher snapshot holds no head of omnibase_core#7",
             }
         ],
+        # No ticket read command answers here, so no line was checked for doubled labels (OMN-28357).
+        "doubled_labels_unread": ["q-a", "q-b", "q-c", "q-d"],
     }
     assert _run(["queue-read", *root], store, {}) == 0
     assert json.loads(capsys.readouterr().out) == {"counts": {"held": 4}}
@@ -1498,6 +1500,28 @@ def test_site_overlap_is_cited() -> None:
     assert verdict.action == "release"
     assert verdict.brief == "fix a\ncites-pr=omnibase_core#2587"
     again = judge(verdict.brief, verdict.pr, 3, output, attempts=1, max_attempts=3)
+    assert again.action == "refuse"
+
+
+def test_site_overlap_is_cited_on_the_last_attempt() -> None:
+    refusal = (
+        "REFUSED open pull request omnimarket#{n} (ci: (a (b))) already changes this "
+        "brief's declared site .github/workflows/ci.yml and the brief names it in no "
+        "cell: add continues-pr=... or cites-pr=..."
+    )
+    first = judge("fix a", "-", 3, refusal.format(n=1), attempts=2, max_attempts=3)
+    assert first.action == "release"
+    assert first.brief == "fix a\ncites-pr=omnimarket#1"
+    # The repair spends no attempt, so the next open pull request on the site is cited too.
+    assert first.counted is False
+    second = judge(
+        first.brief, first.pr, 3, refusal.format(n=2), attempts=2, max_attempts=3
+    )
+    assert second.action == "release"
+    assert second.brief == "fix a\ncites-pr=omnimarket#1\ncites-pr=omnimarket#2"
+    again = judge(
+        second.brief, second.pr, 3, refusal.format(n=2), attempts=2, max_attempts=3
+    )
     assert again.action == "refuse"
 
 

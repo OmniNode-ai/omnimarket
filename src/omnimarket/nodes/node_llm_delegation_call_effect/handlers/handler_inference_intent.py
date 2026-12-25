@@ -50,6 +50,9 @@ from omnimarket.handlers.delegation_call_budget_reader import (
     require_call_budget_s,
     require_call_ceiling_s,
 )
+from omnimarket.handlers.delegation_thinking_control import (
+    REASONING_ONLY_TRUNCATION_ERROR_MESSAGE,
+)
 from omnimarket.handlers.routing.byok_model_discovery import (
     describe_discovery_refusal,
     discover_byok_model_sync,
@@ -1361,8 +1364,11 @@ class HandlerInferenceIntent:
         # provider's ``choices[]``, and writing ``== "length"`` inline here is
         # exactly how the sibling came to have no truncation check at all.
         if is_truncated_by_output_budget(finish_reason):
+            answer = choice.get("message", {}).get("content")
             raise InferenceUsageError(
-                TRUNCATED_RESPONSE_ERROR_MESSAGE,
+                TRUNCATED_RESPONSE_ERROR_MESSAGE
+                if isinstance(answer, str) and answer.strip()
+                else REASONING_ONLY_TRUNCATION_ERROR_MESSAGE,
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 total_tokens=total_tokens,

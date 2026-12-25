@@ -1,0 +1,37 @@
+{
+  "source": "onex ledger query --bus-lane dev --query rows (the running ledger, dev lane)",
+  "note": "Typed cells of each matched row; free text and author cells omitted. A matched row whose term appears only in its free text is counted in matched and not listed.",
+  "reads": [
+    {
+      "kind": "STATUS",
+      "term": "kind=mac-step",
+      "since": "2026-12-17T00:00:00Z",
+      "read_at": "2026-12-25T08:24:19Z",
+      "status": "ok",
+      "matched": 2,
+      "rows": [
+        "2026-12-24T02:17:17Z | STATUS | lane=q-tracker-omn-27737 | ticket=OMN-27737 | kind=mac-step | step=omn27861-install-mac-step-run | repo=omnimarket | terms=mac-launchd | brief-sha=2da41e54519d | req=e0fdd8f1-c4be-51c3-a439-acfff86c3384 | (free text omitted)"
+      ]
+    },
+    {
+      "kind": "MSG",
+      "term": "kind=mac-step-surface",
+      "since": "2026-12-17T00:00:00Z",
+      "read_at": "2026-12-25T08:24:21Z",
+      "status": "ok",
+      "matched": 1,
+      "rows": [
+        "2026-12-24T02:46:16Z | MSG | from=mac-step-surface | to=orchestrator-31d9-swarm | id=2026-12-24T02:46:16Z-mac-step-surface | ticket=OMN-27737 | kind=mac-step-surface | step=omn27861-install-mac-step-run | req=36ef92e5-e5b3-5f89-a487-7cb26bcf4c67 | (free text omitted)"
+      ]
+    },
+    {
+      "kind": "CLAIM",
+      "term": "item=mac-step:",
+      "since": "2026-12-17T00:00:00Z",
+      "read_at": "2026-12-25T08:24:22Z",
+      "status": "ok",
+      "matched": 0,
+      "rows": []
+    }
+  ]
+}

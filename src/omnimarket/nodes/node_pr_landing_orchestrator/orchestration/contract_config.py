@@ -60,6 +60,7 @@ _KEYS = frozenset(
         "github_mode",
         "github_mode_by_repository",
         "dry_run_operations",
+        "served_base_refs",
         "companion_exempt_repositories",
         "queue_repositories",
         "observed_prompt_repositories",
@@ -110,6 +111,18 @@ def _repositories(block: Mapping[str, object], key: str) -> frozenset[str]:
         msg = f"{CONFIG_KEY}.{key} must be a list of owner/name repositories"
         raise PrLandingContractConfigError(msg)
     return frozenset(value)
+
+
+def _served_bases(block: Mapping[str, object]) -> frozenset[str]:
+    if "served_base_refs" not in block:
+        return PrLandingOrchestratorConfig.served_base_refs
+    bases = block["served_base_refs"]
+    if not isinstance(bases, list) or not all(
+        isinstance(base, str) and base and base.strip() == base for base in bases
+    ):
+        msg = f"{CONFIG_KEY}.served_base_refs must be a list of branch names"
+        raise PrLandingContractConfigError(msg)
+    return frozenset(bases)
 
 
 def _mode(value: object, where: str) -> EnumPrLandingGithubMode:
@@ -164,6 +177,7 @@ def config_from_block(block: object) -> PrLandingOrchestratorConfig:
             for repo, mode in by_repository.items()
         },
         dry_run_operations=dry_run_operations,
+        served_base_refs=_served_bases(block),
         arm_policy=arm_policy,
         companion_exempt_repos=_repositories(block, "companion_exempt_repositories"),
         queue_repos=_repositories(block, "queue_repositories"),
