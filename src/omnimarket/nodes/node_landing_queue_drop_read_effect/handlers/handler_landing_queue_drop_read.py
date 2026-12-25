@@ -7,7 +7,8 @@ For each open head the merge queue removed, the ejecting group is the pull reque
 test is the earliest failed test line in the logs of its failed jobs. A group is built on the group ahead of it, so
 the pull requests ahead are found by following the base sha in the branch name to the group whose head commit it is.
 The chain can name a pull request that has merged since; the requeue node keeps marks for open ones only, so that
-changes nothing there. A read that fails or names no failed test fills nothing and says why.
+changes nothing there. A read that fails or names no failed test fills nothing and says why. When a GitHub read
+failed and no drop was filled, the result names the cause, so it leaves on the contract's failed topic.
 """
 
 from __future__ import annotations
@@ -79,6 +80,10 @@ GITHUB_PROTOCOL: type[Any] = ProtocolQueueDropGithub
 
 class _UnreadError(Exception):
     """Internal: a drop could not be read; the message is the reason."""
+
+
+class _ReadFailedError(_UnreadError):
+    """Internal: GitHub refused a read, as opposed to a read that found no failed test."""
 
 
 def first_failed_line(log: str) -> tuple[str, str] | None:
@@ -153,6 +158,8 @@ class HandlerLandingQueueDropRead:
         live = dict(request.live)
         unread: dict[str, str] = {}
         runs_of: dict[str, list[dict[str, Any]]] = {}
+        filled = 0
+        read_failure: str | None = None
         for key, read in request.live.items():
             base = request.bases.get(key)
             if read is None or not base or not _is_drop(read):
@@ -179,10 +186,16 @@ class HandlerLandingQueueDropRead:
                         runs_of[repo], repo, str(group[0]["head_branch"])
                     ),
                 }
+                filled += 1
             except (_UnreadError, GithubLandingTransportError) as exc:
                 unread[key] = str(exc)
+                if isinstance(exc, _ReadFailedError | GithubLandingTransportError):
+                    read_failure = read_failure or str(exc)
         return ModelLandingQueueDropReadResult(
-            correlation_id=request.correlation_id, live=live, unread=unread
+            correlation_id=request.correlation_id,
+            live=live,
+            unread=unread,
+            terminal_failure_cause=None if filled else read_failure,
         )
 
     @staticmethod
@@ -195,7 +208,7 @@ class HandlerLandingQueueDropRead:
         response = transport.send_sync(request)
         rows = (response.body or {}).get(field)
         if response.status != 200 or not isinstance(rows, list):
-            raise _UnreadError(f"{what} read answered {response.status}")
+            raise _ReadFailedError(f"{what} read answered {response.status}")
         return [r for r in rows if isinstance(r, dict)]
 
     def _runs(
@@ -256,7 +269,7 @@ class HandlerLandingQueueDropRead:
                 keep="tail",
             )
             if response.status != 200:
-                raise _UnreadError(f"job log read answered {response.status}")
+                raise _ReadFailedError(f"job log read answered {response.status}")
             line = first_failed_line(response.content.decode("utf-8", "replace"))
             if line:
                 found.append(line)

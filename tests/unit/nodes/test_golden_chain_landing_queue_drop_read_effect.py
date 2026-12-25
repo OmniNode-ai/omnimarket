@@ -18,6 +18,7 @@ from omnimarket.nodes.node_landing_queue_drop_read_effect.handlers.handler_landi
 from omnimarket.nodes.node_landing_queue_drop_read_effect.models.model_landing_queue_drop_read import (
     ModelLandingQueueDropReadRequest,
     ModelLandingQueueDropReadResult,
+    ModelQueueDropReadLimits,
 )
 
 pytestmark = pytest.mark.unit
@@ -53,9 +54,20 @@ def test_golden_chain_live_read_with_no_drop_passes_through_unchanged() -> None:
     container.get_service.assert_not_called()
 
 
-async def test_golden_chain_command_over_the_bus_answers_on_the_completed_topic() -> (
-    None
-):
+@pytest.mark.parametrize(
+    ("run_list_status", "terminal", "cause"),
+    [
+        (200, "onex.evt.omnimarket.landing-queue-drop-read-completed.v1", None),
+        (
+            502,
+            "onex.evt.omnimarket.landing-queue-drop-read-failed.v1",
+            "run list read answered 502",
+        ),
+    ],
+)
+async def test_golden_chain_command_over_the_bus_answers_on_its_terminal_topic(
+    run_list_status: int, terminal: str, cause: str | None
+) -> None:
     from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
     from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
     from omnibase_infra.event_bus.models.model_event_message import ModelEventMessage
@@ -77,8 +89,17 @@ async def test_golden_chain_command_over_the_bus_answers_on_the_completed_topic(
     routes = {r.operation: r for r in discovered.handler_routing.handlers}
     contract = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
     command_topic = contract["runtime_dispatch"]["command_topic"]
+    container = MagicMock()
+    github = container.get_service.return_value
+    github.limits = ModelQueueDropReadLimits(max_pages=1, max_job_logs=1)
+    github.for_repository.return_value.send_sync.return_value = MagicMock(
+        status=run_list_status, body={"workflow_runs": []}
+    )
+    live = {
+        "widget#7": {"queue_rejected": True, "queue_ejected_at": "2026-12-25T00:00:00Z"}
+    }
     callback = _make_dispatch_callback(
-        HandlerLandingQueueDropRead(MagicMock()),
+        HandlerLandingQueueDropRead(container),
         event_model=routes["read"].event_model,
     )
 
@@ -87,10 +108,13 @@ async def test_golden_chain_command_over_the_bus_answers_on_the_completed_topic(
         event_bus=bus,
         output_topic=contract["runtime_dispatch"]["terminal_events"]["success"],
         allowed_output_topics=contract["event_bus"]["publish_topics"],
+        failure_terminal_topics=[
+            contract["runtime_dispatch"]["terminal_events"]["failure"]
+        ],
     )
     received: list[ModelLandingQueueDropReadResult] = []
 
-    async def on_completed(message: ModelEventMessage) -> None:
+    async def on_terminal(message: ModelEventMessage) -> None:
         envelope = ModelEventEnvelope[
             ModelLandingQueueDropReadResult
         ].model_validate_json(message.value)
@@ -107,9 +131,9 @@ async def test_golden_chain_command_over_the_bus_answers_on_the_completed_topic(
     await bus.start()
     try:
         await bus.subscribe(
-            "onex.evt.omnimarket.landing-queue-drop-read-completed.v1",
+            terminal,
             group_id="landing-queue-drop-read-result",
-            on_message=on_completed,
+            on_message=on_terminal,
         )
         await bus.subscribe(
             command_topic,
@@ -119,8 +143,8 @@ async def test_golden_chain_command_over_the_bus_answers_on_the_completed_topic(
         envelope = ModelEventEnvelope(
             payload=ModelLandingQueueDropReadRequest(
                 correlation_id=correlation_id,
-                live={},
-                bases={},
+                live=live,
+                bases={"widget#7": "dev"},
             ),
             correlation_id=correlation_id,
             envelope_timestamp=datetime.now(UTC),
@@ -135,5 +159,8 @@ async def test_golden_chain_command_over_the_bus_answers_on_the_completed_topic(
 
     (completed,) = received
     assert completed.correlation_id == correlation_id
-    assert completed.live == {}
-    assert completed.unread == {}
+    assert completed.live == live
+    assert completed.unread == {
+        "widget#7": cause or "no failed merge group found for the drop"
+    }
+    assert completed.terminal_failure_cause == cause

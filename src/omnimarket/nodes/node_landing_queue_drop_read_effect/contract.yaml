@@ -38,6 +38,8 @@ operations:
     description: "GET the repository's merge_group workflow runs, the jobs of the ejecting group's failed runs and their logs."
     transport: rest
 
+terminal_event: onex.evt.omnimarket.landing-queue-drop-read-completed.v1
+
 # The handler takes its GitHub reads from the container; runtime_landing_queue_drop_read supplies them.
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.landing-queue-drop-read-requested.v1

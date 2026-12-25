@@ -43,3 +43,8 @@ class ModelLandingQueueDropReadResult(BaseModel):
         default_factory=dict,
         description="Each drop whose failed test was not read, and why; its live read is passed on unfilled.",
     )
+    # The runtime's failure-terminal guard publishes a result carrying a cause on the contract's failed topic.
+    terminal_failure_cause: str | None = Field(
+        default=None,
+        description="Why a GitHub read failed, set only when no drop was filled.",
+    )
