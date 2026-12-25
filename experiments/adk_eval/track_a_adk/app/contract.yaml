@@ -5,6 +5,8 @@
 # app/agent.json, which is rendered from this file and not committed; the card's url is composed from agent_card_address.
 # The Dockerfile renders it, and outside a container run from the track_a_adk directory:
 #   uv run python -c "import json, pathlib, yaml; doc = yaml.safe_load(pathlib.Path('app/contract.yaml').read_text()); pathlib.Path('app/agent.json').write_text(json.dumps({**doc['agent_card'], 'url': '{scheme}://{host}:{port}{path}'.format(**doc['agent_card_address'])}, indent=2))"
+# The model the agent runs on (OMN-28349). app/agent.py reads it here and holds no default.
+model_id: gemini-flash-latest
 agent_card_address:
   scheme: http
   host: 127.0.0.1
