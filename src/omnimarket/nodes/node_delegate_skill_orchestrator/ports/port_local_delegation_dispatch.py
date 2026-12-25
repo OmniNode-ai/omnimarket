@@ -1221,6 +1221,21 @@ def _record_transition(
     attempt["acceptance_detail"] = f"{detail} {stamp}".strip()
 
 
+def _record_endpoint_source(
+    attempt: dict[str, object], backend: ModelResolvedDelegationBackend
+) -> None:
+    """Name on ``attempt`` which declaration supplied the endpoint it called.
+
+    Stamped into ``acceptance_detail`` as ``endpoint_source=<name>``, as
+    :func:`_record_transition` does: the released consumer refuses a key it
+    does not know, and accepts ``endpoint_source`` only once its pin moves.
+    """
+    if backend.endpoint_source:
+        detail = str(attempt.get("acceptance_detail") or "")
+        stamp = f"endpoint_source={backend.endpoint_source}"
+        attempt["acceptance_detail"] = f"{detail} {stamp}".strip()
+
+
 def _local_rung_attempt(
     backend: ModelResolvedDelegationBackend,
     result: ModelLlmDelegationCallResult,
@@ -4638,6 +4653,7 @@ class LocalDelegationDispatchPort:
                     "reasoning_preamble": gate_result.reasoning_preamble,
                 }
             )
+            _record_endpoint_source(attempts[-1], backend)
             # OMN-19987: the gate's verdict on that call, timed from the answer.
             run_steps.quality_gate(
                 backend_id=backend.backend_id,

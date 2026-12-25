@@ -119,8 +119,28 @@ def with_local_endpoint_provenance(
     return provenance.model_copy(update={"fields": tuple(records.values())})
 
 
+def declared_endpoint_source(
+    provenance: ModelBifrostOverlayProvenance, backend_id: str, endpoint_url: str
+) -> str:
+    """Name the declaration that supplied the ``endpoint_url`` a rung calls.
+
+    ``local_endpoints``, ``bifrost_overlay`` (the overlay file or store key) or
+    ``committed_contract``; empty when no record states exactly this URL. The
+    names carry no path, so a receipt never publishes a local file location.
+    """
+    record = provenance.source_for(backend_id, "endpoint_url")
+    if record is None or record.value != endpoint_url:
+        return ""
+    if record.source is EnumBifrostFieldSource.COMMITTED_CONTRACT:
+        return "committed_contract"
+    if record.source_ref == LOCAL_ENDPOINTS_OVERLAY_SOURCE:
+        return "local_endpoints"
+    return "bifrost_overlay"
+
+
 __all__: list[str] = [
     "LOCAL_ENDPOINTS_OVERLAY_SOURCE",
     "bind_local_endpoint_backends",
+    "declared_endpoint_source",
     "with_local_endpoint_provenance",
 ]

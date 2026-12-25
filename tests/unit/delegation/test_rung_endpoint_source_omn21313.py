@@ -11,6 +11,7 @@ and keep naming the file for the fields only the file supplied.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 from collections.abc import Iterator
@@ -18,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
+from uuid import uuid4
 
 import pytest
 import yaml
@@ -38,9 +40,17 @@ from omnimarket.handlers.routing.delegation_backend_resolution import (
 from omnimarket.handlers.routing.local_endpoint_bindings import (
     LOCAL_ENDPOINTS_OVERLAY_SOURCE,
 )
+from omnimarket.models.delegation.wire.model_delegate_skill_response import (
+    ModelDelegateSkillAttemptRecord,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegation_dispatch import (
+    LocalDelegationDispatchPort,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_llm_delegation_call import (
     HandlerLlmDelegationCall,
 )
+from omnimarket.projection.tenant_isolation import HOUSE_TENANT_SLUG
+from tests.helpers.tenant_registry import mirror_tenant_in_store
 
 pytestmark = pytest.mark.unit
 
@@ -55,6 +65,12 @@ _BACKEND = "local-coder"
 _DECLARED_MODEL = "declared-model"
 _FILE_MODEL = "file-model"
 _FILE_TIMEOUT_MS = 111000
+# An answer the ``document`` gate accepts, so the dispatched rung succeeds.
+_ANSWER = (
+    "### ANSWER\n"
+    "The sky is blue because Rayleigh scattering by air molecules scatters "
+    "short blue wavelengths of sunlight far more strongly than red ones."
+)
 
 
 class _Rung(ThreadingHTTPServer):
@@ -92,7 +108,7 @@ class _RungHandler(BaseHTTPRequestHandler):
                 "model": self.server.served_model,
                 "choices": [
                     {
-                        "message": {"role": "assistant", "content": "ok"},
+                        "message": {"role": "assistant", "content": _ANSWER},
                         "finish_reason": "stop",
                     }
                 ],
@@ -299,3 +315,75 @@ def test_the_bifrost_loader_provenance_names_the_declared_source(
         record = provenance.source_for(_BACKEND, field_name)
         assert record is not None
         assert record.source_ref == LOCAL_ENDPOINTS_OVERLAY_SOURCE
+
+
+def _dispatch(tmp_path: Path) -> dict[str, Any]:
+    """Run the in-process dispatch port on the real call handler."""
+    mirror_tenant_in_store(tmp_path / "evidence.sqlite", HOUSE_TENANT_SLUG)
+    port = LocalDelegationDispatchPort(
+        effect_handler=HandlerLlmDelegationCall(),
+        evidence_db_path=tmp_path / "evidence.sqlite",
+        effect_process_boundary=False,
+    )
+    with patch(f"{_HANDLER_MODULE}._is_endpoint_healthy", return_value=True):
+        return asyncio.run(
+            port.dispatch(
+                prompt="Why is the sky blue?",
+                task_type="document",
+                correlation_id=uuid4(),
+                max_tokens=256,
+                source_file_path=None,
+                source_session_id=None,
+                wait=True,
+                execution_timeout_seconds=240,
+                terminal_delivery_margin_seconds=60,
+                quality_contract_mode="extend_task_class",
+                acceptance_criteria=(),
+                tenant_id=HOUSE_TENANT_SLUG,
+                backend_id=_BACKEND,
+            )
+        )
+
+
+@pytest.mark.parametrize(
+    ("declare_local", "expected"),
+    [(True, "local_endpoints"), (False, "bifrost_overlay")],
+)
+def test_the_receipt_of_a_successful_rung_names_the_endpoint_source(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    declared_rung: _Rung,
+    file_rung: _Rung,
+    declare_local: bool,
+    expected: str,
+) -> None:
+    _bind_file(tmp_path, monkeypatch, file_rung.url)
+    # As in ``_resolve``: this suite's conftest replaces the default overlay path.
+    kwdefaults = resolve_delegation_backend.__kwdefaults__
+    assert kwdefaults is not None
+    monkeypatch.setitem(kwdefaults, "overlay_path", None)
+    if declare_local:
+        _declare_local_endpoint(tmp_path, monkeypatch, declared_rung.url)
+    else:
+        monkeypatch.delenv("DELEGATION_ROUTING_OVERLAY_PATH", raising=False)
+
+    result = _dispatch(tmp_path)
+
+    called = declared_rung if declare_local else file_rung
+    assert called.posts, result.get("error_message")
+    assert result["status"] == "completed", result.get("error_message")
+    attempt = result["attempts"][0]
+    assert attempt["quality_gate_passed"] is True
+    assert f"endpoint_source={expected}" in attempt["acceptance_detail"].split()
+    # The pinned consumer refuses an unknown key, so none is emitted yet.
+    assert "endpoint_source" not in attempt
+    record = ModelDelegateSkillAttemptRecord.model_validate(
+        {
+            "tier": attempt["tier"],
+            "backend_id": attempt["backend_id"],
+            "model_id": attempt["model_id"],
+            "quality_gate_passed": attempt["quality_gate_passed"],
+            "acceptance_detail": attempt["acceptance_detail"],
+        }
+    )
+    assert f"endpoint_source={expected}" in record.acceptance_detail

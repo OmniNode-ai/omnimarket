@@ -95,8 +95,8 @@ dod_evidence:
         cwd: "."
   - id: "dod-omn21313-provenance-integration-proof"
     description: >-
-      On a lab host, at the pushed sha, the endpoint-source provenance test file passes. It binds no acceptance
-      criterion: it proves the provenance record, and a successful delegation receipt carries no endpoint-source field.
+      On a lab host, at the pushed sha, the endpoint-source test file passes, including the dispatch of a
+      successful rung whose receipt names the source of its endpoint. It binds no acceptance criterion.
     source: "manual"
     execution_scope: "local_done_gate"
     checks:
@@ -105,9 +105,9 @@ dod_evidence:
         cwd: "."
   - id: "dod-omn21313-endpoint-source-provenance"
     description: >-
-      AC4 IS NOT MET BY THIS CHECK for a successful receipt. It shows that the rung calls the declared endpoint and
-      that the field provenance, model_id_source and a refused attempt's error message name local_endpoints. A
-      successful delegation receipt carries no endpoint-source field.
+      The in-process dispatch port calls the declared endpoint, and the successful rung's attempt record names
+      that declaration in acceptance_detail as endpoint_source=local_endpoints or endpoint_source=bifrost_overlay.
+      A typed endpoint_source field waits for the pinned consumer to accept the key.
     source: "manual"
     binds_ac: ["AC4"]
     checks:
