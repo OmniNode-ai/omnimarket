@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28222"
+title: "The session-start Concord inbox check is a declared settings store setting"
+summary: >-
+  The settings store can turn the Concord inbox check off, retime it and name who it passes asks to: overlay
+  session_start_ticks, keys concord_inbox_tick.enabled, cron, skip_when_promptable and routes, each validated by
+  ModelSessionStartTicksOverlay, set with the setting command and given back to the reader's default with --remove.
+  Delivers the store half of AC2 and AC6; the reader that creates the check is in the private repository.
+delivers: ["AC2", "AC6"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28222-session-start-ticks-in-store"
+    statement: "The Concord inbox check's switch, schedule and routes are declared settings."
+    acceptance:
+      - id: "AC2"
+        statement: "AC2 (store half): the store accepts an override of the switch and of the schedule, removes it again, and refuses a value the check cannot use -- falsifier: uv run pytest tests -q -k session_start_ticks fails at the merge base and passes on the change"
+      - id: "AC6"
+        statement: "AC6 (store half): the store accepts routes as a list of topic and session pairs, removes them again, and refuses a pair that lacks either or holds a line break -- falsifier: uv run pytest tests -q -k \"session_start_ticks and routes\" fails at the merge base and passes on the change"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28222-session-start-ticks-override"
+    description: >-
+      The keys are declared in node_overlay_setting_set_effect; each override and its removal reads back from the record,
+      and a value the model refuses writes nothing (the test file is new, so it fails at the merge base).
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_session_start_ticks_omn28222.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28222-session-start-ticks-routes"
+    description: "The routes override, its removal and the refused route pairs."
+    source: "manual"
+    binds_ac: ["AC6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_session_start_ticks_omn28222.py -q --no-cov -p no:randomly -k routes"
+        cwd: "."
+  - id: "dod-omn28222-integration-proof"
+    description: >-
+      Hosted CI is not the lab, so only the local Done gate runs this unbound check: the overlay setting tests run on a lab
+      host at the pushed sha.
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28222 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set -q --no-cov -p no:randomly -k session_start_ticks'
+        cwd: "."

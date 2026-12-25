@@ -451,7 +451,16 @@ class TestTheRepublishCarriesTheStoredRow:
                 [*_row_exposure().columns, *_exposure_for(_TRACE_TOPIC).columns]
             )
         )
-        assert returned == union
+        # The statement also reads back the per-run saving's inputs on the same
+        # transaction (ModelProjectionDerivedWrite.readback_columns); the row it
+        # republishes is still cut to the exposures' columns.
+        from omnimarket.nodes.node_projection_delegation.handlers.handler_run_savings import (
+            RUN_SAVINGS_INPUT_COLUMNS,
+        )
+
+        assert returned == list(
+            dict.fromkeys([*union, "correlation_id", *RUN_SAVINGS_INPUT_COLUMNS])
+        )
 
     def test_the_published_row_is_the_returned_row_not_the_proposed_one(self) -> None:
         """The republish describes what Postgres STORED.

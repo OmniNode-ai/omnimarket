@@ -75,6 +75,7 @@ TRANSITIONS: Mapping[tuple[str, str], str] = {
     ("WAITING", "evaluated_review_status_missing"): "REFUSED",
     ("WAITING", "evaluated_review_status_failing"): "REFUSED",
     ("WAITING", "evaluated_review_status_other_head"): "REFUSED",
+    ("WAITING", "evaluated_ci_red"): "REFUSED",
     ("WAITING", "evaluated_held"): "REFUSED",
     ("WAITING", "evaluated_withheld"): "REFUSED",
     ("WAITING", "evaluated_pr_not_open"): "REFUSED",

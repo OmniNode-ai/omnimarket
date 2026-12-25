@@ -1,6 +1,10 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The dev-tag-heartbeat condition: the deploy agent's heartbeat is fresh and unalarmed for every repository.
+"""The dev-tag-heartbeat condition: the dev lane follows the newest build, or the deploy agent's heartbeat is fresh.
+
+The source is the overlay's choice (OMN-23937): the records the lab dev build and rollout write, which
+read current or behind, or a deploy agent's heartbeat document. Both reach this handler as one
+heartbeat document, so the streak, the alarm and the delivery rules below are the same for both.
 
 The old lab alarm's dev-tag heartbeat, ported with its rule unchanged: a beat that is missing, stale or
 alarmed is a breach. A repository alarms only after its streak of consecutive breaching runs reaches the
@@ -182,7 +186,7 @@ class HandlerDevTagHeartbeat:
                 (),
                 (),
                 ("heartbeat-unreadable",),
-                f"the deploy agent's heartbeat could not be read: {exc}",
+                f"the dev-tag heartbeat source could not be read: {exc}",
             )
         heartbeat = document.get("heartbeat")
         if not isinstance(heartbeat, Mapping):
@@ -246,7 +250,10 @@ class HandlerDevTagHeartbeat:
                 breaching[repo] = streak
                 self._classify(repo, streak, detail, alarms, reasons)
                 continue
+            # The lab record says current or behind; a deploy agent's beat carries no such word.
+            reading = beat.get("reading")
             if beat.get("alarm") is True:
+                bound_owner = "" if reading else "agent's "
                 newest_tag = beat.get("newest_tag", "")
                 running_ref = beat.get("running_ref", "")
                 lag_seconds = beat.get("lag_seconds", 0)
@@ -254,14 +261,14 @@ class HandlerDevTagHeartbeat:
                 detail = (
                     f"the lane is behind {repo}'s newest dev tag {newest_tag}: "
                     f"running {running_ref}, behind for {lag_seconds}s, "
-                    f"past the agent's {alarm_after_seconds}s bound"
+                    f"past the {bound_owner}{alarm_after_seconds}s bound"
                 )
-                readings.append(f"{repo}: alarmed")
+                readings.append(f"{repo}: {reading or 'alarmed'}")
                 streak = stored.get(repo, 0) + 1
                 breaching[repo] = streak
                 self._classify(repo, streak, detail, alarms, reasons)
                 continue
-            readings.append(f"{repo}: fresh")
+            readings.append(f"{repo}: {reading or 'fresh'}")
         if request.write:
             to_save = dict(stored)
             for repo in repositories:

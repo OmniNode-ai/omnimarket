@@ -36,6 +36,24 @@ handler_routing:
       description: >
         Gate on the overlay run_interval_seconds, then run one rollout and return the run event.
 
+# The failed-roll alarm handler (OMN-27589), composed by the node's factory and bound here and not in handler_routing:
+# it takes the alarm state, the sender and the status writer through its constructor, which the auto-wiring cannot supply.
+in_process_handlers:
+  failed_roll_alarm:
+    handler:
+      module: omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_failed_roll_alarm
+      class: HandlerFailedRollAlarm
+  # Manual operation only (lab_rollout.build_only, run by runtime_lab_branch_deploy build-only): no tick, subscription,
+  # pin or new writer. Its container binds the build ports, which the auto-wiring cannot supply.
+  build_only:
+    operation: lab_rollout.build_only
+    handler:
+      module: omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_branch_build
+      class: HandlerLabBranchBuild
+    input_model: omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_build.ModelLabBuildRequest
+    output_model: omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_build.ModelLabBuildReceipt
+    description: Build and verify a pinned private artifact under the roll lock without applying it.
+
 input_model:
   name: ModelRuntimeTick
   module: omnibase_infra.runtime.models.model_runtime_tick
@@ -52,6 +70,8 @@ descriptor:
   timeout_ms: 30000
   side_effects:
     - applies one roll to the lab namespace, rolls it back on a failed check, writes one STATUS row
+    - "a failed or rolled-back roll posts one alarm per cause to the shared alert channel; the next rolled run writes one alarm_resolved STATUS row"
+    - "kubectl set image on a runtime-image workload that the apply left behind and rollout-exceptions does not name"
     - "runtime_lab_branch_deploy: builds and pushes one branch image, pins the namespace to it, applies, checks, rolls back on failure"
 
 input_subscriptions:
@@ -82,6 +102,52 @@ config:
     run_interval_seconds: 600
     grace_seconds: 120
     max_age_hours: 24
+    # CronJob pins older than max_age_hours in these namespaces raise one STATUS row naming each; the same set is named
+    # again after pin_alarm_repeat_seconds. LAB_ROLLOUT_PIN_NAMESPACES and LAB_ROLLOUT_MAX_AGE_HOURS override (OMN-28116).
+    # A rollout that follows another one (LAB_ROLLOUT_FOLLOWS) reads none of these unless its own settings name them.
+    pin_namespaces: [lab-mac-jobs, lab-landing, lab-checks, lab-factory]
+    pin_alarm_repeat_seconds: 3600
+    # A CronJob whose image lacks a change merged more than this long ago to a node its command runs raises one STATUS row
+    # (verdict merged_not_running) naming it, repeated as the pin alarm is. LAB_ROLLOUT_MERGED_MAX_AGE_HOURS overrides.
+    merged_not_running_max_age_hours: 6
+    # The same for the runtime Deployment: a row when its running image lacks a change to runtime_paths (what
+    # Dockerfile.runtime copies into the image) merged more than this long ago, naming the newest such change and the tag
+    # still running (OMN-27589). LAB_ROLLOUT_RUNTIME_MERGED_MAX_AGE_HOURS overrides.
+    runtime_merged_not_running_max_age_hours: 1
+    runtime_deployment: omninode-runtime
+    runtime_paths: [src, pyproject.toml, Dockerfile.runtime, config/ci_bus_lanes.yaml, config/onex]
+  # Where merged history is read: the registry clone under the run's --omni-home and its dev ref (OMN-28116).
+  lab_merged_lag:
+    clone_name: omnimarket
+    ref: refs/remotes/origin/dev
+  # The failed-roll alarm (OMN-27589): the alert library the silent failure alarm sends through, under the registry root
+  # (ONEX_ALERT_CHANNEL_LIB names another), and the bound of one send.
+  lab_rollout_alarm:
+    alert_channel_library: omniclaude/plugins/onex/hooks/scripts/alert-channel.sh
+    send_timeout_seconds: 60
+    # The bounds of the alarm owner responder's policy for the episode's owner (OMN-28302). The repeat interval is
+    # the settings-store key named under settings_store; unset means an open episode is not raised again.
+    owner_required_after_hours: 1
+    redispatch_after_hours: 24
+  # The factory image of the proven build: its repository name beside the runtime image (LAB_ROLLOUT_IMAGE_FACTORY
+  # overrides the whole reference), and the namespaces the apply's --factory-image writes, which the deploy credential
+  # must be able to patch before the image is passed (OMN-28116).
+  lab_factory_image:
+    repository_name: omninode-factory
+    apply_namespaces: [lab-checks, lab-mac-jobs]
+  # What a failed command records of its output in a STATUS row (OMN-28135): the last max_lines lines that match
+  # marker_pattern (FATAL and error lines), or the last max_lines non-empty lines when none match, joined by line_separator
+  # into one line of at most max_chars characters (the end is kept, the cut is marked) with no pipe. The output passes through
+  # the capture redaction and env_assignment_pattern (an UPPER_CASE name set to a long value) before a line is chosen.
+  failure_record:
+    max_lines: 3
+    max_chars: 600
+    line_separator: " / "
+    pipe_replacement: "/"
+    marker_pattern: '(?i)\b(?:fatal|error)\b'
+    env_assignment_pattern: '\b[A-Z][A-Z0-9_]{2,}=\S{16,}'
+    env_assignment_mask: "[REDACTED:env_assignment]"
+    truncation_mark: "..."
   # The branch deploy (runtime_lab_branch_deploy, OMN-27589): one omnimarket head built the composed way (the head's own
   # Dockerfile.runtime layered on the newest merge build's runtime image), pushed under <merge tag>-<tag_infix>-<sha10>
   # (a tag the rollout decision never ranks), applied through the same declared apply command and check, and pinned for
@@ -92,6 +158,17 @@ config:
     base_image_build_arg: INFRA_RUNTIME_IMAGE
     revision_build_arg: OMNIMARKET_VCS_REF
     tag_infix: mkt
+    image_timeout_seconds: 3600
+    # Manual build-only shares the roll lock and never schedules, pins or applies.
+    build_only:
+      request_model: ModelLabBuildRequest
+      receipt_model: ModelLabBuildReceipt
+      tag_prefix: branch-artifact
+      receipt_directory: branch-artifacts
+      registry_timeout_seconds: 15
+      timeout_seconds: 900
+    # The registry clone's ref of the dev tip the head is merged with in the build context (never pushed).
+    dev_ref: refs/remotes/origin/dev
     hold_hours: 4
     max_hold_hours: 24
     # A scheduled roll in progress holds the lock for up to its 3000 s unit bound.
@@ -117,6 +194,19 @@ settings_store:
   image_api: LAB_ROLLOUT_IMAGE_API
   image_infra_migrate: LAB_ROLLOUT_IMAGE_INFRA_MIGRATE
   image_cloud_migrate: LAB_ROLLOUT_IMAGE_CLOUD_MIGRATE
+  # Optional overrides of the config above (OMN-28116); unset keeps the contract's value.
+  image_factory: LAB_ROLLOUT_IMAGE_FACTORY
+  pin_namespaces: LAB_ROLLOUT_PIN_NAMESPACES
+  max_age_hours: LAB_ROLLOUT_MAX_AGE_HOURS
+  merged_max_age_hours: LAB_ROLLOUT_MERGED_MAX_AGE_HOURS
+  runtime_merged_max_age_hours: LAB_ROLLOUT_RUNTIME_MERGED_MAX_AGE_HOURS
+  # Optional: a comma-separated list of Deployments the lab no longer runs. The readiness read before the apply skips them, so
+  # one that lingers unready until its removal is applied holds no roll. Unset or empty skips none.
+  retired_deployments: LAB_ROLLOUT_RETIRED_DEPLOYMENTS
+  # Optional: the minutes after which a still-open failed-roll episode is posted and sent to its owner again
+  # (OMN-28302). Unset means no repeat. The host units do not pass it yet: the store reader refuses to start a unit
+  # for a named key the store does not answer for, so it is added to their names once the row is written.
+  alarm_repeat_minutes: LAB_ROLLOUT_ALARM_REPEAT_MINUTES
 
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
@@ -129,3 +219,9 @@ broker_acl_grants:
 metadata:
   ticket: OMN-27589
   transport_type: kafka
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run applies the roll again and writes a second status row."

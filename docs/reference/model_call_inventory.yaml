@@ -18,10 +18,10 @@ customer_paths:
 - metering
 baseline: .onex_ratchets/direct_model_call_baseline.yaml
 counts:
-  files: 50
+  files: 52
   real_direct_call: 9
-  declared_route: 25
-  mention: 16
+  declared_route: 26
+  mention: 17
 rows:
 - path: src/omnimarket/cli/cli_ab_compare_suite.py
   class: real_direct_call
@@ -180,6 +180,15 @@ rows:
   class: declared_route
   sends_via: 'none: GET of the served models list, posts nothing'
   note: Derives the models URL from a voter's chat endpoint and reads the served model id.
+- path: src/omnimarket/nodes/node_lab_alarm/adapters/house_route_adapters.py
+  class: declared_route
+  sends_via: src/omnimarket/nodes/node_llm_delegation_call_effect
+  note: Hands a chat URL to the call effect's served-model probe, which reads the server's model list;
+    the file posts no chat request.
+- path: src/omnimarket/nodes/node_lab_alarm/handlers/handler_house_route_drift.py
+  class: mention
+  kind: message_text
+  note: Strips the chat route suffix from a model endpoint to compare addresses; it sends no request.
 - path: src/omnimarket/nodes/node_llm_codegen_effect/handlers/handler_llm_codegen.py
   class: declared_route
   sends_via: src/omnimarket/inference/adapter_inference_bridge.py
@@ -228,7 +237,7 @@ rows:
   kind: test_stub
   note: The canary's loopback model server answers requests on the chat route with a fixed reply;
     it sends none.
-- path: src/omnimarket/nodes/node_onex_setup_effect/cli_tui.py
+- path: src/omnimarket/nodes/node_onex_setup_effect/tui_base.py
   class: declared_route
   sends_via: 'none: looks up a stored test result by the connection URL plus the chat route'
   note: Builds the chat URL only as a key to find the earlier test proof of a connection's model; the test itself is sent elsewhere.

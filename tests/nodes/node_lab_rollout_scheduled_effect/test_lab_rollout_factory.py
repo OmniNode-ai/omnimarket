@@ -36,6 +36,15 @@ EXE_KUBECTL = "kubectl"
 EXE_CHECK = "lab-check"
 EXE_APPLY = "apply-lab-lane"
 EXE_STATUS = "lab-status"
+OPTIONAL_KEYS = {
+    "retired_deployments",
+    "image_factory",
+    "pin_namespaces",
+    "max_age_hours",
+    "merged_max_age_hours",
+    "runtime_merged_max_age_hours",
+    "alarm_repeat_minutes",
+}
 
 _KUBECONFIG_B64 = base64.b64encode(b"kubeconfig-placeholder").decode()
 
@@ -127,7 +136,16 @@ class FakeRunner:
                 for image in IMAGES.values()
             ] + [{"image": image} for image in self.extra_images]
             item = {"spec": {"template": {"spec": {"containers": containers}}}}
-            items = [item, *self.extra_items]
+            items = [
+                {
+                    **i,
+                    "status": i.get(
+                        "status",
+                        {"readyReplicas": i.get("spec", {}).get("replicas", 1)},
+                    ),
+                }
+                for i in (item, *self.extra_items)
+            ]
             return ModelCommandResult(returncode=0, stdout=json.dumps({"items": items}))
         if exe == EXE_APPLY:
             for image, tag in (
@@ -159,7 +177,8 @@ def _full_store() -> dict[str, str]:
         "namespace": "lab-dev",
         **IMAGES,
     }
-    assert set(values) == set(keys)
+    # Optional: a store row for it is set by the test that needs it, so every other test reads an unset key.
+    assert set(values) | OPTIONAL_KEYS == set(keys)
     return {keys[name]: value for name, value in values.items()}
 
 
@@ -332,8 +351,8 @@ def test_seconds_stamped_merge_build_tag_is_rolled_to() -> None:
     assert _flag_value(argv, "--runtime-image").endswith(f":{SECONDS_TAG}")
 
 
-def test_image_whose_repository_lacks_the_tag_takes_its_newest_tag() -> None:
-    """A merge build never pushes the cloud-migrate bundle: it keeps its own newest tag, never a tag it lacks."""
+def test_roll_whose_migrate_bundle_is_missing_is_refused_before_it_applies() -> None:
+    """OMN-27930: a tag with no cloud-migrate bundle is refused by name; the roll never takes an older bundle."""
     runner = FakeRunner(
         tags=(SECONDS_TAG, OLDER_TAG),
         tags_by_repository={"cloud-migrate": (CLOUD_ONLY_TAG, "latest")},
@@ -341,12 +360,25 @@ def test_image_whose_repository_lacks_the_tag_takes_its_newest_tag() -> None:
     handler, runner = _build(runner=runner)
     event = handler.handle(tick(T0))
     assert event is not None, event
+    assert event.outcome == "failed", event
+    assert "cloud-migrate" in event.detail, event
+    assert SECONDS_TAG in event.detail, event
+    assert "nothing was changed" in event.detail, event
+    assert _find_apply_calls(runner, EXE_APPLY) == []
+
+
+def test_roll_whose_every_bundle_carries_the_tag_applies_it_to_all_four() -> None:
+    runner = FakeRunner(
+        tags=(SECONDS_TAG, OLDER_TAG),
+        tags_by_repository={"cloud-migrate": (SECONDS_TAG, CLOUD_ONLY_TAG)},
+    )
+    handler, runner = _build(runner=runner)
+    event = handler.handle(tick(T0))
+    assert event is not None, event
     assert event.outcome == "completed", event
     argv = _find_apply_calls(runner, EXE_APPLY)[0][0]
-    assert _flag_value(argv, "--runtime-image").endswith(f":{SECONDS_TAG}")
-    assert _flag_value(argv, "--api-image").endswith(f":{SECONDS_TAG}")
     assert _flag_value(argv, "--cloud-migrate-image") == (
-        f"{IMAGES['image_cloud_migrate']}:{CLOUD_ONLY_TAG}"
+        f"{IMAGES['image_cloud_migrate']}:{SECONDS_TAG}"
     )
 
 
@@ -599,3 +631,87 @@ def test_a_namespace_with_no_declaration_reads_every_deployment() -> None:
     declaration_reads = [c for c in runner.calls if "configmap" in c[0]]
     assert declaration_reads
     assert all("--ignore-not-found" in c[0] for c in declaration_reads)
+
+
+def test_an_unready_deployment_is_read_from_its_status_and_blocks_the_apply() -> None:
+    """The real reader reads ready and desired replicas and the Available condition; the apply is never run (OMN-27589)."""
+    crashing = {
+        **_deployment("qdrant", tag=OLDER_TAG),
+        "status": {
+            "readyReplicas": 0,
+            "conditions": [
+                {
+                    "type": "Available",
+                    "status": "False",
+                    "reason": "MinimumReplicasUnavailable",
+                },
+                {
+                    "type": "Progressing",
+                    "status": "True",
+                    "reason": "ReplicaSetUpdated",
+                },
+            ],
+        },
+    }
+    runner = FakeRunner(tags=(NEWER_TAG, OLDER_TAG), running=OLDER_TAG)
+    runner.extra_items = (crashing,)
+    handler, runner = _build(runner=runner)
+    event = handler.handle(tick(T0))
+    assert event is not None
+    assert event.outcome == "failed"
+    assert "Deployment qdrant is not Ready (0/1 replicas ready" in event.detail
+    assert "Available=False MinimumReplicasUnavailable" in event.detail
+    assert event.detail.endswith("nothing was changed")
+    assert _find_apply_calls(runner, EXE_APPLY) == []
+
+
+def test_an_unready_deployment_the_overlay_declares_as_an_exception_does_not_block() -> (
+    None
+):
+    crashing = {
+        **_deployment("qdrant", tag=OLDER_TAG),
+        "status": {"readyReplicas": 0},
+    }
+    runner = FakeRunner(tags=(NEWER_TAG, OLDER_TAG), running=OLDER_TAG)
+    runner.extra_items = (crashing,)
+    runner.exceptions = {"qdrant": "runs its own build"}
+    handler, runner = _build(runner=runner)
+    event = handler.handle(tick(T0))
+    assert event is not None
+    assert _find_apply_calls(runner, EXE_APPLY) != []
+
+
+def _unready_vector_store_rig(store: dict[str, str]) -> tuple[Any, FakeRunner]:
+    crashing = {
+        **_deployment("vector-store", tag=OLDER_TAG),
+        "status": {"readyReplicas": 0},
+    }
+    runner = FakeRunner(tags=(NEWER_TAG, OLDER_TAG), running=OLDER_TAG)
+    runner.extra_items = (crashing,)
+    return _build(store=store, runner=runner)
+
+
+def test_an_unready_deployment_the_store_lists_as_retired_does_not_block_the_apply() -> (
+    None
+):
+    """A Deployment the lab no longer runs (RULING 2026-12-20T21:08:23Z) holds no roll while it lingers; the list is a store row."""
+    store = _full_store()
+    store[load_lab_rollout_keys()["retired_deployments"]] = (
+        " other-gone , vector-store "
+    )
+    handler, runner = _unready_vector_store_rig(store)
+    event = handler.handle(tick(T0))
+    assert event is not None
+    assert "is not Ready" not in event.detail
+    assert _find_apply_calls(runner, EXE_APPLY) != []
+
+
+def test_with_no_retired_deployments_row_an_unready_deployment_still_blocks_the_apply() -> (
+    None
+):
+    handler, runner = _unready_vector_store_rig(_full_store())
+    event = handler.handle(tick(T0))
+    assert event is not None
+    assert event.outcome == "failed"
+    assert "Deployment vector-store is not Ready" in event.detail
+    assert _find_apply_calls(runner, EXE_APPLY) == []

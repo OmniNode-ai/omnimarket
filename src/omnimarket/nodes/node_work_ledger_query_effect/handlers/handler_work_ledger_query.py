@@ -114,6 +114,7 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_window_
     DIGEST_KINDS,
     PAUSE_KINDS,
     digest_lines,
+    pause_rows,
     repo_rows,
 )
 
@@ -202,10 +203,10 @@ class HandlerWorkLedgerQuery:
     def _count(
         request: ModelWorkLedgerQueryRequest, result: ModelWorkLedgerQueryResult
     ) -> ModelWorkLedgerQueryResult:
-        """One log line per request, so requests per interval by kind are countable from the
-        member's own log (OMN-27896). It names the kind, the status and the request's shape (which
-        filter it carries, never the filter's value), so senders that ask for different shapes are
-        told apart. No request value is logged."""
+        """One log line per request, so requests per interval by kind and sender are countable from the
+        member's own log (OMN-27896, OMN-27953). It names the kind, the status, who asked (the sender
+        the shared client stamps, a bounded token), the request's scope and which other filters it
+        carries, never a filter's value, so senders that ask for different shapes are told apart."""
         scope = (
             "lane"
             if request.lane is not None
@@ -217,11 +218,24 @@ class HandlerWorkLedgerQuery:
             if request.pr is not None
             else "none"
         )
+        filters = ",".join(
+            name
+            for name, carried in (
+                ("kinds", bool(request.kinds)),
+                ("term", request.term is not None),
+                ("repo", request.repo is not None),
+                ("since", request.since is not None),
+                ("until", request.until is not None),
+            )
+            if carried
+        )
         _LOG.info(
-            "ledger-query request kind=%s status=%s scope=%s full=%s paged=%s",
+            "ledger-query request kind=%s status=%s sender=%s scope=%s filters=%s full=%s paged=%s",
             request.query.value,
             result.status,
+            request.sender or "none",
             scope,
+            filters or "none",
             request.full,
             request.page_size is not None or request.cursor is not None,
         )
@@ -491,6 +505,8 @@ class HandlerWorkLedgerQuery:
                 if held is not None
                 and until >= held.until
                 and held.since_covers(effective_since)
+                # a window that starts at or past the hold's end shares nothing with it: rebuild
+                and (effective_since is None or effective_since < held.until)
                 else None
             )
             if extended is not None:
@@ -783,10 +799,14 @@ class HandlerWorkLedgerQuery:
         newest_ts: datetime | None,
         newest_projected: datetime | None,
     ) -> HeldRead | None:
-        """The held read plus the rows projected since it was built, or None for a full read.
+        """The held read plus the rows it lacks up to ``until``, or None for a full read.
 
         About 30 lanes append continuously, so the watermark moves between nearly every two
         queries; reading and parsing the whole window each time held the runtime's GIL (OMN-26152).
+
+        A hold lacks two sets of rows: those projected since it was built, and, for a later
+        ``until``, every row stamped after its end, however early the store projected it
+        (OMN-28005: a backfill projects old rows after newer ones).
         """
         reader = self._reader
         if held.newest_projected_at is None or not isinstance(
@@ -802,6 +822,10 @@ class HandlerWorkLedgerQuery:
             contains=contains,
             term=term,
         )
+        if until > held.until:
+            self._check_row_bound(request, until, held.until)
+            past_end = self._read_rows(request, until, held.until)
+            records = tuple({r.row_id: r for r in (*records, *past_end)}.values())
         parsed = replay.parse_rows(
             r for r in records if r.row_id not in held.record_ids
         )
@@ -1045,8 +1069,13 @@ class HandlerWorkLedgerQuery:
             newest_ts, newest_projected = self._reader.freshness(until=until)
             if request.query is EnumWorkLedgerQueryKind.REPO_ROWS:
                 assert request.repo is not None
-                held = reader.read_rows_matching(
-                    since=since, until=until, kinds=PAUSE_KINDS, contains=None
+                held = pause_rows(
+                    reader.read_rows_matching(
+                        since=None, until=until, kinds=PAUSE_KINDS, contains=None
+                    ),
+                    since=since,
+                    now=until,
+                    stale_after=self._hold_stale_after,
                 )
                 named = reader.read_rows_matching(
                     since=since, until=until, kinds=(), contains=None, term=request.repo

@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-27478
 title: "The fill's empty-queue branch derives queue lines from live sources"
 summary: "A queue backfill compute node and an append effect node derive typed queue lines from beta readiness reds, sprint tickets, unmechanized rulings and repeated exception classes when the fill finds its queue empty, and print TICKET-FEED-UNREAD or SOURCE-UNREAD instead of QUEUE-EMPTY when a source is unread. It delivers no acceptance criterion of the ticket (delivers is empty; the test item names AC1 only because the hook requires a listed label): AC1 needs a CORRECTION row linking a wired mechanism, written after the fill calls this node."
-delivers: []
+delivers: [AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -12,6 +12,8 @@ requirements:
     acceptance:
       - id: AC1
         statement: "AC1: a resolved, wired mechanism enforces RULING 2026-12-12T16:58:31Z lane=orchestrator-31d9-swarm, linked to it by a CORRECTION row carrying mechanism=<repo path> -- falsifier: `python3 plugins/omni/skills/queue-status/scripts/ruling_mechanisms.py` no longer lists 2026-12-12T16:58:31Z as unmechanized"
+      - id: AC2
+        statement: "AC2: a tracker row whose pull requests are all merged and whose newest reading answer is done is printed CLOSE-ROW read-answered and gets no line; one whose newest answer is blocked gets no line (reason read-blocked); a bare fact for a claimed or queued ticket is skipped with that ticket's own reason and its row id, never needs-proves -- falsifier: uv run pytest tests/test_queue_backfill_compute.py -q -k read_answered or read_blocked or bare_fact fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: tests
     description: The backfill compute and effect tests pass at the pushed head.
@@ -67,4 +69,12 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/test_queue_backfill_effect.py -q --no-cov -n 0 -p no:randomly -k tracker_file
+        cwd: .
+  - id: dod-omn27478-reading-answer-closes-or-holds-row
+    description: A tracker row whose pull requests are all merged and whose newest reading answer is done is printed CLOSE-ROW read-answered and gets no line; one whose newest answer is blocked is skipped as read-blocked with its row id unless a pull request merged since the answer; a bare fact for a claimed or queued ticket is skipped as live-claim or already-queued with its row id, never needs-proves; the effect entry joins the optional reading_answers list to rows by ticket.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_queue_backfill_compute.py tests/test_queue_backfill_effect.py -q --no-cov -n 0 -p no:randomly -k 'read_answered or read_blocked or bare_fact or reading_answer'
         cwd: .

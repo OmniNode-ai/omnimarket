@@ -223,7 +223,8 @@ def test_receipt_records_the_budget_and_the_measured_input(
     assert (
         skipped["failure_class"] == EnumDelegationFailureClass.CONTEXT_TOO_LARGE.value
     )
-    assert "grounding budget" in str(skipped["error_message"])
+    # OMN-26620 AC188 (2026-12-23): the number of tasks today reads these words.
+    assert "declared grounding budget" in str(skipped["error_message"])
     assert "not the model's context window" in str(skipped["error_message"])
 
 

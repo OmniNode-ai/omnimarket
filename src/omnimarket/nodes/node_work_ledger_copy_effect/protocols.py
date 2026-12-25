@@ -23,6 +23,11 @@ from omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_dail
     ModelFreshnessResult,
     ModelTableFacts,
 )
+from omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_store_snapshot import (
+    ModelStoreManifest,
+    ModelStoreSnapshotResult,
+    ModelStoreTableCount,
+)
 
 
 class CopyStepError(Exception):
@@ -31,6 +36,33 @@ class CopyStepError(Exception):
     def __init__(self, step: str, message: str) -> None:
         super().__init__(message)
         self.step = step
+
+
+class ProtocolStoreDumps(Protocol):
+    def declared_stores(self) -> tuple[str, ...]:
+        """The stores this run must copy."""
+
+    """The settings store and key store seams. Every failure is a ``CopyStepError`` that carries no store value."""
+
+    def holder_node(self, store: str) -> str: ...
+
+    def target_host(self) -> str: ...
+
+    def free_bytes(self) -> int: ...
+
+    def dump(self, store: str, run_id: str) -> ModelStoreManifest: ...
+
+    def digest(self, store: str, run_id: str) -> tuple[str, int]: ...
+
+    def restore(self, store: str, run_id: str) -> tuple[ModelStoreTableCount, ...]: ...
+
+    def mark_verified(self, manifest: ModelStoreManifest) -> None: ...
+
+    def prune(self, store: str) -> int: ...
+
+
+class ProtocolStoreSnapshotReporter(Protocol):
+    def report_stores(self, result: ModelStoreSnapshotResult) -> None: ...
 
 
 class ProtocolCopySource(Protocol):
@@ -141,6 +173,14 @@ class ProtocolDailyReplicator(Protocol):
 class ProtocolDailyVerifiedStore(Protocol):
     def newest_verified(self) -> str | None:
         """The run id of the newest copy that was restored and matched its manifest, or None."""
+
+
+class ProtocolStoreVerifiedMarkers(Protocol):
+    def declared_stores(self) -> tuple[str, ...]:
+        """The stores a verified copy is required of."""
+
+    def newest_verified(self, store: str) -> str | None:
+        """The run id of the newest verified copy of one store, or None; ``CopyStepError`` if unreadable."""
 
 
 class ProtocolDailyFreshnessReporter(Protocol):

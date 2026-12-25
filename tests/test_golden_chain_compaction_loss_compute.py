@@ -32,6 +32,8 @@ PACKAGE = f"omnimarket.nodes.{NODE_NAME}"
 NODE = ROOT / "src/omnimarket/nodes" / NODE_NAME
 COMMAND_TOPIC = "onex.cmd.omnimarket.compaction-loss-requested.v1"
 COMPLETED_TOPIC = "onex.evt.omnimarket.compaction-loss-measured.v1"
+RESTORE_COMMAND_TOPIC = "onex.cmd.omnimarket.compaction-restore-requested.v1"
+RESTORE_TOPIC = "onex.evt.omnimarket.compaction-restore-measured.v1"
 
 BOUNDARY = "b0000000-0000-0000-0000-000000000001"
 
@@ -218,17 +220,27 @@ def test_contract_loads_and_declares_its_topics() -> None:
     contract = yaml.safe_load((NODE / "contract.yaml").read_text(encoding="utf-8"))
     assert contract["name"] == "compaction_loss_compute"
     assert contract["node_type"] == "compute"
-    assert contract["event_bus"]["subscribe_topics"] == [COMMAND_TOPIC]
-    assert contract["event_bus"]["publish_topics"] == [COMPLETED_TOPIC]
+    assert contract["event_bus"]["subscribe_topics"] == [
+        COMMAND_TOPIC,
+        RESTORE_COMMAND_TOPIC,
+    ]
+    assert contract["event_bus"]["publish_topics"] == [
+        COMPLETED_TOPIC,
+        RESTORE_TOPIC,
+    ]
     assert contract["terminal_event"] == COMPLETED_TOPIC
     assert contract["runtime_dispatch"]["command_topic"] == COMMAND_TOPIC
-    assert contract["externally_consumed_topics"] == [COMPLETED_TOPIC]
+    assert contract["externally_consumed_topics"] == [
+        COMPLETED_TOPIC,
+        RESTORE_TOPIC,
+    ]
     assert contract["metadata"] == {"ticket": "OMN-21122", "transport_type": "kafka"}
     assert contract["descriptor"]["purity"] == "pure"
     routes = contract["handler_routing"]["handlers"]
     assert [r["operation"] for r in routes] == [
         "pair_compactions",
         "measure_compaction_loss",
+        "measure_compaction_restore",
     ]
     for route in routes:
         module = importlib.import_module(route["handler"]["module"])

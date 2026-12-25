@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import sys
 from collections.abc import Callable
 
 from pydantic import BaseModel, ConfigDict
@@ -19,6 +20,18 @@ from pydantic import BaseModel, ConfigDict
 ENV_STEP_KEY = "ONEX_RUN_STEP_KEY"
 ENV_STEP_NAME = "ONEX_RUN_STEP"
 ENV_STEP_ATTEMPT = "ONEX_RUN_STEP_ATTEMPT"
+PYTHON_PLACEHOLDER = "{python}"
+
+
+def resolve_interpreter(argv: tuple[str, ...]) -> tuple[str, ...]:
+    """``argv`` with ``{python}`` as the interpreter of this process.
+
+    A plan is stored (in a schedule or a workflow's history) with the placeholder, so the worker that serves a step runs
+    it with its own code, never with that of the checkout that wrote the plan.
+    """
+    return tuple(
+        sys.executable if part == PYTHON_PLACEHOLDER else part for part in argv
+    )
 
 
 class ModelStepProcessResult(BaseModel):
@@ -49,7 +62,7 @@ async def run_step_process(
         ENV_STEP_ATTEMPT: str(attempt),
     }
     proc = await asyncio.create_subprocess_exec(
-        *argv,
+        *resolve_interpreter(argv),
         env=env,
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,

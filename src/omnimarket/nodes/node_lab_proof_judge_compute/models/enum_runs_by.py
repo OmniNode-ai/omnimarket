@@ -13,3 +13,4 @@ class EnumRunsBy(StrEnum):
     COMMAND = "command"
     SCHEDULE = "schedule"
     HOST_UNIT = "host_unit"
+    WORKFLOW = "workflow"

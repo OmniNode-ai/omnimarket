@@ -15,38 +15,57 @@ import json
 import os
 import sys
 import time
-from collections.abc import Callable, Mapping
+import uuid
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Never
 
 import yaml
 from pydantic import ValidationError
 
+from omnimarket.handlers.bus_binding.declared_broker_publisher import (
+    DeclaredBrokerPublisher,
+)
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.handlers.tick_unit_arguments import write_tick_heartbeat
 from omnimarket.nodes.node_host_retention_effect.handlers.handler_host_retention import (
     HandlerHostRetention,
     RefusalError,
 )
+from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports import (
+    use_idle_io,
+)
 from omnimarket.nodes.node_host_retention_effect.models.model_host_retention import (
     ModelHostRetentionRequest,
+)
+from omnimarket.nodes.node_host_retention_effect.runtime_host_retention import (
+    NODE,
+    ProtocolAlarmPublisher,
+    failure_topic,
 )
 
 EXIT_REFUSED = 2
 EXIT_INDETERMINATE = 3
 
 # The unit takes no arguments, so this is its pass: the ended lanes' run folders (the lane_results classes on a
-# declared lane run root), the runner work, tmp and cache mounts, the pre-commit store, then the uv cache. The cheapest class with the largest gain runs
+# declared lane run root), the runner work, tmp and cache mounts, the pre-commit store, the uv cache, then the superseded cache folders. The cheapest class with the largest gain runs
 # first, and each class has its own time budget, so one slow class cannot starve the ones after it. The uv cache
 # gets the most: on h105's full APFS volume its size walk alone took 593 s, then a prune and a second size walk follow,
 # and the cap scans after them. The budgets
 # add up to less than the unit's 3600 s limit. Naming a class with --class runs that class alone, whole.
-_DEFAULT_CLASSES = ("lane_results", "runner_work", "pre_commit_store", "uv_cache")
+_DEFAULT_CLASSES = (
+    "lane_results",
+    "runner_work",
+    "pre_commit_store",
+    "uv_cache",
+    "superseded_cache",
+)
 _CLASS_BUDGET_SECONDS = {
     "lane_results": 500.0,
     "runner_work": 600.0,
     "pre_commit_store": 300.0,
     "uv_cache": 2100.0,
+    "superseded_cache": 90.0,
 }
 
 _CLASS_CHOICES = (
@@ -56,6 +75,7 @@ _CLASS_CHOICES = (
     "uv_cache",
     "pre_commit_store",
     "cold_store",
+    "superseded_cache",
 )
 
 
@@ -78,6 +98,19 @@ def _parser() -> argparse.ArgumentParser:
         default=None,
         choices=_CLASS_CHOICES,
         help="restrict which classes run",
+    )
+    parser.add_argument(
+        "--age-class",
+        dest="age_classes",
+        action="append",
+        default=None,
+        help="restrict the age classes that run to those of this name",
+    )
+    parser.add_argument(
+        "--budget-seconds",
+        type=float,
+        default=None,
+        help="the most one named class may spend (default: the class's own budget, or none when --class names it)",
     )
     return parser
 
@@ -105,12 +138,21 @@ def _log_would_remove(class_name: str, path: str, size: int, action: str) -> Non
     )
 
 
+def _merge_counts(counts: Iterable[Mapping[str, int]]) -> dict[str, int]:
+    merged: dict[str, int] = {}
+    for one in counts:
+        for reason, count in one.items():
+            merged[reason] = merged.get(reason, 0) + count
+    return dict(sorted(merged.items()))
+
+
 def run_once(
     *,
     host_name: str,
     dry_run: bool,
     classes: tuple[str, ...],
     lane_run_roots_only: bool = False,
+    age_class_names: tuple[str, ...] = (),
     handler: HandlerHostRetention | None = None,
     budgets: Mapping[str, float] | None = None,
     clock: Callable[[], float] = time.monotonic,
@@ -122,6 +164,8 @@ def run_once(
     status = "ok"
     refusals: list[str] = []
     errors: list[str] = []
+    absent: list[str] = []
+    left: list[str] = []
     removed = 0
     kept = 0
     host = host_name
@@ -134,21 +178,27 @@ def run_once(
                 dry_run=dry_run,
                 classes=(class_name,),
                 lane_run_roots_only=lane_run_roots_only,
+                age_class_names=age_class_names,
                 class_budget_seconds=budgets.get(class_name, 0.0),
             )
         )
         host = result.host
-        if dry_run:
-            for item in result.items:
+        # A listing-only row is named in every run's log, so it can be read before the row says remove.
+        for item in result.items:
+            if dry_run or item.action == "list":
                 _log_would_remove(item.class_name, item.path, item.bytes, item.action)
+        left.extend(k.path for k in result.kept if k.reason == "not_removable")
         class_errors = [str(error) for error in result.errors]
         class_removed = sum(totals.removed_count for totals in result.totals)
         removed += class_removed
         kept += sum(totals.kept_count for totals in result.totals)
         errors.extend(e for e in class_errors if e not in errors)
+        absent.extend(a for a in result.absent if a not in absent)
         refusals.extend(r for r in result.refusals if r not in refusals)
         if result.status == "refused":
             status = "refused"
+        elif result.status == "failed" and class_errors and status == "ok":
+            status = "failed"
         per_class.append(
             {
                 "class": class_name,
@@ -166,6 +216,9 @@ def run_once(
                 }
                 if class_name == "cold_store"
                 else {},
+                "kept_by_reason": _merge_counts(
+                    totals.kept_by_reason for totals in result.totals
+                ),
                 "seconds": round(clock() - started, 3),
                 "errors": class_errors,
             }
@@ -179,6 +232,9 @@ def run_once(
         "kept": kept,
         "refusals": refusals,
         "errors": errors,
+        "absent": absent,
+        # What another user holds: the pass could not remove it and left it (OMN-28189).
+        "left": sorted(set(left)),
     }
     if status == "refused":
         code = EXIT_REFUSED
@@ -189,7 +245,31 @@ def run_once(
     return code, line
 
 
-def main(argv: list[str], handler: HandlerHostRetention | None = None) -> int:
+def raise_alarm(
+    host: str, code: int, line: dict[str, object], publisher: ProtocolAlarmPublisher
+) -> bool:
+    """Put a failed tick (any non-zero exit) on the contract's declared failure topic; a refused delivery is said on stderr."""
+    try:
+        delivered = publisher.publish(
+            topic=failure_topic(),
+            event_type="host_retention_failed",
+            payload={"exit_code": code, "host": host, **line},
+            event_id=str(uuid.uuid4()),
+            partition_key=host or None,
+        )
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        sys.stderr.write(f"ALARM-UNDELIVERED {type(exc).__name__}: {exc}\n")
+        return False
+    if not delivered:
+        sys.stderr.write("ALARM-UNDELIVERED the bus refused the failure event\n")
+    return delivered
+
+
+def main(
+    argv: list[str],
+    handler: HandlerHostRetention | None = None,
+    publisher: ProtocolAlarmPublisher | None = None,
+) -> int:
     parser = _parser()
     try:
         args = parser.parse_args(list(argv))
@@ -203,8 +283,13 @@ def main(argv: list[str], handler: HandlerHostRetention | None = None) -> int:
     if not host:
         line: dict[str, object] = {"status": "host_unnamed"}
         write_tick_heartbeat(args.state_dir, code=EXIT_INDETERMINATE, line=line)
+        raise_alarm(
+            "", EXIT_INDETERMINATE, line, publisher or DeclaredBrokerPublisher(NODE)
+        )
         sys.stdout.write(json.dumps(line, sort_keys=True) + "\n")
         return EXIT_INDETERMINATE
+    if handler is None:
+        use_idle_io()
     classes = tuple(args.classes) if args.classes else _DEFAULT_CLASSES
     lane_run_roots_only = not args.classes
     try:
@@ -213,8 +298,15 @@ def main(argv: list[str], handler: HandlerHostRetention | None = None) -> int:
             dry_run=args.dry_run,
             classes=classes,
             lane_run_roots_only=lane_run_roots_only,
+            age_class_names=tuple(args.age_classes or ()),
             handler=handler,
-            budgets=_CLASS_BUDGET_SECONDS if not args.classes else None,
+            budgets=(
+                dict.fromkeys(classes, args.budget_seconds)
+                if args.budget_seconds is not None
+                else _CLASS_BUDGET_SECONDS
+                if not args.classes
+                else None
+            ),
         )
     except (
         NodeOverlayError,
@@ -228,6 +320,8 @@ def main(argv: list[str], handler: HandlerHostRetention | None = None) -> int:
         line = {"status": "indeterminate", "detail": f"{type(exc).__name__}: {exc}"}
     write_tick_heartbeat(args.state_dir, code=code, line=line)
     sys.stdout.write(json.dumps(line, sort_keys=True) + "\n")
+    if code != 0:
+        raise_alarm(host, code, line, publisher or DeclaredBrokerPublisher(NODE))
     return code
 
 

@@ -60,6 +60,10 @@ class ModelLabBranchDeployResult(BaseModel):
     from_tag: str = ""
     to_tag: str = ""
     sha: str = ""
+    head: str = ""
+    dev_tip: str = ""
+    merge_base: str = ""
+    dev_commits_absent: int | None = None
     until: datetime | None = None
     workloads: tuple[ModelLabBranchWorkload, ...] = ()
     ready_status: int | None = None

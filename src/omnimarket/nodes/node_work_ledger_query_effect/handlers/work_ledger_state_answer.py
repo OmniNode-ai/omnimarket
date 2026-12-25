@@ -27,6 +27,7 @@ from omnimarket.models.work_ledger_query import (
     EnumWorkLedgerQueryKind,
     ModelWorkLedgerHoldCounts,
     ModelWorkLedgerHoldInForce,
+    ModelWorkLedgerInboxEntry,
     ModelWorkLedgerOpenClaim,
     ModelWorkLedgerQueryRequest,
     ModelWorkLedgerStateCursor,
@@ -220,14 +221,24 @@ def stale_hold_row(
     )
 
 
-def _inbox_line(row: replay.LedgerRow, mark: str) -> str:
+def _promise_mark(entry: ModelWorkLedgerInboxEntry) -> str:
+    """`` due=<time> OVERDUE|pending`` or `` conditional <cell>``; nothing for a plain entry."""
+    if entry.due:
+        return f" due={entry.due} {'OVERDUE' if entry.overdue else 'pending'}"
+    return f" conditional {entry.condition}" if entry.condition else ""
+
+
+def _inbox_line(
+    row: replay.LedgerRow, entry: ModelWorkLedgerInboxEntry, mark: str
+) -> str:
     """One open inbox entry: the cells the ledger-msg inbox reader prints (OMN-17427), its stamp, its
-    sender, its id and the ``receipt`` cell when the row has one, then the free text."""
+    sender, its id, the ``receipt`` cell and the promise mark when the row has one, then the free text."""
     receipt = row.token("receipt")
     return (
         f"  {mark}{row.row_type} id={row.token('id')} "
         f"from={row.token('from') or row.token('lane')} at={row.stamp}"
-        f"{f' receipt={receipt}' if receipt else ''} db:{row.record.row_id}: "
+        f"{f' receipt={receipt}' if receipt else ''}{_promise_mark(entry)} "
+        f"db:{row.record.row_id}: "
         f"{_free_text(row)[:_FREE_TEXT_WIDTH]}"
     )
 
@@ -241,22 +252,22 @@ def inbox_answer(
     """The ``inbox`` sections and lines of parsed rows; stale holds are counted out, not hidden."""
     rows = [r for r in every if not stale_hold_row(r, now, stale_after)]
     by_id = {r.record.row_id: r for r in rows}
-    boxes = tuple(replay.inbox(rows, lane) for lane in lanes)
+    boxes = tuple(replay.inbox(rows, lane, now) for lane in lanes)
     lines: list[str] = []
     for box in boxes:
         stale_count = len(replay.inbox(every, box.lane).entries) - len(box.entries)
         opened = [by_id[e.row.row_id] for e in box.entries]
-        action = [by_id[e.row.row_id] for e in box.entries if e.needs_action]
-        holds = sum(r.row_type == "HOLD" for r in action)
-        newest = opened[-1].stamp if opened else "none"
+        action = [(by_id[e.row.row_id], e) for e in box.entries if e.needs_action]
+        holds = sum(r.row_type == "HOLD" for r, _ in action)
+        newest = max((r.stamp for r in opened), default="none")
         lines.append(
             f"inbox {box.lane}: {len(opened)} open, {len(action)} need action "
             f"(HOLD:{holds} ask:{len(action) - holds}), "
             f"{len(opened) - len(action)} FYI, newest={newest}"
         )
-        fyi = [by_id[e.row.row_id] for e in box.entries if not e.needs_action]
-        lines += [_inbox_line(r, "") for r in action]
-        lines += [_inbox_line(r, "FYI ") for r in fyi]
+        fyi = [(by_id[e.row.row_id], e) for e in box.entries if not e.needs_action]
+        lines += [_inbox_line(r, e, "") for r, e in action]
+        lines += [_inbox_line(r, e, "FYI ") for r, e in fyi]
         if stale_count:
             lines.append("  " + _stale_heading(stale_count, stale_after))
     return {

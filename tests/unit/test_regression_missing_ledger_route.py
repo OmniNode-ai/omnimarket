@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -48,11 +49,31 @@ def _fresh_refusals() -> Iterator[None]:
     module.REFUSED_AT.clear()
 
 
+class _Clock:
+    """The handler's process clock, moved to each tick's time: the ticks here are minutes apart in real time too."""
+
+    def __init__(self) -> None:
+        self.seconds = 0.0
+
+    def monotonic(self) -> float:
+        return self.seconds
+
+
+CLOCK = _Clock()
+
+
+@pytest.fixture(autouse=True)
+def _clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    CLOCK.seconds = 0.0
+    monkeypatch.setattr(module, "time", CLOCK)
+
+
 def _settings(tmp_path: Path, route: dict[str, object]) -> ModelRegressionSettings:
     return settings(ledger_read=route, registry_root=tmp_path)
 
 
 def _tick(at: datetime) -> ModelRegressionScanRequest:
+    CLOCK.seconds = (at - NOW).total_seconds()
     return ModelRegressionScanRequest(now=at)
 
 
@@ -70,6 +91,11 @@ def test_a_tick_with_no_route_raises_nothing_and_logs_one_line_per_hour(
         },
     )
     monkeypatch.setattr(module, "load_settings", lambda: cfg)
+    monkeypatch.setattr(
+        module,
+        "BusRegressionPublisher",
+        lambda *_: contextlib.nullcontext(RecordingPublisher()),
+    )
     handler = module.HandlerDelegationCheckRegression()
     with caplog.at_level(logging.WARNING, logger=module.__name__):
         for minute in range(0, 60, 5):

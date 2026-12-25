@@ -103,3 +103,11 @@ def test_the_board_exposure_declares_a_cursor_column_the_table_carries() -> None
     create = (NODE / "migrations/0000_create_agent_messages.sql").read_text()
     assert "projection_cursor BIGSERIAL" in create
     assert "m.projection_cursor" in create
+
+
+def test_the_board_exposure_is_served_by_a_deployed_writer() -> None:
+    """OMN-28236: the API answered 503 not_yet_bus_backed while the writer and the table existed."""
+    topic_map = build_projection_topic_map()
+    (served,) = [c for c in topic_map.values() if c.table == "agent_message_board"]
+    assert served.bus_backed is True
+    assert served.key_columns == ("source_partition", "source_offset")

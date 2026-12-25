@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-19912
+title: "The hourly check names each stale code copy"
+summary: >-
+  Code copies stopped updating and nothing said so. A new node reads each copy without fetching or writing and names
+  those behind their origin branch for more than one hour and each ownerless ref lock, on its own hourly timer. A
+  second verb refuses an unpack destination that resolves into a canonical clone or holds links into one. The other
+  criteria stay open.
+delivers: [AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn19912-stale-copy
+    statement: A code copy that stopped updating is named within the hour.
+    acceptance:
+      - id: AC3
+        statement: "AC3: the hourly check prints one line for each code copy that is behind its origin branch for more than one hour -- falsifier: uv run pytest tests/test_node_stale_code_copy_effect.py -q -k stale_copy fails at the merge base"
+evidence_requirements:
+  - kind: tests
+    description: The stale copy and unpack guard tests of the node.
+    command: uv run --frozen pytest tests/test_node_stale_code_copy_effect.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn19912-ac3-stale-copy
+    description: >-
+      One line per copy behind for more than one hour, none for a current or freshly behind copy, an ownerless ref
+      lock named by path and age, and no write to any copy.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_node_stale_code_copy_effect.py -q --no-cov -n 0 -p no:randomly -k stale_copy
+        cwd: .
+  - id: dod-omn19912-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      reader of stale copies. It binds no criterion.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_stale_code_copy_effect/handlers/code_copies.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def read_code_copies' > /dev/null"
+        cwd: .
+  - id: dod-omn19912-integration-proof
+    description: Run the test file of this change at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19912 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_node_stale_code_copy_effect.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .

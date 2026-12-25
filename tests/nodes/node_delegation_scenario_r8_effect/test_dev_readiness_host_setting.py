@@ -53,10 +53,11 @@ def test_run_with_the_variable_unset_and_the_overlay_naming_a_host_reaches_the_r
 
     monkeypatch.setattr(delegation_readiness_scenario, "_probe_ready", probe)
 
-    environment = _filled(tmp_path)
+    # The port comes from the unit's own environment (OMN-27963); this test is about the host setting.
+    environment = {**_filled(tmp_path), readiness.port_env: "18085"}
 
     assert delegation_readiness_scenario.wait_for_dev_readiness(readiness, environment)
-    assert urls == [f"http://127.0.0.1:{readiness.port}/ready"]
+    assert urls == ["http://127.0.0.1:18085/ready"]
 
 
 @pytest.mark.unit
@@ -67,9 +68,9 @@ def test_run_with_neither_the_variable_nor_the_overlay_value_refuses_naming_the_
     assert readiness is not None
     monkeypatch.delenv(readiness.host_env, raising=False)
 
-    environment = _filled(tmp_path)
+    environment = {**_filled(tmp_path), readiness.port_env: "18085"}
 
-    with pytest.raises(RuntimeError, match=readiness.host_env):
+    with pytest.raises(RuntimeError, match=f"set {readiness.host_env}$"):
         delegation_readiness_scenario.wait_for_dev_readiness(readiness, environment)
 
 

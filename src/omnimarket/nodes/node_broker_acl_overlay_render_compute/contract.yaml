@@ -69,6 +69,9 @@ event_bus:
 terminal_event: onex.evt.omnimarket.broker-acl-overlay-rendered.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.broker-acl-overlay-render-requested.v1
+  # OMN-26490: the merge check (check_broker_acl_coverage) runs on every pull request in this workflow.
+  callers:
+    - path: .github/workflows/ci.yml
 externally_consumed_topics:
 - onex.evt.omnimarket.broker-acl-overlay-rendered.v1
 metadata:

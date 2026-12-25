@@ -8,6 +8,8 @@ named tenant claims are required. No tenant is declared anywhere: what the verif
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import jwt
 
 from omnimarket.handlers.edge_bearer_jwt_identity import JwksSigningKeyProvider
@@ -20,6 +22,7 @@ from omnimarket.nodes.node_gateway_batch_ingest_effect.overlay import (
 )
 from omnimarket.nodes.node_gateway_batch_ingest_effect.protocols.protocol_tenant_claims import (
     ClaimsRefusedError,
+    ProtocolTenantClaims,
 )
 from omnimarket.protocols.protocol_signing_key_provider import (
     ProtocolSigningKeyProvider,
@@ -103,4 +106,25 @@ class IssuerJwksClaims:
         )
 
 
-__all__ = ["IssuerJwksClaims"]
+class IssuerSelectedClaims:
+    """Hands a token to the verifier of the issuer it names; that verifier still checks everything, issuer included.
+
+    The issuer is read unverified and decides nothing but which verifier runs. An issuer neither verifier names is
+    refused as `token-issuer`.
+    """
+
+    def __init__(self, by_issuer: Mapping[str, ProtocolTenantClaims]) -> None:
+        self._by_issuer = dict(by_issuer)
+
+    def verify(self, token: str) -> ModelVerifiedClaims:
+        try:
+            unverified = jwt.decode(token, options={"verify_signature": False})
+        except jwt.PyJWTError:
+            raise ClaimsRefusedError("token-malformed") from None
+        issuer = unverified.get("iss")
+        if not isinstance(issuer, str) or issuer not in self._by_issuer:
+            raise ClaimsRefusedError("token-issuer")
+        return self._by_issuer[issuer].verify(token)
+
+
+__all__ = ["IssuerJwksClaims", "IssuerSelectedClaims"]

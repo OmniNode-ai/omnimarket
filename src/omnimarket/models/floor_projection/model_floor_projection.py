@@ -15,6 +15,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
+from omnimarket.models.floor_projection.model_publish_size import (
+    DEFAULT_SIZE_WARNING_SHARE,
+    SizeWarningShare,
+)
+
 
 class _Frozen(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -27,6 +32,28 @@ class ModelFloorProjectionEnvelope(_Frozen):
     as_of: datetime
     producer: str = Field(min_length=1)
     payload: dict[str, JsonValue]
+    # OMN-26167: set only on a part of a publication too large for one record; left out of the dump otherwise,
+    # so a publication that fits keeps its bytes.
+    batch_id: str | None = Field(
+        default=None, min_length=1, exclude_if=lambda value: value is None
+    )
+    chunk_index: int | None = Field(
+        default=None, ge=0, exclude_if=lambda value: value is None
+    )
+    chunk_total: int | None = Field(
+        default=None, ge=1, exclude_if=lambda value: value is None
+    )
+
+    @model_validator(mode="after")
+    def _a_part_names_its_batch(self) -> ModelFloorProjectionEnvelope:
+        named = (self.batch_id, self.chunk_index, self.chunk_total)
+        if all(value is None for value in named):
+            return self
+        if self.chunk_index is None or self.chunk_total is None or not self.batch_id:
+            raise ValueError("a part carries batch_id, chunk_index and chunk_total")
+        if self.chunk_index >= self.chunk_total:
+            raise ValueError("chunk_index is below chunk_total")
+        return self
 
     @model_validator(mode="after")
     def _as_of_names_its_zone(self) -> ModelFloorProjectionEnvelope:
@@ -113,6 +140,8 @@ class ModelFloorProjectionPublishOverlay(_Frozen):
     event_bus_lane: str | None = None
     event_kafka_bootstrap: str | None = None
     projection_id: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
+    # The share of the producer's request limit above which a publication warns (OMN-26167).
+    size_warning_share: SizeWarningShare = DEFAULT_SIZE_WARNING_SHARE
 
     @model_validator(mode="after")
     def _kafka_names_its_broker(self) -> ModelFloorProjectionPublishOverlay:

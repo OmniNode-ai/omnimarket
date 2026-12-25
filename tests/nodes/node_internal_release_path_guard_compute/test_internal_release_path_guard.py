@@ -293,7 +293,8 @@ def test_policy_is_required_in_ci_and_has_the_same_precommit_tests() -> None:
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
     job = workflow["jobs"]["internal-release-path-guard"]
     assert job["name"] in STRICT_GATE_JOBS
-    assert "if" not in job
+    # OMN-26815: a draft pull request is the one reason the job is skipped.
+    assert job.get("if") == "${{ !github.event.pull_request.draft }}"
     assert "needs" not in job
     hooks = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text())
     hook = next(

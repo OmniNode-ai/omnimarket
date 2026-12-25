@@ -36,6 +36,11 @@ dispatch:
   briefs_dir: .onex_state/example-drift-owner/briefs
   settle_seconds: 20
   extra_args: [--parent, example-drift, --priority-class, process-fix]
+# Follow up the lane recorded for an open item: no CLAIM after claim_bound_seconds, or a partial or failed TERMINAL,
+# gets a successor; a blocked one gets one MSG. Without this section no recorded lane is followed up.
+lane_follow_up:
+  claim_bound_seconds: 1800
+  max_lanes_per_window: 3
 brief:
   lane_brief_script: skills/lane-brief/scripts/lane_brief.py
   rules_block_script: scripts/lane_rules_block.py

@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: "1.0.0"
+ticket_id: "OMN-28289"
+title: "Every claimed delegation gets one ending before its claim deadline"
+summary: >-
+  The delegate skill handler claimed a command, awaited the dispatch and then recorded the terminal. A raise while
+  building the terminal, or a cancelled dispatch whose cleanup never returned, left the claim open until the reaper
+  closed it as no_terminal. handle() now records a failed terminal naming the stage for a raise, and waits for a
+  claimed dispatch only as long as the claim's own deadline allows.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers: [AC1, AC2]
+requirements:
+  - id: "req-omn28289-one-ending"
+    statement: "Every delivery the delegate skill handler claims gets exactly one ending before the claim deadline."
+    acceptance:
+      - id: "AC1"
+        statement: 'AC1: a raise on a claimed delivery records one failed terminal naming the stage reached -- falsifier: uv run pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_one_ending_per_claim_omn24903.py fails at the merge base'
+      - id: "AC2"
+        statement: 'AC2: a dispatch that never returns gets one ending before the claim deadline and a late answer makes no second ending -- falsifier: uv run pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_one_ending_per_claim_omn24903.py fails at the merge base'
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28289-one-ending"
+    description: >-
+      The handler is driven over the real claim port with a raising dispatch, a zero-attempt answer, an unreadable
+      budget, a cancel cleanup that never returns, a late real answer and a shutdown. All six cases fail at the merge
+      base.
+    source: "manual"
+    binds_ac: ["AC1", "AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_one_ending_per_claim_omn24903.py -q -n 0 --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28289-deploy-read"
+    description: >-
+      Hosted deploy check with no lab route: gh api reads the handler at the checked-out commit and finds the bounded
+      dispatch wait; at the merge base the read finds nothing.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_delegate_skill_orchestrator/handlers/handler_delegate_skill.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "_await_dispatch(" > /dev/null'
+        cwd: "."
+  - id: "dod-omn28289-integration-proof"
+    description: "The delegate skill orchestrator tests run on a lab host at the head under check."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket
+          --sha "$(git rev-parse HEAD)" --lane omn-28289-proof -- uv run --frozen pytest
+          tests/unit/nodes/node_delegate_skill_orchestrator -q --no-cov -n 0
+        cwd: "."

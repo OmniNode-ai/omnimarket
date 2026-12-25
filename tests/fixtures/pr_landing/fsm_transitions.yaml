@@ -308,6 +308,15 @@ transitions:
     to: ARMED
     intents: []
     change: []
+  # Post-revision edge. Keep the original 43 model-checked rows distinct.
+  - row: "OMN-20866"
+    from: READY
+    observation: "matching arm or enqueue refused by the gate before mutation"
+    trigger: gate_withheld
+    to: CHECKS_PENDING
+    intents:
+      - {kind: github.read_head_checks, note: "after the state's poll interval"}
+    change: [R4]
   - row: "35"
     from: ARMED
     observation: "disarmed"
@@ -444,6 +453,8 @@ bus_seam:
     - onex.evt.omnimarket.pr-landing-github-failed.v1
     # OMN-20866: the PR watcher's observations prompt the canary repositories.
     - onex.evt.omnimarket.pr-state-observed.v1
+    # OMN-20866: the watcher facts node's goal judgment of each open PR.
+    - onex.evt.omnimarket.pr-landing-goal-judged.v1
   publish:
     - onex.cmd.omnimarket.occ-autobind.v1
     # OMN-20750: conflict requests to node_pr_lifecycle_fix_effect.

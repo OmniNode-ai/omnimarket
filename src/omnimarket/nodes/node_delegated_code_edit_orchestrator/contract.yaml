@@ -131,3 +131,17 @@ metadata:
     - "OMN-20392"
     - "OMN-20290"
     - "OMN-20287"
+# OMN-28244 calls this node's work in one process; the command caller is owed (OMN-28118).
+caller_owed:
+  ticket: OMN-28258
+  criterion: AC4
+
+# Bounds of one code job (OMN-28228): characters of the module shown to one part.
+code_job_bounds:
+  max_part_base_chars: 60000
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run starts the model turns again and pays again where the local state root was not kept. Where it was kept, the claim under the run's id refuses the run."

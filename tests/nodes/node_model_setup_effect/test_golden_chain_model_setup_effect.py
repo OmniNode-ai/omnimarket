@@ -217,7 +217,10 @@ class TestAdd:
         result = _run(["add", "ollama"])
 
         assert result.exit_code != 0
-        assert "'ollama' is not a provider onex can add" in result.output
+        # Amended 2026-12-23 (OMN-26620 AC193): the word adds the Ollama server of this
+        # computer as a Local Provider, and in this test none answers.
+        assert "Ollama does not answer on this computer." in result.output
+        assert "Nothing was saved." in result.output
         # OMN-27629 AC16: the help names Ollama only as an example Local Provider
         # address; it is never in the list of providers.
         said = " ".join(_run(["add", "--help"]).output.split())
@@ -231,7 +234,11 @@ class TestAdd:
 
         assert result.exit_code != 0
         assert "onex models add local --url <address>" in result.output
-        assert "ollama" not in result.output.lower()
+        # Amended 2026-12-23 (OMN-26620 AC190): the servers known to run on this computer
+        # are looked for first, and in this test none answers.
+        assert "onex looked for Ollama, LM Studio, llama.cpp and vLLM" in " ".join(
+            result.output.split()
+        )
 
 
 class TestNoOllamaProvider:
@@ -249,7 +256,9 @@ class TestNoOllamaProvider:
         _fake(monkeypatch, tmp_path)
         lines = _run(["list"]).output.splitlines()
 
-        assert f"{_label('local')} not set up" in lines
+        # OMN-26620 AC189 (2026-12-23): a run uses this entry, so the list shows it,
+        # as a model of Local Provider; still no provider named after Ollama.
+        assert any(line.startswith(f"{_label('local')} set up") for line in lines)
         assert not any("ollama" in line.lower() for line in lines)
 
 

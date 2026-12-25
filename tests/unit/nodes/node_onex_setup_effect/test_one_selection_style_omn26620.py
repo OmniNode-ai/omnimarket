@@ -36,6 +36,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     ThemeScreen,
     apply_theme,
 )
+from tests.unit.nodes.node_onex_setup_effect import tui_parts
 from tests.unit.nodes.node_onex_setup_effect.selection_screen_support import (
     MARKER,
     THEMES,
@@ -247,7 +248,7 @@ def test_the_selection_style_is_declared_once() -> None:
     assert "\nselection:\n" in (folder / "tui_design.yaml").read_text()
     written = [
         f"{path.name}: {line.strip()}"
-        for path in sorted(folder.glob("cli_*.py"))
+        for path in sorted({*folder.glob("cli_*.py"), *tui_parts.FILES})
         if path.name != "cli_selection.py"
         for line in path.read_text().splitlines()
         if "option-list--option-highlighted" in line or "datatable--cursor" in line

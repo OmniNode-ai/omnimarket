@@ -49,7 +49,6 @@ node_entropy_experiment_orchestrator onex.evt.omnimarket.entropy-experiment-fail
 node_epic_team_orchestrator onex.evt.omnimarket.epic-team-dod-gate-result.v1
 node_epic_team_orchestrator onex.evt.omnimarket.epic-team-wave-completed.v1
 node_evidence_dashboard_effect onex.evt.omnimarket.evidence-dashboard-normalized.v1
-node_evidence_dashboard_reducer reduced
 node_fixer_dispatcher onex.evt.omnimarket.fixer-dispatch-completed.v1
 node_full_triage_orchestrator onex.evt.omnimarket.triage-completed.v1
 node_github_diff_effect onex.evt.omnimarket.github-diff-resolve-failed.v1
@@ -157,7 +156,6 @@ node_recall_compute results
 node_recall_compute sources
 node_refill_sprint_orchestrator onex.evt.omnimarket.sprint-auto-pull-completed.v1
 node_refill_sprint_orchestrator onex.evt.omnimarket.tech-debt-queue-empty.v1
-node_repo_health_classify_compute onex.evt.omnimarket.repo-health-classified.v1
 node_resume_session_compute onex.evt.omnimarket.resume-session-completed.v1
 node_resume_session_compute phase
 node_resume_session_compute progress_pct

@@ -1,0 +1,38 @@
+{
+ "source_repo": "made up for the tests",
+ "selection": "the six made-up notes",
+ "file_count": 6,
+ "total_bytes": 740,
+ "files": [
+  {
+   "path": "planted_notes/PN-1-lamps.txt",
+   "sha256": "b0dddf5577509edad847f36c95f665cb5affcceb286831d800fcb6d5123b9292",
+   "bytes": 132
+  },
+  {
+   "path": "planted_notes/PN-2-tide-notes.txt",
+   "sha256": "bc630de946ca48736ab1ca484fd078e0142a26003689bfc7d863cba0d5697a63",
+   "bytes": 118
+  },
+  {
+   "path": "planted_notes/PN-3-calm-word.txt",
+   "sha256": "f68aed738112b45734e4ca1e6b88a26e8b9cb358aa59ea619f77e39c25054277",
+   "bytes": 130
+  },
+  {
+   "path": "planted_notes/PN-4-roster.txt",
+   "sha256": "bcd64931a3ecc70199a83f04e0d9034a478a87008ae7599649469af1cc8f3b71",
+   "bytes": 107
+  },
+  {
+   "path": "planted_notes/PN-5-drill.txt",
+   "sha256": "4b84d6e1b277bce4edf9c6827b1e46ffae1e940bfd3eeccd298816b67fd68f76",
+   "bytes": 119
+  },
+  {
+   "path": "planted_notes/PN-6-fog-word.txt",
+   "sha256": "0bd1ffd7726fbef25001f327b1ddfae564a976e3b00d436319b452d42e73d10a",
+   "bytes": 134
+  }
+ ]
+}

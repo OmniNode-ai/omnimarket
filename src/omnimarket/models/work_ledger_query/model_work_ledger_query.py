@@ -11,12 +11,20 @@ difference caused by a row the database lacks from a difference in logic.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from enum import StrEnum
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from omnimarket.models.work_ledger_query.model_work_ledger_latest import (
     EnumWorkLedgerLatestSubject,
@@ -32,6 +40,10 @@ from omnimarket.models.work_ledger_query.model_work_ledger_refusal import (
 _LANE = r"^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
 _TICKET = r"^OMN-\d+$"
 _PR = r"^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?#\d+$"
+#: A sender is a token of these characters; anything else (a space, a newline, a control character) is
+#: replaced, so a sender can never split or forge a log line (OMN-27953).
+_SENDER_UNSAFE = re.compile(r"[^A-Za-z0-9_.:/@-]")
+MAX_SENDER_CHARS = 128
 
 
 class EnumWorkLedgerQueryKind(StrEnum):
@@ -170,6 +182,21 @@ class ModelWorkLedgerQueryRequest(BaseModel):
     # request with no send time cannot be aged and is answered as before.
     requested_at: AwareDatetime | None = None
     max_age_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    # Who asked (OMN-27953): the caller's lane or unit name, stamped by the shared client from its
+    # environment. It only labels the member's counting line, so a request that names a sender no
+    # different from one that names none: a sender that is not a bounded token is cut to one, and one
+    # with nothing left is read as absent, never refused.
+    sender: str | None = None
+
+    @field_validator("sender", mode="before")
+    @classmethod
+    def _sender_token(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("sender is a string")
+        token = _SENDER_UNSAFE.sub("_", value.strip())[:MAX_SENDER_CHARS]
+        return token or None
 
     @model_validator(mode="after")
     def _history_boundary(self) -> ModelWorkLedgerQueryRequest:
@@ -321,11 +348,31 @@ class ModelWorkLedgerHoldCounts(BaseModel):
     legacy_no_id: int = 0
 
 
+class EnumWorkLedgerPromiseState(StrEnum):
+    """Where an open MSG that carries a due time or a condition stands (OMN-27483)."""
+
+    OVERDUE = "overdue"
+    PENDING = "pending"
+    CONDITIONAL = "conditional"
+
+
 class ModelWorkLedgerInboxEntry(BaseModel):
+    """One open inbox row. The promise fields are set for a MSG carrying ``due=``, ``after=`` or
+    ``until=``, and are left out of a dump when unset, so a plain entry keeps the shape a reader on an
+    older model accepts."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     row: ModelWorkLedgerRowRecord
     needs_action: bool
+    due: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    overdue: bool = Field(default=False, exclude_if=lambda value: value is False)
+    promise: EnumWorkLedgerPromiseState | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    # The cell that makes the entry conditional (``after=...``, ``until=...``, or a ``due=`` that is no
+    # zoned time). It is listed, never evaluated here.
+    condition: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ModelWorkLedgerInbox(BaseModel):
@@ -429,6 +476,7 @@ __all__ = [
     "MAX_POINT_PAGE_SIZE",
     "POINT_QUERY_KINDS",
     "EnumWorkLedgerParityStatus",
+    "EnumWorkLedgerPromiseState",
     "EnumWorkLedgerQueryKind",
     "ModelWorkLedgerCompleteness",
     "ModelWorkLedgerFreshness",

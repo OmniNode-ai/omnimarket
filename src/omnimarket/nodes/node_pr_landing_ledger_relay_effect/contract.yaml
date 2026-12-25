@@ -1,0 +1,126 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - PR Landing Ledger Relay Effect (OMN-27687)
+#
+# The landing controller's four post-decision ledger writes as one node: the escalation lane request, the gate report,
+# the park evidence and the deferral note to a handed-off pull request's parent lane. It runs beside the controller
+# (observe by default) as a step of the landing workflow until the tick cutover.
+name: node_pr_landing_ledger_relay_effect
+contract_name: node_pr_landing_ledger_relay_effect
+node_name: node_pr_landing_ledger_relay_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  Appends the escalation lane request, the gate report and the parent's deferral note as typed MSG rows through the
+  ledger's bus append, once per pull request, head and gate for the parent note; delivers park evidence as a record on
+  the bus, with no message. Observe mode builds the rows and writes nothing.
+
+handler:
+  module: omnimarket.nodes.node_pr_landing_ledger_relay_effect.handlers.handler_pr_landing_ledger_relay
+  class: HandlerPrLandingLedgerRelay
+  input_model: omnimarket.nodes.node_pr_landing_ledger_relay_effect.models.model_ledger_relay.ModelRelayRequest
+
+# HandlerPrLandingLedgerRelay takes the container and resolves ProtocolLandingLedgerAppender, ProtocolTopicLog and
+# ModelRelaySettings from it on its first request, so boot wiring succeeds where none of them is bound yet.
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: relay
+      handler:
+        name: HandlerPrLandingLedgerRelay
+        module: omnimarket.nodes.node_pr_landing_ledger_relay_effect.handlers.handler_pr_landing_ledger_relay
+      input_model: omnimarket.nodes.node_pr_landing_ledger_relay_effect.models.model_ledger_relay.ModelRelayRequest
+      output_model: omnimarket.nodes.node_pr_landing_ledger_relay_effect.models.model_ledger_relay.ModelRelayResult
+
+descriptor:
+  node_archetype: effect
+  runtime_profiles: [effects]
+  purity: impure
+  idempotent: true
+  side_effects: [bus-publish]
+  timeout_ms: 120000
+
+input_model:
+  name: ModelRelayRequest
+  module: omnimarket.nodes.node_pr_landing_ledger_relay_effect.models.model_ledger_relay
+  description: The escalation items, parks, merge deferrals and ledger rows of one landing pass.
+output_model:
+  name: ModelRelayResult
+  module: omnimarket.nodes.node_pr_landing_ledger_relay_effect.models.model_ledger_relay
+  description: One decision-log row per write, in the controller's kinds and outcomes.
+
+terminal_event: onex.evt.omnimarket.pr-landing-ledger-relay-completed.v1
+
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.pr-landing-ledger-relay-requested.v1
+  external_trigger: true
+  callers:
+    - path: src/omnimarket/contracts/landing_workflow/landing_workflow.v1.yaml
+
+topics:
+  ledger_relay_requested: onex.cmd.omnimarket.pr-landing-ledger-relay-requested.v1
+  ledger_relay_completed: onex.evt.omnimarket.pr-landing-ledger-relay-completed.v1
+  park_evidence_recorded: onex.evt.omnimarket.pr-landing-park-evidence-recorded.v1
+  parent_note_recorded: onex.evt.omnimarket.pr-landing-parent-note-recorded.v1
+
+# The values the handler reads; nothing of them is spelled in code.
+relay:
+  sender_lane: landing-controller
+  ticket: OMN-19998
+  requesting_host: landing-pass
+  append_timeout_seconds: 60
+  tail_records: 10000
+  detail_chars: 600
+  retell_seconds: 3600
+  evidence_topic: onex.evt.omnimarket.pr-landing-park-evidence-recorded.v1
+  told_topic: onex.evt.omnimarket.pr-landing-parent-note-recorded.v1
+  # The controller's GATE_MSG and LANE_MSG text, byte for byte.
+  texts:
+    report:
+      cell_kind: gate
+      decision_kind: escalation_gate_reported
+      template: >-
+        the landing controller's escalation met a production or credential gate on {pr} at head {short_head}: {reason}.
+        The PR is not held: the controller keeps sending it workers (RULING 2026-10-16T03:24:42Z)
+    request:
+      cell_kind: lane
+      decision_kind: escalation_lane_requested
+      template: >-
+        the landing controller's decision worker on {pr} at head {short_head} decided work in another repository that
+        a worker leased on this PR cannot push: {reason}. Dispatch a lane for it. The PR is not held: the controller
+        keeps sending it workers (RULING 2026-10-16T03:24:42Z)
+
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.pr-landing-ledger-relay-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.pr-landing-ledger-relay-completed.v1
+    - onex.evt.omnimarket.pr-landing-park-evidence-recorded.v1
+    - onex.evt.omnimarket.pr-landing-parent-note-recorded.v1
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.pr-landing-ledger-relay-completed.v1
+  - onex.evt.omnimarket.pr-landing-park-evidence-recorded.v1
+  - onex.evt.omnimarket.pr-landing-parent-note-recorded.v1
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pr-landing-ledger-relay-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pr-landing-ledger-relay-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-ledger-relay-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-ledger-relay-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-park-evidence-recorded.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-park-evidence-recorded.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-park-evidence-recorded.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-parent-note-recorded.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-parent-note-recorded.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-parent-note-recorded.v1, operation: DESCRIBE}
+
+metadata:
+  ticket: OMN-27687
+  transport_type: inmemory

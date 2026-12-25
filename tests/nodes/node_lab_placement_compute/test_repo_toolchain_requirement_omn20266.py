@@ -57,7 +57,7 @@ from omnimarket.nodes.node_lane_toolchain_provision_effect.models import (
     ModelLaneToolchainProvisionRequest,
 )
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("lab_admit_limits")]
 
 NOW = datetime(2026, 12, 14, 7, 0, 0, tzinfo=UTC)
 GIB = 1024**3
@@ -139,7 +139,7 @@ def test_the_advertisement_probes_the_declared_repo_tools() -> None:
             )
 
     handler = HandlerHostCapacityAdvertiseEffect(
-        reader=_Reader(), now=lambda: NOW, watermark=lambda _h: None
+        reader=_Reader(), now=lambda: NOW, watermark=lambda _h: ()
     )
     ad = handler.handle(
         ModelHostCapacityProbeRequest(

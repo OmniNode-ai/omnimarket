@@ -113,3 +113,52 @@ def test_stale_tick_boundary_ten_minutes_is_read() -> None:
 @pytest.mark.parametrize("now", ["2026-12-16T23:40:00Z"])
 def test_a_tick_from_the_future_is_refused(now: str) -> None:
     assert HandlerLandingPrOwnerVerdict().handle(_request(now=now)).status == "stale"
+
+
+# Words as the controller writes them (suffixes and gates ride in the word itself).
+def test_suffixed_controller_words_read_controller() -> None:
+    reasons = {
+        "repo#1": "worker_running:queue_rejected",
+        "repo#2": "armed",
+        "repo#3": "await_arm",
+    }
+    cells = _cells(
+        HandlerLandingPrOwnerVerdict().handle(
+            _request(pr_reasons=reasons, prs=sorted(reasons), deferred=[])
+        )
+    )
+    assert {c[0] for c in cells.values()} == {"controller"}
+
+
+def test_gate_named_in_word_or_worker_gated_reads_needs_a_push() -> None:
+    reasons = {
+        "repo#1": "gated:worker_gate:head_cap",
+        "repo#2": "gated:pending_required",
+    }
+    cells = _cells(
+        HandlerLandingPrOwnerVerdict().handle(
+            _request(
+                pr_reasons=reasons,
+                worker_gated={"repo#2": "no_result_file"},
+                prs=sorted(reasons),
+                deferred=[],
+            )
+        )
+    )
+    assert cells["repo#1"][1] == "needs a push"
+    assert cells["repo#2"][1] == "needs a push"
+
+
+def test_stale_tick_copy_older_than_the_controller_host_is_refused() -> None:
+    result = HandlerLandingPrOwnerVerdict().handle(
+        _request(now="2026-12-16T23:46:00Z", controller_tick_at="2026-12-16T23:50:00Z")
+    )
+    assert result.status == "stale"
+    assert result.rows == []
+    assert TICK_AT in result.refusal
+    assert "2026-12-16T23:50:00Z" in result.refusal
+
+
+def test_stale_tick_copy_equal_to_the_controller_host_is_read() -> None:
+    result = HandlerLandingPrOwnerVerdict().handle(_request(controller_tick_at=TICK_AT))
+    assert result.status == "read"

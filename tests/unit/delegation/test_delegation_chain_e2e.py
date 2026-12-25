@@ -11,7 +11,7 @@ result back to the topic the orchestrator awaits. There is NO in-process bridge
 Chain (every hop a distinct node consuming/producing its contract topics):
   1. HandlerDelegationWorkflow.handle_delegation_request -> ModelRoutingIntent
      -> onex.cmd.omnibase-infra.delegation-routing-request.v1
-  2. HandlerRoutingIntent (routing reducer) consumes the intent, publishes
+  2. RoutingIntentDecider (routing reducer) consumes the intent, publishes
      ModelRoutingDecision -> onex.evt.omnibase-infra.routing-decision.v1
   3. HandlerDelegationWorkflow.handle_routing_decision -> ModelInferenceIntent
      -> onex.cmd.omnibase-infra.delegation-inference-request.v1
@@ -43,6 +43,8 @@ from omnibase_core.models.delegation.wire import (
     ModelRoutingIntent,
 )
 
+import omnimarket
+from omnimarket.nodes.contract_topics import contract_topic
 from omnimarket.nodes.node_delegation_orchestrator.enums import EnumDelegationState
 from omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_workflow import (
     HandlerDelegationWorkflow,
@@ -54,13 +56,22 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_qual
     TOPIC_QUALITY_GATE_RESULT,
     HandlerQualityGateIntent,
 )
-from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent import (
-    TOPIC_ROUTING_DECISION,
-    HandlerRoutingIntent,
+from omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider import (
+    RoutingIntentDecider,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_inference_intent import (
     TOPIC_INFERENCE_RESPONSE,
     HandlerInferenceIntent,
+)
+
+_ROUTING_CONTRACT = (
+    Path(omnimarket.__file__).parent
+    / "nodes"
+    / "node_delegation_routing_reducer"
+    / "contract.yaml"
+)
+TOPIC_ROUTING_DECISION = contract_topic(
+    _ROUTING_CONTRACT, "publish_topics", "routing-decision.v1"
 )
 
 pytestmark = pytest.mark.usefixtures("stub_provider_quota_reader")
@@ -208,7 +219,7 @@ class TestDelegationChainE2E:
         publish topic. The publisher here stands in for that auto-publish so the
         topic-traversal assertions mirror the live bus chain.
         """
-        routing_handler = HandlerRoutingIntent()
+        routing_handler = RoutingIntentDecider()
         gate_handler = HandlerQualityGateIntent()
 
         # Hop 1: orchestrator emits routing intent.
@@ -219,7 +230,7 @@ class TestDelegationChainE2E:
         # Hop 2: routing reducer consumes the typed intent (runtime validates via
         # event_model), returns ModelRoutingDecision; runtime auto-publishes it to
         # routing-decision.v1 (contract published_events).
-        decision = routing_handler.handle(routing_intents[0])
+        decision = routing_handler.decide(routing_intents[0])
         publisher.publish(TOPIC_ROUTING_DECISION, decision)
 
         # Hop 3: orchestrator consumes the decision, emits inference intent.
@@ -259,10 +270,10 @@ class TestDelegationChainE2E:
                 "context_pack_hash": "sha256:ctx",
             }
         )
-        routing_handler = HandlerRoutingIntent()
+        routing_handler = RoutingIntentDecider()
 
         routing_intent = workflow.handle_delegation_request(request)[0]
-        decision = routing_handler.handle(routing_intent)
+        decision = routing_handler.decide(routing_intent)
         inference_intent = workflow.handle_routing_decision(decision)[0]
 
         assert "Context: prefer the event-bus path." in inference_intent.prompt
@@ -339,11 +350,11 @@ class TestDelegationChainE2E:
         request_model: ModelDelegationRequest,
     ) -> None:
         """A failed LLM call returns an error inference-response, not a hang."""
-        routing_handler = HandlerRoutingIntent()
+        routing_handler = RoutingIntentDecider()
         inference_handler = HandlerInferenceIntent()
 
         routing_intents = workflow.handle_delegation_request(request_model)
-        decision = routing_handler.handle(routing_intents[0])
+        decision = routing_handler.decide(routing_intents[0])
         inference_intents = workflow.handle_routing_decision(decision)
 
         # OMN-13501 no-faked-boundary: effect-handler unit test injects a transport-level

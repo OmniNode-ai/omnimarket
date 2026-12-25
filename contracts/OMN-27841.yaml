@@ -1,12 +1,16 @@
 schema_version: 1.0.0
 ticket_id: OMN-27841
 title: The lab queue-load verb refuses a line whose ticket lists no criterion its change proves, naming the fix the placement door names
-summary: row_verdict, and so batch_verdicts, refuses a code line that quotes its ticket's criteria and carries neither a proves line naming a quoted label nor an appends-criterion line with the append-criteria verb, with a CRITERIA-FIT refusal naming the ticket, the missing or unquoted label and both fixes. AC5 is delivered by the install on the lab runtime after the merge.
+summary: row_verdict, and so batch_verdicts, refuses a code line that quotes its ticket's criteria and carries neither a proves line naming a quoted label nor an appends-criterion line with the append-criteria verb, with a CRITERIA-FIT refusal naming the ticket, the missing or unquoted label and both fixes. It also refuses a code line with own-pr=new that cites a five whys report and carries no appends-criterion line (AC6). It refuses a code line whose proves line names an integrated criterion or a whole-tree pytest -k falsifier (AC7). AC5 is delivered by the install on the lab runtime after the merge.
 delivers:
+- AC8
 - AC1
 - AC2
 - AC3
 - AC4
+- AC6
+- AC7
+- AC11
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -14,6 +18,8 @@ requirements:
 - id: req-omn27841-criteria-fit
   statement: A queue line the placement door refuses for CRITERIA-FIT is refused when the line is loaded, with the fix named.
   acceptance:
+  - id: AC8
+    statement: 'AC8: queue-load refuses a kind: analysis line that reads whether a criterion is running and names no command, event or schedule that makes the path run, and the refusal says to name one -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q -k reading_names_trigger, failing at the merge base'
   - id: AC1
     statement: 'AC1: row_verdict refuses a line that is not `kind: analysis`, quotes its ticket''s criteria, and carries no `proves:` line and no `appends-criterion:` line, with a refusal starting CRITERIA-FIT that names the ticket and the two ways to fix it -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q -k fit_missing_proves_is_refused, failing at the merge base'
   - id: AC2
@@ -22,6 +28,12 @@ requirements:
     statement: 'AC3: a `proves:` label that is not a label of the quote is refused, and the refusal names that label and the quoted labels -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q -k fit_unquoted_label_is_refused, failing at the merge base'
   - id: AC4
     statement: 'AC4: batch_verdicts over the six recorded fix lines of 2026-12-18 02:52Z (fixtures, each declaring a site and quoting its ticket and none carrying `proves:`) returns one CRITERIA-FIT refusal per line, and over the same lines with `proves: AC1` added returns none -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q -k fit_recorded_six_lines, failing at the merge base'
+  - id: AC6
+    statement: 'AC6: queue-load refuses a kind: code line with own-pr=new whose brief cites a five whys report and carries only proves: and no appends-criterion: line -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q -k five_whys_appends'
+  - id: AC7
+    statement: 'AC7: queue-load refuses a kind: code line whose proves: criterion cannot be shown inside that one lane, namely a criterion starting integrated: or a falsifier that runs pytest over the whole tests tree with only a -k filter, and the refusal names the label and says to prove a lane-provable criterion or append one -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q -k unprovable_in_lane'
+  - id: AC11
+    statement: 'AC11: a CRITERIA-FIT refusal of queue-load names the exact lines to put in the brief, the next free label for appends-criterion: and the provable quoted labels for proves: -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q -k names_the_exact_line fails at the merge base and passes on the change'
 evidence_requirements:
 - kind: tests
   description: The queue intake tests pass at the pushed head.
@@ -31,6 +43,27 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+- id: dod-omn27841-reading-names-trigger
+  description: The reading names trigger tests pass at the pushed head; the refusal cases were written red first and fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q --no-cov -p no:randomly -k reading_names_trigger
+    cwd: .
+- id: dod-omn27841-reading-trigger-deploy-probe
+  description: 'Deploy probe: the pushed head carries reading_trigger_refusals, which the merge base does not.'
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q --no-cov -p no:randomly -k reading_names_trigger
+    cwd: .
+  - check_type: command
+    check_value: grep -qF "def reading_trigger_refusals" src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/queue_intake.py
+    cwd: .
 - id: dod-omn27841-criteria-fit
   description: The four fit tests pass at the pushed head; they were written red first and all four fail at the merge base.
   source: manual
@@ -51,10 +84,66 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27841 --kind test -- uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q --no-cov
     cwd: .
-- id: dod-omn27841-deploy-probe
-  description: 'Deploy probe: the pushed head carries the fit check that the merge base does not.'
+- id: dod-omn27841-five-whys-appends
+  description: The five whys appends tests pass at the pushed head; the refusal cases were written red first and fail at the merge base.
   source: manual
+  binds_ac:
+  - AC6
   checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q --no-cov -p no:randomly -k five_whys_appends
+    cwd: .
+- id: dod-omn27841-deploy-probe
+  description: 'Deploy probe: the pushed head carries _five_whys_refusals, which the merge base does not.'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q --no-cov -p no:randomly -k five_whys_appends
+    cwd: .
   - check_type: command
-    check_value: git grep -qF "def _fit_refusals" HEAD -- src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/queue_intake.py
+    check_value: grep -qF "def _five_whys_refusals" src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/queue_intake.py
+    cwd: .
+- id: dod-omn27841-unprovable-in-lane
+  description: The unprovable in lane tests pass at the pushed head; the refusal cases were written red first and fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q --no-cov -p no:randomly -k unprovable_in_lane
+    cwd: .
+- id: dod-omn27841-unprovable-deploy-probe
+  description: 'Deploy probe: the pushed head carries _unprovable_refusals, which the merge base does not.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q --no-cov -p no:randomly -k unprovable_in_lane
+    cwd: .
+  - check_type: command
+    check_value: grep -qF "def _unprovable_refusals" src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/queue_intake.py
+    cwd: .
+- id: dod-omn27841-names-the-exact-line
+  description: The names the exact line tests pass at the pushed head; they were written red first and fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC11
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q --no-cov -p no:randomly -k names_the_exact_line
+    cwd: .
+- id: dod-omn27841-exact-line-deploy-probe
+  description: 'Deploy probe: the pushed head carries _lines_to_put, which the merge base does not.'
+  source: manual
+  binds_ac:
+  - AC11
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q --no-cov -p no:randomly -k names_the_exact_line
+    cwd: .
+  - check_type: command
+    check_value: grep -qF "def _lines_to_put" src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/queue_intake.py
     cwd: .
