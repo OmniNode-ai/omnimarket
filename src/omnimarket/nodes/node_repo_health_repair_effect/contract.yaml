@@ -96,3 +96,9 @@ metadata:
 
 timeouts:
   linear_graphql_timeout_seconds: 30  # Bounds each Linear GraphQL request.
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run can open a second repair ticket: the search reads labels, and the content key is written only to the title and description."

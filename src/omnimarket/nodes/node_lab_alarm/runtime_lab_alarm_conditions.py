@@ -18,9 +18,11 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 
+from omnimarket.handlers.overlay_store.customer_path_settings import load_store_setting
 from omnimarket.handlers.scm.handler_gateway_read_client import (
     HandlerGatewayReadClient,
 )
+from omnimarket.models.node_overlays.model_node_overlays import ModelPrStateReadOverlay
 from omnimarket.nodes.node_lab_alarm.adapters.condition_adapters import (
     CommandCensusSource,
     FileCensusSource,
@@ -29,6 +31,10 @@ from omnimarket.nodes.node_lab_alarm.adapters.condition_adapters import (
     InMemoryDeliveredShaSource,
     InMemoryLabPassReceiptSource,
     InMemoryRunRecordReader,
+)
+from omnimarket.nodes.node_lab_alarm.adapters.delegation_pickup_adapters import (
+    HttpDelegationPickupSource,
+    InMemoryDelegationPickupSource,
 )
 from omnimarket.nodes.node_lab_alarm.adapters.delegation_receipt_adapters import (
     FileDelegationReceiptSource,
@@ -102,6 +108,7 @@ from omnimarket.nodes.node_lab_alarm.handlers.handler_container_restarts import 
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_queue_wait import (
     HandlerDelegationQueueWait,
+    load_pickup_exposure,
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_queue_wait import (
     events_for as delegation_queue_wait_events_for,
@@ -280,6 +287,7 @@ from omnimarket.nodes.node_lab_alarm.overlay import (
 )
 from omnimarket.nodes.node_lab_alarm.protocols import (
     ProtocolContainerRestartReader,
+    ProtocolDelegationPickupSource,
     ProtocolDelegationReceiptSource,
     ProtocolDevImageSource,
     ProtocolGrowthStreakStore,
@@ -1722,6 +1730,43 @@ _DELEGATION_RECEIPT_SOURCES: dict[
     "runtime": _runtime_delegation_receipts,
 }
 
+
+def _projection_api_url() -> str:
+    """The projection address the settings store holds for the pull request state reader; no file is read."""
+    return load_store_setting(
+        "node_pr_state_read_effect", ModelPrStateReadOverlay
+    ).projection_api_url
+
+
+def _runtime_delegation_pickup(
+    settings: ModelDelegationQueueWaitSettings,
+) -> ProtocolDelegationPickupSource | None:
+    bounds = settings.pickup_wait
+    if bounds is None:
+        return None
+    return HttpDelegationPickupSource(
+        url_reader=_projection_api_url,
+        exposure=load_pickup_exposure(),
+        tenant=bounds.tenant,
+        timeout_seconds=bounds.timeout_seconds,
+    )
+
+
+def _inmemory_delegation_pickup(
+    settings: ModelDelegationQueueWaitSettings,
+) -> ProtocolDelegationPickupSource | None:
+    return InMemoryDelegationPickupSource(unreadable="no fixture runs")
+
+
+_DELEGATION_PICKUP_SOURCES: dict[
+    str,
+    Callable[[ModelDelegationQueueWaitSettings], ProtocolDelegationPickupSource | None],
+] = {
+    "inmemory": _inmemory_delegation_pickup,
+    "runtime": _runtime_delegation_pickup,
+}
+
+
 _DELEGATION_QUEUE_WAIT_EXIT: dict[EnumDelegationQueueWaitOutcome, int] = {
     EnumDelegationQueueWaitOutcome.OK: 0,
     EnumDelegationQueueWaitOutcome.NO_EVIDENCE: 0,
@@ -1737,7 +1782,7 @@ def run_delegation_queue_wait(
     handler: HandlerDelegationQueueWait | None = None,
     out: Callable[[str], object] | None = None,
 ) -> int:
-    """One delegation-queue-wait tick; the probe form records nothing. Nothing is posted by either form."""
+    """One delegation-queue-wait tick; the probe form records and delivers nothing."""
     write_out = out or sys.stdout.write
     settings = overlay.delegation_queue_wait
     if settings is None:
@@ -1751,6 +1796,8 @@ def run_delegation_queue_wait(
             settings=settings,
             source=_DELEGATION_RECEIPT_SOURCES[overlay.bus.backend](settings),
             records=_records_for(overlay),
+            pickup=_DELEGATION_PICKUP_SOURCES[overlay.bus.backend](settings),
+            delivery=_delivery_for(overlay),
             clock=lambda: datetime.now(UTC),
         )
     now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1770,10 +1817,17 @@ def run_delegation_queue_wait(
         f"unreadable={result.unreadable} alarms={len(result.alarms)} "
         f"reasons={','.join(result.reasons) or 'none'}\n"
     )
+    write_out(
+        f"PICKUP-WAIT reading={result.pickup_reading.value} {result.pickup_evidence}\n"
+    )
     for alarm in result.alarms:
         write_out(f"ALARM {alarm}\n")
+    for entry in result.delivery:
+        write_out(f"DELIVERY {entry}\n")
     if "record-unwritable" in result.failure:
         return 4
+    if "delivery-failed" in result.failure or "delivery-unavailable" in result.failure:
+        return 2
     return _DELEGATION_QUEUE_WAIT_EXIT[result.outcome]
 
 

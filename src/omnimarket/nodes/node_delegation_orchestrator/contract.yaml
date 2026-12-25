@@ -613,3 +613,8 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omniintelligence.llm-call-completed.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-run-step.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-run-step.v1, operation: DESCRIBE}
+
+# OMN-19260: a failed record is delivered again. The reason names what removes the double.
+failed_delivery:
+  redeliver: true
+  reason: "A second run finds the workflow row of the run's correlation id (state_io) already past that step, so it sends no second model call and no second answer."

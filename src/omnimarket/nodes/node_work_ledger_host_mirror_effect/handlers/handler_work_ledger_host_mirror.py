@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -33,12 +34,18 @@ from pathlib import Path
 from omnimarket.nodes.node_work_ledger_host_mirror_effect.handlers.adapter_bus_read import (
     row_digest,
 )
+from omnimarket.nodes.node_work_ledger_host_mirror_effect.models.model_host_mirror_seed import (
+    EnumHostMirrorSeedStatus,
+    ModelHostMirrorSeedRequest,
+    ModelHostMirrorSeedResult,
+)
 from omnimarket.nodes.node_work_ledger_host_mirror_effect.models.model_pinned_rulings_mirror import (
     EnumPinnedRulingsStatus,
     ModelPinnedRulingsRequest,
     ModelPinnedRulingsResult,
 )
 from omnimarket.nodes.node_work_ledger_host_mirror_effect.models.model_work_ledger_host_mirror import (
+    MIN_REREAD_SECONDS,
     EnumHostMirrorStatus,
     ModelHostMirrorRequest,
     ModelHostMirrorResult,
@@ -50,8 +57,12 @@ from omnimarket.nodes.node_work_ledger_host_mirror_effect.protocols import (
     ProtocolLedgerRowsReader,
 )
 
+_STAMP = "%Y-%m-%dT%H:%M:%SZ"
+# The stamp a ledger row opens with; its bytes sort as its time does.
+_STAMP_BYTES = re.compile(rb"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
+
 # A re-ask with less than this left would only be cut off: an answered read takes a few seconds.
-_MIN_REREAD_SECONDS = 10.0
+_MIN_REREAD_SECONDS = MIN_REREAD_SECONDS
 
 
 def _atomic_write(path: Path, text: str) -> None:
@@ -238,6 +249,69 @@ class HandlerWorkLedgerHostMirror:
                     "mirror_bytes": mirror_bytes,
                 }
             ),
+        )
+
+
+class HandlerHostMirrorSeed:
+    """A tick with no mirror of its own copies its window from the one a timer on the same machine keeps (OMN-19998).
+
+    The lab fill pod starts empty on every pass and read the whole window from the record each time, 36 to 188 s of a
+    590 s pass on 2026-12-24, and a pass ended when that read did. The machine it runs on already holds the same rows:
+    its own mirror timer appends them every 120 s. ``handle`` copies the rows stamped inside the window, whole lines
+    only, and reads nothing from the bus. A copy whose newest row is older than ``max_age_seconds`` is not written, so
+    a stopped timer is never served as the record; the caller then reads the bus as before.
+    """
+
+    def handle(self, request: ModelHostMirrorSeedRequest) -> ModelHostMirrorSeedResult:
+        now = request.now or datetime.now(UTC)
+        floor = now - timedelta(seconds=request.window_seconds)
+        cutoff = floor.astimezone(UTC).strftime(_STAMP).encode("ascii")
+        kept: list[bytes] = []
+        newest = b""
+        rows = 0
+        keep = False
+        try:
+            with request.source_path.open("rb") as source:
+                for line in source:
+                    if not line.endswith(b"\n"):
+                        break  # the timer is appending this row now
+                    stamp = line[:20]
+                    if _STAMP_BYTES.match(stamp):
+                        keep = stamp >= cutoff
+                        rows += keep
+                        newest = max(newest, stamp)
+                    # A line with no stamp of its own belongs to the row above it.
+                    if keep:
+                        kept.append(line)
+        except OSError as exc:
+            return ModelHostMirrorSeedResult(
+                status=EnumHostMirrorSeedStatus.ABSENT,
+                detail=f"no mirror to copy at {request.source_path}: {exc.strerror}",
+            )
+        newest_ts = (
+            datetime.strptime(newest.decode("ascii"), _STAMP).replace(tzinfo=UTC)
+            if newest
+            else None
+        )
+        age = int((now - newest_ts).total_seconds()) if newest_ts else None
+        if age is None or age > request.max_age_seconds or not rows:
+            return ModelHostMirrorSeedResult(
+                status=EnumHostMirrorSeedStatus.STALE,
+                newest_row_ts=newest_ts,
+                detail=(
+                    f"the mirror at {request.source_path} has its newest row "
+                    f"{'never' if age is None else f'{age} s ago'}, over the bound of {request.max_age_seconds} s"
+                ),
+            )
+        request.mirror_path.parent.mkdir(parents=True, exist_ok=True)
+        held = request.mirror_path.with_suffix(request.mirror_path.suffix + ".tmp")
+        held.write_bytes(b"".join(kept))
+        held.replace(request.mirror_path)
+        return ModelHostMirrorSeedResult(
+            status=EnumHostMirrorSeedStatus.SEEDED,
+            rows_written=rows,
+            newest_row_ts=newest_ts,
+            detail=f"copied from {request.source_path}, newest row {age} s old, no bus read",
         )
 
 

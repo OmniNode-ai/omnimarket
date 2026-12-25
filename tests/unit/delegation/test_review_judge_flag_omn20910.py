@@ -116,7 +116,8 @@ def test_other_classes_keep_the_json_judge_prompt() -> None:
     system, _ = render_judge_prompt(
         instruction="", source="s", answer="a", task_type="summarization"
     )
-    assert '{"accept": true or false' in system
+    assert "Reply with one JSON object" in system
+    assert '"accept": true or false' in system
 
 
 @pytest.mark.parametrize(

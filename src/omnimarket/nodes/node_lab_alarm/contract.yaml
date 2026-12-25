@@ -451,6 +451,11 @@ alarm_routing:
     ticket: OMN-24939
     kind: alarm-fix-cause
 
+# The reading the delegation queue-wait condition's pick-up share is taken from (OMN-19132 AC8): node_projection_delegation's
+# decisions exposure, which holds queue_wait_ms of every machine's runs. Its bounds are settings, never values here.
+pickup_wait_reading:
+  exposure: onex.snapshot.projection.delegation.decisions.v1 # onex-topic-allow: projection snapshot exposure read over the projection API
+
 alarm_sources:
   # --- delivered through node_lab_alarm's delivery: routed by this table ---
   - {condition: consumer_group_lag, severity: drop, review_name: consumer_group_lag lag GREW, basis: named, posts_via: router, operation: broker_lag,
@@ -499,7 +504,8 @@ alarm_sources:
   - {condition: handoff_refusal_unanswered, severity: fix-cause, review_name: none (a refusal notice on a handed-off pull request went unanswered past the bound), basis: default, posts_via: router, operation: handoff_refusal_unanswered,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_handoff_refusal_unanswered.py:46,
      cause: "the landing controller's refusal notice to a parent lane has no owner: no ACK and no later CLAIM"}
-  - {condition: delegation_queue_wait, severity: drop, review_name: "none (a delegation receipt waited far longer for a handler than it ran; nothing is posted)", basis: default, posts_via: router, operation: delegation_queue_wait,
+  # Posts to the lab alarm channel under the OPERATOR-CONSENT row of 2026-09-23T10:43:34Z for the durable lab alarm.
+  - {condition: delegation_queue_wait, severity: page, review_name: delegation pick-up wait, basis: default, posts_via: router, operation: delegation_queue_wait,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_delegation_queue_wait.py:104}
   # --- delivered through node_lab_alarm_deliver_effect by another node: declared, not routed by this table ---
   - {condition: clone_local_work_refused, severity: fix-cause, review_name: host-drift clone drift, basis: nearest, posts_via: deliver-effect,
@@ -577,3 +583,13 @@ lab_proof_surface:
   substitute_proof:
     how: "The node's own tests at the change's exact head on a lab host, then one pass of the changed verb read against live lab records"
     host_classes: [lab]
+
+# Bounds (RULING 2026-12-21T12:03:22Z, OMN-28228): a value lives here; the code holds no default of its own.
+k3s_datastore_bounds:
+  detail_limit: 300
+
+# How many characters of one detail the house route drift alarm keeps: of a failed command's stderr, and of each
+# line of the alarm (OMN-28228). The code holds no default of its own.
+house_route_bounds:
+  stderr_detail_chars: 200
+  alarm_detail_chars: 300

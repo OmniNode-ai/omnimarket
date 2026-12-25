@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -32,6 +33,35 @@ class ModelDelegationReceiptReading(BaseModel):
     unreadable: bool = False
 
 
+class EnumPickupWaitReading(StrEnum):
+    """What the pick-up wait reading over the window said; NO_BOUND means the settings hold no bound."""
+
+    NO_BOUND = "NO_BOUND"
+    UNDER = "UNDER"
+    OVER = "OVER"
+    NO_EVIDENCE = "NO_EVIDENCE"
+    UNREADABLE = "UNREADABLE"
+
+
+class ModelDelegationPickupRun(BaseModel):
+    """One delegation run of the decisions exposure: its pick-up wait and when its row was written."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: None when the terminal did not measure it; such a run is not counted.
+    queue_wait_ms: int | None = None
+    written_at: datetime
+
+
+class ModelDelegationPickupPage(BaseModel):
+    """The newest page of runs; ``partial`` when it does not reach back to the window's start."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    runs: tuple[ModelDelegationPickupRun, ...]
+    partial: bool = False
+
+
 class ModelDelegationQueueWaitCommand(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -55,10 +85,17 @@ class ModelDelegationQueueWaitResult(BaseModel):
     reasons: tuple[str, ...]
     evidence: str
     failure: str = ""
+    pickup_reading: EnumPickupWaitReading = EnumPickupWaitReading.NO_BOUND
+    pickup_evidence: str = ""
+    #: What the delivery did, one entry per subject.
+    delivery: tuple[str, ...] = ()
 
 
 __all__ = [
     "EnumDelegationQueueWaitOutcome",
+    "EnumPickupWaitReading",
+    "ModelDelegationPickupPage",
+    "ModelDelegationPickupRun",
     "ModelDelegationQueueWaitCommand",
     "ModelDelegationQueueWaitResult",
     "ModelDelegationReceiptReading",

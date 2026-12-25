@@ -533,6 +533,23 @@ class ModelHygieneLastRunStaleSettings(BaseModel):
     persistence: ModelConditionPersistence
 
 
+class ModelDelegationPickupWaitSettings(BaseModel):
+    """The pick-up wait reading (OMN-19132 AC8). No field has a default: the settings store holds every bound."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: Runs written longer ago than this are outside the window.
+    window_seconds: float = Field(gt=0)
+    #: A run waited too long above this.
+    wait_above_ms: int = Field(gt=0)
+    #: The condition alarms when the share of such runs passes this.
+    share_above: float = Field(gt=0, lt=1)
+    #: The read of the exposure is abandoned after this.
+    timeout_seconds: float = Field(gt=0)
+    #: The tenant the exposure is read for; the projection refuses a read without one.
+    tenant: str = Field(min_length=1)
+
+
 class ModelDelegationQueueWaitSettings(BaseModel):
     """The delegation queue-wait condition (OMN-19132): which receipts are read and what a breach is."""
 
@@ -546,6 +563,8 @@ class ModelDelegationQueueWaitSettings(BaseModel):
     queue_wait_above_ms: int = Field(gt=0)
     #: A breach has an execution time below this; a longer one is a slow inference, not this defect.
     execution_below_ms: int = Field(gt=0)
+    #: Absent, the pick-up wait reading says it has no bound and raises nothing.
+    pickup_wait: ModelDelegationPickupWaitSettings | None = None
 
 
 class ModelDelegationChainCanarySettings(BaseModel):
@@ -760,6 +779,7 @@ __all__ = [
     "ModelContainerRestartsSettings",
     "ModelDeclaredNode",
     "ModelDelegationChainCanarySettings",
+    "ModelDelegationPickupWaitSettings",
     "ModelDelegationQueueWaitSettings",
     "ModelDeployAgentUnitSettings",
     "ModelDevTagHeartbeatSettings",

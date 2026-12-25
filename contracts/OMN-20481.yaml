@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: 1.0.0
+ticket_id: OMN-20481
+title: "Delegation stores the full request prompt and response of every delegated item, redacted before storage"
+summary: >-
+  The omnimarket part of the ticket. Both delegation_events writers (the runtime runner and the sync handler) replace
+  every span the capture redaction contract's secret patterns match in prompt_text and response_text before the row is
+  written; the text is otherwise kept at its full length. Storing the whole text was already on the base branch (#3354),
+  so AC2 is not listed here: its test passes without this change. AC1
+  (the emitter) and AC4 (a dev-lane round trip) are not listed here because this change does not prove them; they stay
+  open on the ticket.
+delivers: [AC3, AC5]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn20481-full-text-kept
+    statement: A projected delegation keeps its whole prompt and response.
+    acceptance:
+      - id: AC5
+        statement: "AC5: a projected delegation with a prompt and response longer than 4000 characters keeps both whole, or a reference with length and sha256, after redaction -- falsifier: uv run pytest tests/unit/nodes/node_projection_delegation/test_omn20481_full_prompt_kept.py -q fails at the merge base and passes on the change"
+  - id: req-omn20481-redacted-before-storage
+    statement: A credential-shaped string does not reach delegation_events.
+    acceptance:
+      - id: AC3
+        statement: "AC3: secret redaction still runs before storage, so a prompt that contains a credential-shaped string is stored with that string redacted -- falsifier: a pytest that projects a prompt with a planted credential and asserts the stored text and blob contain no trace of it"
+evidence_requirements:
+  - kind: tests
+    description: The full-text and redaction cases pass at the pushed head.
+    command: uv run pytest tests/unit/nodes/node_projection_delegation/test_omn20481_full_prompt_kept.py tests/test_delegation_full_prompt_roundtrip.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn20481-ac3-ac5-redacted-and-whole
+    description: "AC3 and AC5: a prompt and response over 4000 characters with a planted credential are stored whole apart from the redacted span, on both writers. All three cases fail at the merge base."
+    source: manual
+    binds_ac: [AC3, AC5]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/nodes/node_projection_delegation/test_omn20481_full_prompt_kept.py -q --no-cov -p no:randomly
+        cwd: .
+  - id: dod-omn20481-deploy-probe
+    description: "Deploy probe, runnable on the hosted runner with no lab route: the pushed head carries the redaction step both writers call, which the merge base does not."
+    source: manual
+    checks:
+      - check_type: command
+        check_value: grep -qF 'def _redact_stored_text(' src/omnimarket/nodes/node_projection_delegation/handlers/delegation_coercion.py
+        cwd: .
+  - id: dod-omn20481-integration-proof
+    description: "On a lab host at the pushed sha, the projection cases run through the lab work unit."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-20481 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_projection_delegation tests/test_delegation_full_prompt_roundtrip.py -q --no-cov
+        cwd: .

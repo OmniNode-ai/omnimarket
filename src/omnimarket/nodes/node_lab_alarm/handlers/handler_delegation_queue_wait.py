@@ -7,27 +7,47 @@ accumulates the outage as the caller sees it. A receipt modified inside the wind
 ``queue_wait_ms`` is above the overlay's ``queue_wait_above_ms`` and its ``execution_duration_ms`` is below
 ``execution_below_ms``. Both are needed: a slow inference has a long execution time and is not this defect.
 
-A run that finds no receipt carrying both figures reads NO_EVIDENCE, not OK: a window in which nobody delegated
-says nothing about the consumer. The handler takes no delivery port, so nothing is posted anywhere.
+The second reading (AC8) is the share of delegation runs of every machine, over the settings' window, that waited
+longer than a bound for their pick-up, read from the declared decisions exposure. It alarms when the share passes a
+second bound; a full service shows there while every single run is long enough to pass the first reading. Without
+bounds in the settings it says so and raises nothing.
+
+The two readings are one condition: the delivery gets one subject, so an episode posts once however many readings
+or receipts breach, and clears when a later run reads OK. A run with nothing to judge reads NO_EVIDENCE, not OK,
+and hands the delivery nothing.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from datetime import datetime
+from datetime import datetime, timedelta
 from importlib import resources
 from importlib.resources.abc import Traversable
 
 import yaml
 
+from omnimarket.models.lab_alarm_delivery import (
+    EnumDeliveryCondition,
+    EnumDeliveryOutcome,
+    ModelLabAlarm,
+    ModelLabAlarmDeliveryRequest,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_queue_wait import (
     EnumDelegationQueueWaitOutcome,
+    EnumPickupWaitReading,
+    ModelDelegationPickupRun,
     ModelDelegationQueueWaitCommand,
     ModelDelegationQueueWaitResult,
 )
-from omnimarket.nodes.node_lab_alarm.overlay import ModelDelegationQueueWaitSettings
+from omnimarket.nodes.node_lab_alarm.overlay import (
+    ModelDelegationPickupWaitSettings,
+    ModelDelegationQueueWaitSettings,
+)
 from omnimarket.nodes.node_lab_alarm.protocols import (
+    DelegationPickupUnreadableError,
     DelegationReceiptsUnreadableError,
+    ProtocolAlarmDelivery,
+    ProtocolDelegationPickupSource,
     ProtocolDelegationReceiptSource,
     ProtocolRunRecordStore,
     RunRecordUnwritableError,
@@ -37,11 +57,49 @@ CONTRACT = resources.files("omnimarket.nodes.node_lab_alarm") / "contract.yaml"
 
 CONDITION = "delegation_queue_wait"
 
+#: The one delivery subject of the condition, whichever reading breaches.
+SUBJECT = "delegation:pickup-wait"
+
 
 def load_topics(path: Traversable = CONTRACT) -> dict[str, str]:
     """Topics by role from the node's contract."""
     contract = yaml.safe_load(path.read_text(encoding="utf-8"))
     return dict(contract["topics"])
+
+
+def load_pickup_exposure(path: Traversable = CONTRACT) -> str:
+    """The projection exposure the pick-up wait reading reads, from the node's contract."""
+    contract = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return str(contract["pickup_wait_reading"]["exposure"])
+
+
+def judge_pickup_wait(
+    runs: tuple[ModelDelegationPickupRun, ...],
+    now: datetime,
+    settings: ModelDelegationPickupWaitSettings,
+) -> tuple[EnumPickupWaitReading, str]:
+    """The share of the window's measured runs that waited longer than the bound, against the second bound."""
+    cutoff = now - timedelta(seconds=settings.window_seconds)
+    waits = [
+        run.queue_wait_ms
+        for run in runs
+        if run.written_at >= cutoff and run.queue_wait_ms is not None
+    ]
+    window = f"window_seconds={settings.window_seconds:g}"
+    if not waits:
+        return EnumPickupWaitReading.NO_EVIDENCE, f"{window} runs=0"
+    over = sum(1 for wait in waits if wait > settings.wait_above_ms)
+    share = over / len(waits)
+    line = (
+        f"{window} runs={len(waits)} waited_over={over} share={share:.3f} "
+        f"longest_wait_ms={max(waits)}"
+    )
+    reading = (
+        EnumPickupWaitReading.OVER
+        if share > settings.share_above
+        else EnumPickupWaitReading.UNDER
+    )
+    return reading, line
 
 
 class HandlerDelegationQueueWait:
@@ -53,11 +111,15 @@ class HandlerDelegationQueueWait:
         settings: ModelDelegationQueueWaitSettings,
         source: ProtocolDelegationReceiptSource,
         records: ProtocolRunRecordStore | None,
+        pickup: ProtocolDelegationPickupSource | None,
+        delivery: ProtocolAlarmDelivery | None,
         clock: Callable[[], datetime],
     ) -> None:
         self._settings = settings
         self._source = source
         self._records = records
+        self._pickup = pickup
+        self._delivery = delivery
         self._clock = clock
 
     def handle(
@@ -65,26 +127,13 @@ class HandlerDelegationQueueWait:
     ) -> ModelDelegationQueueWaitResult:
         settings = self._settings
         now = self._clock()
+        readings_failure = ""
         try:
             readings = self._source.recent(
                 now.timestamp() - settings.recent_window_seconds
             )
         except DelegationReceiptsUnreadableError as exc:
-            return self._record(
-                request,
-                now,
-                ModelDelegationQueueWaitResult(
-                    correlation_id=request.correlation_id,
-                    outcome=EnumDelegationQueueWaitOutcome.INDETERMINATE,
-                    evaluated=0,
-                    unmeasured=0,
-                    unreadable=0,
-                    alarms=(),
-                    reasons=(str(exc),),
-                    evidence=str(exc),
-                    failure=f"indeterminate:{exc}",
-                ),
-            )
+            readings, readings_failure = (), str(exc)
 
         evaluated = unmeasured = unreadable = 0
         alarms: list[str] = []
@@ -111,10 +160,24 @@ class HandlerDelegationQueueWait:
             f"unreadable={unreadable} window_seconds={settings.recent_window_seconds:g} "
             f"runs_dir={settings.runs_dir}"
         )
+        pickup_reading, pickup_evidence = self._read_pickup(now)
+        if pickup_reading is EnumPickupWaitReading.OVER:
+            alarms.insert(0, f"pickup-wait: {pickup_evidence}")
+        evidence = f"{evidence}; pickup-wait {pickup_reading.value} {pickup_evidence}"
+
         reasons: tuple[str, ...] = ()
         if alarms:
             outcome = EnumDelegationQueueWaitOutcome.ALARM
-        elif evaluated:
+        elif pickup_reading is EnumPickupWaitReading.UNREADABLE:
+            outcome = EnumDelegationQueueWaitOutcome.INDETERMINATE
+            reasons = (pickup_evidence,)
+        elif readings_failure:
+            outcome = EnumDelegationQueueWaitOutcome.INDETERMINATE
+            reasons = (readings_failure,)
+        elif pickup_reading is EnumPickupWaitReading.NO_EVIDENCE:
+            outcome = EnumDelegationQueueWaitOutcome.NO_EVIDENCE
+            reasons = ("no delegation run in the pick-up window",)
+        elif evaluated or pickup_reading is EnumPickupWaitReading.UNDER:
             outcome = EnumDelegationQueueWaitOutcome.OK
         elif unreadable:
             outcome = EnumDelegationQueueWaitOutcome.INDETERMINATE
@@ -127,21 +190,79 @@ class HandlerDelegationQueueWait:
             failure = f"alarm:{CONDITION}"
         elif outcome is EnumDelegationQueueWaitOutcome.INDETERMINATE:
             failure = "indeterminate:" + ";".join(reasons)
-        return self._record(
-            request,
-            now,
-            ModelDelegationQueueWaitResult(
-                correlation_id=request.correlation_id,
-                outcome=outcome,
-                evaluated=evaluated,
-                unmeasured=unmeasured,
-                unreadable=unreadable,
-                alarms=tuple(alarms),
-                reasons=reasons,
-                evidence=evidence,
-                failure=failure,
-            ),
+        result = ModelDelegationQueueWaitResult(
+            correlation_id=request.correlation_id,
+            outcome=outcome,
+            evaluated=evaluated,
+            unmeasured=unmeasured,
+            unreadable=unreadable,
+            alarms=tuple(alarms),
+            reasons=reasons,
+            evidence=evidence,
+            failure=failure,
+            pickup_reading=pickup_reading,
+            pickup_evidence=pickup_evidence,
         )
+        return self._record(request, now, self._deliver(request, result))
+
+    def _read_pickup(self, now: datetime) -> tuple[EnumPickupWaitReading, str]:
+        settings = self._settings.pickup_wait
+        if settings is None:
+            return EnumPickupWaitReading.NO_BOUND, "no bound set in the settings"
+        if self._pickup is None:
+            return EnumPickupWaitReading.UNREADABLE, "no pick-up source"
+        try:
+            page = self._pickup.read(now - timedelta(seconds=settings.window_seconds))
+        except DelegationPickupUnreadableError as exc:
+            return EnumPickupWaitReading.UNREADABLE, str(exc)
+        reading, line = judge_pickup_wait(page.runs, now, settings)
+        if page.partial:
+            line = f"{line} partial=newest-page-only"
+        return reading, line
+
+    def _deliver(
+        self,
+        request: ModelDelegationQueueWaitCommand,
+        result: ModelDelegationQueueWaitResult,
+    ) -> ModelDelegationQueueWaitResult:
+        """Hand one subject to the alarm delivery; a probe and a run with nothing to judge hand it nothing."""
+        if (
+            self._delivery is None
+            or not request.write
+            or result.outcome is EnumDelegationQueueWaitOutcome.NO_EVIDENCE
+        ):
+            return result
+        alarms: tuple[ModelLabAlarm, ...] = ()
+        if result.alarms:
+            # The first line is the share when it breaches, else the first receipt; the rest are counted.
+            more = len(result.alarms) - 1
+            detail = result.alarms[0] + (
+                "" if not more else f"; {result.alarms[1]}; lines={len(result.alarms)}"
+            )
+            alarms = (
+                ModelLabAlarm(condition=CONDITION, subject=SUBJECT, detail=detail),
+            )
+        try:
+            reply = self._delivery.handle(
+                ModelLabAlarmDeliveryRequest(
+                    correlation_id=request.correlation_id,
+                    condition=CONDITION,
+                    outcome=EnumDeliveryCondition(result.outcome.value),
+                    alarms=alarms,
+                    evidence=result.evidence,
+                )
+            )
+        except (ValueError, OSError) as exc:
+            return _with_failure(
+                result, (), f"delivery-unavailable:{type(exc).__name__}"
+            )
+        entries = tuple(
+            f"{d.key} channel={d.channel.value} ledger={d.ledger.value}"
+            for d in reply.deliveries
+        )
+        if reply.outcome is EnumDeliveryOutcome.FAILED:
+            return _with_failure(result, entries, f"delivery-failed:{reply.failure}")
+        return result.model_copy(update={"delivery": entries})
 
     def _record(
         self,
@@ -171,6 +292,17 @@ class HandlerDelegationQueueWait:
         except RunRecordUnwritableError as exc:
             return result.model_copy(update={"failure": f"record-unwritable:{exc}"})
         return result
+
+
+def _with_failure(
+    result: ModelDelegationQueueWaitResult, entries: tuple[str, ...], failure: str
+) -> ModelDelegationQueueWaitResult:
+    return result.model_copy(
+        update={
+            "delivery": entries,
+            "failure": f"{result.failure}; {failure}" if result.failure else failure,
+        }
+    )
 
 
 def events_for(
@@ -206,5 +338,7 @@ __all__ = [
     "CONDITION",
     "HandlerDelegationQueueWait",
     "events_for",
+    "judge_pickup_wait",
+    "load_pickup_exposure",
     "load_topics",
 ]

@@ -10,7 +10,6 @@ the execution figures of the negative and healthy controls are synthetic.
 
 from __future__ import annotations
 
-import inspect
 import json
 import os
 from datetime import UTC, datetime
@@ -104,6 +103,8 @@ def _run(
         settings=_settings(runs),
         source=FileDelegationReceiptSource(str(runs)),
         records=records,
+        pickup=None,
+        delivery=None,
         clock=lambda: _NOW,
     )
     result = handler.handle(
@@ -240,7 +241,6 @@ def test_cli_verb_prints_the_alarm(
     assert "delegation-queue-wait" in SCHEDULABLE_VERBS
 
 
-def test_no_send_is_wired() -> None:
-    assert "delivery" not in inspect.signature(HandlerDelegationQueueWait).parameters
+def test_the_source_is_delivered_by_the_severity_router() -> None:
     source = load_alarm_severity_table().source("delegation_queue_wait")
-    assert source.severity is EnumAlarmSeverity.DROP
+    assert source.severity is EnumAlarmSeverity.PAGE

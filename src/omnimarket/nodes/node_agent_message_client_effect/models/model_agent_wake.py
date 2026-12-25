@@ -10,12 +10,19 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
+from importlib.resources import files
 from typing import Final
 
+import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+_BOUNDS = yaml.safe_load(
+    (
+        files("omnimarket.nodes.node_agent_message_client_effect") / "contract.yaml"
+    ).read_text(encoding="utf-8")
+)["agent_wake_bounds"]
 #: The most turns an hour any settings may declare.
-MAX_TURNS_PER_HOUR: Final[int] = 30
+MAX_TURNS_PER_HOUR: Final[int] = _BOUNDS["max_turns_per_hour_ceiling"]
 #: Kinds that never start a turn, whatever the settings say: an answer must not start another round.
 NEVER_WAKES: Final[frozenset[str]] = frozenset({"answer", "retract", "upvote"})
 

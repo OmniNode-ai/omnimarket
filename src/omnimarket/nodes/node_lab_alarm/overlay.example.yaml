@@ -108,7 +108,9 @@ hygiene_last_run_stale:
 
 # The delegation queue-wait condition. Needed by the delegation-queue-wait verbs only. A delegation receipt
 # modified inside the window alarms when it waited longer than queue_wait_above_ms for a handler and then ran for
-# less than execution_below_ms. Nothing is posted. The two bounds sit far from the measured controls: a breach at
+# less than execution_below_ms. An optional pickup_wait block (window_seconds, wait_above_ms, share_above,
+# timeout_seconds, tenant; all required) adds the share of every machine's runs that waited too long; without it that reading
+# says it has no bound. Its values are held in the settings store and are not repeated here. The two bounds sit far from the measured controls: a breach at
 # 244799 ms wait against 9728 ms run, and healthy waits of 51 to 552 ms. In 5380 receipts of one host that carried
 # both figures, the median wait was 501 ms and the 90th percentile 4608 ms; 28 were past both bounds.
 delegation_queue_wait:
