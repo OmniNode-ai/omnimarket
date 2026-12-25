@@ -2,7 +2,9 @@ schema_version: 1.0.0
 ticket_id: OMN-19260
 title: Nodes that are not safe to run twice decline a second delivery
 summary: >-
-  The bus change of this ticket, in omnibase_infra, delivers a record again when its handler raised or was cut by a stop. This change declares failed_delivery.redeliver false, with the outside write a second run would repeat, on the 12 nodes of this repository that are not safe to run twice and that something runs. Nineteen more have no caller that is itself run, so they are not declared here. It must land before a runtime starts with the bus change. An older runtime ignores the key. Three of the nodes also name what runs them, because the trigger check asks it of a changed node.
+  The bus change of this ticket, in omnibase_infra, delivers a record again when its handler raised or was cut by a stop. This change declares failed_delivery.redeliver false, with the outside write a second run would repeat, on the 12 nodes of this repository that are not safe to run twice and that something runs. Nineteen more have no caller that is itself run, so they are not declared here. A second change declares every step of the delegation path, delivering again the steps where something removes the double and declining the two that would pay a model provider again, and declines two more nodes that would write outside twice. It must land before a runtime starts with the bus change. An older runtime ignores the key. Three of the nodes also name what runs them, because the trigger check asks it of a changed node.
+# This change delivers the declaring-node half of AC3; the other criteria are delivered in other repositories.
+delivers: [AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -16,6 +18,9 @@ evidence_requirements:
   - kind: tests
     description: Every listed node's contract declines redelivery and names the write.
     command: uv run --frozen pytest tests/unit/nodes/test_failed_delivery_declarations_omn19260.py -q
+  - kind: tests
+    description: Every step of the delegation path, read from the contracts, says whether it is delivered again.
+    command: uv run --frozen pytest tests/unit/nodes/test_delegation_path_failed_delivery_omn19260.py -q
 emergency_bypass:
   enabled: false
   justification: ""
@@ -31,6 +36,16 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/test_failed_delivery_declarations_omn19260.py -q
         cwd: .
+  - id: dod-omn19260-delegation-path
+    description: >-
+      Reads the delegation path from the packaged contracts and requires a declaration on each step. At the merge base no step of it carries the key.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/test_delegation_path_failed_delivery_omn19260.py -q
+        cwd: .
   - id: dod-omn19260-integration-proof-lab
     description: >-
       The declaration test runs on a lab host at the pushed head; hosted CI is not the lab, so only the local Done gate runs it. It binds no criterion. The read of a runtime that starts with both changes is AC5, after a deploy, and is not claimed here.
@@ -38,7 +53,7 @@ dod_evidence:
     execution_scope: local_done_gate
     checks:
       - check_type: command
-        check_value: uv run --frozen onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19260 --kind test --timeout 600 -- uv run --frozen pytest tests/unit/nodes/test_failed_delivery_declarations_omn19260.py -q --no-cov -n 0
+        check_value: uv run --frozen onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19260 --kind test --timeout 600 -- uv run --frozen pytest tests/unit/nodes/test_failed_delivery_declarations_omn19260.py tests/unit/nodes/test_delegation_path_failed_delivery_omn19260.py -q --no-cov -n 0
         cwd: .
   - id: dod-omn19260-deploy-head-content
     description: >-

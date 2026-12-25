@@ -5,6 +5,8 @@
 Description=Turn socket of @AGENT@
 
 [Socket]
+# The address may not be there yet at boot: bind before it exists (OMN-28167). No network-online ordering, it cycles with sockets.target.
+FreeBind=yes
 ListenStream=@LISTEN@
 @ACCESS@
 Accept=yes

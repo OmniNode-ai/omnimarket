@@ -540,44 +540,57 @@ class HandlerServeUnits:
         linked = apply_worktree_root(worktrees)
         for lane_serve in declared.lane_serves:
             (home / lane_serve.work_directory).mkdir(parents=True, exist_ok=True)
-        changed = False
+        changed, out = False, ""
+        held: list[str] = []
         for role, entry in self._declared_units(declared):
             env_file = home / entry.env_file
             env_file.parent.mkdir(parents=True, exist_ok=True)
             (home / entry.log_directory).mkdir(parents=True, exist_ok=True)
-            text = texts[env_file.name]
-            if not env_file.is_file() or env_file.read_text("utf-8") != text:
-                env_file.write_text(text, encoding="utf-8")
-                changed = True
+            env_text = texts[env_file.name]
             template = self._template(role, entry)
             destination = unit_dir / entry.name
-            if not destination.is_file() or destination.read_bytes() != template:
+            env_differs = (
+                not env_file.is_file() or env_file.read_text("utf-8") != env_text
+            )
+            unit_differs = (
+                not destination.is_file() or destination.read_bytes() != template
+            )
+            rewritten = env_differs or unit_differs
+            installed = env_file.is_file() or destination.is_file()
+            if (
+                rewritten
+                and installed
+                and self._is_active(entry)
+                and self._work_units(entry)
+            ):
+                # Nothing is written, so the next install sees the same difference and applies it.
+                held.append(
+                    f"held: {entry.name} runs lab work units and its unit or environment file differs; install again when idle\n"
+                )
+                continue
+            if env_differs:
+                env_file.write_text(env_text, encoding="utf-8")
+            if unit_differs:
                 destination.write_bytes(template)
                 destination.chmod(0o644)
+            if rewritten:
                 changed = True
-        out = ""
-        if changed:
-            self._checked(["systemctl", "--user", "daemon-reload"])
-        held: list[str] = []
-        for _role, entry in self._declared_units(declared):
+                self._checked(["systemctl", "--user", "daemon-reload"])
             self._checked(["systemctl", "--user", "enable", entry.name])
-            active = self._run(["systemctl", "--user", "is-active", entry.name])
-            running = (active.stdout or "").strip() == "active"
-            behind = running and not changed and self._behind_clone(request, entry)
+            running = self._is_active(entry)
+            behind = running and not rewritten and self._behind_clone(request, entry)
             if behind and self._work_units(entry):
-                held.append(entry.name)
+                held.append(
+                    f"held: {entry.name} runs lab work units and started before its clone's HEAD; install again when idle\n"
+                )
                 behind = False
-            if changed or not running or behind:
+            if rewritten or not running or behind:
                 self._checked(["systemctl", "--user", "restart", entry.name])
                 changed = True
             out += self._checked(
                 ["systemctl", "--user", "status", entry.name, "--no-pager"]
             )
-        for name in held:
-            out = (
-                f"held: {name} runs lab work units and started before its clone's HEAD; install again when idle\n"
-                + out
-            )
+        out = "".join(held) + out
         if not changed and not held:
             out = "no change\n" + out
         return ModelServeUnitsResult(
@@ -590,6 +603,10 @@ class HandlerServeUnits:
             environments=texts,
             worktree_root=worktrees.state(dry_run=False),
         )
+
+    def _is_active(self, entry: ModelUnitDeclaration) -> bool:
+        done = self._run(["systemctl", "--user", "is-active", entry.name])
+        return (done.stdout or "").strip() == "active"
 
     def _unit_value(self, unit_name: str, prop: str) -> str:
         done = self._run(
@@ -609,7 +626,7 @@ class HandlerServeUnits:
     def _behind_clone(
         self, request: ModelServeUnitsRequest, entry: ModelUnitDeclaration
     ) -> bool:
-        """Whether the running unit started before the commit its serve clone's HEAD stands on, so it runs older code.
+        """Whether the running unit started before its serve clone's HEAD was committed or checked out, so it runs older code.
 
         A service that stays up never reloads what a merge brought into its clone, and the unit files did not change, so
         without this an install of an up-to-date unit restarted nothing (OMN-19998). A reading that cannot be made
@@ -634,14 +651,34 @@ class HandlerServeUnits:
             ]
         )
         stamp = (head.stdout or "").strip()
-        return int(stamp) if stamp.isdigit() else None
+        if not stamp.isdigit():
+            return None
+        # A checkout takes a commit after it was made, and a serve started in between runs the code before it.
+        moved = self._run(
+            [
+                "git",
+                "-C",
+                f"{request.serve_root}/omnimarket",
+                "reflog",
+                "show",
+                "-1",
+                "--date=unix",
+                "--format=%gd",
+                "HEAD",
+            ]
+        )
+        found = re.fullmatch(r"HEAD@\{(\d+)\}", (moved.stdout or "").strip())
+        return max(int(stamp), int(found.group(1))) if found else int(stamp)
 
     def _work_units(self, entry: ModelUnitDeclaration) -> bool:
-        """Whether the unit's serve has a child process: a running lab work unit a restart would cut off."""
+        """Whether the unit's serve has a child process: a running lab work unit a restart would cut off.
+
+        A reading that cannot be made counts as busy.
+        """
         pid = self._unit_value(entry.name, "MainPID")
-        if not pid.isdigit() or pid == "0":
+        if pid == "0":
             return False
-        return bool((self._run(["pgrep", "-P", pid]).stdout or "").strip())
+        return not pid.isdigit() or self._children(int(pid))
 
     # -- launchd (macOS host) -------------------------------------------------------------------
 
@@ -719,7 +756,11 @@ class HandlerServeUnits:
         return started is not None and stamp is not None and started < stamp
 
     def _children(self, pid: int) -> bool:
-        return bool((self._run(["pgrep", "-P", str(pid)]).stdout or "").strip())
+        """``pgrep`` exits 1 for no match; any other non-zero status is no reading, which counts as busy."""
+        done = self._run(["pgrep", "-P", str(pid)])
+        return done.returncode != 1 and (
+            done.returncode != 0 or bool((done.stdout or "").strip())
+        )
 
     def _write_launchd(
         self,
@@ -745,6 +786,10 @@ class HandlerServeUnits:
             wanted = plists[f"{label}.plist"].encode()
             pid = self._serve_pid(label)
             rewritten = not destination.is_file() or destination.read_bytes() != wanted
+            if rewritten and pid and self._children(pid):
+                held.append(label)
+                out += f"held: {label} runs lab work units and its property list differs; install again when idle\n"
+                continue
             if rewritten:
                 destination.write_bytes(wanted)
                 destination.chmod(0o644)

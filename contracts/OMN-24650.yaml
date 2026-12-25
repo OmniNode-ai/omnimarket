@@ -36,6 +36,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_repo_checks.py -q --no-cov --refuse-skips
     cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn24650-ac5-quoted-comment-lines
+  description: Every comment line of the block is a quoted line, so a ticket id in a hook comment is not read as a premise of the line, and the hook lines are unchanged. Fails at the merge base, where the comment lines are not quoted.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_repo_checks.py -k quoted -q --no-cov --refuse-skips
+    cwd: ${OMNI_HOME}/omnimarket
 - id: dod-omn24650-deploy-import
   description: 'Hosted deploy check, runnable on the hosted runner with no lab route, broker or database. The queue fill runtime imports from the installed package and carries the repository-checks step; at the merge base it does not.'
   source: manual

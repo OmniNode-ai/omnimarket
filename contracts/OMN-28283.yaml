@@ -9,7 +9,7 @@ summary: >-
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: [public_api]
-delivers: [AC1, AC2]
+delivers: [AC4]
 requirements:
   - id: req-omn28283-rsd-settings-settable
     statement: The settings records the RSD steps read can be set with the settings command.
@@ -18,6 +18,8 @@ requirements:
         statement: 'AC1: the settings of lane_queue_read_first (host and time_limit_seconds), the node_rsd_read_first_effect record and the code_answer_size_limits record are settable: a value set through the setter''s handler is read back by the code that uses it, and a value of the wrong shape is refused -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect -q -k rsd_settings in omnimarket, failing at the merge base'
       - id: AC2
         statement: 'AC2: a settings record that product code reads and no row declares settable fails a test that names the record and the file that reads it; the ones that exist today are held in one list, each with its reason, that only shrinks -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect -q -k unsettable_record in omnimarket, with a planted reader'
+      - id: AC4
+        statement: 'AC4: the test of AC2 also covers every other reader that asks the settings store first (today load_structured_overlay: 286 records, 250 without a row at dd92c52d04) and a reader called under another name, through its module or through partial; the records without a row are held in the one list, which only shrinks -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect -q -k unsettable_record in omnimarket, with a planted call of each kind'
       # AC3 of the ticket is not listed here: it needs a value set on the running lab queue, which this change does not do.
 evidence_requirements: []
 emergency_bypass:
@@ -43,6 +45,27 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect -q -k unsettable_record --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28283-every-store-reader
+    description: >-
+      The reading watches both readers that ask the settings store first and finds a planted call of each kind; the list
+      of records without a row may not grow or take a new name.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect -q -k unsettable_record --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28283-every-store-reader-head-content
+    description: >-
+      Hosted deploy check with no lab route: gh api reads the list at the checked-out commit and finds that it names both
+      readers; the line is not in it at the merge base.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: >-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/tests/nodes/node_overlay_setting_set_effect/unsettable_records.yaml?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -xF "readers: [load_store_setting, load_structured_overlay]" > /dev/null'
         cwd: .
   - id: dod-omn28283-deploy-read
     description: >-
