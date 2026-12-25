@@ -294,6 +294,7 @@ from omnimarket.nodes.node_lab_alarm.overlay import (
     ModelContainerRestartsSettings,
     ModelFailedJobsSettings,
     ModelHandoffRefusalUnansweredSettings,
+    ModelHostDownAlarmSettings,
     ModelHouseRouteDriftSettings,
     ModelHygieneLastRunStaleSettings,
     ModelIdleRunnerSettings,
@@ -1118,12 +1119,39 @@ def _no_fixture_host_table() -> ProtocolLabHostTable:
     raise OSError("no fixture host table")
 
 
+def _inmemory_host_down_ports(
+    settings: ModelHostDownAlarmSettings,
+) -> tuple[
+    Callable[[], ProtocolLabHostTable], ProtocolHostProber, ProtocolGrowthStreakStore
+]:
+    return _no_fixture_host_table, FakeHostProber({}), InMemoryGrowthStreaks()
+
+
+def _runtime_host_down_ports(
+    settings: ModelHostDownAlarmSettings,
+) -> tuple[
+    Callable[[], ProtocolLabHostTable], ProtocolHostProber, ProtocolGrowthStreakStore
+]:
+    return (
+        load_host_table,
+        TcpHostProber(),
+        FileGrowthStreaks(Path(settings.state_path)),
+    )
+
+
 _HOST_DOWN_PORTS: dict[
     str,
-    Callable[[], tuple[Callable[[], ProtocolLabHostTable], ProtocolHostProber]],
+    Callable[
+        [ModelHostDownAlarmSettings],
+        tuple[
+            Callable[[], ProtocolLabHostTable],
+            ProtocolHostProber,
+            ProtocolGrowthStreakStore,
+        ],
+    ],
 ] = {
-    "inmemory": lambda: (_no_fixture_host_table, FakeHostProber({})),
-    "runtime": lambda: (load_host_table, TcpHostProber()),
+    "inmemory": _inmemory_host_down_ports,
+    "runtime": _runtime_host_down_ports,
 }
 
 
@@ -1143,16 +1171,14 @@ def run_host_down(
         )
         return 1
     if handler is None:
-        table_source, prober = _HOST_DOWN_PORTS[overlay.bus.backend]()
+        table_source, prober, failures = _HOST_DOWN_PORTS[overlay.bus.backend](settings)
         handler = HandlerHostDownAlarm(
             settings=settings,
             table_source=table_source,
             prober=prober,
             compute=HandlerHostDown(),
             address_of=SshConfigAddress(settings.probe_timeout_seconds),
-            failures=FileGrowthStreaks(Path(settings.state_path))
-            if overlay.bus.backend == "runtime"
-            else InMemoryGrowthStreaks(),
+            failures=failures,
             delivery=_delivery_for(overlay),
             observer=socket.gethostname(),
         )

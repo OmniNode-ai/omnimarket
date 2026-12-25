@@ -23,6 +23,7 @@ from omnimarket.nodes.node_lab_alarm.adapters.inmemory_adapters import (
     InMemoryGrowthStreaks,
 )
 from omnimarket.nodes.node_lab_alarm.adapters.runtime_adapters import (
+    FileGrowthStreaks,
     SshConfigAddress,
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_host_down_alarm import (
@@ -42,6 +43,7 @@ from omnimarket.nodes.node_lab_alarm.overlay import (
     ModelLabAlarmOverlay,
 )
 from omnimarket.nodes.node_lab_alarm.runtime_lab_alarm_conditions import (
+    _HOST_DOWN_PORTS,
     CONDITION_VERBS,
     run_host_down,
 )
@@ -268,6 +270,19 @@ def test_the_verb_exits_with_the_alarm_code_and_refuses_without_its_settings(
         == 1
     )
     assert "no host_down block" in capsys.readouterr().err
+
+
+def test_the_backend_chooses_where_the_failure_times_are_kept(tmp_path: Path) -> None:
+    """Only the runtime backend keeps a silent host's first failure on disk, so it survives between runs."""
+    settings = ModelHostDownAlarmSettings(
+        probe_port=22,
+        probe_timeout_seconds=1,
+        down_after_seconds=_BOUND,
+        unknown_when_no_host_answers=True,
+        state_path=str(tmp_path / "streaks.json"),
+    )
+    assert isinstance(_HOST_DOWN_PORTS["runtime"](settings)[2], FileGrowthStreaks)
+    assert isinstance(_HOST_DOWN_PORTS["inmemory"](settings)[2], InMemoryGrowthStreaks)
 
 
 def test_the_probe_dials_the_address_the_ssh_config_gives_the_table_target() -> None:
