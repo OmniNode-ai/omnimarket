@@ -1515,6 +1515,34 @@ def _next_rung_reserve_seconds(task_type: str) -> float:
     return float(budget.next_rung_reserve_seconds)
 
 
+def _short_run_rung_floor_seconds(
+    task_type: str, *, rung_floor_seconds: int, execution_timeout_seconds: int
+) -> int | None:
+    """The floor kept for one later rung when the run is too short for two (OMN-27203).
+
+    A run under two of the class's floors used to keep no reserve, so a rung that
+    accepted and never answered, or answered after the limit, took the whole run
+    and no other rung was asked. The floor is cut to the share of this run that
+    the contract's floor is of its ceiling. ``None`` when the run is long enough
+    for two full floors, or too short to leave the first rung an attempt.
+    """
+    if execution_timeout_seconds >= 2 * rung_floor_seconds:
+        return None
+    ceiling = resolve_task_class_execution_budget(
+        task_type
+    ).task_class_timeout_ceiling_seconds
+    floor = rung_floor_seconds * execution_timeout_seconds // ceiling
+    first_rung_seconds = (
+        execution_timeout_seconds
+        - floor
+        - _DISPATCH_TIMEOUT_BUFFER_SECONDS
+        - _EFFECT_PROCESS_TERMINATE_GRACE_SECONDS
+    )
+    if floor < 1 or first_rung_seconds < _MIN_ATTEMPT_SECONDS:
+        return None
+    return floor
+
+
 def _can_come_in_parts(request: ModelLlmDelegationCallRequest) -> bool:
     """Whether this answer can be read while the model writes it (OMN-26620 AC196).
 
@@ -2892,8 +2920,8 @@ class LocalDelegationDispatchPort:
         # at one floor each, less any rung whose credential is absent (it is
         # never attempted); a pinned run has one rung. The last rung counted
         # gets no cut of its own: the chain deadline is the handler's. A class
-        # that declares no floor, or a budget too short for two floors, keeps no
-        # reserve, as before.
+        # that declares no floor keeps no reserve. A budget too short for two
+        # floors keeps one later rung a floor cut in proportion (OMN-27203).
         rung_floor_seconds = resolve_task_class_rung_floor_seconds(task_type)
         chain_deadline = self._clock() + execution_timeout_seconds
         if pinned_backend_id is not None:
@@ -2913,10 +2941,22 @@ class LocalDelegationDispatchPort:
                 ladder_length = 1
             reachable_rungs = max(1, min(max_escalations + 1, ladder_length))
         if rung_floor_seconds is not None:
-            reachable_rungs = min(
-                reachable_rungs,
-                max(1, execution_timeout_seconds // rung_floor_seconds),
+            short_floor = (
+                _short_run_rung_floor_seconds(
+                    task_type,
+                    rung_floor_seconds=rung_floor_seconds,
+                    execution_timeout_seconds=execution_timeout_seconds,
+                )
+                if reachable_rungs > 1
+                else None
             )
+            if short_floor is not None:
+                rung_floor_seconds, reachable_rungs = short_floor, 2
+            else:
+                reachable_rungs = min(
+                    reachable_rungs,
+                    max(1, execution_timeout_seconds // rung_floor_seconds),
+                )
 
         # Tiers already attempted (excluded from re-selection), mirroring the bus
         # ``excluded_tiers`` set threaded into ``next_eligible_tier``.

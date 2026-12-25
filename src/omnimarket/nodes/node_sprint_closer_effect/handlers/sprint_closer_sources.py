@@ -7,6 +7,7 @@ Each source is behind :class:`ProtocolSprintCloserSources` so the workflow test 
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -25,12 +26,14 @@ from pathlib import Path
 from typing import Protocol, cast
 
 import yaml
+from pydantic import ValidationError
 
 from omnimarket.handlers.floor_projection.integration_rows import (
     newest_pass,
     read_integration_publications,
 )
 from omnimarket.handlers.overlay_store.bus_opener import workspace_root
+from omnimarket.handlers.process_environment import process_environment
 from omnimarket.models.closeout_scope_overlay import ModelCloseoutScopeOverlay
 from omnimarket.models.model_dod_verify_state import (
     PHASE_BOUND_MARKER,
@@ -38,6 +41,7 @@ from omnimarket.models.model_dod_verify_state import (
     EnumEvidenceCheckStatus,
     EnumEvidenceUnverifiableCause,
 )
+from omnimarket.models.model_ticket_io import ModelCreateTicketResult
 from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_by_pr_rules import (
     merged_from_watcher,
@@ -50,6 +54,14 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_sources
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_scope_overlay import (
     load_scope_overlay,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_closeout import (
+    CloseoutDecision,
+    DoneVerdictStore,
+    ProtocolCloseoutDecision,
+    ProtocolCloseoutNode,
+    VerifierReceipt,
+    write_state,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_decision import (
     FINGERPRINT_PREFIX,
     SprintCloserDecision,
@@ -61,10 +73,15 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     EnumCheckRetryCause,
     EnumCheckStatus,
     EnumCloserAction,
+    EnumCloserVerdict,
     ModelCheckResult,
+    ModelCloseoutRuling,
     ModelSprintCloserPlan,
     ModelTicketEvidence,
     ModelTicketOutcome,
+)
+from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.lab_pass_receipts import (
+    build_runtime_receipts,
 )
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_bus_call import (
     TicketBusCallError,
@@ -231,14 +248,6 @@ STATE_FILE = "closer-comments.json"
 READ_ORDER_FILE = "closer-read-order.json"
 
 
-def _write_state(path: Path, data: Mapping[str, object]) -> None:
-    """Replace the file in one step, so a concurrent reader never sees half of it."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.tmp")
-    tmp.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
-    os.replace(tmp, path)
-
-
 @dataclass
 class TicketReadOrder:
     """Which tickets were read longest ago, so a run that stops at its budget is followed by one that starts there.
@@ -266,7 +275,7 @@ class TicketReadOrder:
         with self._lock:
             numbers = self._numbers()
             numbers[ticket_id] = max(numbers.values(), default=0) + 1
-            _write_state(self.state_dir / READ_ORDER_FILE, numbers)
+            write_state(self.state_dir / READ_ORDER_FILE, numbers)
 
 
 class ProtocolNodeRunner(Protocol):
@@ -286,10 +295,33 @@ class LinearIssue:
     child_count: int | None = (
         None  # None where the write node's read does not answer it
     )
+    # The parts of the read the closeout decision is asked about; None where the answer was not a ticket read.
+    read: ModelCreateTicketResult | None = None
 
     @property
     def closed(self) -> bool:
         return self.state in CLOSED_STATES
+
+
+# The fields of the write node's read the closeout facts are made from; each one absent stays unread.
+_FACT_FIELDS = (
+    "status",
+    "children",
+    "attachment_urls",
+    "description_body",
+    "state_history_read",
+    "state_history",
+    "writer_id",
+)
+
+
+def _ticket_facts(out: Mapping[str, object]) -> ModelCreateTicketResult | None:
+    try:
+        return ModelCreateTicketResult.model_validate(
+            {name: out[name] for name in _FACT_FIELDS if name in out}
+        )
+    except ValidationError:
+        return None
 
 
 class TicketDoneUnconfirmedError(RuntimeError):
@@ -404,6 +436,7 @@ class LinearTicketNode:
                 if out.get("child_count") is not None
                 else None
             ),
+            read=_ticket_facts(out),
         )
 
     def comment(self, ticket_id: str, body: str) -> None:
@@ -411,7 +444,7 @@ class LinearTicketNode:
         with self._lock:
             comments = self._comments()
             comments[ticket_id] = body
-            _write_state(self.state_dir / STATE_FILE, comments)
+            write_state(self.state_dir / STATE_FILE, comments)
 
     def set_done(self, ticket_id: str) -> None:
         self._request("transition", ticket_id, state="Done")
@@ -429,6 +462,12 @@ class DodVerifyCall:
     child_env: Mapping[str, str] | None = None
     # time.monotonic() by which every process of this run must have ended; None: only timeout_seconds bounds each.
     deadline: float | None = None
+    # The verifier's state document behind the newest reading that had checks, by ticket.
+    states: dict[str, dict[str, object]] = field(default_factory=dict)
+
+    def verdict_state(self, ticket_id: str) -> dict[str, object] | None:
+        """The state document the closeout decision reads its counters from."""
+        return self.states.get(ticket_id)
 
     def _run(
         self, ticket_id: str, cwd: Path
@@ -495,7 +534,10 @@ class DodVerifyCall:
                 )
             if state2 is not None:
                 state = state2
-        return map_dod_checks(state)
+        reading = map_dod_checks(state)
+        if reading[2]:
+            self.states[ticket_id] = state
+        return reading
 
 
 @dataclass
@@ -511,6 +553,8 @@ class LiveSprintCloserSources:
     overlay: ModelCloseoutScopeOverlay | None = None
     # None: tickets are read in the order Linear lists them.
     read_order: TicketReadOrder | None = None
+    # Asked before any Done; None: nothing answers, so no ticket is set Done.
+    closeout: ProtocolCloseoutDecision | None = None
     # Tickets read at once, and the seconds after which a run starts no new batch.
     batch_width: int = field(
         default_factory=lambda: int(_contract_default("ONEX_SPRINT_CLOSER_BATCH_WIDTH"))
@@ -539,10 +583,9 @@ class LiveSprintCloserSources:
     )
 
     def _pr_facts(
-        self, ticket_id: str
+        self, ticket_id: str, state: Mapping[str, object] | None
     ) -> tuple[tuple[str, ...] | None, tuple[str, ...]]:
         """The merged and open PRs naming the ticket; merged is None when the watcher state was not read."""
-        state = self.pr_state() if self.pr_state and self.overlay else None
         if state is None or self.overlay is None:
             return None, ()
         merged = merged_from_watcher(state).get(ticket_id, [])
@@ -608,6 +651,59 @@ class LiveSprintCloserSources:
             reading = again
         return reading, waited
 
+    def _ask_closeout(
+        self,
+        issue: LinearIssue,
+        ticket_id: str,
+        criteria: tuple[str, ...],
+        watcher: Mapping[str, object] | None,
+    ) -> ModelCloseoutRuling:
+        if self.closeout is None:
+            return ModelCloseoutRuling(
+                may_close=False,
+                missing=("closeout decision: no decision node is wired to the closer",),
+            )
+        state_of = getattr(self.dod, "verdict_state", None)
+        return self.closeout.ask(
+            ticket_id=ticket_id,
+            read=issue.read,
+            criteria=criteria,
+            watcher=watcher,
+            dod_state=None if state_of is None else state_of(ticket_id),
+        )
+
+    def _set_done(
+        self, ticket_id: str, ruling: ModelCloseoutRuling
+    ) -> tuple[str | None, str | None]:
+        """Send Done for a ticket the decision node allowed: ``(state set, why it did not read back)``.
+
+        The verdict is stored before the write, so no Done exists without it, and the earlier record is put back
+        when the ticket does not read Done.
+        """
+        if self.closeout is None or not ruling.may_close:
+            raise RuntimeError(f"{ticket_id}: no decision allows this Done")
+        previous = self.closeout.record(ticket_id, ruling.verdict)
+        try:
+            self.linear.set_done(ticket_id)
+        except TicketDoneUnconfirmedError as exc:
+            # The write node read the ticket back itself and says which restore happened.
+            self.closeout.record(ticket_id, previous)
+            return None, f"set Done did not read back as Done: {exc}"
+        except Exception:
+            # A refused or unanswered write: the new record stays only if the ticket may read Done.
+            with contextlib.suppress(Exception):
+                if self.linear.read_issue(ticket_id).state != "Done":
+                    self.closeout.record(ticket_id, previous)
+            raise
+        read_back = self.linear.read_issue(ticket_id).state
+        if read_back == "Done":
+            return "Done", None
+        self.closeout.record(ticket_id, previous)
+        return (
+            None,
+            f"set Done did not read back as Done: the ticket reads {read_back or 'no state'}",
+        )
+
     def run_ticket(
         self, plan: ModelSprintCloserPlan, ticket_id: str
     ) -> ModelTicketOutcome:
@@ -639,7 +735,8 @@ class LiveSprintCloserSources:
         contract_ref, contract_error, checks = reading
         if not checks and contract_error is None:
             contract_error = "dod_verify reported no checks"
-        merged_prs, open_pr_ids = self._pr_facts(ticket_id)
+        watcher = self.pr_state() if self.pr_state else None
+        merged_prs, open_pr_ids = self._pr_facts(ticket_id, watcher)
         rows, rows_error = self._rows(ticket_id)
         evidence = ModelTicketEvidence(
             ticket_id=ticket_id,
@@ -659,28 +756,22 @@ class LiveSprintCloserSources:
             open_prs=open_pr_ids,
             child_count=issue.child_count,
         )
-        decision = SprintCloserDecision(plan.actor, last_fingerprint(bodies)).handle(
-            evidence
-        )
+        decide = SprintCloserDecision(plan.actor, last_fingerprint(bodies))
+        decision = decide.handle(evidence)
+        ruling: ModelCloseoutRuling | None = None
+        if decision.eligibility.verdict is EnumCloserVerdict.CLOSE:
+            ruling = self._ask_closeout(issue, ticket_id, criteria, watcher)
+            if not ruling.may_close:
+                decision = decide.handle(evidence, closeout_missing=ruling.missing)
         commented = False
         state_set: str | None = None
         unread_back: str | None = None
         if not plan.dry_run:
             comment = decision.comment
-            if decision.action is EnumCloserAction.SET_DONE:
+            if decision.action is EnumCloserAction.SET_DONE and ruling is not None:
                 # The state changes first. A refused change raises here; a change that does not read back as Done
                 # leaves no comment, so no comment ever says Done for a ticket that is not.
-                try:
-                    self.linear.set_done(ticket_id)
-                except TicketDoneUnconfirmedError as exc:
-                    # The write node read the ticket back itself and says which restore happened.
-                    unread_back = f"set Done did not read back as Done: {exc}"
-                else:
-                    read_back = self.linear.read_issue(ticket_id).state
-                    if read_back == "Done":
-                        state_set = "Done"
-                    else:
-                        unread_back = f"set Done did not read back as Done: the ticket reads {read_back or 'no state'}"
+                state_set, unread_back = self._set_done(ticket_id, ruling)
                 if unread_back:
                     comment = None
                     logger.warning("%s: %s", ticket_id, unread_back)
@@ -713,7 +804,12 @@ def _contract_default(name: str) -> str:
     return str(entry["default"])
 
 
-def live_sources_from_env(home_root: Path) -> LiveSprintCloserSources:
+def live_sources_from_env(
+    home_root: Path,
+    *,
+    closeout_node: ProtocolCloseoutNode | None = None,
+    verifier_receipt: VerifierReceipt | None = None,
+) -> LiveSprintCloserSources:
     def setting(name: str) -> str:
         return os.environ.get(name, "").strip() or _contract_default(name)
 
@@ -744,6 +840,17 @@ def live_sources_from_env(home_root: Path) -> LiveSprintCloserSources:
         state, _why = read_watcher_state(watcher_path, datetime.now(UTC), overlay)
         return state
 
+    closeout = None
+    if closeout_node is not None and verifier_receipt is not None:
+        closeout = CloseoutDecision(
+            node=closeout_node,
+            verifier_receipt=verifier_receipt,
+            home_root=home_root,
+            overlay=overlay,
+            verdicts=DoneVerdictStore(state_dir),
+            receipts=build_runtime_receipts(process_environment()),
+        )
+
     return LiveSprintCloserSources(
         linear=LinearTicketNode(BusTicketCall(), state_dir),
         dod=DodVerifyCall(
@@ -756,6 +863,7 @@ def live_sources_from_env(home_root: Path) -> LiveSprintCloserSources:
         pr_state=read_pr_state,
         overlay=overlay,
         read_order=TicketReadOrder(state_dir),
+        closeout=closeout,
         batch_width=int(setting("ONEX_SPRINT_CLOSER_BATCH_WIDTH")),
         run_budget_seconds=int(setting("ONEX_SPRINT_CLOSER_RUN_BUDGET_S")),
         unrun_retry_wait_seconds=int(setting("ONEX_SPRINT_CLOSER_UNRUN_RETRY_WAIT_S")),

@@ -347,6 +347,9 @@ def _merge_acceptance_summaries(
         retired_bindings=tuple(v for x in summaries for v in x.retired_bindings),
         refused_retirements=tuple(v for x in summaries for v in x.refused_retirements),
         unbound_criteria=tuple(v for x in summaries for v in x.unbound_criteria),
+        declared_criteria=tuple(
+            dict.fromkeys(v for x in summaries for v in x.declared_criteria)
+        ),
     )
 
 
