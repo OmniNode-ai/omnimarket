@@ -72,6 +72,16 @@ from omnimarket.handlers.handler_lane_write_identity import (
     ModelLaneWriteIdentity,
     assert_linear_principal_is_actor,
 )
+from omnimarket.handlers.ticket.ticket_snapshot_query import (
+    HISTORY_PAGE_QUERY,
+    SNAPSHOT_QUERY,
+    ProtocolLinearPoster,
+    history_page,
+    is_rate_limit,
+    post_query,
+    retry_at_of,
+    snapshot_from,
+)
 from omnimarket.handlers.ticket_guard_locator import (
     TicketGuardUnavailableError,
     locate_ticket_guard,
@@ -83,16 +93,6 @@ from omnimarket.handlers.ticket_read_batch_bound import (
 from omnimarket.handlers.ticket_read_copies import (
     SHARED_TICKET_READ_COPIES,
     TicketReadCopies,
-)
-from omnimarket.handlers.ticket_snapshot_query import (
-    HISTORY_PAGE_QUERY,
-    SNAPSHOT_QUERY,
-    ProtocolLinearPoster,
-    history_page,
-    is_rate_limit,
-    post_query,
-    retry_at_of,
-    snapshot_from,
 )
 from omnimarket.handlers.ticket_write_admission import admitted_assignees
 from omnimarket.inference.secret_store_resolver import resolve_api_key_loop_safe
