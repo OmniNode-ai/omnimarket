@@ -9,7 +9,7 @@ summary: >-
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: [public_api]
-delivers: [AC6]
+delivers: [AC27963201]
 requirements:
   - id: req-omn27963-declared-dev-readiness-address
     statement: The dev readiness host and port are declared, never typed in a scenario contract.
@@ -23,6 +23,11 @@ requirements:
     acceptance:
       - id: AC6
         statement: 'AC6: an installed host unit that lacks one of its contract''s required environment inputs is refused by name before its next scheduled run: the installer status mode fails naming the input, and the host reconcile exits non-zero naming the unit and the input -- falsifier: uv run pytest tests/nodes/node_host_installer_registry_units/test_installed_unit_missing_input_omn27963.py tests/test_host_reconcile_missing_unit_input_omn27963.py -q fails at the merge base and passes on the change'
+  - id: req-omn27963-append-answers-before-kill
+    statement: The ledger append command answers before the caller's limit ends it.
+    acceptance:
+      - id: AC27963201
+        statement: 'AC27963201: a delegation scenario tick writes its ledger row without a timeout and the capture watch resolves its password reference -- falsifier: uv run pytest tests -k scenario_ledger_append_timeout -q'
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -80,4 +85,15 @@ dod_evidence:
       - check_type: command
         check_value: >-
           env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27963 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_installed_unit_missing_input_omn27963.py tests/test_host_reconcile_missing_unit_input_omn27963.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn27963-append-receipt-wait
+    description: >-
+      The r8 and r9 scenarios give the append command a receipt wait shorter than their kill limit, so a late receipt
+      is answered as pending instead of TimeoutExpired; no limit is raised. The capture watch clause rests on the host
+      reading of the ticks, not on this test, and nothing here asserts that any scenario run succeeds.
+    source: manual
+    binds_ac: [AC27963201]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_delegation_scenario_r9_effect/test_scenario_ledger_append_timeout_omn27963.py -q --no-cov -n 0 -p no:randomly
         cwd: .

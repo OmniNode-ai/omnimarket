@@ -36,6 +36,7 @@ from omnimarket.handlers.delegation_readiness_scenario import (
     ReadinessScenarioBase,
     load_terminal_topic,
     read_contract,
+    with_receipt_wait,
 )
 from omnimarket.handlers.delegation_readiness_scenario import (
     load_schedule as load_schedule_from,
@@ -489,7 +490,12 @@ def build_runner(
         host = environment.get(runtime.host_env, "").strip() or socket.gethostname()
         appender = bus_appender(
             CommandLedgerAppender(
-                append_argv, runtime.lane, host, runtime.ledger_append_timeout_seconds
+                with_receipt_wait(
+                    append_argv, runtime.ledger_append_receipt_wait_seconds
+                ),
+                runtime.lane,
+                host,
+                runtime.ledger_append_timeout_seconds,
             )
         )
 
