@@ -242,6 +242,10 @@ cli_handlers:
     handler:
       name: HandlerHygieneLastRunStale
       module: omnimarket.nodes.node_lab_alarm.handlers.handler_hygiene_last_run_stale
+  - operation: delegation_queue_wait
+    handler:
+      name: HandlerDelegationQueueWait
+      module: omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_queue_wait
 
 # HandlerEffectsHeld (omnimarket.nodes.node_lab_alarm.handlers.handler_effects_held, input
 # ModelEffectsHeldCommand) takes its overlay settings, group reader, state store, lane dispatcher and clock
@@ -304,6 +308,10 @@ topics:
   hygiene_last_run_stale_run_started: onex.evt.omnimarket.lab-alarm-hygiene-last-run-stale-started.v1
   hygiene_last_run_stale_run_completed: onex.evt.omnimarket.lab-alarm-hygiene-last-run-stale-completed.v1
   hygiene_last_run_stale_run_failed: onex.evt.omnimarket.lab-alarm-hygiene-last-run-stale-failed.v1
+  delegation_queue_wait_requested: onex.cmd.omnimarket.lab-alarm-delegation-queue-wait-requested.v1
+  delegation_queue_wait_run_started: onex.evt.omnimarket.lab-alarm-delegation-queue-wait-started.v1
+  delegation_queue_wait_run_completed: onex.evt.omnimarket.lab-alarm-delegation-queue-wait-completed.v1
+  delegation_queue_wait_run_failed: onex.evt.omnimarket.lab-alarm-delegation-queue-wait-failed.v1
   delegation_chain_canary_requested: onex.cmd.omnimarket.lab-alarm-delegation-chain-canary-requested.v1
   delegation_chain_canary_run_started: onex.evt.omnimarket.lab-alarm-delegation-chain-canary-started.v1
   delegation_chain_canary_run_completed: onex.evt.omnimarket.lab-alarm-delegation-chain-canary-completed.v1
@@ -418,6 +426,9 @@ externally_consumed_topics:
   - onex.evt.omnimarket.lab-alarm-hygiene-last-run-stale-started.v1
   - onex.evt.omnimarket.lab-alarm-hygiene-last-run-stale-completed.v1
   - onex.evt.omnimarket.lab-alarm-hygiene-last-run-stale-failed.v1
+  - onex.evt.omnimarket.lab-alarm-delegation-queue-wait-started.v1
+  - onex.evt.omnimarket.lab-alarm-delegation-queue-wait-completed.v1
+  - onex.evt.omnimarket.lab-alarm-delegation-queue-wait-failed.v1
   - onex.evt.omnimarket.lab-alarm-delegation-chain-canary-started.v1
   - onex.evt.omnimarket.lab-alarm-delegation-chain-canary-completed.v1
   - onex.evt.omnimarket.lab-alarm-delegation-chain-canary-failed.v1
@@ -474,6 +485,19 @@ alarm_routing:
     ticket: OMN-24939
     kind: alarm-fix-cause
 
+# The one HTTP request a handler of this node makes, declared so the compliance sweep sees the transport
+# HttpDelegationPickupSource uses.
+endpoints:
+  delegation_decisions_projection:
+    path: /projection/{exposure}
+    method: GET
+    description: "Read-only: the newest page of the delegation decisions exposure from the projection API."
+
+# The reading the delegation queue-wait condition's pick-up share is taken from (OMN-19132 AC8): node_projection_delegation's
+# decisions exposure, which holds queue_wait_ms of every machine's runs. Its bounds are settings, never values here.
+pickup_wait_reading:
+  exposure: onex.snapshot.projection.delegation.decisions.v1 # onex-topic-allow: projection snapshot exposure read over the projection API
+
 alarm_sources:
   # --- delivered through node_lab_alarm's delivery: routed by this table ---
   - {condition: consumer_group_lag, severity: drop, review_name: consumer_group_lag lag GREW, basis: named, posts_via: router, operation: broker_lag,
@@ -526,6 +550,9 @@ alarm_sources:
   - {condition: handoff_refusal_unanswered, severity: fix-cause, review_name: none (a refusal notice on a handed-off pull request went unanswered past the bound), basis: default, posts_via: router, operation: handoff_refusal_unanswered,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_handoff_refusal_unanswered.py:46,
      cause: "the landing controller's refusal notice to a parent lane has no owner: no ACK and no later CLAIM"}
+  # Posts to the lab alarm channel under the OPERATOR-CONSENT row of 2026-09-23T10:43:34Z for the durable lab alarm.
+  - {condition: delegation_queue_wait, severity: page, review_name: delegation pick-up wait, basis: default, posts_via: router, operation: delegation_queue_wait,
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_delegation_queue_wait.py:104}
   # --- delivered through node_lab_alarm_deliver_effect by another node: declared, not routed by this table ---
   - {condition: clone_local_work_refused, severity: fix-cause, review_name: host-drift clone drift, basis: nearest, posts_via: deliver-effect,
      raised_at: omnimarket/src/omnimarket/nodes/node_canonical_clone_dirty_converge_effect/contract.yaml:101,
