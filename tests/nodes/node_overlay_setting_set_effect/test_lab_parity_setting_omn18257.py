@@ -32,7 +32,7 @@ pytestmark = pytest.mark.unit
 
 OVERLAY = "node_github_repo_write_effect"
 KEY = "lab_parity"
-MODEL = "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteOverlay"
+MODEL = "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteSettableOverlay"
 VALUE = {"manifest_path": "example/parity-manifest.yaml"}
 DOCUMENT: dict[str, Any] = {
     "pr_label": {"allowed_labels": ["synthetic-label"]},
