@@ -2071,6 +2071,11 @@ class HandlerDelegateSkill:
                 terminal_failure_cause=(
                     EnumDelegationTerminalFailureCause.RUNTIME_SHUTDOWN
                 ),
+                # OMN-18925: a run stopped after routing names what it ran on.
+                model_name=str(
+                    (progress.in_flight_attempt or {}).get("model_id") or ""
+                ),
+                provider=progress.in_flight_endpoint_ref or "",
                 queue_wait_ms=queue_wait_ms,
                 execution_duration_ms=_elapsed_ms(picked_up_monotonic),
                 budget_evidence=budget_evidence,
