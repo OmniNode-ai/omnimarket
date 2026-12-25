@@ -28,6 +28,7 @@ from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
 )
 from omnimarket.nodes.node_github_repo_write_effect.handlers.handler_github_repo_write import (
     HandlerGithubRepoWriteEffect,
+    pulls_for_commit_request,
 )
 from omnimarket.nodes.node_github_repo_write_effect.models import (
     EnumRepoWriteMode,
@@ -110,6 +111,8 @@ def _setup(
     transport = Recorded(
         [
             (open_pulls_for_head_request(slug, "lane"), _response({"value": []})),
+            (git_ref_request(slug, "lane"), _response({"object": {"sha": SHA}})),
+            (pulls_for_commit_request(slug, SHA), _response({"value": []})),
             (git_ref_request(slug, "lane"), _response({"object": {"sha": SHA}})),
             (content, blob),
         ]
@@ -195,7 +198,8 @@ async def test_pr_create_title_without_ticket_is_refused() -> None:
     assert (
         result.detail == "pull request title must cite at least one OMN-[0-9]+ ticket"
     )
-    assert len(transport.sent) == 1
+    # the branch lookup, then the branch tip and the pull requests that hold it
+    assert len(transport.sent) == 3
 
 
 async def test_pr_create_checks_every_title_ticket() -> None:

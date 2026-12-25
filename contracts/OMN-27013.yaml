@@ -6,7 +6,8 @@ title: "A lane on a lab host can open its pull request: the duplicate guard read
 summary: >-
   The duplicate guard brings a new branch that is absent from its checkouts into the clone from origin, through the
   same git call that refreshes a base, before it reads the branch. A branch absent from origin is still unchecked.
-delivers: ["AC6"]
+  pr-create returns an open pull request against the same base that already has the pushed head, and opens none.
+delivers: ["AC7"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -39,6 +40,12 @@ requirements:
           read when the row's body file is on another host -- falsifier: uv run pytest
           tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_base_and_body.py -q fails at the merge base and passes on
           the change
+  - id: "req-omn27013-same-head"
+    statement: >-
+      One commit pushed under a second branch name opens no second pull request.
+    acceptance:
+      - id: "AC7"
+        statement: "AC7: pr-create opens no pull request when an open one against the same base already has the pushed head, proven by a unit test of the write node."
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -154,4 +161,29 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_base_and_body.py -q -n 0 --no-cov"
+        cwd: "."
+  - id: "dod-omn27013-same-head"
+    description: >-
+      Runs the write node with recorded GitHub answers: an open pull request against the same base that has the pushed
+      head is returned as replayed with a note naming it and no write is sent; a pull request at another head, a closed
+      one and one against another base do not stop the create. The tests fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC7"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_github_repo_write_effect/test_handler_github_repo_write.py -k 'pushed_head or not_this_change' -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27013-same-head-deploy-import"
+    description: >-
+      Hosted deploy check, with no lab route, broker or database: the write node's installed entry point loads and its
+      handler module carries the pushed-head lookup. At the merge base the attribute is absent and the check exits
+      nonzero. Hosted deploy probe of the installed package.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          uv run --locked python -c "from importlib.metadata import entry_points;
+          entry_points(group='onex.nodes')['node_github_repo_write_effect'].load();
+          from omnimarket.nodes.node_github_repo_write_effect.handlers import handler_github_repo_write as h;
+          h._open_pr_at_pushed_head; print('deployed handler loads')"
         cwd: "."

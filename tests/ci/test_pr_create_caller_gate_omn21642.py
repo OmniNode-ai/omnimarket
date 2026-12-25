@@ -29,6 +29,7 @@ from omnimarket.nodes.node_dod_verify.services.standard_ticket_contract import (
 )
 from omnimarket.nodes.node_github_repo_write_effect.handlers.handler_github_repo_write import (
     HandlerGithubRepoWriteEffect,
+    pulls_for_commit_request,
 )
 from omnimarket.nodes.node_github_repo_write_effect.models import (
     EnumRepoWriteMode,
@@ -134,10 +135,21 @@ def _handler(transport: Recorded) -> HandlerGithubRepoWriteEffect:
     )
 
 
+def _tip_lookup_exchanges() -> list[
+    tuple[ModelGithubHttpRequest, ModelGithubHttpResponse]
+]:
+    """The branch tip, and no open pull request already holding it."""
+    return [
+        _head_sha_exchange(),
+        (pulls_for_commit_request(SLUG, SHA), _response({"value": []})),
+    ]
+
+
 def _base_exchanges() -> list[tuple[ModelGithubHttpRequest, ModelGithubHttpResponse]]:
     """Steps 1-2: open_pulls_for_head + caller file 200 (gated)."""
     return [
         (open_pulls_for_head_request(SLUG, "lane"), _response({"value": []})),
+        *_tip_lookup_exchanges(),
         (
             ModelGithubHttpRequest(
                 method="GET",
@@ -216,6 +228,7 @@ async def test_caller_file_404_opens_pr_without_contract_read() -> None:
     """Caller file 404 => repo not gated, PR created immediately."""
     exchanges = [
         (open_pulls_for_head_request(SLUG, "lane"), _response({"value": []})),
+        *_tip_lookup_exchanges(),
         (
             ModelGithubHttpRequest(
                 method="GET",
@@ -245,6 +258,7 @@ async def test_caller_file_500_refuses_without_post() -> None:
     """Caller file read returns 500 => refused, no POST."""
     exchanges = [
         (open_pulls_for_head_request(SLUG, "lane"), _response({"value": []})),
+        *_tip_lookup_exchanges(),
         (
             ModelGithubHttpRequest(
                 method="GET",

@@ -45,6 +45,9 @@ from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubHttpRequest,
     ModelGithubHttpResponse,
 )
+from omnimarket.nodes.node_github_repo_write_effect.handlers.handler_github_repo_write import (
+    pulls_for_commit_request,
+)
 from omnimarket.nodes.node_github_repo_write_effect.handlers.handler_source_control_github import (
     HandlerSourceControlGithub,
 )
@@ -243,6 +246,8 @@ async def test_create_pr_goes_through_the_write_effect() -> None:
         [
             (open_pulls_for_head_request(_REPO, "branch-4000"), _ok([])),
             (git_ref_request(_REPO, "branch-4000"), _ok({"object": {"sha": _HEAD}})),
+            (pulls_for_commit_request(_REPO, _HEAD), _ok([])),
+            (git_ref_request(_REPO, "branch-4000"), _ok({"object": {"sha": _HEAD}})),
             (
                 ModelGithubHttpRequest(
                     method="GET",
@@ -277,7 +282,16 @@ async def test_create_pr_goes_through_the_write_effect() -> None:
         _REPO, "fix(OMN-20864): t", "b", "branch-4000", base="dev"
     )
     assert pr.number == 4000
-    assert [r.method for r in fake.sent] == ["GET", "GET", "GET", "GET", "POST", "GET"]
+    assert [r.method for r in fake.sent] == [
+        "GET",
+        "GET",
+        "GET",
+        "GET",
+        "GET",
+        "GET",
+        "POST",
+        "GET",
+    ]
 
 
 # --- not served ------------------------------------------------------------------
