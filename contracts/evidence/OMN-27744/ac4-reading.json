@@ -1,0 +1,170 @@
+{
+  "criterion": "AC4",
+  "read_at": "2026-12-25T08:01:20Z",
+  "source": "the rolling work ledger, copy of the live file and its rolls taken 2026-12-25T07:55:06Z",
+  "runtime": "dev lane: the hourly reading job, rows published by the dev lane principal",
+  "window": {
+    "hour_utc": "2026-12-24T18",
+    "red_piece": "2",
+    "red_verdict": "NOT_WORKING",
+    "red_reason": "source-fail:canary,source-fail:host-table-copies",
+    "owner_msg_ts": "2026-12-24T18:19:31Z"
+  },
+  "control_day_before_fix": "2026-12-16",
+  "owner_msg_rows": [
+    {
+      "ts": "2026-12-16T18:18:33Z",
+      "from": "reading-writer",
+      "to": "orchestrator",
+      "piece": "6",
+      "key": "piece-6-stale-source-parity-no-row-in-129600s"
+    },
+    {
+      "ts": "2026-12-16T19:23:52Z",
+      "from": "reading-writer",
+      "to": "orchestrator",
+      "piece": "2",
+      "key": "piece-2-source-fail-host-table-copies"
+    },
+    {
+      "ts": "2026-12-16T20:19:11Z",
+      "from": "reading-writer",
+      "to": "orchestrator",
+      "piece": "8",
+      "key": "piece-8-stale-source-central-test-harness-no-row-in-7200s"
+    },
+    {
+      "ts": "2026-12-16T21:19:37Z",
+      "from": "reading-writer",
+      "to": "orchestrator",
+      "piece": "9",
+      "key": "piece-9-snapshot-stale-over-900s"
+    },
+    {
+      "ts": "2026-12-16T22:19:22Z",
+      "from": "reading-writer",
+      "to": "orchestrator",
+      "piece": "16",
+      "key": "piece-16-source-unknown-pilot-measurement"
+    },
+    {
+      "ts": "2026-12-17T08:16:42Z",
+      "from": "reading-writer",
+      "to": "orchestrator-31d9-swarm",
+      "piece": "6",
+      "key": "piece-6-source-fail-parity"
+    },
+    {
+      "ts": "2026-12-17T19:18:45Z",
+      "from": "reading-writer",
+      "to": "orchestrator-31d9-swarm",
+      "piece": "2",
+      "key": "piece-2-source-fail-host-table-copies"
+    },
+    {
+      "ts": "2026-12-17T20:20:16Z",
+      "from": "reading-writer",
+      "to": "orchestrator-31d9-swarm",
+      "piece": "9",
+      "key": "piece-9-snapshot-stale-over-900s"
+    },
+    {
+      "ts": "2026-12-17T21:19:59Z",
+      "from": "reading-writer",
+      "to": "orchestrator-31d9-swarm",
+      "piece": "8",
+      "key": "piece-8-stale-source-central-test-harness-no-row-in-7200s"
+    },
+    {
+      "ts": "2026-12-17T22:17:41Z",
+      "from": "reading-writer",
+      "to": "orchestrator-31d9-swarm",
+      "piece": "16",
+      "key": "piece-16-source-unknown-pilot-measurement"
+    },
+    {
+      "ts": "2026-12-18T02:16:08Z",
+      "from": "reading-writer",
+      "to": "orchestrator-31d9-swarm",
+      "piece": "11",
+      "key": "piece-11-source-fail-dev-deploy-reading"
+    },
+    {
+      "ts": "2026-12-19T01:23:39Z",
+      "from": "reading-writer",
+      "to": "orchestrator-31d9-swarm",
+      "piece": "11",
+      "key": "piece-11-source-unknown-dev-deploy-reading"
+    },
+    {
+      "ts": "2026-12-19T06:15:54Z",
+      "from": "reading-writer",
+      "to": "orchestrator-31d9-swarm",
+      "piece": "5",
+      "key": "piece-5-stale-source-secret-reading-no-row-in-7200s"
+    },
+    {
+      "ts": "2026-12-19T08:15:32Z",
+      "from": "reading-writer",
+      "to": "orchestrator-31d9-swarm",
+      "piece": "3",
+      "key": "piece-3-source-fail-broker-load"
+    },
+    {
+      "ts": "2026-12-19T23:18:52Z",
+      "from": "reading-writer",
+      "to": "orchestrator-31d9-swarm",
+      "piece": "9",
+      "key": "piece-9-source-unreadable-landing-the-pr-state-projection-is-not-read-after-4-reads-projection-unreachable"
+    },
+    {
+      "ts": "2026-12-20T10:15:54Z",
+      "from": "reading-writer",
+      "to": "orchestrator-31d9-swarm",
+      "piece": "4",
+      "key": "piece-4-source-fail-drift"
+    },
+    {
+      "ts": "2026-12-21T10:15:35Z",
+      "from": "reading-writer",
+      "to": "orchestrator-31d9-swarm",
+      "piece": "16",
+      "key": "piece-16-source-fail-pilot-measurement"
+    },
+    {
+      "ts": "2026-12-22T12:15:49Z",
+      "from": "reading-writer",
+      "to": "orchestrator-31d9-swarm",
+      "piece": "6",
+      "key": "piece-6-stale-source-parity-no-row-in-129600s"
+    },
+    {
+      "ts": "2026-12-22T14:15:48Z",
+      "from": "reading-writer",
+      "to": "orchestrator-31d9-swarm",
+      "piece": "9",
+      "key": "piece-9-snapshot-stale-newest-20261214t171729z-over-900s"
+    },
+    {
+      "ts": "2026-12-23T08:16:37Z",
+      "from": "reading-writer",
+      "to": "orchestrator-31d9-swarm",
+      "piece": "9",
+      "key": "piece-9-head-unmerged-over-limit-omninode-infra-2283"
+    },
+    {
+      "ts": "2026-12-24T17:17:41Z",
+      "from": "reading-writer",
+      "to": "orchestrator-31d9-swarm",
+      "piece": "9",
+      "key": "piece-9-snapshot-stale-newest-20261224t132816z-over-900s"
+    },
+    {
+      "ts": "2026-12-24T18:19:31Z",
+      "from": "reading-writer",
+      "to": "orchestrator-31d9-swarm",
+      "piece": "2",
+      "key": "piece-2-source-fail-canary-source-fail-host-table-copies"
+    }
+  ]
+}
