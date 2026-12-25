@@ -47,6 +47,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources i
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     ModelSprintCloserPlan,
     ModelSprintCloserRunResult,
+    readings_owed_of,
 )
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.handler_ticket_closer_scheduled import (
     HandlerTicketCloserScheduled,
@@ -337,7 +338,10 @@ def main(argv: list[str] | None = None) -> int:
                 fh.write(line + "\n")
     sys.stderr.write(
         ModelSprintCloserRunResult(
-            workflow_id="run-once", trigger="manual", outcomes=tuple(outcomes)
+            workflow_id="run-once",
+            trigger="manual",
+            outcomes=tuple(outcomes),
+            readings_owed=readings_owed_of(outcomes),
         ).model_dump_json()
         + "\n"
     )
