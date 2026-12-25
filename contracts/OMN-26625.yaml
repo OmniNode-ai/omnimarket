@@ -71,7 +71,8 @@ dod_evidence:
   - check_type: command
     check_value: >-
       grep -qE '^  omnimarket: 76$' src/omnimarket/nodes/node_work_ledger_file_census_effect/ratchet.yaml
-      && test "$(git diff --name-only 3231b9d600651e0705aacb1028a853b8fb63d3dc HEAD -- tests | wc -l)" -le 25
+      && changed="$(git diff --name-only origin/dev...HEAD -- tests)"
+      && test "$(printf '%s\n' "$changed" | grep -c .)" -le 25
       && uv run pytest tests/unit/nodes/node_context_source_ledger_effect/test_ledger_fold_memo_omn21099.py tests/nodes/node_context_pack_orchestrator/test_session_source_projection_pack.py tests/nodes/node_ledger_reconcile_orchestrator/test_bus_cycle.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26625-hosted-deploy-check
