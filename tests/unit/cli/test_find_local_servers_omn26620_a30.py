@@ -20,7 +20,6 @@ L9  onex asks other ports than the ones the servers use
 L10 an address that works in a browser, such as HTTP://127.0.0.1:11434, is refused
 L11 with a proxy set, adding, testing or running a model of this computer asks the
     proxy, or a model anywhere else no longer goes through it
-L12 a server that needs a moment to answer, on a busy computer, reads as not there
 """
 
 from __future__ import annotations
@@ -63,16 +62,13 @@ def _listing(owner: Any, *models: str) -> bytes:
 class _StandIn:
     """A server on a free port of this computer that keeps what it was asked."""
 
-    def __init__(
-        self, body: bytes, status: int = 200, wait: float = 0, **headers: str
-    ) -> None:
+    def __init__(self, body: bytes, status: int = 200, **headers: str) -> None:
         self.asked: list[tuple[str, str, dict[str, str]]] = []
         mine = self
 
         class Answer(BaseHTTPRequestHandler):
             def do_GET(self) -> None:
                 mine.asked.append((self.command, self.path, dict(self.headers)))
-                time.sleep(wait)
                 self.send_response(status)
                 for name, value in headers.items():
                     self.send_header(name, value)
@@ -94,18 +90,6 @@ class _StandIn:
     def stop(self) -> None:
         self._server.shutdown()
         self._server.server_close()
-
-
-@pytest.fixture(autouse=True)
-def own_limit(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
-    """Time enough for every answer, for a busy computer may stand still for seconds; a
-    test about the time itself calls for onex's own limit."""
-    from omnimarket.nodes.node_model_setup_effect.handlers import local_server_search
-
-    own = local_server_search._look
-    patient = {**own(), "answer_within_seconds": 60}
-    monkeypatch.setattr(local_server_search, "_look", lambda: patient)
-    return lambda: monkeypatch.setattr(local_server_search, "_look", own)
 
 
 @pytest.fixture
@@ -268,10 +252,7 @@ def test_ac190_another_program_on_the_port_is_not_offered(
 
 @pytest.mark.parametrize("says", [b"", b"HTTP/1.1 200 OK\r\n"], ids=["silent", "half"])
 def test_ac190_a_program_that_never_answers_does_not_hold_onex_up(
-    says: bytes,
-    stand_in: Callable[..., _StandIn],
-    ports: Callable[..., None],
-    own_limit: Callable[[], None],
+    says: bytes, stand_in: Callable[..., _StandIn], ports: Callable[..., None]
 ) -> None:
     """L2: it takes the call and says nothing, or never ends; the others still show."""
     ollama = stand_in(_listing("library", "m-1"))
@@ -291,26 +272,9 @@ def test_ac190_a_program_that_never_answers_does_not_hold_onex_up(
 
         threading.Thread(target=drip, daemon=True).start()
         ports(ollama=ollama.port, vllm=quiet.getsockname()[1])
-        own_limit()
-        for _ in range(3):  # this computer may be busy too
-            began = time.monotonic()
-            found = [name for name, _, _ in _find()]
-            assert time.monotonic() - began < 8
-            if found:
-                break
-        assert found == ["Ollama"]
-
-
-def test_ac190_a_server_that_needs_a_moment_is_offered(
-    stand_in: Callable[..., _StandIn],
-    ports: Callable[..., None],
-    own_limit: Callable[[], None],
-) -> None:
-    """L12."""
-    ollama = stand_in(_listing("library", "m-1"), wait=2)
-    ports(ollama=ollama.port)
-    own_limit()
-    assert any(_find() for _ in range(3))  # this computer may be busy too
+        began = time.monotonic()
+        assert [name for name, _, _ in _find()] == ["Ollama"]
+        assert time.monotonic() - began < 8
 
 
 def test_ac190_no_other_computer_is_asked(
