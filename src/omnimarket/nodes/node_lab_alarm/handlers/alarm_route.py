@@ -21,6 +21,7 @@ which the conditions report as delivery-failed) before anything is posted or kep
 from __future__ import annotations
 
 import copy
+import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -58,6 +59,8 @@ _DAY = "%Y-%m-%d"
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
 _HELD_PREFIX = "held:"
 _FAILURE_LIMIT = 300
+
+_log = logging.getLogger(__name__)
 
 
 def load_alarm_severity_table(path: Path = CONTRACT) -> ModelAlarmSeverityTable:
@@ -154,6 +157,13 @@ class HandlerAlarmSeverityRoute:
         outcome = result.outcome
         if failures and outcome is not EnumDeliveryOutcome.FAILED:
             outcome = EnumDeliveryOutcome.FAILED
+        if failures:
+            # A job's delivery line carries only the step states; this is where its log says why.
+            _log.warning(
+                "lab alarm delivery failed: condition=%s %s",
+                request.condition,
+                "; ".join(failures),
+            )
         return result.model_copy(
             update={
                 "deliveries": deliveries,
