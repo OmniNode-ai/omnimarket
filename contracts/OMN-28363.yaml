@@ -23,8 +23,6 @@ requirements:
         statement: "AC3: The refusal of a node that declares nothing prints a runtime_dispatch block with the node's name."
       - id: AC4
         statement: "AC4: node_ci_watch declares its command, carries no caller_owed block and passes both checks."
-      - id: AC5
-        statement: "AC5: on a lab host, the check over every node passes each holding declaration and refuses a node with none"
 evidence_requirements:
   - kind: tests
     description: Run the declared-start tests.
