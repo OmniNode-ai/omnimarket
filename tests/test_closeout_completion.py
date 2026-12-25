@@ -669,3 +669,45 @@ def test_failing_control_a_refusal_with_no_branch_keeps_the_dev_wording() -> Non
         criteria_amendment="",
     )
     assert "origin/dev" in unmet[0].reason
+
+
+@pytest.mark.parametrize(
+    ("reason", "not_run"),
+    [
+        ("dod_verify did not run (VERIFY_NOT_REACHED), so the bound check has no", 1),
+        ("dod_verify did not run (VERIFY_COULD_NOT_RUN), so the bound check has no", 1),
+        ("dod_verify did not verify the bound check (skipped)", 1),
+        ("not adjudicated: the run clock ran out", 1),
+        ("this chunk returned nothing", 1),
+        ("dod_verify did not verify the bound check (failed)", 0),
+        ("no check authored: the binder found no honest check", 0),
+    ],
+)
+def test_the_reading_counts_a_never_judged_criterion_as_not_run(
+    reason: str, not_run: int
+) -> None:
+    run = summary(open=[{"id": "OMN-1", "unmet": [{"label": "AC1", "reason": reason}]}])
+    reading = complete([], run).zero_flip_reading
+    assert reading is not None
+    assert (reading.unmet_count, reading.not_run_count) == (1 - not_run, not_run)
+
+
+def test_the_reading_names_the_tickets_one_criterion_short() -> None:
+    shared = {"label": "dod_verify", "reason": "verify_status=not_run"}
+    judged = {"label": "AC1", "reason": "no check authored: none"}
+    second = {"label": "AC2", "reason": "no check authored: none"}
+    run = summary(
+        open=[
+            {"id": "OMN-3", "unmet": [judged, shared]},
+            {"id": "OMN-1", "unmet": [judged, second]},
+            {"id": "OMN-2", "unmet": [judged]},
+            {"id": "OMN-4", "unmet": [judged, {"label": "DONE_GUARD", "reason": "x"}]},
+            {"id": "OMN-5", "unmet": [shared]},
+        ]
+    )
+    result = complete([], run)
+    assert result.zero_flip_reading is not None
+    assert result.zero_flip_reading.one_short == ["OMN-2", "OMN-3"]
+    assert result.completion_rows is not None
+    row = next(r for r in result.completion_rows if "zero-flip-reading" in r)
+    assert " | unmet=5 | not_run=0 | one_short=OMN-2,OMN-3 | " in row
