@@ -118,7 +118,10 @@ def test_router_ignores_its_own_alarm_rows() -> None:
 def test_held_roll_command_is_a_typed_gap_and_other_classes_still_run() -> None:
     ports = FakePorts([*base_rows(), REFUSED_TERMINAL])
     result = _fire(ports)
-    assert [g.failure_class for g in result.gaps] == ["held-roll-command"]
+    assert [g.failure_class for g in result.gaps] == [
+        "held-roll-command",
+        "workflow-overdue",
+    ]
     assert "ledger rows" in result.gaps[0].reason
     assert len(result.alarms) == 1
 
