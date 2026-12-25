@@ -422,7 +422,7 @@ class ModelRepoWriteOverlay(BaseModel):
 
 
 class ModelRepoWriteSettableOverlay(ModelRepoWriteOverlay):
-    """The document a set of ``repo_variables`` is validated as (OMN-27928).
+    """The document a set of this node's overlay is validated as (OMN-27928).
 
     A set publishes the record and an audit row holding the new value, so an inline value
     carrying a ``refuse_value_marker`` is refused here, before either. It is not part of

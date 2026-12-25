@@ -29,7 +29,7 @@ emergency_bypass:
   follow_up_ticket_id: ""
 dod_evidence:
   - id: "dod-omn27928-ac2-settable-markers"
-    description: "The set handler accepts an unmarked entry and publishes nothing for a marked name or a marked inline value."
+    description: "The set handler accepts an unmarked entry and publishes nothing for a marked name or a marked inline value. Deploy probe: the settable row names the settable overlay model."
     source: manual
     execution_scope: hosted_and_local
     binds_ac: ["AC2"]
@@ -37,11 +37,7 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_repo_variables_refusal_omn27928.py -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
-  - id: "dod-omn27928-ac2-deploy-probe"
-    description: "Deploy probe: the pushed head validates a repo_variables set against the settable overlay model."
-    source: manual
-    binds_ac: ["AC2"]
-    checks:
+      # Deploy probe: the pushed head validates a repo_variables set against the settable overlay model.
       - check_type: command
         check_value: bash -o pipefail -c 'git show "$(git rev-parse HEAD):src/omnimarket/nodes/node_overlay_setting_set_effect/contract.yaml" | grep -F "ModelRepoWriteSettableOverlay" > /dev/null'
         cwd: "."

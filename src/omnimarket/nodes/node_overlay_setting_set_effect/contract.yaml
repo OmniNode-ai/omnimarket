@@ -700,7 +700,8 @@ settable_settings:
   - overlay_id: node_github_repo_write_effect
     key: comment_author_logins
     path: comment_author_logins
-    document_model: "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteOverlay"
+    # One whole-document model per overlay (the drift check reads it that way), so this row names the repo_variables row's model.
+    document_model: "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteSettableOverlay"
   # OMN-21947: the work-ledger parity receipt writer's database login (host, database, db_user and the secret store reference of
   # the password). The record holds the reference only, never the password. The writer's required keys have no default, so the value
   # is the whole document, and the first set creates the record.
