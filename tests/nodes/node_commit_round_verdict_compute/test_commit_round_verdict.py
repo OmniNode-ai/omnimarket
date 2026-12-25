@@ -10,8 +10,10 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from importlib.resources import files
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from omnimarket.nodes.node_commit_round_verdict_compute.handlers.handler_commit_round_verdict import (
@@ -239,3 +241,13 @@ def _takes_the_ceiling_one_round_late(
 def test_planted_wrong_decision_is_refused(planted: Decision) -> None:
     assert _wrong_answers(_node) == []
     assert _wrong_answers(planted)
+
+
+def test_the_answer_goes_out_on_the_declared_topic() -> None:
+    package = files("omnimarket.nodes.node_commit_round_verdict_compute")
+    contract = yaml.safe_load((package / "contract.yaml").read_text(encoding="utf-8"))
+    topic = "onex.evt.omnimarket.commit-round-verdict-decided.v1"
+    assert contract["terminal_event"] == topic
+    assert contract["event_bus"]["publish_topics"] == [
+        "onex.evt.omnimarket.commit-round-verdict-decided.v1"
+    ]
