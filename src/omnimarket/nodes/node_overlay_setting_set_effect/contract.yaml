@@ -1496,6 +1496,11 @@ settable_settings:
     key: declared_repo_variables
     path: declared_repo_variables
     document_model: "omnimarket.models.overlay_documents.model_registry_documents:ModelDeclaredSettingsOverlay"
+  # OMN-26424: the same register's build-argument list, which the undeclared-read check also reads, under the same line rule.
+  - overlay_id: declared_settings
+    key: declared_build_args
+    path: declared_build_args
+    document_model: "omnimarket.models.overlay_documents.model_registry_documents:ModelDeclaredSettingsOverlay"
 config:
   # The live record the set builds on must have been loaded within this many seconds: the loader asserts every overlay
   # each cycle, so an older record means the read did not reach the newest one, and a set built on it would replace newer settings.
