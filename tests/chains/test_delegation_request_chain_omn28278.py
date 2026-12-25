@@ -26,6 +26,7 @@ from omnibase_infra.event_bus.event_bus_kafka import EventBusKafka
 from omnibase_infra.runtime import request_response_wiring
 
 import omnimarket.nodes.node_delegation_orchestrator as coordinator_pkg
+from omnimarket.config.settings import get_settings
 from omnimarket.handlers.overlay_store import customer_path_settings
 from omnimarket.nodes.node_dispatch_worker_execution_effect import (
     ModelCompiledDispatchWorker,
@@ -50,6 +51,14 @@ WAIT_KEY = "delegation_answer_wait_seconds"
 WAIT_SECONDS = 7
 
 Reply = Callable[[dict[str, Any]], dict[str, Any]]
+_LANE_TENANT = "6a0c1d33-1d0e-4a3f-9c2f-3b7d2f9a1c04"
+
+
+@pytest.fixture(autouse=True)
+def lane_tenant(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The lab lane's shape: no ONEX_TENANT_ID, one declared lane-chain tenant."""
+    monkeypatch.setattr(get_settings(), "onex_tenant_id", "")
+    monkeypatch.setenv("ONEX_LANE_CHAIN_TENANT_IDS", _LANE_TENANT)
 
 
 def _coordinator_contract() -> dict[str, Any]:
@@ -233,6 +242,7 @@ def test_delegation_request_reaches_coordinator_from_dispatch_worker(
             "omnimarket#415"
         ]
         assert request.correlation_id == payload.correlation_id
+        assert payload.payload["tenant_id"] == _LANE_TENANT
         sent_ids.append(request.correlation_id)
     assert len(set(sent_ids)) == 2
     assert command_id not in sent_ids
@@ -252,6 +262,7 @@ def test_delegation_request_reaches_coordinator_from_pr_polish(
     ]
     assert len(set(sent_ids)) == 2
     assert command_id not in sent_ids
+    assert {body["tenant_id"] for body in lane.bus.bodies()} == {_LANE_TENANT}
     # The reply topics are the coordinator's own terminals.
     reply_topics = lane.instances[0].reply_topics
     assert reply_topics.completed == _coordinator_topic(
@@ -357,6 +368,7 @@ def test_delegation_request_answer_unset_wait_sends_nothing_and_fails(
     [
         ("ONEX_ENVIRONMENT", None),
         ("KAFKA_BOOTSTRAP_SERVERS", None),
+        ("ONEX_LANE_CHAIN_TENANT_IDS", None),
         ("ONEX_PR_POLISH_DISABLE_DELEGATION_PUBLISH", "1"),
     ],
 )

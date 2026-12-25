@@ -160,6 +160,7 @@ exit 1
         **os.environ,
         "ONEX_STATE_DIR": str(tmp_path / "state"),
         "ONEX_PR_POLISH_DISABLE_DELEGATION_PUBLISH": "1",
+        "ONEX_LANE_CHAIN_TENANT_IDS": "tenant-of-the-lane",
         "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
     }
 

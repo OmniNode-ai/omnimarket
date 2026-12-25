@@ -104,6 +104,7 @@ async def test_start_command_publishes_repair_delegation_from_the_runtime_loop(
         customer_path_settings, "declared_store_from_inputs", lambda *_args: _Store()
     )
     monkeypatch.setenv("ONEX_ENVIRONMENT", "dev")
+    monkeypatch.setenv("ONEX_LANE_CHAIN_TENANT_IDS", "tenant-of-the-lane")
     monkeypatch.setenv("KAFKA_BOOTSTRAP_SERVERS", "broker.example.test:9092")
     monkeypatch.delenv("ONEX_PR_POLISH_DISABLE_DELEGATION_PUBLISH", raising=False)
     command = ModelPrPolishStartCommand(

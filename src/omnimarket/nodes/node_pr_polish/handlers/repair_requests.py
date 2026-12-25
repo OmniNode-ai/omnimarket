@@ -51,7 +51,10 @@ async def handle_repair_requests(
             try:
                 await wiring.wire_request_response(request.config)
                 for item in request.payloads:
-                    command = ModelDelegationRequest.model_validate(item.payload)
+                    # The worker node names the lane's tenant; a payload without one is not sent.
+                    command = ModelDelegationRequest.model_validate(
+                        {**item.payload, "tenant_id": item.payload["tenant_id"]}
+                    )
                     envelope = ModelEventEnvelope[ModelDelegationRequest](
                         payload=command,
                         correlation_id=command.correlation_id,

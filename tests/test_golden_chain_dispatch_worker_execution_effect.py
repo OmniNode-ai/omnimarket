@@ -11,6 +11,7 @@ import pytest
 import yaml
 from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory
 
+from omnimarket.config.settings import get_settings
 from omnimarket.nodes.node_dispatch_worker_execution_effect.handlers import (
     handler_dispatch_worker_execution as handler_module,
 )
@@ -25,6 +26,15 @@ from omnimarket.nodes.node_dispatch_worker_execution_effect.models import (
     ModelDispatchWorkerExecutionInput,
     ModelDispatchWorkerSpecArtifact,
 )
+
+_LANE_TENANT = "6a0c1d33-1d0e-4a3f-9c2f-3b7d2f9a1c04"
+
+
+@pytest.fixture(autouse=True)
+def lane_tenant(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The lab lane's shape: no ONEX_TENANT_ID, one declared lane-chain tenant."""
+    monkeypatch.setattr(get_settings(), "onex_tenant_id", "")
+    monkeypatch.setenv("ONEX_LANE_CHAIN_TENANT_IDS", _LANE_TENANT)
 
 
 def _compiled(*, rejected_reason: str = "") -> ModelCompiledDispatchWorker:

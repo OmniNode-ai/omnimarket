@@ -20,6 +20,7 @@ from uuid import uuid5
 import yaml
 from omnibase_core.models.delegation.wire import ModelDelegationRequest
 
+from omnimarket.handlers.routing.customer_key_terminus import declared_lane_tenant
 from omnimarket.nodes.node_dispatch_worker_execution_effect.models import (
     EnumDispatchWorkerExecutionStatus,
     ModelDispatchWorkerDelegationPayload,
@@ -209,6 +210,7 @@ class HandlerDispatchWorkerExecution:
                 }
             ),
             emitted_at=datetime.now(tz=UTC),
+            tenant_id=declared_lane_tenant(),
         )
         return ModelDispatchWorkerDelegationPayload(
             event_type=_DELEGATION_EVENT_TYPE,
