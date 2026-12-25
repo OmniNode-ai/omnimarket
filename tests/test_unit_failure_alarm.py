@@ -185,7 +185,7 @@ def test_a_publish_that_fails_exits_nonzero(capsys: pytest.CaptureFixture[str]) 
     assert "broker refused" in capsys.readouterr().err
 
 
-def test_the_contract_grants_the_host_login_and_names_the_caller() -> None:
+def test_the_contract_grants_the_host_login() -> None:
     contract = yaml.safe_load((_NODE / "contract.yaml").read_text(encoding="utf-8"))
     granted = {
         (grant["principal"], row["name"], row["operation"])
@@ -194,8 +194,3 @@ def test_the_contract_grants_the_host_login_and_names_the_caller() -> None:
     }
     for operation in ("WRITE", "DESCRIBE"):
         assert ("${ONEX_ACL_HOST_RECONCILER_PRINCIPAL}", _TOPIC, operation) in granted
-    callers = [c["path"] for c in contract["runtime_dispatch"]["callers"]]
-    assert (
-        "src/omnimarket/nodes/node_lab_alarm_deliver_effect/runtime_unit_failure_alarm.py"
-        in callers
-    )

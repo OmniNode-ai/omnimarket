@@ -76,8 +76,6 @@ runtime_dispatch:
   command_topic: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1
   # The routed lab alarm builds this node's channel, ledger and handler and runs the delivery in process.
   callers:
-    # OMN-28112: the host command a systemd user unit runs when it ends publishes the request itself.
-    - path: src/omnimarket/nodes/node_lab_alarm_deliver_effect/runtime_unit_failure_alarm.py
     - path: src/omnimarket/nodes/node_lab_alarm/adapters/routed_delivery_adapters.py
 
 topics:
