@@ -4,9 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC26: the work record's append serve stores a row without a new process, a new database login or
-  a text search of the whole record, so it keeps up with every host's rows.
-delivers: ["AC26"]
+  This change delivers AC34: the net unit installer takes a GPU power limit from the settings store, by host and card
+  name, over any number the units file carries.
+delivers: ["AC34"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -63,6 +63,11 @@ requirements:
     acceptance:
       - id: "AC26"
         statement: "AC26: isolated: an append starts no process for its row events, reads the stored request ids once and then only the rows committed since, keeps one database connection for the next append, and still stores each request once, whichever host stored it before -- falsifier: uv run pytest tests/unit/work_ledger_bus/test_append_speed_omn28167.py tests/unit/work_ledger_bus/test_append_held_connection_omn20275.py fails at the merge base"
+  - id: "req-omn28167-power-limit-from-the-store"
+    statement: "A reinstall of the card power unit installs the limit the settings store holds."
+    acceptance:
+      - id: "AC34"
+        statement: "AC34: isolated: the net unit installer takes a GPU power limit from the settings store, by host and card name, over any number the units file carries, and refuses a card with no stored limit -- falsifier: uv run pytest tests/nodes/node_host_installer_net_units/test_host_net_units_power_limits_omn28167.py -q in omnimarket fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -184,6 +189,16 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/work_ledger_bus/test_append_speed_omn28167.py tests/unit/work_ledger_bus/test_append_held_connection_omn20275.py tests/unit/work_ledger_bus/test_database_serve_pair.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn28167-power-limit-from-the-store"
+    description: >-
+      A units file that carries 500 and a store that holds 300 installs 300; a card or host with no stored limit, an
+      unanswered store and a unit that is no template are refused; the declared set of the record is what is installed.
+    source: "manual"
+    binds_ac: ["AC34"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_installer_net_units/test_host_net_units_power_limits_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn28167-integration-proof"
     description: >-
       Hosted CI is not the lab, so only the local Done gate runs this unbound check: the named test files run on a lab host at
@@ -200,5 +215,6 @@ dod_evidence:
           tests/nodes/node_lab_alarm/test_lab_alarm_k3s_datastore.py
           tests/nodes/node_host_installer_net_units/test_host_net_units_service_slice.py
           tests/nodes/node_failure_alarm_router_effect/test_host_unit_restarts_omn28167.py tests/nodes/node_host_installer_net_units/test_host_net_units_card_budget_omn28167.py
-          tests/nodes/node_host_installer_net_units/test_host_net_units_service_dropin_omn28167.py -q --no-cov
+          tests/nodes/node_host_installer_net_units/test_host_net_units_service_dropin_omn28167.py
+          tests/nodes/node_host_installer_net_units/test_host_net_units_power_limits_omn28167.py -q --no-cov
         cwd: "."
