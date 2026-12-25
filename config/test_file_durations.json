@@ -1269,6 +1269,7 @@
   "tests/nodes/node_dod_closeout_sweep_compute/test_runtime_wiring_dod_closeout_sweep_compute.py": 14.81,
   "tests/nodes/node_dod_closeout_sweep_compute/test_scope_bundle_dod_closeout_sweep_compute.py": 1.8,
   "tests/nodes/node_dod_sweep_orchestrator/test_omn_13854_gate_escape_audit.py": 0.06,
+  "tests/nodes/node_dod_verify/test_criteria_statement_drift_omn20858.py": 0.3,
   "tests/nodes/node_effect_backends_check_compute/test_effect_backends.py": 1.61,
   "tests/nodes/node_effect_backends_check_compute/test_golden_chain.py": 1.99,
   "tests/nodes/node_effect_backends_load_effect/test_effect_backends_contract_reach.py": 1.89,
