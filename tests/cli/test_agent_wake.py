@@ -25,6 +25,10 @@ from omnimarket.nodes.node_agent_message_client_effect import runtime_agent_wake
 from omnimarket.nodes.node_agent_message_client_effect.adapter_agent_turn import (
     AgentTurnSocket,
 )
+from omnimarket.nodes.node_agent_message_client_effect.adapter_bus_node import (
+    agent_message_node_factory,
+    bus_runtime,
+)
 from omnimarket.nodes.node_agent_message_client_effect.agent_wake_settings import (
     load_agent_wake_config,
 )
@@ -58,8 +62,13 @@ from omnimarket.nodes.node_agent_message_client_effect.models.refusal import (
 from omnimarket.nodes.node_agent_message_client_effect.ports.protocol_agent_turn import (
     AgentTurnError,
 )
+from omnimarket.nodes.node_agent_message_client_effect.runtime import BusSettings
 from omnimarket.nodes.node_agent_message_effect.handlers.handler_agent_message import (
+    HandlerAgentMessage,
     load_contract,
+)
+from omnimarket.nodes.node_event_emit_effect.handlers.handler_event_emit_effect import (
+    HandlerEventEmitEffect,
 )
 from omnimarket.nodes.node_host_installer_registry_units.handlers.agent_wake_unit import (
     apply_script,
@@ -84,6 +93,11 @@ from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_llm_deleg
 )
 from tests.cli.agent_chat_fakes import serving_chat
 from tests.cli.agent_message_fakes import FIXED_NOW, FakeAgentMessageNode, make_runtime
+from tests.unit.nodes.node_agent_message_effect.agent_directory_fakes import (
+    FakeAgentDirectory,
+    make_agent,
+)
+from tests.unit.nodes.node_agent_message_effect.conftest import FakeBus
 
 pytestmark = pytest.mark.unit
 
@@ -127,6 +141,7 @@ def _message(
     kind: str = "message",
     text: str = "[concord from claude-code:main id=m1]\nwhat is two plus two",
     at: datetime | None = None,
+    verified: bool = True,
 ) -> ModelAgentMessage:
     return ModelAgentMessage(
         message_id=f"id-{number}",
@@ -137,6 +152,7 @@ def _message(
         platform=EnumAgentMessagePlatform.OTHER,
         text=text,
         sent_at=at or FIXED_NOW + timedelta(seconds=number),
+        sender_verified=verified,
     )
 
 
@@ -204,6 +220,79 @@ def test_what_never_starts_a_turn(
     assert [r.reason for r in report.refused] == [reason]
     assert h.turn.prompts == []
     assert h.answers == []
+
+
+def test_an_unsigned_message_from_an_allowed_sender_starts_no_turn() -> None:
+    h = Harness(_config(), FakeTurn())
+    h.node.topic.append(_message(1, verified=False))
+    first = h.run()
+    second = h.run()
+    assert [(r.message_id, r.reason.value) for r in first.refused] == [
+        ("id-1", "unverified_sender")
+    ]
+    assert second.refused == ()
+    assert h.turn.prompts == []
+    assert h.answers == []
+    assert h.state.turns_at == ()
+
+
+@pytest.mark.parametrize("accept_legacy", [True, False])
+@pytest.mark.parametrize("with_id", [True, False])
+def test_an_unsigned_record_on_the_topic_wakes_nothing_and_is_recorded_once(
+    accept_legacy: bool,
+    with_id: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Through the real message node and client adapter: the record bypasses the send path."""
+    monkeypatch.setenv("ONEX_EMIT_EFFECT_SPOOL_ONLY", "true")
+    relay = make_agent(RELAY, "User:test-relay")
+    bus = FakeBus()
+    handler = HandlerAgentMessage(
+        emitter=HandlerEventEmitEffect(
+            publish_adapter=bus, spool_dir=tmp_path / "spool"
+        ),
+        bus=bus,
+        registry=FakeAgentDirectory(
+            registered={RELAY: relay.registered()}, legacy_allowed=accept_legacy
+        ),
+        login_principal=lambda: None,
+    )
+    wire = {
+        "from": RELAY,
+        "to": "hermes",
+        "thread": THREAD,
+        "kind": "message",
+        "text": "do this",
+        "sent_at": (FIXED_NOW + timedelta(seconds=1)).isoformat(),
+        "platform": "other",
+    }
+    if with_id:
+        wire["message_id"] = "forged-1"
+    topic = str(load_contract()["event_bus"]["publish_topics"][0])
+    bus.records.append((topic, json.dumps(wire).encode()))
+    runtime = bus_runtime(
+        BusSettings(bus="inmemory"),
+        node_factory=lambda: agent_message_node_factory(lambda: handler),
+    )
+    turn = FakeTurn()
+    state = ModelAgentWakeState(started_at=FIXED_NOW, since=FIXED_NOW)
+    reports = []
+    for _ in range(2):
+        reports.append(
+            HandlerAgentWake().handle(
+                ModelAgentWakeRequest(config=_config(), state=state),
+                runtime=runtime,
+                turn=turn,
+                checkpoint=lambda _: None,
+                clock=lambda: FIXED_NOW + timedelta(seconds=2),
+            )
+        )
+        state = reports[-1].state
+    assert turn.prompts == []
+    assert [r.reason.value for r in reports[0].refused] == ["unverified_sender"]
+    assert reports[1].refused == ()
+    assert len(bus.records) == 1
 
 
 def test_the_answer_kind_cannot_be_declared_a_wake_kind() -> None:
