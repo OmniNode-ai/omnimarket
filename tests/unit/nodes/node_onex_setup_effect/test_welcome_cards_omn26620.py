@@ -5,13 +5,13 @@ works flow and the tab icons.
 
 Failure modes this catches:
   WC1  a setup card is missing, or the four do not sit in one row at 120x40
-       (two rows of two at 80x24).
+       (two rows of two at 100x30, four lines in a smaller window, AC217).
   WC2  a card names the wrong command: /config, /model, /delegation, "code as usual".
   WC3  /models or /providers shows on the welcome (operator ruling 2026-12-06).
   WC4  a state mark does not follow the setup: provider, model, delegation; a
        mark on the last card; the toggle icon not following delegation.
-  WC5  at 80x24 a card's box or a word is cut, the screen scrolls, or the
-       prompt is pushed off screen.
+  WC5  in a small window a card's box or a word is cut, the screen scrolls, or
+       the prompt is pushed off screen.
   WC6  yellow is drawn anywhere on the welcome but the Faster results card.
   WC7  a tab has no icon, its name is not bold, or the tab row does not fit at
        80 columns.
@@ -33,6 +33,7 @@ Operator review 2026-12-06 (items E1 to E7):
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -159,8 +160,9 @@ async def test_four_cards_sit_in_one_row_at_120x40() -> None:
     assert "─" in lines[rule], lines[rule]
 
 
-async def test_two_rows_of_two_cards_at_80x24() -> None:
-    seen = await _seen((80, 24))
+# Amended 2026-12-24 (OMN-26620 AC217): 80x24 has the big logo and a line a card.
+async def test_two_rows_of_two_cards_at_100x30() -> None:
+    seen = await _seen((100, 30))
     lines = seen["lines"]
     first, _ = _find(lines, "Add provider")
     second, _ = _find(lines, "Turn on delegation")
@@ -172,7 +174,7 @@ async def test_two_rows_of_two_cards_at_80x24() -> None:
 # WC2, WC3 -------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("size", [(120, 40), (80, 24)])
+@pytest.mark.parametrize("size", [(120, 40), (100, 30)])
 async def test_each_card_names_its_command(size: tuple[int, int]) -> None:
     lines = (await _seen(size))["lines"]
     for number, icon, title, words in CARDS:
@@ -233,15 +235,26 @@ async def test_nothing_overflows_and_the_prompt_stays(size: tuple[int, int]) -> 
             assert region.y >= 0, (name, region)
             assert region.bottom <= seen["prompt"].y, (name, region)
             assert region.right <= size[0], (name, region)
-    for title in TITLES:
-        _card(lines, title)  # every box whole, every title whole
+    for number, icon, title, words in CARDS:
+        if size[1] >= 30:
+            _card(lines, title)  # every box whole, every title whole
+        else:  # AC217: a line each
+            y, _ = _find(lines, title)
+            icon = "●━" if title == "Turn on delegation" else icon  # it is off
+            assert lines[y].split() == [
+                number,
+                icon,
+                *title.split(),
+                *words.split(),
+            ] + (["○"] if "/" in words else []), lines[y]
 
 
-async def test_the_flow_is_one_line_at_80x24() -> None:
-    lines = (await _seen((80, 24)))["lines"]
+@pytest.mark.parametrize("size", [(80, 24), (90, 28)])
+async def test_the_flow_is_one_line_in_a_small_window(size: tuple[int, int]) -> None:
+    lines = (await _seen(size))["lines"]
     y, _ = _find(lines, COMPACT)
-    rule, _ = _find(lines, "How it works")
-    assert rule == y - 1, (rule, y)
+    # Amended 2026-12-24 (OMN-26620 AC217): at 80x24 the line has no rows for its rule.
+    assert ("How it works" in lines[y - 1]) is (size[1] > 24), lines[y - 1]
 
 
 # WC6, WC8 -------------------------------------------------------------------
@@ -382,8 +395,9 @@ async def test_the_full_flow_at_120x40_says_onex() -> None:
         assert words in drawn, (words, drawn)
     rows = [_find(lines, outcome)[0] for outcome in OUTCOMES]
     assert rows == [rows[0], rows[0] + 3, rows[0] + 6], rows
-    for branch, row in zip(("╭──→", "┼──→", "╰──→"), rows, strict=True):
-        assert branch in lines[row], (branch, lines[row])
+    for branch, row in zip("╭┼╰", rows, strict=True):
+        # The moving dot can stand on any part of the line.
+        assert re.search(f"[{branch}●][─●][─●]→", lines[row]), (branch, lines[row])
     task, _ = _find(lines, "Your task")
     assert task == rows[1], (task, rows)
     assert "▸_" in lines[task]

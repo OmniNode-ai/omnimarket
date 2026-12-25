@@ -162,4 +162,4 @@ env_dependencies:
     default: "4320"
     description: >-
       Read by the worker. Seconds after which a run starts no new batch: two thirds of the 6480 s execution timeout of the 2-hour
-      schedule. The tickets not reached are named in the result and read first in the next run.
+      schedule. The tickets not reached are named in the result and read in the next run, after any unread ticket.

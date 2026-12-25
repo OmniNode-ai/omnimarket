@@ -4,20 +4,31 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28022"
 title: "Delegation check probe runs as a lab Kubernetes CronJob in lab-checks"
 summary: >-
-  This change delivers AC7: the customer-machine legs of C13, C14 and C17 measure the onex a customer installs. The CLI
-  walk reads the click group behind the launcher function, the local run installs the launcher package, and the
-  OpenRouter key is read by reference from the lab store. The other criteria are not delivered here.
-delivers: ["AC7"]
+  This change delivers AC6: a check the probe cannot read prints one journal line naming each missing part, and the run
+  exits as failed. AC7, the customer-machine legs of C13, C14 and C17 measuring the shipped onex, is delivered on the
+  base branch and its evidence is carried unchanged. AC1 to AC5 (the CronJob, its settings row, the retired host
+  unit and the manifest tests) are not delivered here.
+delivers: ["AC6"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn28022-ac6-unread-check-is-red:
+      - label: AC6
+        criterion_hash: "75c9852a4dc5422ead7d4428a54d2a96cf7ca4d6c1d3500ac1cf8d510c1c4879"
+        proposed_by: lane=probeoverlay-2036
     dod-omn28022-ac7-probe-machine-legs:
       - label: AC7
         criterion_hash: "f50c9d1ef23ecda3bb01fee6bf64b5d1f3593fde3a452e2e0142db583e057c19"
         proposed_by: lane=probeparts-2335
 requirements:
+  - id: "req-omn28022-ac6-unread-check-named-and-red"
+    statement: "a check the probe cannot read names its missing part and counts red"
+    acceptance:
+      - id: "AC6"
+        statement: >-
+          AC6: isolated: a check the probe cannot read prints one line naming each missing part and the run exits as failed -- falsifier: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_tick_unread_check_is_red.py fails when a check with an absent precondition prints no line naming it or the tick exits 0
   - id: "req-omn28022-ac7-machine-legs-measure-the-shipped-onex"
     statement: "the probe's customer-machine legs measure the onex a customer installs"
     acceptance:
@@ -30,6 +41,22 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: "dod-omn28022-ac6-unread-check-is-red"
+    description: >-
+      The tick runs with the real gateway caller against a settings store that answers and holds no record. Each check
+      prints one line naming the missing part and the tick exits as failed. Red at the merge base, where no such line is
+      printed. The second check is the deploy-gate evidence: the change adds no topic, migration or image, and the
+      probe node's tests run at the checkout on a hosted runner.
+    source: "manual"
+    binds_ac: ["AC6"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect/test_tick_unread_check_is_red.py -q --no-cov -p no:randomly"
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn28022-ac7-probe-machine-legs"
     description: >-
       The probe node's tests: the walk over a function launcher, the install argv of the local run and the order of the

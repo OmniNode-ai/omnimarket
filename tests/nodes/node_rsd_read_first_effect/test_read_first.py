@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -950,8 +951,12 @@ def test_can_prove_rules_give_the_stored_answers(
 ) -> None:
     line = str(recorded["line"])
     commands = _read(tmp_path, line)
+    if recorded.get("words_in_front"):
+        # Not read since AC8; the repository it names is still judged.
+        assert commands is None
+        commands = re.findall(r"`([^`]+)`", line)
     assert commands is not None
-    named = handler_rsd_read_first._named_repositories(line, commands)
+    named = handler_rsd_read_first._named_repositories(line, tuple(commands))
     assert named == ([recorded["repository"]] if recorded["repository"] else [])
 
 
@@ -1024,3 +1029,77 @@ def test_only_bound_counts_a_live_binding_with_the_quoted_words(
     result = _run(tmp_path, _line("AC1", command), repo=repo)
 
     assert result.verdict is EnumReadFirstVerdict.NOTHING_CHANGED, result.reason
+
+
+_FIRST = "`uv run pytest tests/a.py -q`"
+_SECOND = "`uv run pytest tests/b.py -q`"
+_SECOND_COMMAND = "a second quoted test command"
+_WORDS_IN_FRONT = "words in front of the quoted command"
+
+
+@pytest.mark.parametrize(
+    ("falsifier", "found"),
+    [
+        (f"{_FIRST} exits non-zero, and {_SECOND} exits non-zero", _SECOND_COMMAND),
+        (f"{_FIRST} exits non-zero, or {_SECOND} exits non-zero", _SECOND_COMMAND),
+        (f"{_FIRST} and {_SECOND} both pass", _SECOND_COMMAND),
+        (f"{_FIRST} and {_SECOND} then read the log", _SECOND_COMMAND),
+        (f"uv run pytest tests/a.py -q and {_SECOND} both pass", _SECOND_COMMAND),
+        (
+            "the lab run receipt for `uv run pytest tests -q` names a different sha than the PR head",
+            _WORDS_IN_FRONT,
+        ),
+        (
+            "the new Lab check exits 0 against a comment that carries a 12-character sha, "
+            "run with `uv run pytest tests/ci/test_x.py -q`",
+            _WORDS_IN_FRONT,
+        ),
+        (f"the new tests for those two cases fail under {_FIRST}", _WORDS_IN_FRONT),
+        (
+            f"a contract check that goes red when the line is removed, run with {_FIRST}",
+            _WORDS_IN_FRONT,
+        ),
+        (f"a new test in omnimarket, {_FIRST}", _WORDS_IN_FRONT),
+    ],
+)
+def test_asks_for_more_line_is_not_read_and_says_which(
+    tmp_path: Path, falsifier: str, found: str
+) -> None:
+    assert _read(tmp_path, falsifier) is None
+    with pytest.raises(handler_rsd_read_first._ProceedError, match=found):
+        handler_rsd_read_first._commands("AC1", falsifier, _ALLOWED, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "lead",
+    [
+        "",
+        "in omnimarket, ",
+        "In omnimarket: ",
+        "in the omnimarket repository, ",
+        "in [omnimarket](x), ",
+        "in the sprocket repository, ",
+    ],
+)
+def test_asks_for_more_keeps_the_place_and_the_bare_command(
+    tmp_path: Path, lead: str
+) -> None:
+    falsifier = f"{lead}{_FIRST} fails at the merge base"
+    assert _read(tmp_path, falsifier) == ["uv run pytest tests/a.py -q"]
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "in omniwidget and in omnisprocket",
+        "in omnisprocket and in omniwidget",
+    ],
+)
+def test_can_prove_judges_every_repository_a_line_names(
+    tmp_path: Path, prose: str
+) -> None:
+    repo = _repo_with_origin(tmp_path)
+    result = _run(tmp_path, _line("AC1", f"{_FILTERED} {prose}"), repo=repo)
+
+    _assert_proceed(result, "AC1", "in 'omnisprocket'", "would not prove the criterion")
+    assert result.readings == ()

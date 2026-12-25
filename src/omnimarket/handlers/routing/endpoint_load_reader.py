@@ -130,8 +130,8 @@ def skipping_silent[**P](
     select_again = cast("Callable[..., ModelTierModel | None]", select_by_order)
 
     @functools.wraps(select_by_order)
-    def select(*args: P.args, **kwargs: P.kwargs) -> ModelTierModel | None:
-        selected = select_by_order(*args, **kwargs)
+    def select(*args: object, **kwargs: object) -> ModelTierModel | None:
+        selected = select_again(*args, **kwargs)
         call = signature.bind(*args, **kwargs)
         call.apply_defaults()
         load_state: ModelEndpointLoadSnapshot | None = call.arguments["load_state"]
@@ -154,7 +154,9 @@ def skipping_silent[**P](
         call.arguments["exclude_backend_refs"] = excluded | silent
         return select_again(*call.args, **call.kwargs) or selected
 
-    return select
+    # The wrapper is typed as the wrapped function here; ``P.args`` inside the
+    # closure reads to CodeQL as an unbound local.
+    return cast("Callable[P, ModelTierModel | None]", select)
 
 
 def ordered_refs(
