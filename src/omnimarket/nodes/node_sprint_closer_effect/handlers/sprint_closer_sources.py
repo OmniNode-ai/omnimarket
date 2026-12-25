@@ -80,6 +80,9 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_readi
     read_criterion_readings,
     readings_owed,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_requirements import (
+    read_requirements,
+)
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumCheckRetryCause,
     EnumCheckStatus,
@@ -871,7 +874,8 @@ class LiveSprintCloserSources:
                 except RuntimeError as exc:
                     return self._unread(plan, ticket_id, str(exc), issue.assignee)
         name = issue.assignee
-        criteria, ticked = parse_criteria(issue.description)
+        _, ticked = parse_criteria(issue.description)
+        criteria, requirement_holds = read_requirements(issue.description)
         bodies = list(issue.comment_bodies)  # newest first
         if issue.closed or reading is None:
             return ModelTicketOutcome(
@@ -909,6 +913,7 @@ class LiveSprintCloserSources:
             criteria=criteria,
             criteria_ticked=ticked,
             falsifiers=falsifiers,
+            requirement_holds=requirement_holds,
             criterion_hashes=contract_pin_hashes(issue.description),
             readings=readings,
             readings_error=readings_error,
