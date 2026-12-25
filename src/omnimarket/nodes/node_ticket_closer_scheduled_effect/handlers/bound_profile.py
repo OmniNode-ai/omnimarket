@@ -34,6 +34,9 @@ from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.dod_verify_re
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.gateway_open_prs import (
     GatewayOpenPullRequests,
 )
+from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.guard_facts_reader import (
+    CloserGuardFactsReader,
+)
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.lab_pass_receipts import (
     build_runtime_receipts,
 )
@@ -131,7 +134,17 @@ def bound_closer_parts(
         merges=merges,
         receipts=receipts,
     )
-    source = UnionCandidateSource(contract_source, watcher_source)
+    guard_facts = CloserGuardFactsReader(
+        tickets=tickets,
+        home=root,
+        scope=scope,
+        state_path=state_path,
+        clock=now_clock,
+        environ=environ,
+    )
+    source = UnionCandidateSource(
+        contract_source, watcher_source, fill_guard_facts=guard_facts.fill
+    )
     verifier = DodVerifyReader()
     writer = BusTicketDoneWriter(call)
     return CloserParts(source=source, verifier=verifier, writer=writer)

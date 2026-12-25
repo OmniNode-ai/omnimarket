@@ -8,6 +8,9 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.models.closer_exclusions import (
+    ModelSprintCloserExclusions as ModelSprintCloserExclusions,
+)
 from omnimarket.models.closer_guard_facts import ModelCloserVerdictCounts
 
 
@@ -151,17 +154,6 @@ class ModelEligibility(BaseModel):
     refusal: EnumCloserRefusal | None = None
     evidence: tuple[str, ...] = ()
     missing: tuple[str, ...] = ()
-
-
-class ModelSprintCloserExclusions(BaseModel):
-    """The ``sprint_closer_exclusions`` overlay: the tickets the closer never sets Done.
-
-    The key is required: a deployment that excludes nothing says so with an empty list.
-    """
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    excluded_ticket_ids: tuple[str, ...]
 
 
 class ModelCloseoutRuling(BaseModel):

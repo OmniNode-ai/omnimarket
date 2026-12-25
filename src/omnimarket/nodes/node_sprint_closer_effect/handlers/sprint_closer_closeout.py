@@ -20,20 +20,14 @@ import os
 import threading
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
-from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
 
-import yaml
-
-from omnimarket.handlers.overlay_store.customer_path_settings import (
-    declared_store_from_inputs,
-    load_store_setting,
+from omnimarket.handlers.closer_exclusions import (
+    EXCLUSION_SETTING_ID as EXCLUSION_SETTING_ID,
 )
-from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
-from omnimarket.handlers.overlay_store.snapshot_document import (
-    StoreSnapshotUnusableError,
-    read_fresh_snapshot_overlay,
+from omnimarket.handlers.closer_exclusions import (
+    read_exclusions as read_exclusions,
 )
 from omnimarket.models.closeout_scope_overlay import ModelCloseoutScopeOverlay
 from omnimarket.models.closer_guard_facts import ModelCloserVerdictCounts
@@ -67,7 +61,6 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_sources
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     ModelCloseoutRuling,
-    ModelSprintCloserExclusions,
 )
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.contract_candidate_source import (
     GitCloneMergeReader,
@@ -80,7 +73,6 @@ from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.dod_verify_re
 if TYPE_CHECKING:
     from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
-EXCLUSION_SETTING_ID = "sprint_closer_exclusions"
 VERDICT_FILE = "closer-done-verdicts.json"
 _HELD = "closeout decision"
 
@@ -104,46 +96,6 @@ def write_state(path: Path, data: Mapping[str, object]) -> None:
     tmp = path.with_name(f"{path.name}.tmp")
     tmp.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
     os.replace(tmp, path)
-
-
-def _store_snapshot_root() -> str:
-    """The folder of the host's store copies, as this node's contract declares it."""
-    text = (
-        resources.files("omnimarket.nodes.node_sprint_closer_effect")
-        .joinpath("contract.yaml")
-        .read_text(encoding="utf-8")
-    )
-    return str(yaml.safe_load(text)["sprint_closer"]["store_snapshot_root"])
-
-
-def read_exclusions(
-    store: ProtocolOverlayStore | None,
-    *,
-    now: datetime | None = None,
-    environ: Mapping[str, str] | None = None,
-) -> tuple[str, ...] | None:
-    """The exclusion list, or None when it cannot be read.
-
-    The store handed in, else the one the process declares, is the only source when there is one: a store that does
-    not answer or holds no record is unread. With no store, the host's copy, refreshed within its keep-list bound.
-    """
-    try:
-        chosen = store
-        if chosen is None:
-            chosen = declared_store_from_inputs(EXCLUSION_SETTING_ID, environ)
-        if chosen is not None:
-            return load_store_setting(
-                EXCLUSION_SETTING_ID, ModelSprintCloserExclusions, store=chosen
-            ).excluded_ticket_ids
-        held = read_fresh_snapshot_overlay(
-            EXCLUSION_SETTING_ID,
-            ModelSprintCloserExclusions,
-            _store_snapshot_root(),
-            now=datetime.now(UTC) if now is None else now,
-        )
-    except (NodeOverlayError, StoreSnapshotUnusableError):
-        return None
-    return None if held is None else held.excluded_ticket_ids
 
 
 class DoneVerdictStore:
