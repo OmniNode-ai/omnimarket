@@ -415,3 +415,51 @@ def test_code_job_cut_off_text_is_neither_applied_nor_joined(
     assert ended["cut_off_calls"] == 2
     assert ended["parent_tests"] == "not_run"
     assert ended["model_key"] == "served-model"
+
+
+class RealClaimPorts(Ports):
+    """Fake ports whose once-only claim and receipt are the real port's."""
+
+    def __init__(self, state_root: Path, log: list[str]) -> None:
+        super().__init__(
+            [answer()], files={"src/m.py": BASE}, check_passes=(True,), log=log
+        )
+        self.real = DelegatedCodeEditPorts(
+            onex=state_root / "onex", state_root=state_root
+        )
+        self.redeliver: Any = None
+
+    def claim_loop_receipt(self, loop_run_id: str, *, resume: bool = False) -> None:
+        self.real.claim_loop_receipt(loop_run_id, resume=resume)
+
+    def write_loop_receipt(self, loop_run_id: str, payload: dict[str, object]) -> None:
+        self.real.write_loop_receipt(loop_run_id, payload)
+
+    def delegate(self, *args: Any, **kwargs: Any) -> ModelTurnReply:
+        # Once only, so a claim that lets it through cannot recurse.
+        redeliver, self.redeliver = self.redeliver, None
+        if redeliver is not None:
+            redeliver()
+        return super().delegate(*args, **kwargs)
+
+
+@pytest.mark.parametrize("still_running", [False, True])
+def test_code_job_events_redelivery_is_refused_by_the_real_claim(
+    tmp_path: Path, still_running: bool
+) -> None:
+    log: list[str] = []
+    ports = RealClaimPorts(tmp_path, log)
+    publisher = Publisher(log)
+    handler = HandlerDelegatedCodeEditOrchestrator(ports, events=publisher)
+    request = _request()
+
+    def second_delivery() -> None:
+        with pytest.raises(LoopReceiptExistsError):
+            handler.run(request)
+
+    if still_running:
+        ports.redeliver = second_delivery
+    handler.run(request)
+    if not still_running:
+        second_delivery()
+    assert [topic for topic, _ in publisher.sent] == [PLANNED, ENDED]
