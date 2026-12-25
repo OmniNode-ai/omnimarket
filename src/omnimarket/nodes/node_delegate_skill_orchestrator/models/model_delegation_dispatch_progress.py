@@ -42,6 +42,8 @@ class ModelDelegationDispatchProgress(BaseModel):
     stage: DispatchStage = "dispatch"
     cancelled_stage: DispatchStage | None = None
     failed_stage: DispatchStage | None = None
+    # True once the port answered; a later raise is in building the terminal.
+    dispatch_returned: bool = False
     # The port's own ladder of settled attempts, in the shape it returns on its
     # terminal. The port appends to this list in place.
     attempts: list[dict[str, object]] = Field(default_factory=list)

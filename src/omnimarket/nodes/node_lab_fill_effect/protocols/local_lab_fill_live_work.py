@@ -4,7 +4,7 @@
 
 Replaces the stored approved-work list (deleted by a repository retirement) with three declared sources, read in
 this order, each as rows the tick already takes (``id``, ``kind``, ``ticket``, ``repo``, ``goal``, ``acceptance_check``
-and, for a pull request, ``pr``):
+and, for a pull request, ``pr`` and its head branch ``ref``):
 
 1. the integration projection's not_running rows (floor_integration_rows on the bus; a merged change that runs nowhere),
 2. the red pull requests of the PR watcher's state in the goal repositories,
@@ -165,7 +165,11 @@ def read_integration_rows(
 def read_red_prs(
     source: ModelLabFillWatcherSource, repos: Sequence[str], *, now: float
 ) -> LiveWorkRead:
-    """Each open, undrafted, unqueued pull request of the goal repositories whose CI verdict for its head is RED."""
+    """Each open, undrafted, unqueued pull request of the goal repositories whose CI verdict for its head is RED.
+
+    Only the operator's own, as the watcher's state names the operator: a red pull request of any other author is
+    counted ``other-author`` and never placed (OMN-19998).
+    """
     reader = WatcherSprintPrs(
         state_path=Path(source.path),
         max_tick_age_min=source.max_tick_age_seconds / 60,
@@ -186,6 +190,9 @@ def read_red_prs(
     for pr in prs:
         if not (pr.head_read and pr.ci_head_matches and pr.ci_verdict.upper() == "RED"):
             continue
+        if not pr.by_operator:
+            skipped["other-author"] = skipped.get("other-author", 0) + 1
+            continue
         tickets = _TICKET.findall(pr.title)
         if not tickets:
             skipped["no-ticket"] = skipped.get("no-ticket", 0) + 1
@@ -197,6 +204,7 @@ def read_red_prs(
                 "ticket": tickets[0],
                 "repo": pr.repo,
                 "pr": f"{pr.repo}#{pr.number}",
+                "ref": pr.head_ref,
                 "goal": _line(
                     f"Make the red CI of {pr.repo}#{pr.number} green: {pr.title}"
                 ),

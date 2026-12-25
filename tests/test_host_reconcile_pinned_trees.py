@@ -666,6 +666,26 @@ def test_branch_install_returns_after_merge_tick_keeps_an_unmerged_branch(
     assert any(line.startswith("drift: ") for line in receipt["diagnostics"])
 
 
+@pytest.mark.parametrize("merge", [True, False], ids=["merged", "unmerged"])
+def test_branch_install_returns_after_merge_check_receipt_names_unit_and_merged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, merge: bool
+) -> None:
+    """The receipt the host drift fix step reads from this check (OMN-24239).
+
+    It runs the tick with ``--check`` and takes ``pinned_trees[].unit`` and ``.merged``.
+    """
+    root = setup_workspace(tmp_path, monkeypatch)
+    _branch_install(tmp_path, root, merge=merge)
+    calls = _rerender_recorder(monkeypatch)
+
+    code, receipt = _tick(root, "--check")
+
+    assert (code, calls) == (0, [])
+    assert [(row["unit"], row["merged"]) for row in receipt["pinned_trees"]] == [
+        ("lane-pr-open", merge)
+    ]
+
+
 def test_branch_install_returns_after_merge_tick_waits_for_a_live_reconcile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -720,7 +740,10 @@ def test_branch_install_returns_after_merge_never_brings_back_a_removed_unit(
     monkeypatch.setenv("HOME", str(home))
     if unit_file:
         (home / ".config/systemd/user").mkdir(parents=True)
-        (home / ".config/systemd/user/onex-lane-pr-open.service").write_text("")
+        # An installed unit carries the input its contract requires (OMN-27963).
+        (home / ".config/systemd/user/onex-lane-pr-open.service").write_text(
+            '[Service]\nEnvironment="ONEX_LEDGER_HOST_NAME=fixture-host"\n'
+        )
     calls = _rerender_recorder(monkeypatch)
 
     code, receipt = _tick(root)

@@ -14,6 +14,7 @@ from rich.text import Text
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from tests.unit.nodes.node_onex_setup_effect import tabs_redesign_support as sup
+from tests.unit.nodes.node_onex_setup_effect.dplus_support import choose
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import _Runner, _type
 
 pytestmark = pytest.mark.unit
@@ -57,7 +58,12 @@ class _LogoutCannotStart(_Runner):
         # Amended 2026-12-06 (OMN-26620 Amendment 23, item 22): the planted raw
         # cause says "Permission denied", which the sign-in failure now sorts as
         # a cancelled sign-in (AC134) and says so in plain words.
-        ("sign-in", "The sign-in was cancelled", "Choose Sign in to try again"),
+        # Amended 2026-12-24 (AC216): the choice is called With OmniNode there.
+        (
+            "sign-in",
+            "The sign-in was cancelled",
+            "Choose “With OmniNode” to try again",
+        ),
         ("logout", "The sign-out did not finish", "Try /logout again"),
         ("logout-start", "The sign-out did not finish", "Try /logout again"),
         ("settings", "Your settings could not be read", "open /settings again"),
@@ -90,7 +96,7 @@ async def test_no_raw_text_on_screen(
     async with app.run_test(size=size, notifications=True) as pilot:
         await sup.settle(pilot)
         if case == "sign-in":
-            await pilot.press("enter")
+            await choose(pilot, app, "sign-in")
         else:
             await _type(
                 pilot, "/settings" if case.startswith("settings") else "/logout"
@@ -142,7 +148,7 @@ async def test_sign_in_keeps_the_code_and_hides_diagnostics_while_waiting(
     app = sup.app(Runner([]))
     async with app.run_test(size=sup.SIZES[0]) as pilot:
         await sup.settle(pilot)
-        await pilot.press("enter")
+        await choose(pilot, app, "sign-in")
         try:
             await asyncio.wait_for(emitted.wait(), timeout=2)
             await sup.settle(pilot)

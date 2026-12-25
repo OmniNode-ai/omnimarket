@@ -31,7 +31,13 @@ FIXTURES = Path(__file__).parent / "fixtures" / "queue_backfill"
 
 
 def ticket(tid: str, state: str = "Backlog", **kw: Any) -> dict[str, Any]:
-    return {"id": tid, "title": f"title {tid}", "state": state, **kw}
+    return {
+        "id": tid,
+        "title": f"title {tid}",
+        "state": state,
+        "criteria": ["AC1: x"],
+        **kw,
+    }
 
 
 def rulings_from_recorded_json() -> list[dict[str, Any]]:
@@ -173,12 +179,14 @@ def test_readiness_red_whose_ticket_is_skipped_is_not_queued() -> None:
     assert result.skipped[0].reason == "collaborator"
 
 
-def test_readiness_red_without_ticket_is_queued_as_needs_ticket() -> None:
+def test_readiness_red_without_ticket_quotes_no_criterion_and_is_skipped() -> None:
     result = run(
         readiness_reds=[{"criterion": "c", "environment": "dev", "goal_rank": 0}]
     )
-    assert result.lines[0].ticket == "NONE"
-    assert "needs-ticket" in result.lines[0].text
+    assert result.lines == []
+    assert [(s.ticket, s.reason, s.row_id) for s in result.skipped] == [
+        ("NONE", "no-criteria", "q-readiness-c-dev")
+    ]
 
 
 def test_ticket_is_queued_once_across_sources() -> None:
@@ -203,7 +211,7 @@ def test_already_queued_ticket_is_skipped() -> None:
     assert result.skipped[0].reason == "already-queued"
 
 
-def test_exception_class_seen_twice_without_lane_is_queued() -> None:
+def test_exception_class_seen_twice_without_lane_is_skipped_by_name() -> None:
     result = run(
         exception_classes=[
             {"name": "settings-store-outage", "seen": 2, "has_mechanize_lane": False},
@@ -211,9 +219,10 @@ def test_exception_class_seen_twice_without_lane_is_queued() -> None:
             {"name": "covered", "seen": 5, "has_mechanize_lane": True},
         ]
     )
-    assert [line.text for line in result.lines] == [result.lines[0].text]
-    assert "settings-store-outage" in result.lines[0].text
-    assert result.lines[0].source == "exception"
+    assert result.lines == []
+    assert [(s.row_id, s.reason) for s in result.skipped] == [
+        ("q-exception-settings-store-outage", "no-criteria")
+    ]
 
 
 def test_ruling_without_pending_ticket_is_skipped() -> None:
