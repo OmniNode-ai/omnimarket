@@ -126,6 +126,9 @@ caller_owed:
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.classify-eval-requested.v1
+  on_demand:
+    command: onex node node_classify_eval_compute --input <request.json> --output receipt
+    owner: OmniNode Platform Team
 
 # Sink declaration (contract topic graph closure): the terminal event leaves the node graph here.
 externally_consumed_topics:

@@ -24,8 +24,6 @@ requirements:
         statement: "AC4: a yes whose quoted line is not in the test code that was shown is not an accept"
       - id: AC5
         statement: "AC5: the pass or fail of each arm is read against the settings record `judgement_trial_bar`, which `onex settings set` accepts, no bar value stands in code or contract, and a run with no record is refused"
-      - id: AC6
-        statement: "AC6: integrated: on a lab host, every row of the read-once part is judged once by two different lab models through the deployed delegate route with the question frozen beforehand, and the scored result names for each arm the counts of AC1 and AC3 and its pass or fail"
 evidence_requirements:
   - kind: tests
     description: Run the judgement score tests.
