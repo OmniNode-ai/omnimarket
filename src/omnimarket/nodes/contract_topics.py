@@ -173,6 +173,15 @@ def codex_topic(key: str) -> str:
     return contract_topic(_NODES / node / "contract.yaml", section, suffix)
 
 
+def lab_alarm_delivery_requested_topic() -> str:
+    """The command topic the lab alarm's delivery subscribes, from its contract (OMN-28236)."""
+    return contract_topic(
+        _NODES / "node_lab_alarm_deliver_effect" / "contract.yaml",
+        "subscribe_topics",
+        ".lab-alarm-delivery-requested.v1",
+    )
+
+
 def _contract_topics(contract_path: Path, key: str) -> tuple[str, ...]:
     raw = load_yaml_text(contract_path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
@@ -196,4 +205,5 @@ __all__ = [
     "contract_subscribe_topics",
     "contract_topic",
     "contract_topic_of_payload",
+    "lab_alarm_delivery_requested_topic",
 ]

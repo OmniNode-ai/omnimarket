@@ -104,6 +104,8 @@ def test_terminal_event_is_declared_in_publish_topics() -> None:
 # with contract.yaml -- see contract.yaml's own comment for why this set is
 # scoped to topics with a live consumer today rather than the full registry.
 EXPECTED_PUBLISH_TOPICS = [
+    # OMN-28236: the request to the lab alarm's delivery when records are set aside.
+    "onex.cmd.omnimarket.lab-alarm-delivery-requested.v1",
     "onex.cmd.omnibase-infra.delegation-request.v1",
     "onex.cmd.omniclaude.delegate-task.v1",
     "onex.cmd.omniintelligence.claude-hook-event.v1",

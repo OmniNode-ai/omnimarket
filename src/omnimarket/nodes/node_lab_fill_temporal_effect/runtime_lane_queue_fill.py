@@ -1499,7 +1499,9 @@ def _with_repo_checks(
     out: dict[str, str] = {}
     for lane, raw in lines.items():
         cells = raw.split("\t")
-        if block := repo_checks_block(cells[5].replace("\\n", "\n"), read_config):
+        if block := repo_checks_block(
+            cells[5].replace("\\n", "\n"), read_config, cells[1]
+        ):
             cells[5] += "\\n" + block.replace("\t", " ").replace("\n", "\\n")
         out[lane] = "\t".join(cells)
     return out

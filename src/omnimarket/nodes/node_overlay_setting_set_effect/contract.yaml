@@ -700,6 +700,11 @@ settable_settings:
     key: comment_author_logins
     path: comment_author_logins
     document_model: "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteOverlay"
+  # OMN-18257: where a repository keeps its lab parity manifest; with it pr_create and pr_edit supply the manifest's statements.
+  - overlay_id: node_github_repo_write_effect
+    key: lab_parity
+    path: lab_parity
+    document_model: "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteOverlay"
   # OMN-21947: the work-ledger parity receipt writer's database login (host, database, db_user and the secret store reference of
   # the password). The record holds the reference only, never the password. The writer's required keys have no default, so the value
   # is the whole document, and the first set creates the record.
@@ -770,6 +775,14 @@ settable_settings:
     key: hosts
     path: hosts
     document_model: "omnimarket.models.model_omnidash_host:ModelOmnidashHostOverlay"
+    first_document: {}
+  # OMN-28278: how long PR polish waits for the answers to its repair requests. It has no default in the repository: without the
+  # record no request is sent and the run says so. A first set creates the record.
+  - overlay_id: node_pr_polish
+    loader_asserted: false
+    key: delegation_answer_wait_seconds
+    path: delegation_answer_wait_seconds
+    document_model: "omnimarket.nodes.node_pr_polish.models.model_repair_request:ModelPrPolishSettings"
     first_document: {}
   # OMN-28078: the address of the projection API that serves pull request state, read by the reading's piece 9 and by `onex pr-state`.
   # Both read it from the store first, so the address moves with one set and no file edit. A first set creates the record. A declared

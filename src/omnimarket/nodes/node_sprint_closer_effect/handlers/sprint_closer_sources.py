@@ -38,6 +38,7 @@ from omnimarket.handlers.floor_projection.integration_rows import (
 from omnimarket.handlers.overlay_store.bus_opener import workspace_root
 from omnimarket.handlers.process_environment import process_environment
 from omnimarket.models.closeout_scope_overlay import ModelCloseoutScopeOverlay
+from omnimarket.models.criterion_reading import ModelCriterionReading
 from omnimarket.models.model_dod_verify_state import (
     PHASE_BOUND_MARKER,
     PHASE_TICKET_READ,
@@ -72,13 +73,22 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_decision 
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_falsifier import (
     parse_falsifiers,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_reading import (
+    lab_reading_labels,
+    merged_changes_of,
+    read_containments,
+    read_criterion_readings,
+    readings_owed,
+)
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumCheckRetryCause,
     EnumCheckStatus,
     EnumCloserAction,
     EnumCloserVerdict,
+    ModelChangeContainment,
     ModelCheckResult,
     ModelCloseoutRuling,
+    ModelMergedChange,
     ModelSprintCloserPlan,
     ModelTicketEvidence,
     ModelTicketOutcome,
@@ -93,6 +103,7 @@ from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_bus_ca
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_done_writer import (
     ProtocolTicketWriteCall,
 )
+from omnimarket.occ_contract_pin import contract_pin_hashes
 
 logger = logging.getLogger(__name__)
 
@@ -349,6 +360,12 @@ class TicketReadOrder:
             numbers = self._numbers()
             numbers[ticket_id] = max(numbers.values(), default=0) + 1
             write_state(self.state_dir / READ_ORDER_FILE, numbers)
+
+
+class ProtocolCriterionReadings(Protocol):
+    """The publications of lab readings, as ``integration_rows`` hands over integration rows."""
+
+    def __call__(self) -> Sequence[bytes]: ...
 
 
 class ProtocolNodeRunner(Protocol):
@@ -621,6 +638,8 @@ class LiveSprintCloserSources:
     dod: DodVerifyCall
     # Reads what the floor_integration_rows snapshot topic holds; None where the host declares no projection read.
     integration_rows: Callable[[], Sequence[bytes]] | None = None
+    # Reads the stored lab readings; None: no source of readings is declared.
+    criterion_readings: ProtocolCriterionReadings | None = None
     # The current PR watcher state, None when it cannot be read as current; None reader: the PR facts stay unread.
     pr_state: Callable[[], Mapping[str, object] | None] | None = None
     overlay: ModelCloseoutScopeOverlay | None = None
@@ -680,6 +699,34 @@ class LiveSprintCloserSources:
             )
             return None, _error_name(exc)
 
+    def _lab_facts(
+        self, ticket_id: str, merged_prs: tuple[str, ...] | None
+    ) -> tuple[
+        tuple[ModelCriterionReading, ...] | None,
+        str | None,
+        tuple[ModelMergedChange, ...] | None,
+        tuple[ModelChangeContainment, ...],
+    ]:
+        """The ticket's readings or why they were not read, its merged changes and what each revision contains."""
+        readings: tuple[ModelCriterionReading, ...] | None = None
+        error: str | None = None
+        if self.criterion_readings is not None:
+            try:
+                readings = read_criterion_readings(ticket_id, self.criterion_readings())
+            except Exception as exc:
+                logger.warning(
+                    "%s: lab readings unreadable: %s: %s",
+                    ticket_id,
+                    type(exc).__name__,
+                    exc,
+                )
+                error = _error_name(exc)
+        # The registry root the closeout decision reads merges under; unread without it.
+        home = cast("Path | None", getattr(self.closeout, "home_root", None))
+        changes = merged_changes_of(ticket_id, merged_prs, home, self.overlay)
+        contains = read_containments(readings or (), changes or (), home, self.overlay)
+        return readings, error, changes, contains
+
     def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]:
         if plan.ticket_ids:
             return list(plan.ticket_ids)
@@ -730,6 +777,7 @@ class LiveSprintCloserSources:
         ticket_id: str,
         criteria: tuple[str, ...],
         watcher: Mapping[str, object] | None,
+        answered: tuple[str, ...],
     ) -> ModelCloseoutRuling:
         if self.closeout is None:
             return ModelCloseoutRuling(
@@ -743,6 +791,7 @@ class LiveSprintCloserSources:
             criteria=criteria,
             watcher=watcher,
             dod_state=None if state_of is None else state_of(ticket_id),
+            answered=answered,
         )
 
     def _set_done(
@@ -842,6 +891,15 @@ class LiveSprintCloserSources:
         watcher = self.pr_state() if self.pr_state else None
         merged_prs, open_pr_ids = self._pr_facts(ticket_id, watcher)
         rows, rows_error = self._rows(ticket_id)
+        falsifiers = parse_falsifiers(issue.description)
+        readings: tuple[ModelCriterionReading, ...] | None = None
+        readings_error: str | None = None
+        changes: tuple[ModelMergedChange, ...] | None = None
+        containments: tuple[ModelChangeContainment, ...] = ()
+        if lab_reading_labels(falsifiers):
+            readings, readings_error, changes, containments = self._lab_facts(
+                ticket_id, merged_prs
+            )
         evidence = ModelTicketEvidence(
             ticket_id=ticket_id,
             title=issue.title,
@@ -850,7 +908,12 @@ class LiveSprintCloserSources:
             is_collaborator=name is not None and name not in plan.owner_assignees,
             criteria=criteria,
             criteria_ticked=ticked,
-            falsifiers=parse_falsifiers(issue.description),
+            falsifiers=falsifiers,
+            criterion_hashes=contract_pin_hashes(issue.description),
+            readings=readings,
+            readings_error=readings_error,
+            merged_changes=changes,
+            containments=containments,
             contract_ref=contract_ref,
             contract_error=contract_error,
             checks=checks,
@@ -862,9 +925,16 @@ class LiveSprintCloserSources:
         )
         decide = SprintCloserDecision(plan.actor, last_fingerprint(bodies))
         decision = decide.handle(evidence)
+        owed = readings_owed(evidence, decision.eligibility)
         ruling: ModelCloseoutRuling | None = None
         if decision.eligibility.verdict is EnumCloserVerdict.CLOSE:
-            ruling = self._ask_closeout(issue, ticket_id, criteria, watcher)
+            ruling = self._ask_closeout(
+                issue,
+                ticket_id,
+                criteria,
+                watcher,
+                decision.eligibility.lab_answered,
+            )
             if not ruling.may_close:
                 decision = decide.handle(evidence, closeout_missing=ruling.missing)
         commented = False
@@ -894,6 +964,7 @@ class LiveSprintCloserSources:
             dry_run=plan.dry_run,
             error=unread_back,
             integration_rows_error=rows_error,
+            readings_owed=owed,
         )
 
 
