@@ -38,7 +38,8 @@ plan time every ``__SECRET_<NAME>__`` placeholder is replaced by the value the s
 printed and never reaches a result field. The sha256 pin of such a file is the pin of its template BEFORE the secret
 is filled, and a secret file's content and digest are withheld from the dry-run output, the install log and the
 result. ``nut-config`` places its files directly under ``/etc/nut/`` in group ``nut``; a unit's ``active_services``
-must all be active before an install counts as a success.
+must all be active before an install counts as a success. The host's low-battery limits are read from the settings store
+and added to ``ups.conf`` after its pin is checked; a host with no limits there is refused before anything is written.
 """
 
 from __future__ import annotations
@@ -66,6 +67,11 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    declared_store_from_inputs,
+    load_store_setting,
+)
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.models.model_net_units_overlay import (
     ModelNetUnitDeclaration,
     ModelNetUnitsOverlay,
@@ -87,6 +93,9 @@ from omnimarket.nodes.node_host_installer_net_units.models.model_net_units impor
     ModelNetUnitsRequest,
     ModelNetUnitsResult,
 )
+from omnimarket.nodes.node_host_installer_net_units.models.model_nut_low_battery import (
+    ModelNutLowBatteryOverlay,
+)
 from omnimarket.nodes.node_secret_store_effect.handlers.handler_secret_store import (
     HandlerSecretStore,
 )
@@ -96,6 +105,7 @@ INTERFACE_NAME = re.compile(r"^[A-Za-z0-9_.:-]{1,15}$")
 
 Runner = Callable[[list[str]], "subprocess.CompletedProcess[str]"]
 SecretReader = Callable[[str, str], str]
+LowBatteryReader = Callable[[str], ModelNutLowBatteryOverlay]
 
 
 def run_command(argv: list[str]) -> subprocess.CompletedProcess[str]:
@@ -145,6 +155,24 @@ def resolve_secret(
     if result.outcome is EnumSecretStoreOutcome.RESOLVED and result.value is not None:
         return result.value.get_secret_value()
     raise SecretUnavailableError(outcome=str(result.outcome.value))
+
+
+def read_low_battery(overlay_id: str) -> ModelNutLowBatteryOverlay:
+    """The low-battery limits, from the settings store only.
+
+    The store is the one this process declares, else the store's snapshot topic, as ``onex settings get`` reads it.
+    """
+    from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_settings_source import (
+        live_store_document,
+    )
+
+    store = declared_store_from_inputs(overlay_id)
+    return load_store_setting(
+        overlay_id,
+        ModelNutLowBatteryOverlay,
+        explicit=live_store_document(overlay_id) if store is None else None,
+        store=store,
+    )
 
 
 class RefusalError(Exception):
@@ -232,6 +260,7 @@ class HandlerNetUnits:
         contract: dict[str, Any] | None = None,
         secret_reader: SecretReader | None = None,
         sleep: Callable[[float], None] = time.sleep,
+        low_battery_reader: LowBatteryReader = read_low_battery,
     ) -> None:
         self.run = run
         self.sleep = sleep
@@ -242,6 +271,7 @@ class HandlerNetUnits:
         self.fs_root = fs_root
         self.contract = contract if contract is not None else load_contract()
         self.secret_reader = secret_reader
+        self.low_battery_reader = low_battery_reader
         self.secret_store: ModelSecretStoreOverlay | None = None
         self.overlay_units: dict[str, ModelNetUnitDeclaration] = {}
 
@@ -729,9 +759,46 @@ class HandlerNetUnits:
                     "digest-mismatch",
                     f"{item.destination}: rendered bytes hash to {hashlib.sha256(data).hexdigest()}, the declared pin is {pin}",
                 )
+        if item.destination == self.contract["nut_low_battery"]["destination"]:
+            data = self.add_low_battery_limits(request, item, data)
         if entry.get("secrets"):
             data = self.fill_secrets(entry, data)
         return data
+
+    def add_low_battery_limits(
+        self, request: ModelNetUnitsRequest, item: FilePlan, data: bytes
+    ) -> bytes:
+        """End the file's one UPS section with this host's limits from the settings store."""
+        rule = self.contract["nut_low_battery"]
+        text = data.decode("utf-8")
+        sections = [line for line in text.splitlines() if line.lstrip().startswith("[")]
+        if len(sections) != 1:
+            raise RefusalError(
+                "ups-section-ambiguous",
+                f"{item.destination} holds {len(sections)} UPS sections; the limits belong to exactly one",
+            )
+        overlay_id = str(rule["settings_overlay"])
+        try:
+            overlay = self.low_battery_reader(overlay_id)
+        except NodeOverlayError as exc:
+            raise RefusalError("low-battery-limits-unread", str(exc)) from None
+        except (
+            Exception
+        ) as exc:  # any other failure is the same fact: no limit was read
+            raise RefusalError(
+                "low-battery-limits-unread",
+                f"settings overlay {overlay_id} could not be read ({type(exc).__name__})",
+            ) from None
+        limits = next((h for h in overlay.hosts if h.name == request.host_name), None)
+        if limits is None:
+            raise RefusalError(
+                "low-battery-limits-unset",
+                f"settings overlay {overlay_id} key hosts names no {request.host_name!r}",
+            )
+        added = "".join(
+            f"{str(line).format(**limits.model_dump())}\n" for line in rule["lines"]
+        )
+        return f"{text.rstrip()}\n{added}".encode()
 
     def render_values(
         self,

@@ -4,9 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC25: the net unit installer places a packaged service's drop-in in that service's drop-in
-  directory and reloads systemd, restarts no running service and starts it only when it is enabled and down.
-delivers: ["AC25"]
+  This change delivers AC32: a host on battery stops itself by its own declared charge and runtime limits, read from the
+  settings store, and not by the low-battery flag of its UPS.
+delivers: ["AC32"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -58,6 +58,11 @@ requirements:
     acceptance:
       - id: "AC25"
         statement: "AC25: isolated: the net unit installer writes a packaged service's drop-in only into that service's drop-in directory, reloads systemd, restarts no running service and starts it only when it is enabled and down -- falsifier: uv run pytest tests/nodes/node_host_installer_net_units/test_host_net_units_service_dropin_omn28167.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28167-host-stops-by-its-own-limits"
+    statement: "A mains dip stops no host whose battery is full, and a real outage still stops it in time."
+    acceptance:
+      - id: "AC32"
+        statement: "AC32: isolated: a host on battery stops itself by its own declared charge and runtime limits, read from the settings store, and not by the low-battery flag of its UPS: with the flag up on mains at 100 percent a mains dip stops nothing, an outage under either limit stops the host, and an install on a host with no stored limits is refused -- falsifier: uv run pytest tests/nodes/node_host_installer_net_units/test_host_net_units_low_battery_omn28167.py -q in omnimarket fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -168,6 +173,17 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_host_installer_net_units/test_host_net_units_service_dropin_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn28167-host-stops-by-its-own-limits"
+    description: >-
+      The installer writes ups.conf from a pinned template and stored limits; the driver's and monitor's documented rule on
+      that file stops nothing at a dip with the unit's flag up and a full battery, and stops the host under either limit;
+      unread, unset or too small limits are refused. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC32"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_installer_net_units/test_host_net_units_low_battery_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn28167-integration-proof"
     description: >-
       Hosted CI is not the lab, so only the local Done gate runs this unbound check: the named test files run on a lab host at
@@ -184,5 +200,6 @@ dod_evidence:
           tests/nodes/node_lab_alarm/test_lab_alarm_k3s_datastore.py
           tests/nodes/node_host_installer_net_units/test_host_net_units_service_slice.py
           tests/nodes/node_failure_alarm_router_effect/test_host_unit_restarts_omn28167.py tests/nodes/node_host_installer_net_units/test_host_net_units_card_budget_omn28167.py
-          tests/nodes/node_host_installer_net_units/test_host_net_units_service_dropin_omn28167.py -q --no-cov
+          tests/nodes/node_host_installer_net_units/test_host_net_units_service_dropin_omn28167.py
+          tests/nodes/node_host_installer_net_units/test_host_net_units_low_battery_omn28167.py -q --no-cov
         cwd: "."

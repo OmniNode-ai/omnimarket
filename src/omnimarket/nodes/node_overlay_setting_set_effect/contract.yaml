@@ -828,6 +828,14 @@ settable_settings:
     path: lab_fallback_dns_hosts
     document_model: "omnimarket.nodes.node_host_installer_net_units.models.model_lab_fallback_dns:ModelLabFallbackDnsOverlay"
     first_document: {}
+  # OMN-28167: when each lab host that monitors its own UPS stops itself on battery: charge and runtime limits and the measured
+  # time the host needs to stop. The net unit installer writes them into ups.conf; no file holds them.
+  - overlay_id: nut_ups_limits
+    loader_asserted: false
+    key: hosts
+    path: hosts
+    document_model: "omnimarket.nodes.node_host_installer_net_units.models.model_nut_low_battery:ModelNutLowBatteryOverlay"
+    first_document: {}
   # OMN-26484: the age past which a held dev deploy command raises its alarm. The dev roll window gate reads its policy from this
   # overlay on every tick, so a value set here moves the alarm on the next tick; an unset value (null) switches the alarm off.
   - overlay_id: node_dev_roll_window_gate_effect
