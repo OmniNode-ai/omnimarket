@@ -27,6 +27,8 @@ description: >
   local work (staged, modified or untracked files, or commits no remote has; OMN-19998). A clone with no local
   work is returned from a detached HEAD or a lane branch to its tracking branch, and has core.bare cleared when
   it holds a working tree (a true bare mirror, with no .git directory inside it, is never touched; OMN-24240).
+  An index.lock older than the declared bound that no process holds is removed; one whose holder cannot be
+  told fails the tick by name (OMN-20495).
 input_model:
   name: "ModelDirtyConvergeTickRequest"
   module: "omnimarket.nodes.node_canonical_clone_dirty_converge_effect.models.model_canonical_clone_dirty_converge"
@@ -82,6 +84,10 @@ timeouts:
   # reader's time scales with host load: rows for 352 lanes took 81 s at load 50 to 80 (19 s at load 41),
   # past the adapter's 120 s default with a slower tick, so the tick skipped and a bare clone stayed bare.
   claims_read_seconds: 300
+  # OMN-20495: an index.lock older than this that no process holds is left over from a killed git, and is
+  # removed; a younger one is left alone. Two lab clones were skipped behind locks 71 and 84 hours old.
+  stale_index_lock_seconds: 3600
+  lock_holder_read_seconds: 60  # Bounds the lsof read of a lock's holder on a host with no /proc.
   dirty_converge_engine_seconds: 900  # Bounds one engine pass over every clone.
   dirty_converge_rescue_push_seconds: 120  # Bounds the push of one rescue branch.
   dirty_converge_script_seconds: 300  # Bounds one converge-canonical-clone.sh run.
