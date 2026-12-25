@@ -12,6 +12,9 @@ from omnimarket.nodes.node_operator_ask_register_compute.models.model_operator_a
     ActionKind,
     ModelOperatorAskRow,
 )
+from omnimarket.nodes.node_operator_ask_register_effect.models.contract_config import (
+    declared_config,
+)
 
 _TS = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$"
 
@@ -33,9 +36,13 @@ class ModelOperatorAskWriteRequest(BaseModel):
         default_factory=list,
         description="Timestamps of RULING rows that park a row rather than answer it.",
     )
-    reask_hours: int = Field(default=24, ge=1)
+    reask_hours: int = Field(
+        default_factory=lambda: int(declared_config()["reask_hours"]), ge=1
+    )
     requested_by_lane: str = "operator-ask-register"
-    append_timeout_s: float = Field(default=60.0, gt=0)
+    append_timeout_s: float = Field(
+        default_factory=lambda: float(declared_config()["append_timeout_s"]), gt=0
+    )
 
 
 class ModelOperatorAskWriteRow(BaseModel):

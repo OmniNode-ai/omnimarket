@@ -65,3 +65,13 @@ def test_runtime_reports_unreadable_input_with_exit_two(tmp_path: Path) -> None:
     bad = tmp_path / "bad.json"
     bad.write_text(json.dumps({"now": "x"}))
     assert runtime.main(["--input", str(bad)]) == 2
+
+
+def test_request_defaults_come_from_the_contract() -> None:
+    contract = yaml.safe_load((NODE_DIR / "contract.yaml").read_text())
+    declared = contract["config"]["operator_ask_register_write"]
+    request = ModelOperatorAskWriteRequest.model_validate(
+        {"now": "2026-12-16T22:54:00Z", "rows": []}
+    )
+    assert request.reask_hours == declared["reask_hours"]
+    assert request.append_timeout_s == declared["append_timeout_s"]

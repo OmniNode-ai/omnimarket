@@ -43,6 +43,15 @@ handler_routing:
         module: omnimarket.nodes.node_operator_ask_register_effect.models.model_operator_ask_write
       topic: onex.cmd.omnimarket.operator-ask-write-requested.v1
       description: "Decide each row with the ask register, append one MSG per ASK and RE_ASK, answer each row's owner-cell text."
+# The request's defaults.
+config:
+  operator_ask_register_write:
+    reask_hours: 24
+    append_timeout_s: 60
+# OMN-27725 AC6, the hourly refresh calling this node, adds the caller this command topic lacks.
+caller_owed:
+  ticket: OMN-27725
+  criterion: AC6
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.operator-ask-write-requested.v1
   on_demand:
