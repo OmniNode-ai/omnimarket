@@ -285,6 +285,12 @@ def _no_live_model_servers(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_live_exception_runner(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test starts a real repair lane through the host's configured exception runner (OMN-27505)."""
+    monkeypatch.delenv("ONEX_EXCEPTION_RUNNER", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _ensure_omni_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Set OMNI_HOME to a tmp dir for any test that runs without it in the env.
 
