@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
+from typing import Protocol
 
 from omnimarket.enums.enum_routing_exclusion import EnumRoutingExclusionReason
 from omnimarket.handlers.routing.input_exclusion import input_exclusion_reason
@@ -24,6 +25,8 @@ from omnimarket.handlers.routing.paid_rungs import paid_rung_gate_reason
 from omnimarket.inference.provider_quota_state import (
     HOST_UNREACHABLE_DISPOSITION,
     ModelProviderQuotaBlock,
+    ModelProviderQuotaSnapshot,
+    quota_block_for_backend,
 )
 from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_request import (
     ModelDelegationRequest,
@@ -37,6 +40,35 @@ from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_tier 
 
 _PIN_REFUSED_CODE = "backend_pin_refused"
 _logger = logging.getLogger(__name__)
+
+
+class ProtocolQuotaKeyedBackend(Protocol):
+    """The parts of a declared backend that name its quota key."""
+
+    @property
+    def endpoint_url(self) -> str:
+        """The URL the backend is served at."""
+
+    @property
+    def api_key_ref(self) -> str | None:
+        """The reference of the key it is called with."""
+
+    @property
+    def model_name(self) -> str:
+        """The model it serves."""
+
+
+def quota_block_of(
+    backend: ProtocolQuotaKeyedBackend,
+    quota_state: ModelProviderQuotaSnapshot | None,
+) -> ModelProviderQuotaBlock | None:
+    """The active quota block on this backend's key, from the snapshot."""
+    return quota_block_for_backend(
+        quota_state,
+        endpoint_url=backend.endpoint_url,
+        api_key_ref=backend.api_key_ref,
+        model_name=backend.model_name,
+    )
 
 
 def pinned_backend_refusal[BackendT: ProtocolServedBackend](

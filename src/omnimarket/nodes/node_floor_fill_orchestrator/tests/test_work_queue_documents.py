@@ -56,7 +56,12 @@ def test_a_load_that_stopped_before_the_index_is_completed_by_the_next_load() ->
 
 def test_held_lines_are_stored_but_not_placeable_until_they_are_activated() -> None:
     queue, _ = _queue()
-    queue.enqueue_documents({"lane-a": "a", "lane-b": "b"}, held=True)
+    queue.enqueue_documents(
+        {"lane-a": "a", "lane-b": "b"},
+        held=True,
+        hold_reason="not yet",
+        held_until=T0 + timedelta(days=1),
+    )
     assert queue.pending() == ()
     assert not queue.lease("lane-a", "run-1")
     assert queue.counts() == {"held": 2}
