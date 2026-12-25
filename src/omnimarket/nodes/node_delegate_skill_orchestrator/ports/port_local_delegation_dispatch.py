@@ -178,6 +178,7 @@ from omnimarket.handlers.handler_capability_start import (
     resolve_capability_cell_reader,
 )
 from omnimarket.handlers.handler_size_band_measurement import measure_size_band
+from omnimarket.handlers.judge_measured_counts import with_measured_counts
 from omnimarket.handlers.local_snapshot_publisher import (
     LocalEvidenceNoRepublishPublisher as _LocalEvidenceNoRepublishPublisher,
 )
@@ -1501,22 +1502,38 @@ def _terminate_effect_process(process: Any) -> None:
         process.join(timeout=_EFFECT_PROCESS_TERMINATE_GRACE_SECONDS)
 
 
-def _tier_lost_to_absent_credential(tier_name: str, task_type: str) -> bool:
-    """Whether ``tier_name`` serves ``task_type`` only if its credential resolved.
+def _offered_rung_count(task_type: str, prompt: str) -> int:
+    """How many rungs of the class's ladder the router would offer ``prompt``.
 
-    OMN-23170: a rung whose declared key resolves to nothing is not routable,
-    so the ladder never selects it and no attempt is ever made on it. Counting
-    it among the rungs that can follow would reserve a floor of the run's time
-    for a rung that can only be skipped. Both probes run with no quota
-    snapshot, so the two answers differ in the credential term alone: a rung
-    withheld for any other reason stays counted.
+    Walked from the first tier of the class's order that has a backend for the
+    prompt, then with ``next_eligible_tier``, so a tier with no backend for the
+    class, with no credential (OMN-23170), already named by an earlier tier's
+    backend, or with no server that takes the prompt is not counted and no time
+    is kept for it. The run's own tier selection is left to the dispatch.
     """
-    if backend_id_for_tier(tier_name, task_type, prompt="") is not None:
-        return False
-    return (
-        backend_id_for_tier(tier_name, task_type, require_credential=False, prompt="")
-        is not None
+    tier = next(
+        (
+            name
+            for name in resolve_task_class_tier_order(task_type)
+            if backend_id_for_tier(name, task_type, prompt=prompt) is not None
+        ),
+        None,
     )
+    offered: set[str] = set()
+    refs: set[str] = set()
+    while tier is not None and tier not in offered:
+        offered.add(tier)
+        ref = backend_id_for_tier(tier, task_type, prompt=prompt)
+        if ref is not None:
+            refs.add(ref)
+        tier = next_eligible_tier(
+            tier,
+            frozenset(offered),
+            task_type=task_type,
+            excluded_backend_refs=frozenset(refs),
+            prompt=prompt,
+        )
+    return max(1, len(offered))
 
 
 def _next_rung_reserve_seconds(task_type: str) -> float:
@@ -2957,13 +2974,9 @@ class LocalDelegationDispatchPort:
             reachable_rungs = probe_walk.length
         else:
             try:
-                # OMN-23170: a rung with no credential is never attempted, so
-                # it holds no part of the run's time in reserve.
-                ladder_length = sum(
-                    1
-                    for tier_name in resolve_task_class_tier_order(task_type)
-                    if not _tier_lost_to_absent_credential(tier_name, task_type)
-                )
+                # OMN-23885: only a rung the router would offer this prompt
+                # holds any part of the run's time in reserve.
+                ladder_length = _offered_rung_count(task_type, prompt)
             except Exception:
                 ladder_length = 1
             reachable_rungs = max(1, min(max_escalations + 1, ladder_length))
@@ -5947,6 +5960,8 @@ class LocalDelegationDispatchPort:
                 resolve_effective_max_tokens(
                     requested=max_tokens, backend_max_tokens=backend.max_tokens
                 ),
+                endpoint_url=backend.endpoint_ref,
+                model_name=backend.model_id,
             )
         )
 
@@ -6879,8 +6894,12 @@ class LocalDelegationDispatchPort:
         selected = select_independent_judge(producer_model_id, load_bifrost_backends())
         if selected is None:
             return None
-        system_prompt, user_prompt = render_judge_prompt(
-            instruction="", source=source, answer=answer, task_type=task_type
+        system_prompt, user_prompt = with_measured_counts(
+            render_judge_prompt(
+                instruction="", source=source, answer=answer, task_type=task_type
+            ),
+            source=source,
+            task_type=task_type,
         )
         call = ModelAnswerJudgeCall(
             backend_id=str(selected["backend_id"]),

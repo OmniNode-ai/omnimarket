@@ -387,7 +387,8 @@ quality_rules:
       Same standing as `accurate`: it fires only on an EXPLICIT self-disclaimer.
       A summary reporting that a scan found "0 unverified secrets" has disclaimed
       nothing.
-  # OMN-20489: the prompt's own "at most N sentences", enforced.
+  # OMN-20489: the prompt's own "at most N sentences", enforced; OMN-28294: also
+  # "in N sentences" and "exactly N sentences", held as a ceiling.
   within_sentence_limit:
     enforcement: blocking
     rationale: >-
@@ -397,6 +398,7 @@ quality_rules:
       in that prompt's definition of done and moves no score.
     waived_unless_prompt_matches:
       - "\\b(?:at\\s+most|no\\s+more\\s+than)\\s+(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\\s+sentences?\\b"
+      - "\\b(?:in\\s+exactly|exactly|in)\\s+(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\\s+sentences?\\b(?!\\s+(?:per|a|each|every|apiece)\\b)"
   # OMN-17427: the prompt's own "at most N words", enforced.
   within_word_limit:
     enforcement: blocking
@@ -2116,6 +2118,9 @@ task_classes:
         - no_refusal
         - step_by_step_explanation
         - semantic_adequacy
+        # OMN-28294: the sentence count the prompt asks for ("in three
+        # sentences"). Reject-only; without a stated count it is waived.
+        - within_sentence_limit
         # OMN-18297: identifier grounding. Every repo#NNN / OMN-NNNN / sha /
         # run-id / UUID the response emits must occur in the input it was
         # derived from, or be marked unverified. The classes, the lookup form
