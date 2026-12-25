@@ -249,3 +249,8 @@ state_machine:
       from_state: routed
       to_state: routed
       trigger: invocation
+
+# OMN-19260: a failed record is delivered again. The reason names what removes the double.
+failed_delivery:
+  redeliver: true
+  reason: "A second run publishes a routing decision again and writes nothing outside: the orchestrator refuses it for the run's correlation id and the decision row is upserted on that id."

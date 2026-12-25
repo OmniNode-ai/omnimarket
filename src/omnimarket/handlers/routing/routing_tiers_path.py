@@ -11,6 +11,10 @@ The delegation routing overlay resolves store-first (OMN-23826): the explicit
 overlay, with no packaged or home-directory file. A store document that fails
 to load refuses rather than falling through to a lower source.
 
+Only a root the process's own ``ONEX_SKILL_OVERLAY_ROOTS`` names is read here
+(OMN-27465): a customer's machine holds no overlay clone, so no root the
+overlay resolver would add is searched.
+
 A runtime that declares a settings store and mirrors none of it to files takes
 its local model endpoints from the store's own ``delegation_routing`` record
 (OMN-28167), whatever its pinned file names.
@@ -32,6 +36,7 @@ is the defect; this module is the single derivation that replaces them.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import yaml
@@ -40,7 +45,7 @@ from pydantic import ValidationError
 
 from omnimarket.handlers.node_overlay_reader import (
     OVERLAY_ROOTS_ENV,
-    find_node_overlay,
+    find_process_declared_overlay,
     load_structured_overlay,
 )
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
@@ -116,7 +121,9 @@ def resolve_routing_tiers_path() -> Path:
     config_path, _ = resolve_path_config(
         ROUTING_TIERS_PATH_ENV_KEY,
         ROUTING_TIERS_PACKAGED_DEFAULT_PATH,
-        node_overlay=find_node_overlay(ROUTING_TIERS_OVERLAY_NODE),
+        node_overlay=find_process_declared_overlay(
+            ROUTING_TIERS_OVERLAY_NODE, os.environ
+        ),
     )
     return config_path
 
@@ -127,7 +134,7 @@ def _resolve_routing_overlay(
     """The path of the delegation routing overlay and the key an error about it names."""
     if overlay_path is not None:
         return overlay_path, DELEGATION_ROUTING_OVERLAY_PATH_ENV_KEY
-    store_overlay = find_node_overlay(ROUTING_OVERLAY_STORE_ID)
+    store_overlay = find_process_declared_overlay(ROUTING_OVERLAY_STORE_ID, os.environ)
     if store_overlay is not None:
         return store_overlay, OVERLAY_ROOTS_ENV
     path, _ = resolve_optional_path_config(DELEGATION_ROUTING_OVERLAY_PATH_ENV_KEY)

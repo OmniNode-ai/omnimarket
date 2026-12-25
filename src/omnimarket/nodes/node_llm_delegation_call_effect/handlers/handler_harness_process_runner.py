@@ -176,11 +176,15 @@ class HandlerHarnessProcessRunner:
         local_rung: ProtocolLocalRungDispatch | None = None,
         pool: PoolTokenStoreReader | None = None,
         pool_start: Callable[[int], int] | None = None,
+        in_process: bool = False,
     ) -> None:
         # OMN-27099: the secret store's pool of Claude Code logins, read by label at run time, and the draw of the
         # login a call starts at (a random one by default, so calls spread across the pool).
         self._pool = pool
         self._pool_start = pool_start or random.randrange
+        # OMN-28300: a call run in the caller's own process is not the deployed runtime, so the row's
+        # ``runtime_signed_in`` declaration does not speak for it.
+        self._in_process = in_process
         self._local_rung = local_rung
         self._settings = settings
         self._environment = environment
@@ -207,6 +211,55 @@ class HandlerHarnessProcessRunner:
                 wall_seconds=time.monotonic() - started, exit_cause="launch_failed"
             )
         return await self._run_claude(backend, prompt, timeout_seconds)
+
+    async def missing_sign_in(
+        self, backend: ModelDelegationBackendConfig
+    ) -> tuple[EnumHarnessLoginReason, ...]:
+        """Why this process holds no sign-in for ``backend``; empty when it holds one or cannot tell (OMN-28300).
+
+        No harness process is started. A declared key is resolved and the pool is listed; a subscription
+        login cannot be read without a launch, so only the row's declaration speaks for it.
+        """
+        harness = backend.harness
+        if harness not in (
+            EnumDelegationHarness.CLAUDE_GLM,
+            EnumDelegationHarness.CLAUDE,
+        ):
+            return ()
+        row, _name = self._tier_setting(backend.backend_id)
+        if row and row.get("runtime_signed_in") is False and not self._in_process:
+            return (EnumHarnessLoginReason.RUNTIME_DECLARED_SIGNED_OUT,)
+        if harness is EnumDelegationHarness.CLAUDE_GLM:
+            modes = ["api_key"]
+        elif row is None:
+            return ()  # ``run`` refuses the absent row by its name
+        else:
+            modes = [str(item) for item in row["credential_order"]]
+        missing: list[EnumHarnessLoginReason] = []
+        for mode in modes:
+            try:
+                if mode == "api_key":
+                    env, _reason, cause = await self._claude_environment(harness, mode)
+                    if env is not None:
+                        return ()
+                    missing.append(EnumHarnessLoginReason(f"keyed_{cause}"))
+                    continue
+                if mode == "pool":
+                    pool = self._pool or PoolTokenStoreReader()
+                    if not pool.declared():
+                        missing.append(EnumHarnessLoginReason.POOL_STORE_UNDECLARED)
+                        continue
+                    if not await pool.labels():
+                        missing.append(EnumHarnessLoginReason.POOL_EMPTY)
+                        continue
+            except (OSError, ValueError, SecretStoreRefusedError):
+                _LOG.warning(
+                    "claude harness: the %s sign-in of %s could not be checked",
+                    mode,
+                    backend.backend_id,
+                )
+            return ()
+        return tuple(dict.fromkeys(missing))
 
     async def _run_lab_agent(
         self, backend: ModelDelegationBackendConfig, prompt: str, timeout_seconds: float

@@ -97,6 +97,8 @@ def db_row(
     ok: bool | None = True,
     gate: bool | None = True,
     backend: str | None = "local-heavy-reasoning",
+    run_id: str = "run-1",
+    cause: str | None = None,
 ) -> dict[str, Any]:
     return {
         "t": t,
@@ -105,6 +107,8 @@ def db_row(
         "ok": ok,
         "gate": gate,
         "backend": backend,
+        "id": run_id,
+        "cause": cause,
     }
 
 

@@ -33,6 +33,9 @@ from uuid import uuid4
 
 import httpx
 from omnibase_core.container import ModelONEXContainer
+from omnibase_core.enums.enum_delegation_failure_class import (
+    EnumDelegationFailureClass as CoreDelegationFailureClass,
+)
 from omnibase_core.models.delegation.wire import (
     EnumCredentialSource,
     ModelDelegationContractEvidence,
@@ -46,6 +49,9 @@ from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReaso
 from omnimarket.handlers.delegation_call_budget_reader import (
     require_call_budget_s,
     require_call_ceiling_s,
+)
+from omnimarket.handlers.delegation_thinking_control import (
+    REASONING_ONLY_TRUNCATION_ERROR_MESSAGE,
 )
 from omnimarket.handlers.routing.byok_model_discovery import (
     describe_discovery_refusal,
@@ -250,8 +256,8 @@ class ProviderRefusalError(RuntimeError):
     """A typed provider refusal about the account or the model (OMN-20157).
 
     Raised for a 402 or billing refusal (``PROVIDER_BILLING``) and a 404
-    model-not-found (``PROVIDER_MODEL_NOT_FOUND``). The message leads with the
-    class value, which the orchestrator's text classifier matches first, and
+    model-not-found (``PROVIDER_MODEL_NOT_FOUND``). The inference response carries
+    the class typed (OMN-20612); the message also leads with the class value and
     quotes the provider with credential shapes scrubbed.
     """
 
@@ -261,6 +267,20 @@ class ProviderRefusalError(RuntimeError):
         super().__init__(
             message if marker.lower() in message.lower() else f"{marker}: {message}"
         )
+
+
+def _wire_failure_class(exc: Exception) -> CoreDelegationFailureClass | None:
+    """The typed class of a provider refusal, as the inference response carries it.
+
+    OMN-20612. ``None`` for any other failure, and for a class the core enum does
+    not declare; the orchestrator then reads the message.
+    """
+    if not isinstance(exc, ProviderRefusalError):
+        return None
+    try:
+        return CoreDelegationFailureClass(exc.failure_class.value)
+    except ValueError:
+        return None
 
 
 class ProviderThrottledError(RuntimeError):
@@ -974,6 +994,7 @@ class HandlerInferenceIntent:
                 completion_tokens=completion_tokens,
                 total_tokens=total_tokens,
                 error_message=error_msg,
+                failure_class=_wire_failure_class(exc),
                 **_attempt_round_trip_fields(intent),
                 **_tenant_round_trip_fields(intent),
                 **_provenance_stamp_fields(intent, credential_source),
@@ -1343,8 +1364,11 @@ class HandlerInferenceIntent:
         # provider's ``choices[]``, and writing ``== "length"`` inline here is
         # exactly how the sibling came to have no truncation check at all.
         if is_truncated_by_output_budget(finish_reason):
+            answer = choice.get("message", {}).get("content")
             raise InferenceUsageError(
-                TRUNCATED_RESPONSE_ERROR_MESSAGE,
+                TRUNCATED_RESPONSE_ERROR_MESSAGE
+                if isinstance(answer, str) and answer.strip()
+                else REASONING_ONLY_TRUNCATION_ERROR_MESSAGE,
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 total_tokens=total_tokens,

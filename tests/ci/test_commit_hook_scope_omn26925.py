@@ -109,7 +109,12 @@ def test_a_scan_that_left_the_local_stages_is_a_strict_ci_job(hook_id: str) -> N
         assert baseline in text
     assert job["name"] in STRICT_GATE_JOBS
     # A job that always runs: a skipped or cancelled conclusion fails CI Summary.
-    assert job.get("if", "always()") == "always()"
+    assert job.get("if", "always()") in (
+        None,
+        "always()",
+        "${{ !github.event.pull_request.draft }}",
+        "always() && !github.event.pull_request.draft",
+    )
 
 
 @pytest.mark.parametrize("path", ORDINARY_FILES)

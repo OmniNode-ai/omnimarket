@@ -18,6 +18,7 @@ import math
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any, Literal, Protocol, TypedDict
 from uuid import UUID
 
@@ -55,7 +56,10 @@ from omnimarket.enums.enum_delegation_handback_reason import (
 from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
 from omnimarket.enums.enum_secret_source import EnumSecretSource
 from omnimarket.enums.enum_usage_source import EnumUsageSource
-from omnimarket.handlers.execution_budget_overlay import execution_budget_source
+from omnimarket.handlers.execution_budget_overlay import (
+    budget_evidence_for,
+    execution_budget_source,
+)
 from omnimarket.inference.task_class_authority import (
     resolve_task_class_execution_budget,
 )
@@ -144,8 +148,10 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_prompt_size_
     load_prompt_size_bound,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_delegation_claim import (
+    ModelDelegationClaimOutcome,
     ProtocolDelegationCorrelationGuardPort,
     ProtocolDelegationIdempotencyPort,
+    claim_store_call,
     request_input_identity,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_harness_delegation_dispatch import (
@@ -1887,13 +1893,8 @@ class HandlerDelegateSkill:
             if requested_timeout_seconds is None
             else requested_timeout_seconds
         )
-        budget_evidence = ModelDelegationBudgetEvidence(
-            requested_timeout_seconds=requested_timeout_seconds,
-            task_class_timeout_ceiling_seconds=timeout_ceiling_seconds,
-            execution_timeout_seconds=execution_timeout_seconds,
-            terminal_delivery_margin_seconds=(
-                execution_budget.terminal_delivery_margin_seconds
-            ),
+        budget_evidence = budget_evidence_for(
+            execution_budget, budget_source, requested_timeout_seconds
         )
         # OMN-21326: a caller who named a timeout is answered inside it plus the
         # declared grace. The delivery margin stays the allowance for a run
@@ -2203,39 +2204,45 @@ class HandlerDelegateSkill:
         # command that holds it with different content is refused before any
         # dispatch, so no earlier completion on the shared correlation can
         # answer this one. A true replay carries the same input and runs.
-        if isinstance(port, ProtocolDelegationCorrelationGuardPort):
-            other = port.conflicting_delivery(
+        context = _request_reap_context(request)
+
+        def check_and_claim() -> UUID | ModelDelegationClaimOutcome:
+            # OMN-28298: one step under the store lock, so two commands on one
+            # correlation cannot both pass the check before either claims.
+            if isinstance(port, ProtocolDelegationCorrelationGuardPort):
+                other = port.conflicting_delivery(
+                    delivery_id=delivery_id,
+                    correlation_id=request.correlation_id,
+                    input_identity=request_input_identity(request),
+                )
+                if other is not None:
+                    return other
+            return port.claim(
                 delivery_id=delivery_id,
                 correlation_id=request.correlation_id,
-                input_identity=request_input_identity(request),
+                reap_context=context,
             )
-            if other is not None:
-                return ModelDelegateSkillFailed(
-                    status="failed",
-                    prompt_text=request.prompt,
-                    correlation_id=request.correlation_id,
-                    task_type=request.task_type,
-                    tenant_id=_request_tenant_id(request),
-                    provenance=request.provenance,
-                    error_message=(
-                        "correlation_reused_by_different_command: "
-                        f"command_id={other} holds this correlation with "
-                        "different content, so no rung was run; issue the "
-                        "command on a new correlation_id"
-                    ),
-                    terminal_failure_cause=(
-                        EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
-                    ),
-                    attempts_count=0,
-                    command_id=delivery_id,
-                )
 
-        context = _request_reap_context(request)
-        outcome = port.claim(
-            delivery_id=delivery_id,
-            correlation_id=request.correlation_id,
-            reap_context=context,
-        )
+        outcome, cancelled = await claim_store_call(check_and_claim)
+        if isinstance(outcome, UUID):
+            return _refused_reuse(
+                request,
+                delivery_id,
+                "correlation_reused_by_different_command: "
+                f"command_id={outcome} holds this correlation with "
+                "different content, so no rung was run; issue the "
+                "command on a new correlation_id",
+            )
+        # OMN-27774: the delivery id is the replay key, so it must not answer
+        # different content. The first command keeps its terminal slot.
+        if outcome.content_conflict:
+            return _refused_reuse(
+                request,
+                delivery_id,
+                "delivery_id_reused_by_different_command: "
+                f"delivery_id={delivery_id} already holds different content, "
+                "so no rung was run; publish the command as a new message",
+            )
         if not outcome.won and outcome.served_terminal is not None:
             replayed = terminal_from_record(outcome.served_terminal)
             if replayed is not None:
@@ -2252,13 +2259,19 @@ class HandlerDelegateSkill:
             # terminal, or the reaper's, answer the command.
             return None
 
+        if cancelled:
+            # The shutdown landed during the claim: deliver it to the dispatch,
+            # which answers the command with its shutdown terminal (OMN-20117).
+            current = asyncio.current_task()
+            if current is not None:
+                current.cancel()
         terminal = await self._dispatch_and_build_terminal(request)
-        terminal_outcome = port.record_terminal(
-            delivery_id=delivery_id,
-            terminal={
-                "cls": type(terminal).__name__,
-                "data": terminal.model_dump(mode="json"),
-            },
+        record: dict[str, object] = {
+            "cls": type(terminal).__name__,
+            "data": terminal.model_dump(mode="json"),
+        }
+        terminal_outcome, _ = await claim_store_call(
+            partial(port.record_terminal, delivery_id=delivery_id, terminal=record)
         )
         if not terminal_outcome.won:
             # The reaper (or another worker) already holds this command's one
@@ -2267,6 +2280,26 @@ class HandlerDelegateSkill:
             # second terminal for the command.
             return None
         return terminal
+
+
+def _refused_reuse(
+    request: ModelDelegateSkillRequest, delivery_id: UUID, error_message: str
+) -> ModelDelegateSkillFailed:
+    """The typed terminal for an identifier reused by a different command."""
+    return ModelDelegateSkillFailed(
+        status="failed",
+        prompt_text=request.prompt,
+        correlation_id=request.correlation_id,
+        task_type=request.task_type,
+        tenant_id=_request_tenant_id(request),
+        provenance=request.provenance,
+        error_message=error_message,
+        terminal_failure_cause=(
+            EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
+        ),
+        attempts_count=0,
+        command_id=delivery_id,
+    )
 
 
 def _request_tenant_id(request: ModelDelegateSkillRequest) -> str | None:
@@ -2290,6 +2323,12 @@ def _request_reap_context(
         ceiling if requested is None or requested > ceiling else requested
     )
     config = process_delegation_reaper_config()
+    source = execution_budget_source(request.task_type)
+    evidence = (
+        None
+        if requested is not None and requested > ceiling
+        else budget_evidence_for(budget, source, requested)
+    )
     return ModelDelegationReapContext(
         correlation_id=request.correlation_id,
         task_type=request.task_type,
@@ -2300,6 +2339,8 @@ def _request_reap_context(
         provenance=request.provenance,
         runtime_instance_id=DELEGATION_RUNTIME_INSTANCE_ID,
         request=request,
+        budget_evidence=evidence,
+        budget_source=source,
         # Grace is the whole recovery window after execution. Adding the
         # caller's delivery margin again delays recovery beyond budget + grace.
         deadline_at=datetime.now(UTC)
