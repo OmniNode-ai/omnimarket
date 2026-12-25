@@ -2954,6 +2954,28 @@ class LocalDelegationDispatchPort:
                 else declared_escalations
             )
 
+        # OMN-21267: the developer's local-only or free-only rule. A pin, and a
+        # probe ladder, decide the rung themselves and are not narrowed by it.
+        scope_rule = (
+            read_model_scope()
+            if pinned_backend_id is None and probe_walk is None
+            else None
+        )
+
+        # OMN-26620 AC209: once models are selected in onex, only another one of them
+        # can take over. Time is kept back for those alone, not for the ladder's tiers:
+        # the only model gets the whole time, and the last of several what is left.
+        def identity(route: ModelResolvedDelegationBackend) -> tuple[str, str]:
+            # A key may answer on another rung's id (OMN-17373); it is still that key.
+            return (route.secret_ref or route.backend_id, route.model_id)
+
+        may_answer = {
+            identity(route)
+            for route in selection
+            if _may_not_get(route, scope_rule) is None
+        }
+        reached: set[tuple[str, str]] = set()
+
         # OMN-21214: rung deadlines with a reserve. The chain has the class's
         # execution budget from now. Each rung's attempts (its retries and
         # siblings included) must end by the chain deadline less
@@ -2976,7 +2998,11 @@ class LocalDelegationDispatchPort:
             try:
                 # OMN-23885: only a rung the router would offer this prompt
                 # holds any part of the run's time in reserve.
-                ladder_length = _offered_rung_count(task_type, prompt)
+                ladder_length = (
+                    len(may_answer)
+                    if selection
+                    else _offered_rung_count(task_type, prompt)
+                )
             except Exception:
                 ladder_length = 1
             reachable_rungs = max(1, min(max_escalations + 1, ladder_length))
@@ -3078,28 +3104,7 @@ class LocalDelegationDispatchPort:
         if skipped_rungs is None:
             skipped_rungs = []
 
-        # OMN-21267: the developer's local-only or free-only rule. A pin, and a
-        # probe ladder, decide the rung themselves and are not narrowed by it.
-        scope_rule = (
-            read_model_scope()
-            if pinned_backend_id is None and probe_walk is None
-            else None
-        )
         route_skips: list[dict[str, object]] = []
-
-        # OMN-26620 AC209: once models are selected in onex, only another one of them
-        # can take over. Time is kept back for those alone, not for the ladder's tiers:
-        # the only model gets the whole time, and the last of several what is left.
-        def identity(route: ModelResolvedDelegationBackend) -> tuple[str, str]:
-            # A key may answer on another rung's id (OMN-17373); it is still that key.
-            return (route.secret_ref or route.backend_id, route.model_id)
-
-        may_answer = {
-            identity(route)
-            for route in selection
-            if _may_not_get(route, scope_rule) is None
-        }
-        reached: set[tuple[str, str]] = set()
 
         def kept_for_the_next() -> float:
             if selection and may_answer <= reached:
