@@ -167,7 +167,8 @@ def test_ac215_events_of_an_older_onex_are_opened_once_and_count(
     assert len(first) == 4
     assert second == []
     box = SpoolOutbox(tmp_path, max_telemetry_messages=3)
-    assert box.append(_record("last", PROGRESS)).dropped_count == 3
+    appended = box.append(_record("last", PROGRESS))
+    assert appended.dropped_count == 3
     assert _ids(box) == ["old-4", "new-0", "new-0", "last"]
 
 
