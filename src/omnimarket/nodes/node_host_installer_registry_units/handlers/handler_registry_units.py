@@ -185,6 +185,15 @@ def restore_previous(kept: Path, manifest: dict[str, dict[str, object]]) -> list
     return done
 
 
+def retired_unit(record: Path) -> str:
+    """The unit the install recorded at ``record`` retired, empty when there is no record or it retired none."""
+    try:
+        recorded = json.loads(record.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return ""
+    return str(recorded.get("retired_unit", ""))
+
+
 STALE_INTERVALS = 3
 # The service types a systemd registry unit may declare: a timer-fired tick (the default) or a long-running service.
 SERVICE_TYPES = ("oneshot", "simple")
@@ -1605,6 +1614,22 @@ class HandlerRegistryUnits:
             )
         return service, timer
 
+    def restore_retired(
+        self, request: ModelRegistryUnitsRequest, retired: str
+    ) -> ModelRegistryUnitsResult:
+        """Enable and start the unit an install retired; nothing to do when it retired none."""
+        if not retired:
+            return self.result(request, 0)
+        done = self.run(["systemctl", "--user", "enable", "--now", f"{retired}.timer"])
+        if done.returncode:
+            return self.result(
+                request,
+                done.returncode,
+                out=done.stdout,
+                error=f"the retired {retired}.timer could not be enabled again:\n{done.stderr}",
+            )
+        return self.result(request, 0, out=f"enabled {retired}.timer again\n")
+
     def dispatch_systemd(
         self, request: ModelRegistryUnitsRequest, unit: dict[str, Any]
     ) -> ModelRegistryUnitsResult:
@@ -1628,21 +1653,27 @@ class HandlerRegistryUnits:
             )
         if request.mode == "uninstall":
             stopped = self.run([*systemctl, "disable", "--now", f"{label}.timer"])
+            retired = retired_unit(record)
             service_path.unlink(missing_ok=True)
             timer_path.unlink(missing_ok=True)
             self.run([*systemctl, "daemon-reload"])
             # A unit that failed before its removal stays on `systemctl --user --failed` until its mark is reset;
             # a refusal is ignored, the removal has already happened (OMN-23961).
             self.run([*systemctl, "reset-failed", f"{label}.service", f"{label}.timer"])
+            back = self.restore_retired(request, retired)
+            if back.exit_code:
+                return back
             return self.result(
                 request,
                 0,
                 out=stopped.stdout
-                + f"removed {label} (state under {state} is left in place)\n",
+                + f"removed {label} (state under {state} is left in place)\n"
+                + back.stdout,
             )
         if request.mode == "rollback":
             kept, manifest = read_previous(state, request.unit)
             self.run([*systemctl, "disable", "--now", f"{label}.timer"])
+            retired = retired_unit(record)
             restored = restore_previous(kept, manifest)
             self.run([*systemctl, "daemon-reload"])
             if timer_path.exists():
@@ -1655,8 +1686,15 @@ class HandlerRegistryUnits:
                             out=started.stdout,
                             error=f"the previous {label} was put back and systemctl {verb} refused it:\n{started.stderr}",
                         )
+            back = self.restore_retired(
+                request, "" if retired_unit(record) == retired else retired
+            )
+            if back.exit_code:
+                return back
             return self.result(
-                request, 0, out=f"rolled back {label}: {'; '.join(restored)}\n"
+                request,
+                0,
+                out=f"rolled back {label}: {'; '.join(restored)}\n" + back.stdout,
             )
         if request.mode == "status":
             return self.status_systemd(request, unit, evidence, record)
@@ -1675,11 +1713,24 @@ class HandlerRegistryUnits:
         declared_files = self.declared_file_writes(request, unit)
         config_path = self.config_target(request, unit)
         config = self.config_text(request, unit)
+        retired = retired_unit(record)
+        if request.retire_unit:
+            if request.retire_unit == label:
+                raise ValueError(f"retire_unit names the unit being installed: {label}")
+            if not (unit_dir / f"{request.retire_unit}.timer").exists():
+                raise ValueError(
+                    f"retire_unit: no {request.retire_unit}.timer under {unit_dir}; nothing was installed"
+                )
         if request.mode == "dry-run":
             return self.result(
                 request,
                 0,
                 out=text
+                + (
+                    f"\nwould disable {request.retire_unit}.timer\n"
+                    if request.retire_unit
+                    else ""
+                )
                 + "".join(
                     f"\ndeclared file {path}:\n{body}"
                     for path, body, _mode in declared_files
@@ -1773,10 +1824,27 @@ class HandlerRegistryUnits:
                     revision=revision,
                     canonical=canonical,
                 )
+        retired_line = ""
+        if request.retire_unit:
+            old_timer = f"{request.retire_unit}.timer"
+            done = self.run([*systemctl, "disable", "--now", old_timer])
+            if done.returncode:
+                return self.result(
+                    request,
+                    done.returncode,
+                    out=done.stdout,
+                    error=f"{label} is installed but {old_timer} could not be disabled:\n{done.stderr}",
+                    project=project,
+                    revision=revision,
+                    canonical=canonical,
+                )
+            retired = request.retire_unit
+            retired_line = f"disabled {old_timer} (its files are kept; --uninstall or --rollback enables it again)\n"
         record.write_text(
             json.dumps(
                 {
                     "unit": request.unit,
+                    "retired_unit": retired,
                     "label": label,
                     "platform": "systemd",
                     "project": str(project),
@@ -1799,7 +1867,8 @@ class HandlerRegistryUnits:
             0,
             out=f"installed {label}.timer: {unit['schedule']['description']}, runs {unit['module']} from {project} at "
             f"{revision}, heartbeat {evidence}, logs in {state}\n"
-            + (f"{label}.timer is held: left stopped\n" if held else ""),
+            + (f"{label}.timer is held: left stopped\n" if held else "")
+            + retired_line,
             rendered=text,
             project=project,
             revision=revision,

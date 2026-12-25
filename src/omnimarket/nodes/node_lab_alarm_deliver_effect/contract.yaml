@@ -77,6 +77,7 @@ runtime_dispatch:
   # The routed lab alarm builds this node's channel, ledger and handler and runs the delivery in process.
   callers:
     - path: src/omnimarket/nodes/node_lab_alarm/adapters/routed_delivery_adapters.py
+    - path: src/omnimarket/nodes/node_host_thermal_guard_effect/adapters/adapter_alarm.py
 
 topics:
   delivery_requested: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1
