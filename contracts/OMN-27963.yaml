@@ -65,12 +65,8 @@ dod_evidence:
       input and one that holds it. This does not assert that any host holds a unit with a missing input.
     source: manual
     binds_ac: [AC6]
-    ac_bindings:
-      - label: AC6
-        criterion_hash: "db4a4711d911cbf295146c4211bf343615847992dd3dcbb43a1451598c32ff86"
-        proposed_by: "landing-L70303"
-        accepted_by: "landing-L70387"
-        accepted_at: "2026-12-25T02:38:07Z"
+    # AC6 binding proposed by landing-L70303 and accepted by landing-L70387 at 2026-12-25T02:38:07Z, criterion hash
+    # db4a4711d911cbf295146c4211bf343615847992dd3dcbb43a1451598c32ff86.
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_installed_unit_missing_input_omn27963.py tests/test_host_reconcile_missing_unit_input_omn27963.py -q --no-cov -n 0 -p no:randomly
