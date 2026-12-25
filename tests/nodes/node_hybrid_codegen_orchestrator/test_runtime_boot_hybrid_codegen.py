@@ -117,7 +117,7 @@ class _FixedInference(ModelInferenceAdapter):
 
 _HANDLER_TEST_SOURCE = """\
 from node_upper_case_text.handlers.handler_upper_case_text import (
-    UpperCaseText,
+    HandlerUpperCaseText,
 )
 from node_upper_case_text.models.model_upper_case_text import (
     ModelUpperCaseTextRequest,
@@ -126,7 +126,7 @@ from node_upper_case_text.models.model_upper_case_text import (
 
 def test_handle_upper_cases():
     request = ModelUpperCaseTextRequest(name="hi")
-    assert UpperCaseText().handle(request).greeting == "HI"
+    assert HandlerUpperCaseText().handle(request).greeting == "HI"
 """
 
 
@@ -138,6 +138,11 @@ def _spec(target_root: Path, correlation_id: str) -> ModelCodegenSpec:
         node_name="UpperCaseText",
         namespace="demo.fictional.textutils",
         archetype="compute",
+        command_topic="onex.cmd.omnimarket.sample-requested.v1",
+        terminal_topic="onex.evt.omnimarket.sample-completed.v1",
+        owner="OmniNode Platform Team",
+        caller_ticket="OMN-28400",
+        caller_criterion="AC5",
         base_class="NodeCompute",
         handler_method="handle",
         description="Upper-cases an input string.",
@@ -260,6 +265,11 @@ async def test_start_command_reaches_completed_with_files_on_disk(
         "omnimarket/nodes/node_upper_case_text/tests/__init__.py",
         "omnimarket/nodes/node_upper_case_text/tests/test_handler_upper_case_text.py",
         "omnimarket/nodes/node_upper_case_text/.rsd_provenance.json",
+        "repository/tests/nodes/node_upper_case_text/__init__.py",
+        "repository/tests/nodes/node_upper_case_text/test_upper_case_text.py",
+        "repository/config/test_file_durations.d/"
+        "tests__nodes__node_upper_case_text__test_upper_case_text.json",
+        "repository/pyproject.toml.entry-point",
     }
     assert all(p.is_file() and target in p.parents for p in written)
     handler = pkg / "handlers" / "handler_upper_case_text.py"
@@ -355,7 +365,7 @@ async def test_generated_package_loads_through_contract_loader(
     assert contract.node_type == "compute"
     routing = contract.handler_routing
     assert routing is not None
-    assert routing.handlers[0].handler.name == "UpperCaseText"
+    assert routing.handlers[0].handler.name == "HandlerUpperCaseText"
     assert (
         routing.handlers[0].handler.module
         == "omnimarket.nodes.node_upper_case_text.handlers.handler_upper_case_text"
@@ -368,10 +378,10 @@ async def test_generated_package_loads_through_contract_loader(
             "-c",
             "import sys; sys.path.insert(0, sys.argv[1]); "
             "import importlib; m = importlib.import_module(sys.argv[2]); "
-            "assert hasattr(m, 'UpperCaseText'); "
+            "assert hasattr(m, 'HandlerUpperCaseText'); "
             "r = importlib.import_module("
             "'omnimarket.nodes.node_upper_case_text.models.model_upper_case_text'); "
-            "out = m.UpperCaseText().handle(r.ModelUpperCaseTextRequest(name='hi')); "
+            "out = m.HandlerUpperCaseText().handle(r.ModelUpperCaseTextRequest(name='hi')); "
             "assert out.greeting == 'HI'",
             str(target),
             "omnimarket.nodes.node_upper_case_text.handlers.handler_upper_case_text",

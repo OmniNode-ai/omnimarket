@@ -65,6 +65,21 @@ class ModelCodegenSpec(BaseModel):
             "so the envelope-free orchestrator can seed reducer state."
         ),
     )
+    command_topic: str = Field(
+        default="",
+        description="Topic that asks the node to run; declared, not derived.",
+    )
+    terminal_topic: str = Field(
+        default="",
+        description="Topic the result is published on; declared, not derived.",
+    )
+    owner: str = Field(default="", description="Who answers for the node.")
+    caller_ticket: str = Field(
+        default="", description="Ticket that owes the node its caller (OMN-n)."
+    )
+    caller_criterion: str = Field(
+        default="", description="Acceptance criterion of that ticket (ACn)."
+    )
     handler_test_source: str = Field(
         default="",
         description=(
@@ -77,6 +92,29 @@ class ModelCodegenSpec(BaseModel):
             "(node_<stem>.handlers.handler_<stem>)."
         ),
     )
+
+    @property
+    def handler_class_name(self) -> str:
+        """Class name of the generated handler; a compute node's carries the prefix."""
+        if self.archetype == "compute":
+            return f"Handler{self.node_name}"
+        return self.node_name
+
+    def missing_compute_facts(self) -> tuple[str, ...]:
+        """Declared facts a compute spec lacks; other kinds declare none here."""
+        if self.archetype != "compute":
+            return ()
+        return tuple(
+            name
+            for name in (
+                "command_topic",
+                "terminal_topic",
+                "owner",
+                "caller_ticket",
+                "caller_criterion",
+            )
+            if not str(getattr(self, name)).strip()
+        )
 
 
 class ModelDecisionFrame(BaseModel):

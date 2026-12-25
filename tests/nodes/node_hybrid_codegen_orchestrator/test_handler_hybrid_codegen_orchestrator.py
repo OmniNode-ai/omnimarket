@@ -80,6 +80,11 @@ def _spec() -> ModelCodegenSpec:
         node_name="NodeGreeterCompute",
         namespace="omninode.services.greeter.compute",
         archetype="compute",
+        command_topic="onex.cmd.omnimarket.sample-requested.v1",
+        terminal_topic="onex.evt.omnimarket.sample-completed.v1",
+        owner="OmniNode Platform Team",
+        caller_ticket="OMN-28400",
+        caller_criterion="AC5",
         base_class="NodeCompute",
         target_root="build/node_greeter_compute",
     )
@@ -114,8 +119,8 @@ class TestPhaseRoutingEquivalence:
         assert isinstance(payload, ModelValidatorRequestSeam)
         assert payload.source_text == "class X: ..."
         assert payload.expected is not None
-        assert payload.expected.class_name == "NodeGreeterCompute"
-        assert payload.expected.base_class == "NodeCompute"
+        assert payload.expected.class_name == "HandlerNodeGreeterCompute"
+        assert payload.expected.base_class is None
         assert payload.expected.required_methods == ("handle",)
 
     def test_valid_outcome_emits_mypy_seam(self) -> None:
@@ -186,7 +191,9 @@ class TestPhaseRoutingEquivalence:
         base = "omnimarket/nodes/node_greeter_compute"
         # OMN-21152: the canonical node package layout; OMN-21153 adds the
         # per-handler test that the acceptance control already ran.
-        assert by_path[f"{base}/handlers/handler_greeter_compute.py"] == "handler-src"
+        assert by_path[f"{base}/handlers/handler_greeter_compute.py"].endswith(
+            "handler-src"
+        )
         assert f"{base}/contract.yaml" in by_path
         assert f"{base}/metadata.yaml" in by_path
         assert f"{base}/__init__.py" in by_path

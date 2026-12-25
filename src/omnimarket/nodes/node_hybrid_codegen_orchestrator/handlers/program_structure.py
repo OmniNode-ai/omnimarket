@@ -58,6 +58,10 @@ class UnknownFieldTypeError(ValueError):
         self.type_name = type_name
 
 
+class UnboundableFieldError(UnknownFieldTypeError):
+    """A declared minimum or maximum on a field that is not a number."""
+
+
 class UnusableFieldNameError(ValueError):
     """A declared field name that cannot be an attribute of a model."""
 
@@ -125,7 +129,26 @@ def _field_type(name: str, field: ModelCodegenDeclaredField) -> str:
     return annotation
 
 
-def _field_line(name: str, field: ModelCodegenDeclaredField) -> str:
+def _bound_arguments(
+    name: str, field: ModelCodegenDeclaredField, annotation: str
+) -> str:
+    """``ge=`` and ``le=`` arguments of a declared minimum and maximum."""
+    bounds = (("ge", field.minimum), ("le", field.maximum))
+    declared = [(key, value) for key, value in bounds if value is not None]
+    if not declared:
+        return ""
+    base = annotation.removesuffix(" | None")
+    if base not in ("int", "float"):
+        raise UnboundableFieldError(name, f"minimum or maximum on {base}")
+    return ", ".join(
+        f"{key}={int(value) if base == 'int' and value.is_integer() else value!r}"
+        for key, value in declared
+    )
+
+
+def _field_line(
+    name: str, field: ModelCodegenDeclaredField, *, bounded: bool = False
+) -> str:
     if (
         not name.isidentifier()
         or keyword.iskeyword(name)
@@ -137,17 +160,28 @@ def _field_line(name: str, field: ModelCodegenDeclaredField) -> str:
     required = field.required is True or (
         field.required is None and field.default is None
     )
+    bounds = _bound_arguments(name, field, annotation) if bounded else ""
     if required:
-        return f"    {name}: {annotation}\n"
+        value = f" = Field({bounds})" if bounds else ""
+        return f"    {name}: {annotation}{value}\n"
     if field.default is None and not annotation.endswith("| None"):
         annotation = f"{annotation} | None"
-    return f"    {name}: {annotation} = {field.default!r}\n"
+    default = repr(field.default)
+    if bounds:
+        default = f"Field(default={default}, {bounds})"
+    return f"    {name}: {annotation} = {default}\n"
 
 
 def _model_class(
-    class_name: str, fields: dict[str, ModelCodegenDeclaredField], what: str
+    class_name: str,
+    fields: dict[str, ModelCodegenDeclaredField],
+    what: str,
+    *,
+    bounded: bool,
 ) -> str:
-    lines = "".join(_field_line(name, field) for name, field in fields.items())
+    lines = "".join(
+        _field_line(name, field, bounded=bounded) for name, field in fields.items()
+    )
     return (
         f"class {class_name}(BaseModel):\n"
         f'    """{what} of the node."""\n'
@@ -158,7 +192,7 @@ def _model_class(
     )
 
 
-def _import_block(body: str) -> str:
+def _import_block(body: str, *, compact: bool) -> str:
     """The imports the rendered models need, in a fixed order."""
     lines = ["from __future__ import annotations", ""]
     if re.search(r"\bdatetime\b", body):
@@ -167,7 +201,12 @@ def _import_block(body: str) -> str:
         lines.append("from typing import Literal")
     if re.search(r"\bUUID\b", body):
         lines.append("from uuid import UUID")
-    lines += ["", "from pydantic import BaseModel, ConfigDict"]
+    names = "BaseModel, ConfigDict"
+    if "= Field(" in body:
+        names = f"{names}, Field"
+    if not (compact and lines[-1] == ""):
+        lines.append("")
+    lines.append(f"from pydantic import {names}")
     return "\n".join(lines) + "\n"
 
 
@@ -184,29 +223,35 @@ def render_decision_frame(spec: ModelCodegenSpec) -> ModelDecisionFrame:
         UnusableFieldNameError: a declared name cannot be a model attribute.
     """
     request, result = model_names(spec)
+    compute = spec.archetype == "compute"
     classes = (
-        _model_class(request, spec.inputs, "The declared input")
+        _model_class(request, spec.inputs, "The declared input", bounded=compute)
         + "\n\n"
-        + _model_class(result, spec.outputs, "The declared output")
+        + _model_class(result, spec.outputs, "The declared output", bounded=compute)
     )
-    models_source = _import_block(classes) + "\n\n" + classes
+    models_source = _import_block(classes, compact=compute) + "\n\n" + classes
     stem = package_stem(spec.node_name)
     handler_imports = (
         "from __future__ import annotations\n"
         "\n"
         f"from ..models.model_{stem} import {request}, {result}\n"
     )
-    handler_class = (
-        f"class {spec.base_class}:\n"
-        f'    """Base class of the generated node."""\n'
-        "\n"
-        "\n"
-        f"class {spec.node_name}({spec.base_class}):\n"
-        f'    """Handler of the {spec.node_name} node."""\n'
-        "\n"
+    class_name = spec.handler_class_name
+    method = (
         f"    def {spec.handler_method}(self, request: {request}) -> {result}:\n"
         "        return decide(request)\n"
     )
+    docstring = f'    """Handler of the {spec.node_name} node."""\n'
+    if compute:
+        handler_class = f"class {class_name}:\n{docstring}\n{method}"
+    else:
+        handler_class = (
+            f"class {spec.base_class}:\n"
+            f'    """Base class of the generated node."""\n'
+            "\n"
+            "\n"
+            f"class {class_name}({spec.base_class}):\n{docstring}\n{method}"
+        )
     return ModelDecisionFrame(
         models_source=models_source,
         handler_imports=handler_imports,
@@ -228,6 +273,7 @@ def single_module(models_source: str, handler_source: str) -> str:
 
 
 __all__ = [
+    "UnboundableFieldError",
     "UnknownFieldTypeError",
     "UnusableFieldNameError",
     "model_names",

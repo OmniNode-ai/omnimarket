@@ -45,6 +45,11 @@ def _spec(contract_dir: str, node_name: str) -> ModelCodegenSpec:
         node_name=node_name,
         namespace="omninode.services.sample",
         archetype="compute",
+        command_topic="onex.cmd.omnimarket.sample-requested.v1",
+        terminal_topic="onex.evt.omnimarket.sample-completed.v1",
+        owner="OmniNode Platform Team",
+        caller_ticket="OMN-28400",
+        caller_criterion="AC5",
         inputs=contract["inputs"],
         outputs=contract["outputs"],
         rule="Return the result the request calls for.",
@@ -80,8 +85,7 @@ def test_program_writes_structure_same_bytes(contract_dir: str, node_name: str) 
     assert first.decide_signature == f"def decide(request: {request}) -> {result}:"
     handler = ast.parse(first.handler_imports + first.handler_class)
     assert [n.name for n in handler.body if isinstance(n, ast.ClassDef)] == [
-        "NodeCompute",
-        node_name,
+        f"Handler{node_name}",
     ]
     assert not any(
         isinstance(n, ast.FunctionDef) and n.name == "decide" for n in ast.walk(handler)
@@ -131,6 +135,11 @@ def test_program_writes_structure_both_spellings(
         node_name="Sample",
         namespace="ns",
         archetype="compute",
+        command_topic="onex.cmd.omnimarket.sample-requested.v1",
+        terminal_topic="onex.evt.omnimarket.sample-completed.v1",
+        owner="OmniNode Platform Team",
+        caller_ticket="OMN-28400",
+        caller_criterion="AC5",
         inputs={"value": declared},
         outputs={"ok": {"type": "bool"}},
         rule="r",
@@ -147,6 +156,11 @@ def test_program_writes_structure_refuses_an_unknown_type_before_any_model_call(
         node_name="Sample",
         namespace="ns",
         archetype="compute",
+        command_topic="onex.cmd.omnimarket.sample-requested.v1",
+        terminal_topic="onex.evt.omnimarket.sample-completed.v1",
+        owner="OmniNode Platform Team",
+        caller_ticket="OMN-28400",
+        caller_criterion="AC5",
         inputs={"snapshot": {"type": "ModelSkillTreeSnapshot"}},
         outputs={"ok": {"type": "bool"}},
         rule="r",
