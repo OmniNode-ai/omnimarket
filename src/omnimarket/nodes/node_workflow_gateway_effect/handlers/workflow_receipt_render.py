@@ -4,15 +4,19 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
+import logging
 from typing import Any
 
+import yaml
 from omnibase_core.enums.enum_credential_source import EnumCredentialSource
 from omnibase_core.models.delegation.wire.model_quality_gate import (
     ModelQualityRuleEvaluation,
 )
 
+from omnimarket.models.delegation.wire import ModelTierCost
 from omnimarket.models.delegation.wire.model_tests_outcome import (
     tests_outcome_from_rules,
 )
@@ -23,9 +27,15 @@ from omnimarket.nodes.node_workflow_gateway_effect.models.model_workflow_envelop
 from omnimarket.nodes.node_workflow_gateway_effect.models.model_workflow_store import (
     ModelWorkflowRow,
 )
-from omnimarket.pricing import compute_tier_cost_usd, resolve_route_cost
+from omnimarket.pricing import (
+    ROUTING_TIERS_YAML,
+    compute_tier_cost_usd,
+    resolve_tier_cost,
+)
 
 _TERMINAL_STATUSES = frozenset({"completed", "failed"})
+
+logger = logging.getLogger(__name__)
 
 
 class WorkflowReceiptNotTerminalError(RuntimeError):
@@ -41,6 +51,47 @@ def decode_rule_evaluations(raw: object) -> tuple[ModelQualityRuleEvaluation, ..
     if not isinstance(raw, list):
         raise TypeError(f"rule evaluations must be a list, got {type(raw).__name__}")
     return tuple(ModelQualityRuleEvaluation.model_validate(item) for item in raw)
+
+
+@functools.cache
+def _load_backend_tiers() -> dict[str, tuple[str, ...]]:
+    """Map each ``backend_id`` to the names of the tiers that declare it.
+
+    Read from the raw registry YAML, not the parsed config: parsing leaves out a
+    local rung whose window this process does not declare, and a backend's price
+    does not depend on that. Fails open to ``{}``, like the registry load.
+    """
+    try:
+        raw = yaml.safe_load(ROUTING_TIERS_YAML.read_text())
+        declared: dict[str, tuple[str, ...]] = {}
+        for tier in raw["tiers"]:
+            for model in tier.get("models") or ():
+                backend_id = model["backend_id"]
+                declared[backend_id] = (*declared.get(backend_id, ()), tier["name"])
+        return declared
+    except Exception as exc:
+        logger.warning(
+            "Failed to read backend declarations from routing_tiers.yaml: %s — "
+            "a backend-id route will price as no_cost_model",
+            exc,
+        )
+        return {}
+
+
+def resolve_route_cost(route: str) -> ModelTierCost | None:
+    """Resolve the cost of a served route: a tier name or a backend id.
+
+    A backend id takes the cost of the tier or tiers that declare it. None when
+    no tier declares it or the declaring tiers disagree (a tier with no cost model
+    disagrees with a priced one).
+    """
+    direct = resolve_tier_cost(route)
+    if direct is not None:
+        return direct
+    costs = [resolve_tier_cost(name) for name in _load_backend_tiers().get(route, ())]
+    if not costs or any(cost != costs[0] for cost in costs):
+        return None
+    return costs[0]
 
 
 def priced_cost(row: ModelWorkflowRow) -> tuple[float | None, str]:

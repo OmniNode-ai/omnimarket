@@ -256,7 +256,8 @@ def test_receipt_cost_of_a_backend_two_tiers_declare(
     with (
         patch("omnimarket.pricing._load_routing_config", return_value=registry),
         patch(
-            "omnimarket.pricing._load_backend_tiers",
+            "omnimarket.nodes.node_workflow_gateway_effect.handlers."
+            "workflow_receipt_render._load_backend_tiers",
             return_value={"shared": ("a", "b")},
         ),
     ):

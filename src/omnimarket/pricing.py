@@ -16,7 +16,6 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
-import yaml
 from omnibase_core.models.delegation.wire import (
     EnumTierCostType,
     ModelDelegationConfig,
@@ -414,47 +413,6 @@ def resolve_tier_cost(tier_name: str) -> ModelTierCost | None:
     return next((t.cost for t in _load_routing_config().tiers if t.name == tier_name), None)  # fmt: skip
 
 
-@functools.cache
-def _load_backend_tiers() -> dict[str, tuple[str, ...]]:
-    """Map each ``backend_id`` to the names of the tiers that declare it.
-
-    Read from the raw registry YAML, not the parsed config: parsing leaves out a
-    local rung whose window this process does not declare, and a backend's price
-    does not depend on that. Fails open to ``{}``, like the registry load.
-    """
-    try:
-        raw = yaml.safe_load(ROUTING_TIERS_YAML.read_text())
-        declared: dict[str, tuple[str, ...]] = {}
-        for tier in raw["tiers"]:
-            for model in tier.get("models") or ():
-                backend_id = model["backend_id"]
-                declared[backend_id] = (*declared.get(backend_id, ()), tier["name"])
-        return declared
-    except Exception as exc:
-        logger.warning(
-            "Failed to read backend declarations from routing_tiers.yaml: %s — "
-            "a backend-id route will price as no_cost_model",
-            exc,
-        )
-        return {}
-
-
-def resolve_route_cost(route: str) -> ModelTierCost | None:
-    """Resolve the cost of a served route: a tier name or a backend id.
-
-    A backend id takes the cost of the tier or tiers that declare it. None when
-    no tier declares it or the declaring tiers disagree (a tier with no cost model
-    disagrees with a priced one).
-    """
-    direct = resolve_tier_cost(route)
-    if direct is not None:
-        return direct
-    costs = [resolve_tier_cost(name) for name in _load_backend_tiers().get(route, ())]
-    if not costs or any(cost != costs[0] for cost in costs):
-        return None
-    return costs[0]
-
-
 class ModelActualCostMeasurement(BaseModel):
     """Measured actual cost of one delegated task plus its audit provenance
     (OMN-13355).
@@ -545,6 +503,5 @@ __all__: list[str] = [
     "estimate_frontier_costs_usd",
     "get_manifest_version_int",
     "recompute_actual_cost_and_savings",
-    "resolve_route_cost",
     "resolve_tier_cost",
 ]

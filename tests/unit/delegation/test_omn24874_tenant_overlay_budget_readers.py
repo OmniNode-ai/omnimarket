@@ -155,7 +155,10 @@ _RESOLVE_TIER_COST_CALLERS = {
         "_materialize_budget_state_async",
     ),
     # The receipt's route lookup (OMN-27508); None reads as no_cost_model there.
-    ("pricing.py", "resolve_route_cost"),
+    (
+        "nodes/node_workflow_gateway_effect/handlers/workflow_receipt_render.py",
+        "resolve_route_cost",
+    ),
 }
 
 
