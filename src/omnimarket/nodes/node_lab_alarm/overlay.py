@@ -24,6 +24,9 @@ from omnimarket.models.model_github_gateway_io import (
     MAX_ARTIFACT_MAX_BYTES,
     MAX_LIST_LIMIT,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_db_standby import (
+    ModelDbStandbySettings,
+)
 
 NODE_NAME = "node_lab_alarm"
 
@@ -190,6 +193,7 @@ SCHEDULABLE_VERBS = (
     "container-unhealthy",
     "container-restarts",
     "failed-jobs",
+    "db-standby",
     "k3s-datastore",
     "node-unreachable",
     "handoff-refusal-unanswered",
@@ -780,6 +784,25 @@ class ModelLabAlarmOverlay(BaseModel):
 
 def load_overlay(environ: Mapping[str, str] | None = None) -> ModelLabAlarmOverlay:
     return load_structured_overlay(NODE_NAME, ModelLabAlarmOverlay, environ)
+
+
+#: The settings store record that holds the db-standby condition's login and limits (OMN-28366).
+DB_STANDBY_RECORD = "node_lab_alarm_db_standby"
+
+
+def load_db_standby_settings(
+    environ: Mapping[str, str] | None = None,
+) -> ModelDbStandbySettings:
+    """The db-standby record, read from the settings store's table; no file holds a value of it."""
+    from omnimarket.handlers.settings.settings_cli import open_live_settings_table
+
+    return load_structured_overlay(
+        DB_STANDBY_RECORD,
+        ModelDbStandbySettings,
+        environ,
+        store=open_live_settings_table()[0],
+        files=False,
+    )
 
 
 __all__ = [

@@ -100,6 +100,7 @@ def decide_eligibility(ev: ModelTicketEvidence) -> ModelEligibility:
                     f"{', '.join(unticked)} not ticked as met on the ticket"
                 )
 
+    missing.extend(ev.requirement_holds)
     evidence.extend(lab.answers)
     missing.extend(f"{h.label} is open: {h.detail}" for h in lab.holds)
 

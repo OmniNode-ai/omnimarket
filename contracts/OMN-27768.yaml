@@ -47,6 +47,14 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_lab_fill_effect -k refusal_memory_held -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
+  - id: "dod-omn27768-ac2-held-reclaimed"
+    description: "AC2: a holder lane that claimed the ticket again after its TERMINAL is still live, so its hold is not ended; only a TERMINAL newer than its newest CLAIM ends it."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_effect -k claimed_again_after_its_terminal -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
   - id: "dod-omn27768-ac3-refusal-memory-merged"
     description: "AC3: the refusal_memory_merged tests fail at the merge base and pass on the change."
     source: "manual"
