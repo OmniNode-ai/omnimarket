@@ -165,16 +165,14 @@ tui_bounds:
   git_read_seconds: 5
   # The longest a held key waits for a command to answer.
   key_hold_seconds: 1.0
-  # Re-read periods: Claude Code sign-in, the Docker tab, the sign-in gate, a store update, test records, history.
+  # Re-read periods: Claude Code sign-in, the Docker tab, the sign-in gate, a store update, test records.
   claude_recheck_seconds: 3.0
   docker_poll_seconds: 5.0
   gate_seconds: 3.0
   update_poll_seconds: 0.4
   tests_poll_seconds: 2.0
-  history_poll_seconds: 2.0
-  # Characters of a command's short help, and recent cloud runs listed.
+  # Characters of a command's short help.
   command_help_chars: 72
-  recent_cloud_runs: 3
 
 descriptor:
   node_archetype: effect

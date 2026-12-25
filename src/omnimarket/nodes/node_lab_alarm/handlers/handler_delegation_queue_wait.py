@@ -24,7 +24,9 @@ from datetime import datetime, timedelta
 from importlib import resources
 from importlib.resources.abc import Traversable
 
+import httpx
 import yaml
+from pydantic import ValidationError
 
 from omnimarket.models.lab_alarm_delivery import (
     EnumDeliveryCondition,
@@ -35,6 +37,7 @@ from omnimarket.models.lab_alarm_delivery import (
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_queue_wait import (
     EnumDelegationQueueWaitOutcome,
     EnumPickupWaitReading,
+    ModelDelegationPickupPage,
     ModelDelegationPickupRun,
     ModelDelegationQueueWaitCommand,
     ModelDelegationQueueWaitResult,
@@ -59,6 +62,78 @@ CONDITION = "delegation_queue_wait"
 
 #: The one delivery subject of the condition, whichever reading breaches.
 SUBJECT = "delegation:pickup-wait"
+
+
+#: Only rows of this data_source count; experiment and seeded rows are left out.
+_REAL = "real"
+
+
+class HttpDelegationPickupSource:
+    """``GET /projection/{exposure}`` on the projection API the settings name.
+
+    Every machine's delegation terminals are projected into the one exposure, so this reading does not depend on the
+    receipts of the host the check runs on. The page is the exposure's newest rows, at its own declared row limit.
+    """
+
+    def __init__(
+        self,
+        *,
+        url_reader: Callable[[], str],
+        exposure: str,
+        tenant: str,
+        timeout_seconds: float,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        self._url_reader = url_reader
+        self._exposure = exposure
+        self._tenant = tenant
+        self._timeout_seconds = timeout_seconds
+        self._transport = transport
+
+    def read(self, since: datetime) -> ModelDelegationPickupPage:
+        try:
+            url = self._url_reader()
+        except Exception as exc:  # any settings failure is one fact: no address
+            raise DelegationPickupUnreadableError(
+                f"projection-address-unread:{type(exc).__name__}"
+            ) from None
+        try:
+            with httpx.Client(
+                base_url=url,
+                timeout=self._timeout_seconds,
+                transport=self._transport,
+            ) as client:
+                response = client.get(
+                    f"/projection/{self._exposure}",
+                    params={"tenant": self._tenant},
+                )
+                if response.status_code != 200:
+                    raise DelegationPickupUnreadableError(
+                        f"projection-read-http-{response.status_code}"
+                    )
+                body = response.json()
+            rows = body["rows"]
+            truncated = bool(body["truncated"])
+            written = [datetime.fromisoformat(row["written_at"]) for row in rows]
+            runs = tuple(
+                ModelDelegationPickupRun(
+                    queue_wait_ms=row["queue_wait_ms"], written_at=at
+                )
+                for row, at in zip(rows, written, strict=True)
+                if row["data_source"] == _REAL
+            )
+            partial = truncated and bool(written) and min(written) >= since
+        except (
+            httpx.HTTPError,
+            KeyError,
+            TypeError,
+            ValueError,
+            ValidationError,
+        ) as exc:
+            raise DelegationPickupUnreadableError(
+                f"projection-read-failed:{type(exc).__name__}"
+            ) from None
+        return ModelDelegationPickupPage(runs=runs, partial=partial)
 
 
 def load_topics(path: Traversable = CONTRACT) -> dict[str, str]:
@@ -337,6 +412,7 @@ def events_for(
 __all__ = [
     "CONDITION",
     "HandlerDelegationQueueWait",
+    "HttpDelegationPickupSource",
     "events_for",
     "judge_pickup_wait",
     "load_pickup_exposure",

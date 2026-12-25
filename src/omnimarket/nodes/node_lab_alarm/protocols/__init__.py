@@ -31,6 +31,9 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_house_route_drift im
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_idle_runner import (
     ModelQueuedJobsReading,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_node_unreachable import (
+    ModelKubeletRead,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_onex_dev_image_stale import (
     ModelDevImageReadings,
 )
@@ -341,6 +344,22 @@ class ProtocolK3sDatastoreReader(Protocol):
         ...
 
 
+class NodeKubeletUnreadableError(Exception):
+    """The node list or a kubelet read could not be made; the message names the cause."""
+
+
+class ProtocolNodeKubeletReader(Protocol):
+    def read_nodes(self, kubectl_command: Sequence[str], timeout: float) -> str:
+        """``kubectl get nodes -o json``, or raise NodeKubeletUnreadableError."""
+        ...
+
+    def read_kubelet_health(
+        self, kubectl_command: Sequence[str], node: str, timeout: float
+    ) -> ModelKubeletRead:
+        """One node's kubelet health path through the API server, or raise NodeKubeletUnreadableError."""
+        ...
+
+
 class HouseRouteRowsUnreadableError(Exception):
     """The house routing rows could not be read, or the answer is not a list of rows."""
 
@@ -461,6 +480,7 @@ __all__ = [
     "ListenerUnresolvableError",
     "ManifestUnreachableError",
     "ManifestUnreadableError",
+    "NodeKubeletUnreadableError",
     "OpenPrsUnreadableError",
     "ProjectionUnreadableError",
     "ProtocolAlarmDelivery",
@@ -487,6 +507,7 @@ __all__ = [
     "ProtocolListenerProbe",
     "ProtocolManifestCache",
     "ProtocolManifestSource",
+    "ProtocolNodeKubeletReader",
     "ProtocolOpenPrReader",
     "ProtocolProjectionNewestReader",
     "ProtocolQueuedJobReader",

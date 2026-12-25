@@ -7,8 +7,8 @@ summary: >-
   node_lab_alarm's delegation queue-wait condition reads two things: recent local receipts against the overlay's
   queue-wait and execution bounds, and the share of every machine's runs, read from the delegation decisions exposure,
   that waited longer than a bound for their pick-up over a window. It is one alarm, delivered by the severity router.
-  This change delivers AC8. AC1 to AC5 and AC7 keep their bindings. AC6 is left open on the ticket.
-delivers: ["AC8"]
+  This change delivers AC7 and AC8. AC1 to AC5 keep their bindings. AC6 is left open on the ticket.
+delivers: ["AC7", "AC8"]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: ["public_api", "events"]

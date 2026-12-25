@@ -20,6 +20,8 @@ class ModelRuntimeDelegationDispatchTopics(BaseModel):
     # OMN-26220: the harness handler's command and result topics (None: not declared).
     harness_command: str | None = None
     harness_completed: str | None = None
+    # OMN-18925: the chain's routing decision, read for a run that gets no terminal.
+    routing_decision: str | None = None
 
     @field_validator("*")
     @classmethod

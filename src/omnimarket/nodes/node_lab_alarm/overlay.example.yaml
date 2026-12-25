@@ -215,6 +215,12 @@ k3s_datastore:
   max_database_bytes: 8589934592
   journal_window_seconds: 86400
   timeout_seconds: 60
+# The node-unreachable condition (OMN-27589). Needed by the node-unreachable verbs only. Each Ready node's kubelet health
+# path is read through the API server's node proxy; an answer of 502 or a dial error is an ALARM naming the node. The
+# identity behind kubectl_command needs get on nodes and nodes/proxy; without it the read is INDETERMINATE.
+node_unreachable:
+  kubectl_command: [ssh, -o, BatchMode=yes, -o, ConnectTimeout=10, example-user@example-host, sudo, -n, example-kubectl]
+  timeout_seconds: 30
 # The house-route-drift condition (OMN-23906). Needed by the house-route-drift verbs only. rows_command runs the query it is
 # given on standard input against the database that holds the routing overlay table (psql where that database is); a
 # house row naming an address or model the delegation ladder and its server do not is an ALARM.
@@ -424,6 +430,22 @@ condition_schedules:
   k3s-datastore:
     unit_name: example-lab-alarm-k3s-datastore
     launchd_label: example.lab-alarm-k3s-datastore
+    state_directory: .onex_state/lab-alarm
+    interval_seconds: 900
+    timeout_seconds: 120
+    hosts:
+      - name: example-mac
+        scheduler: launchd
+        venv: examplepkg/.venv
+        environment:
+          EXAMPLE_SETTING: $OMNI_HOME/example
+      - name: example-linux
+        scheduler: systemd-user
+        venv: examplepkg/.venv
+        environment: {}
+  node-unreachable:
+    unit_name: example-lab-alarm-node-unreachable
+    launchd_label: example.lab-alarm-node-unreachable
     state_directory: .onex_state/lab-alarm
     interval_seconds: 900
     timeout_seconds: 120

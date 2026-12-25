@@ -8,9 +8,8 @@ Every word and glyph comes from tui_design.yaml through ``say``.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
-from decimal import Decimal
 
 from rich.cells import cell_len
 from rich.text import Text
@@ -20,10 +19,6 @@ Style = Callable[[str], str]
 
 #: The cells a fact's label takes, its value after them.
 _LABEL = 11
-#: The narrowest box of the fallback order.
-_BOX = 16
-#: The Delegation page draws its path wider (D+ page 04).
-_WHERE_BOX = 26
 
 
 @dataclass(frozen=True)
@@ -70,15 +65,6 @@ def why(reason: str | None) -> str:
     return "model_why_other"
 
 
-def sparkline(values: Sequence[Decimal], levels: str) -> str:
-    """One character of ``levels`` per value, scaled to the largest."""
-    top = max(values, default=Decimal(0))
-    if top <= 0:
-        return levels[0] * len(values)
-    last = len(levels) - 1
-    return "".join(levels[round(value / top * last)] for value in values)
-
-
 class Lines:
     """Lines of (words, style role) parts, built into one Text."""
 
@@ -95,29 +81,6 @@ class Lines:
             )
             self.text.append(words, style=style)
         self.text.append("\n")
-
-
-def box(
-    panel: Lines,
-    words: str,
-    width: int,
-    say: Say,
-    edges: str,
-    *,
-    strong: bool = False,
-) -> None:
-    """``words`` centred in a box drawn with the six characters of ``edges``."""
-    top_left, top_right, bottom_left, bottom_right, flat, side = list(say(edges))
-    left = (width - cell_len(words)) // 2
-    right = width - cell_len(words) - left
-    indent = "  "
-    panel.line((indent + top_left + flat * width + top_right, "muted"))
-    panel.line(
-        (indent + side, "muted"),
-        (" " * left + words + " " * right, "strong" if strong else "foreground"),
-        (side, "muted"),
-    )
-    panel.line((indent + bottom_left + flat * width + bottom_right, "muted"))
 
 
 #: Where a long value may fold inside a run of letters: after one of these.
@@ -201,52 +164,5 @@ def details(
     if then:
         panel.line()
         panel.line((then, "muted"))
-    panel.text.rstrip()
-    return panel.text
-
-
-def where_a_task_goes(*, chain: Sequence[str], say: Say, style: Style) -> Text:
-    """The Delegation page's right panel (D+ page 04): the path a task takes."""
-    panel = Lines(style)
-    names = [say("deleg_claude_code"), say("deleg_onex"), *chain[:2]]
-    width = max(_WHERE_BOX, max(cell_len(name) for name in names) + 4)
-    under = " " * (3 + width // 2)
-    down = (under + say("model_down"), "muted")
-    box(panel, names[0], width, say, "model_box")
-    panel.line(down)
-    box(panel, names[1], width, say, "model_box_first", strong=True)
-    if chain:
-        panel.line(down)
-        box(panel, chain[0], width, say, "model_box")
-    else:
-        panel.line(down)
-        panel.line(("  " + say("model_auto_order"), "muted"))
-    if len(chain) > 1:
-        panel.line((under + say("model_pipe") + " " + say("model_if_fails"), "muted"))
-        panel.line(down)
-        box(panel, chain[1], width, say, "model_box")
-    panel.line()
-    panel.line((say("deleg_last_resort"), "muted"))
-    panel.text.rstrip()
-    return panel.text
-
-
-def week_so_far(
-    *,
-    tasks: int | None,
-    saved: Sequence[Decimal] | None,
-    say: Say,
-    style: Style,
-) -> Text:
-    """What the last 7 days measured, at the foot of that panel."""
-    panel = Lines(style)
-    panel.line((say("model_seven_days"), "muted"))
-    if tasks is None or saved is None:
-        panel.line((say("config_not_measured"), "muted"))
-    else:
-        panel.line((say("deleg_tasks_handled", count=tasks), "foreground"))
-        amount = say("model_saved", amount=f"${sum(saved, Decimal(0)):.2f}")
-        panel.text.append(amount + "\n", f"bold {style('foreground')}")
-        panel.line((sparkline(saved, say("spark_levels")), "secondary"))
     panel.text.rstrip()
     return panel.text

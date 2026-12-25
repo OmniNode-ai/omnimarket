@@ -27,7 +27,6 @@ from omnimarket.models.lab_alarm_delivery import (
     ModelLabAlarmDeliveryResult,
 )
 from omnimarket.nodes.node_lab_alarm.adapters.delegation_pickup_adapters import (
-    HttpDelegationPickupSource,
     InMemoryDelegationPickupSource,
 )
 from omnimarket.nodes.node_lab_alarm.adapters.delegation_receipt_adapters import (
@@ -40,6 +39,7 @@ from omnimarket.nodes.node_lab_alarm.handlers.alarm_route import (
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_queue_wait import (
     HandlerDelegationQueueWait,
+    HttpDelegationPickupSource,
     load_pickup_exposure,
 )
 from omnimarket.nodes.node_lab_alarm.models.model_alarm_severity import (

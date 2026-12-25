@@ -116,6 +116,12 @@ description: >
   compaction that moved the compact revision is older than the overlay's max_compaction_age_seconds, or the file is larger
   than max_database_bytes; OK when both are read and hold; INDETERMINATE when neither is breached and one was not read.
 
+  The node-unreachable condition (HandlerNodeUnreachable, verb node-unreachable, OMN-27589) reads the kubelet health path of
+  every Ready node through the API server's node proxy (kubectl get --raw through the overlay's argv prefix). It is ALARM for
+  each node the API server answers it cannot reach (502 or a dial error), one subject per node, cleared by that node's next
+  successful read; OK when every Ready kubelet answered; INDETERMINATE when a read was not made (no permission, the API
+  server down, no node list), never healthy.
+
   The idle-runner-waiting-job condition (HandlerIdleRunnerWaitingJob, verb idle-runner-waiting-job, OMN-28201) reads the
   organization's runners once (the write node's runner_list) and each overlay repository's queued jobs once (the gateway
   node's workflow_runs and run_jobs, capped by the overlay, oldest runs first). It is ALARM when a job asking for one of
@@ -206,6 +212,10 @@ cli_handlers:
     handler:
       name: HandlerK3sDatastore
       module: omnimarket.nodes.node_lab_alarm.handlers.handler_k3s_datastore
+  - operation: node_unreachable
+    handler:
+      name: HandlerNodeUnreachable
+      module: omnimarket.nodes.node_lab_alarm.handlers.handler_node_unreachable
   - operation: house_route_drift
     handler:
       name: HandlerHouseRouteDrift
@@ -335,6 +345,10 @@ topics:
   k3s_datastore_run_started: onex.evt.omnimarket.lab-alarm-k3s-datastore-started.v1
   k3s_datastore_run_completed: onex.evt.omnimarket.lab-alarm-k3s-datastore-completed.v1
   k3s_datastore_run_failed: onex.evt.omnimarket.lab-alarm-k3s-datastore-failed.v1
+  node_unreachable_requested: onex.cmd.omnimarket.lab-alarm-node-unreachable-requested.v1
+  node_unreachable_run_started: onex.evt.omnimarket.lab-alarm-node-unreachable-started.v1
+  node_unreachable_run_completed: onex.evt.omnimarket.lab-alarm-node-unreachable-completed.v1
+  node_unreachable_run_failed: onex.evt.omnimarket.lab-alarm-node-unreachable-failed.v1
   house_route_drift_requested: onex.cmd.omnimarket.lab-alarm-house-route-drift-requested.v1
   house_route_drift_run_started: onex.evt.omnimarket.lab-alarm-house-route-drift-started.v1
   house_route_drift_run_completed: onex.evt.omnimarket.lab-alarm-house-route-drift-completed.v1
@@ -374,6 +388,9 @@ externally_consumed_topics:
   - onex.evt.omnimarket.lab-alarm-k3s-datastore-started.v1
   - onex.evt.omnimarket.lab-alarm-k3s-datastore-completed.v1
   - onex.evt.omnimarket.lab-alarm-k3s-datastore-failed.v1
+  - onex.evt.omnimarket.lab-alarm-node-unreachable-started.v1
+  - onex.evt.omnimarket.lab-alarm-node-unreachable-completed.v1
+  - onex.evt.omnimarket.lab-alarm-node-unreachable-failed.v1
   - onex.evt.omnimarket.lab-alarm-house-route-drift-started.v1
   - onex.evt.omnimarket.lab-alarm-house-route-drift-completed.v1
   - onex.evt.omnimarket.lab-alarm-house-route-drift-failed.v1
@@ -498,6 +515,8 @@ alarm_sources:
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_alarm_digest.py:1}
   - {condition: k3s_datastore, severity: page, review_name: "none (the lab cluster database stopped compacting or passed its size)", basis: default, posts_via: router, operation: k3s_datastore,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_k3s_datastore.py:47}
+  - {condition: node_unreachable, severity: page, review_name: "none (a Ready lab node whose kubelet the API server cannot reach)", basis: default, posts_via: router, operation: node_unreachable,
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_node_unreachable.py:43}
   - {condition: idle_runner_waiting_job, severity: fix-cause, review_name: none (CI runners of one label idle while jobs of another wait past the bound), basis: default, posts_via: router, operation: idle_runner_waiting_job,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_idle_runner_waiting_job.py:45,
      cause: "idle runners of one label cannot take another label's jobs (15 merge queue runners idle, 196 runs queued, 2026-12-23T00:55Z); move capacity or relabel"}
@@ -586,6 +605,10 @@ lab_proof_surface:
 
 # Bounds (RULING 2026-12-21T12:03:22Z, OMN-28228): a value lives here; the code holds no default of its own.
 k3s_datastore_bounds:
+  detail_limit: 300
+
+# How many characters of the API server's answer one node-unreachable alarm keeps (OMN-27589).
+node_unreachable_bounds:
   detail_limit: 300
 
 # How many characters of one detail the house route drift alarm keeps: of a failed command's stderr, and of each
