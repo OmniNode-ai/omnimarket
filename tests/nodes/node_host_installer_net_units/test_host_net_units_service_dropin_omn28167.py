@@ -160,9 +160,18 @@ def test_status_reads_a_down_client_and_uninstall_never_stops_it(
     assert host.changes() == [["daemon-reload"]]
 
 
-def test_the_packaged_unit_file_itself_is_refused(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "destination",
+    [
+        f"/etc/systemd/system/{SERVICE}",
+        "/etc/systemd/system/sshd.service.d/onex-restart.conf",
+    ],
+)
+def test_a_destination_outside_the_services_dropin_directory_is_refused(
+    tmp_path: Path, destination: str
+) -> None:
     host = ServiceHost()
-    result = act(host, tmp_path, "install", f"/etc/systemd/system/{SERVICE}")
+    result = act(host, tmp_path, "install", destination)
     assert result.status == "refused"
     assert result.reason == "destination-not-allowed"
     assert host.changes() == []
