@@ -18,6 +18,9 @@ from __future__ import annotations
 
 import atexit
 import contextlib
+import contextvars
+import copy
+import functools
 import glob
 import hashlib
 import importlib.util
@@ -31,7 +34,10 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, cast
@@ -175,7 +181,9 @@ from omnimarket.nodes.node_dod_verify.services.criteria_drift import (
 from omnimarket.nodes.node_dod_verify.services.dispatch_budget import (
     DISPATCH_BUDGET_MARKER,
     budget_exhausted,
+    budget_is_open,
     clamp_to_budget,
+    load_check_concurrency,
 )
 from omnimarket.nodes.node_dod_verify.services.dispatch_budget import (
     exhausted_message as dispatch_budget_exhausted_message,
@@ -2461,6 +2469,18 @@ def _roots_text(roots: tuple[Path, ...]) -> str:
 _CLONE_MISSING_MARKER = "cwd cannot resolve the contract's product clone"
 
 
+def _one_at_a_time[**P, R](method: Callable[P, R]) -> Callable[P, R]:
+    """Hold the collector's build lock: concurrent items share what it builds."""
+
+    @functools.wraps(method)
+    def locked(*args: P.args, **kwargs: P.kwargs) -> R:
+        collector = cast("EvidenceCollector", args[0])
+        with collector.build_lock:
+            return method(*args, **kwargs)
+
+    return locked
+
+
 class EvidenceCollector:
     """Loads a ticket contract and runs dod_evidence checks.
 
@@ -2493,6 +2513,13 @@ class EvidenceCollector:
         self._must_fail_runner = must_fail_runner
         # OMN-20768: the directory of the local ``gh`` shim, made on first use.
         self._gh_shim_dir: Path | None = None
+        # OMN-21504: items of one budgeted run execute on shallow copies of this
+        # collector, so these two are shared by all of them: one build or clone
+        # refresh at a time, and one run of a shared test command at a time.
+        self.build_lock = threading.RLock()
+        self._outcome_locks: dict[
+            tuple[str, str | None, str, str | None, float], threading.Lock
+        ] = {}
         # OMN-20858: reads the live ticket whose criteria the contract is pinned
         # to. None means the Linear effect, built on first use.
         self._ticket_reader = ticket_reader
@@ -3269,21 +3296,22 @@ class EvidenceCollector:
                 )
 
         # Phase 1 — execute everything that is neither malformed nor a target.
-        executed: dict[int, list[ModelEvidenceCheckResult]] = {}
-        for index, item in enumerate(dod_items):
-            if index in supersession.malformed or index in unrepresentable:
-                continue
-            if index < declared_count and (id_at[index] or None) in target_ids:
-                continue
-            executed[index] = self._execute_item_in_phase(
-                item,
-                ticket_id,
-                path,
-                index,
-                execution_audience,
-                goal_id,
-                contract_schema_version,
-            )
+        executed = self._execute_items(
+            [
+                (index, item)
+                for index, item in enumerate(dod_items)
+                if index not in supersession.malformed
+                and index not in unrepresentable
+                and not (
+                    index < declared_count and (id_at[index] or None) in target_ids
+                )
+            ],
+            ticket_id,
+            path,
+            execution_audience,
+            goal_id,
+            contract_schema_version,
+        )
 
         # Phase 2 — an edge takes effect only if the item that ultimately
         # carries the verdict proved something in its own right.
@@ -4004,6 +4032,92 @@ class EvidenceCollector:
         except GatePhaseBoundExceeded as exc:
             self._gate_ended = exc
             return [self._gate_phase_result(label, description, started=True)]
+
+    def _item_concurrency(self) -> int:
+        """Items run at once: more than one only inside a dispatch budget.
+
+        The local Done gate traces and bounds one phase at a time, so it and any
+        run without a budget stay serial. A settings record that cannot be read
+        leaves the run serial too, as before the setting existed.
+        """
+        if not budget_is_open() or self._trace.enabled:
+            return 1
+        try:
+            return load_check_concurrency(_CONTRACT_PATH)
+        except NodeOverlayError as exc:
+            logger.warning("OMN-21504: running checks one at a time: %s", exc)
+            return 1
+
+    def _execute_items(
+        self,
+        pending: list[tuple[int, Any]],
+        ticket_id: str,
+        path: Path | None,
+        execution_audience: EnumDodVerifyExecutionAudience,
+        goal_id: UUID | None,
+        contract_schema_version: str | None,
+    ) -> dict[int, list[ModelEvidenceCheckResult]]:
+        """Each pending item's result group, keyed by its declared position."""
+        workers = self._item_concurrency()
+        if workers == 1:
+            return {
+                index: self._execute_item_in_phase(
+                    item,
+                    ticket_id,
+                    path,
+                    index,
+                    execution_audience,
+                    goal_id,
+                    contract_schema_version,
+                )
+                for index, item in pending
+            }
+        # Registered here so that no copy registers a close of its own.
+        self._register_close_at_exit()
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            # A copy per item keeps the per-check state apart; the context copy
+            # carries the open budget into the worker thread.
+            submitted = {
+                index: pool.submit(
+                    contextvars.copy_context().run,
+                    copy.copy(self).execute_item_apart,
+                    item,
+                    ticket_id,
+                    path,
+                    index,
+                    execution_audience,
+                    goal_id,
+                    contract_schema_version,
+                )
+                for index, item in pending
+            }
+            executed = {}
+            for index, future in submitted.items():
+                executed[index], lookup_failure = future.result()
+                self._record_lookup_failure(lookup_failure)
+        return executed
+
+    def execute_item_apart(
+        self,
+        item: Any,
+        ticket_id: str,
+        path: Path | None,
+        index: int,
+        execution_audience: EnumDodVerifyExecutionAudience,
+        goal_id: UUID | None,
+        contract_schema_version: str | None,
+    ) -> tuple[list[ModelEvidenceCheckResult], str | None]:
+        """One item on this copy, with the lookup failure the run must keep."""
+        results = self._execute_item_in_phase(
+            item,
+            ticket_id,
+            path,
+            index,
+            execution_audience,
+            goal_id,
+            contract_schema_version,
+        )
+        return results, self.lookup_failure_code
 
     def _read_disposition_receipts(
         self,
@@ -6198,6 +6312,7 @@ class EvidenceCollector:
             return 127, "", f"git {' '.join(args)} could not be executed: {exc}"
         return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
 
+    @_one_at_a_time
     def _assess_product_clone(self, run_cwd: str) -> ModelProductCloneResolution:
         """Resolve the tree a behaviour check will execute in, and its freshness.
 
@@ -6706,6 +6821,7 @@ class EvidenceCollector:
                     exc,
                 )
 
+    @_one_at_a_time
     def _ensure_hermetic_uv_env(
         self, project_root: Path
     ) -> tuple[Path | None, str | None]:
@@ -6838,6 +6954,7 @@ class EvidenceCollector:
         self._hermetic_uv_envs[project_root] = result
         return result
 
+    @_one_at_a_time
     def _ensure_hermetic_node_env(
         self, project_root: Path
     ) -> tuple[Path | None, str | None]:
@@ -6990,6 +7107,7 @@ class EvidenceCollector:
         self._hermetic_node_envs[project_root] = result
         return result
 
+    @_one_at_a_time
     def _ensure_hermetic_npm_env(
         self, project_root: Path
     ) -> tuple[Path | None, str | None]:
@@ -7436,22 +7554,35 @@ class EvidenceCollector:
                 # every call and would defeat the memo.
                 max(_check_timeout_s(), proof_ceiling_s or 0.0),
             )
+        if outcome_key is None:
+            return self._execute_command_check(
+                cmd_str, run_cwd, run_env, timeout_s, interpreter_routed
+            )
+        # OMN-21504: items that bind the same command wait for its one run.
+        with self._outcome_locks.setdefault(outcome_key, threading.Lock()):
             remembered = self._command_outcomes.get(outcome_key)
             if remembered is not None:
                 ok, message, failure, budget_exceeded = remembered
                 self._last_command_failure = failure
                 self._last_check_budget_exceeded = budget_exceeded
                 return ok, message
-        outcome = self._execute_command_check(
-            cmd_str, run_cwd, run_env, timeout_s, interpreter_routed
-        )
-        if outcome_key is not None and not budget_exhausted():
-            self._command_outcomes[outcome_key] = (
-                outcome[0],
-                outcome[1],
-                self._last_command_failure,
-                self._last_check_budget_exceeded,
+            if budget_exhausted():
+                self._last_check_budget_exceeded = True
+                return False, dispatch_budget_exhausted_message()
+            outcome = self._execute_command_check(
+                cmd_str,
+                run_cwd,
+                run_env,
+                clamp_to_budget(timeout_s),
+                interpreter_routed,
             )
+            if not budget_exhausted():
+                self._command_outcomes[outcome_key] = (
+                    outcome[0],
+                    outcome[1],
+                    self._last_command_failure,
+                    self._last_check_budget_exceeded,
+                )
         return outcome
 
     def _execute_command_check(

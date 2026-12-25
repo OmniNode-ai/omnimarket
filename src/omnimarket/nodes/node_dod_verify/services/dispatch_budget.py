@@ -20,6 +20,9 @@ A hosted dod-verify-start command opens its own budget from the overlay-declared
 ``DOD_VERIFY_START_BUDGET_S`` (OMN-25856). A verification run with no open budget
 (the local Done gate, the closeout sweep) is unchanged: :func:`clamp_to_budget` returns its argument.
 The dispatch deadline itself is not touched.
+
+Inside an open budget the collector runs items at the same time, as many as
+:func:`load_check_concurrency` answers (OMN-21504).
 """
 
 from __future__ import annotations
@@ -29,6 +32,17 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from omnimarket.handlers.overlay_store.customer_path_settings import load_store_setting
+from omnimarket.nodes.contract_topics import contract_section
+from omnimarket.nodes.node_dod_verify.models.model_dod_verify_check_execution import (
+    ModelDodVerifyCheckExecution,
+)
+
+if TYPE_CHECKING:
+    from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 # Operator override for the on-merge budget, read per call.
 ON_MERGE_BUDGET_ENV = "DOD_VERIFY_ON_MERGE_BUDGET_S"
@@ -86,6 +100,25 @@ def start_budget_s() -> float | None:
     if not 0 < value < DISPATCH_DEADLINE_S:
         return None
     return value
+
+
+def load_check_concurrency(
+    contract_path: Path, store: ProtocolOverlayStore | None = None
+) -> int:
+    """How many items run at once: the settings store's record, else the contract's."""
+    declared = load_store_setting(
+        str(contract_section(contract_path, "check_execution", "overlay_id")),
+        ModelDodVerifyCheckExecution,
+        store=store,
+        default=ModelDodVerifyCheckExecution.model_validate(
+            {
+                "check_concurrency": contract_section(
+                    contract_path, "check_execution", "check_concurrency"
+                )
+            }
+        ),
+    )
+    return declared.check_concurrency
 
 
 def budget_is_open() -> bool:
@@ -167,6 +200,7 @@ __all__: list[str] = [
     "clamp_to_budget",
     "dispatch_budget",
     "exhausted_message",
+    "load_check_concurrency",
     "on_merge_budget_s",
     "start_budget_s",
 ]

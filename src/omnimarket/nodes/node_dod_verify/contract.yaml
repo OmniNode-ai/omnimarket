@@ -15,6 +15,14 @@ description: >
   evidence checks against it, and emits a structured verification report.
   Simple single-shot computation, not a multi-phase FSM.
 
+# OMN-21504: how many dod_evidence items a budgeted dispatch runs at once. A contract
+# of more checks than fit the dispatch budget one at a time still judges every one.
+# The settings store record of overlay_id overrides check_concurrency; a run with no
+# open budget (the local Done gate) stays one at a time.
+check_execution:
+  overlay_id: node_dod_verify_check_execution
+  check_concurrency: 4
+
 handler:
   module: omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify
   class: HandlerDodVerify
