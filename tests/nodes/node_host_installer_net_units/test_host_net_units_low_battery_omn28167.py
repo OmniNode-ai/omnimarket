@@ -27,6 +27,7 @@ from omnimarket.handlers.overlay_store.overlay_errors import (
     NodeOverlayStoreUnansweredError,
 )
 from omnimarket.nodes.node_host_installer_net_units.handlers.handler_net_units import (
+    LOW_BATTERY_OVERLAY_ID,
     HandlerNetUnits,
 )
 from omnimarket.nodes.node_host_installer_net_units.models.model_net_units import (
@@ -82,14 +83,13 @@ def stops(ups_conf: str, readings: list[Reading]) -> bool:
     return any(reading.on_battery and low(reading) for reading in readings)
 
 
-def limits(overlay_id: str) -> ModelNutLowBatteryOverlay:
-    assert overlay_id == "nut_ups_limits"
+def limits() -> ModelNutLowBatteryOverlay:
     return ModelNutLowBatteryOverlay.model_validate({"hosts": HOSTS})
 
 
 def install(
     tmp_path: Path,
-    reader: Callable[[str], ModelNutLowBatteryOverlay] = limits,
+    reader: Callable[[], ModelNutLowBatteryOverlay] = limits,
     *,
     content: str = UPS_CONF,
     mode: str = "install",
@@ -181,15 +181,17 @@ def test_the_file_is_the_pinned_template_and_the_stored_limits(tmp_path: Path) -
     assert not again.changed
 
 
-def unanswered(overlay_id: str) -> ModelNutLowBatteryOverlay:
-    raise NodeOverlayStoreUnansweredError("no answer", overlay_id=overlay_id)
+def unanswered() -> ModelNutLowBatteryOverlay:
+    raise NodeOverlayStoreUnansweredError(
+        "no answer", overlay_id=LOW_BATTERY_OVERLAY_ID
+    )
 
 
-def broken_bus(overlay_id: str) -> ModelNutLowBatteryOverlay:
-    raise ConnectionError(overlay_id)
+def broken_bus() -> ModelNutLowBatteryOverlay:
+    raise ConnectionError
 
 
-def other_host(overlay_id: str) -> ModelNutLowBatteryOverlay:
+def other_host() -> ModelNutLowBatteryOverlay:
     return ModelNutLowBatteryOverlay.model_validate(
         {
             "hosts": [
@@ -215,7 +217,7 @@ def other_host(overlay_id: str) -> ModelNutLowBatteryOverlay:
 )
 def test_a_host_without_readable_limits_is_refused_and_keeps_its_file(
     tmp_path: Path,
-    reader: Callable[[str], ModelNutLowBatteryOverlay],
+    reader: Callable[[], ModelNutLowBatteryOverlay],
     content: str,
     reason: str,
 ) -> None:
@@ -249,7 +251,7 @@ def test_a_runtime_limit_under_twice_the_stop_time_is_refused() -> None:
 def setting(value: JsonValue) -> ModelOverlaySettingSetRequest:
     return ModelOverlaySettingSetRequest.model_validate(
         {
-            "overlay_id": "nut_ups_limits",
+            "overlay_id": LOW_BATTERY_OVERLAY_ID,
             "key": "hosts",
             "value": value,
             "actor": ACTOR,

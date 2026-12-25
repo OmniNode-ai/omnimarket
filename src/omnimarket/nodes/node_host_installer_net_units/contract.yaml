@@ -129,11 +129,10 @@ render:
 # When a host on battery stops itself (OMN-28167). A UPS raises its own low-battery flag while it is full and on mains,
 # because a busy graphics card takes its runtime estimate under the unit's default; the monitor then reads the next short
 # mains dip as "on battery and empty" and stops the host at once. So the driver ignores that flag (`ignorelb`, ups.conf(5))
-# and judges by the host's own two limits. They are operating limits: only the settings store holds them (`settings_overlay`),
+# and judges by the host's own two limits. They are operating limits: only the settings store holds them (`nut_ups_limits`),
 # and a host with none there is refused. The lines are added to the one UPS section of `destination`, after its pin is checked.
 nut_low_battery:
   destination: /etc/nut/ups.conf
-  settings_overlay: nut_ups_limits
   lines:
     - "    ignorelb"
     - "    override.battery.charge.low = {charge_low_percent}"

@@ -105,7 +105,9 @@ INTERFACE_NAME = re.compile(r"^[A-Za-z0-9_.:-]{1,15}$")
 
 Runner = Callable[[list[str]], "subprocess.CompletedProcess[str]"]
 SecretReader = Callable[[str, str], str]
-LowBatteryReader = Callable[[str], ModelNutLowBatteryOverlay]
+LowBatteryReader = Callable[[], ModelNutLowBatteryOverlay]
+#: The settings store's record of each host's low-battery limits, and their only home.
+LOW_BATTERY_OVERLAY_ID = "nut_ups_limits"
 
 
 def run_command(argv: list[str]) -> subprocess.CompletedProcess[str]:
@@ -157,7 +159,7 @@ def resolve_secret(
     raise SecretUnavailableError(outcome=str(result.outcome.value))
 
 
-def read_low_battery(overlay_id: str) -> ModelNutLowBatteryOverlay:
+def read_low_battery() -> ModelNutLowBatteryOverlay:
     """The low-battery limits, from the settings store only.
 
     The store is the one this process declares, else the store's snapshot topic, as ``onex settings get`` reads it.
@@ -166,11 +168,11 @@ def read_low_battery(overlay_id: str) -> ModelNutLowBatteryOverlay:
         live_store_document,
     )
 
-    store = declared_store_from_inputs(overlay_id)
+    store = declared_store_from_inputs(LOW_BATTERY_OVERLAY_ID)
     return load_store_setting(
-        overlay_id,
+        LOW_BATTERY_OVERLAY_ID,
         ModelNutLowBatteryOverlay,
-        explicit=live_store_document(overlay_id) if store is None else None,
+        explicit=live_store_document(LOW_BATTERY_OVERLAY_ID) if store is None else None,
         store=store,
     )
 
@@ -777,9 +779,8 @@ class HandlerNetUnits:
                 "ups-section-ambiguous",
                 f"{item.destination} holds {len(sections)} UPS sections; the limits belong to exactly one",
             )
-        overlay_id = str(rule["settings_overlay"])
         try:
-            overlay = self.low_battery_reader(overlay_id)
+            overlay = self.low_battery_reader()
         except NodeOverlayError as exc:
             raise RefusalError("low-battery-limits-unread", str(exc)) from None
         except (
@@ -787,13 +788,13 @@ class HandlerNetUnits:
         ) as exc:  # any other failure is the same fact: no limit was read
             raise RefusalError(
                 "low-battery-limits-unread",
-                f"settings overlay {overlay_id} could not be read ({type(exc).__name__})",
+                f"settings overlay {LOW_BATTERY_OVERLAY_ID} could not be read ({type(exc).__name__})",
             ) from None
         limits = next((h for h in overlay.hosts if h.name == request.host_name), None)
         if limits is None:
             raise RefusalError(
                 "low-battery-limits-unset",
-                f"settings overlay {overlay_id} key hosts names no {request.host_name!r}",
+                f"settings overlay {LOW_BATTERY_OVERLAY_ID} key hosts names no {request.host_name!r}",
             )
         added = "".join(
             f"{str(line).format(**limits.model_dump())}\n" for line in rule["lines"]
