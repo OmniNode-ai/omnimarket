@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import cast
 
 from pydantic import Field
@@ -35,3 +36,6 @@ class ModelHostMirrorSettings(BaseSettings):
     snapshot_page_size: int = Field(
         default=int(_DELIVERY["snapshot_page_size"]), ge=1, le=5000
     )
+    # A directory another tick on this machine keeps mirror files in (``ONEX_LEDGER_MIRROR_SEED_FROM``, OMN-19998). A tick
+    # with no mirror of its own copies its window from there and reads the record only when that copy cannot serve.
+    seed_from: Path | None = None

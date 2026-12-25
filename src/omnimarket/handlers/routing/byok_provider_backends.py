@@ -607,6 +607,62 @@ def _load_document(path: Path) -> dict[str, Any]:
     return raw
 
 
+_OVERLAY_FILE = "byok_provider_models.v1.yaml"
+#: The wheel ships the config/onex tree as ``onex_config`` beside the package; a
+#: source checkout reads it from the repository root (OMN-28165, as OMN-26651).
+_OVERLAY_GLOBS: tuple[tuple[Path, str], ...] = (
+    (Path(__file__).parents[2], f"onex_config/*/{_OVERLAY_FILE}"),
+    (Path(__file__).parents[4], f"config/onex/*/{_OVERLAY_FILE}"),
+)
+_OVERLAID_FIELDS = ("default_models", "model_prices")
+
+
+def _model_overlay_rows() -> dict[tuple[str, str], Mapping[str, object]]:
+    """The overlay's rows by ``(provider, plan)``, failing closed when absent."""
+    for root, pattern in _OVERLAY_GLOBS:
+        for path in sorted(root.glob(pattern)):
+            document = load_yaml_text(path.read_text(encoding="utf-8"))
+            rows = document.get("rows") if isinstance(document, dict) else None
+            if not isinstance(rows, list):
+                raise ByokCatalogError(f"BYOK model overlay at {path} has no 'rows'.")
+            return {(str(row["provider"]), str(row["plan"])): row for row in rows}
+    raise ByokCatalogError(
+        f"{_OVERLAY_FILE} not found in the packaged or checkout config/onex tree"
+    )
+
+
+def _with_model_overlay(
+    entry: object, overlay: Mapping[tuple[str, str], Mapping[str, object]]
+) -> object:
+    """``entry`` with its overlay row's model ids and prices added.
+
+    A list is declared in one of the two files, never both; ``model_preference``
+    entries are appended to the row's own.
+    """
+    if not isinstance(entry, dict):
+        return entry
+    added = overlay.get((str(entry.get("provider")), str(entry.get("plan"))))
+    if added is None:
+        return entry
+    merged = dict(entry)
+    for field in _OVERLAID_FIELDS:
+        if field not in added:
+            continue
+        if merged.get(field):
+            raise ByokCatalogError(
+                f"BYOK row {entry.get('provider')!r}/{entry.get('plan')!r} declares "
+                f"{field} in the catalogue and in {_OVERLAY_FILE}."
+            )
+        merged[field] = added[field]
+    preferences = added.get("model_preference")
+    if isinstance(preferences, list):
+        merged["model_preference"] = [
+            *merged.get("model_preference", []),
+            *preferences,
+        ]
+    return merged
+
+
 def _read_plan_catalog(
     path: Path,
 ) -> dict[tuple[str, str], ModelByokProviderBackend]:
@@ -619,9 +675,12 @@ def _read_plan_catalog(
 
     catalog: dict[tuple[str, str], ModelByokProviderBackend] = {}
     backend_ids: set[str] = set()
+    overlay = _model_overlay_rows()
     for entry in entries:
         try:
-            backend = ModelByokProviderBackend.model_validate(entry)
+            backend = ModelByokProviderBackend.model_validate(
+                _with_model_overlay(entry, overlay)
+            )
         except ValidationError as exc:
             # ``extra="forbid"`` is what makes a house ``secret_ref`` on a
             # customer row impossible; surface it as a catalogue error so the
