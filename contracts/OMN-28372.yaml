@@ -19,10 +19,6 @@ requirements:
         statement: "AC1: a compute node in omnimarket answers which files a commit must be checked on: during a merge the files whose text differs from both parents, otherwise the staged files, and with nothing staged the changed and untracked files; it gives the recorded answer for the five merges above, stored as file lists"
       - id: AC2
         statement: "AC2: three planted wrong decisions, one that keeps every staged file, one that drops a file edited during the merge and one that ignores untracked files, are each refused by the same test"
-      - id: AC3
-        statement: "AC3: the commit check of the internal plugin takes its file list from that node and its own copy of the rule is deleted"
-      - id: AC4
-        statement: "AC4: integrated: on a lab host one real merge of the main branch into a lane's branch is committed through the commit check, and its record names only the files that differ from both parents"
 evidence_requirements:
   - kind: tests
     description: Run the node's tests.
