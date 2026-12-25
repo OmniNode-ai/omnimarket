@@ -45,6 +45,7 @@ class ModelJoinJ8Policy(BaseModel):
     superseded_failure_code: str = Field(min_length=1)
     failed_failure_code: str = Field(min_length=1)
     not_merged_failure_code: str = Field(min_length=1)
+    mirror_retries: int = Field(ge=0)
 
     @field_validator(
         "missing_failure_code", "superseded_failure_code", "failed_failure_code"

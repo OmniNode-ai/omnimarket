@@ -60,17 +60,26 @@ class JsonlEmissionSink:
     ``mirror`` is the mirror to use; left ``None`` the sink reads the host's overlay at its first emit (``mirror_state`` says
     ``mirroring``, ``not_configured`` or ``unreadable``). A mirror that fails is counted in ``mirror_failures`` and the journal
     write, which comes first, stands. A mirror that refuses is written once per distinct line to the process error output.
+
+    What the mirror refused is held in ``unmirrored`` until ``republish_unmirrored`` gets it through: a floor on another host
+    reads only the bus, so a caller whose chain must reach it publishes those again (OMN-23087). ``local_only`` never mirrors,
+    whatever the host's overlay names: the sink of a journal no floor may read.
     """
 
     def __init__(
-        self, path: Path, mirror: ProtocolEmissionMirror | None = None
+        self,
+        path: Path,
+        mirror: ProtocolEmissionMirror | None = None,
+        *,
+        local_only: bool = False,
     ) -> None:
         self._path = path
         self.skipped_lines = 0
-        self._mirror = mirror
-        self._mirror_resolved = mirror is not None
+        self._mirror = None if local_only else mirror
+        self._mirror_resolved = local_only or mirror is not None
+        self.unmirrored: list[ModelNodeEmission] = []
         self.mirror_state: MirrorState = (
-            "mirroring" if mirror is not None else "not_configured"
+            "mirroring" if self._mirror is not None else "not_configured"
         )
         self.mirror_failures = 0
         self.mirrored = 0
@@ -87,6 +96,15 @@ class JsonlEmissionSink:
         line = event.model_dump_json() + "\n"
         with self._path.open("a", encoding="utf-8") as handle:
             handle.write(line)
+        self._publish(event)
+
+    def republish_unmirrored(self) -> None:
+        """Publish again what the mirror refused; the journal is not written again. The projection keeps one copy of each."""
+        refused, self.unmirrored = self.unmirrored, []
+        for event in refused:
+            self._publish(event)
+
+    def _publish(self, event: ModelNodeEmission) -> None:
         mirror = self._mirror_of()
         if mirror is None:
             return
@@ -95,6 +113,7 @@ class JsonlEmissionSink:
             self.mirrored += 1
         except Exception as exc:
             self.mirror_failures += 1
+            self.unmirrored.append(event)
             self._report_refusal(exc)
 
     def _report_refusal(self, exc: Exception) -> None:
