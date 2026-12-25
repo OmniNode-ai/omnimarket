@@ -189,6 +189,10 @@ class ModelTicketEvidence(BaseModel):
     falsifiers: tuple[ModelCriterionFalsifier, ...] = Field(
         default=(), description="The typed falsifier of each labelled criterion."
     )
+    requirement_holds: tuple[str, ...] = Field(
+        default=(),
+        description="Each requirement number the closer cannot judge, with the reason.",
+    )
     contract_ref: str | None = Field(
         default=None, description="repo@sha:path of the contract dod_verify ran."
     )

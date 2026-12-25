@@ -24,6 +24,9 @@ from omnimarket.models.model_github_gateway_io import (
     MAX_ARTIFACT_MAX_BYTES,
     MAX_LIST_LIMIT,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_db_standby import (
+    ModelDbStandbySettings,
+)
 
 NODE_NAME = "node_lab_alarm"
 
@@ -190,6 +193,7 @@ SCHEDULABLE_VERBS = (
     "container-unhealthy",
     "container-restarts",
     "failed-jobs",
+    "db-standby",
     "k3s-datastore",
     "node-unreachable",
     "handoff-refusal-unanswered",
@@ -199,6 +203,7 @@ SCHEDULABLE_VERBS = (
     "stale-indeterminate",
     "alarm-digest",
     "hygiene-last-run-stale",
+    "delegation-queue-wait",
 )
 
 
@@ -544,6 +549,40 @@ class ModelHygieneLastRunStaleSettings(BaseModel):
     persistence: ModelConditionPersistence
 
 
+class ModelDelegationPickupWaitSettings(BaseModel):
+    """The pick-up wait reading (OMN-19132 AC8). No field has a default: the settings store holds every bound."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: Runs written longer ago than this are outside the window.
+    window_seconds: float = Field(gt=0)
+    #: A run waited too long above this.
+    wait_above_ms: int = Field(gt=0)
+    #: The condition alarms when the share of such runs passes this.
+    share_above: float = Field(gt=0, lt=1)
+    #: The read of the exposure is abandoned after this.
+    timeout_seconds: float = Field(gt=0)
+    #: The tenant the exposure is read for; the projection refuses a read without one.
+    tenant: str = Field(min_length=1)
+
+
+class ModelDelegationQueueWaitSettings(BaseModel):
+    """The delegation queue-wait condition (OMN-19132): which receipts are read and what a breach is."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The runs directory holding ``<run_id>/receipt.json``; may name environment variables.
+    runs_dir: str = Field(min_length=1)
+    #: A receipt modified longer ago than this is not judged.
+    recent_window_seconds: float = Field(gt=0)
+    #: A breach has a queue wait above this.
+    queue_wait_above_ms: int = Field(gt=0)
+    #: A breach has an execution time below this; a longer one is a slow inference, not this defect.
+    execution_below_ms: int = Field(gt=0)
+    #: Absent, the pick-up wait reading says it has no bound and raises nothing.
+    pickup_wait: ModelDelegationPickupWaitSettings | None = None
+
+
 class ModelDelegationChainCanarySettings(BaseModel):
     """The delegation chain canary condition (OMN-24400): which workflow's newest completed run decides, and how old it may be."""
 
@@ -688,6 +727,8 @@ class ModelLabAlarmOverlay(BaseModel):
     onex_dev_image_stale: ModelOnexDevImageStaleSettings | None = None
     #: Read by the hygiene-last-run-stale verbs alone; absent, the overlay still loads and the other verbs run.
     hygiene_last_run_stale: ModelHygieneLastRunStaleSettings | None = None
+    #: Read by the delegation-queue-wait verbs alone; absent, the other verbs run and these refuse it themselves.
+    delegation_queue_wait: ModelDelegationQueueWaitSettings | None = None
     #: Read by the delegation-chain-canary verbs alone; absent, the overlay still loads and the other verbs run.
     delegation_chain_canary: ModelDelegationChainCanarySettings | None = None
     #: Read by the work-ledger-projection-stale verbs alone; absent, the overlay still loads and the other verbs run.
@@ -745,6 +786,25 @@ def load_overlay(environ: Mapping[str, str] | None = None) -> ModelLabAlarmOverl
     return load_structured_overlay(NODE_NAME, ModelLabAlarmOverlay, environ)
 
 
+#: The settings store record that holds the db-standby condition's login and limits (OMN-28366).
+DB_STANDBY_RECORD = "node_lab_alarm_db_standby"
+
+
+def load_db_standby_settings(
+    environ: Mapping[str, str] | None = None,
+) -> ModelDbStandbySettings:
+    """The db-standby record, read from the settings store's table; no file holds a value of it."""
+    from omnimarket.handlers.settings.settings_cli import open_live_settings_table
+
+    return load_structured_overlay(
+        DB_STANDBY_RECORD,
+        ModelDbStandbySettings,
+        environ,
+        store=open_live_settings_table()[0],
+        files=False,
+    )
+
+
 __all__ = [
     "NODE_NAME",
     "SCHEDULABLE_VERBS",
@@ -756,6 +816,8 @@ __all__ = [
     "ModelContainerRestartsSettings",
     "ModelDeclaredNode",
     "ModelDelegationChainCanarySettings",
+    "ModelDelegationPickupWaitSettings",
+    "ModelDelegationQueueWaitSettings",
     "ModelDeployAgentUnitSettings",
     "ModelDevTagHeartbeatSettings",
     "ModelEffectsHeldSettings",

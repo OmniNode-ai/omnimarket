@@ -19,8 +19,8 @@ import yaml
 from omnimarket.codegen.models import (
     ModelCodegenHandlerTestCommand,
     ModelCodegenPipelineState,
-    ModelCodegenSpec,
 )
+from omnimarket.models.model_codegen_spec import ModelCodegenSpec
 from omnimarket.nodes.node_codegen_handler_test_effect.handlers.handler_codegen_handler_test import (
     HandlerCodegenHandlerTest,
 )
@@ -132,6 +132,9 @@ def _state(
 ) -> ModelCodegenPipelineState:
     return ModelCodegenPipelineState(
         spec=ModelCodegenSpec(
+            inputs={"name": {"type": "str"}},
+            outputs={"greeting": {"type": "str"}},
+            rule="Greet by name.",
             node_name="NodeGreeterCompute",
             namespace="omninode.services.greeter.compute",
             archetype="compute",

@@ -2118,7 +2118,6 @@ src/omnimarket/nodes/node_transcript_session_scan_effect/node.py 3
 src/omnimarket/nodes/node_triage_fences_effect/handlers/handler_triage_fences.py 4
 src/omnimarket/nodes/node_triage_fences_effect/logic/triage_fences_state.py 1
 src/omnimarket/nodes/node_triage_fences_effect/runtime_triage_fences_cli.py 1
-src/omnimarket/nodes/node_trigger_declaration_check_effect/handlers/handler_trigger_declaration_check.py 1
 src/omnimarket/nodes/node_trigger_declaration_check_effect/runtime_trigger_declaration_check.py 1
 src/omnimarket/nodes/node_two_backend_suite_effect/handlers/handler_two_backend_suite.py 2
 src/omnimarket/nodes/node_two_strike_arbiter/handlers/handler_two_strike_arbiter.py 1

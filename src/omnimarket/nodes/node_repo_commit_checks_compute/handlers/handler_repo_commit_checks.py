@@ -4,8 +4,9 @@
 
 A hook is selected when its ``files`` pattern (with the config's ``exclude``) covers a path and either it runs at commit
 and the config names it a ratchet, shrink-only or a count ceiling, or it runs at commit or at push and its comment has a
-line starting ``# before-writing:``. That mark is the only way to add a hook: no hook id is written here or in the node
-contract, so another repository gets the same by marking its own config. The handler reads no file and runs no check: it
+line starting ``# before-writing:``. A hook is also selected, with no mark, when it runs at commit or at push and its own
+``files`` pattern singles out the ticket contract the work will write. No hook id is written here or in the node
+contract, so another repository gets the same from its own config. The handler reads no file and runs no check: it
 reports what the config says, with the comment above each hook.
 """
 
@@ -93,8 +94,16 @@ def _covers(config: dict[str, Any], hook: dict[str, Any], path: str) -> bool:
     return _type_covers(hook, path)
 
 
+def _singles_out(config: dict[str, Any], hook: dict[str, Any], path: str) -> bool:
+    """The hook's ``files`` pattern covers ``path`` and not a file of the same name in another directory."""
+    files = str(hook.get("files") or "")
+    if not files or not _covers(config, hook, path):
+        return False
+    return not re.search(files, f"elsewhere/{path.rsplit('/', 1)[-1]}")
+
+
 class HandlerRepoCommitChecks:
-    """Select the commit-stage ratchets and the marked hooks of a config for the declared paths."""
+    """Select the commit ratchets, marked hooks and ticket contract hooks of a config for the declared work."""
 
     def handle(
         self, request: ModelRepoCommitChecksRequest
@@ -109,7 +118,15 @@ class HandlerRepoCommitChecks:
             checks: list[ModelRepoCommitCheck] = []
             for hook, comment in _hooks(request.config_text):
                 marked = any(line.startswith(_MARK) for line in comment)
-                told = _COMMIT_STAGES | _PUSH_STAGES if marked else _COMMIT_STAGES
+                contract = request.contract_path
+                judges_contract = bool(contract) and _singles_out(
+                    config, hook, contract
+                )
+                told = (
+                    _COMMIT_STAGES | _PUSH_STAGES
+                    if marked or judges_contract
+                    else _COMMIT_STAGES
+                )
                 stages = hook.get("stages") or default_stages
                 if stages and not told.intersection(stages):
                     continue
@@ -120,11 +137,12 @@ class HandlerRepoCommitChecks:
                         *comment,
                     ]
                 )
-                if not (marked or _RATCHET.search(said)):
+                if not (marked or judges_contract or _RATCHET.search(said)):
                     continue
-                covered = tuple(
-                    path for path in request.paths if _covers(config, hook, path)
-                )
+                paths = list(request.paths)
+                if judges_contract and contract not in paths:
+                    paths.append(contract)
+                covered = tuple(path for path in paths if _covers(config, hook, path))
                 if covered:
                     checks.append(
                         ModelRepoCommitCheck(
