@@ -343,6 +343,10 @@ from omnimarket.nodes.node_lab_alarm.protocols import (
     ProtocolTopicConsumerReader,
     RunRecordUnwritableError,
 )
+from omnimarket.nodes.node_lab_alarm.runtime_lab_alarm_db_standby import (
+    db_standby_ports,
+    run_db_standby,
+)
 from omnimarket.nodes.node_lab_alarm_deliver_effect.overlay import (
     load_overlay as load_delivery_overlay,
 )
@@ -1779,6 +1783,8 @@ CONDITION_VERBS: tuple[str, ...] = (
     "container-restarts-probe",
     "failed-jobs",
     "failed-jobs-probe",
+    "db-standby",
+    "db-standby-probe",
     "k3s-datastore",
     "k3s-datastore-probe",
     "node-unreachable",
@@ -1847,6 +1853,10 @@ def add_condition_parsers(
         sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
             fault="none"
         )
+    for verb in ("db-standby", "db-standby-probe"):
+        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
+            fault="none"
+        )
     for verb in ("k3s-datastore", "k3s-datastore-probe"):
         sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
             fault="none"
@@ -1912,6 +1922,16 @@ def run_condition_verb(
         return run_delegation_queue_wait(verb, overlay=overlay)
     if base == "failed-jobs":
         return run_failed_jobs(verb, overlay=overlay)
+    if base == "db-standby":
+        return journal_exit(
+            verb,
+            run_db_standby(
+                verb,
+                ports=db_standby_ports(overlay),
+                delivery=_delivery_for(overlay),
+            ),
+            overlay=overlay,
+        )
     if base == "k3s-datastore":
         return run_k3s_datastore(verb, overlay=overlay)
     if base == "delegation-consumer-live":
@@ -2073,6 +2093,7 @@ JOURNALED_EXIT_VERBS: tuple[str, ...] = (
     "delegation-chain-canary",
     "delegation-consumer-live",
     "work-ledger-projection-stale",
+    "db-standby",
 )
 
 _OUTCOME_BY_EXIT: dict[int, str] = {

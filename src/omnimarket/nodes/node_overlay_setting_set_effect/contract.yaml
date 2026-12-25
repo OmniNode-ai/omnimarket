@@ -738,6 +738,25 @@ settable_settings:
     document_model: "omnimarket.nodes.node_work_ledger_parity_receipt_effect.models.model_parity_receipt:ModelParityReceiptDsnDocument"
     first_document: {}
     whole_document: true
+  # OMN-28366: the database standby alarm's login and limits. The record holds the password's secret NAME, never the secret.
+  # Its required keys have no default, so the first set writes the whole document; a limit is then set alone by its own key.
+  - overlay_id: node_lab_alarm_db_standby
+    loader_asserted: false
+    key: standby
+    path: standby
+    document_model: "omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_db_standby:ModelDbStandbySettings"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_lab_alarm_db_standby
+    loader_asserted: false
+    key: max_behind_bytes
+    path: max_behind_bytes
+    document_model: "omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_db_standby:ModelDbStandbySettings"
+  - overlay_id: node_lab_alarm_db_standby
+    loader_asserted: false
+    key: max_retained_wal_bytes
+    path: max_retained_wal_bytes
+    document_model: "omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_db_standby:ModelDbStandbySettings"
   # OMN-27589: node_branch_deploy_command_effect's settings are no longer settable. It deployed a branch to the Docker dev
   # copy, which is removed; a branch reaches the lab dev namespace through node_lab_rollout_scheduled_effect's branch deploy.
   # OMN-27327: the bus lane of the stability refresh serve tick. The reader lays the store's serve.bus_lane over the file's

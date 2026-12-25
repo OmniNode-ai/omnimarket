@@ -13,6 +13,10 @@ from omnimarket.models.lab_alarm_delivery import (
     ModelLabAlarmDeliveryResult,
 )
 from omnimarket.models.model_repo_write_io import ModelRepoWriteRunner
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_db_standby import (
+    ModelDbPrimaryReading,
+    ModelDbStandbySettings,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_chain_canary import (
     ModelCanaryRun,
 )
@@ -403,6 +407,20 @@ class ProtocolServedModelReader(Protocol):
         ...
 
 
+class DbStandbyUnreadableError(RuntimeError):
+    """The db-standby settings or the primary could not be read."""
+
+
+class ProtocolDbStandbySettingsSource(Protocol):
+    def read(self) -> ModelDbStandbySettings:
+        """The login and limits; raise DbStandbyUnreadableError when they cannot be read."""
+
+
+class ProtocolDbPrimaryReader(Protocol):
+    def read(self, settings: ModelDbStandbySettings) -> ModelDbPrimaryReading:
+        """One reading of the primary; raise DbStandbyUnreadableError when it cannot be read."""
+
+
 class ProtocolAlarmDelivery(Protocol):
     def handle(
         self, request: ModelLabAlarmDeliveryRequest
@@ -477,6 +495,7 @@ __all__ = [
     "CanaryRunsUnreadableError",
     "CensusUnreadableError",
     "ContainerUnreadableError",
+    "DbStandbyUnreadableError",
     "DevImageSourceUnreadableError",
     "EffectsGroupReadError",
     "GroupNeverCommittedError",
@@ -501,6 +520,8 @@ __all__ = [
     "ProtocolCaptureQueueDepth",
     "ProtocolCensusSource",
     "ProtocolContainerRestartReader",
+    "ProtocolDbPrimaryReader",
+    "ProtocolDbStandbySettingsSource",
     "ProtocolDeliveredShaSource",
     "ProtocolDevImageSource",
     "ProtocolDigestStore",
