@@ -32,6 +32,9 @@ owner_routes:
     push_category: lab-alarm-owner
     push_template: ":rotating_light: lab alarm {condition} needs an owner - *{subject}*\n{detail}\nevidence: {evidence}"
     text_template: "owner request: lab alarm {condition} on {subject}: {detail}; evidence: {evidence}"
+# Optional. An episode still in ALARM this long after its last post is posted and routed again, naming how long
+# it has been open. Absent (as here) means no repeat. The deployment's value is held in its settings store.
+# repeat_interval_minutes: <minutes>
 state_path: .onex_state/lab-alarm/delivery-state.json
 # The lab-wide placement outage: no successful placement in the window while one error class is refused at
 # least the minimum number of times. One post, one FRICTION row and one five whys lane per outage.

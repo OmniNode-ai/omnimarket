@@ -47,6 +47,15 @@ class ModelWatcherFactsOverlay(BaseModel):
     )
     written_topic: str = Field(min_length=1, description="The written event's topic.")
     failed_topic: str = Field(min_length=1, description="The failed event's topic.")
+    goal_judged_topic: str | None = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "The goal judgment event's topic: one event per pull request the goal "
+            "rule judged, which the landing orchestrator reads before any arm. "
+            "Unset publishes none."
+        ),
+    )
     floor_piece: int = Field(
         ge=1,
         le=18,

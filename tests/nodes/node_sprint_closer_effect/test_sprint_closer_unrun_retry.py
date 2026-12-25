@@ -25,6 +25,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models import (
     ModelCheckResult,
     ModelSprintCloserPlan,
 )
+from tests.nodes.node_sprint_closer_effect.closer_seam import AllowingCloseout
 
 pytestmark = pytest.mark.unit
 
@@ -57,6 +58,8 @@ def _check(
         "unverifiable_cause": cause,
         "message": message,
         "binds_ac": ["AC1"],
+        "proof_class": "behavior",
+        "test_commands": ["uv run pytest tests/test_one.py -q"],
     }
 
 
@@ -102,8 +105,8 @@ class _Linear:
         return LinearIssue(
             identifier=ticket_id,
             title=ticket_id,
-            description="- [ ] AC1: one\n",
-            state="In Review",
+            description="- [ ] AC1: one -- falsifier: uv run pytest tests/test_one.py\n",
+            state="Done" if ticket_id in self.done else "In Review",
             assignee="Owner",
         )
 
@@ -137,7 +140,11 @@ class _Dod:
 def _sources(dod: _Dod) -> tuple[LiveSprintCloserSources, _Linear]:
     linear = _Linear()
     return (
-        LiveSprintCloserSources(linear=cast(Any, linear), dod=cast(Any, dod)),
+        LiveSprintCloserSources(
+            linear=cast(Any, linear),
+            dod=cast(Any, dod),
+            closeout=AllowingCloseout(),
+        ),
         linear,
     )
 

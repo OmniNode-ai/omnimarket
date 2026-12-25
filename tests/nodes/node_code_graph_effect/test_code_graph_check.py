@@ -57,6 +57,8 @@ def test_a_planted_unreachable_module_fails_the_check(
     assert code == 1, out
     assert "UNREACHABLE-ADDED example_app src/example_app/planted.py" in out
     assert "verdict=fail" in out
+    base_code, base_out = _check(capsys, "origin/main", "origin/main")
+    assert base_code == 0, base_out
 
 
 def test_a_module_the_handler_imports_passes_the_check(

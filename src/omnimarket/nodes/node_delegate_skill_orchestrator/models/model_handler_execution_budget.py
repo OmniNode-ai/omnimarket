@@ -30,10 +30,10 @@ from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.handlers.execution_budget_overlay import largest_execution_budget
+from omnimarket.handlers.libyaml_loader import load_yaml_text
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     load_store_setting,
 )
@@ -67,7 +67,7 @@ def load_handler_execution_budget(
     that wait. Each of those is a bound that would not bind, and a bound that
     does not bind reads downstream exactly like one that does.
     """
-    raw = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    raw = load_yaml_text(contract_path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError(f"{contract_path} must contain a mapping")
 
@@ -126,7 +126,7 @@ def load_delegation_reaper_config(
     contract_path: Path = _DEFAULT_CONTRACT_PATH,
 ) -> ModelDelegationReaperConfig:
     """Refuse missing or invalid reaper configuration rather than guess a deadline."""
-    raw = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    raw = load_yaml_text(contract_path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError(f"{contract_path} must contain a mapping")
     declared = raw.get(_REAPER_KEY)

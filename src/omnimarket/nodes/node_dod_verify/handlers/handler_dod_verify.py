@@ -69,6 +69,9 @@ from omnimarket.nodes.node_dod_verify.services.criteria_drift import (
     ProtocolDodTicketCriteriaReader,
     invalidate_drifted_results,
 )
+from omnimarket.nodes.node_dod_verify.services.criterion_results import (
+    resolve_criterion_results,
+)
 from omnimarket.nodes.node_dod_verify.services.dispatch_budget import (
     DISPATCH_BUDGET_MARKER,
     START_BUDGET_ENV,
@@ -992,6 +995,11 @@ class HandlerDodVerify:
             acceptance_unbound_criteria=(
                 acceptance_summary.unbound_criteria if acceptance_summary else ()
             ),
+            criterion_results=resolve_criterion_results(
+                acceptance_summary.declared_criteria if acceptance_summary else (),
+                checks,
+                drift_refused=criteria_drift_refused,
+            ),
             criteria_revision=(
                 criteria_check.criteria_revision if criteria_check else None
             ),
@@ -1084,7 +1092,12 @@ class HandlerDodVerify:
             contract_repo_path=state.contract_repo_path,
             started_at=state.started_at,
             completed_at=state.completed_at,
-            checks=state.checks,
+            # OMN-28224: ``test_commands`` is read from the state document the
+            # CLI prints; the event keeps the shape its consumers validate.
+            checks=[
+                c.model_copy(update={"test_commands": ()}) if c.test_commands else c
+                for c in state.checks
+            ],
             total_checks=state.total_checks,
             verified_count=state.verified_count,
             failed_count=state.failed_count,
@@ -1109,6 +1122,7 @@ class HandlerDodVerify:
             acceptance_retired_bindings=state.acceptance_retired_bindings,
             acceptance_refused_retirements=state.acceptance_refused_retirements,
             acceptance_unbound_criteria=state.acceptance_unbound_criteria,
+            criterion_results=state.criterion_results,
             criteria_revision=state.criteria_revision,
             criteria_drift=state.criteria_drift,
             criteria_amendment=state.criteria_amendment,

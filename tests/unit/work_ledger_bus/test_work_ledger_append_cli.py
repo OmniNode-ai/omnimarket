@@ -631,7 +631,10 @@ def test_append_retry_of_a_pending_row_keeps_its_first_request_id(
     first_code, first = invoke("2026-10-01T12:00:00Z")
     retry_code, retry = invoke("2026-10-01T12:01:40Z")
     assert (first_code, retry_code) == (75, 0)
-    assert retry["request_id"] == first["request_id"] == str(sent[0].request_id)
+    assert first["request_id"] == str(sent[0].request_id)
+    # The retry is answered under the id it asked with, which names the id it was sent under.
+    assert retry["reused_request_id"] == first["request_id"]
+    assert retry["request_id"] != first["request_id"]
     assert sent[1].request_id == sent[0].request_id
     assert sent[1].rows == sent[0].rows
     # Answered: the same words later are a new row under a new id.

@@ -21,6 +21,7 @@ from omnimarket.models.model_criteria_drift import (
     ModelCriteriaAmendment,
     ModelCriterionDrift,
 )
+from omnimarket.models.model_dod_criterion_result import ModelDodCriterionResult
 from omnimarket.models.model_local_done_gate_receipt import ModelLocalDoneGateReceipt
 
 # The opening of a check message that a local Done gate phase bound ended, and the phase that reads the ticket;
@@ -522,6 +523,15 @@ class ModelEvidenceCheckResult(BaseModel):
         ),
     )
 
+    # OMN-28224: the commands a passing item's test checks ran, so a consumer can
+    # tell WHICH tests a green covered. The ticket closer compares them with the
+    # criterion's falsifier. Empty for every other result.
+    test_commands: tuple[str, ...] = Field(
+        default=(),
+        exclude_if=lambda value: not value,
+        description="The commands of the item's passing test and command checks.",
+    )
+
     @model_validator(mode="after")
     def _cause_requires_skipped(self) -> Self:
         """A cause asserts "this check did not run" — it may not contradict a
@@ -693,6 +703,10 @@ class ModelDodVerifyState(BaseModel):
     acceptance_refused_retirements: tuple[str, ...] = Field(default=())
     # OMN-20070: declared criteria no evidence item binds through binds_ac.
     acceptance_unbound_criteria: tuple[str, ...] = Field(default=())
+    # OMN-28271: one result per declared criterion; omitted when none is named.
+    criterion_results: tuple[ModelDodCriterionResult, ...] = Field(
+        default=(), exclude_if=lambda value: not value
+    )
     # OMN-20858: the revision of the live ticket's criteria this verdict was
     # computed against, so the Done transition can re-check it and a reader can
     # tell which text a verdict judged. None when no ticket was read (a contract

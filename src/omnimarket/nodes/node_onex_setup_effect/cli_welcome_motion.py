@@ -10,13 +10,15 @@ cli_welcome_cards draws: no character moves and no part changes size.
 
 The timer runs only while Settings' Motion switch is on and the welcome's
 guide shows. A frame is skipped while the input has text or another page is
-open; the timer stops when the welcome is hidden, and with Motion off none runs
-at all, so the welcome stays as cli_welcome_cards draws it at rest.
+open; the timer stops when the welcome is hidden or has moved for long enough
+(AC200), and with Motion off none runs at all, so the welcome stays as
+cli_welcome_cards draws it at rest.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from time import monotonic
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from rich.style import Style
@@ -154,6 +156,10 @@ class WelcomeMotion:
         #: The frame drawn; 0 is the welcome at rest.
         self.frame = 0
         self._timer: Timer | None = None
+        self.clock = monotonic
+        #: AC200: how long it may still move, and when it last ticked.
+        self._left = tui_design().welcome.diagram.pulse_for_seconds
+        self._ticked = 0.0
 
     @property
     def running(self) -> bool:
@@ -184,10 +190,12 @@ class WelcomeMotion:
         return bool(prompts) and bool(prompts.first(Input).value)
 
     def sync(self) -> None:
-        """Start the timer when the welcome shows with Motion on; else stop it."""
+        """Start the timer when the welcome shows with Motion on; else stop it.
+        Once it has moved for long enough, no new layout starts it again."""
         diagram = tui_design().welcome.diagram
-        wanted = self.on and diagram.pulse and self.showing()
+        wanted = self.on and diagram.pulse and self._left > 0 and self.showing()
         if wanted and self._timer is None:
+            self._ticked = self.clock()
             self._timer = self._app.set_interval(diagram.pulse_seconds, self.advance)
             self._redraw()
         elif not wanted and self._timer is not None:
@@ -204,15 +212,22 @@ class WelcomeMotion:
             self._redraw()
 
     def advance(self) -> None:
-        """The timer's tick: one frame on, unless paused; hidden stops it."""
+        """The timer's tick: one frame on, unless paused. Hidden stops it, and so
+        does the end of its time, which a pause does not use up: it is counted
+        by the clock, as a slow computer draws fewer frames in it."""
         if self._timer is None:
             return
+        now = self.clock()
+        passed, self._ticked = now - self._ticked, now
         if not self.showing():
             self.stop()
-            return
-        if not self.paused():
-            self.frame += 1
-            self._redraw()
+        elif not self.paused():
+            self._left -= passed
+            if self._left <= 0:
+                self.stop()
+            else:
+                self.frame += 1
+                self._redraw()
 
     def dress(
         self, parts: dict[str, Text], status: ModelTuiStatus, form: str | None
@@ -235,6 +250,7 @@ class WelcomeMotion:
         if not NotificationStore.save_motion(on):
             return False
         self.on = on
+        self._left = tui_design().welcome.diagram.pulse_for_seconds
         self.sync()
         return True
 
