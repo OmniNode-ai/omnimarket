@@ -10,7 +10,10 @@ head; a red that survives it goes to a worker). ``cancelled`` is the head's canc
 under a decision node that declares the stale-refresh seam (OMN-20508): with no failed name and one of them, the
 red is the cancelled copies', never ``product``. ``stale_fleet`` is a red whose failing check's job log names
 runner label sets carried ONLY by offline runners, once fleet-status reads those labels carried by an online
-runner: it earns the controller's one whole-run rerun per head and never a fix worker.
+runner: it earns the controller's one whole-run rerun per head and never a fix worker. A head whose only
+reds are aggregate jobs (the request's declared ``aggregate_checks``), with a cancelled job and no failed
+one, is ``runner_saturation``: the aggregate is red because a sibling was cut. The watcher rows carry no run id,
+so the siblings read are every job on the head.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ from omnimarket.nodes.node_pr_lifecycle_triage_compute.models.enum_landing_red_c
     EnumLandingRedClass,
 )
 from omnimarket.nodes.node_pr_lifecycle_triage_compute.models.model_landing_red_facts import (
+    LANDING_AGGREGATE_CHECKS,
     ModelLandingRedFacts,
 )
 from omnimarket.nodes.node_pr_lifecycle_triage_compute.models.model_landing_red_verdict import (
@@ -40,6 +44,7 @@ _STAMP = r"^(?:\S+Z\s+)?"
 _LABELS_RE = re.compile(_STAMP + r"labels:\s+(?P<labels>.+?)\s*$")
 _STATUS_RE = re.compile(_STAMP + r"status:\s+(?P<status>.+)$")
 OFFLINE_ONLY_PHRASE = "carried ONLY by offline runner"
+_FAILED = frozenset({"failure", "timed_out", "action_required", "startup_failure"})
 
 
 def offline_only_label_sets(log: str) -> tuple[frozenset[str], ...]:
@@ -89,6 +94,33 @@ def is_stale_fleet(
     return True
 
 
+def is_aggregate_of_cancelled(
+    reds: Sequence[str],
+    runs: Iterable[Any],
+    cancelled: Iterable[str],
+    aggregate_checks: Iterable[str],
+) -> bool:
+    """Every red is a declared aggregate, some other job was cancelled and no other job failed.
+
+    The hostile-review family is no sibling either way: it is set aside as everywhere in ``classify_red``.
+    """
+    aggregates = {n.casefold() for n in aggregate_checks}
+    if not reds or any(n.casefold() not in aggregates for n in reds):
+        return False
+    siblings = [
+        (str(r[0]), str(r[2] or "").lower())
+        for r in runs
+        if isinstance(r, (list, tuple)) and len(r) >= 3
+    ]
+    siblings += [(str(n), "cancelled") for n in cancelled]
+    outcomes = {
+        conclusion
+        for name, conclusion in siblings
+        if name.casefold() not in aggregates and not REVIEWER_POOL_RE.search(name)
+    }
+    return "cancelled" in outcomes and not outcomes & _FAILED
+
+
 def classify_red(
     red: Iterable[str],
     runs: Iterable[Any],
@@ -99,10 +131,12 @@ def classify_red(
     cancelled: Iterable[str] = (),
     failure_logs: Mapping[str, str | None] | None = None,
     online_runner_labels: Sequence[Sequence[str]] | None = None,
+    aggregate_checks: Iterable[str] = LANDING_AGGREGATE_CHECKS,
 ) -> str:
     """The ci-watch red class of one head, from its red check names and its runs."""
     names = [str(n) for n in red]
     runs = list(runs)
+    cancelled = tuple(cancelled)
     concl = {
         str(r[0]): str(r[2] or "").lower()
         for r in runs
@@ -112,7 +146,7 @@ def classify_red(
     if not real:
         real = names
     if not real:
-        if tuple(cancelled):
+        if cancelled:
             return "cancelled_producer"
         outcomes = {
             str(r[2] or "").lower()
@@ -134,6 +168,8 @@ def classify_red(
     if outcomes <= {"cancelled"}:
         return "cancelled_producer"
     if outcomes <= {"timed_out", "cancelled"} and "timed_out" in outcomes:
+        return "runner_saturation"
+    if is_aggregate_of_cancelled(real, runs, cancelled, aggregate_checks):
         return "runner_saturation"
     if companion_merged and all(is_cascade_check(n, runs, annotations) for n in real):
         return "cascade"
@@ -159,6 +195,7 @@ class HandlerClassifyLandingRed:
                     cancelled=request.cancelled,
                     failure_logs=request.failure_logs,
                     online_runner_labels=request.online_runner_labels,
+                    aggregate_checks=request.aggregate_checks,
                 )
             ),
             worker_reds=tuple(n for n in request.red if not REVIEWER_POOL_RE.search(n)),
@@ -169,6 +206,7 @@ __all__: list[str] = [
     "OFFLINE_ONLY_PHRASE",
     "HandlerClassifyLandingRed",
     "classify_red",
+    "is_aggregate_of_cancelled",
     "is_stale_fleet",
     "offline_only_label_sets",
 ]

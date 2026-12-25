@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from omnimarket.models import model_delegation_split_recombine
+from omnimarket.models import model_code_job, model_delegation_split_recombine
 from omnimarket.models.model_delegation_split_recombine import (
     ModelDelegationFinding,
     ModelDelegationRecombineRequest,
@@ -91,7 +91,11 @@ def test_no_model_call(monkeypatch: pytest.MonkeyPatch) -> None:
     # another helper. Only the shared typed models, pydantic and pure stdlib
     # primitives may enter either node's implementation.
     root = Path(__file__).resolve().parents[3] / "src/omnimarket/nodes"
-    sources = [Path(inspect.getfile(model_delegation_split_recombine))]
+    sources = [
+        Path(inspect.getfile(model_delegation_split_recombine)),
+        # The code job models cross the boundary, so they are held to it too.
+        Path(inspect.getfile(model_code_job)),
+    ]
     for name in ("node_delegation_split_compute", "node_delegation_recombine_compute"):
         sources.extend((root / name).rglob("*.py"))
     allowed = (
@@ -100,8 +104,12 @@ def test_no_model_call(monkeypatch: pytest.MonkeyPatch) -> None:
         "enum",
         "re",
         "itertools",
+        # The code join reads each part's Python (OMN-28244 AC3).
+        "ast",
+        "textwrap",
         "pydantic",
         "omnimarket.models.model_delegation_split_recombine",
+        "omnimarket.models.model_code_job",
         "omnimarket.nodes.node_delegation_split_compute.handlers",
         "omnimarket.nodes.node_delegation_recombine_compute.handlers",
     )

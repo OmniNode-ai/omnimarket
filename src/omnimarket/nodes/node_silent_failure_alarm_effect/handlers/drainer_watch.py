@@ -6,6 +6,9 @@ The observations feed the drainer decision of the silent-failure alarm compute n
 reinstall is the installer's own script run with ONEX_HOOK_EMIT_PRESERVE_BACKLOG=1, so a backlog
 the dead drainer left is published and never evicted. Every external command is run through one
 injected callable, so a test states what the supervisor said instead of producing a machine state.
+
+A drainer installed at a recorded revision is not reinstalled while it runs or while that install
+is in progress (OMN-23976); the check is repeated just before the installer runs.
 """
 
 from __future__ import annotations
@@ -32,6 +35,12 @@ from .alarm_io import one_line
 
 STATUS_FILENAME = "hook_emit_drainer_status.json"
 JOURNAL_DIRNAME = "hook_emit_journal"
+REVISION_PREFIX = "Environment=ONEX_HOOK_EMIT_DRAINER_REVISION="
+# Anchored on the shell that runs the script, so a process that only quotes the command in its
+# arguments does not count as an install and hold a dead drainer.
+REVISION_INSTALL_PATTERN = (
+    r"^([^ ]*/)?bash ([^ ]*/)?install-hook-emit-drainer\.sh --revision"
+)
 
 JobState = Literal["running", "not-running", "unknown"]
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
@@ -84,6 +93,8 @@ class DrainerWatchProbe:
             last_cycle_at=None if status is None else status[0],
             last_publish_at=None if status is None else status[1],
             journal_depth=self._journal_depth(options.state_dir / JOURNAL_DIRNAME),
+            revision=self._systemd_revision() if supervisor == "systemd" else None,
+            install_in_progress=self._revision_install_running(),
         )
 
     def repair(self) -> ModelDrainerRepair:
@@ -116,6 +127,15 @@ class DrainerWatchProbe:
                     succeeded=False,
                     detail="installer preview does not preserve backlog and the observed state root; activation refused",
                     after=self.observe(),
+                )
+            # Read again here: a revision install may have started since the tick decided.
+            current = self.observe()
+            if held := current.revision_hold():
+                return ModelDrainerRepair(
+                    succeeded=False,
+                    detail=f"no reinstall: {held}",
+                    after=current,
+                    held=True,
                 )
             done = self._run(
                 ["bash", str(options.installer)],
@@ -240,17 +260,31 @@ class DrainerWatchProbe:
             return None
         return first if isinstance(first, str) and first else None
 
-    def _systemd_interpreter(self) -> str | None:
+    def _unit_lines(self) -> list[str]:
         unit = (
             self._options.home
             / ".config/systemd/user"
             / f"{self._options.label}.service"
         )
         try:
-            lines = unit.read_text(encoding="utf-8").splitlines()
+            return unit.read_text(encoding="utf-8").splitlines()
         except OSError:
-            return None
-        for line in lines:
+            return []
+
+    def _systemd_revision(self) -> str | None:
+        for line in self._unit_lines():
+            if line.startswith(REVISION_PREFIX):
+                return line.removeprefix(REVISION_PREFIX).strip() or None
+        return None
+
+    def _revision_install_running(self) -> bool:
+        done = self._probe(["pgrep", "-f", REVISION_INSTALL_PATTERN])
+        if done is None or done.returncode != 0:
+            return False
+        return any(line.strip().isdigit() for line in done.stdout.splitlines())
+
+    def _systemd_interpreter(self) -> str | None:
+        for line in self._unit_lines():
             if line.startswith("ExecStart="):
                 try:
                     words = shlex.split(line.removeprefix("ExecStart="))

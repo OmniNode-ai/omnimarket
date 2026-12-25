@@ -4,6 +4,8 @@ title: Every lane and host reads git and pull request state only from our read-o
 summary: The canonical clone dirty-converge tick returns a clone found detached or parked on a lane branch to its tracking branch, and converges a clone found dirty, ahead or diverged, on the tick after the one that found it; its contract bounds drop to one host timer period.
 is_seam_ticket: false
 interface_change: false
+delivers:
+- AC4
 interfaces_touched: []
 requirements:
 - id: req-omn23032-mirror-self-repair
@@ -16,6 +18,11 @@ requirements:
   acceptance:
   - id: AC2
     statement: 'AC2: lanes read pull request, check and job-log state from the local mirror (PR watcher state plus stored logs), never from the GitHub API; a direct API read from a lane is refused with the mirror path named -- falsifier: uv run pytest of the read guard with a planted API read'
+- id: req-omn23032-scheduled-run-fill
+  statement: Failed jobs of runs with no pull request are fetched ahead for the workflows the filler's settings name.
+  acceptance:
+  - id: AC4
+    statement: 'AC4: one filler pass fetches the failed job logs of the newest completed runs that have no pull request (schedule and default branch) for the workflows its settings name, so a later lane read of such a job is a cache hit and spends no fill allowance -- falsifier: uv run pytest tests/nodes/node_job_log_filler_effect -q -k scheduled_run_filled, failing at the merge base'
 evidence_requirements:
 - kind: tests
   description: The dirty-converge node tests pass, including the planted detached, lane-branch, local-commit and dirty clones repaired one timer period later
@@ -63,6 +70,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_job_log_filler_effect/test_golden_chain_node_job_log_filler_effect.py -q --no-cov -p no:randomly
     cwd: .
+- id: dod-omn23032-scheduled-run-filled
+  description: Runs the scheduled-run filler tests. A planted failed scheduled run is filled in one pass and the later cache-only read answers; the overlay at the merge base refuses the scheduled_workflows key, so the tests fail there.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_job_log_filler_effect -q -k scheduled_run_filled --no-cov -p no:randomly
+    cwd: .
 - id: dod-omn23032-gateway-cache-regression
   description: The gateway's existing job-log cache tests pass with the refusal now naming the cache path. A regression check, not proof of a criterion, so it binds none (it passes at the merge base by design).
   source: manual
@@ -83,5 +99,5 @@ dod_evidence:
   source: manual
   checks:
   - check_type: command
-    check_value: 'grep -q lane_reads_cache_only src/omnimarket/nodes/node_job_log_filler_effect/contract.yaml && gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_job_log_filler_effect/contract.yaml?ref=omn-23032-job-log-filler" --jq .content | base64 -d | grep lane_reads_cache_only >/dev/null'
+    check_value: 'grep -q lane_reads_cache_only src/omnimarket/nodes/node_job_log_filler_effect/contract.yaml && grep -q scheduled_workflows src/omnimarket/nodes/node_job_log_filler_effect/contract.yaml && gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_job_log_filler_effect/contract.yaml?ref=omn-23032-fill-scheduled-runs" --jq .content | base64 -d | grep -e scheduled_workflows >/dev/null'
     cwd: .

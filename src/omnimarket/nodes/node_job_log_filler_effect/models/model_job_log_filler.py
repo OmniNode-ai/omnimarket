@@ -14,7 +14,11 @@ from enum import StrEnum
 from typing import Literal
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from omnimarket.models.model_contract_section_layering import (
+    lay_contract_section_under,
+)
 
 OVERLAY_ID = "node_job_log_filler_effect"
 OVERLAY_FILE_ENV = "ONEX_JOB_LOG_FILLER_OVERLAY"
@@ -27,6 +31,26 @@ class ModelJobLogFillerBusProfile(BaseModel):
 
     kind: Literal["inmemory", "kafka"]
     lane: str | None = Field(default=None, min_length=1)
+
+
+class ModelScheduledWorkflow(BaseModel):
+    """One workflow whose newest failed default-branch and scheduled runs are filled ahead."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    repo: str = Field(min_length=1, description="owner/name")
+    workflow: str = Field(min_length=1, description="Workflow file name or id.")
+    default_branch: str = Field(min_length=1)
+    #: Newest failed runs listed per pass.
+    max_runs: int = Field(ge=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def contract_workflow_defaults(cls, data: object) -> object:
+        """A workflow that names no run count takes the node contract's ``workflow_defaults``."""
+        return lay_contract_section_under(
+            "node_job_log_filler_effect", "workflow_defaults", data
+        )
 
 
 class ModelJobLogFillerOverlay(BaseModel):
@@ -87,6 +111,9 @@ class ModelJobLogFillerOverlay(BaseModel):
     max_state_age_seconds: int | None = Field(default=3600, ge=1)
     #: Share of merge-relevant runs whose log must be cached after a pass; below it the tick writes an alarm row.
     coverage_floor: float | None = Field(default=None, ge=0, le=1)
+    #: Workflows whose runs have no pull request (schedule and default branch) and are filled ahead; each costs
+    #: one run list and one job list per listed run on every pass. Empty: only pull request runs.
+    scheduled_workflows: tuple[ModelScheduledWorkflow, ...] = ()
     profiles: dict[str, ModelJobLogFillerBusProfile] = Field(min_length=1)
     default_profile: str = Field(min_length=1)
 
@@ -102,15 +129,21 @@ class ModelJobLogFillerOverlay(BaseModel):
 class EnumJobLogFillReason(StrEnum):
     RED = "red"
     NAMED = "named"
+    SCHEDULED = "scheduled"
 
 
 class ModelMergeRelevantRun(BaseModel):
-    """One job of an open pull request's current head that decides its merge."""
+    """One job whose log a pass fills.
+
+    Either a job of an open pull request's current head that decides its merge, or a failed
+    job of a run with no pull request (``reason`` scheduled; it carries ``run_id``).
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     repo: str = Field(description="owner/name")
-    pr_number: int = Field(ge=1)
+    pr_number: int | None = Field(default=None, ge=1)
+    run_id: int | None = Field(default=None, ge=1)
     head_sha: str
     job_name: str
     job_id: int = Field(ge=1)
@@ -220,6 +253,10 @@ class ModelJobLogFillResult(BaseModel):
     state_age_seconds: int | None = Field(
         default=None, ge=0, description="Age of that file's last_tick when refused."
     )
+    scheduled_errors: tuple[str, ...] = Field(
+        default=(),
+        description="One line per scheduled workflow whose runs could not be listed.",
+    )
     items: tuple[ModelJobLogFillItem, ...] = ()
     error: str | None = Field(default=None, max_length=2000)
 
@@ -237,4 +274,5 @@ __all__ = [
     "ModelJobLogFillerOverlay",
     "ModelJobLogHold",
     "ModelMergeRelevantRun",
+    "ModelScheduledWorkflow",
 ]

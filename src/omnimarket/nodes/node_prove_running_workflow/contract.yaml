@@ -14,13 +14,13 @@ description: >-
   retrying up to the declared limit before the declared deadline, then write a ledger STATUS row
   pr=<repo>#<n> installed=<host>:<revision> observed=<what ran> read_at=<UTC> or an alarm row naming the change and
   the last reading, through the ledger CLI. The workflow body orders the steps and owns the timer, the limit and the
-  deadline; it holds no other logic. The starter starts one workflow per NOT RUNNING line of an integration pass, with no cap; each line ends in exactly one result row (proven, blocked with its owner, or a next step), and no step starts an agent.
+  deadline; it holds no other logic. The starter starts one workflow per NOT RUNNING line of an integration pass; one hourly pass starts at most batch.max_child_starts of them, oldest merge first; a proof that ends has one result row (proven, blocked with its owner, or a next step), every other line is counted in the pass's one summary row, so a pass writes at most batch.max_child_starts plus one rows, and no step starts an agent.
   The hourly schedule starts a batch workflow whose read-not-running and group-by-host steps select changes from
   the integration pass's typed batch on its snapshot topic and prepare child plans. Each child writes its own row with the batch workflow ID.
 input_model:
   name: ModelProveRunningStartRequest
   module: omnimarket.nodes.node_prove_running_workflow.models.model_prove_running
-  description: One integration pass's readings; every NOT RUNNING line is started, with no cap.
+  description: One integration pass's readings; every NOT RUNNING line is read and becomes a change to start.
 output_model:
   name: ModelProveRunningStartBatch
   module: omnimarket.nodes.node_prove_running_workflow.models.model_prove_running
@@ -88,7 +88,7 @@ metadata:
   description: Prove each merged change runs where it belongs, one durable workflow per change.
   author: OmniNode Team
   created: '2026-11-16'
-# The declared settings of workflow 1. Every step argv names a node command; {python} is the worker's interpreter.
+# The declared settings of workflow 1. Every step argv names a node command; {python} stays in a stored plan and is the serving worker's interpreter at run time.
 prove_running:
   task_queue: onex-prove-running
   namespace: default
@@ -118,9 +118,18 @@ prove_running:
   batch:
     schedule_id: onex-prove-running-hourly
     interval_seconds: 3600
-    # No cap on the lines read or started: every NOT RUNNING line of the projection is read and ends in one result row.
+    # No cap on the lines read: every NOT RUNNING line of the projection is read and is proven or counted.
     # resolve_workers only bounds how many merge shas are read at once (one read takes seconds, the projection holds hundreds).
     resolve_workers: 8
+    # How many child proofs one pass starts, oldest merge first; every other line is counted in the summary row and is
+    # taken by a later pass (a change already proven takes no start). Sized from how many finish inside the pass with
+    # worker.max_concurrent_activities: a pass leaves about 2600 s after its read step, a proof runs at most 6 step
+    # processes, and at an estimated 20 s a step (a merge sha read was about 11 s on 2026-12-20; a step was not timed)
+    # 8 slots finish about 170 proofs. 100 leaves room for slow reads and keeps the slots idle for part of the hour.
+    max_child_starts: 100
+    # One row step carries at most this many characters of line payloads, so no step input passes the server's payload
+    # limit (2097152 bytes); a pass with more lines writes them in several steps.
+    write_payload_max_chars: 400000
     # The integration pass's typed batch comes from its snapshot topic (the floor reader's overlay declares the topic, the
     # bound and the broker), never from a ledger file or a variable that names one.
     input:
@@ -138,7 +147,20 @@ prove_running:
       write_line_result: ["{python}", "-m", "omnimarket.nodes.node_prove_running_workflow", "write-line-row"]
     step_timeout_seconds: 1800
     step_max_attempts: 3
-    # The rows of every line the pass answers itself go to the bus in one append. The bus request holds at most 65536
+    # The read-not-running step stops asking for merge shas after this long: a line it did not reach is counted as
+    # unresolved in the summary row and the shas it did read stay in the cache for the next pass. It is
+    # under step_timeout_seconds, so the step ends by itself; the 03:00Z pass of 2026-12-20 read for 54 minutes and the
+    # execution timeout ended it with no row. The whole pass is bounded too: the workflow ends itself a tenth of its
+    # execution timeout before that timeout and counts every line it did not finish in the summary row.
+    read_budget_seconds: 1200
+    # The pass ends itself 1/pass_reserve_divisor of its execution timeout early (324 s of 3240 s) and closes with the
+    # row step: one attempt takes at most write_timeout_seconds and at least write_timeout_floor_seconds, up to
+    # write_max_attempts attempts.
+    pass_reserve_divisor: 10
+    write_timeout_seconds: 120
+    write_timeout_floor_seconds: 30
+    write_max_attempts: 2
+    # The rows the pass writes itself (failed proofs and the summary) go to the bus in one append. The bus request holds at most 65536
     # characters of rows (ModelWorkLedgerAppendRequest.rows), the stamp it adds to each row counted; a pass with more rows
     # than that goes in one append per run of rows that fits, in order.
     append_max_chars: 60000

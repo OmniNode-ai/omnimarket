@@ -1046,3 +1046,33 @@ def test_temp_retention_refused_non_directory_does_not_fail_the_unit(
     assert not report.errors
     assert "REFUSED:" in captured.err
     assert "not a directory" in captured.err
+
+
+@pytest.mark.parametrize("foreign", [True, False])
+def test_another_users_files_in_an_old_entry_keep_it_without_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, foreign: bool
+) -> None:
+    """A test had run a tool as root and left its files; the pass reported them as errors 288 times a day (OMN-28189)."""
+    root = make_tmp(tmp_path)
+    old = root / "garbage-1"
+    left = old / "home" / "table.yaml"
+    left.parent.mkdir(parents=True)
+    left.write_text("x")
+    age(old, 100)
+    real = os.lstat
+
+    def lstat(path: object) -> object:
+        info = real(path)
+        if foreign and str(path) == str(left):
+            return os.stat_result((*info[:4], UID + 1, *info[5:]))
+        return info
+
+    def refuse(path: Path, uid: int) -> None:
+        raise PermissionError(1, "Operation not permitted", str(left))
+
+    monkeypatch.setattr(handler_temp_retention, "_remove", refuse)
+    monkeypatch.setattr(handler_temp_retention.os, "lstat", lstat)
+    report = go(host(tmp_path))
+    assert old.exists()
+    assert report.kept_count == (1 if foreign else 0)
+    assert len(report.errors) == (0 if foreign else 1)

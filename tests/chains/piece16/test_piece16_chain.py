@@ -116,6 +116,12 @@ FLOOR_CONTRACT: dict[str, Any] = yaml.safe_load(
 POLICY = load_join_j15_policy()
 
 REDPANDA_FLAG = "RUN_REDPANDA_PIECE16"
+# What this host bound before the unit isolation strips it (OMN-26911); only the real-broker leg reads it.
+HOST_BINDINGS: dict[str, str] = {
+    name: os.environ[name]
+    for name in ("HOME", "OMNI_HOME", "OMNIBASE_PATH", "ONEX_WORKSPACE_CONFIG_ROOT")
+    if name in os.environ
+}
 NOW = datetime(2026, 11, 7, 13, 0, 0, tzinfo=UTC)
 CHAIN_DEADLINE_S = 900
 BUS_TIMEOUT_S = 15
@@ -181,7 +187,6 @@ class RedpandaChainBus:
         )
 
         self._bootstrap = assert_broker_in_declared_lane(resolve_test_bus_broker())
-        self._tag = f"drill-{uuid.uuid4().hex[:8]}"
 
     async def roundtrip(self, topic: str, payload: bytes) -> bytes:
         from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
@@ -198,12 +203,16 @@ class RedpandaChainBus:
 
         # The declared lane's own identity (the machine's client store, else the SASL environment), bound for this
         # one broker address only; a lane that resolves no identity refuses here and the leg fails, never skips.
-        _, transport = resolve_lane_binding(declared_test_lane())
+        with pytest.MonkeyPatch.context() as host:
+            for name, value in HOST_BINDINGS.items():
+                host.setenv(name, value)
+            _, transport = resolve_lane_binding(declared_test_lane())
         with contextlib.ExitStack() as scope:
             if transport is not None:
                 scope.enter_context(bind_lane_client_transport(transport))
             auth = build_aiokafka_auth_kwargs_for(self._bootstrap)
-        drill_topic = f"{topic}.{self._tag}"
+        # One topic per roundtrip: a chain sends some contract topics twice, and the consumer reads from the start.
+        drill_topic = f"{topic}.drill-{uuid.uuid4().hex[:8]}"
         admin = AIOKafkaAdminClient(bootstrap_servers=self._bootstrap, **auth)
         await asyncio.wait_for(admin.start(), timeout=BUS_TIMEOUT_S)
         try:
@@ -963,6 +972,7 @@ BROKER = "broker.invalid:1"
 TOPIC = "omnimarket.pilot.command"
 PAYLOAD = b"piece-16 drill payload"
 TOPIC_AUTHORIZATION_FAILED = 29
+TOPIC_ALREADY_EXISTS = 36
 
 
 class ClusterState:
@@ -995,6 +1005,9 @@ class FakeAdmin:
             STATE.events.append(f"admin.create:{topic.name}")
             if STATE.refuse_create:
                 code, err = TOPIC_AUTHORIZATION_FAILED, "TOPIC_AUTHORIZATION_FAILED"
+                errors.append((topic.name, code, err))
+            elif topic.name in STATE.created:
+                code, err = TOPIC_ALREADY_EXISTS, "TOPIC_ALREADY_EXISTS"
                 errors.append((topic.name, code, err))
             else:
                 STATE.created.add(topic.name)
@@ -1164,3 +1177,38 @@ def test_seam_the_topics_the_leg_sends_on_are_the_ones_the_overlay_rows_declare(
 ):
     used = {PILOT_COMMAND_TOPIC, PILOT_TERMINAL_TOPIC, *EMISSION_TOPIC.values()}
     assert used == DECLARED_DRILL_TOPICS
+
+
+def test_seam_the_real_broker_leg_resolves_its_lane_with_the_host_bindings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The unit isolation strips the host's workspace binding; the leg has it only while it resolves its lane."""
+    install_fakes(monkeypatch)
+    name = "ONEX_WORKSPACE_CONFIG_ROOT"
+    monkeypatch.setitem(HOST_BINDINGS, name, "/host/config-root")
+    seen: list[str | None] = []
+
+    def resolve(_lane: str) -> tuple[None, None]:
+        seen.append(os.environ.get(name))
+        return (None, None)
+
+    monkeypatch.setattr(lane_credentials, "resolve_lane_binding", resolve)
+    assert os.environ.get(name) is None
+    asyncio.run(RedpandaChainBus().roundtrip(TOPIC, PAYLOAD))
+    assert seen == ["/host/config-root"]
+    assert os.environ.get(name) is None
+
+
+def test_golden_one_bus_sends_the_same_contract_topic_twice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A J15 chain carries two start events, and a mutation runs its control first: one bus, one topic, twice."""
+    install_fakes(monkeypatch)
+
+    async def twice() -> list[bytes]:
+        bus = RedpandaChainBus()
+        return [await bus.roundtrip(TOPIC, PAYLOAD) for _ in range(2)]
+
+    assert asyncio.run(twice()) == [PAYLOAD, PAYLOAD]
+    assert len(STATE.created) == 2
+    assert all(name.startswith(f"{TOPIC}.drill-") for name in STATE.created)

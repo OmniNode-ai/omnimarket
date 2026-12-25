@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: "1.0.0"
+ticket_id: OMN-28081
+title: "Retention archive root and disk-alarm volumes are store settings per host"
+summary: A host's retention archive root and the volumes its disk alarm watches lived only in local files (an environment file and a pinned overlay file), so adding a second disk to a lab host could not be done through the settings store. Both are now declared store settings, and the readers (the file retention pass, the host retention pass and the disk watermark) read the store's copy, or the host's snapshot of it, before the environment or the pinned file.
+delivers: [AC7]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28081-archive-root-and-volumes-settings
+    statement: The retention archive root and the disk alarm's hosts and volumes are store settings that their readers read first.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the retention reader resolves the archive root for a host from the store key archive_roots.{host} before the environment, and the key is declared and validated (absolute path) in the settings door -- falsifier: uv run pytest tests/unit/nodes/node_retention_cleanup -k archive_root_store -n 0 --no-cov -q fails when the store read is removed"
+      - id: AC2
+        statement: "AC2: the disk watermark reader takes its hosts and volumes from the store snapshot before the pinned bootstrap file, and the keys hosts, reading and hosts.{name}.volumes are declared in the settings door -- falsifier: uv run pytest tests/unit/nodes/node_lab_disk_watermark_effect -k store_first -n 0 --no-cov -q fails when the store read is removed"
+  - id: req-omn28081-refresh-reads-to-end
+    statement: The scheduled overlay refresh reads the snapshot topic to its end offset, takes a newer revision and says when it cannot.
+    acceptance:
+      - id: AC7
+        statement: "AC7: a lab host's scheduled overlay refresh replaces its local snapshot when the store holds a newer revision, and says so when it cannot -- falsifier: a test with a snapshot at revision N and a store at N+1 where the refresh keeps N or exits 0 without naming the overlay and both revisions; and on the lab host the ticket names, the scheduled disk reading names the volumes of the store's current revision"
+evidence_requirements:
+  - kind: tests
+    description: The reader tests and the settings door tests hold the store-first reads, the validation and the declarations; the declarations and the reads are absent at the merge base.
+    command: uv run pytest tests/unit/nodes/node_retention_cleanup tests/unit/nodes/node_lab_disk_watermark_effect tests/unit/nodes/node_overlay_setting_set/test_setting_set_archive_root_and_volumes_omn28081.py -q --no-cov -p no:cacheprovider
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28081-archive-root-store-first
+    description: The archive root of a host comes from the store row before the environment, a host with no row keeps the environment, and a relative path is refused; the added cases fail at the merge base.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_retention_cleanup/test_archive_root_store_omn28081.py tests/unit/nodes/node_overlay_setting_set/test_setting_set_archive_root_and_volumes_omn28081.py -q --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn28081-watermark-store-first
+    description: The disk watermark takes its hosts and volumes from the store snapshot before the pinned file and falls to the file when the store holds none; the added cases fail at the merge base.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_lab_disk_watermark_effect/test_watermark_store_first_omn28081.py -q --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn28081-refresh-reads-to-end
+    description: A snapshot at revision N and a store at N+1 leaves N+1 with both revisions named; an end that cannot be reached, or a newer revision that cannot be taken, exits non-zero naming the overlay and the revisions; the cases fail at the merge base.
+    source: manual
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_overlay_store/test_refresh_reads_to_end_omn28081.py -q --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn28081-integration-proof
+    description: The live settings store holds an archive root for a host that archives and the disk watermark's hosts with their watched volumes, so the retention pass and the watermark on a lab host read them from the host's snapshot; it reads the store, which a hosted runner cannot, so only the local Done gate runs it and it binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: onex settings get node_retention_cleanup archive_roots | grep -q '/archive'
+        cwd: .

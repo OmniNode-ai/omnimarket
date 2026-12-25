@@ -756,7 +756,7 @@ def test_the_verifier_runs_only_on_a_closable_ticket_and_within_its_budget(
     out = _run("dod_verify", ctx, ticket="OMN-777")
     assert out["status"] == "verified"
     assert out["total_checks"] == 2
-    monkeypatch.setattr(effects, "DOD_VERIFY_BUDGET", 1)
+    monkeypatch.setattr(effects, "_dod_verify_budget", lambda: 1)
     with pytest.raises(MorningToolRefusalError, match="budget"):
         _run("dod_verify", ctx, ticket="OMN-777")
 

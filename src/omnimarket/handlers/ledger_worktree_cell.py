@@ -27,6 +27,9 @@ Exempt from the two REQUIRED cells, as for the TERMINAL delegation cell: a row w
 identity is ``actor=script:*``, ``actor=launchd:*`` or ``model=none``. A script lane has no
 worktree of its own to dispose of. Such a row that does carry a cell is still judged.
 
+A row another host wrote (OMN-20275): the worktree is on that host's disk, so the judging host
+reads none of its own. Shape and the match with the CLAIM's spelling are judged; absence is not.
+
 THE HONEST LIMIT. This is shape plus one filesystem fact. ``removed:<path>`` while the path
 is absent proves the tree is gone; it does not prove it was archived first. That half is
 ``onex-lane-closeout``, which prints the cell only after it has archived, verified and
@@ -45,7 +48,7 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 
-from omnimarket.handlers.ledger_host_reads import host_reads_enabled
+from omnimarket.handlers.ledger_host_reads import worktree_disk_readable
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.handlers.overlay_keys import resolve_clone_home
 
@@ -258,8 +261,8 @@ def same_worktree(a: str, b: str, env: Mapping[str, str] | None = None) -> bool:
     """Whether two spellings name one worktree."""
     if a.rstrip("/") == b.rstrip("/"):
         return True
-    if not host_reads_enabled():
-        # A replay cannot place a path on the appending host's roots; the tree is what follows omni_worktrees.
+    if not worktree_disk_readable():
+        # A replay, or a row another host wrote, cannot be placed on this host's roots; the tree is what follows omni_worktrees.
         return _below_worktrees_dir(a) == _below_worktrees_dir(b) is not None
     first, why_a = resolve(a, env)
     second, why_b = resolve(b, env)
@@ -287,7 +290,7 @@ def disposition_refusal(
             f"TERMINAL worktree={disposition.kind}:{disposition.path} is not the worktree the "
             f"CLAIM it closes named ({claimed}) (OMN-20148)"
         )
-    if disposition.kind in {REMOVED, PINNED_REMOVED} and host_reads_enabled():
+    if disposition.kind in {REMOVED, PINNED_REMOVED} and worktree_disk_readable():
         present, why = exists(disposition.path, env)
         if why is not None:
             return f"TERMINAL says worktree={disposition.kind} but {why} (OMN-20148)"

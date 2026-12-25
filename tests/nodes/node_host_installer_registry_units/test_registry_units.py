@@ -95,6 +95,7 @@ def request(tmp_path: Path, **kw: Any) -> ModelRegistryUnitsRequest:
         "marketplace_root": str(tmp_path / "market"),
         "runtime_ssh_host": "lab-runtime",
         "ledger_host_name": "lab-ledger-host",
+        "landing_state_source": "lab-source:.local/state/omni/landing",
     }
     fields.update(kw)
     return ModelRegistryUnitsRequest(**fields)

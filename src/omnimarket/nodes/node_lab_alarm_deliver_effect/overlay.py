@@ -12,10 +12,17 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
 from omnimarket.models.alarm_post_policy import ModelAlarmPostPolicy
+from omnimarket.models.lab_alarm_delivery import PLACEMENT_OUTAGE_CONDITION
 
 NODE_NAME = "node_lab_alarm_deliver_effect"
 
@@ -95,6 +102,33 @@ class ModelOwnerRoute(BaseModel):
         return value
 
 
+class ModelPlacementOutageSettings(BaseModel):
+    """The bounds of the lab-wide placement outage and the lane start it triggers (OMN-27317)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: No successful placement inside this many seconds is one half of the outage.
+    placement_outage_window_seconds: int = Field(ge=1)
+    #: One error class refused at least this many times inside the window is the other half.
+    placement_outage_min_refusals: int = Field(ge=1)
+    #: The argv that starts the five whys lane, run without a shell; it returns once the lane is started.
+    #: ``{lane}``, ``{ticket}`` and ``{brief_path}`` are filled in.
+    five_whys_command: tuple[str, ...] = Field(min_length=1)
+    five_whys_ticket: str = Field(pattern=r"^OMN-\d+$")
+    five_whys_lane_prefix: str = Field(min_length=1)
+    #: The lane's brief; ``{subject}`` and ``{detail}`` are filled in.
+    five_whys_brief_template: str = Field(min_length=1)
+    five_whys_timeout_seconds: float = Field(gt=0)
+
+    @field_validator("five_whys_brief_template")
+    @classmethod
+    def _brief_placeholders(cls, value: str) -> str:
+        for name in ("{subject}", "{detail}"):
+            if name not in value:
+                raise ValueError(f"the brief template names no {name}")
+        return value
+
+
 class ModelDeliveryOverlay(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -105,6 +139,11 @@ class ModelDeliveryOverlay(BaseModel):
     #: Per-condition routes to an owner: one push notice and one MSG row addressed to the owner lane.
     #: Absent means no condition is routed, so an overlay written before the key existed still loads.
     owner_routes: dict[str, ModelOwnerRoute] = Field(default_factory=dict)
+    #: An episode still in ALARM this many minutes after its last post is posted and routed to its owner again,
+    #: naming how long it has been open. The value is the settings store's; absent means no episode repeats, so a
+    #: document written before the key existed still loads. A build older than the key refuses a document that
+    #: carries it, so it is written only after every reader of the document runs a build that knows it.
+    repeat_interval_minutes: int | None = Field(default=None, ge=1)
     #: Where the episodes (active subjects, last ledger row, rows still to write) are kept between ticks.
     state_path: str = Field(min_length=1)
     #: The post policy (OMN-24562): which messages post, once per condition, reminded and resolved. Absent means
@@ -113,6 +152,16 @@ class ModelDeliveryOverlay(BaseModel):
     #: Where the gate keeps its open episodes between runs; naming it turns the gate on. The policy is read from the
     #: settings store; ``post_policy`` above is only the bootstrap default for a store that holds none.
     post_policy_state_path: str = ""
+    #: The lab-wide placement outage. Absent means a request carrying placement attempts is a failed run.
+    placement_outage: ModelPlacementOutageSettings | None = None
+
+    @model_validator(mode="after")
+    def _one_push_per_outage(self) -> ModelDeliveryOverlay:
+        if self.placement_outage and PLACEMENT_OUTAGE_CONDITION in self.owner_routes:
+            raise ValueError(
+                f"{PLACEMENT_OUTAGE_CONDITION} takes no owner route: an owner route is a second push"
+            )
+        return self
 
 
 def load_overlay(environ: Mapping[str, str] | None = None) -> ModelDeliveryOverlay:
@@ -125,5 +174,6 @@ __all__ = [
     "ModelDeliveryOverlay",
     "ModelLedgerSettings",
     "ModelOwnerRoute",
+    "ModelPlacementOutageSettings",
     "load_overlay",
 ]

@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_pr_landing_worker_kill_effect
+version: 0.1.0
+description: Kills a landing fix worker and any stray tagged worker process through the process table of the host that started them, and records killed or error (OMN-27681).
+pack: operator_tooling
+node_role: effect
+display_name: PR Landing Worker Kill Effect
+omnibase_core_compat: '>=0.39.0,<1.0.0'
+entry_points:
+  onex.nodes:
+    node_pr_landing_worker_kill_effect: omnimarket.nodes.node_pr_landing_worker_kill_effect
+capabilities:
+  standalone: false
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: external_io
+dependencies:
+- pydantic>=2.0
+authors:
+- OmniNode Platform Team
+license: MIT
+tags:
+- effect
+- landing
+- worker

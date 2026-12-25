@@ -236,7 +236,8 @@ def test_unit_files_seam_reads_units_and_drop_ins_only(tmp_path: Path) -> None:
 def test_pre_commit_seam_h101_style_mac_row_declares_the_store_the_tool_writes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path.resolve()))
+    home = tmp_path.resolve()
+    monkeypatch.setenv("HOME", str(home))
     overlay = ModelHostRetentionOverlay.model_validate(
         yaml.safe_load((NODE_DIR / "overlay.example.yaml").read_text())
     )
@@ -244,11 +245,11 @@ def test_pre_commit_seam_h101_style_mac_row_declares_the_store_the_tool_writes(
 
     assert validate_declarations(mac, load_bounds()) == []
     store = next(age for age in mac.age_classes if age.kind == "pre_commit_store")
-    assert Path(store.root).name == "pre-commit"
+    # The folders pre-commit and uv use when no environment variable moves them.
+    assert Path(store.root) == home / ".cache" / "pre-commit"
     assert store.index_db is not None
-    assert Path(store.index_db).name == "db.db"
-    assert Path(store.index_db).parent == Path(store.root)
-    assert [Path(cache.path).name for cache in mac.uv_caches] == ["uv"]
+    assert Path(store.index_db) == home / ".cache" / "pre-commit" / "db.db"
+    assert [Path(cache.path) for cache in mac.uv_caches] == [home / ".cache" / "uv"]
 
 
 def test_pre_commit_seam_the_index_schema_the_port_writes_matches_the_tool(
@@ -699,11 +700,13 @@ def test_archive_seam_the_root_is_the_variable_the_cleanup_policy_names(
     name = load_file_policy().archive_root_env
     adapter = RetentionCleanupArchive()
     monkeypatch.delenv(name, raising=False)
-    assert adapter.root() is None, "no archive root is no archive: nothing is removed"
+    assert adapter.root("host-a") is None, (
+        "no archive root is no archive: nothing is removed"
+    )
     monkeypatch.setenv(name, str(tmp_path / "absent"))
-    assert adapter.root() is None, "a root that is not a folder is no archive"
+    assert adapter.root("host-a") is None, "a root that is not a folder is no archive"
     monkeypatch.setenv(name, str(tmp_path))
-    assert adapter.root() == tmp_path
+    assert adapter.root("host-a") == tmp_path
 
 
 def test_archive_seam_the_adapter_calls_an_entry_archivable_only_when_the_archive_code_copies_all_of_it(

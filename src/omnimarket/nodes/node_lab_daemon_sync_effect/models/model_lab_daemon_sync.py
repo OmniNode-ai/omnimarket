@@ -12,6 +12,9 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
+from omnimarket.handlers.handler_packaged_contract_loader import (
+    load_packaged_contract_section,
+)
 from omnimarket.models.model_host_layer import ModelLayerBounds
 from omnimarket.models.model_lab_daemon_drift import ModelLabDaemonDrift
 
@@ -258,7 +261,7 @@ class ModelDaemonDeclaration(BaseModel):
         min_length=1,
         description="The daemon's own installer, which converges it to the source branch tip.",
     )
-    installer_timeout_s: int = Field(default=1800, ge=1)
+    installer_timeout_s: int = Field(ge=1)
     locks: list[str] = Field(
         default_factory=list,
         description="Locks the installer takes itself; any held one skips this tick as busy.",
@@ -271,6 +274,25 @@ class ModelDaemonDeclaration(BaseModel):
             "does not have yet), not a refusal."
         ),
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _contract_installer_timeout(cls, data: object) -> object:
+        """An installer bound the overlay omits is the node contract's, by daemon name or else its one default."""
+        if not isinstance(data, dict) or "installer_timeout_s" in data:
+            return data
+        timeouts = load_packaged_contract_section(
+            "node_lab_daemon_sync_effect", "timeouts"
+        )
+        if not isinstance(timeouts, dict):
+            raise ValueError("the contract's timeouts section must be a mapping")
+        by_daemon = timeouts["installer_s_by_daemon"]
+        return {
+            **data,
+            "installer_timeout_s": by_daemon.get(
+                data.get("name"), timeouts["installer_s"]
+            ),
+        }
 
 
 class ModelCloneSet(BaseModel):
@@ -291,6 +313,19 @@ class ModelCloneSet(BaseModel):
         description='A host JSON file {"repos": [...]} naming more clones, such as private ones.',
     )
     timeout_s: int = Field(default=900, ge=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _contract_clone_url(cls, data: object) -> object:
+        """A clone URL template the overlay omits is built from the node contract's ``clone_defaults`` host and owner."""
+        if not isinstance(data, dict) or "url" in data:
+            return data
+        parts = load_packaged_contract_section(
+            "node_lab_daemon_sync_effect", "clone_defaults"
+        )
+        if not isinstance(parts, dict):
+            raise ValueError("the contract's clone_defaults must be a mapping")
+        return {**data, "url": f"https://{parts['host']}/{parts['owner']}/{{repo}}.git"}
 
 
 class ModelChoreDeclaration(BaseModel):

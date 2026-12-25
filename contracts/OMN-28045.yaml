@@ -1,0 +1,41 @@
+schema_version: 1.0.0
+ticket_id: OMN-28045
+title: The CI runner containers take their memory from a measured contract default, so a job is no longer OOM-killed at 6 GiB
+summary: The host drift check reads the live limits of a declared systemd unit against its merged unit file. A merged runner pool limit was not installed on one lab host for twelve hours, its jobs stalled on disk, and every check read the pool as healthy. The other criteria are delivered elsewhere.
+delivers:
+- AC8
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn28045-live-unit-limits
+  statement: A merged unit limit that a host does not run is reported as drift.
+  acceptance:
+  - id: AC8
+    statement: "AC8: the host drift check reports each limit of a declared unit whose live value is not the one its merged unit file declares, and an unread file or unit is an error, never in sync -- falsifier: uv run --frozen pytest tests/unit/nodes/node_host_drift_check_effect/test_unit_limits.py -q -n 0 --no-cov fails at the merge base and passes on the change"
+evidence_requirements:
+- kind: tests
+  description: The unit limit tests, one of which runs the measurement's own shell lines.
+  command: uv run --frozen pytest tests/unit/nodes/node_host_drift_check_effect -q -n 0 --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+- id: dod-omn28045-ac8-live-unit-limits
+  description: A merged limit of 36G over a live 20G is one finding per differing limit; equal limits are in sync; a limit the host does not report is drift; a file with no limit or no file is an error. The merge base has no such field and no such finding.
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_host_drift_check_effect/test_unit_limits.py -q -n 0 --no-cov
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28045-integration-proof
+  description: The pushed head ran the host drift check tests on a lab host, one of which runs the measurement's own shell lines under bash. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28045 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_host_drift_check_effect -q -n 0 --no-cov
+    cwd: ${OMNI_HOME}/omnimarket

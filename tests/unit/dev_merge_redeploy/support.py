@@ -12,8 +12,13 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
+from omnibase_core.enums.enum_consumer_group_purpose import EnumConsumerGroupPurpose
 from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory
+from omnibase_core.models.event_bus.model_event_message import ModelEventMessage
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
+from omnibase_core.protocols.event_bus.protocol_node_identity import (
+    ProtocolNodeIdentity,
+)
 
 from omnimarket.delegated_test_loop.lab_run_bus import (
     ProtocolBusMessage,
@@ -160,10 +165,26 @@ class Bus(EventBusInmemory):
         self.groups: list[tuple[str, str]] = []
 
     async def subscribe(
-        self, topic: str, on_message: Callable[[Any], Awaitable[None]], group_id: str
+        self,
+        topic: str,
+        node_identity: ProtocolNodeIdentity | None = None,
+        on_message: Callable[[ModelEventMessage], Awaitable[None]] | None = None,
+        *,
+        group_id: str | None = None,
+        purpose: EnumConsumerGroupPurpose = EnumConsumerGroupPurpose.CONSUME,
+        required_for_readiness: bool = False,
     ) -> Callable[[], Awaitable[None]]:
-        self.groups.append((topic, group_id))
-        return await super().subscribe(topic, on_message=on_message, group_id=group_id)
+        unsubscribe = await super().subscribe(
+            topic,
+            node_identity=node_identity,
+            on_message=on_message,
+            group_id=group_id,
+            purpose=purpose,
+            required_for_readiness=required_for_readiness,
+        )
+        if group_id is not None:
+            self.groups.append((topic, group_id))
+        return unsubscribe
 
     async def publish(
         self, topic: str, key: bytes | None, value: bytes, *a: Any, **k: Any
@@ -210,7 +231,7 @@ class Rig:
             async def on(message: ProtocolBusMessage) -> None:
                 self.produced.append((topic, json.loads(message.value)["payload"]))
 
-            await self.bus.subscribe(topic, on, f"recorder-{topic}")
+            await self.bus.subscribe(topic, on_message=on, group_id=f"recorder-{topic}")
 
         await record(self.topics.start_command)
         await record(self.topics.receipt)

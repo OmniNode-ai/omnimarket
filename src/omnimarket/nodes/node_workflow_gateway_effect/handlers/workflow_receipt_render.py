@@ -15,6 +15,7 @@ from omnibase_core.models.delegation.wire.model_quality_gate import (
 from omnimarket.models.delegation.wire.model_tests_outcome import (
     tests_outcome_from_rules,
 )
+from omnimarket.models.model_tenant_machine_model import OWN_MACHINE_ROUTE
 from omnimarket.nodes.node_workflow_gateway_effect.models.model_workflow_envelope import (
     ModelWorkflowReceipt,
 )
@@ -124,6 +125,7 @@ def render_workflow_receipt(
             json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
         ).hexdigest()
 
+    own_machine = row.status == "completed" and row.terminal_route == OWN_MACHINE_ROUTE
     return ModelWorkflowReceipt(
         workflow_id=row.workflow_id,
         tenant_id=row.tenant_id,
@@ -137,6 +139,8 @@ def render_workflow_receipt(
         terminal_latency_ms=row.terminal_latency_ms,
         route=row.terminal_route,
         provider=row.terminal_provider,
+        answering_backend="customer_local" if own_machine else None,
+        target_runtime_id=row.terminal_provider if own_machine else None,
         credential_source=row.terminal_credential_source,
         prompt_tokens=row.terminal_prompt_tokens,
         completion_tokens=row.terminal_completion_tokens,

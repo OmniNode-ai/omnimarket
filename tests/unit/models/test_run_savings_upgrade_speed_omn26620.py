@@ -59,6 +59,8 @@ def _runs(count: int) -> list[dict[str, object]]:
         "routed_model": None,
         "cost_tier_name": "cheap_cloud",
         "cost_tier_type": "",
+        # OMN-27474 AC36: no recorded cost source, as on a store from before it.
+        "cost_measurement_source": None,
     }
     return [
         {**base, **kinds[at % len(kinds)], "correlation_id": f"run-{at}"}

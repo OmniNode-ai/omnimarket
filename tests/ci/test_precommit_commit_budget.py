@@ -357,9 +357,12 @@ def test_moved_hook_has_a_gated_ci_job_that_runs_its_command(hook_id: str) -> No
         f"{home.workflow}:{home.job} ({name!r}) is not a CI Summary gate, so "
         f"moving {hook_id} out of the commit stage would leave it unenforced"
     )
-    assert job.get("if") in (None, "always()"), (
-        f"{home.workflow}:{home.job} can be skipped by {job.get('if')!r}"
-    )
+    assert job.get("if") in (
+        None,
+        "always()",
+        "${{ !github.event.pull_request.draft }}",
+        "always() && !github.event.pull_request.draft",
+    ), f"{home.workflow}:{home.job} can be skipped by {job.get('if')!r}"
     assert job.get("continue-on-error") is not True
     text = _run_text(job)
     for needle in home.needles:

@@ -23,6 +23,7 @@ from typing import Any, Final
 
 from omnibase_core.types import JsonType
 
+from omnimarket.handlers.overlay_store.setting_paths import paths_outside
 from omnimarket.handlers.overlay_store.store_operator_values import (
     keep_operator_values,
 )
@@ -185,12 +186,8 @@ class PostgresOverlayStore:
             )
         new_revision = revision + 1
         held = await conn.fetchrow(_READ_HELD, write.overlay_id)
-        paths = sorted(
-            {
-                *_held_paths(held),
-                *write.operator_paths,
-            }
-        )
+        before = [*_held_paths(held), *write.operator_paths]
+        paths = paths_outside(before, write.removed_paths)
         await self._put_version(conn, write, new_revision, paths)
         await conn.execute(
             _INSERT_WRITE, write_id, write.overlay_id, new_revision, revision
@@ -209,7 +206,11 @@ class PostgresOverlayStore:
             _UPSERT_PROVENANCE,
             write.overlay_id,
             audit.setting_path,
-            EnumOverlayValueSource.OPERATOR.value,
+            (
+                EnumOverlayValueSource.REMOVED
+                if audit.removed
+                else EnumOverlayValueSource.OPERATOR
+            ).value,
             audit.actor,
             new_revision,
             write_id,

@@ -1,0 +1,56 @@
+{
+  "workflow_id": "onex-prove-running-hourly-2026-12-20T03:00:00Z",
+  "status": "TIMED_OUT",
+  "events": [
+    {
+      "id": 1,
+      "type": "WORKFLOW_EXECUTION_STARTED",
+      "time": "2026-12-20T03:00:00.186351Z",
+      "workflow_type": "ProveRunningBatchWorkflow",
+      "task_queue": "onex-prove-running",
+      "execution_timeout_seconds": 3240
+    },
+    {
+      "id": 2,
+      "type": "WORKFLOW_TASK_SCHEDULED",
+      "time": "2026-12-20T03:00:00.186572Z"
+    },
+    {
+      "id": 3,
+      "type": "WORKFLOW_TASK_STARTED",
+      "time": "2026-12-20T03:00:00.209631Z"
+    },
+    {
+      "id": 4,
+      "type": "WORKFLOW_TASK_COMPLETED",
+      "time": "2026-12-20T03:00:00.375762Z"
+    },
+    {
+      "id": 5,
+      "type": "ACTIVITY_TASK_SCHEDULED",
+      "time": "2026-12-20T03:00:00.375903Z",
+      "activity_type": "prove_running_batch_step",
+      "task_queue": "onex-prove-running",
+      "schedule_to_start_seconds": 600,
+      "schedule_to_close_seconds": 3240,
+      "start_to_close_seconds": 1800,
+      "maximum_attempts": 3
+    },
+    {
+      "id": 6,
+      "type": "WORKFLOW_EXECUTION_TIMED_OUT",
+      "time": "2026-12-20T03:54:00.188751Z"
+    }
+  ],
+  "pending_activities_at_close": [
+    {
+      "activity_type": "prove_running_batch_step",
+      "state": 2,
+      "attempt": 2,
+      "maximum_attempts": 3,
+      "last_failure": "activity StartToClose timeout",
+      "last_started": "2026-12-20T03:30:01Z",
+      "last_heartbeat": "2026-12-20T03:53:31Z"
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: 1.0.0
+ticket_id: OMN-27611
+title: "One pinned code graph reading gives typed seam and debt claims with the unknowns apart"
+summary: "node_enola_graph_effect runs the pinned Enola release on a copy of one commit with no network and returns typed findings and unknowns. AC1 to AC3 belong to the ticket's offline trial and are not delivered here."
+delivers: [AC4, AC5, AC6]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-pinned-closed-reading
+    statement: The graph is made by the pinned build with no network, and what it cannot settle is never reported as a finding.
+    acceptance:
+      - id: AC4
+        statement: "AC4: node_enola_graph_effect runs one pinned Enola release only after its digest and extractor match, on a copy of one commit, with no network, an empty home of its own and declared limits, and refuses anything else -- falsifier: uv run pytest tests/test_node_enola_graph_effect.py -q --no-cov fails at the merge base, where there is no node"
+      - id: AC5
+        statement: "AC5: the node returns typed findings with a place and a line for gone contract handlers, handlers with no contract or test, unused code, unknown dispatch targets and calls a changed signature breaks, and lists every claim the graph cannot settle apart, with the reason -- falsifier: uv run pytest tests/test_node_enola_graph_effect.py -q --no-cov fails when a re-exported handler or a name another repository mentions is reported as a finding"
+      - id: AC6
+        statement: "AC6: integrated: at the pushed sha the node cases pass on a lab host through the lab work unit -- falsifier: onex lab-work run --bus-lane dev --kind test -- uv run --frozen pytest tests/test_node_enola_graph_effect.py -q --no-cov exits non-zero on the lab host"
+evidence_requirements:
+  - kind: tests
+    description: The node cases pass at the pushed head.
+    command: uv run pytest tests/test_node_enola_graph_effect.py -q --no-cov -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27611-graph-cases
+    description: "AC4, AC5 and AC6 (AC6 also runs on a lab host in the item below): the pin, closed network, refusal, finding, unknown and signature cases on output the pinned release wrote."
+    source: manual
+    binds_ac: [AC4, AC5, AC6]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/test_node_enola_graph_effect.py -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
+  - id: dod-omn27611-integration-proof
+    description: "AC6: on a lab host, at the pushed sha, the node cases run through the lab work unit."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27611 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_node_enola_graph_effect.py -q --no-cov
+        cwd: .

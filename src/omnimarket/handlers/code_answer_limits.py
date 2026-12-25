@@ -1,0 +1,73 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""Read one model's code answer limit from the settings store (OMN-28244).
+
+The limit lives only in the store: no contract and no code holds a value. A reading that cannot get one says the limit is
+unknown and why; it never yields a number, so a job is never said to fit on it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import TYPE_CHECKING
+
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
+)
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    NodeOverlayError,
+    NodeOverlayNotFoundError,
+    NodeOverlayStoreUnansweredError,
+)
+from omnimarket.models.model_code_job import (
+    EnumCodeLimitState,
+    ModelCodeAnswerLimits,
+    ModelCodeLimitReading,
+)
+
+if TYPE_CHECKING:
+    from omnibase_spi.protocols.storage import ProtocolOverlayStore
+
+#: The settings store record that holds the limits, per served model.
+CODE_ANSWER_LIMITS_OVERLAY_ID = "code_answer_size_limits"
+
+
+def _unknown(model: str, reason: str) -> ModelCodeLimitReading:
+    return ModelCodeLimitReading(
+        state=EnumCodeLimitState.UNKNOWN, model=model, reason=reason
+    )
+
+
+def read_code_answer_limit(
+    model: str,
+    environ: Mapping[str, str] | None = None,
+    *,
+    store: ProtocolOverlayStore | None = None,
+) -> ModelCodeLimitReading:
+    """The stored limit of ``model``, or an unknown reading that names why."""
+    if not model:
+        return _unknown(model, "model_not_declared")
+    try:
+        document = load_store_setting(
+            CODE_ANSWER_LIMITS_OVERLAY_ID,
+            ModelCodeAnswerLimits,
+            environ,
+            store=store,
+        )
+    except NodeOverlayNotFoundError:
+        return _unknown(model, "no_record")
+    except NodeOverlayStoreUnansweredError:
+        return _unknown(model, "store_unanswered")
+    except NodeOverlayError:
+        return _unknown(model, "record_invalid")
+    for entry in document.limits:
+        if entry.model == model:
+            return ModelCodeLimitReading(
+                state=EnumCodeLimitState.STORED,
+                model=model,
+                expected_answer_tokens=entry.expected_answer_tokens,
+            )
+    return _unknown(model, "no_limit_for_model")
+
+
+__all__ = ["CODE_ANSWER_LIMITS_OVERLAY_ID", "read_code_answer_limit"]

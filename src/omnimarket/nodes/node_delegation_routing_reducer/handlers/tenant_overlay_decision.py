@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from uuid import UUID
 
 from omnibase_core.models.delegation.wire import ModelDelegationRequest
@@ -64,7 +63,6 @@ def build_tenant_overlay_decision(
     system_prompt: str,
     backend_id: UUID,
     size_band: ModelSizeBand | None = None,
-    tenant_served_models: Sequence[str] = (),
 ) -> ModelRoutingDecision:
     """Build a ``ModelRoutingDecision`` directly from a tenant overlay row.
 
@@ -97,18 +95,6 @@ def build_tenant_overlay_decision(
     correct answer scoring 1.000 against a 0.800 bar was still terminalized
     ``failed`` (live workflows 40ac8467 and 5ad9b033, 2026-09-07).
     """
-    # OMN-27803 AC6: a tenant whose connected machine serves a model of its own
-    # is routed to that model; the stored key's list follows it. With no served
-    # model the overlay's provider model is selected exactly as before.
-    selected_model = tenant_served_models[0] if tenant_served_models else None
-    if selected_model is None:
-        selected_model = overlay.model_name
-        model_candidates = overlay.models
-    else:
-        model_candidates = (
-            selected_model,
-            *(m for m in overlay.models if m != selected_model),
-        )
     provider = (overlay.provider or "").strip()
     if not provider:
         context = ModelInfraErrorContext.with_correlation(
@@ -132,8 +118,8 @@ def build_tenant_overlay_decision(
     return ModelRoutingDecision(
         correlation_id=request.correlation_id,
         task_type=task_type,
-        selected_model=selected_model,
-        model_candidates=model_candidates,
+        selected_model=overlay.model_name,
+        model_candidates=overlay.models,
         # Namespaced by tenant_id so two tenants' overlay rows that happen to
         # name the same backend_id string never collide on the derived UUID
         # (_backend_id_for_ref hashes the supplied reference alone).

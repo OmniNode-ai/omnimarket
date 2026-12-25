@@ -39,6 +39,9 @@ import yaml
 from omnibase_core.enums.enum_agent_task_lifecycle_type import (
     EnumAgentTaskLifecycleType,
 )
+from omnibase_core.enums.enum_delegation_failure_class import (
+    EnumDelegationFailureClass as CoreDelegationFailureClass,
+)
 from omnibase_core.enums.enum_tier_cost_type import EnumTierCostType
 from omnibase_core.models.contracts.subcontracts.model_fsm_state_transition import (
     ModelFSMStateTransition,
@@ -133,6 +136,16 @@ from omnimarket.events.provider_quota import (
     EnumProviderQuotaSource,
     ModelProviderQuotaObserved,
 )
+from omnimarket.handlers.delegation_sampling_reader import (
+    read_model_sampling_settings,
+)
+from omnimarket.handlers.delegation_thinking_control import (
+    REASONING_ONLY_TRUNCATION_ERROR_MESSAGE,
+    SELF_SERVED_TIER,
+    apply_class_sampling,
+    thinking_is_off,
+    with_thinking_off,
+)
 from omnimarket.handlers.hosted_model_retry import next_customer_retry
 from omnimarket.handlers.routing.backend_placement import (
     load_bound_bifrost_placements,
@@ -165,6 +178,7 @@ from omnimarket.inference.protocol_config import (
 from omnimarket.inference.provider_finish_reason import (
     TRUNCATED_RESPONSE_FAILURE_MARKER,
     TRUNCATION_CHECK_NAME,
+    parse_finish_reason,
 )
 from omnimarket.inference.provider_quota_observation import (
     build_quota_observation,
@@ -211,6 +225,10 @@ from omnimarket.models.delegation.wire.model_named_test_run_request import (
     ModelNamedTestRunResult,
     ModelNamedTestSpec,
 )
+from omnimarket.models.model_own_machine import (
+    ERROR_OFFLINE,
+)
+from omnimarket.models.model_tenant_machine_model import OWN_MACHINE_ROUTE
 from omnimarket.models.model_tenant_routing_overlay_backend import (
     TENANT_OVERLAY_TIER_NAME,
 )
@@ -289,6 +307,7 @@ from omnimarket.nodes.node_delegation_orchestrator.quality_bar_authority import 
     is_quality_accepted,
     resolve_required_bar_authority,
     with_executed_check_verdict,
+    zero_refused_score_at_bar,
 )
 from omnimarket.nodes.node_delegation_orchestrator.run_steps import (
     run_steps_for_terminal,
@@ -316,6 +335,9 @@ from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegatio
 )
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decision import (
     ModelRoutingDecision,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.customer_reserved_slots import (
+    is_self_hosted_endpoint,
 )
 from omnimarket.pricing import (
     ModelActualCostMeasurement,
@@ -749,6 +771,20 @@ def _attempt_customer_key_ref(
     return ref if is_tenant_credential_ref(ref) else None
 
 
+def _attempt_finish_reason(
+    result: ModelQualityGateResult, workflow: DelegationWorkflowState
+) -> EnumProviderFinishReason:
+    """The finish reason an attempt records: the gate's, else the model-call step's.
+
+    OMN-27474 AC39. On the bus path the gate is told no finish reason (its verdict says
+    ABSENT), while the model-call step read the provider's. A reason the gate was told
+    always wins; ABSENT from both stays ABSENT, never a guessed "stop".
+    """
+    if result.finish_reason is not EnumProviderFinishReason.ABSENT:
+        return result.finish_reason
+    return workflow.inference_finish_reason
+
+
 def _record_inference_response(
     workflow: DelegationWorkflowState,
     response: ModelInferenceResponseData,
@@ -792,6 +828,10 @@ def _record_inference_response(
     workflow.inference_credential_source = getattr(response, "credential_source", None)
     workflow.inference_provider_reported_cost_usd = getattr(
         response, "provider_reported_cost_usd", None
+    )
+    # OMN-27474 AC39: absent on an omnibase_core that does not carry it (ABSENT, unchanged).
+    workflow.inference_finish_reason = parse_finish_reason(
+        getattr(response, "finish_reason", None)
     )
     workflow.response_contract_evidence = response.response_contract_evidence
 
@@ -940,12 +980,19 @@ def _finish_reason_of_failed_call(
 _CREDENTIAL_UNRESOLVED_ERROR_CODE = "ONEX_MARKET_EFFECT_CREDENTIAL_UNRESOLVED"
 
 
-def _inference_error_failure_class(error_message: str) -> EnumDelegationFailureClass:
+def _inference_error_failure_class(
+    error_message: str, *, typed: CoreDelegationFailureClass | None = None
+) -> EnumDelegationFailureClass:
     """Classify a retryable inference error into a failure class for the escalation
     event (OMN-13140). The classification is derived from the error text the
     inference effect raised — never a blanket UNKNOWN — so the emitted
     ModelLlmDelegationEscalationTriggeredEvent carries an honest failure_class.
+
+    OMN-20612: ``typed`` is the class the effect put on the inference response;
+    when present it is the answer. The message is not searched for a billing class.
     """
+    if typed is not None:
+        return EnumDelegationFailureClass(typed.value)
     provider_class = provider_failure_class_from_error_message(error_message)
     if provider_class is not None:
         return provider_class
@@ -959,10 +1006,8 @@ def _inference_error_failure_class(error_message: str) -> EnumDelegationFailureC
         return EnumDelegationFailureClass.PROVIDER_CREDENTIAL_MISSING
     # OMN-20157: a typed provider refusal about the account or the model leads
     # its message with the class value (``describe_provider_refusal``), and is
-    # matched before every generic marker below, since a billing or not-found
+    # matched before every generic marker below, since a refusal or not-found
     # sentence can contain "unavailable" or a status number.
-    if EnumDelegationFailureClass.PROVIDER_BILLING.value in normalized:
-        return EnumDelegationFailureClass.PROVIDER_BILLING
     if EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED.value in normalized:
         return EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED
     if EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND.value in normalized:
@@ -985,6 +1030,9 @@ def _inference_error_failure_class(error_message: str) -> EnumDelegationFailureC
     # credential through the generic marker below.
     if "provider http 503" in normalized:
         return EnumDelegationFailureClass.MODEL_UNAVAILABLE
+    # OMN-28107: the tenant's own machine is no longer attached.
+    if ERROR_OFFLINE in normalized:
+        return EnumDelegationFailureClass.MODEL_UNAVAILABLE
     # OMN-16419: matched first — the fail-closed model-attribution guard's
     # error text embeds this literal marker (HandlerLlmDelegationCall,
     # node_llm_delegation_call_effect) — before the generic markers below,
@@ -992,6 +1040,9 @@ def _inference_error_failure_class(error_message: str) -> EnumDelegationFailureC
     # "unavailable"/"connection" style substrings.
     if "model_attribution_mismatch" in normalized:
         return EnumDelegationFailureClass.MODEL_ATTRIBUTION_MISMATCH
+    # Match the call effect's class for an unusable provider response shape.
+    if any(marker in normalized for marker in _EMPTY_INFERENCE_RESPONSE_MARKERS):
+        return EnumDelegationFailureClass.INVALID_JSON
     if TRUNCATED_RESPONSE_FAILURE_MARKER in normalized or "truncat" in normalized:
         return EnumDelegationFailureClass.CONTEXT_TOO_LARGE
     if "timed out" in normalized or "timeout" in normalized:
@@ -1315,6 +1366,9 @@ def expected_credential_source_for(
     credential is correct, and saying so positively is what distinguishes it
     from a producer that predates this field and makes no claim.
     """
+    # OMN-28107: the tenant's own machine takes no credential from the platform.
+    if decision.route == OWN_MACHINE_ROUTE:
+        return EnumCredentialSource.NONE
     # OMN-26365: the house tenant's own overlay row is not a customer route; the
     # reducer stamps its owner as ``cost_tier`` and it falls to the reference check.
     if (
@@ -1478,6 +1532,32 @@ def _provider_max_tokens(
     if request_max_tokens != _UNSET_REQUEST_MAX_TOKENS:
         return min(request_max_tokens, backend_ceiling)
     return backend_ceiling
+
+
+def _apply_attempt_thinking_settings(
+    workflow: DelegationWorkflowState,
+    provider_request_options: dict[str, Any],
+    prompt: str,
+    model: str,
+) -> tuple[dict[str, Any], str]:
+    """The settings store's values for this task class on this model, over the profile's (OMN-28277).
+
+    Only an entry scoped to the model is read, so nothing reaches a provider no
+    entry names. After the thinking-off re-ask every later call of the run keeps
+    thinking off.
+    """
+    assert workflow.request is not None
+    scoped = read_model_sampling_settings(
+        workflow.request.task_type, model, class_wide=False, files=False
+    )
+    if scoped is not None:
+        provider_request_options, prompt = apply_class_sampling(
+            provider_request_options, prompt, scoped
+        )
+    if workflow.thinking_off_retry:
+        provider_request_options = with_thinking_off(provider_request_options)
+    workflow.sent_thinking_off = thinking_is_off(provider_request_options)
+    return provider_request_options, prompt
 
 
 def _build_model_inference_intent(
@@ -1659,9 +1739,13 @@ def _outbound_user_prompt(
         # OMN-19432: a class that declares ``prompt_shape: facts_first`` states
         # the facts computed from the prompt before it; the prompt follows
         # unchanged, and a class that declares nothing gets it byte-identical.
-        prompt=state_prompt_for_task_class(
-            prompt=_prompt_with_context_pack(workflow.request, prompt),
-            task_class=workflow.request.task_type,
+        # OMN-21119: the facts are the caller's prompt's alone and follow the
+        # pack, so nothing per-request precedes the pack's stable blocks.
+        prompt=_prompt_with_context_pack(
+            workflow.request,
+            state_prompt_for_task_class(
+                prompt=prompt, task_class=workflow.request.task_type
+            ),
         ),
         acceptance_directives=acceptance,
         text_shape_instruction=text_shape_instruction,
@@ -1759,6 +1843,12 @@ def _evaluate_compliance(
         ),
         model=workflow.routing_decision.selected_model,
         task_type=workflow.request.task_type,
+    )
+    provider_request_options, prompt = _apply_attempt_thinking_settings(
+        workflow,
+        provider_request_options,
+        prompt,
+        workflow.routing_decision.selected_model,
     )
     return [
         _build_model_inference_intent(
@@ -2467,6 +2557,9 @@ def _unconstructible_terminal(
     return ModelDelegationFailed(
         correlation_id=inputs.correlation_id,
         task_type=inputs.task_type,
+        # OMN-22221: attribution is not optional evidence. The projection writer
+        # refuses a terminal with no tenant (OMN-20651).
+        tenant_id=inputs.tenant_id,
         model_used=inputs.model_used,
         endpoint_url=inputs.endpoint_url,
         content=inputs.content,
@@ -2700,6 +2793,9 @@ class DelegationWorkflowState:
     # OMN-27474 r6: the charge the provider stated for the recorded call (OpenRouter usage.cost);
     # None when it stated none. Cleared with the rest of the inference state.
     inference_provider_reported_cost_usd: Decimal | None = None
+    # OMN-27474 AC39: why the provider stopped on the recorded call, as the model-call step
+    # reported it; ABSENT when it reported none. Cleared with the rest of the inference state.
+    inference_finish_reason: EnumProviderFinishReason = EnumProviderFinishReason.ABSENT
     # OMN-13644: context-pack hash captured ONCE at request acceptance so it
     # persists onto EVERY terminal (COMPLETED and FAILED/ESCALATED) — escalation
     # re-routing or prompt-text loss between attempts must NOT drop it. Reading it
@@ -2872,6 +2968,10 @@ class DelegationWorkflowState:
     # OMN-26566: True once a call under the caller's output cut ended
     # ``finish_reason=length`` and the run re-asked with the route's ceiling.
     output_budget_lifted: bool = False
+    # OMN-28277: whether the last dispatched call had thinking off, and whether the
+    # one thinking-off re-ask of a reply with no answer text has been spent.
+    sent_thinking_off: bool = False
+    thinking_off_retry: bool = False
     customer_route_retry_backend_ref: str | None = None
     # OMN-14058 (OPERATOR-ACCEPTED INTERIM): resolved ONCE in
     # handle_delegation_request and carried onto every TerminalEmissionInputs
@@ -3033,6 +3133,21 @@ class HandlerDelegationWorkflow:
             return None
         started_at = datetime.fromtimestamp(workflow.started_at_ns / 1e9, UTC)
         return started_at, str(workflow.request.task_type)
+
+    def recorded_route_candidates(self, correlation_id: UUID) -> tuple[str, ...]:
+        """The models this delegation's route chose from, in the route's order.
+
+        OMN-27474 AC39. An own-key route names its key's ordered models
+        (``model_candidates``); a route that names none, or a correlation this
+        process does not hold, gives none. Never derived from anything else.
+        """
+        workflow = self._workflows.get(correlation_id)
+        if workflow is None:
+            return ()
+        decision = workflow.routing_decision or workflow.last_served_routing_decision
+        if decision is None:
+            return ()
+        return tuple(decision.model_candidates)
 
     def recorded_tenant_id(self, correlation_id: UUID) -> str | None:
         """Return the tenant this delegation recorded, for the ENVELOPE stamp.
@@ -3545,6 +3660,9 @@ class HandlerDelegationWorkflow:
             model=decision.selected_model,
             task_type=workflow.request.task_type,
         )
+        provider_request_options, prompt = _apply_attempt_thinking_settings(
+            workflow, provider_request_options, prompt, decision.selected_model
+        )
         return [
             _build_model_inference_intent(
                 base_url=decision.endpoint_url,
@@ -3975,7 +4093,7 @@ class HandlerDelegationWorkflow:
                     http_status=parsed.http_status,
                     provider_code=verdict.provider_code if verdict else None,
                     failure_class=_inference_error_failure_class(
-                        response.error_message
+                        response.error_message, typed=response.failure_class
                     ).value,
                 )
             else:
@@ -4117,7 +4235,9 @@ class HandlerDelegationWorkflow:
             # time.time_ns()) — see the field docstring above.
             elapsed_ms = (time.time_ns() - workflow.started_at_ns) // 1_000_000
             model_used = response.model_used or workflow.routing_decision.selected_model
-            failure_class = _inference_error_failure_class(response.error_message)
+            failure_class = _inference_error_failure_class(
+                response.error_message, typed=response.failure_class
+            )
             # OMN-25506: a customer's own key the provider refused states the
             # typed refusal, never the provider's sentence, on every record.
             key_refused = _is_customer_key_refused(workflow, failure_class)
@@ -4159,7 +4279,12 @@ class HandlerDelegationWorkflow:
                 completion_tokens=response.completion_tokens,
             )
 
-            error_retryable = _should_escalate_inference_error(response.error_message)
+            # OMN-28107: a request that failed on the tenant's own machine ends
+            # with the named error; no other machine, provider or tier gets it.
+            own_machine = workflow.routing_decision.route == OWN_MACHINE_ROUTE
+            error_retryable = not own_machine and _should_escalate_inference_error(
+                response.error_message
+            )
 
             lifted_intents = self._maybe_lift_output_budget(
                 workflow,
@@ -4259,6 +4384,8 @@ class HandlerDelegationWorkflow:
                 non_retryable_reason=(
                     _PROVIDER_KEY_REJECTED_REASON
                     if key_refused
+                    else response.error_message
+                    if own_machine
                     else "non_retryable_inference_response"
                 ),
                 task_type=error_task_type,
@@ -4300,6 +4427,7 @@ class HandlerDelegationWorkflow:
                 workflow.inference_content = None
                 workflow.inference_model_used = None
                 workflow.inference_provider_reported_cost_usd = None
+                workflow.inference_finish_reason = EnumProviderFinishReason.ABSENT
                 workflow.inference_intent_in_flight = False
                 workflow.routing_decision = None
 
@@ -4315,6 +4443,18 @@ class HandlerDelegationWorkflow:
                     ),
                     escalation_event,
                 ]
+
+            # OMN-28277: no other rung is left, and this one returned no answer
+            # text for the output it spent. Ask it once more with thinking off.
+            thinking_off_intents = self._maybe_retry_thinking_off(
+                workflow,
+                response.error_message,
+                attempt_cost_usd,
+                prompt_tokens=response.prompt_tokens,
+                completion_tokens=response.completion_tokens,
+            )
+            if thinking_off_intents is not None:
+                return thinking_off_intents
 
             # No escalation possible: terminal FAILED.
             self._settle_final_rung_as_terminate(workflow)
@@ -4923,6 +5063,13 @@ class HandlerDelegationWorkflow:
             required_bar_authority,
             declared_deterministic=declared_deterministic,
         )
+        # OMN-19016: applied after ``score_below_required_bar`` is read, so the
+        # recorded reason still names the refusal and not the bar.
+        result = zero_refused_score_at_bar(
+            result, required_bar_authority, accepted=quality_accepted
+        )
+        workflow.gate_result = result
+        actual_score = result.quality_score
         # OMN-16932: the same booleans, as a typed decision + reason that is
         # recorded rather than inferred. Derived here so the ACCEPT and CLIMB
         # branches below cannot disagree about what was decided.
@@ -5028,8 +5175,9 @@ class HandlerDelegationWorkflow:
                     acceptance_reason=acceptance_reason,
                     attempted_at=datetime.now(UTC),
                     routing_decision_id=(workflow.routing_decision.selected_backend_id),
-                    # OMN-19436: what the gate was told about this response.
-                    finish_reason=result.finish_reason,
+                    # OMN-19436: what the gate was told about this response;
+                    # OMN-27474 AC39: else what the model-call step reported.
+                    finish_reason=_attempt_finish_reason(result, workflow),
                     reasoning_preamble_rule=result.reasoning_preamble_rule or None,
                     rubric_verdict=rubric_verdict,
                 ),
@@ -5114,8 +5262,9 @@ class HandlerDelegationWorkflow:
                 if hasattr(result, "evaluated_at") and result.evaluated_at is not None
                 else datetime.now(UTC),
                 routing_decision_id=workflow.routing_decision.selected_backend_id,
-                # OMN-19436: what the gate was told about this response.
-                finish_reason=result.finish_reason,
+                # OMN-19436: what the gate was told about this response;
+                # OMN-27474 AC39: else what the model-call step reported.
+                finish_reason=_attempt_finish_reason(result, workflow),
                 reasoning_preamble_rule=result.reasoning_preamble_rule or None,
                 rubric_verdict=rubric_verdict,
                 failure_class=(
@@ -5258,6 +5407,7 @@ class HandlerDelegationWorkflow:
             workflow.inference_content = None
             workflow.inference_model_used = None
             workflow.inference_provider_reported_cost_usd = None
+            workflow.inference_finish_reason = EnumProviderFinishReason.ABSENT
             workflow.inference_intent_in_flight = False
             workflow.routing_decision = None
 
@@ -5419,6 +5569,7 @@ class HandlerDelegationWorkflow:
         workflow.inference_content = None
         workflow.inference_model_used = None
         workflow.inference_provider_reported_cost_usd = None
+        workflow.inference_finish_reason = EnumProviderFinishReason.ABSENT
         workflow.inference_intent_in_flight = False
         workflow.routing_decision = None
         self._advance(workflow, EnumDelegationState.ROUTED)
@@ -5475,6 +5626,52 @@ class HandlerDelegationWorkflow:
         workflow.inference_content = None
         workflow.inference_model_used = None
         workflow.inference_provider_reported_cost_usd = None
+        workflow.inference_finish_reason = EnumProviderFinishReason.ABSENT
+        workflow.inference_intent_in_flight = False
+        workflow.routing_decision = None
+        self._advance(workflow, EnumDelegationState.ROUTED)
+        return list(self.handle_routing_decision(decision))
+
+    def _maybe_retry_thinking_off(
+        self,
+        workflow: DelegationWorkflowState,
+        error_message: str,
+        attempt_cost_usd: float,
+        *,
+        prompt_tokens: int,
+        completion_tokens: int,
+    ) -> list[BaseModel] | None:
+        """Re-ask a self-served model once with thinking off after a reply with no answer.
+
+        OMN-28277. A reply cut at the output cap with no answer text, or an empty
+        one the provider billed output tokens for, spent its budget thinking.
+        Only the operator's own servers take the switch this sends, and a call
+        already sent with thinking off has nothing left to change.
+        """
+        decision = workflow.routing_decision
+        spent_thinking = REASONING_ONLY_TRUNCATION_ERROR_MESSAGE in error_message or (
+            "empty message content" in error_message and completion_tokens > 0
+        )
+        if (
+            workflow.thinking_off_retry
+            or workflow.sent_thinking_off
+            or decision is None
+            or not spent_thinking
+            or decision.tier_name != SELF_SERVED_TIER
+            or not is_self_hosted_endpoint(decision.endpoint_url)
+        ):
+            return None
+        workflow.thinking_off_retry = True
+        self._bank_attempt_spend(
+            workflow,
+            cost_usd=attempt_cost_usd,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+        )
+        workflow.inference_content = None
+        workflow.inference_model_used = None
+        workflow.inference_provider_reported_cost_usd = None
+        workflow.inference_finish_reason = EnumProviderFinishReason.ABSENT
         workflow.inference_intent_in_flight = False
         workflow.routing_decision = None
         self._advance(workflow, EnumDelegationState.ROUTED)
@@ -5529,6 +5726,7 @@ class HandlerDelegationWorkflow:
         workflow.inference_content = None
         workflow.inference_model_used = None
         workflow.inference_provider_reported_cost_usd = None
+        workflow.inference_finish_reason = EnumProviderFinishReason.ABSENT
         workflow.inference_intent_in_flight = False
         workflow.routing_decision = None
         self._advance(workflow, EnumDelegationState.ROUTED)
@@ -5634,6 +5832,7 @@ class HandlerDelegationWorkflow:
         workflow.inference_content = None
         workflow.inference_model_used = None
         workflow.inference_provider_reported_cost_usd = None
+        workflow.inference_finish_reason = EnumProviderFinishReason.ABSENT
         workflow.inference_intent_in_flight = False
         workflow.routing_decision = None
         self._advance(workflow, EnumDelegationState.ROUTED)
@@ -5941,7 +6140,12 @@ class HandlerDelegationWorkflow:
             prefix = "rubric_failed"
         elif pre_filter_rejected:
             prefix = "pre_filter_rejected"
-        elif score_below_bar and bar_decides:
+        elif (
+            score_below_bar
+            and bar_decides
+            # OMN-19016: a refusal scored 0.0 was not decided by the bar.
+            and (result.passed or result.quality_score > 0.0)
+        ):
             prefix = "score_below_required_bar"
         else:
             # Score cleared the bar; the gate rejected on an acceptance
