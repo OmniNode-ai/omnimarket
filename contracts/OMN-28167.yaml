@@ -4,9 +4,10 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC25: the net unit installer places a packaged service's drop-in in that service's drop-in
-  directory and reloads systemd, restarts no running service and starts it only when it is enabled and down.
-delivers: ["AC25"]
+  This change delivers AC28, AC29 and AC30: the work ledger alarm judges the age of the newest stored row read from the live
+  source and alarms when it cannot read it, an alarm whose channel takes no post goes over a declared fallback route, and a
+  host-down condition probes every lab host from whichever hosts run it.
+delivers: ["AC28", "AC29", "AC30"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -58,6 +59,21 @@ requirements:
     acceptance:
       - id: "AC25"
         statement: "AC25: isolated: the net unit installer writes a packaged service's drop-in only into that service's drop-in directory, reloads systemd, restarts no running service and starts it only when it is enabled and down -- falsifier: uv run pytest tests/nodes/node_host_installer_net_units/test_host_net_units_service_dropin_omn28167.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28167-ledger-alarm-live-age"
+    statement: "The work ledger alarm judges the live source and is never silent about it."
+    acceptance:
+      - id: "AC28"
+        statement: "AC28: isolated: the work ledger alarm judges the age of the newest stored row read from the live source, and a source that cannot be read raises the alarm -- falsifier: uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_work_ledger_projection_stale.py -q in omnimarket fails at the merge base and passes on the change"
+  - id: "req-omn28167-alarm-fallback-route"
+    statement: "An alarm whose channel takes no post goes a second way and fails loudly."
+    acceptance:
+      - id: "AC29"
+        statement: "AC29: isolated: an alarm whose channel has no destination fails the run and appends one row on a second declared path -- falsifier: uv run pytest tests/nodes/node_lab_alarm_deliver_effect/test_fallback_route_omn28167.py -q in omnimarket fails at the merge base and passes on the change"
+  - id: "req-omn28167-host-down-alarm"
+    statement: "A lab host that stops answering raises an alarm from any observer."
+    acceptance:
+      - id: "AC30"
+        statement: "AC30: isolated: a lab host that stops answering raises an alarm from any observer host that runs the check, with no metrics server and no other host state -- falsifier: uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_host_down_omn28167.py -q in omnimarket fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -167,6 +183,33 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_host_installer_net_units/test_host_net_units_service_dropin_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-ledger-alarm-live-age"
+    description: >-
+      An old newest row, an empty window and an unreadable source each alarm; a fresh row reads OK; no ledger file is read.
+    source: "manual"
+    binds_ac: ["AC28"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_work_ledger_projection_stale.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-alarm-fallback-route"
+    description: >-
+      A refused channel appends one row to the declared lane once per episode, the run stays failed, and a refused ledger keeps the row.
+    source: "manual"
+    binds_ac: ["AC29"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_alarm_deliver_effect/test_fallback_route_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-host-down-alarm"
+    description: >-
+      A silent host alarms at the bound once, clears when it answers, and an unread table or an isolated observer alarms about itself.
+    source: "manual"
+    binds_ac: ["AC30"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_host_down_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28167-integration-proof"
     description: >-

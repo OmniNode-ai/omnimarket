@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import socket
 import sys
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
@@ -20,6 +21,18 @@ from pathlib import Path
 
 from omnimarket.handlers.scm.handler_gateway_read_client import (
     HandlerGatewayReadClient,
+)
+from omnimarket.nodes.node_host_down_compute.handlers.handler_host_down import (
+    HandlerHostDown,
+)
+from omnimarket.nodes.node_host_down_reading_effect.adapters.fakes import (
+    FakeHostProber,
+)
+from omnimarket.nodes.node_host_down_reading_effect.adapters.probes import (
+    TcpHostProber,
+)
+from omnimarket.nodes.node_host_down_reading_effect.protocols import (
+    ProtocolHostProber,
 )
 from omnimarket.nodes.node_lab_alarm.adapters.condition_adapters import (
     CommandCensusSource,
@@ -117,6 +130,15 @@ from omnimarket.nodes.node_lab_alarm.handlers.handler_handoff_refusal_unanswered
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_handoff_refusal_unanswered import (
     load_topics as handoff_refusal_load_topics,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_host_down_alarm import (
+    HandlerHostDownAlarm,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_host_down_alarm import (
+    events_for as host_down_events_for,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_host_down_alarm import (
+    load_topics as host_down_load_topics,
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_house_route_drift import (
     HandlerHouseRouteDrift,
@@ -218,6 +240,10 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_handoff_refusal_unan
     EnumHandoffRefusalOutcome,
     ModelHandoffRefusalCommand,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_host_down import (
+    EnumHostDownAlarmOutcome,
+    ModelHostDownAlarmCommand,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_house_route_drift import (
     EnumHouseRouteDriftOutcome,
     ModelHouseRouteDriftCommand,
@@ -286,6 +312,7 @@ from omnimarket.nodes.node_lab_alarm.protocols import (
     ProtocolHygieneLastRunSource,
     ProtocolJobReader,
     ProtocolK3sDatastoreReader,
+    ProtocolLabHostTable,
     ProtocolNodeKubeletReader,
     ProtocolQueuedJobReader,
     ProtocolRestartBoundSource,
@@ -296,6 +323,9 @@ from omnimarket.nodes.node_lab_alarm.protocols import (
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.overlay import (
     load_overlay as load_delivery_overlay,
+)
+from omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_placement import (
+    load_host_table,
 )
 
 __all__ = [
@@ -823,6 +853,12 @@ _NODE_UNREACHABLE_EXIT: dict[EnumNodeUnreachableOutcome, int] = {
     EnumNodeUnreachableOutcome.INDETERMINATE: 3,
 }
 
+_HOST_DOWN_EXIT: dict[EnumHostDownAlarmOutcome, int] = {
+    EnumHostDownAlarmOutcome.OK: 0,
+    EnumHostDownAlarmOutcome.ALARM: 2,
+    EnumHostDownAlarmOutcome.INDETERMINATE: 3,
+}
+
 _LAB_PASS_RECEIPT_EXIT: dict[EnumLabPassReceiptOutcome, int] = {
     EnumLabPassReceiptOutcome.OK: 0,
     EnumLabPassReceiptOutcome.ALARM: 2,
@@ -1075,6 +1111,72 @@ def run_node_unreachable(
     if "delivery-failed" in result.failure or "delivery-unavailable" in result.failure:
         return _NODE_UNREACHABLE_EXIT[EnumNodeUnreachableOutcome.ALARM]
     return _NODE_UNREACHABLE_EXIT[result.outcome]
+
+
+def _no_fixture_host_table() -> ProtocolLabHostTable:
+    raise OSError("no fixture host table")
+
+
+_HOST_DOWN_PORTS: dict[
+    str,
+    Callable[[], tuple[Callable[[], ProtocolLabHostTable], ProtocolHostProber]],
+] = {
+    "inmemory": lambda: (_no_fixture_host_table, FakeHostProber({})),
+    "runtime": lambda: (load_host_table, TcpHostProber()),
+}
+
+
+def run_host_down(
+    verb: str,
+    *,
+    overlay: ModelLabAlarmOverlay,
+    handler: HandlerHostDownAlarm | None = None,
+    out: Callable[[str], object] = sys.stdout.write,
+) -> int:
+    """One host-down tick, from whichever host runs it."""
+    settings = overlay.host_down
+    if settings is None:
+        sys.stderr.write(
+            "LAB-ALARM-REFUSED host_down: the overlay has no host_down block; "
+            "the other verbs do not need it\n"
+        )
+        return 1
+    if handler is None:
+        table_source, prober = _HOST_DOWN_PORTS[overlay.bus.backend]()
+        handler = HandlerHostDownAlarm(
+            settings=settings,
+            table_source=table_source,
+            prober=prober,
+            compute=HandlerHostDown(),
+            failures=FileGrowthStreaks(Path(settings.state_path))
+            if overlay.bus.backend == "runtime"
+            else InMemoryGrowthStreaks(),
+            delivery=_delivery_for(overlay),
+            observer=socket.gethostname(),
+        )
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    result = handler.handle(
+        ModelHostDownAlarmCommand(
+            correlation_id=f"lab-alarm-host-down-{now}",
+            write=not verb.endswith("-probe"),
+        )
+    )
+    for topic, body in host_down_events_for(result, host_down_load_topics()):
+        out(f"EVENT topic={topic} correlation_id={body['correlation_id']}\n")
+    out(
+        f"HOST-DOWN outcome={result.outcome.value} alarms={len(result.alarms)} "
+        f"reasons={','.join(result.reasons) or 'none'}\n"
+    )
+    out(f"EVIDENCE {result.evidence}\n")
+    for alarm in result.alarms:
+        out(f"ALARM {alarm}\n")
+    for entry in result.delivery:
+        out(f"DELIVERY {entry}\n")
+    if result.failure:
+        sys.stderr.write(f"LAB-ALARM-HOST-DOWN failure={result.failure}\n")
+    if "delivery-failed" in result.failure or "delivery-unavailable" in result.failure:
+        return _HOST_DOWN_EXIT[EnumHostDownAlarmOutcome.ALARM]
+    return _HOST_DOWN_EXIT[result.outcome]
 
 
 def _inmemory_handoff_refusal_ports(
@@ -1640,6 +1742,8 @@ CONDITION_VERBS: tuple[str, ...] = (
     "k3s-datastore-probe",
     "node-unreachable",
     "node-unreachable-probe",
+    "host-down",
+    "host-down-probe",
     "handoff-refusal-unanswered",
     "handoff-refusal-unanswered-probe",
     "house-route-drift",
@@ -1708,6 +1812,10 @@ def add_condition_parsers(
         sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
             fault="none"
         )
+    for verb in ("host-down", "host-down-probe"):
+        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
+            fault="none"
+        )
     for verb in ("handoff-refusal-unanswered", "handoff-refusal-unanswered-probe"):
         sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
             fault="none"
@@ -1759,6 +1867,8 @@ def run_condition_verb(
         return run_k3s_datastore(verb, overlay=overlay)
     if base == "node-unreachable":
         return run_node_unreachable(verb, overlay=overlay)
+    if base == "host-down":
+        return run_host_down(verb, overlay=overlay)
     if base == "handoff-refusal-unanswered":
         return run_handoff_refusal_unanswered(verb, overlay=overlay)
     if base == "house-route-drift":

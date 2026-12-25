@@ -49,7 +49,6 @@ from omnimarket.nodes.node_lab_alarm.protocols import (
     HeartbeatUnreadableError,
     HygieneSourceUnreadableError,
     LaneDispatchError,
-    LedgerUnreadableError,
     ListenerRefusedError,
     ListenerUnresolvableError,
     ManifestUnreachableError,
@@ -57,51 +56,6 @@ from omnimarket.nodes.node_lab_alarm.protocols import (
     RunRecordUnwritableError,
     UnitStateUnreadableError,
 )
-
-
-class FileLedgerNewest:
-    """The newest canonical row in the tail of the ledger file: ``<UTC stamp> | <TYPE> |`` with TYPE in ``row_types``.
-
-    Only the last ``tail_bytes`` are read, so a row earlier than that is never seen. A file that cannot be read, or
-    whose tail holds no such row, is unread, never current.
-    """
-
-    def __init__(self, path: Path, tail_bytes: int, row_types: Sequence[str]) -> None:
-        self._path = path
-        self._tail_bytes = tail_bytes
-        self._pattern = re.compile(
-            r"^(?P<ts>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z) \| "
-            rf"(?P<type>{'|'.join(re.escape(row_type) for row_type in row_types)}) \|",
-            re.MULTILINE,
-        )
-
-    def newest(self) -> tuple[datetime, str]:
-        try:
-            with self._path.open("rb") as handle:
-                size = handle.seek(0, os.SEEK_END)
-                start = max(0, size - self._tail_bytes)
-                handle.seek(start)
-                raw = handle.read()
-        except OSError as exc:
-            raise LedgerUnreadableError(
-                f"ledger could not be read ({type(exc).__name__})"
-            ) from exc
-        text = raw.decode("utf-8", errors="replace")
-        if start > 0:
-            # The first line of a mid-file read is a fragment, not a row.
-            text = text.partition("\n")[2]
-        newest: tuple[datetime, str] | None = None
-        for match in self._pattern.finditer(text):
-            stamp = datetime.strptime(match.group("ts"), "%Y-%m-%dT%H:%M:%SZ").replace(
-                tzinfo=UTC
-            )
-            if newest is None or stamp > newest[0]:
-                newest = (stamp, match.group("type"))
-        if newest is None:
-            raise LedgerUnreadableError(
-                f"ledger holds no canonical row in its last {self._tail_bytes} bytes"
-            )
-        return newest
 
 
 class HttpHeartbeatSource:
@@ -1079,7 +1033,6 @@ __all__ = [
     "CommandLaneDispatcher",
     "FileGrowthStreaks",
     "FileHeldState",
-    "FileLedgerNewest",
     "FileManifestCache",
     "FileRunRecords",
     "FileSamples",
