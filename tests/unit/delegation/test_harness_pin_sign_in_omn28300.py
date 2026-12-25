@@ -11,11 +11,15 @@ from __future__ import annotations
 import asyncio
 import socket
 from typing import Any
+from unittest.mock import create_autospec
 from uuid import uuid4
 
 import pytest
 
 from omnimarket.handlers.overlay_store import customer_path_settings
+from omnimarket.nodes.node_claude_token_pool_effect.handlers.adapter_pool_token_reader import (
+    PoolTokenStoreReader,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
     port_harness_delegation_dispatch,
 )
@@ -69,10 +73,7 @@ THIS_HOST = "signed-in-host"
 
 
 class _Environment:
-    def get(self, name: str, default: str | None = None) -> str | None:
-        return default
-
-    def snapshot(self) -> dict[str, str]:
+    def environment(self) -> dict[str, str]:
         return {}
 
 
@@ -145,16 +146,13 @@ async def test_harness_pin_without_sign_in_refused_when_the_pool_store_is_undecl
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     started = _no_process(monkeypatch)
-
-    class NoPool:
-        def declared(self) -> bool:
-            return False
-
+    no_pool = create_autospec(PoolTokenStoreReader, instance=True)
+    no_pool.declared.return_value = False
     runner = HandlerHarnessProcessRunner(
         environment=_Environment(),
         agents={},
         settings=TierSettings({BACKEND: {"credential_order": ["pool"]}}),
-        pool=NoPool(),  # type: ignore[arg-type]
+        pool=no_pool,
     )
     handler = HandlerHarnessBackendCall(
         runner=runner,
