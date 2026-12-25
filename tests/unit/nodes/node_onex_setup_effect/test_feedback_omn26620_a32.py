@@ -139,15 +139,23 @@ async def test_ac226_a_slow_browser_does_not_hold_the_prompt_up(
             opened.set()
 
 
-async def test_ac226_a_browser_that_answers_after_onex_is_left_is_no_error(
-    browser: _Browser, models: _Models
+@pytest.mark.parametrize("opens", [True, False])
+async def test_ac226_a_browser_that_answers_after_onex_closed_changes_nothing(
+    browser: _Browser, models: _Models, monkeypatch: pytest.MonkeyPatch, opens: bool
 ) -> None:
-    """E6: the app can be gone by the time the browser answers."""
+    """The screens are gone by then: there is nowhere to write."""
+    asked: list[str] = []
+
+    def late(address: str) -> bool:
+        asked.append(address)
+        return opens
+
+    monkeypatch.setattr(system_programs, "open_page", late)
     the_app = _app(models)
     async with the_app.run_test(size=(100, 30)) as pilot:
         await settle(pilot, 6)
     await the_app._open_feedback()
-    assert len(browser.asked) == 1
+    assert len(asked) == 1
 
 
 async def test_ac226_the_menu_lists_it(browser: _Browser, models: _Models) -> None:

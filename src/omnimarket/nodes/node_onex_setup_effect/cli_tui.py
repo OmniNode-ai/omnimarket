@@ -1937,7 +1937,7 @@ class OnexTui(OnexApp):
         }
         address = f"{page}?{urlencode(form, quote_via=quote)}"
         opened = await on_daemon_thread(partial(system_programs.open_page, address))
-        if not self.is_running:  # left while the browser was opening: no screen
+        if not self.is_running:  # it was closed while the browser was opening
             return
         if opened:
             self._write(Text(_say("feedback_opened")))
