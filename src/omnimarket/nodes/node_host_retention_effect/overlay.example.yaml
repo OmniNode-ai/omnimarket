@@ -166,6 +166,19 @@ hosts:
           cap_gib: 40
           buckets: [archive-v0, git-v0/checkouts, sdists-v9, sdists-v10, sdists-v11]
           keep_days: 7
+    # A cache still on the root disk (OMN-24613): `move_to` copies the folder to the data volume and leaves a symlink at the old
+    # path, under the guards a removal has (no process, container or unit holds it). Nothing is deleted before the copy is in
+    # place; a missing target folder (the volume not mounted) keeps the cache where it is. A row takes neither remove nor ids.
+    superseded_caches:
+      - name: npm-cache
+        path: ~/.npm
+        move_to: /data/scratch/cache/user-cache/npm
+      - name: playwright-browsers
+        path: ~/.cache/ms-playwright
+        move_to: /data/scratch/cache/user-cache/ms-playwright
+      - name: node-cache
+        path: ~/.cache/node
+        move_to: /data/scratch/cache/user-cache/node
   # macOS host with uv cache and pre-commit store
   # A launching host (a Mac): its receipt store and lab-run runs folder, archived, never plain deleted (node_retention_cleanup's contract keeps the
   # operator's archive consent for these two folders and lists them as disabled entries: this node is their one owner). A lane the ledger

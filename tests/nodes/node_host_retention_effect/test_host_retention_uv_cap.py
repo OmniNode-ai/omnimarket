@@ -667,3 +667,9 @@ def test_error_chain_a_cache_without_its_declared_bucket_reports_the_bucket_and_
         "the bucket that exists is still evicted"
     )
     assert (cache / "git-v0" / "gone" / "repoA" / "rev-old").exists()
+
+
+def test_git_v1_checkouts_are_an_evictable_bucket_at_depth_two() -> None:
+    """OMN-24613 AC1: the contract lists git-v1/checkouts at depth two."""
+    bound = load_bounds().uv_evictable_buckets["git-v1/checkouts"]
+    assert bound.depth == 2

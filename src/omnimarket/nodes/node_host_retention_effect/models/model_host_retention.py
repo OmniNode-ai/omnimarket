@@ -387,6 +387,9 @@ class ModelSupersededCache(_Frozen):
     ``path`` names one folder; with ``ids`` it holds ``{id}`` and names one folder per id (one per runner). ``remove`` false
     (the default) only lists, so a new row is read before anything goes. A folder another user owns is emptied only by a
     container of ``remover_image`` running as that owner; without it the folder is listed as not removable.
+
+    With ``move_to`` the folder is not deleted: it is copied to that path, and a symlink to the copy takes its place, so
+    whatever names the old path keeps working and its bytes leave the old volume (OMN-24613). The same guards hold it.
     """
 
     name: NonEmptyStr
@@ -395,6 +398,13 @@ class ModelSupersededCache(_Frozen):
     remove: bool = False
     remover_image: NonEmptyStr | None = None
     remove_timeout_seconds: float = Field(default=600, gt=0, allow_inf_nan=False)
+    move_to: HostPath | None = None
+
+    @model_validator(mode="after")
+    def a_move_neither_deletes_nor_fans_out(self) -> Self:
+        if self.move_to is not None and (self.remove or self.ids):
+            raise ValueError("a row with move_to takes neither remove nor ids")
+        return self
 
     @model_validator(mode="after")
     def ids_match_template(self) -> Self:
@@ -599,7 +609,7 @@ class ModelRetentionItem(_Frozen):
     class_name: NonEmptyStr
     path: NonEmptyStr
     bytes: int = Field(default=0, ge=0)
-    action: Literal["remove", "evict", "uv_prune", "archive_move", "list"]
+    action: Literal["remove", "evict", "uv_prune", "archive_move", "list", "move"]
     reason: str = ""
     finished_by: Literal["", "ledger", "receipt_final", "receipt_dead"] = ""
     archived_to: str = ""
@@ -644,6 +654,9 @@ class ModelRetentionKept(_Frozen):
         "not_removable",
         "scan_budget_spent",
         "changed_under_pass",
+        "already_moved",
+        "target_exists",
+        "target_absent",
     ]
 
 

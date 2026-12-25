@@ -6,11 +6,14 @@ A cache that moved leaves its old folders behind, and no age or size class reads
 ``remove``, no container (running or stopped) mounts it or a folder above or inside it, no live process and no unit file
 names it, and no other filesystem, socket or pipe is inside it. A folder another user owns is emptied by a throwaway
 container that runs as that owner, never as root, and only when the row names the image.
+
+A row with ``move_to`` deletes nothing: under the same guards the folder is copied to that path and replaced by a symlink.
 """
 
 from __future__ import annotations
 
 import os
+import shutil
 import stat
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
@@ -44,6 +47,12 @@ class FolderChecks:
     special: Callable[[Path], bool]  # a socket, pipe, device or other filesystem inside
     size: Callable[[Path], int]
     remove: Callable[[Path], None]
+    held_now: Callable[[Path], bool]  # ``held``, from a fresh read of the processes
+
+
+# Names beside the two ends of a move; a killed pass leaves at most these, and the next pass clears them.
+_COPYING = ".moving"
+_MOVED_ASIDE = ".moved-aside"
 
 
 def superseded_folders(cache: ModelSupersededCache) -> list[str]:
@@ -83,6 +92,7 @@ def superseded_refusals(
         for path in superseded_folders(cache):
             declared = Path(path)
             what = f"superseded cache {cache.name}: folder {path!r}"
+            refusals.extend(_target_refusals(cache, path, allowed, used))
             if not declared.is_absolute() or os.path.normpath(path) != path:
                 refusals.append(f"{what} must be an absolute, normalised path")
             elif len(declared.parts) <= _MIN_DEPTH:
@@ -91,11 +101,79 @@ def superseded_refusals(
                 refusals.append(
                     f"{what} is named {declared.name!r}; the contract allows only {', '.join(allowed)}"
                 )
+            elif _moved(cache, declared):
+                continue  # an earlier pass moved it: the symlink is the finished state
             elif declared.is_symlink() or os.path.realpath(path) != path:
                 refusals.append(f"{what} is a symlink or sits under one")
             elif any(_overlaps(path, live) for live in used):
                 refusals.append(f"{what} overlaps a path the row still uses")
     return refusals
+
+
+def _moved(cache: ModelSupersededCache, folder: Path) -> bool:
+    """The folder is already the symlink to its row's ``move_to``."""
+    return (
+        cache.move_to is not None
+        and folder.is_symlink()
+        and os.readlink(folder) == cache.move_to
+        and os.path.realpath(folder.parent) == str(folder.parent)
+    )
+
+
+def _target_refusals(
+    cache: ModelSupersededCache,
+    path: str,
+    allowed: Collection[str],
+    used: Collection[str],
+) -> list[str]:
+    """Every refusal text for a row's ``move_to`` (empty when it declares none or a valid one)."""
+    target = cache.move_to
+    if target is None:
+        return []
+    what = f"superseded cache {cache.name}: move_to {target!r}"
+    if not Path(target).is_absolute() or os.path.normpath(target) != target:
+        return [f"{what} must be an absolute, normalised path"]
+    if len(Path(target).parts) <= _MIN_DEPTH:
+        return [f"{what} is too close to the filesystem root"]
+    if Path(target).name not in allowed:
+        return [
+            f"{what} is named {Path(target).name!r}; the contract allows only {', '.join(allowed)}"
+        ]
+    if os.path.realpath(target) != target:
+        return [f"{what} is a symlink or sits under one"]
+    if _overlaps(target, path) or any(_overlaps(target, live) for live in used):
+        return [f"{what} overlaps the folder or a path the row still uses"]
+    return []
+
+
+def _move(
+    folder: Path, target: Path, size: int, checks: FolderChecks, out: _Pass
+) -> bool:
+    """Copy ``folder`` to ``target`` and leave a symlink in its place; False when nothing was swapped.
+
+    The old folder is dropped only after the whole copy is in place under its final name and the symlink points at it.
+    """
+    copying = target.with_name(target.name + _COPYING)
+    aside = folder.with_name(folder.name + _MOVED_ASIDE)
+    if shutil.disk_usage(target.parent).free < size:
+        out.errors.append(f"{folder}: {target.parent} has less than {size} bytes free")
+        return False
+    if os.path.lexists(copying):
+        checks.remove(copying)
+    shutil.copytree(folder, copying, symlinks=True)
+    copying.rename(target)  # over an empty folder or nothing, never a filled one
+    if checks.held_now(folder):
+        checks.remove(target)
+        out.keep(SUPERSEDED, str(folder), "held_by_process")
+        return False
+    folder.rename(aside)
+    try:
+        folder.symlink_to(target)
+    except OSError:
+        aside.rename(folder)
+        raise
+    checks.remove(aside)
+    return True
 
 
 def _mounted(folder: str, sources: Collection[str]) -> bool:
@@ -128,6 +206,19 @@ def _drop_empty(folder: Path) -> None:
         folder.rmdir()
 
 
+def _move_reason(target: Path, foreign: bool) -> str | None:
+    """Why a folder cannot move to ``target`` (None when it can)."""
+    if foreign:
+        return "not_removable"
+    if not target.parent.is_dir():
+        return (
+            "target_absent"  # the volume is not mounted, or its folder was never made
+        )
+    if os.path.lexists(target) and not (target.is_dir() and _empty(target)):
+        return "target_exists"
+    return None
+
+
 def run_superseded(
     row: ModelHostRetention,
     *,
@@ -157,6 +248,15 @@ def run_superseded(
             out.budget_spent(SUPERSEDED, len(declared) - position)
             return
         folder = Path(path)
+        if _moved(cache, folder):
+            aside = folder.with_name(folder.name + _MOVED_ASIDE)
+            if not dry_run and os.path.lexists(aside):
+                try:
+                    checks.remove(aside)
+                except OSError as exc:
+                    out.errors.append(f"{aside}: {describe_error(exc)}")
+            out.keep(SUPERSEDED, path, "already_moved")
+            continue
         try:
             info = folder.lstat()
         except FileNotFoundError:
@@ -179,6 +279,8 @@ def run_superseded(
             reason = "referenced_by_unit"
         elif _mount_inside(path) or checks.special(folder):
             reason = "special_file"
+        elif cache.move_to is not None:
+            reason = _move_reason(Path(cache.move_to), foreign)
         elif foreign and cache.remove:
             if cache.remover_image is None or info.st_uid == 0:
                 reason = "not_removable"
@@ -194,11 +296,22 @@ def run_superseded(
                 class_name=SUPERSEDED,
                 path=path,
                 bytes=size,
-                action="remove" if cache.remove else "list",
+                action="move"
+                if cache.move_to is not None
+                else "remove"
+                if cache.remove
+                else "list",
                 reason=cache.name,
             )
         )
-        if dry_run or not cache.remove:
+        if dry_run or (not cache.remove and cache.move_to is None):
+            continue
+        if cache.move_to is not None:
+            try:
+                if _move(folder, Path(cache.move_to), size, checks, out):
+                    out.done(SUPERSEDED, size, path)
+            except OSError as exc:  # shutil.Error is one
+                out.errors.append(f"{path}: {describe_error(exc)}")
             continue
         try:
             if foreign:

@@ -1170,7 +1170,10 @@ def _uv_cache(
 
 
 def _folder_checks(
-    refs: ProcessReferences, unit_refs: ProcessReferences, uid: int
+    refs: ProcessReferences,
+    unit_refs: ProcessReferences,
+    uid: int,
+    reread: Callable[[], ProcessReferences | None],
 ) -> FolderChecks:
     """The reads and the removal of a superseded folder: the same ones the age classes use."""
     return FolderChecks(
@@ -1183,6 +1186,10 @@ def _folder_checks(
         ),
         size=tree_bytes,
         remove=partial(_remove, uid=uid),
+        held_now=lambda folder: (
+            (fresh := reread()) is None
+            or folder.name in _held_names(folder.parent, fresh)
+        ),
     )
 
 
@@ -1211,6 +1218,8 @@ def _declared_paths(row: ModelHostRetention) -> list[str]:
         paths.append(row.cold_store.archive_target)
     for old in row.superseded_caches:
         paths.extend(superseded_folders(old))
+        if old.move_to is not None:
+            paths.append(old.move_to)
     return paths
 
 
@@ -1392,7 +1401,10 @@ class HandlerHostRetention:
                 checks=None
                 if refs is None or units_text is None
                 else _folder_checks(
-                    refs, ProcessReferences(blobs=units_text), self.uid
+                    refs,
+                    ProcessReferences(blobs=units_text),
+                    self.uid,
+                    self.references,
                 ),
                 unread=tuple(
                     text
