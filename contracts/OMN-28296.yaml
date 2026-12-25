@@ -1,0 +1,52 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-28296"
+title: "A runtime member that does not load the delegation orchestrator subscribes no delegation topic"
+summary: >-
+  Delivers AC5: the delegation plugin starts no consumer on a runtime whose node selection omits, or whose node
+  exclusion names, node_delegation_orchestrator. AC1 to AC4 belong to other changes on the ticket and are not claimed
+  here.
+delivers: ["AC5"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28296-members-subscribe-only-what-they-dispatch"
+    statement: "A runtime member does not subscribe delegation topics it has no dispatcher for."
+    acceptance:
+      - id: "AC5"
+        statement: "AC5: a runtime member whose node selection omits the delegation orchestrator subscribes no delegation topic -- falsifier: the plugin selection test fails at the merge base"
+evidence_requirements:
+  - kind: "tests"
+    description: "The plugin selection tests pass."
+    command: "uv run pytest tests/unit/delegation/test_delegation_plugin_runtime_profile.py -q --no-cov -n 0 -k plugin_selection"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28296-plugin-selection"
+    description: "Binds AC5: the plugin started with a selection that omits the orchestrator, or an exclusion that names it, subscribes nothing; unset or naming it, it subscribes the contract's topics."
+    source: "manual"
+    binds_ac: ["AC5"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_delegation_plugin_runtime_profile.py -q -n 0 --no-cov -p no:cacheprovider -k plugin_selection"
+        cwd: "."
+  - id: "dod-omn28296-integration-proof"
+    description: "The pushed head, run on a lab host, passes the plugin selection tests. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-5wdlqmembers-0229c -- uv run --frozen pytest tests/unit/delegation/test_delegation_plugin_runtime_profile.py -q --no-cov
+        cwd: "."
+  - id: "dod-omn28296-deploy-probe"
+    description: "Deploy probe: the plugin at the checked-out commit asks the runtime node selection before it starts consumers, which the merge base does not."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_delegation_orchestrator/plugin.py?ref=$(git rev-parse HEAD)" -H "Accept: application/vnd.github.raw" | grep -F "admits_delegation_plugin()" > /dev/null'
+        cwd: "."

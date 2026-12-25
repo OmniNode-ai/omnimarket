@@ -552,6 +552,7 @@ node_codex_lane_mcp_server_effect = "omnimarket.nodes.node_codex_lane_mcp_server
 node_codex_model_compute = "omnimarket.nodes.node_codex_model_compute"
 node_codex_sandbox_probe_compute = "omnimarket.nodes.node_codex_sandbox_probe_compute"
 node_collaborator_instruction_forward_effect = "omnimarket.nodes.node_collaborator_instruction_forward_effect"
+node_command_topic_reader_check_compute = "omnimarket.nodes.node_command_topic_reader_check_compute"
 node_commitment_check_runner_effect = "omnimarket.nodes.node_commitment_check_runner_effect"
 node_commitment_check_scheduled_effect = "omnimarket.nodes.node_commitment_check_scheduled_effect"
 node_commitment_ledger_compute = "omnimarket.nodes.node_commitment_ledger_compute"

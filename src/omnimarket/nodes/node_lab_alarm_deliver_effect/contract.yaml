@@ -56,7 +56,8 @@ descriptor:
   node_archetype: effect
   runtime_profiles: [main, effects]
   purity: impure
-  idempotent: true
+  # The posted mark is a state file saved after the post; a failure in between posts the alarm again.
+  idempotent: false
   side_effects: [alert-channel-post, ledger-append, state-file-write, five-whys-lane-start]
   timeout_ms: 240000
 
