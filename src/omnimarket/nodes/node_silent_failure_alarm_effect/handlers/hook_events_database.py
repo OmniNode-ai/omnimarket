@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Fill the hook-event database read from the deployment's declaration, at each tick (OMN-19513).
+"""Read the newest hook event of each pool host from the database the deployment declares (OMN-19513).
 
 The configuration's command holds :data:`DECLARED_PSQL` where the psql invocation goes, and names the
 declaration file the other hook-event readers read their database from. A database move then changes
@@ -10,9 +10,16 @@ that one record: nothing installed holds a second copy of the address.
 from __future__ import annotations
 
 import re
+import subprocess
+from collections.abc import Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 
 import yaml
+
+from omnimarket.nodes.node_silent_failure_alarm_compute import host_id
+
+from .alarm_io import one_line
 
 DECLARED_PSQL = "@hook_events_psql@"
 
@@ -73,3 +80,43 @@ def resolve_hook_events_command(
     if problem:
         return command, problem
     return tuple(part.replace(DECLARED_PSQL, psql) for part in command), ""
+
+
+def read_newest_hook_events(
+    command: tuple[str, ...],
+    declaration: Path | None,
+    timeout_seconds: int,
+    host_aliases: Mapping[str, str | Sequence[str]],
+) -> tuple[dict[str, datetime], str]:
+    """The newest hook event of each declared host, and why they could not be read ('' when read)."""
+    command, problem = resolve_hook_events_command(command, declaration)
+    if problem:
+        return {}, problem
+    try:
+        done = subprocess.run(
+            list(command),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=timeout_seconds,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {}, one_line(exc, "the command could not run")
+    if done.returncode != 0:
+        tail = one_line(done.stderr.strip()[-200:], "no stderr")
+        return {}, f"the command exited {done.returncode}: {tail}"
+    newest: dict[str, datetime] = {}
+    for line in done.stdout.splitlines():
+        if not line.strip():
+            continue
+        name, _, text = line.partition("|")
+        try:
+            at = datetime.fromisoformat(text.strip())
+        except ValueError:
+            return {}, f"unparseable line {one_line(line, 'empty')[:80]!r}"
+        if at.tzinfo is None:
+            return {}, f"stamp without a zone in line {one_line(line, 'empty')[:80]!r}"
+        host = host_id(name, host_aliases)
+        if host is not None:
+            newest[host] = max(newest.get(host, at), at)
+    return newest, ""
