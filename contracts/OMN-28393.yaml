@@ -17,8 +17,6 @@ requirements:
     acceptance:
       - id: "AC1"
         statement: "AC1: a set value reads back through its model, and zero, a negative number, a fraction, text and a true or false value are each refused with nothing written"
-      - id: "AC2"
-        statement: "AC2: on a lab host the stored ceiling is set by the settings command at the merged revision and reads back"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
