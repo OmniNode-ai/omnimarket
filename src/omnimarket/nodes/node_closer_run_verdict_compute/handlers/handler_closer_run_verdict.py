@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from ..models.model_closer_run_verdict import (
+from omnimarket.models.closer_run_verdict import (
     ModelCloserRunVerdictRequest,
     ModelCloserRunVerdictResult,
 )

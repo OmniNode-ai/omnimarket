@@ -15,12 +15,12 @@ from typing import NamedTuple
 import pytest
 import yaml
 
-from omnimarket.nodes.node_closer_run_verdict_compute.handlers.handler_closer_run_verdict import (
-    CloserRunVerdict,
-)
-from omnimarket.nodes.node_closer_run_verdict_compute.models.model_closer_run_verdict import (
+from omnimarket.models.closer_run_verdict import (
     ModelCloserRunVerdictRequest,
     ModelCloserRunVerdictResult,
+)
+from omnimarket.nodes.node_closer_run_verdict_compute.handlers.handler_closer_run_verdict import (
+    CloserRunVerdict,
 )
 
 pytestmark = pytest.mark.unit

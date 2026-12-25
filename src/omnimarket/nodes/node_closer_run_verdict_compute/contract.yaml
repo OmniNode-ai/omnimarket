@@ -18,18 +18,18 @@ handler_routing:
     handler:
       name: CloserRunVerdict
       module: omnimarket.nodes.node_closer_run_verdict_compute.handlers.handler_closer_run_verdict
-    input_model: omnimarket.nodes.node_closer_run_verdict_compute.models.model_closer_run_verdict.ModelCloserRunVerdictRequest
-    output_model: omnimarket.nodes.node_closer_run_verdict_compute.models.model_closer_run_verdict.ModelCloserRunVerdictResult
+    input_model: omnimarket.models.closer_run_verdict.ModelCloserRunVerdictRequest
+    output_model: omnimarket.models.closer_run_verdict.ModelCloserRunVerdictResult
 handler:
   module: omnimarket.nodes.node_closer_run_verdict_compute.handlers.handler_closer_run_verdict
   class: CloserRunVerdict
-  input_model: omnimarket.nodes.node_closer_run_verdict_compute.models.model_closer_run_verdict.ModelCloserRunVerdictRequest
+  input_model: omnimarket.models.closer_run_verdict.ModelCloserRunVerdictRequest
 input_model:
   name: ModelCloserRunVerdictRequest
-  module: omnimarket.nodes.node_closer_run_verdict_compute.models.model_closer_run_verdict
+  module: omnimarket.models.closer_run_verdict
 output_model:
   name: ModelCloserRunVerdictResult
-  module: omnimarket.nodes.node_closer_run_verdict_compute.models.model_closer_run_verdict
+  module: omnimarket.models.closer_run_verdict
 inputs:
   listed:
     type: list[str]
@@ -96,6 +96,8 @@ event_bus:
 terminal_event: onex.evt.omnimarket.closer-run-verdict-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.closer-run-verdict-requested.v1
+  callers:
+    - path: src/omnimarket/nodes/node_sprint_closer_effect/runtime_sprint_closer.py
   on_demand:
     command: uv run onex node node_closer_run_verdict_compute --input <request.json>
     owner: OmniNode Platform Team
@@ -120,9 +122,6 @@ broker_acl_grants:
     pattern: LITERAL
     name: onex.evt.omnimarket.closer-run-verdict-completed.v1
     operation: DESCRIBE
-caller_owed:
-  ticket: OMN-28381
-  criterion: AC3
 metadata:
   ticket: OMN-28381
   transport_type: kafka

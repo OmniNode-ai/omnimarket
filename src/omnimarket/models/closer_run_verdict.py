@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Request and result of node_closer_run_verdict_compute."""
+"""Request and result of node_closer_run_verdict_compute, asked by the sprint closer at the end of its run."""
 
 from __future__ import annotations
 
