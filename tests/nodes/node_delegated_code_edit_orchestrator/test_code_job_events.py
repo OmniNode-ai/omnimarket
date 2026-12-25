@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -190,6 +191,17 @@ def test_code_job_events_redelivery_publishes_no_second_pair() -> None:
     assert len(publisher.sent) == 2
 
 
+def test_code_job_events_a_job_whose_parent_tests_never_ran_is_not_passed() -> None:
+    failed = ModelTurnReply(run_id="", ok=False, invalid_reason="boom")
+    result, _, publisher, _ = drive([failed, failed])
+    assert result.status == "delegate_failed"
+    _, ended = bodies(publisher)
+    assert ended["status"] == "delegate_failed"
+    assert ended["parent_tests"] == "not_run"
+    assert ended["end"] == "failed"
+    assert ended["cut_off_calls"] == 0
+
+
 @pytest.mark.parametrize("refused", [PLANNED, ENDED])
 def test_code_job_events_a_failed_publish_keeps_the_result_and_is_recorded(
     refused: str,
@@ -320,3 +332,86 @@ def test_code_job_cut_off_is_typed_on_the_reply_the_serving_side_cut_off(
     assert reply.run_id == run_id
     assert reply.ok is False
     assert reply.cut_off is True
+
+
+TEXT_OF_A_CUT_RUN = json.dumps(
+    {
+        "actions": [
+            {"tool": "write", "file_path": "src/m.py", "content": FIX},
+            {"tool": "finish", "summary": "done"},
+        ]
+    }
+)
+
+
+def cut_run_with_text(tmp_path: Path, seen: list[list[str]]) -> DelegatedCodeEditPorts:
+    """The real port over runs that passed their time limit and left text behind."""
+
+    def runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        seen.append(argv)
+        run_id = str(uuid.uuid4())
+        run_dir = tmp_path / "runs" / run_id
+        run_dir.mkdir(parents=True)
+        metrics = {"input_tokens": 11, "output_tokens": 7}
+        receipt = {
+            "run_id": run_id,
+            "status": "timeout",
+            "model": "served-model",
+            "receipt": {
+                "result": {"terminal_payload": {"payload": {"metrics": metrics}}}
+            },
+        }
+        (run_dir / "receipt.json").write_text(json.dumps(receipt), encoding="utf-8")
+        (run_dir / "result.txt").write_text(TEXT_OF_A_CUT_RUN, encoding="utf-8")
+        envelope = {"skill_name": "delegate", "run_id": run_id, "status": "timeout"}
+        return subprocess.CompletedProcess(argv, 1, json.dumps(envelope), "")
+
+    return DelegatedCodeEditPorts(
+        onex=tmp_path / "onex",
+        state_root=tmp_path,
+        delegate_flags=deployed_lane_delegate_flags("dev"),
+        run_delegate=runner,
+    )
+
+
+def test_code_job_cut_off_text_is_not_read_as_an_answer(tmp_path: Path) -> None:
+    seen: list[list[str]] = []
+    reply = cut_run_with_text(tmp_path, seen).delegate(_request(), "prompt", {}, 1)
+    assert reply.cut_off is True
+    assert reply.ok is False
+    assert reply.actions == ()
+    assert reply.raw_text == ""
+    assert reply.run_id
+    assert (reply.model, reply.tokens_in, reply.tokens_out) == ("served-model", 11, 7)
+    assert "passed its time limit" in reply.invalid_reason
+    assert len(seen) == 1
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_code_job_cut_off_text_is_neither_applied_nor_joined(
+    tmp_path: Path, split: bool
+) -> None:
+    real = cut_run_with_text(tmp_path, [])
+
+    class CutPorts(Ports):
+        def delegate(self, *args: Any, **kwargs: Any) -> ModelTurnReply:
+            self.log.append("model_call")
+            return real.delegate(*args, **kwargs)
+
+    log: list[str] = []
+    files = {"src/m.py": BASE} if split else None
+    ports = CutPorts([], files=files, check_passes=(True,), log=log)
+    publisher = Publisher(log)
+    fields = {"code_interface": interface("one", "two")} if split else {}
+    with pytest.MonkeyPatch.context() as patch:
+        hold_limit(patch, 1 if split else None)
+        result = HandlerDelegatedCodeEditOrchestrator(ports, events=publisher).run(
+            _request(**fields)
+        )
+    assert result.status == "cut_off"
+    assert result.changed_paths == ()
+    _, ended = bodies(publisher)
+    assert ended["end"] == "cut_off"
+    assert ended["cut_off_calls"] == 2
+    assert ended["parent_tests"] == "not_run"
+    assert ended["model_key"] == "served-model"

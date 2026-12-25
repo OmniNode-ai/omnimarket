@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from pathlib import Path
 from typing import cast
 
 from omnimarket.handlers import delegate_receipt_fields as receipt_fields
@@ -28,15 +27,15 @@ class DelegateReceipt:
     vetoed: bool = False
 
 
-def read_delegate_receipt(path: Path) -> DelegateReceipt:
+def read_delegate_receipt(text: str) -> DelegateReceipt:
     """Read delegate metrics and failure details, tolerating malformed receipts."""
 
     def block(value: object) -> dict[str, object]:
         return cast("dict[str, object]", value) if isinstance(value, dict) else {}
 
     try:
-        receipt = block(json.loads(path.read_text()))
-    except (OSError, ValueError, UnicodeError, RecursionError):
+        receipt = block(json.loads(text))
+    except (ValueError, RecursionError):
         return DelegateReceipt()
     result = block(block(receipt.get("receipt")).get("result"))
     terminal = delegate_terminal(result)

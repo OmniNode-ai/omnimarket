@@ -161,6 +161,14 @@ def _run_subprocess(argv: list[str]) -> subprocess.CompletedProcess[str]:
     )
 
 
+def _text_or_empty(path: Path) -> str:
+    """The file's text, or an empty text when it cannot be read."""
+    try:
+        return path.read_text()
+    except (OSError, UnicodeError):
+        return ""
+
+
 def check_fingerprint(exit_code: int | None, output: str) -> str:
     """A failure identity that ignores timings and addresses."""
     return hashlib.sha256(
@@ -671,13 +679,20 @@ class DelegatedCodeEditPorts:
         text = ""
         if (run_dir / "result.txt").is_file():
             text = (run_dir / "result.txt").read_text()
-        receipt = read_delegate_receipt(run_dir / "receipt.json")
+        receipt = read_delegate_receipt(_text_or_empty(run_dir / "receipt.json"))
+        cut_off = receipt.retry_cause == retry_causes.TIMED_OUT_CAUSE
+        # A run past its time limit can leave part of its answer: never read it.
+        cut_text = cut_off and bool(text)
+        if cut_text:
+            text = ""
         if not text:
             reason = (
                 f"onex delegate exited {result.returncode}: {result.stderr.rstrip()}"
                 if result.returncode != 0
                 else f"onex delegate run {run_id} returned no result text"
             )
+            if cut_text:
+                reason = f"onex delegate run {run_id} passed its time limit"
             if receipt.failure:
                 reason += f" | receipt: {receipt.failure}"
             # A pinned run whose answer a gate refused is the model's unusable
@@ -694,8 +709,8 @@ class DelegatedCodeEditPorts:
                 model_revision=receipt.model_revision,
                 invalid_reason=bound_error(reason),
                 backend_id=receipt.backend_id,
-                cut_off=receipt.retry_cause == retry_causes.TIMED_OUT_CAUSE,
-            ), receipt.retry_cause
+                cut_off=cut_off,
+            ), "" if cut_text else receipt.retry_cause
         actions, reason = parse_turn_reply(text)
         return ModelTurnReply(
             run_id=run_id,

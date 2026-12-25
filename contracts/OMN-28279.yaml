@@ -42,6 +42,15 @@ dod_evidence:
       - check_type: test_passes
         check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_job_events.py -k code_job_cut_off -q --no-cov -p no:randomly --refuse-skips
         cwd: .
+  - id: dod-omn28279-code-job-cut-text
+    description: "AC2: a run whose receipt says it passed its time limit and whose answer file holds text is a cut-off reply, neither applied nor joined as a part, with its run id, model and token counts kept. The cases fail at the merge base and failed on the branch before this item's fix, where the text was applied and the job ended accepted."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_job_events.py -k code_job_cut_off_text -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
   - id: dod-omn28279-integration-proof
     description: "At the pushed sha on a lab host, the event and cut-off cases pass through the dev lab work runner. The models here are fakes; this does not prove the integrated criterion AC5."
     source: manual
