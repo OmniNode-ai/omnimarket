@@ -375,7 +375,7 @@ class CloseoutDecision:
             why = f" ({answer.reason})" if answer.reason else ""
             missing.append(f"{_HELD} holds: {', '.join(answer.unmet)}{why}")
         if receipts is None:
-            unread.append("the lab-pass receipts were not read")
+            unread.append("the runtime receipts were not read")
         missing.extend(f"not read: {u}" for u in unread)
         return ModelCloseoutRuling(
             may_close=False,
