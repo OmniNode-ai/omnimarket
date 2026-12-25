@@ -42,6 +42,9 @@ def _contract() -> dict[str, Any]:
 @pytest.mark.unit
 def test_the_contract_handler_reports_every_declared_job_with_no_record() -> None:
     contract = _contract()
+    assert contract["terminal_event"] == (
+        "onex.evt.omnimarket.quiet-job-report-completed.v1"
+    )
     assert contract["terminal_event"] in contract["event_bus"]["publish_topics"]
     module = importlib.import_module(contract["handler"]["module"])
     declaration = load_declaration()
