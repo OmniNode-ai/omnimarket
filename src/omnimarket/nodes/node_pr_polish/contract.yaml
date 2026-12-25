@@ -132,10 +132,10 @@ outputs:
     description: "Repair worker payloads prepared by the execution effect"
   repair_workers_dispatched:
     type: int
-    description: "Repair worker payloads published to the runtime bus"
+    description: "Repair requests sent to the delegation coordinator"
   delegation_publish_status:
     type: str
-    description: "Runtime delegation publish status"
+    description: "answered:<n> when the coordinator completed every request, else why not"
   precommit_failure:
     type: str
     description: >-
@@ -167,7 +167,33 @@ event_bus:
   publish_topics:
     - onex.evt.omnimarket.pr-polish-phase-transition.v1
     - onex.evt.omnimarket.pr-polish-completed.v1
-    - onex.cmd.omnimarket.delegation-request.v1
+    - onex.cmd.omnibase-infra.delegation-request.v1
+  # OMN-28278: the repair request and the coordinator's answer to it. No timeout_seconds: the
+  # wait is the setting named below.
+  request_response:
+    instances:
+      - name: repair_request
+        request_topic: onex.cmd.omnibase-infra.delegation-request.v1
+        reply_topics:
+          completed: onex.evt.omnibase-infra.delegation-completed.v1
+          failed: onex.evt.omnibase-infra.delegation-failed.v1
+        correlation: {location: body, field: correlation_id}
+        consumer_group_mode: per_instance
+
+# The write moved to the topic the delegation coordinator reads (OMN-28278). The broker reconcile gives every login holding
+# WRITE or DESCRIBE on `from` the same row on `to`, additions only.
+broker_acl_write_moves:
+  - {from: onex.cmd.omnimarket.delegation-request.v1, to: onex.cmd.omnibase-infra.delegation-request.v1}
+
+# The value lives in the settings store record of overlay id node_pr_polish and nowhere else. A key
+# the store cannot give sends nothing and fails the run, naming the key.
+settings:
+  store_overlay: node_pr_polish
+  keys:
+    delegation_answer_wait_seconds:
+      type: int
+      unit: seconds
+      meaning: how long one repair request waits for the delegation coordinator's answer
 
 metadata:
   transport_type: kafka
@@ -175,7 +201,6 @@ metadata:
 # OMN-18013 -- explicit SINK declaration (contract topic graph closure).
 # No node contract subscribes to these; they leave the ONEX node graph here.
 externally_consumed_topics:
-  - onex.cmd.omnimarket.delegation-request.v1
   # referenced outside the node graph at omnimarket/src/omnimarket/nodes/node_pr_polish/models/model_pr_polish_precommit_failure.py
   - onex.evt.omnimarket.pr-polish-completed.v1
   - onex.evt.omnimarket.pr-polish-phase-transition.v1

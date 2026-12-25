@@ -31,6 +31,8 @@ BEHAVIOR_PROOF_CLASS = "behavior"
 _CRITERION_LINE = re.compile(
     r"^\s*[-*]\s*\[[ xX]\]\s*\**\s*(AC\d+)\b(?P<text>.*)$", re.MULTILINE
 )
+# A requirement that begins "integrated:", after its label's punctuation and any bold marks.
+_INTEGRATED = re.compile(r"[\s*:.)\]\-\u2013\u2014]*integrated\**\s*:", re.IGNORECASE)
 _MARKER = re.compile(r"(?is).*(?:\bfalsifier\s*:|\bfalsified by\b)")
 _LINK = re.compile(r"\[([^\]]*)\]\(<?[^)]*>?\)")
 _ESCAPE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!~|<>])")
@@ -288,6 +290,14 @@ def parse_falsifiers(description: str) -> tuple[ModelCriterionFalsifier, ...]:
         if label in found:
             continue
         text = line.group("text")
+        if _INTEGRATED.match(text):
+            # Its tests do not count, whatever its falsifier says.
+            found[label] = ModelCriterionFalsifier(
+                label=label,
+                kind=EnumFalsifierKind.LAB_READING,
+                reason="an integrated requirement is answered only by a lab reading",
+            )
+            continue
         marker = _MARKER.match(text)
         found[label] = (
             ModelCriterionFalsifier(label=label, reason="it declares no falsifier")

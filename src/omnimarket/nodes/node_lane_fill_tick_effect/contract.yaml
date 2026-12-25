@@ -22,7 +22,8 @@ description: >
   takes, under the floor, room = the shortfall plus the lanes that ended since the previous pass and never above the
   ceiling less the running count (none at or over the floor), leases lines from the declared lane queue, places
   each through the settings' runner and settles it, then prints one FILL line (and QUEUE-EMPTY when under the floor
-  with nothing pending). A pass under the floor with nothing queued derives lines from the newest Linear snapshot through
+  with nothing pending). The floor and ceiling are min_lanes and max_lanes of the settings record lane_queue_limits where
+  it holds them, else --min-lanes and --max-lanes, and the FILL line names which. A pass under the floor with nothing queued derives lines from the newest Linear snapshot through
   the queue backfill compute and stores those the queue's intake accepts; a count under the floor for two passes raises
   one alarm through the lab alarm delivery node, naming the count, the floor and each unread source; a placement host that takes
   no lane for host_idle.after_s while lines wait raises its own. With --dry-run it reads the settings, the lanes, the runner and the runner's secrets and prints
@@ -194,6 +195,17 @@ open_change_decision:
   handler:
     module: omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_open_change_backfill
     class: HandlerOpenChangeBackfill
+
+# Handed-off changes the landing controller says nobody works (OMN-28126 AC8). The step above reads the ledger's MSG
+# rows this far back, for at most read_max_s, and this decision chooses the repair lines it stores first. The reasons
+# that get a line are the compute node's own contract.
+unworked_notices:
+  lookback_s: 86400
+  read_max_s: 60
+unworked_repair_decision:
+  handler:
+    module: omnimarket.nodes.node_unworked_repair_line_compute.handlers.handler_unworked_repair_line
+    class: HandlerUnworkedRepairLine
 
 # The floor step's pure decision, built by the node's CLI: which lines the step derives and whether it alarms.
 floor_decision:
