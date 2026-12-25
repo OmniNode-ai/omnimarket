@@ -28,8 +28,10 @@ descriptor:
   purity: impure
   idempotent: true
   timeout_ms: 90000
+  runtime_profiles:
+    - effects
 runtime_profiles:
-  - main
+  - effects
 handler_routing:
   routing_strategy: payload_type_match
   handlers:

@@ -19,15 +19,15 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-from omnimarket.models.work_ledger_append import (
-    EnumWorkLedgerAppendStatus,
-    ModelWorkLedgerAppendRequest,
-)
-from omnimarket.nodes.node_operator_ask_register_compute.models.model_operator_ask_register import (
+from omnimarket.models.operator_ask_register import (
     ModelOperatorAskAction,
     ModelOperatorAskRegisterRequest,
     ModelOperatorAskRow,
     ModelOperatorLedgerRow,
+)
+from omnimarket.models.work_ledger_append import (
+    EnumWorkLedgerAppendStatus,
+    ModelWorkLedgerAppendRequest,
 )
 from omnimarket.nodes.node_operator_ask_register_effect.models.model_operator_ask_write import (
     ModelOperatorAskWriteRequest,

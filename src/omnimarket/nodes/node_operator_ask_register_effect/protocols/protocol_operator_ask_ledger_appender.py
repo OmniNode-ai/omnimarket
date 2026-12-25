@@ -6,13 +6,13 @@ from __future__ import annotations
 
 from typing import Protocol
 
+from omnimarket.models.operator_ask_register import (
+    ModelOperatorAskRegisterRequest,
+    ModelOperatorAskRegisterResult,
+)
 from omnimarket.models.work_ledger_append import (
     ModelWorkLedgerAppendReceipt,
     ModelWorkLedgerAppendRequest,
-)
-from omnimarket.nodes.node_operator_ask_register_compute.models.model_operator_ask_register import (
-    ModelOperatorAskRegisterRequest,
-    ModelOperatorAskRegisterResult,
 )
 
 

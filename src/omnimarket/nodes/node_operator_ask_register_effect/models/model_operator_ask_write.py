@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from omnimarket.nodes.node_operator_ask_register_compute.models.model_operator_ask_register import (
+from omnimarket.models.operator_ask_register import (
     ActionKind,
     ModelOperatorAskRow,
 )
