@@ -17,6 +17,7 @@ from omnimarket.projection.handler_shim import (
     INJECTED_OFFSET_KEY,
     INJECTED_PARTITION_KEY,
     INJECTED_TOPIC_KEY,
+    RUNTIME_INJECTED_KEYS,
 )
 from omnimarket.topic_namespace import strip_topic_namespace
 
@@ -100,6 +101,17 @@ class ModelProjectionRequest(BaseModel):
                 },
             }
         )
+
+    def record_payload(self) -> dict[str, object]:
+        """The record alone: the payload without any key the runtime injects.
+
+        What a handler builds an ``extra="forbid"`` event model from.
+        """
+        return {
+            key: value
+            for key, value in self.payload.items()
+            if key not in RUNTIME_INJECTED_KEYS
+        }
 
     def require_delivery_context(self) -> Self:
         """Return this request, or refuse naming the delivery keys it lacks.

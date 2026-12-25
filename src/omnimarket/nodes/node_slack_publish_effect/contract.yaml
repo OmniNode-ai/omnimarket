@@ -19,7 +19,7 @@ description: >
   the effect boundary from the contract-declared api_key_ref via the canonical
   secret-store resolver — no env read, no literal token in source.
   Maintains a durable publish ledger keyed by idempotency_key so retries and
-  double-triggers produce exactly one Slack post and one deduped/skipped event.
+  double-triggers in one process state produce one Slack post and one deduped event.
 
 input_model:
   name: ModelSlackPublish
@@ -59,7 +59,8 @@ handler_routing:
 descriptor:
   node_archetype: effect
   purity: impure
-  idempotent: true
+  # The sent-message record is a file of this process; a restart forgets it and the message is posted again.
+  idempotent: false
   timeout_ms: 30000
   runtime_profiles:
     - effects
@@ -85,6 +86,9 @@ runtime_dispatch:
   terminal_events:
     success: onex.evt.omnimarket.slack-published.v1
     failure: onex.evt.omnimarket.slack-publish-failed.v1
+  # The consumer flow stall alert builds this node's command.
+  callers:
+    - path: src/omnimarket/nodes/node_consumer_flow_stall_alert_effect/handlers/build_slack_command.py
 
 event_bus:
   subscribe_topics:

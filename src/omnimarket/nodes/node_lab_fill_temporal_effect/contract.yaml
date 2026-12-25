@@ -92,6 +92,11 @@ lab_fill_temporal:
     # {uv_dir} is where the scheduling host keeps uv: the fill's claim read runs `uv run` (OMN-19998).
     PATH: "{registry_root}/omnibase_infra/scripts:{uv_dir}:/usr/local/bin:/usr/bin:/bin"
     ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
+    # {python} is the interpreter both steps run under: the ledger reader they call is the code of the same checkout, never the
+    # dispatch environment's, which may not know a filter this pass asks for (OMN-19998).
+    ONEX_LEDGER_READER_PYTHON: "{python}"
+    # The bound above, told to the step it ends: the pass starts no lane it could not finish and prints its result (OMN-19998).
+    ONEX_LAB_FILL_PASS_SECONDS: "{activity_timeout_seconds}"
     # The append command of a line that ends refused (a STATUS row, state=queue-refused); the host name is the worker unit's own.
     ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
     # The ticket read of the owed-criteria read (OMN-26961): the ticket write node's read command over the bus.
@@ -115,6 +120,7 @@ lane_queue:
   # The settings store record holding the pass's operating limits, and its only holder (RULING 2026-12-24T01:16:24Z): key
   # max_parallel, a count of lines placed side by side, integer of 1 or more. No value is written here, and a pass that
   # cannot read the record refuses by name before it leases a line. Set it with: onex settings set lane_queue_limits max_parallel <n>.
+  # Keys min_lanes and max_lanes are optional: the fill-tick's floor and ceiling on running lanes (OMN-28116).
   # What one placement in flight holds, measured in the fill pod on 2026-12-24 from six out-of-memory kills at 4 GiB with 20 in
   # flight: about 220 MiB of resident memory (the runner process about 110, its child about 40, its node call about 80),
   # over a pass process of about 200.

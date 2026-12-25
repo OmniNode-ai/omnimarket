@@ -12,7 +12,9 @@ repeat is retried the same way. The
 ledger step is retried on every later request until the row lands, and a subject that clears and re-raises
 inside the overlay's window appends no second row. A condition the overlay routes to an owner also gets, once
 per episode under the same window, one push notice on the alert channel and one MSG row addressed to the owner
-lane, retried the same way. A request that does not write delivers nothing and keeps nothing.
+lane, retried the same way. A condition the contract lists under ``responder_owners`` gets that row whether or
+not the overlay routes it: its owner is the alarm owner responder's lane, named in the alarm's own text
+(OMN-28302). A request that does not write delivers nothing and keeps nothing.
 """
 
 from __future__ import annotations
@@ -28,6 +30,11 @@ from uuid import UUID, uuid5
 import yaml
 from pydantic import ValidationError
 
+from omnimarket.handlers.alarm_owner_ask import (
+    NO_ALARM_OWNERS,
+    AlarmOwners,
+    still_open,
+)
 from omnimarket.models.lab_alarm_delivery import (
     EnumDeliveryCondition,
     EnumDeliveryOutcome,
@@ -40,7 +47,6 @@ from omnimarket.models.lab_alarm_delivery import (
 from omnimarket.nodes.node_lab_alarm_deliver_effect.overlay import (
     ModelDeliveryOverlay,
     ModelLedgerSettings,
-    ModelOwnerRoute,
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.placement_outage import (
     PlacementOutageEpisodes,
@@ -116,7 +122,8 @@ def render_ledger_row(
 
 def render_owner_row(
     *,
-    route: ModelOwnerRoute,
+    to_lane: str,
+    ticket: str,
     lane: str,
     text: str,
     stamp: datetime,
@@ -130,9 +137,9 @@ def render_owner_row(
         stamped,
         "MSG",
         f"from={from_lane}",
-        f"to={_cell(route.lane)}",
+        f"to={_cell(to_lane)}",
         f"id={_cell(ident)}",
-        f"ticket={_cell(route.ticket)}",
+        f"ticket={_cell(ticket)}",
         f"req={_cell(request_id)}",
         _cell(text),
     ]
@@ -145,13 +152,6 @@ def _iso(moment: datetime) -> str:
 
 def _parse(stamp: str) -> datetime:
     return datetime.strptime(stamp, _STAMP).replace(tzinfo=UTC)
-
-
-def _open_for(age: timedelta) -> str:
-    """``45m``, ``1h`` or ``26h 5m``: whole minutes, seconds dropped."""
-    hours, minutes = divmod(int(age.total_seconds()) // 60, 60)
-    parts = [f"{hours}h" if hours else "", f"{minutes}m" if minutes else ""]
-    return " ".join(part for part in parts if part) or "0m"
 
 
 class HandlerLabAlarmDeliver:
@@ -168,7 +168,9 @@ class HandlerLabAlarmDeliver:
         ledger_reader: ProtocolAlarmLedgerReader | None = None,
         placement_outage: PlacementOutageEpisodes | None = None,
         repeats: Callable[[str], bool] = lambda _condition: True,
+        owners: AlarmOwners = NO_ALARM_OWNERS,
     ) -> None:
+        self._owners = owners
         # Which conditions an open episode may repeat for; a caller that holds or drops a condition's posts
         # says no for it.
         self._repeats = repeats
@@ -286,6 +288,15 @@ class HandlerLabAlarmDeliver:
         if request.outcome is EnumDeliveryCondition.ALARM:
             for alarm in request.alarms:
                 key = alarm.key
+                since = _parse(active[key]) if key in active else now
+                if alarm.condition in self._owners.conditions:
+                    # The alarm itself carries its owner: the post and both rows read the same detail.
+                    alarm = alarm.model_copy(
+                        update={
+                            "detail": f"{alarm.detail}; owner "
+                            f"{self._responder_owner(alarm.condition, alarm.subject, since)}"
+                        }
+                    )
                 if key in active:
                     steps[key] = self._repeat(
                         alarm,
@@ -315,17 +326,14 @@ class HandlerLabAlarmDeliver:
                         "raised_at": _iso(now),
                     }
                 owner = EnumDeliveryStep.NOT_DUE
-                if (
-                    alarm.condition in self._overlay.owner_routes
-                    and key not in owner_pending
-                ):
+                if self._owned(alarm.condition) and key not in owner_pending:
                     # A pending entry keeps its raised_at and its pushed flag; the owner step
                     # below retries it. A stamp in the window suppresses the whole owner step.
                     if key in owner_last:
                         owner = EnumDeliveryStep.SUPPRESSED
                     else:
                         owner_work[key] = self._owner_entry(
-                            alarm, request.evidence, now
+                            alarm, request.evidence, now, since=now
                         )
                 steps[key] = ModelAlarmDelivery(
                     key=key,
@@ -446,21 +454,21 @@ class HandlerLabAlarmDeliver:
         minutes = self._overlay.repeat_interval_minutes
         if minutes is not None and self._repeats(alarm.condition):
             interval = timedelta(minutes=minutes)
-            still_open = alarm.model_copy(
-                update={
-                    "detail": f"{alarm.detail}; still open after "
-                    f"{_open_for(now - _parse(since))}, since {since}"
-                }
+            opened = _parse(since)
+            open_alarm = alarm.model_copy(
+                update={"detail": still_open(alarm.detail, since=opened, now=now)}
             )
             if now - _parse(marks.get("posted", since)) >= interval:
-                channel, channel_ref, failure = self._post(still_open)
+                channel, channel_ref, failure = self._post(open_alarm)
                 if channel is EnumDeliveryStep.DELIVERED:
                     marks["posted"] = _iso(now)
             if (
-                alarm.condition in self._overlay.owner_routes
+                self._owned(alarm.condition)
                 and now - _parse(marks.get("routed", since)) >= interval
             ):
-                owner_work[alarm.key] = self._owner_entry(still_open, evidence, now)
+                owner_work[alarm.key] = self._owner_entry(
+                    open_alarm, evidence, now, since=opened
+                )
                 marks["routed"] = _iso(now)
         return ModelAlarmDelivery(
             key=alarm.key,
@@ -470,9 +478,25 @@ class HandlerLabAlarmDeliver:
             failure=failure,
         )
 
+    def _owned(self, condition: str) -> bool:
+        return (
+            condition in self._owners.conditions
+            or condition in self._overlay.owner_routes
+        )
+
+    def _responder_owner(self, condition: str, subject: str, since: datetime) -> str:
+        settings = self._overlay.ledger
+        return self._owners.owner(
+            condition=condition,
+            subject=subject,
+            opened_at=since,
+            actor=settings.actor,
+            ticket=settings.ticket,
+        )
+
     @staticmethod
     def _owner_entry(
-        alarm: ModelLabAlarm, evidence: str, now: datetime
+        alarm: ModelLabAlarm, evidence: str, now: datetime, *, since: datetime
     ) -> dict[str, str]:
         return {
             "condition": alarm.condition,
@@ -480,6 +504,7 @@ class HandlerLabAlarmDeliver:
             "detail": alarm.detail,
             "evidence": evidence or "no evidence recorded",
             "raised_at": _iso(now),
+            "since": _iso(since),
             "pushed": "no",
         }
 
@@ -557,7 +582,8 @@ class HandlerLabAlarmDeliver:
         """The owner step: one push notice, then one MSG row, each retried until it lands."""
         settings = self._overlay.ledger
         route = self._overlay.owner_routes.get(entry["condition"])
-        if route is None:
+        answered = entry["condition"] in self._owners.conditions
+        if route is None and not answered:
             # The overlay no longer routes this condition: a kept entry has nothing left to deliver.
             return EnumDeliveryStep.NOT_DUE, "", ""
         request_id = str(
@@ -571,7 +597,8 @@ class HandlerLabAlarmDeliver:
             "evidence": evidence,
         }
         failures: list[str] = []
-        if entry.get("pushed", "no") == "no":
+        # A route's push notice stays the route's; a condition the responder owns needs no route to get its row.
+        if route is not None and entry.get("pushed", "no") == "no":
             receipt = self._channel.send(
                 category=route.push_category,
                 text=route.push_template.format(**filled),
@@ -582,10 +609,28 @@ class HandlerLabAlarmDeliver:
                 failures.append(
                     f"channel: {(receipt.failure or 'refused')[:_FAILURE_LIMIT]}"
                 )
+        text = (
+            route.text_template.format(**filled)
+            if route is not None
+            else "owner request: lab alarm {condition} on {subject}: {detail}; "
+            "evidence: {evidence}".format(**filled)
+        )
+        to_lane = (
+            self._responder_owner(
+                entry["condition"],
+                entry["subject"],
+                _parse(entry.get("since", entry["raised_at"])),
+            )
+            if answered
+            else route.lane
+            if route is not None
+            else ""
+        )
         row = render_owner_row(
-            route=route,
+            to_lane=to_lane,
+            ticket=route.ticket if route is not None else settings.ticket,
             lane=settings.lane,
-            text=route.text_template.format(**filled),
+            text=text,
             stamp=now,
             request_id=request_id,
         )

@@ -25,6 +25,7 @@ from omnimarket.handlers.models_test_output import (
 from omnimarket.handlers.routing.byok_provider_backends import (
     resolve_byok_provider_backend,
 )
+from omnimarket.handlers.shown_values import shown_time
 from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup import (
     LOCAL_URL_PROVIDER,
     HandlerModelSetup,
@@ -123,12 +124,13 @@ def say_last_test(
         return
     if last.status == "passed":
         click.echo(
-            f"{label} set up, last test passed {last.tested_at} ({last.model}){models}"
+            f"{label} set up, last test passed {shown_time(last.tested_at)} "
+            f"({last.model}){models}"
         )
         return
     failed_on = f" on {last.model}" if last.model else ""
     click.echo(
-        f"{label} set up, last test FAILED {last.tested_at}{failed_on}: "
+        f"{label} set up, last test FAILED {shown_time(last.tested_at)}{failed_on}: "
         f"{model_test_words(last)}{models}"
     )
     show_detail(last.reason, verbose)

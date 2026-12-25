@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -58,7 +59,19 @@ def _git(repo: Path, *args: str) -> None:
     )
 
 
-def _worktree(tmp_path: Path) -> Path:
+# The merged contract most cases start from: it binds AC1 and AC2, live, with the words ``_line`` quotes.
+_BOUND = """\
+requirements:
+  - id: r
+    acceptance:
+      - {id: AC1, statement: the thing works}
+      - {id: AC2, statement: the thing works}
+dod_evidence:
+  - {id: a, binds_ac: [AC1, AC2]}
+"""
+
+
+def _worktree(tmp_path: Path, *, bound: bool = True) -> Path:
     repo = tmp_path / "repo"
     (repo / "tests").mkdir(parents=True)
     (repo / "pytest.ini").write_text("[pytest]\n")
@@ -69,6 +82,9 @@ def _worktree(tmp_path: Path) -> Path:
         "@pytest.mark.skip(reason='x')\ndef test_skipped():\n    pass\n\n\n"
         "def test_slow():\n    import time\n\n    time.sleep(30)\n"
     )
+    if bound:
+        (repo / "contracts").mkdir()
+        (repo / "contracts" / "OMN-1.yaml").write_text(_BOUND)
     _git(repo, "init", "-q", "-b", "main")
     _git(repo, "add", ".")
     _git(repo, "commit", "-q", "-m", "base")
@@ -754,8 +770,10 @@ _FOLDER = "`python -m pytest tests/unit -q`"
 _PASSING = "def test_ok():\n    pass\n"
 
 
-def _repo_with_origin(tmp_path: Path, url: str | None = _OWN_URL) -> Path:
-    repo = _worktree(tmp_path)
+def _repo_with_origin(
+    tmp_path: Path, url: str | None = _OWN_URL, *, bound: bool = True
+) -> Path:
+    repo = _worktree(tmp_path, bound=bound)
     _land(repo, "tests of no ticket", {"tests/unit/test_ok.py": _PASSING})
     if url:
         _git(repo, "remote", "add", "origin", url)
@@ -844,7 +862,7 @@ def test_can_prove_refuses_a_named_repository_when_the_own_name_is_unread(
 def test_can_prove_refuses_a_whole_file_or_folder_with_nothing_behind_it(
     tmp_path: Path, command: str
 ) -> None:
-    repo = _repo_with_origin(tmp_path)
+    repo = _repo_with_origin(tmp_path, bound=False)
     result = _run(tmp_path, _line("AC1", command), repo=repo)
 
     _assert_proceed(result, "AC1", "would not prove the criterion")
@@ -854,14 +872,6 @@ def test_can_prove_refuses_a_whole_file_or_folder_with_nothing_behind_it(
 def test_can_prove_a_path_or_dotted_name_is_not_a_repository() -> None:
     line = "in omnisprocket/src, at onex.evt.sprocket and of omni.py"
     assert handler_rsd_read_first._named_repositories(line, ()) == []
-
-
-def test_can_prove_reads_a_test_id_without_a_contract(tmp_path: Path) -> None:
-    repo = _repo_with_origin(tmp_path)
-    command = "`python -m pytest tests/test_done.py::test_built -q`"
-    result = _run(tmp_path, _line("AC1", command), repo=repo)
-
-    assert result.verdict is EnumReadFirstVerdict.NOTHING_CHANGED, result.reason
 
 
 def _contract(statement: str, *, binds: str = "AC1", retired: bool = False) -> str:
@@ -910,30 +920,22 @@ def test_can_prove_a_whole_file_by_a_contract_that_binds_these_words(
 
 
 @pytest.mark.parametrize(
-    ("message", "changed", "command", "met"),
+    ("message", "changed", "command"),
     [
-        ("feat(OMN-1): the thing", "tests/unit/test_ok.py", _WHOLE, True),
-        ("the thing\n\nRefs OMN-1.", "tests/unit/test_ok.py", _WHOLE, True),
-        ("feat(OMN-1): x", "tests/unit/test_new.py", _FOLDER, True),
-        # A longer number that begins with this ticket's is another ticket.
-        ("feat(OMN-10): x", "tests/unit/test_ok.py", _WHOLE, False),
-        ("feat(XOMN-1): x", "tests/unit/test_ok.py", _WHOLE, False),
-        ("feat(OMN-1): x", "tests/unit/test_new.py", _WHOLE, False),
-        ("feat(OMN-1): x", "tests/unit/notes.txt", _FOLDER, False),
+        ("feat(OMN-1): the thing", "tests/unit/test_ok.py", _WHOLE),
+        ("the thing\n\nRefs OMN-1.", "tests/unit/test_ok.py", _WHOLE),
+        ("feat(OMN-1): x", "tests/unit/test_new.py", _FOLDER),
     ],
 )
-def test_can_prove_a_whole_file_by_a_commit_of_the_ticket(
-    tmp_path: Path, message: str, changed: str, command: str, met: bool
+def test_can_prove_a_commit_of_the_ticket_alone_is_not_enough(
+    tmp_path: Path, message: str, changed: str, command: str
 ) -> None:
-    repo = _repo_with_origin(tmp_path)
-    old = (repo / changed).read_text() if (repo / changed).exists() else ""
-    _land(repo, message, {changed: old + "\n\ndef test_more():\n    pass\n"})
+    repo = _repo_with_origin(tmp_path, bound=False)
+    _land(repo, message, {changed: _PASSING + "\n\ndef test_more():\n    pass\n"})
     result = _run(tmp_path, _line("AC1", command), repo=repo)
 
-    if met:
-        assert result.verdict is EnumReadFirstVerdict.NOTHING_CHANGED, result.reason
-    else:
-        _assert_proceed(result, "AC1", "would not prove the criterion")
+    _assert_proceed(result, "AC1", "no contract binds the requirement")
+    assert result.readings == ()
 
 
 _GUARD_LINES: list[dict[str, object]] = json.loads(
@@ -949,10 +951,155 @@ def test_can_prove_rules_give_the_stored_answers(
 ) -> None:
     line = str(recorded["line"])
     commands = _read(tmp_path, line)
+    if recorded.get("words_in_front"):
+        # Not read since AC8; the repository it names is still judged.
+        assert commands is None
+        commands = re.findall(r"`([^`]+)`", line)
     assert commands is not None
-    named = handler_rsd_read_first._named_repositories(line, commands)
+    named = handler_rsd_read_first._named_repositories(line, tuple(commands))
     assert named == ([recorded["repository"]] if recorded["repository"] else [])
-    whole = any(
-        handler_rsd_read_first._whole_paths(command, _ALLOWED) for command in commands
-    )
-    assert whole is recorded["whole"]
+
+
+_TEST_ID = "`python -m pytest tests/test_done.py::test_built -q`"
+
+
+@pytest.mark.parametrize("command", [_FILTERED, _WHOLE, _FOLDER, _TEST_ID])
+def test_only_bound_counts_every_shape_of_command_without_a_contract(
+    tmp_path: Path, command: str
+) -> None:
+    """``-k built`` matches a test that was there before the ticket."""
+    repo = _repo_with_origin(tmp_path, bound=False)
+    result = _run(tmp_path, _line("AC1", command), repo=repo)
+
+    _assert_proceed(result, "AC1", "no contract binds the requirement")
+    assert result.readings == ()
+
+
+@pytest.mark.parametrize(
+    ("contract", "cause"),
+    [
+        (
+            _contract(_SAME_WORDS, binds="AC2"),
+            "the contract binds only other requirements (AC2)",
+        ),
+        (
+            _contract("AC1: another thing works"),
+            "the contract holds other words for it",
+        ),
+        (_contract(_SAME_WORDS, retired=True), "no contract binds the requirement"),
+        ("requirements: []\ndod_evidence: []\n", "no contract binds the requirement"),
+        ("requirements: [\n", "the contract could not be read"),
+        ("- a list\n", "the contract could not be read"),
+        ("", "the contract could not be read"),
+        (b"\xff\xfe", "the contract could not be read"),
+    ],
+)
+def test_only_bound_counts_and_the_reason_names_what_was_found(
+    tmp_path: Path, contract: str | bytes, cause: str
+) -> None:
+    repo = _repo_with_origin(tmp_path, bound=False)
+    (repo / "contracts").mkdir()
+    raw = contract if isinstance(contract, bytes) else contract.encode()
+    (repo / "contracts" / "OMN-1.yaml").write_bytes(raw)
+    _land(repo, "feat(OMN-1): x", {"tests/unit/test_ok.py": _PASSING + "\n"})
+    result = _run(tmp_path, _line("AC1", _WHOLE), repo=repo)
+
+    _assert_proceed(result, f"AC1: {cause}")
+    assert result.readings == ()
+
+
+def test_only_bound_counts_is_judged_for_every_label_before_any_command_runs(
+    tmp_path: Path,
+) -> None:
+    repo = _repo_with_origin(tmp_path, bound=False)
+    _land(repo, "contract", {"contracts/OMN-1.yaml": _contract(_SAME_WORDS)})
+    lines = _line("AC1", _FILTERED) + _line("AC2", _FILTERED)
+    result = _run(tmp_path, lines, ("AC1", "AC2"), repo=repo)
+
+    _assert_proceed(result, "AC2", "binds only other requirements (AC1)")
+    assert result.readings == ()
+
+
+@pytest.mark.parametrize("command", [_FILTERED, _WHOLE])
+def test_only_bound_counts_a_live_binding_with_the_quoted_words(
+    tmp_path: Path, command: str
+) -> None:
+    repo = _repo_with_origin(tmp_path, bound=False)
+    _land(repo, "contract", {"contracts/OMN-1.yaml": _contract(_SAME_WORDS)})
+    result = _run(tmp_path, _line("AC1", command), repo=repo)
+
+    assert result.verdict is EnumReadFirstVerdict.NOTHING_CHANGED, result.reason
+
+
+_FIRST = "`uv run pytest tests/a.py -q`"
+_SECOND = "`uv run pytest tests/b.py -q`"
+_SECOND_COMMAND = "a second quoted test command"
+_WORDS_IN_FRONT = "words in front of the quoted command"
+
+
+@pytest.mark.parametrize(
+    ("falsifier", "found"),
+    [
+        (f"{_FIRST} exits non-zero, and {_SECOND} exits non-zero", _SECOND_COMMAND),
+        (f"{_FIRST} exits non-zero, or {_SECOND} exits non-zero", _SECOND_COMMAND),
+        (f"{_FIRST} and {_SECOND} both pass", _SECOND_COMMAND),
+        (f"{_FIRST} and {_SECOND} then read the log", _SECOND_COMMAND),
+        (f"uv run pytest tests/a.py -q and {_SECOND} both pass", _SECOND_COMMAND),
+        (
+            "the lab run receipt for `uv run pytest tests -q` names a different sha than the PR head",
+            _WORDS_IN_FRONT,
+        ),
+        (
+            "the new Lab check exits 0 against a comment that carries a 12-character sha, "
+            "run with `uv run pytest tests/ci/test_x.py -q`",
+            _WORDS_IN_FRONT,
+        ),
+        (f"the new tests for those two cases fail under {_FIRST}", _WORDS_IN_FRONT),
+        (
+            f"a contract check that goes red when the line is removed, run with {_FIRST}",
+            _WORDS_IN_FRONT,
+        ),
+        (f"a new test in omnimarket, {_FIRST}", _WORDS_IN_FRONT),
+    ],
+)
+def test_asks_for_more_line_is_not_read_and_says_which(
+    tmp_path: Path, falsifier: str, found: str
+) -> None:
+    assert _read(tmp_path, falsifier) is None
+    with pytest.raises(handler_rsd_read_first._ProceedError, match=found):
+        handler_rsd_read_first._commands("AC1", falsifier, _ALLOWED, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "lead",
+    [
+        "",
+        "in omnimarket, ",
+        "In omnimarket: ",
+        "in the omnimarket repository, ",
+        "in [omnimarket](x), ",
+        "in the sprocket repository, ",
+    ],
+)
+def test_asks_for_more_keeps_the_place_and_the_bare_command(
+    tmp_path: Path, lead: str
+) -> None:
+    falsifier = f"{lead}{_FIRST} fails at the merge base"
+    assert _read(tmp_path, falsifier) == ["uv run pytest tests/a.py -q"]
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "in omniwidget and in omnisprocket",
+        "in omnisprocket and in omniwidget",
+    ],
+)
+def test_can_prove_judges_every_repository_a_line_names(
+    tmp_path: Path, prose: str
+) -> None:
+    repo = _repo_with_origin(tmp_path)
+    result = _run(tmp_path, _line("AC1", f"{_FILTERED} {prose}"), repo=repo)
+
+    _assert_proceed(result, "AC1", "in 'omnisprocket'", "would not prove the criterion")
+    assert result.readings == ()

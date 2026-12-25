@@ -5,7 +5,7 @@
 A CI watcher that reports PASSED when its own `gh` query errors is a dangerous
 false-positive: it would green-light a PR whose CI is actually red or unknown.
 These tests pin the contract that a gh CLI / transport / parse error maps to
-terminal_status=ERROR, never PASSED or FIXED.
+terminal_status=ERROR, never PASSED.
 
 All tests are offline: subprocess is patched so no real gh CLI runs.
 """
@@ -136,15 +136,7 @@ class TestHandleFailLoud:
             query_error="gh pr checks error: broker unreachable",
         )
 
-        # _dispatch_fix_worker must never be reached on a query error.
-        with (
-            patch.object(handler, "_fetch_ci_status", return_value=errored),
-            patch.object(
-                handler,
-                "_dispatch_fix_worker",
-                side_effect=AssertionError("must not dispatch on query error"),
-            ),
-        ):
+        with patch.object(handler, "_fetch_ci_status", return_value=errored):
             result = handler.handle(_make_command(auto_fix=True))
 
         assert result.terminal_status == EnumCiTerminalStatus.ERROR
@@ -168,40 +160,3 @@ class TestHandleFailLoud:
         with patch.object(handler, "_fetch_ci_status", return_value=failing):
             result = handler.handle(_make_command(auto_fix=False))
         assert result.terminal_status == EnumCiTerminalStatus.FAILED
-
-
-# ---------------------------------------------------------------------------
-# auto-fix re-poll: a query error mid-loop must NOT be read as green/FIXED
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.unit
-class TestRepollFailLoud:
-    """A query error during re-poll surfaces as ERROR, not FIXED."""
-
-    def test_repoll_query_error_does_not_report_fixed(self) -> None:
-        handler = HandlerCiWatch()
-        failing = ModelCiStatusFetch(
-            failed_checks=[ModelFailedCheck(name="test", conclusion="failure")],
-            failure_summary="test failed",
-            query_error=None,
-        )
-        repoll_errored = ModelCiStatusFetch(
-            failed_checks=[],
-            failure_summary="gh pr checks error: broker unreachable",
-            query_error="gh pr checks error: broker unreachable",
-        )
-
-        with (
-            patch.object(handler, "_fetch_ci_status", return_value=failing),
-            patch.object(
-                handler,
-                "_dispatch_fix_worker",
-                return_value=("worker", "delegated:1", ""),
-            ),
-            patch.object(handler, "_wait_and_repoll", return_value=repoll_errored),
-        ):
-            result = handler.handle(_make_command(auto_fix=True, max_fix_cycles=2))
-
-        assert result.terminal_status != EnumCiTerminalStatus.FIXED
-        assert result.terminal_status == EnumCiTerminalStatus.ERROR

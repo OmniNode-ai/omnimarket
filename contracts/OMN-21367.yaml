@@ -2,9 +2,10 @@ schema_version: "1.0.0"
 ticket_id: "OMN-21367"
 title: "A red source row grounds a failed claim in the delegation quality gate"
 summary: >-
-  The failed state group of claim grounding takes the red wordings of a source row. The regression test from the
-  recorded prompt of the run the ticket names (AC2) is not delivered: that prompt is not readable from a lab host.
-delivers: ["AC1", "AC3"]
+  The failed state group of claim grounding takes the red wordings of a source row (AC1, AC3, merged earlier). This
+  change delivers AC2: a regression test reduced from the recorded prompt of the run the ticket names and the clause
+  its gate message quoted, with invented repository, pull request, head and run.
+delivers: ["AC2"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -14,6 +15,11 @@ requirements:
     acceptance:
       - id: "AC1"
         statement: "AC1: a source row carrying ci=RED, a Red check line or state red grounds an answer clause that says failed or failing about the same PR, run or head, and claims_grounded passes it -- falsifier: uv run pytest tests/unit -q -k claim_grounding_red_is_failed"
+  - id: "req-omn21367-receipt-regression"
+    statement: "The recorded wrong veto is held by a regression test."
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: a regression test built from the recorded prompt of run 2e88ae49-99f6-47b8-8dd1-02779b879392 and a clause quoted in its gate message fails on 88fae96eb and passes on the fix -- falsifier: uv run pytest tests/unit -q -k receipt_2e88ae49"
   - id: "req-omn21367-green-not-failed"
     statement: "A green source row does not ground a failed claim."
     acceptance:
@@ -36,6 +42,15 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/delegation/test_omn21367_claim_grounding_red.py -k claim_grounding_red_is_failed -q --no-cov"
+        cwd: "."
+  - id: "dod-omn21367-receipt-regression"
+    description: "The regression test reduced from the recorded run passes."
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_omn21367_claim_grounding_red.py -k receipt_2e88ae49 -q --no-cov"
         cwd: "."
   - id: "dod-omn21367-green-not-failed"
     description: "A green source row does not ground a failed claim."
