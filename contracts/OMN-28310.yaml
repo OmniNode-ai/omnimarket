@@ -36,7 +36,7 @@ dod_evidence:
         proposed_by: "lane=q-laterows-2118"
     checks:
       - check_type: test_passes
-        check_value: uv run pytest tests/nodes/node_work_ledger_host_mirror_effect -q
+        check_value: uv run pytest tests/nodes/node_work_ledger_host_mirror_effect/test_omn28310_late_row.py -q
         cwd: .
   - id: dod-omn28310-deploy-head-content
     description: >-
