@@ -7,7 +7,10 @@ runtime_profiles: []
 contract_version: {major: 1, minor: 0, patch: 0}
 node_version: "1.0.0"
 description: >-
-  The sprint closer. Reads each open ticket of the current sprint once against its checks and sets it Done only when
+  The sprint closer. Takes its tickets from the hourly list of our open tickets, whatever their project: each with a
+  merged change whose labelled requirements its own reader can judge, the one read longest ago first. A list that is
+  absent, unreadable or older than the stored ticket_list_max_age_s ends the run with that reason, and the others are
+  counted by reason. It reads each chosen ticket once against its checks and sets it Done only when
   every acceptance criterion is met by a passing dod_verify check of the kind its falsifier asks for: a behaviour
   check that ran the tests the falsifier names; a draft binding binds nothing. A criterion whose falsifier the checks cannot be told to answer stays
   open. A ticket that passes this rule is set Done only when node_dod_closeout_sweep_compute, asked with facts read
@@ -33,6 +36,10 @@ handler:
   input_model: omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer.ModelTicketEvidence
   output_model: omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer.ModelEligibility
 dependencies:
+  - name: omnimarket.nodes.node_linear_snapshot_effect
+    dependency_type: internal
+    description: "the typed hourly list of our open tickets the run takes its tickets from."
+    required: true
   - name: omnimarket.nodes.node_dod_verify
     dependency_type: internal
     description: "each ticket's checks come from its declared CLI (python -m omnimarket.nodes.node_dod_verify), run as a process."
@@ -76,7 +83,7 @@ descriptor:
   timeout_ms: 1200000
 metadata:
   transport_type: local
-  description: Close finished sprint tickets on passing checks only, one durable activity per ticket.
+  description: Close finished tickets on passing checks only, one durable activity per ticket.
   author: OmniNode Team
   created: '2026-11-17'
 sprint_closer:
@@ -84,8 +91,9 @@ sprint_closer:
   task_queue: onex-sprint-closer
   schedule_id: sprint-closer-every-2h
   interval_hours: 2
-  # The current sprint project. Rolled by the sprint roll; a resolver node replaces this pin when one lands.
-  project_id: 804aec9a-2b5e-4914-ba35-9627027718bd
+  # Where the host writes the hourly ticket list, under the registry root. How old the list may be is the stored
+  # value ticket_list_max_age_s (whole seconds) of the settings store's node_sprint_closer_effect record.
+  ticket_list_dir: .claude_scratch/plans-today
   # Tickets assigned to anyone else are collaborators' tickets: evidence comment, state left to them.
   # The owner's assignee names come from this environment variable (comma separated); unset means every
   # ticket is a collaborator's ticket, so the closer comments and never changes a state.
@@ -108,7 +116,9 @@ env_dependencies:
     required: false
     default: ""
     description: >-
-      Names the settings store, with that kind's own inputs. The exclusion list is the store's
+      Names the settings store, with that kind's own inputs. The greatest age of the ticket list is read the same way,
+      from the node_sprint_closer_effect record (ticket_list_max_age_s); unread, the run reads no ticket. The
+      exclusion list is the store's
       sprint_closer_exclusions record (excluded_ticket_ids, required, may be empty). A declared store is read directly,
       and no record or no answer is unread. With none declared, the host's copy of the record under
       sprint_closer.store_snapshot_root is read; no copy, a damaged copy, a copy the host's keep list gives no bound, or

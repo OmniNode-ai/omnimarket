@@ -49,11 +49,11 @@ class SprintCloserActivities:
 
     @activity.defn(name=LIST_ACTIVITY)
     def list_tickets(self, plan_json: str) -> str:
-        ids = self._sources.list_ticket_ids(
+        selection = self._sources.list_tickets(
             ModelSprintCloserPlan.model_validate_json(plan_json)
         )
         return ModelSprintCloserTicketList(
-            ticket_ids=tuple(ids),
+            **selection.model_dump(),
             batch_width=self._sources.batch_width,
             run_budget_seconds=self._sources.run_budget_seconds,
         ).model_dump_json()
@@ -132,4 +132,8 @@ class SprintCloserWorkflow:
             seen_running_marks=tuple(self._marks),
             outcomes=tuple(outcomes),
             not_reached=tuple(not_reached),
+            listed=listed.listed,
+            left_out=listed.left_out,
+            list_read_at=listed.list_read_at,
+            list_unread=listed.list_unread,
         ).model_dump_json()

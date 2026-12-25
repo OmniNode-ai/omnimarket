@@ -31,9 +31,7 @@ from tests.nodes.node_sprint_closer_effect.closer_seam import AllowingCloseout
 pytestmark = pytest.mark.unit
 
 _LIMIT = "DOD_VERIFY_CHECK_TIMEOUT_S"
-PLAN = ModelSprintCloserPlan(
-    project_id="p", owner_assignees=("Owner",), actor="closer", dry_run=False
-)
+PLAN = ModelSprintCloserPlan(owner_assignees=("Owner",), actor="closer", dry_run=False)
 
 
 class TopicAuthorizationFailedError(Exception):

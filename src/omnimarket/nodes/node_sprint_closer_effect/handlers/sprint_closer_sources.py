@@ -21,6 +21,7 @@ import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from functools import partial
 from importlib import resources
 from pathlib import Path
 from typing import Protocol, cast
@@ -32,6 +33,7 @@ from omnimarket.handlers.floor_projection.integration_rows import (
     newest_pass,
     read_integration_publications,
 )
+from omnimarket.handlers.linear_snapshot_file import SnapshotUnreadError
 from omnimarket.handlers.overlay_store.bus_opener import workspace_root
 from omnimarket.handlers.process_environment import process_environment
 from omnimarket.models.closeout_scope_overlay import ModelCloseoutScopeOverlay
@@ -54,6 +56,9 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_sources
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_scope_overlay import (
     load_scope_overlay,
 )
+from omnimarket.nodes.node_linear_snapshot_effect.models.model_linear_snapshot import (
+    ModelLinearSnapshot,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_closeout import (
     CloseoutDecision,
     DoneVerdictStore,
@@ -62,12 +67,19 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_closeout 
     VerifierReceipt,
     write_state,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_criteria import (
+    parse_criteria,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_decision import (
     FINGERPRINT_PREFIX,
     SprintCloserDecision,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_falsifier import (
     parse_falsifiers,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_ticket_list import (
+    choose_tickets,
+    read_ticket_list,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumCheckRetryCause,
@@ -79,6 +91,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     ModelSprintCloserPlan,
     ModelTicketEvidence,
     ModelTicketOutcome,
+    ModelTicketSelection,
 )
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.lab_pass_receipts import (
     build_runtime_receipts,
@@ -93,20 +106,7 @@ from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_done_w
 
 logger = logging.getLogger(__name__)
 
-_CRITERION = re.compile(r"^\s*[-*]\s*\[( |x|X)\]\s*\**\s*(AC\d+)\b", re.MULTILINE)
 _FP = re.compile(re.escape(FINGERPRINT_PREFIX) + r"([0-9a-f]{16})")
-
-
-def parse_criteria(description: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """AC labels on checkbox lines, and those ticked. A label repeated in the text counts once."""
-    labels: list[str] = []
-    ticked: list[str] = []
-    for mark, label in _CRITERION.findall(description or ""):
-        if label not in labels:
-            labels.append(label)
-        if mark.lower() == "x" and label not in ticked:
-            ticked.append(label)
-    return tuple(labels), tuple(ticked)
 
 
 def last_fingerprint(comment_bodies: list[str]) -> str | None:
@@ -235,7 +235,7 @@ class ProtocolSprintCloserSources(Protocol):
     batch_width: int
     run_budget_seconds: int
 
-    def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]: ...
+    def list_tickets(self, plan: ModelSprintCloserPlan) -> ModelTicketSelection: ...
 
     def run_ticket(
         self, plan: ModelSprintCloserPlan, ticket_id: str
@@ -267,9 +267,8 @@ class TicketReadOrder:
             return {}
         return cast(dict[str, int], json.loads(path.read_text(encoding="utf-8")))
 
-    def order(self, ticket_ids: list[str]) -> list[str]:
-        numbers = self._numbers()
-        return sorted(ticket_ids, key=lambda i: numbers.get(i, 0))
+    def numbers(self) -> dict[str, int]:
+        return self._numbers()
 
     def mark(self, ticket_id: str) -> None:
         with self._lock:
@@ -411,16 +410,6 @@ class LinearTicketNode:
             return {}
         return cast(dict[str, str], json.loads(path.read_text(encoding="utf-8")))
 
-    def open_issue_ids(self, project_id: str) -> list[str]:
-        out = self.run(
-            {
-                "operation": "list_open",
-                "project": project_id,
-                "idempotency_key": f"{project_id}:list_open",
-            }
-        )
-        return sorted(str(i) for i in cast(list[object], out["candidate_ids"]))
-
     def read_issue(self, ticket_id: str) -> LinearIssue:
         out = self._request("read", ticket_id)
         last = self._comments().get(ticket_id)
@@ -551,7 +540,9 @@ class LiveSprintCloserSources:
     # The current PR watcher state, None when it cannot be read as current; None reader: the PR facts stay unread.
     pr_state: Callable[[], Mapping[str, object] | None] | None = None
     overlay: ModelCloseoutScopeOverlay | None = None
-    # None: tickets are read in the order Linear lists them.
+    # The hourly ticket list and when it was written; None: no list is wired, so a run reads no ticket.
+    read_list: Callable[[], tuple[ModelLinearSnapshot, datetime]] | None = None
+    # None: tickets are read in the order of their ids.
     read_order: TicketReadOrder | None = None
     # Asked before any Done; None: nothing answers, so no ticket is set Done.
     closeout: ProtocolCloseoutDecision | None = None
@@ -607,11 +598,23 @@ class LiveSprintCloserSources:
             )
             return None, _error_name(exc)
 
-    def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]:
+    def list_tickets(self, plan: ModelSprintCloserPlan) -> ModelTicketSelection:
         if plan.ticket_ids:
-            return list(plan.ticket_ids)
-        ids = self.linear.open_issue_ids(plan.project_id)
-        return self.read_order.order(ids) if self.read_order else ids
+            return ModelTicketSelection(ticket_ids=plan.ticket_ids)
+        if self.read_list is None:
+            return ModelTicketSelection(list_unread="no ticket list is wired")
+        try:
+            snapshot, written = self.read_list()
+        except SnapshotUnreadError as exc:
+            return ModelTicketSelection(list_unread=str(exc))
+        numbers = self.read_order.numbers() if self.read_order else {}
+        choice = choose_tickets(snapshot, numbers)
+        return ModelTicketSelection(
+            ticket_ids=choice.ticket_ids,
+            listed=choice.listed,
+            left_out=choice.left_out,
+            list_read_at=written.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        )
 
     def _read_checks(
         self, plan: ModelSprintCloserPlan, ticket_id: str, started: float
@@ -793,6 +796,16 @@ class LiveSprintCloserSources:
         )
 
 
+def _ticket_list_dir() -> str:
+    """The folder of the hourly ticket list under the registry root, as this node's contract declares it."""
+    text = (
+        resources.files("omnimarket.nodes.node_sprint_closer_effect")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    return str(yaml.safe_load(text)["sprint_closer"]["ticket_list_dir"])
+
+
 def _contract_default(name: str) -> str:
     """The default the node's own contract.yaml declares for one of its env settings."""
     text = (
@@ -862,6 +875,7 @@ def live_sources_from_env(
         integration_rows=read_rows,
         pr_state=read_pr_state,
         overlay=overlay,
+        read_list=partial(read_ticket_list, home_root / _ticket_list_dir()),
         read_order=TicketReadOrder(state_dir),
         closeout=closeout,
         batch_width=int(setting("ONEX_SPRINT_CLOSER_BATCH_WIDTH")),

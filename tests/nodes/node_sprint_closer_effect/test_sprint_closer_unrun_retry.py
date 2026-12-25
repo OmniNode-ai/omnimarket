@@ -31,9 +31,7 @@ pytestmark = pytest.mark.unit
 
 _WAIT = "ONEX_SPRINT_CLOSER_UNRUN_RETRY_WAIT_S"
 _TRIES = "ONEX_SPRINT_CLOSER_UNRUN_MAX_TRIES"
-PLAN = ModelSprintCloserPlan(
-    project_id="p", owner_assignees=("Owner",), actor="closer", dry_run=False
-)
+PLAN = ModelSprintCloserPlan(owner_assignees=("Owner",), actor="closer", dry_run=False)
 Read = tuple[str | None, str | None, tuple[ModelCheckResult, ...]]
 
 

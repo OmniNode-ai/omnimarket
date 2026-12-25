@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
 
 import yaml
+from pydantic import BaseModel
 
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     declared_store_from_inputs,
@@ -116,13 +117,15 @@ def _store_snapshot_root() -> str:
     return str(yaml.safe_load(text)["sprint_closer"]["store_snapshot_root"])
 
 
-def read_exclusions(
-    store: ProtocolOverlayStore | None,
+def read_stored[ModelT: BaseModel](
+    overlay_id: str,
+    model: type[ModelT],
+    store: ProtocolOverlayStore | None = None,
     *,
     now: datetime | None = None,
     environ: Mapping[str, str] | None = None,
-) -> tuple[str, ...] | None:
-    """The exclusion list, or None when it cannot be read.
+) -> ModelT | None:
+    """One stored record of the closer, or None when it cannot be read.
 
     The store handed in, else the one the process declares, is the only source when there is one: a store that does
     not answer or holds no record is unread. With no store, the host's copy, refreshed within its keep-list bound.
@@ -130,19 +133,33 @@ def read_exclusions(
     try:
         chosen = store
         if chosen is None:
-            chosen = declared_store_from_inputs(EXCLUSION_SETTING_ID, environ)
+            chosen = declared_store_from_inputs(overlay_id, environ)
         if chosen is not None:
-            return load_store_setting(
-                EXCLUSION_SETTING_ID, ModelSprintCloserExclusions, store=chosen
-            ).excluded_ticket_ids
-        held = read_fresh_snapshot_overlay(
-            EXCLUSION_SETTING_ID,
-            ModelSprintCloserExclusions,
+            return load_store_setting(overlay_id, model, store=chosen)
+        return read_fresh_snapshot_overlay(
+            overlay_id,
+            model,
             _store_snapshot_root(),
             now=datetime.now(UTC) if now is None else now,
         )
     except (NodeOverlayError, StoreSnapshotUnusableError):
         return None
+
+
+def read_exclusions(
+    store: ProtocolOverlayStore | None,
+    *,
+    now: datetime | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> tuple[str, ...] | None:
+    """The exclusion list, or None when it cannot be read (:func:`read_stored`)."""
+    held = read_stored(
+        EXCLUSION_SETTING_ID,
+        ModelSprintCloserExclusions,
+        store,
+        now=now,
+        environ=environ,
+    )
     return None if held is None else held.excluded_ticket_ids
 
 
