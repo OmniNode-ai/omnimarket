@@ -776,6 +776,14 @@ settable_settings:
     path: hosts
     document_model: "omnimarket.models.model_omnidash_host:ModelOmnidashHostOverlay"
     first_document: {}
+  # OMN-28278: how long PR polish waits for the answers to its repair requests. It has no default in the repository: without the
+  # record no request is sent and the run says so. A first set creates the record.
+  - overlay_id: node_pr_polish
+    loader_asserted: false
+    key: delegation_answer_wait_seconds
+    path: delegation_answer_wait_seconds
+    document_model: "omnimarket.nodes.node_pr_polish.models.model_repair_request:ModelPrPolishSettings"
+    first_document: {}
   # OMN-28078: the address of the projection API that serves pull request state, read by the reading's piece 9 and by `onex pr-state`.
   # Both read it from the store first, so the address moves with one set and no file edit. A first set creates the record. A declared
   # setting holds no secret: an address and a port.
