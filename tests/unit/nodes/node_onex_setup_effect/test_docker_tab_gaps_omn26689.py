@@ -91,7 +91,7 @@ async def test_ac4_the_rows_change_to_ready_after_start(no_poll: None) -> None:
             pilot,
             lambda: (
                 _shows(_services(app), "Database", "Ready")
-                and _shows(_services(app), "Event bus", "Ready")
+                and _shows(_services(app), "Message server", "Ready")
             ),
         ), _services(app)
         assert "Stopped" not in _services(app)
@@ -113,7 +113,7 @@ async def test_ac4_the_rows_change_to_stopped_after_stop(no_poll: None) -> None:
             pilot,
             lambda: (
                 _shows(_services(app), "Database", "Stopped")
-                and _shows(_services(app), "Event bus", "Stopped")
+                and _shows(_services(app), "Message server", "Stopped")
             ),
         ), _services(app)
         assert "Ready" not in _services(app)
