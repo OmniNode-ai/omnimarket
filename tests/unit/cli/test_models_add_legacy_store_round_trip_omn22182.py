@@ -25,6 +25,7 @@ import pytest
 from click.testing import CliRunner
 
 from omnimarket.cli.cli_secret import models_group
+from omnimarket.handlers.model_provider_labels import MODEL_LABELS
 
 pytestmark = pytest.mark.unit
 
@@ -165,9 +166,12 @@ def test_add_list_and_test_succeed_on_a_store_from_before_the_version_column(
     listed = _models("list")
     _no_traceback(listed)
     assert listed.exit_code == 0, listed.output
-    row = next(
-        line for line in listed.output.splitlines() if "OpenAI-compatible" in line
-    )
+    # The row is found by the label models list prints today, not a copy of it.
+    rows = [
+        line for line in listed.output.splitlines() if MODEL_LABELS[_PROVIDER] in line
+    ]
+    assert len(rows) == 1, listed.output
+    row = rows[0]
     assert "set up" in row, row
     assert "last test passed" in row, row
 
