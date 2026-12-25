@@ -145,6 +145,7 @@ class ProtocolCloseoutDecision(Protocol):
         criteria: tuple[str, ...],
         watcher: Mapping[str, object] | None,
         dod_state: Mapping[str, object] | None,
+        answered: tuple[str, ...] = (),
     ) -> ModelCloseoutRuling: ...
 
     def record(
@@ -168,7 +169,7 @@ class CloseoutDecision:
     ) -> None:
         self._node = node
         self._verifier_receipt = verifier_receipt
-        self._home_root = home_root
+        self.home_root = home_root
         self._overlay = overlay
         self.verdicts = verdicts
         self._receipts = receipts
@@ -191,10 +192,14 @@ class CloseoutDecision:
         criteria: tuple[str, ...],
         watcher: Mapping[str, object] | None,
         dod_state: Mapping[str, object] | None,
+        answered: tuple[str, ...] = (),
     ) -> ModelCloseoutRuling:
-        """May the ticket close? A failure to reach an answer is a hold that names itself."""
+        """May the ticket close? A failure to reach an answer is a hold that names itself.
+
+        ``answered`` names the requirements a lab reading answers; the node counts them beside those a check binds.
+        """
         try:
-            return self._ask(ticket_id, read, criteria, watcher, dod_state)
+            return self._ask(ticket_id, read, criteria, watcher, dod_state, answered)
         except Exception as exc:
             return ModelCloseoutRuling(
                 may_close=False,
@@ -206,9 +211,9 @@ class CloseoutDecision:
         unread = [
             r.name
             for r in self._overlay.pr_repositories
-            if not clone_path(self._home_root, r).is_dir()
+            if not clone_path(self.home_root, r).is_dir()
         ]
-        reader = GitCloneMergeReader(self._home_root, self._overlay)
+        reader = GitCloneMergeReader(self.home_root, self._overlay)
         found = reader.merge(ticket_id)
         return found, [*unread, *reader.unread_repositories]
 
@@ -219,6 +224,7 @@ class CloseoutDecision:
         criteria: tuple[str, ...],
         watcher: Mapping[str, object] | None,
         dod_state: Mapping[str, object] | None,
+        answered: tuple[str, ...],
     ) -> ModelCloseoutRuling:
         unread: list[str] = []
         stored_read = True
@@ -287,7 +293,7 @@ class CloseoutDecision:
                     reading,
                 )
 
-        subjects = GitCloneMergeSubjects(self._home_root, self._overlay).subjects()
+        subjects = GitCloneMergeSubjects(self.home_root, self._overlay).subjects()
         excluded = read_exclusions(self.settings_store)
         guard_facts = (
             None
@@ -311,7 +317,9 @@ class CloseoutDecision:
             if counts is None
             else counts.behavior_proving_count,
             criteria=list(criteria),
-            bound_criteria=[] if reading is None else list(reading.bound_criteria),
+            bound_criteria=[]
+            if reading is None
+            else sorted({*reading.bound_criteria, *answered}),
             # The node's request refuses None here: an unread merge state is sent as not merged, which holds, and
             # ``unread`` names it.
             all_prs_merged=bool(all_merged),
