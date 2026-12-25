@@ -1,0 +1,82 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_contract_bound_checks_compute
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_type: compute
+node_version:
+  major: 1
+  minor: 0
+  patch: 0
+description: Count the bound checks a change adds to or changes in a ticket contract, from the two versions of the
+  contract, without I/O. An item counts when it binds a criterion and is not scoped local_done_gate; a quoted and
+  a plain item id are the same id.
+inputs:
+  before_text:
+    type: string
+  after_text:
+    type: string
+outputs:
+  bound_checks:
+    type: integer
+  items:
+    type: list
+    items:
+      type: string
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+  - operation: count_contract_bound_checks
+    handler:
+      name: ContractBoundChecks
+      module: omnimarket.nodes.node_contract_bound_checks_compute.handlers.handler_contract_bound_checks
+    input_model: omnimarket.nodes.node_contract_bound_checks_compute.models.model_contract_bound_checks.ModelContractBoundChecksInput
+    output_model: omnimarket.nodes.node_contract_bound_checks_compute.models.model_contract_bound_checks.ModelContractBoundChecksResult
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  side_effects: []
+  runtime_profiles:
+  - main
+event_bus:
+  subscribe_topics:
+  - onex.cmd.omnimarket.contract-bound-checks-requested.v1
+  publish_topics:
+  - onex.evt.omnimarket.contract-bound-checks-counted.v1
+terminal_event: onex.evt.omnimarket.contract-bound-checks-counted.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.contract-bound-checks-requested.v1
+  on_demand:
+    command: uv run onex node node_contract_bound_checks_compute --input <request.json>
+    owner: OmniNode Platform Team
+externally_consumed_topics:
+- onex.evt.omnimarket.contract-bound-checks-counted.v1
+caller_owed:
+  ticket: OMN-28374
+  criterion: AC3
+broker_acl_grants:
+- principal: ${ONEX_ACL_RUNTIME_PRINCIPAL}
+  grants:
+  - resource_type: TOPIC
+    pattern: LITERAL
+    name: onex.cmd.omnimarket.contract-bound-checks-requested.v1
+    operation: READ
+  - resource_type: TOPIC
+    pattern: LITERAL
+    name: onex.cmd.omnimarket.contract-bound-checks-requested.v1
+    operation: DESCRIBE
+  - resource_type: TOPIC
+    pattern: LITERAL
+    name: onex.evt.omnimarket.contract-bound-checks-counted.v1
+    operation: WRITE
+  - resource_type: TOPIC
+    pattern: LITERAL
+    name: onex.evt.omnimarket.contract-bound-checks-counted.v1
+    operation: DESCRIBE
+metadata:
+  ticket: OMN-28374
+  transport_type: kafka
+lifecycle: experimental
