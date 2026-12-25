@@ -28,6 +28,11 @@ descriptor:
   purity: impure
   idempotent: true
   timeout_ms: 120000
+# A lane or a person runs it by hand; nothing on the bus and no timer starts this node.
+runtime_dispatch:
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_consumer_group_reading_effect --bus-lane dev --group <name>
+    owner: OmniNode Platform Team
 group_reading:
   scope: read-only
   bounds:
