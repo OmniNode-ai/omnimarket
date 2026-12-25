@@ -221,7 +221,7 @@ def test_the_walk_reads_the_click_group_behind_a_launcher_function(
         "onex", commands=[click.Command(name) for name in ("delegate", "info", "local")]
     )
     launcher = types.ModuleType("c17_fake_launcher")
-    launcher.main = lambda: None  # type: ignore[attr-defined]
+    vars(launcher)["main"] = lambda: None
     setattr(launcher, driver.LAUNCHER_GROUP, lambda: group)
     monkeypatch.setitem(sys.modules, launcher.__name__, launcher)
     _onex_console_script(monkeypatch, "c17_fake_launcher:main")
