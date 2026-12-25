@@ -4,21 +4,14 @@
 """HandlerDodEvidenceGithubEffect — canonical EFFECT handler for node_dod_verify's
 live-GitHub evidence lookups.
 
-OMN-14400 (RSD-1 of OMN-14398): carves the 4 gh-CLI subprocess methods out of
-the bespoke ``EvidenceCollector`` "service" class (CLAUDE.md rule 7a: live I/O
-belongs in a HANDLER, never a freestanding service) into a canonical EFFECT
-handler. Behavior is unchanged: the exact same ``gh`` CLI invocations and JSON
-parsing that ``EvidenceCollector`` ran directly now run here;
-``EvidenceCollector`` delegates to this handler instead of shelling `gh`
-itself.
+OMN-14400 (RSD-1 of OMN-14398): the live-GitHub reads of ``EvidenceCollector``
+(CLAUDE.md rule 7a: live I/O belongs in a HANDLER, never a freestanding
+service). ``EvidenceCollector`` delegates to this handler.
 
-Kept as subprocess-based ``gh`` CLI calls (not re-implemented against the raw
-GitHub REST API) to guarantee behavior parity — ``gh pr checks``'
-green/not-green bucketing is `gh`'s own aggregation over the Checks + Commit
-Status APIs, and re-deriving it from the raw REST surface is a nontrivial
-redesign, out of scope for a behavior-identical carve-out.
-``node_ci_watch``'s handler is an existing precedent for subprocess-based
-``gh`` calls living inside a canonical handler.
+OMN-21146: every read the local source does not hold goes to
+``node_github_repo_gateway_effect``. The module starts no ``gh`` process and
+needs no GitHub login of its caller, so the ticket node can close a ticket from
+a process that holds none.
 
 RSD-2/RSD-3 (tracked under the OMN-14398 epic) carve the remaining
 contract-loading/check-execution I/O and retire
@@ -36,9 +29,8 @@ another branch) can pollute the rollup with foreign failures, permanently
 reddening an already-MERGED, terminal PR's evidence. Empirically (OCC
 #5745/#5749, same head SHA): ``check_suite.pull_requests[]`` is unpopulated
 on 43/43 suites, so it cannot discriminate. The fix instead resolves the PR's
-own ``headRefName`` via ``gh pr view``, enumerates check-suites for the head
-SHA via ``gh api commits/{sha}/check-suites``, and filters check-runs (``gh
-api commits/{sha}/check-runs``) to those whose ``check_suite.head_branch``
+own ``headRefName``, reads the head SHA's check runs with each one's
+check-suite branch, and keeps those whose ``check_suite.head_branch``
 matches — a check-run attached to a suite on a DIFFERENT, resolvable branch
 is provably foreign and excluded from the rollup; a check-run whose suite
 cannot be resolved at all is treated as ambiguous and stays in the rollup
@@ -51,7 +43,6 @@ empirical trace this design is built from.
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import subprocess
@@ -62,6 +53,7 @@ from omnibase_core.models.dispatch.model_handler_output import ModelHandlerOutpu
 from omnibase_core.validators.no_unguarded_git_subprocess import (
     scrub_git_location_env,
 )
+from pydantic import BaseModel
 
 from omnimarket.delegated_test_loop.must_fail_models import (
     ModelPrChangedFile,
@@ -76,10 +68,16 @@ from omnimarket.handlers.scm.handler_gateway_read_client import (
 from omnimarket.models.model_github_gateway_io import (
     MAX_LIST_LIMIT,
     EnumGithubGatewayOperation,
+    ModelCheckRunAnnotationsResult,
     ModelCommitCheckRunsResult,
+    ModelCommitParentsResult,
     ModelGithubGatewayRequest,
     ModelMergedPrResult,
+    ModelMergedPrSearchResult,
+    ModelPrFilesResult,
+    ModelPrTextResult,
     ModelRepoFileResult,
+    ModelRequiredChecksResult,
 )
 from omnimarket.nodes.node_dod_verify.handlers.dod_evidence_local_source import (
     DodEvidenceLocalSource,
@@ -112,7 +110,11 @@ from omnimarket.nodes.node_dod_verify.models.model_durable_evidence_gate import 
     ModelTicketMergedPr,
 )
 from omnimarket.nodes.node_dod_verify.services import merged_pr_facts
-from omnimarket.nodes.node_dod_verify.services.dispatch_budget import clamp_to_budget
+from omnimarket.nodes.node_dod_verify.services.dispatch_budget import (
+    budget_exhausted,
+    clamp_to_budget,
+    exhausted_message,
+)
 from omnimarket.nodes.node_dod_verify.services.durable_evidence_gate import (
     REPO_EVIDENCE_CHECK_NAME,
     DurableEvidenceGate,
@@ -123,8 +125,6 @@ from omnimarket.nodes.node_dod_verify.services.repo_contract_from_gateway import
 
 logger = logging.getLogger(__name__)
 
-_GH_LIST_TIMEOUT_S = 15
-_GH_PR_TIMEOUT_S = 30
 _HANDLER_ID = "node_dod_verify.dod_evidence_github_effect"
 
 # ``gh pr checks --json ... state`` values that are NOT a failure. Anything
@@ -177,7 +177,6 @@ def _bounded_put[K, V](cache: dict[K, V], key: K, value: V) -> None:
 # OMN-20838: listing pages of 100 instead of GitHub's default 30, for the
 # check-suite and check-run listings that remain GitHub reads when the PR
 # watcher's state cannot settle a head. Same rows, fewer calls.
-_PER_PAGE = "per_page=100"
 
 
 def _required_check_names_from_classic(data: object) -> set[str]:
@@ -231,76 +230,36 @@ def _required_check_names_from_rules(data: object) -> set[str]:
     return names
 
 
-def _gh_json(argv: list[str], timeout_s: int) -> tuple[object | None, str]:
-    """Run a ``gh`` invocation and parse its stdout as a single JSON value.
+def _gateway_read[ResultT: BaseModel](
+    gateway: HandlerGatewayReadClient,
+    expected: type[ResultT],
+    operation: EnumGithubGatewayOperation,
+    **fields: object,
+) -> ResultT | str:
+    """One typed gateway read, or a string saying why it is unreadable.
 
-    Returns ``(data, detail)``. ``data`` is ``None`` (never a falsy-but-valid
-    JSON value gets confused with failure — callers check ``isinstance``) on
-    timeout/OSError, non-zero exit, or unparseable stdout; ``detail`` carries
-    a short diagnostic in that case, empty string otherwise.
+    This is the only route to GitHub the module has: it starts no ``gh``
+    process, so a caller with no GitHub login (the ticket node closing a
+    ticket) reads what the gateway's own credential can read (OMN-21146).
     """
+    if budget_exhausted():
+        return exhausted_message()
     try:
-        result = subprocess.run(
-            argv, capture_output=True, text=True, timeout=clamp_to_budget(timeout_s)
+        result = gateway.read(
+            ModelGithubGatewayRequest.model_validate({"operation": operation, **fields})
         )
-    except (subprocess.TimeoutExpired, OSError) as exc:
-        return None, f"{argv[:2]} error: {exc}"
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip()
-        return None, detail[:200] or f"non-zero exit ({result.returncode})"
-    try:
-        return json.loads(result.stdout or "null"), ""
-    except json.JSONDecodeError:
-        detail = (result.stderr or result.stdout or "").strip()
-        return None, detail[:200] or "unparseable JSON"
-
-
-def _gh_json_lines(
-    argv: list[str], timeout_s: int
-) -> tuple[list[dict[str, object]] | None, str]:
-    """Run a ``gh api --paginate --jq '...[]'`` invocation whose stdout is
-    JSON-lines (one JSON object per array element, one page's worth per
-    invocation of the jq filter) rather than a single JSON document.
-
-    Returns ``(items, detail)`` with the same ``None``-on-failure contract as
-    :func:`_gh_json`. Non-dict lines are skipped (defensive only — the ``jq``
-    projection always emits objects for the callers here); an unparseable
-    line fails the whole call closed rather than silently dropping data.
-    """
-    try:
-        result = subprocess.run(
-            argv, capture_output=True, text=True, timeout=clamp_to_budget(timeout_s)
-        )
-    except (subprocess.TimeoutExpired, OSError) as exc:
-        return None, f"{argv[:2]} error: {exc}"
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip()
-        return None, detail[:200] or f"non-zero exit ({result.returncode})"
-    items: list[dict[str, object]] = []
-    for line in (result.stdout or "").splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            obj = json.loads(line)
-        except json.JSONDecodeError:
-            return None, f"unparseable line in paginated output: {line[:200]}"
-        if isinstance(obj, dict):
-            items.append(obj)
-    return items, ""
+    except GatewayReadError as exc:
+        return str(exc)
+    if not isinstance(result, expected):
+        return f"gateway answered {result.operation!r} for {operation.value}"
+    return result
 
 
 # OMN-15715 D1/D2: narrow, positive-confirmation signals for classifying a
-# ``branches/{base}/protection/required_status_checks`` 404 detail string.
-# ``gh api`` does not expose a structured HTTP-status field through this
-# subprocess path — only the rendered stderr (e.g. ``"gh: Branch not found
-# (HTTP 404)"``) — so string-matching stays the most structured signal
-# available. It stays deliberately NARROW (requires ALL tokens,
-# case-insensitively) so it cannot accidentally fire on an unrelated
-# 403/5xx/timeout/OSError detail, and the two GitHub messages are matched
-# separately because they mean opposite things: "Branch not found" (base
-# genuinely does not exist) vs "Branch not protected" (base exists, was
-# simply never protected — see D2).
+# branch-protection 404 detail string ("... answered HTTP 404: Branch not
+# found"). ALL tokens must appear, case-insensitively, and the two GitHub
+# messages are matched separately because they mean opposite things: the base
+# does not exist, versus the base exists and was never protected (see D2).
 _BASE_BRANCH_NOT_FOUND_TOKENS = ("404", "branch not found")
 _BASE_BRANCH_NOT_PROTECTED_TOKENS = ("404", "branch not protected")
 
@@ -472,35 +431,43 @@ def _check_run_is_own_or_ambiguous(
 
 
 def _read_required_contexts(
-    repo: str, base_branch: str
+    gateway: HandlerGatewayReadClient, repo: str, base_branch: str
 ) -> tuple[object, str, object, str]:
     """Classic protection and active rulesets for ``repo@base_branch``.
 
-    The one GitHub read a local run keeps (OMN-20838): no local source holds a
-    branch's required-context set. ``gh`` resolves on PATH, where the logged
-    shim sits on an operator or lab host.
+    No local source holds a branch's required-context set (OMN-20838), so the
+    gateway reads it. Returns ``(classic, detail, rules, detail)``; a source
+    GitHub did not answer is ``None`` with its HTTP status and message.
     """
     key = (repo, base_branch)
     cached = _REQUIRED_CONTEXTS_CACHE.get(key)
     if cached is not None:
         return cached
-    classic, classic_detail = _gh_json(
-        [
-            "gh",
-            "api",
-            f"repos/{repo}/branches/{base_branch}/protection/required_status_checks",
-        ],
-        _GH_PR_TIMEOUT_S,
+    read = _gateway_read(
+        gateway,
+        ModelRequiredChecksResult,
+        EnumGithubGatewayOperation.REQUIRED_CHECKS,
+        repo=repo,
+        branch=base_branch,
     )
-    rules, rules_detail = _gh_json(
-        [
-            "gh",
-            "api",
-            f"repos/{repo}/rules/branches/{base_branch}",
-        ],
-        _GH_PR_TIMEOUT_S,
+    if isinstance(read, str):
+        return None, read, None, read
+    classic = read.classic.contexts
+    rules = (
+        None
+        if read.rules.contexts is None
+        else [
+            {
+                "type": "required_status_checks",
+                "parameters": {
+                    "required_status_checks": [
+                        {"context": name} for name in read.rules.contexts
+                    ]
+                },
+            }
+        ]
     )
-    result = (classic, classic_detail, rules, rules_detail)
+    result = (classic, read.classic.detail, rules, read.rules.detail)
     if classic is not None or rules is not None:
         _bounded_put(_REQUIRED_CONTEXTS_CACHE, key, result)
     return result
@@ -540,14 +507,14 @@ def _exact_ticket_token_candidates(
 
 
 class HandlerDodEvidenceGithubEffect(TicketLookup):
-    """EFFECT: live ``gh`` CLI lookups for dod_verify's evidence collection.
+    """EFFECT: live GitHub lookups for dod_verify's evidence collection.
 
     Behavior-identical carve-out of ``EvidenceCollector``'s
     ``_lookup_pr_for_ticket`` / ``_lookup_repo_for_ticket`` /
     ``_fetch_pr_merge_state`` / ``_fetch_pr_checks_green``.
 
     OMN-20838: every fact is read first from the local source (the PR
-    watcher's state and the canonical clones); the ``gh`` read below each one
+    watcher's state and the canonical clones); the gateway read below each one
     runs only when the local source does not hold that fact, and the branch
     protection read (no local source) is cached per base branch.
     """
@@ -584,6 +551,58 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
         if not isinstance(result, ModelMergedPrResult):
             return f"gateway answered {result.operation!r} for merged_pr"
         return result
+
+    def _gateway_pr_view(
+        self, repo: str, pr_number: int
+    ) -> tuple[dict[str, object] | None, str]:
+        """One PR's facts from the gateway in the local source's ``pr_view`` shape."""
+        read = self.gateway_merged_pr(repo, pr_number)
+        if isinstance(read, str):
+            return None, read
+        return {
+            "state": read.state,
+            "mergedAt": read.merged_at,
+            "mergeCommit": {"oid": read.merge_commit_sha}
+            if read.merge_commit_sha
+            else None,
+            "headRefName": read.head_ref,
+            "baseRefName": read.base_ref,
+            "headRefOid": read.head_sha,
+        }, ""
+
+    def _gateway_merged_candidates(
+        self, repo: str, ticket_id: str
+    ) -> list[dict[str, object]] | str:
+        """Merged PRs of ``repo`` naming ``ticket_id`` as a token, from the gateway.
+
+        The search does not return head branches, so the head is read only for
+        a hit whose title does not carry the ticket id.
+        """
+        read = _gateway_read(
+            self._gateway,
+            ModelMergedPrSearchResult,
+            EnumGithubGatewayOperation.MERGED_PR_SEARCH,
+            repo=repo,
+            ticket_id=ticket_id,
+            limit=MAX_LIST_LIMIT,
+        )
+        if isinstance(read, str):
+            return read
+        if read.truncated:
+            return f"{repo}: more than {MAX_LIST_LIMIT} merged PRs match {ticket_id}"
+        pattern = ticket_token_pattern(ticket_id)
+        items: list[dict[str, object]] = []
+        for hit in read.prs:
+            head_ref = ""
+            if not pattern.search(hit.title):
+                pr = self.gateway_merged_pr(repo, hit.number)
+                if isinstance(pr, str):
+                    return pr
+                head_ref = pr.head_ref
+            items.append(
+                {"number": hit.number, "title": hit.title, "headRefName": head_ref}
+            )
+        return _exact_ticket_token_candidates(items, ticket_id)
 
     def gateway_repo_file(
         self, repo: str, sha: str, path: str, *, branch: str | None = None
@@ -630,13 +649,13 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
 
     @property
     def local_source(self) -> DodEvidenceLocalSource:
-        """The local read source this handler consults before ``gh``."""
+        """The local read source this handler consults before the gateway."""
         return self._local
 
     def handle(
         self, command: ModelDodEvidenceGithubLookupCommand
     ) -> ModelHandlerOutput[None]:
-        """Dispatch to the requested gh-CLI lookup and emit its result."""
+        """Dispatch to the requested lookup and emit its result."""
         result_event = self._dispatch(command)
         return ModelHandlerOutput.for_effect(
             input_envelope_id=uuid4(),
@@ -709,39 +728,10 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
         )
         if local:
             return self._pr_lookup_result(command, ticket_id, repo, local)
-        try:
-            result = subprocess.run(
-                [
-                    "gh",
-                    "pr",
-                    "list",
-                    "--repo",
-                    repo,
-                    "--search",
-                    ticket_id,
-                    "--state",
-                    "merged",
-                    "--json",
-                    "number,title,headRefName",
-                ],
-                capture_output=True,
-                text=True,
-                timeout=clamp_to_budget(_GH_LIST_TIMEOUT_S),
-            )
-        except (subprocess.TimeoutExpired, OSError) as exc:
-            logger.warning("gh pr list failed for %s (%s): %s", ticket_id, repo, exc)
-            return ModelDodEvidenceGithubLookupResultEvent(
-                correlation_id=command.correlation_id,
-                operation=command.operation,
-                text_value="",
-                error_code="PR_LOOKUP_FAILED",
-            )
-        if result.returncode != 0:
+        found = self._gateway_merged_candidates(repo, ticket_id)
+        if isinstance(found, str):
             logger.warning(
-                "gh pr list non-zero for %s (%s): %s",
-                ticket_id,
-                repo,
-                result.stderr.strip(),
+                "merged PR lookup failed for %s (%s): %s", ticket_id, repo, found
             )
             return ModelDodEvidenceGithubLookupResultEvent(
                 correlation_id=command.correlation_id,
@@ -749,18 +739,7 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
                 text_value="",
                 error_code="PR_LOOKUP_FAILED",
             )
-        try:
-            data = json.loads(result.stdout or "[]")
-        except json.JSONDecodeError:
-            return ModelDodEvidenceGithubLookupResultEvent(
-                correlation_id=command.correlation_id,
-                operation=command.operation,
-                text_value="",
-                error_code="PR_LOOKUP_FAILED",
-            )
-        return self._pr_lookup_result(
-            command, ticket_id, repo, _exact_ticket_token_candidates(data, ticket_id)
-        )
+        return self._pr_lookup_result(command, ticket_id, repo, found)
 
     @staticmethod
     def _pr_lookup_result(
@@ -813,84 +792,31 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
         self, command: ModelDodEvidenceGithubLookupCommand
     ) -> ModelDodEvidenceGithubLookupResultEvent:
         ticket_id = command.ticket_id or ""
-        # OMN-20838: ``gh pr list`` with no ``--repo`` searches the working
-        # directory's origin repository; the local source answers for the same
-        # repository from its clone and the watcher's records.
+        # The repository searched is the working directory's origin: the local
+        # source answers from its clone and the watcher's records, else the
+        # gateway searches that same repository.
         cwd_repo = self._local.cwd_repo()
-        if cwd_repo and self._local.merged_pr_candidates(
-            cwd_repo, ticket_id, ticket_token_pattern(ticket_id)
+        if cwd_repo and (
+            self._local.merged_pr_candidates(
+                cwd_repo, ticket_id, ticket_token_pattern(ticket_id)
+            )
+            or (
+                isinstance(
+                    found := self._gateway_merged_candidates(cwd_repo, ticket_id), list
+                )
+                and found
+            )
         ):
             return ModelDodEvidenceGithubLookupResultEvent(
                 correlation_id=command.correlation_id,
                 operation=command.operation,
                 text_value=cwd_repo,
             )
-        try:
-            result = subprocess.run(
-                [
-                    "gh",
-                    "pr",
-                    "list",
-                    "--search",
-                    ticket_id,
-                    "--state",
-                    "merged",
-                    "--json",
-                    "number,title,headRefName,headRepository",
-                ],
-                capture_output=True,
-                text=True,
-                timeout=clamp_to_budget(_GH_LIST_TIMEOUT_S),
-            )
-        except (subprocess.TimeoutExpired, OSError) as exc:
-            logger.warning("gh pr list failed for %s: %s", ticket_id, exc)
-            return ModelDodEvidenceGithubLookupResultEvent(
-                correlation_id=command.correlation_id,
-                operation=command.operation,
-                text_value="",
-                error_code="REPO_LOOKUP_FAILED",
-            )
-        if result.returncode != 0:
-            return ModelDodEvidenceGithubLookupResultEvent(
-                correlation_id=command.correlation_id,
-                operation=command.operation,
-                text_value="",
-                error_code="REPO_LOOKUP_FAILED",
-            )
-        try:
-            data = json.loads(result.stdout or "[]")
-        except json.JSONDecodeError:
-            return ModelDodEvidenceGithubLookupResultEvent(
-                correlation_id=command.correlation_id,
-                operation=command.operation,
-                text_value="",
-                error_code="REPO_LOOKUP_FAILED",
-            )
-        candidates = _exact_ticket_token_candidates(data, ticket_id)
-        # CodeRabbit (PR #1949): this lookup only needs a unique *repository*,
-        # not a unique PR — a ticket with two merged PRs in the same repo
-        # (common: a follow-up fix PR) is not repo-ambiguous. Collapse to the
-        # distinct ``nameWithOwner`` set before judging cardinality.
-        repos = sorted(
-            {
-                str(head.get("nameWithOwner") or "")
-                for candidate in candidates
-                if isinstance(head := candidate.get("headRepository"), dict)
-                and head.get("nameWithOwner")
-            }
-        )
-        if len(repos) != 1:
-            code = "REPO_LOOKUP_AMBIGUOUS" if len(repos) > 1 else "REPO_LOOKUP_FAILED"
-            return ModelDodEvidenceGithubLookupResultEvent(
-                correlation_id=command.correlation_id,
-                operation=command.operation,
-                text_value="",
-                error_code=code,
-            )
         return ModelDodEvidenceGithubLookupResultEvent(
             correlation_id=command.correlation_id,
             operation=command.operation,
-            text_value=repos[0],
+            text_value="",
+            error_code="REPO_LOOKUP_FAILED",
         )
 
     # ------------------------------------------------------------------
@@ -911,65 +837,19 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
                 merged=bool(local.get("mergedAt")) or local_state.upper() == "MERGED",
                 state=local_state,
             )
-        try:
-            result = subprocess.run(
-                [
-                    "gh",
-                    "pr",
-                    "view",
-                    str(pr_number),
-                    "--repo",
-                    repo,
-                    "--json",
-                    "state,mergedAt",
-                ],
-                capture_output=True,
-                text=True,
-                timeout=clamp_to_budget(_GH_PR_TIMEOUT_S),
-            )
-        except (subprocess.TimeoutExpired, OSError) as exc:
-            logger.warning("gh pr view failed for %s#%d: %s", repo, pr_number, exc)
+        read = self.gateway_merged_pr(repo, pr_number)
+        if isinstance(read, str):
+            logger.warning("PR state unreadable for %s#%d: %s", repo, pr_number, read)
             return ModelDodEvidenceGithubLookupResultEvent(
                 correlation_id=command.correlation_id,
                 operation=command.operation,
                 resolved=False,
             )
-        if result.returncode != 0:
-            logger.warning(
-                "gh pr view non-zero for %s#%d: %s",
-                repo,
-                pr_number,
-                result.stderr.strip(),
-            )
-            return ModelDodEvidenceGithubLookupResultEvent(
-                correlation_id=command.correlation_id,
-                operation=command.operation,
-                resolved=False,
-            )
-        try:
-            data = json.loads(result.stdout or "{}")
-        except json.JSONDecodeError:
-            logger.warning(
-                "gh pr view returned unparseable JSON for %s#%d", repo, pr_number
-            )
-            return ModelDodEvidenceGithubLookupResultEvent(
-                correlation_id=command.correlation_id,
-                operation=command.operation,
-                resolved=False,
-            )
-        if not isinstance(data, dict):
-            return ModelDodEvidenceGithubLookupResultEvent(
-                correlation_id=command.correlation_id,
-                operation=command.operation,
-                resolved=False,
-            )
-        state = str(data.get("state") or "UNKNOWN")
-        merged = bool(data.get("mergedAt")) or state.upper() == "MERGED"
         return ModelDodEvidenceGithubLookupResultEvent(
             correlation_id=command.correlation_id,
             operation=command.operation,
-            merged=merged,
-            state=state,
+            merged=read.merged or bool(read.merged_at),
+            state=read.state,
         )
 
     # ------------------------------------------------------------------
@@ -981,7 +861,7 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
     # ------------------------------------------------------------------
     # ------------------------------------------------------------------
     # FETCH_PR_HEAD_FACTS / FETCH_HEAD_CHECK_RUN (OMN-20917): the S7 replay's
-    # reads. Local first (the PR watcher's records); the gh read below each
+    # reads. Local first (the PR watcher's records); the gateway read below each
     # runs only when the watcher does not hold the fact.
     # ------------------------------------------------------------------
     def _fetch_pr_head_facts(
@@ -993,17 +873,25 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
         data: object = local
         detail = ""
         if data is None and repo and pr_number:
-            data, detail = _gh_json(
-                [
-                    "gh",
-                    "api",
-                    f"repos/{repo}/pulls/{pr_number}",
-                    "--jq",
-                    "{head_sha: .head.sha, author: .user.login, "
-                    "labels: [.labels[].name], title: .title}",
-                ],
-                _GH_PR_TIMEOUT_S,
+            read = _gateway_read(
+                self._gateway,
+                ModelPrTextResult,
+                EnumGithubGatewayOperation.PR_TEXT,
+                repo=repo,
+                pr_number=pr_number,
+                include_output=True,
             )
+            if isinstance(read, str):
+                detail = read
+            elif read.labels is None:
+                detail = "the gateway answered no labels for the PR"
+            else:
+                data = {
+                    "head_sha": read.head_sha,
+                    "author": read.author,
+                    "labels": read.labels,
+                    "title": read.title,
+                }
         if not isinstance(data, dict) or not isinstance(data.get("head_sha"), str):
             return ModelDodEvidenceGithubLookupResultEvent(
                 correlation_id=command.correlation_id,
@@ -1058,54 +946,34 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
             conclusion, run_id = local.get("conclusion"), local.get("id")
         else:
             source = "github"
-            listing, detail = _gh_json(
-                [
-                    "gh",
-                    "api",
-                    "-X",
-                    "GET",
-                    f"repos/{repo}/commits/{head_sha}/check-runs",
-                    "-f",
-                    f"check_name={name}",
-                    "-f",
-                    "filter=latest",
-                    "-f",
-                    "per_page=1",
-                ],
-                _GH_PR_TIMEOUT_S,
-            )
-            if not isinstance(listing, dict):
-                return _result(None, f"check-run listing unreadable: {detail}", False)
-            runs = listing.get("check_runs")
-            if not isinstance(runs, list) or not runs or not isinstance(runs[0], dict):
+            listing = self.gateway_check_runs(repo, head_sha, name)
+            if isinstance(listing, str):
+                return _result(None, f"check-run listing unreadable: {listing}", False)
+            if not listing.check_runs:
                 return _result(None, f"github: no '{name}' run at {head_sha[:12]}")
-            run = runs[0]
-            if run.get("status") != "completed":
+            run = max(listing.check_runs, key=lambda item: item.id)
+            if run.status != "completed":
                 return _result(
-                    {"conclusion": None, "annotations": [], "id": run.get("id")},
-                    f"github: '{name}' is {run.get('status')} at {head_sha[:12]}",
+                    {"conclusion": None, "annotations": [], "id": run.id},
+                    f"github: '{name}' is {run.status} at {head_sha[:12]}",
                 )
-            conclusion, run_id = run.get("conclusion"), run.get("id")
+            conclusion, run_id = run.conclusion, run.id
         annotations: list[dict[str, object]] = []
         detail = source
         # Only a refusal carries the OCC PREFLIGHT FAILED reason annotation.
         if conclusion == "failure" and isinstance(run_id, int) and run_id > 0:
-            raw, annotations_detail = _gh_json(
-                [
-                    "gh",
-                    "api",
-                    f"repos/{repo}/check-runs/{run_id}/annotations?per_page=100",
-                ],
-                _GH_PR_TIMEOUT_S,
+            notes = _gateway_read(
+                self._gateway,
+                ModelCheckRunAnnotationsResult,
+                EnumGithubGatewayOperation.CHECK_RUN_ANNOTATIONS,
+                repo=repo,
+                job_id=run_id,
+                limit=MAX_LIST_LIMIT,
             )
-            if isinstance(raw, list):
-                annotations = [
-                    {"message": item.get("message")}
-                    for item in raw
-                    if isinstance(item, dict)
-                ]
+            if isinstance(notes, str):
+                detail = f"{source}; annotations unreadable: {notes}"
             else:
-                detail = f"{source}; annotations unreadable: {annotations_detail}"
+                annotations = [{"message": message} for message in notes.messages]
         return _result(
             {"conclusion": conclusion, "annotations": annotations, "id": run_id},
             detail,
@@ -1134,21 +1002,9 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
             str(view.get("state", "")).upper() == "MERGED"
             and not isinstance(view.get("mergeCommit"), dict)
         ):
-            view, detail = _gh_json(
-                [
-                    "gh",
-                    "pr",
-                    "view",
-                    str(pr_number),
-                    "--repo",
-                    repo,
-                    "--json",
-                    "state,mergedAt,mergeCommit",
-                ],
-                _GH_PR_TIMEOUT_S,
-            )
+            view, detail = self._gateway_pr_view(repo, pr_number)
         if not isinstance(view, dict):
-            return _unresolved(detail or "gh pr view returned no object")
+            return _unresolved(detail or "the PR's facts are unreadable")
         merge_commit = view.get("mergeCommit")
         merge_sha = (
             str(merge_commit.get("oid") or "") if isinstance(merge_commit, dict) else ""
@@ -1167,23 +1023,18 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
         if local_parents is not None:
             parents = local_parents
         else:
-            commit, detail = _gh_json(
-                [
-                    "gh",
-                    "api",
-                    f"repos/{repo}/commits/{merge_sha}",
-                    "--jq",
-                    "{parents: [.parents[].sha]}",
-                ],
-                _GH_PR_TIMEOUT_S,
+            commit = _gateway_read(
+                self._gateway,
+                ModelCommitParentsResult,
+                EnumGithubGatewayOperation.COMMIT_PARENTS,
+                repo=repo,
+                head_sha=merge_sha,
             )
-            if not isinstance(commit, dict) or not isinstance(
-                commit.get("parents"), list
-            ):
+            if isinstance(commit, str):
                 return _unresolved(
-                    detail or "the merge commit's parents are unreadable"
+                    f"the merge commit's parents are unreadable: {commit}"
                 )
-            parents = [p for p in commit["parents"] if isinstance(p, str)]
+            parents = list(commit.parents)
 
         # A squash commit has one parent, and its diff against that parent is
         # the PR's change set. A merge with several parents is not read locally.
@@ -1193,19 +1044,19 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
             else None
         )
         if rows is None:
-            rows, detail = _gh_json_lines(
-                [
-                    "gh",
-                    "api",
-                    "--paginate",
-                    f"repos/{repo}/pulls/{pr_number}/files?{_PER_PAGE}",
-                    "--jq",
-                    ".[] | {filename: .filename, status: .status}",
-                ],
-                _GH_PR_TIMEOUT_S * 4,
+            listing = _gateway_read(
+                self._gateway,
+                ModelPrFilesResult,
+                EnumGithubGatewayOperation.PR_FILES,
+                repo=repo,
+                pr_number=pr_number,
+                limit=MAX_LIST_LIMIT,
             )
-        if rows is None:
-            return _unresolved(detail or "the PR's files are unreadable")
+            if isinstance(listing, str):
+                return _unresolved(f"the PR's files are unreadable: {listing}")
+            if listing.truncated:
+                return _unresolved(f"the PR changed more than {MAX_LIST_LIMIT} files")
+            rows = [item.model_dump() for item in listing.files]
         files = tuple(
             ModelPrChangedFile(path=str(row["filename"]), status=str(row["status"]))
             for row in rows
@@ -1227,7 +1078,7 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
     # ------------------------------------------------------------------
     # OMN-20886: the product-repository contract lookup. The repositories, the
     # ticket's merged PRs and the contract at a commit come from the canonical
-    # clones and the PR watcher's state first; ``gh`` answers only what they do
+    # clones and the PR watcher's state first; the gateway answers what they do
     # not hold. The check runs are read from GitHub, because the watcher's
     # read does not record the App that ran a check, and the repo path admits
     # only the ``github-actions`` run.
@@ -1256,25 +1107,9 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
                 repo, ticket_id, pattern
             )
             if not candidates:
-                listed, detail = _gh_json(
-                    [
-                        "gh",
-                        "pr",
-                        "list",
-                        "--repo",
-                        repo,
-                        "--search",
-                        ticket_id,
-                        "--state",
-                        "merged",
-                        "--json",
-                        "number,title,headRefName",
-                    ],
-                    _GH_LIST_TIMEOUT_S,
-                )
-                if not isinstance(listed, list):
-                    return _unresolved(f"{repo}: merged PRs unreadable: {detail}")
-                candidates = _exact_ticket_token_candidates(listed, ticket_id)
+                candidates = self._gateway_merged_candidates(repo, ticket_id)
+                if isinstance(candidates, str):
+                    return _unresolved(f"{repo}: merged PRs unreadable: {candidates}")
             assert isinstance(candidates, list)
             for candidate in candidates:
                 number = (
@@ -1420,7 +1255,7 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
                 command, merge_sha=local_merge_sha, pr_data=pr_data
             )
         if not pr_from_local:
-            pr_data, pr_detail = self._gh_pr_view_for_checks(repo, pr_number)
+            pr_data, pr_detail = self._gateway_pr_view(repo, pr_number)
         if not isinstance(pr_data, dict):
             return self._checks_not_green(
                 command, f"could not resolve PR head/base branch: {pr_detail}"
@@ -1431,7 +1266,7 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
         if not head_branch or not base_branch or not sha:
             return self._checks_not_green(
                 command,
-                "gh pr view response missing headRefName/baseRefName/headRefOid",
+                "PR facts are missing headRefName/baseRefName/headRefOid",
             )
         pr_state = str(pr_data.get("state") or "UNKNOWN")
         is_merged = bool(pr_data.get("mergedAt")) or pr_state.upper() == "MERGED"
@@ -1452,7 +1287,7 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
                 merge_sha = raw_merge_sha
 
         classic_required, classic_detail, rules_required, rules_detail = (
-            _read_required_contexts(repo, base_branch)
+            _read_required_contexts(self._gateway, repo, base_branch)
         )
         required_names = sorted(
             _required_check_names_from_classic(classic_required)
@@ -1521,53 +1356,24 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
             if is_merged and not merge_sha and pr_from_local:
                 # The local PR facts lacked the squash commit; the GitHub
                 # listings below need it for the merge-commit runs.
-                gh_view, _gh_view_detail = self._gh_pr_view_for_checks(repo, pr_number)
+                gh_view, _gh_view_detail = self._gateway_pr_view(repo, pr_number)
                 gh_merge = (
                     gh_view.get("mergeCommit") if isinstance(gh_view, dict) else None
                 )
                 if isinstance(gh_merge, dict) and isinstance(gh_merge.get("oid"), str):
                     merge_sha = gh_merge["oid"]
-            suites, suites_detail = _gh_json_lines(
-                [
-                    "gh",
-                    "api",
-                    f"repos/{repo}/commits/{sha}/check-suites?{_PER_PAGE}",
-                    "--paginate",
-                    "--jq",
-                    ".check_suites[] | {id, head_branch}",
-                ],
-                _GH_PR_TIMEOUT_S,
-            )
-            if suites is None:
+            head_runs = self.gateway_check_runs(repo, sha)
+            if isinstance(head_runs, str):
                 return self._checks_not_green(
                     command,
-                    f"could not enumerate check-suites for {sha[:12]}: {suites_detail}",
+                    f"could not enumerate check-runs for {sha[:12]}: {head_runs}",
                 )
-            for suite in suites:
-                suite_id = suite.get("id")
-                if isinstance(suite_id, int):
-                    head = suite.get("head_branch")
-                    suite_branch[suite_id] = (
-                        str(head) if isinstance(head, str) and head else None
-                    )
-
-            gh_runs, runs_detail = _gh_json_lines(
-                [
-                    "gh",
-                    "api",
-                    f"repos/{repo}/commits/{sha}/check-runs?{_PER_PAGE}",
-                    "--paginate",
-                    "--jq",
-                    ".check_runs[] | {name, status, conclusion, check_suite, id, completed_at}",
-                ],
-                _GH_PR_TIMEOUT_S,
-            )
-            if gh_runs is None:
-                return self._checks_not_green(
-                    command,
-                    f"could not enumerate check-runs for {sha[:12]}: {runs_detail}",
-                )
-            runs = gh_runs
+            # The gateway names each run's check-suite branch, so the run id
+            # stands for its suite in the attribution below.
+            runs = []
+            for run in head_runs.check_runs:
+                suite_branch[run.id] = run.head_branch
+                runs.append({**run.model_dump(), "check_suite": {"id": run.id}})
 
             # OMN-15817 shape 2b: for a MERGED PR, also enumerate check-runs on the
             # squash merge commit (when GitHub reports one and it differs from the
@@ -1589,21 +1395,12 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
             # != absent; only a successful fetch returning empty may be treated
             # as genuinely-absent).
             if is_merged and merge_sha and merge_sha != sha:
-                fetched_merge_runs, merge_runs_fetch_detail = _gh_json_lines(
-                    [
-                        "gh",
-                        "api",
-                        f"repos/{repo}/commits/{merge_sha}/check-runs?{_PER_PAGE}",
-                        "--paginate",
-                        "--jq",
-                        ".check_runs[] | {name, status, conclusion, id, completed_at}",
-                    ],
-                    _GH_PR_TIMEOUT_S,
-                )
-                if fetched_merge_runs is not None:
-                    merge_runs = fetched_merge_runs
-                else:
+                merge_read = self.gateway_check_runs(repo, merge_sha)
+                if isinstance(merge_read, str):
                     merge_runs_fetch_failed = True
+                    merge_runs_fetch_detail = merge_read
+                else:
+                    merge_runs = [run.model_dump() for run in merge_read.check_runs]
 
         if not required_names:
             # OMN-15715 D1 fix: the carve-out below (design option (a)) may
@@ -1898,23 +1695,6 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
             ),
         )
 
-    @staticmethod
-    def _gh_pr_view_for_checks(repo: str, pr_number: int) -> tuple[object | None, str]:
-        """The PR facts FETCH_PR_CHECKS_GREEN needs, read from GitHub."""
-        return _gh_json(
-            [
-                "gh",
-                "pr",
-                "view",
-                str(pr_number),
-                "--repo",
-                repo,
-                "--json",
-                "headRefName,baseRefName,headRefOid,state,mergedAt,mergeCommit",
-            ],
-            _GH_PR_TIMEOUT_S,
-        )
-
     def _checks_green_from_merge_event(
         self,
         command: ModelDodEvidenceGithubLookupCommand,
@@ -2085,7 +1865,7 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
 # EFFECT owns the gate's production probes and its two non-GitHub inputs (the
 # ticket's description, read over the bus). Every probe reads the canonical
 # clones and the PR watcher's state first, through HandlerDodEvidenceGithubEffect
-# and its local source; ``gh`` answers only what they do not hold. The probes
+# and its local source; the gateway answers what they do not hold. The probes
 # keep the gate's fail-closed contract: an unreadable fact is ``None``, an empty
 # tuple or ``False``, never an affirmative answer.
 # ---------------------------------------------------------------------------

@@ -32,6 +32,7 @@ from omnimarket.nodes.node_dod_verify.services import merged_pr_facts
 from omnimarket.nodes.node_dod_verify.services.evidence_collector import (
     EvidenceCollector,
 )
+from tests.unit.nodes.node_dod_verify.gh_fixture_gateway import GhFixtureGateway
 
 
 class EmptyLocalSource(DodEvidenceLocalSource):
@@ -123,3 +124,11 @@ def _no_inherited_clone_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
     leaves it set in its worker and a later one sees a behind clone
     fast-forwarded where it expects a refusal."""
     monkeypatch.delenv("DOD_VERIFY_REFRESH_PRODUCT_CLONE", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _recorded_github_gateway(monkeypatch: pytest.MonkeyPatch) -> None:
+    """OMN-21146: GitHub reads go to the gateway node, never ``gh``. Here the
+    gateway answers from the test's recorded ``subprocess.run`` fixture and, with
+    none patched, answers nothing."""
+    monkeypatch.setattr(hd_mod, "_default_gateway_client", GhFixtureGateway)

@@ -7,9 +7,9 @@
 # returns a small discriminated-union result. Reuses the existing GitHub
 # GraphQL/REST transport; performs no mutation and no subprocess shell-out.
 name: node_github_repo_gateway_effect
-contract_version: {major: 1, minor: 9, patch: 0}
+contract_version: {major: 1, minor: 10, patch: 0}
 node_type: effect
-node_version: {major: 1, minor: 3, patch: 0}
+node_version: {major: 1, minor: 4, patch: 0}
 lifecycle: experimental
 
 # The bytes already streamed for the first view are shared by all subsequent
@@ -42,7 +42,8 @@ description: >
   operation (pr_status, ci_checks, open_prs_list, branch_protection,
   review_gate, merge_commit_sha, ticket_ref, workflow_runs, run_jobs,
   job_log_tail, job_log_fill, artifacts, pr_text, releases, pr_heads, commit_check_runs,
-  merged_pr, pr_review_threads, open_pr_facts, code_scanning_alerts) and returns a small typed object
+  merged_pr, pr_review_threads, open_pr_facts, code_scanning_alerts, commit_parents, pr_files,
+  check_run_annotations, required_checks, merged_pr_search) and returns a small typed object
   so callers replace raw `gh pr checks/view --json`, `gh run list/view`, job
   log reads, `gh run download`, `gh release list`, commit check-run reads,
   PR state/head/merge detail reads, and a PR's review threads with their
@@ -133,6 +134,18 @@ operations:
   - name: merged_pr
     description: "Request ModelGithubGatewayRequest, result ModelMergedPrResult; replaces gh pr view --json state,mergedAt,mergeCommit,headRefOid,headRefName,baseRefName."
 
+  # OMN-21146: the reads of dod_verify on the ticket close path.
+  - name: commit_parents
+    description: "Request ModelGithubGatewayRequest with head_sha, result ModelCommitParentsResult; replaces gh api repos/<r>/commits/<sha> --jq .parents."
+  - name: pr_files
+    description: "Request ModelGithubGatewayRequest, result ModelPrFilesResult; replaces gh api repos/<r>/pulls/<n>/files."
+  - name: check_run_annotations
+    description: "Request ModelGithubGatewayRequest with job_id, result ModelCheckRunAnnotationsResult; replaces gh api repos/<r>/check-runs/<id>/annotations."
+  - name: required_checks
+    description: "Request ModelGithubGatewayRequest with branch, result ModelRequiredChecksResult; replaces gh api repos/<r>/branches/<b>/protection/required_status_checks and .../rules/branches/<b>."
+  - name: merged_pr_search
+    description: "Request ModelGithubGatewayRequest with ticket_id, result ModelMergedPrSearchResult; replaces gh pr list --search <ticket> --state merged."
+
   # A PR's review threads: ids, path, line and resolved state, which only
   # GraphQL reports. The id a reply to a thread names is root_comment_id.
   - name: pr_review_threads
@@ -220,6 +233,8 @@ github_identity:
       actions: read
   personal_operations:
     branch_protection: "Administration: Read-only (repository)"
+    # OMN-21146: its classic required-status-checks read is a branch-protection read.
+    required_checks: "Administration: Read-only (repository)"
     code_scanning_alerts: "Code scanning alerts: Read-only (repository)"
 
 secrets:

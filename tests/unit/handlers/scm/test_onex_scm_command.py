@@ -329,6 +329,39 @@ _GATEWAY_RESULTS: dict[str, Callable[[ModelGithubGatewayRequest], dict[str, Any]
         "truncated": False,
         "alerts": [{"number": 3, "rule_id": "py/example", "severity": "error"}],
     },
+    "commit_parents": lambda r: {
+        "operation": "commit_parents",
+        "repo": r.repo,
+        "head_sha": r.head_sha,
+        "parents": [],
+    },
+    "pr_files": lambda r: {
+        "operation": "pr_files",
+        **_pr(r),
+        "truncated": False,
+        "files": [],
+    },
+    "check_run_annotations": lambda r: {
+        "operation": "check_run_annotations",
+        "repo": r.repo,
+        "job_id": r.job_id,
+        "truncated": False,
+        "messages": [],
+    },
+    "required_checks": lambda r: {
+        "operation": "required_checks",
+        "repo": r.repo,
+        "branch": r.branch,
+        "classic": {},
+        "rules": {},
+    },
+    "merged_pr_search": lambda r: {
+        "operation": "merged_pr_search",
+        "repo": r.repo,
+        "ticket_id": r.ticket_id,
+        "truncated": False,
+        "prs": [],
+    },
     "pr_review_threads": lambda r: {
         "operation": "pr_review_threads",
         **_pr(r),
@@ -511,6 +544,11 @@ _READ_ARGS: dict[str, list[str]] = {
     "commit-statuses": [REPO, "--head-sha", "a" * 40],
     "pr-merged": [f"{REPO}#77"],
     "pr-threads": [f"{REPO}#77"],
+    "commit-parents": [REPO, "--head-sha", "a" * 40],
+    "pr-files": [f"{REPO}#77"],
+    "check-run-annotations": [REPO, "--job-id", "12"],
+    "required-checks": [REPO, "--branch", "dev"],
+    "merged-pr-search": [REPO, "--ticket-id", "OMN-1"],
     "code-scanning-alerts": [f"{REPO}#77"],
 }
 _WRITE_ARGS: dict[str, list[str]] = {
@@ -719,7 +757,7 @@ def test_run_view_returns_step_timestamps_without_an_additional_read(
     transport.assert_drained()
     assert transport.sent == [get(path)]
     declared = sorted(contract_operations(EnumScmNode.GATEWAY))
-    assert len(declared) == 21
+    assert len(declared) == 26
     assert declared == sorted(
         spec.operation for spec in SCM_VERBS if spec.node is EnumScmNode.GATEWAY
     )

@@ -21,7 +21,7 @@ import logging
 import re
 from datetime import UTC, datetime
 from typing import Any, Literal
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from pydantic import BaseModel
 
@@ -29,6 +29,7 @@ from omnimarket.github_landing.github_landing_requests import (
     LIST_PAGE_SIZE,
     artifact_archive_request,
     artifact_request,
+    branch_rules_request,
     commit_check_runs_request,
     issue_comments_request,
     job_log_request,
@@ -66,10 +67,12 @@ from omnimarket.models.model_github_gateway_io import (
     ModelArtifactSummary,
     ModelBranchProtectionResult,
     ModelCheckRun,
+    ModelCheckRunAnnotationsResult,
     ModelCiChecksResult,
     ModelCodeScanningAlert,
     ModelCodeScanningAlertsResult,
     ModelCommitCheckRunsResult,
+    ModelCommitParentsResult,
     ModelCommitStatus,
     ModelCommitStatusesResult,
     ModelGithubGatewayRequest,
@@ -77,12 +80,16 @@ from omnimarket.models.model_github_gateway_io import (
     ModelJobLogTailResult,
     ModelJobStep,
     ModelMergeCommitShaResult,
+    ModelMergedPrHit,
     ModelMergedPrResult,
+    ModelMergedPrSearchResult,
     ModelOpenPrFact,
     ModelOpenPrFactsResult,
     ModelOpenPrsResult,
     ModelOpenPrSummary,
     ModelPrComment,
+    ModelPrFile,
+    ModelPrFilesResult,
     ModelPrHead,
     ModelPrHeadsResult,
     ModelPrReviewThread,
@@ -93,6 +100,8 @@ from omnimarket.models.model_github_gateway_io import (
     ModelRelease,
     ModelReleasesResult,
     ModelRepoFileResult,
+    ModelRequiredChecksProbe,
+    ModelRequiredChecksResult,
     ModelReviewGateResult,
     ModelRunJob,
     ModelRunJobsResult,
@@ -738,6 +747,7 @@ def read_pr_text(
         head_repo=head_repo,
         is_cross_repository=head_repo is None
         or head_repo.lower() != request.repo.lower(),
+        labels=_label_names(pr.get("labels")) if request.include_output else None,
         total_count=raw_count if isinstance(raw_count, int) else None,
         truncated=truncated,
         comments=comments,
@@ -1160,6 +1170,169 @@ def read_repo_file(
         file_path=file_path,
         found=True,
         text=text,
+    )
+
+
+def _repo_get(repository: str, suffix: str) -> ModelGithubHttpRequest:
+    """GET under one repository's REST root."""
+    owner, name = split_repository(repository)
+    return ModelGithubHttpRequest(method="GET", path=f"/repos/{owner}/{name}/{suffix}")
+
+
+def _page_size(limit: int) -> str:
+    return urlencode({"per_page": min(limit, LIST_PAGE_SIZE)})
+
+
+def _label_names(raw: object) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    return [str(item["name"]) for item in raw if isinstance(item, dict)]
+
+
+def read_commit_parents(
+    transport: GitHubReadTransportProtocol, request: ModelGithubGatewayRequest
+) -> ModelCommitParentsResult:
+    """A commit's parent shas (OMN-21146)."""
+    head_sha = request.head_sha
+    if head_sha is None:  # defensive; the request validator already enforces this
+        raise ValueError("this operation requires head_sha.")
+    commit_read = _repo_get(request.repo, f"commits/{head_sha}")
+    commit = _checked(commit_read, transport.send_sync(commit_read))
+    parents = commit.get("parents")
+    if not isinstance(parents, list):
+        raise GitHubTransportError(f"commit {head_sha[:12]} names no parents list")
+    return ModelCommitParentsResult(
+        repo=request.repo,
+        head_sha=head_sha,
+        parents=[_nested_str(parent, "sha") for parent in parents],
+    )
+
+
+def read_pr_files(
+    transport: GitHubReadTransportProtocol, request: ModelGithubGatewayRequest
+) -> ModelPrFilesResult:
+    """A PR's changed files with their status (OMN-21146)."""
+    pr_number = _require(request.pr_number, "pr_number")
+    raw, total, truncated = _collect(
+        transport,
+        _repo_get(request.repo, f"pulls/{pr_number}/files?{_page_size(request.limit)}"),
+        item_key="value",
+        limit=request.limit,
+    )
+    return ModelPrFilesResult(
+        repo=request.repo,
+        pr_number=pr_number,
+        total_count=total,
+        truncated=truncated,
+        files=[_pick(ModelPrFile, item) for item in raw],
+    )
+
+
+def read_check_run_annotations(
+    transport: GitHubReadTransportProtocol, request: ModelGithubGatewayRequest
+) -> ModelCheckRunAnnotationsResult:
+    """A check run's annotation messages (OMN-21146)."""
+    job_id = _require(request.job_id, "job_id")
+    raw, total, truncated = _collect(
+        transport,
+        _repo_get(
+            request.repo,
+            f"check-runs/{job_id}/annotations?{_page_size(request.limit)}",
+        ),
+        item_key="value",
+        limit=request.limit,
+    )
+    return ModelCheckRunAnnotationsResult(
+        repo=request.repo,
+        job_id=job_id,
+        total_count=total,
+        truncated=truncated,
+        messages=[_cut(item.get("message"))[0] for item in raw],
+    )
+
+
+def _required_contexts(raw: object) -> list[str]:
+    """Context names of classic ``contexts``/``checks`` or a ruleset check list."""
+    names: set[str] = set()
+    if isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, str) and item:
+                names.add(item)
+            elif isinstance(item, dict) and isinstance(item.get("context"), str):
+                names.add(item["context"])
+    return sorted(name for name in names if name)
+
+
+def read_required_checks(
+    transport: GitHubReadTransportProtocol, request: ModelGithubGatewayRequest
+) -> ModelRequiredChecksResult:
+    """A branch's required contexts from both sources; a refusal is kept, not raised."""
+    branch = request.branch
+    if branch is None:  # defensive; the request validator already enforces this
+        raise ValueError("this operation requires branch.")
+
+    classic_read = _repo_get(
+        request.repo,
+        f"branches/{quote(branch, safe='/')}/protection/required_status_checks",
+    )
+    try:
+        body = _checked(classic_read, transport.send_sync(classic_read))
+        classic = ModelRequiredChecksProbe(
+            contexts=sorted(
+                set(_required_contexts(body.get("contexts")))
+                | set(_required_contexts(body.get("checks")))
+            )
+        )
+    except GitHubTransportError as exc:
+        classic = ModelRequiredChecksProbe(detail=str(exc))
+
+    rules_read = branch_rules_request(request.repo, branch)
+    try:
+        body = _checked(rules_read, transport.send_sync(rules_read))
+        found: set[str] = set()
+        raw_rules = body.get("value")
+        for rule in raw_rules if isinstance(raw_rules, list) else []:
+            if isinstance(rule, dict) and rule.get("type") == "required_status_checks":
+                found |= set(
+                    _required_contexts(
+                        _nested_raw(rule.get("parameters"), "required_status_checks")
+                    )
+                )
+        rules = ModelRequiredChecksProbe(contexts=sorted(found))
+    except GitHubTransportError as exc:
+        rules = ModelRequiredChecksProbe(detail=str(exc))
+
+    return ModelRequiredChecksResult(
+        repo=request.repo, branch=branch, classic=classic, rules=rules
+    )
+
+
+def read_merged_pr_search(
+    transport: GitHubReadTransportProtocol, request: ModelGithubGatewayRequest
+) -> ModelMergedPrSearchResult:
+    """Merged PRs a search for the ticket id returns (OMN-21146)."""
+    ticket_id = request.ticket_id
+    if ticket_id is None:  # defensive; the request validator already enforces this
+        raise ValueError("this operation requires ticket_id.")
+    owner, name = split_repository(request.repo)
+    query = urlencode(
+        {
+            "q": f'repo:{owner}/{name} is:pr is:merged "{ticket_id}"',
+            "per_page": min(request.limit, LIST_PAGE_SIZE),
+        }
+    )
+    raw, total, truncated = _collect(
+        transport,
+        ModelGithubHttpRequest(method="GET", path=f"/search/issues?{query}"),
+        item_key="items",
+        limit=request.limit,
+    )
+    return ModelMergedPrSearchResult(
+        repo=request.repo,
+        ticket_id=ticket_id,
+        total_count=total,
+        truncated=truncated,
+        prs=[_pick(ModelMergedPrHit, item) for item in raw],
     )
 
 

@@ -38,6 +38,9 @@ from omnimarket.handlers.github_app_installation_token import (
 from omnimarket.models.github_landing.model_transport_error import GitHubTransportError
 from omnimarket.nodes.node_github_repo_gateway_effect import __main__ as gateway_cli
 from omnimarket.nodes.node_github_repo_gateway_effect.dispatcher import dispatch
+from omnimarket.nodes.node_github_repo_gateway_effect.models import (
+    model_gateway_io as io_models,
+)
 from omnimarket.nodes.node_github_repo_gateway_effect.models.model_gateway_io import (
     MAX_TEXT_CHARS,
     EnumArtifactFetchRefusal,
@@ -100,6 +103,13 @@ SCM_READ_RESULT_MODELS: dict[EnumGithubGatewayOperation, type[BaseModel]] = {
     EnumGithubGatewayOperation.OPEN_PR_FACTS: ModelOpenPrFactsResult,
     EnumGithubGatewayOperation.REPO_FILE: ModelRepoFileResult,
     EnumGithubGatewayOperation.CODE_SCANNING_ALERTS: ModelCodeScanningAlertsResult,
+    EnumGithubGatewayOperation.COMMIT_PARENTS: io_models.ModelCommitParentsResult,
+    EnumGithubGatewayOperation.PR_FILES: io_models.ModelPrFilesResult,
+    EnumGithubGatewayOperation.CHECK_RUN_ANNOTATIONS: (
+        io_models.ModelCheckRunAnnotationsResult
+    ),
+    EnumGithubGatewayOperation.REQUIRED_CHECKS: io_models.ModelRequiredChecksResult,
+    EnumGithubGatewayOperation.MERGED_PR_SEARCH: io_models.ModelMergedPrSearchResult,
 }
 
 
@@ -1401,3 +1411,106 @@ def test_redirect_drops_authorization_when_the_host_changes() -> None:
     assert not off_host.has_header("Authorization")
     assert same_host is not None
     assert same_host.has_header("Authorization")
+
+
+# --- the close-path reads of dod_verify (OMN-21146) -------------------------------
+
+
+def test_commit_parents_reads_the_commit() -> None:
+    result, _ = _run(
+        _req(EnumGithubGatewayOperation.COMMIT_PARENTS, head_sha=HEAD),
+        [
+            JsonExchange(
+                get(f"{_BASE}/commits/{HEAD}"),
+                json_response({"parents": [{"sha": "p1"}, {"sha": "p2"}]}),
+            )
+        ],
+    )
+    assert result.model_dump()["parents"] == ["p1", "p2"]
+
+
+def test_pr_files_keeps_name_and_status() -> None:
+    result, _ = _run(
+        _req(EnumGithubGatewayOperation.PR_FILES, pr_number=7),
+        [
+            JsonExchange(
+                get(f"{_BASE}/pulls/7/files?per_page=30"),
+                json_response([{"filename": "a.py", "status": "added", "sha": "x"}]),
+            )
+        ],
+    )
+    assert result.model_dump()["files"] == [{"filename": "a.py", "status": "added"}]
+
+
+def test_check_run_annotations_keeps_messages() -> None:
+    result, _ = _run(
+        _req(EnumGithubGatewayOperation.CHECK_RUN_ANNOTATIONS, job_id=11),
+        [
+            JsonExchange(
+                get(f"{_BASE}/check-runs/11/annotations?per_page=30"),
+                json_response([{"message": "why", "path": "x"}]),
+            )
+        ],
+    )
+    assert result.model_dump()["messages"] == ["why"]
+
+
+def test_required_checks_reads_both_sources_and_keeps_a_refusal() -> None:
+    rule = {
+        "type": "required_status_checks",
+        "parameters": {"required_status_checks": [{"context": "lint"}]},
+    }
+    result, _ = _run(
+        _req(EnumGithubGatewayOperation.REQUIRED_CHECKS, branch="dev"),
+        [
+            JsonExchange(
+                get(f"{_BASE}/branches/dev/protection/required_status_checks"),
+                json_response({"message": "Branch not protected"}, status=404),
+            ),
+            JsonExchange(
+                get(f"{_BASE}/rules/branches/dev?per_page=100"),
+                json_response([rule, {"type": "deletion"}]),
+            ),
+        ],
+    )
+    dumped = result.model_dump()
+    assert dumped["classic"]["contexts"] is None
+    assert "HTTP 404: Branch not protected" in dumped["classic"]["detail"]
+    assert dumped["rules"] == {"contexts": ["lint"], "detail": ""}
+
+
+def test_merged_pr_search_asks_for_merged_prs_of_one_repository() -> None:
+    query = (
+        "q=repo%3A"
+        + REPO.replace("/", "%2F")
+        + "+is%3Apr+is%3Amerged+%22OMN-1%22&per_page=30"
+    )
+    result, _ = _run(
+        _req(EnumGithubGatewayOperation.MERGED_PR_SEARCH, ticket_id="OMN-1"),
+        [
+            JsonExchange(
+                get(f"/search/issues?{query}"),
+                json_response(
+                    {"total_count": 1, "items": [{"number": 3, "title": "t", "id": 9}]}
+                ),
+            )
+        ],
+    )
+    assert result.model_dump()["prs"] == [{"number": 3, "title": "t"}]
+
+
+@pytest.mark.parametrize(
+    ("operation", "missing"),
+    [
+        ("commit_parents", "head_sha"),
+        ("check_run_annotations", "job_id"),
+        ("required_checks", "branch"),
+        ("merged_pr_search", "ticket_id"),
+        ("pr_files", "pr_number"),
+    ],
+)
+def test_close_path_reads_refuse_a_request_without_their_scope(
+    operation: str, missing: str
+) -> None:
+    with pytest.raises(ValidationError, match=missing):
+        _req(EnumGithubGatewayOperation(operation))

@@ -43,20 +43,22 @@ _BUDGET_S = 1.5
 _SLOW_S = 8
 
 
-def test_gh_json_is_cut_at_the_budget() -> None:
-    started = time.monotonic()
-    with open_budget(_BUDGET_S):
-        data, _detail = gh_effect._gh_json(["sleep", str(_SLOW_S)], 30)
-    assert data is None
-    assert time.monotonic() - started < _BUDGET_S + 2.0
+def test_a_spent_budget_starts_no_gateway_read() -> None:
+    reads: list[object] = []
 
+    class _Recording:
+        def read(self, request: object) -> object:
+            reads.append(request)
+            raise AssertionError("a spent budget must not read")
 
-def test_gh_json_lines_is_cut_at_the_budget() -> None:
-    started = time.monotonic()
-    with open_budget(_BUDGET_S):
-        items, _detail = gh_effect._gh_json_lines(["sleep", str(_SLOW_S)], 30)
-    assert items is None
-    assert time.monotonic() - started < _BUDGET_S + 2.0
+    handler = gh_effect.HandlerDodEvidenceGithubEffect(gateway=_Recording())
+    with open_budget(0.0):
+        found = gh_effect._read_required_contexts(
+            handler.gateway, "OmniNode-ai/budget", "dev"
+        )
+    assert reads == []
+    assert found[0] is None
+    assert dispatch_budget.DISPATCH_BUDGET_MARKER in found[1]
 
 
 def test_gate_git_ceiling_is_clamped_to_the_budget(

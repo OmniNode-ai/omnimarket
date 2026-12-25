@@ -67,6 +67,12 @@ class EnumGithubGatewayOperation(StrEnum):
     REPO_FILE = "repo_file"
     # The open code-scanning alerts of one ref: a pull request's merge ref or a branch.
     CODE_SCANNING_ALERTS = "code_scanning_alerts"
+    # OMN-21146: the reads dod_verify's close path made with `gh`.
+    COMMIT_PARENTS = "commit_parents"
+    PR_FILES = "pr_files"
+    CHECK_RUN_ANNOTATIONS = "check_run_annotations"
+    REQUIRED_CHECKS = "required_checks"
+    MERGED_PR_SEARCH = "merged_pr_search"
 
 
 # Operations that read one job's log and take its window fields.
@@ -85,6 +91,7 @@ _PR_SCOPED_OPERATIONS: frozenset[EnumGithubGatewayOperation] = frozenset(
         EnumGithubGatewayOperation.PR_TEXT,
         EnumGithubGatewayOperation.MERGED_PR,
         EnumGithubGatewayOperation.PR_REVIEW_THREADS,
+        EnumGithubGatewayOperation.PR_FILES,
     }
 )
 # Operations scoped to one workflow run require ``run_id``.
@@ -137,7 +144,10 @@ class ModelGithubGatewayRequest(BaseModel):
     job_id: int | None = Field(
         default=None,
         gt=0,
-        description="Job id; required by job_log_tail and job_log_fill.",
+        description=(
+            "Job id; required by job_log_tail, job_log_fill and check_run_annotations "
+            "(an Actions check run id is its job id)."
+        ),
     )
     cache_only: bool = Field(
         default=False,
@@ -173,11 +183,17 @@ class ModelGithubGatewayRequest(BaseModel):
         min_length=1,
         description="commit_check_runs only: keep check runs of this name",
     )
+    ticket_id: str | None = Field(
+        default=None,
+        pattern=r"^[A-Z][A-Z0-9]*-\d+$",
+        description="merged_pr_search only: the ticket id the merged PRs name.",
+    )
     include_output: bool = Field(
         default=False,
         description=(
             "commit_check_runs only: also return each check run's output summary "
-            "(cut at MAX_TEXT_CHARS); off by default so a plain read stays small."
+            "(cut at MAX_TEXT_CHARS); off by default so a plain read stays small. "
+            "pr_text: also return the PR's label names."
         ),
     )
     workflow: str | None = Field(
@@ -251,6 +267,8 @@ class ModelGithubGatewayRequest(BaseModel):
         ``file_path`` or an off ``include_output`` must not be sent.
         """
         data: dict[str, object] = dict(handler(self))
+        if data.get("ticket_id") is None:
+            data.pop("ticket_id", None)
         if data.get("file_path") is None:
             data.pop("file_path", None)
         if data.get("include_output") is False:
@@ -295,6 +313,14 @@ class ModelGithubGatewayRequest(BaseModel):
             and self.head_sha is None
         ):
             raise ValueError("operation 'commit_statuses' requires head_sha to be set.")
+        for op, name, value in (
+            (EnumGithubGatewayOperation.COMMIT_PARENTS, "head_sha", self.head_sha),
+            (EnumGithubGatewayOperation.CHECK_RUN_ANNOTATIONS, "job_id", self.job_id),
+            (EnumGithubGatewayOperation.REQUIRED_CHECKS, "branch", self.branch),
+            (EnumGithubGatewayOperation.MERGED_PR_SEARCH, "ticket_id", self.ticket_id),
+        ):
+            if self.operation is op and value is None:
+                raise ValueError(f"operation {op.value!r} requires {name} to be set.")
         if self.operation is EnumGithubGatewayOperation.CODE_SCANNING_ALERTS and (
             self.pr_number is None
         ) == (self.branch is None):
@@ -736,6 +762,18 @@ class ModelPrTextResult(_ModelBoundedList):
     # None as unknown, never as same-repository.
     is_cross_repository: bool | None = None
     comments: list[ModelPrComment] = Field(default_factory=list)
+    #: Label names, only when the request set ``include_output``.
+    labels: list[str] | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unread_labels(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, object]:
+        """An answer without labels keeps the shape an older consumer decodes."""
+        dumped = dict(handler(self))
+        if dumped.get("labels") is None:
+            dumped.pop("labels", None)
+        return dumped
 
 
 class ModelRelease(BaseModel):
@@ -935,6 +973,87 @@ class ModelRepoFileResult(BaseModel):
         return self
 
 
+class ModelCommitParentsResult(BaseModel):
+    """A commit's parent shas (replaces ``gh api repos/<r>/commits/<sha>``)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    operation: Literal["commit_parents"] = "commit_parents"
+    repo: str
+    head_sha: str
+    parents: list[str] = Field(default_factory=list)
+
+
+class ModelPrFile(BaseModel):
+    """One file a PR changed."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    filename: str
+    status: str
+
+
+class ModelPrFilesResult(_ModelBoundedList):
+    """A PR's changed files (replaces ``gh api repos/<r>/pulls/<n>/files``)."""
+
+    operation: Literal["pr_files"] = "pr_files"
+    repo: str
+    pr_number: int
+    files: list[ModelPrFile] = Field(default_factory=list)
+
+
+class ModelCheckRunAnnotationsResult(_ModelBoundedList):
+    """A check run's annotation messages."""
+
+    operation: Literal["check_run_annotations"] = "check_run_annotations"
+    repo: str
+    job_id: int
+    messages: list[str] = Field(default_factory=list)
+
+
+class ModelRequiredChecksProbe(BaseModel):
+    """One of the two places a branch's required contexts are declared.
+
+    ``contexts`` is None when GitHub did not answer 2xx; ``detail`` then carries
+    the HTTP status and GitHub's message, which the caller classifies.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    contexts: list[str] | None = None
+    detail: str = ""
+
+
+class ModelRequiredChecksResult(BaseModel):
+    """A branch's required status checks: classic protection and active rulesets."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    operation: Literal["required_checks"] = "required_checks"
+    repo: str
+    branch: str
+    classic: ModelRequiredChecksProbe
+    rules: ModelRequiredChecksProbe
+
+
+class ModelMergedPrHit(BaseModel):
+    """One merged PR a ticket-id search returned."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    number: int = Field(..., gt=0)
+    title: str
+
+
+class ModelMergedPrSearchResult(_ModelBoundedList):
+    """Merged PRs GitHub's search returns for a ticket id (replaces ``gh pr list --search``)."""
+
+    operation: Literal["merged_pr_search"] = "merged_pr_search"
+    repo: str
+    ticket_id: str
+    prs: list[ModelMergedPrHit] = Field(default_factory=list)
+
+
 class ModelMergedPrResult(BaseModel):
     """PR state, head refs and merge details (replaces ``gh pr view --json``)."""
 
@@ -1101,6 +1220,11 @@ GithubGatewayResult = Annotated[
     | ModelCodeScanningAlertsResult
     | ModelPrReviewThreadsResult
     | ModelOpenPrFactsResult
+    | ModelCommitParentsResult
+    | ModelPrFilesResult
+    | ModelCheckRunAnnotationsResult
+    | ModelRequiredChecksResult
+    | ModelMergedPrSearchResult
     | ModelNotFoundResult
     | ModelRateLimitedResult,
     Field(discriminator="operation"),
@@ -1147,10 +1271,12 @@ __all__: list[str] = [
     "ModelBranchProtectionResult",
     "ModelCheckContext",
     "ModelCheckRun",
+    "ModelCheckRunAnnotationsResult",
     "ModelCiChecksResult",
     "ModelCodeScanningAlert",
     "ModelCodeScanningAlertsResult",
     "ModelCommitCheckRunsResult",
+    "ModelCommitParentsResult",
     "ModelCommitStatus",
     "ModelCommitStatusesResult",
     "ModelGithubGatewayRequest",
@@ -1159,13 +1285,17 @@ __all__: list[str] = [
     "ModelJobLogTailResult",
     "ModelJobStep",
     "ModelMergeCommitShaResult",
+    "ModelMergedPrHit",
     "ModelMergedPrResult",
+    "ModelMergedPrSearchResult",
     "ModelNotFoundResult",
     "ModelOpenPrFact",
     "ModelOpenPrFactsResult",
     "ModelOpenPrSummary",
     "ModelOpenPrsResult",
     "ModelPrComment",
+    "ModelPrFile",
+    "ModelPrFilesResult",
     "ModelPrHead",
     "ModelPrHeadsResult",
     "ModelPrReviewThread",
@@ -1177,6 +1307,8 @@ __all__: list[str] = [
     "ModelRelease",
     "ModelReleasesResult",
     "ModelRepoFileResult",
+    "ModelRequiredChecksProbe",
+    "ModelRequiredChecksResult",
     "ModelReviewGateResult",
     "ModelRunJob",
     "ModelRunJobsResult",

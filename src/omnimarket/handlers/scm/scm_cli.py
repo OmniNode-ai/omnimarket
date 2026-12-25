@@ -542,6 +542,7 @@ _PR_SCOPED_READS: Final[frozenset[str]] = frozenset(
         "ci_checks",
         "merge_commit_sha",
         "merged_pr",
+        "pr_files",
         "pr_review_threads",
         "review_gate",
         "ticket_ref",
@@ -662,17 +663,23 @@ def _read_command(spec: ModelScmVerb) -> click.Command:
     @_with_bus_options
     @click.argument("target")
     @click.option("--run-id", type=int, default=None, help="run-view, run-download.")
-    @click.option("--job-id", type=int, default=None, help="job-log.")
+    @click.option(
+        "--job-id", type=int, default=None, help="job-log, check-run-annotations."
+    )
+    @click.option("--ticket-id", default=None, help="merged-pr-search.")
     @click.option("--artifact-id", type=int, default=None, help="run-download.")
     @click.option(
         "--branch",
         default=None,
-        help="run-list, branch-protection, pr-heads, code-scanning-alerts.",
+        help="run-list, branch-protection, required-checks, pr-heads, code-scanning-alerts.",
     )
     @click.option(
         "--head-sha",
         default=None,
-        help="run-list: runs of this head; pr-heads; commit-check-runs; commit-statuses.",
+        help=(
+            "run-list: runs of this head; pr-heads; commit-check-runs; "
+            "commit-statuses; commit-parents."
+        ),
     )
     @click.option(
         "--check-name", default=None, help="commit-check-runs: runs of this name."

@@ -5,13 +5,8 @@ summary: "node_github_repo_gateway_effect gains two read operations, commit_chec
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-delivers: ["AC4"]
+delivers: ["AC5"]
 requirements:
-  - id: "req-closeout-zero-flip-alert"
-    statement: "The DoD closeout sweep's completion decision returns a zero-flip alert event when it has flipped nothing for N consecutive runs while tickets are deferred, N declared in its contract."
-    acceptance:
-      - id: "AC5"
-        statement: "AC5: node_dod_closeout_sweep_compute completion returns a typed zero-flip alert, carried on its terminal event, once the zero-flip streak reaches the contract-declared zero_flip_threshold_runs while tickets are deferred, and none otherwise -- falsifier: tests/test_omn21146_zero_flip_alert.py fails, or a threshold literal remains in the node's Python"
   - id: "req-gateway-answers-both-reads"
     statement: "The GitHub gateway node answers a check-runs-at-commit request and a merged-PR-by-number request with typed results."
     acceptance:
@@ -29,12 +24,15 @@ requirements:
     acceptance:
       - id: "AC4"
         statement: "AC4: the durable gate and the criteria check of node_dod_verify read the ticket only through node_linear_ticket_write_effect over the bus, with no Linear credential in the environment, and an unread ticket still refuses -- falsifier: uv run pytest tests/nodes/node_dod_verify/test_ticket_read_over_bus.py -q, failing at the merge base"
-  - id: "req-dod-verify-on-merge"
-    statement: "node_dod_verify verifies the ticket a merged PR cites at merge time, from the merge event, instead of waiting for the scheduled closeout sweep."
+  - id: "req-close-path-no-gh"
+    statement: "Every pull request read on the ticket node's close path goes to the GitHub gateway node, and none starts a gh process."
     acceptance:
       - id: "AC5"
-        statement: "AC5: node_dod_verify routes onex.evt.github.pr-merged.v1 to HandlerDodVerifyOnMerge, which runs the cited ticket's hosted verification and publishes nothing for a merge citing no ticket -- falsifier: tests/unit/nodes/node_dod_verify/test_omn_21146_dod_verify_on_merge.py fails, or the contract does not route the merge topic to that handler"
+        statement: "AC5: the close path of the ticket node reads pull request facts through the GitHub gateway node and starts no gh process -- falsifier: a test with a gh stub that fails on any call sees it called at the merge base"
 evidence_requirements:
+  - kind: "tests"
+    description: "AC5: every PR read of the close path with a gh on PATH that fails on any call, and the gateway's reads that answer them."
+    command: "uv run pytest tests/unit/nodes/node_dod_verify/test_omn_21146_close_path_no_gh.py tests/nodes/node_github_repo_gateway_effect/test_github_repo_gateway_scm_reads.py -q -p no:randomly --no-cov"
   - kind: "tests"
     description: "AC1: the gateway's read tests for commit_check_runs and merged_pr, and the onex scm verbs that publish them."
     command: "uv run pytest tests/nodes/node_github_repo_gateway_effect tests/unit/handlers/scm/test_onex_scm_command.py tests/unit/handlers/scm/test_handler_gateway_read_client.py -q -p no:randomly --no-cov"
@@ -142,3 +140,32 @@ dod_evidence:
           onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-21146 --kind test --
           env -u LINEAR_API_KEY uv run --frozen python -c 'from omnimarket.nodes.node_dod_verify.handlers.handler_dod_evidence_github_effect import HandlerDurableEvidenceGateEffect as G; body, _, detail = G.read_ticket("OMN-21146"); assert detail == "" and "AC4:" in body, detail'
         cwd: "."
+  - id: "dod-omn21146-ac5-close-path-no-gh"
+    description: "AC5: with a gh stub on PATH that fails on any call and a local source that holds nothing, every PR read node_dod_verify makes for a ticket close goes to the gateway and the stub is never called."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_dod_verify/test_omn_21146_close_path_no_gh.py tests/nodes/node_github_repo_gateway_effect/test_github_repo_gateway_scm_reads.py -q -p no:randomly --no-cov"
+    binds_ac: ["AC5"]
+    supersedes_ac_binding:
+      - item: "dod-omn21146-zero-flip-alert"
+        label: "AC5"
+        reason_kind: superseded_by
+        superseded_by: "dod-omn21146-ac5-close-path-no-gh"
+        reason: "The ticket's AC5 is now the close path's gateway reads; the zero-flip alert is no longer that criterion."
+        retired_by: "q-o2105-nodelogin"
+        retired_at: "2026-12-25T14:20:00Z"
+      - item: "dod-omn21146-verify-on-merge"
+        label: "AC5"
+        reason_kind: superseded_by
+        superseded_by: "dod-omn21146-ac5-close-path-no-gh"
+        reason: "The ticket's AC5 is now the close path's gateway reads; verify-on-merge is no longer that criterion."
+        retired_by: "q-o2105-nodelogin"
+        retired_at: "2026-12-25T14:20:00Z"
+  - id: "dod-omn21146-ac5-deploy-probe"
+    description: "Hosted deploy probe: the shared gateway models at the checked-out commit declare the five close-path reads. The live read on a deployed gateway is a separate readback."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          uv run python -c 'from omnimarket.models.model_github_gateway_io import EnumGithubGatewayOperation as o; [o(n) for n in ("commit_parents", "pr_files", "check_run_annotations", "required_checks", "merged_pr_search")]'

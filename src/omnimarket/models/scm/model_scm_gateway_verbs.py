@@ -39,6 +39,27 @@ SCM_GATEWAY_VERBS: Final[tuple[ModelScmVerb, ...]] = (
                 "gh pr view --json state,mergedAt,mergeCommit,headRefOid",
             ),
             (
+                "commit-parents",
+                "commit_parents",
+                "gh api repos/<o>/<r>/commits/<sha> --jq .parents",
+            ),
+            ("pr-files", "pr_files", "gh api repos/<o>/<r>/pulls/<n>/files"),
+            (
+                "check-run-annotations",
+                "check_run_annotations",
+                "gh api repos/<o>/<r>/check-runs/<id>/annotations",
+            ),
+            (
+                "required-checks",
+                "required_checks",
+                "gh api repos/<o>/<r>/rules/branches/<b>",
+            ),
+            (
+                "merged-pr-search",
+                "merged_pr_search",
+                "gh pr list --search <ticket> --state merged",
+            ),
+            (
                 "pr-threads",
                 "pr_review_threads",
                 "gh api graphql (pullRequest reviewThreads)",

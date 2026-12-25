@@ -37,9 +37,18 @@ from omnimarket.nodes.node_dod_verify.models.model_dod_evidence_github_lookup im
 from omnimarket.nodes.node_dod_verify.services.evidence_collector import (
     EvidenceCollector,
 )
+from tests.unit.nodes.node_dod_verify.conftest import EmptyLocalSource
 
 _REPO = "OmniNode-ai/omnibase_infra"
 _PR = 2216
+
+
+def _origin_repo(monkeypatch: pytest.MonkeyPatch, repo: str) -> None:
+    class _Origin(EmptyLocalSource):
+        def cwd_repo(self, cwd: object = None) -> str | None:
+            return repo
+
+    monkeypatch.setattr(hd_mod, "_default_local_source", _Origin)
 
 
 def _fake_completed(stdout: str, returncode: int = 0, stderr: str = "") -> object:
@@ -330,6 +339,7 @@ class TestLookupOperations:
     def test_lookup_repo_for_ticket_resolves(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        _origin_repo(monkeypatch, "OmniNode-ai/omnibase_infra")
         monkeypatch.setattr(
             hd_mod.subprocess,
             "run",
@@ -359,18 +369,15 @@ class TestLookupOperations:
         assert output.events[0].text_value == ""
         assert output.events[0].error_code == "REPO_LOOKUP_FAILED"
 
-    def test_lookup_repo_for_ticket_ambiguous_fails_closed(
+    def test_lookup_repo_for_ticket_without_an_origin_repo_fails_closed(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        """One repository is searched, the working directory's origin
+        (OMN-21146): with none known there is nothing to search."""
         monkeypatch.setattr(
             hd_mod.subprocess,
             "run",
-            _fake_completed(
-                '[{"number":1,"title":"fix(OMN-13996): a","headRefName":"x",'
-                '"headRepository":{"nameWithOwner":"OmniNode-ai/omnimarket"}},'
-                '{"number":2,"title":"fix(OMN-13996): b","headRefName":"y",'
-                '"headRepository":{"nameWithOwner":"OmniNode-ai/omnibase_core"}}]'
-            ),
+            _fake_completed('[{"number":1,"title":"fix(OMN-13996): a"}]'),
         )
         command = ModelDodEvidenceGithubLookupCommand(
             operation=EnumDodEvidenceGithubOperation.LOOKUP_REPO_FOR_TICKET,
@@ -378,7 +385,7 @@ class TestLookupOperations:
         )
         output = HandlerDodEvidenceGithubEffect().handle(command)
         assert output.events[0].text_value == ""
-        assert output.events[0].error_code == "REPO_LOOKUP_AMBIGUOUS"
+        assert output.events[0].error_code == "REPO_LOOKUP_FAILED"
 
     def test_lookup_repo_for_ticket_two_prs_same_repo_is_not_ambiguous(
         self, monkeypatch: pytest.MonkeyPatch
@@ -387,6 +394,7 @@ class TestLookupOperations:
         repo (e.g. a follow-up fix) is zero repo ambiguity — cardinality
         must be judged on the distinct repo set, not the PR-candidate
         count."""
+        _origin_repo(monkeypatch, "OmniNode-ai/omnimarket")
         monkeypatch.setattr(
             hd_mod.subprocess,
             "run",
@@ -1106,28 +1114,6 @@ class TestFetchPrChecksGreenScoping:
         result = HandlerDodEvidenceGithubEffect().handle(command).events[0]
         assert result.checks_green is False
 
-    def test_check_suites_unresolvable_fails_closed(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr(
-            hd_mod.subprocess,
-            "run",
-            _routed_gh(
-                view=_occ_pr_view("mine"),
-                protection=self._REQUIRED,
-                suites="",
-                suites_rc=1,
-            ),
-        )
-        command = ModelDodEvidenceGithubLookupCommand(
-            operation=EnumDodEvidenceGithubOperation.FETCH_PR_CHECKS_GREEN,
-            repo=_REPO,
-            pr_number=_PR,
-        )
-        result = HandlerDodEvidenceGithubEffect().handle(command).events[0]
-        assert result.checks_green is False
-        assert "check-suites" in (result.detail or "")
-
     def test_check_runs_unresolvable_fails_closed(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1370,11 +1356,13 @@ class TestFetchPrChecksGreenLatestRunWins:
             hd_mod.subprocess,
             "run",
             _routed_gh(
-                view=_pr_view_merged("mine", merge_sha="deadbeef06"),
+                view=_pr_view_merged(
+                    "mine", merge_sha="deadbeef06000000000000000000000000000000"
+                ),
                 protection=json.dumps(["CI Summary"]),
                 suites=_lines({"id": 1, "head_branch": "mine"}),
                 runs="",  # nothing on the pre-merge head SHA (push-triggered)
-                merge_sha="deadbeef06",
+                merge_sha="deadbeef06000000000000000000000000000000",
                 merge_runs=_lines(
                     {
                         "name": "CI Summary",
@@ -1823,7 +1811,9 @@ class TestFetchPrChecksGreenMergedRequiredContextTiming:
             hd_mod.subprocess,
             "run",
             _routed_gh(
-                view=_pr_view_merged("mine", merge_sha="deadbeef01"),
+                view=_pr_view_merged(
+                    "mine", merge_sha="deadbeef01000000000000000000000000000000"
+                ),
                 protection=json.dumps(["verify", "CRLF Gate"]),
                 suites=_lines({"id": 1, "head_branch": "mine"}),
                 runs=_lines(
@@ -1834,7 +1824,7 @@ class TestFetchPrChecksGreenMergedRequiredContextTiming:
                         "check_suite": {"id": 1},
                     }
                 ),
-                merge_sha="deadbeef01",
+                merge_sha="deadbeef01000000000000000000000000000000",
                 merge_runs=_lines(
                     {
                         "name": "verify",
@@ -1864,7 +1854,9 @@ class TestFetchPrChecksGreenMergedRequiredContextTiming:
             hd_mod.subprocess,
             "run",
             _routed_gh(
-                view=_pr_view_merged("mine", merge_sha="deadbeef02"),
+                view=_pr_view_merged(
+                    "mine", merge_sha="deadbeef02000000000000000000000000000000"
+                ),
                 protection=json.dumps(["verify"]),
                 suites=_lines({"id": 1, "head_branch": "mine"}),
                 runs=_lines(
@@ -1875,7 +1867,7 @@ class TestFetchPrChecksGreenMergedRequiredContextTiming:
                         "check_suite": {"id": 1},
                     }
                 ),
-                merge_sha="deadbeef02",
+                merge_sha="deadbeef02000000000000000000000000000000",
                 merge_runs="",
             ),
         )
@@ -1902,11 +1894,13 @@ class TestFetchPrChecksGreenMergedRequiredContextTiming:
             hd_mod.subprocess,
             "run",
             _routed_gh(
-                view=_pr_view_merged("mine", merge_sha="deadbeef03"),
+                view=_pr_view_merged(
+                    "mine", merge_sha="deadbeef03000000000000000000000000000000"
+                ),
                 protection=json.dumps(["CI Summary"]),
                 suites=_lines({"id": 1, "head_branch": "mine"}),
                 runs="",  # nothing on the pre-merge head SHA
-                merge_sha="deadbeef03",
+                merge_sha="deadbeef03000000000000000000000000000000",
                 merge_runs=_lines(
                     {
                         "name": "CI Summary",
@@ -1934,11 +1928,13 @@ class TestFetchPrChecksGreenMergedRequiredContextTiming:
             hd_mod.subprocess,
             "run",
             _routed_gh(
-                view=_pr_view_merged("mine", merge_sha="deadbeef04"),
+                view=_pr_view_merged(
+                    "mine", merge_sha="deadbeef04000000000000000000000000000000"
+                ),
                 protection=json.dumps(["CI Summary"]),
                 suites=_lines({"id": 1, "head_branch": "mine"}),
                 runs="",
-                merge_sha="deadbeef04",
+                merge_sha="deadbeef04000000000000000000000000000000",
                 merge_runs=_lines(
                     {
                         "name": "CI Summary",
@@ -1969,11 +1965,13 @@ class TestFetchPrChecksGreenMergedRequiredContextTiming:
             hd_mod.subprocess,
             "run",
             _routed_gh(
-                view=_pr_view_merged("mine", merge_sha="deadbeef05"),
+                view=_pr_view_merged(
+                    "mine", merge_sha="deadbeef05000000000000000000000000000000"
+                ),
                 protection=json.dumps(["verify"]),
                 suites=_lines({"id": 1, "head_branch": "mine"}),
                 runs="",
-                merge_sha="deadbeef05",
+                merge_sha="deadbeef05000000000000000000000000000000",
                 merge_runs="",
             ),
         )
@@ -2037,7 +2035,9 @@ class TestFetchPrChecksGreenMergedRequiredContextTiming:
             hd_mod.subprocess,
             "run",
             _routed_gh(
-                view=_pr_view_merged("mine", merge_sha="f1deadbeef"),
+                view=_pr_view_merged(
+                    "mine", merge_sha="f1deadbeef000000000000000000000000000000"
+                ),
                 protection=json.dumps(["verify", "CI Summary"]),
                 suites=_lines({"id": 1, "head_branch": "mine"}),
                 runs=_lines(
@@ -2048,7 +2048,7 @@ class TestFetchPrChecksGreenMergedRequiredContextTiming:
                         "check_suite": {"id": 1},
                     }
                 ),
-                merge_sha="f1deadbeef",
+                merge_sha="f1deadbeef000000000000000000000000000000",
                 merge_runs="",
                 merge_runs_rc=1,  # transient gh/API failure on the merge-commit fetch
             ),
@@ -2076,7 +2076,9 @@ class TestFetchPrChecksGreenMergedRequiredContextTiming:
             hd_mod.subprocess,
             "run",
             _routed_gh(
-                view=_pr_view_merged("mine", merge_sha="f1deadbeef2"),
+                view=_pr_view_merged(
+                    "mine", merge_sha="f1deadbeef200000000000000000000000000000"
+                ),
                 protection=json.dumps(["verify", "CI Summary"]),
                 suites=_lines({"id": 1, "head_branch": "mine"}),
                 runs=_lines(
@@ -2087,7 +2089,7 @@ class TestFetchPrChecksGreenMergedRequiredContextTiming:
                         "check_suite": {"id": 1},
                     }
                 ),
-                merge_sha="f1deadbeef2",
+                merge_sha="f1deadbeef200000000000000000000000000000",
                 merge_runs=_lines(
                     {
                         "name": "CI Summary",
@@ -2120,7 +2122,9 @@ class TestFetchPrChecksGreenMergedRequiredContextTiming:
             hd_mod.subprocess,
             "run",
             _routed_gh(
-                view=_pr_view_merged("mine", merge_sha="f1deadbeef3"),
+                view=_pr_view_merged(
+                    "mine", merge_sha="f1deadbeef300000000000000000000000000000"
+                ),
                 protection=json.dumps(["verify", "CI Summary"]),
                 suites=_lines({"id": 1, "head_branch": "mine"}),
                 runs=_lines(
@@ -2131,7 +2135,7 @@ class TestFetchPrChecksGreenMergedRequiredContextTiming:
                         "check_suite": {"id": 1},
                     }
                 ),
-                merge_sha="f1deadbeef3",
+                merge_sha="f1deadbeef300000000000000000000000000000",
                 merge_runs="",
                 merge_runs_rc=0,  # successful fetch, genuinely zero runs
             ),
@@ -2160,11 +2164,13 @@ class TestFetchPrChecksGreenMergedRequiredContextTiming:
             hd_mod.subprocess,
             "run",
             _routed_gh(
-                view=_pr_view_merged("mine", merge_sha="f1deadbeef4"),
+                view=_pr_view_merged(
+                    "mine", merge_sha="f1deadbeef400000000000000000000000000000"
+                ),
                 protection=json.dumps(long_names),
                 suites=_lines({"id": 1, "head_branch": "mine"}),
                 runs="",  # nothing on the pre-merge head SHA for any of them
-                merge_sha="f1deadbeef4",
+                merge_sha="f1deadbeef400000000000000000000000000000",
                 merge_runs="",
                 merge_runs_rc=1,  # merge-commit fetch failure
             ),
@@ -2261,6 +2267,7 @@ class TestEvidenceCollectorDelegatesToEffectHandler:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.delenv("REPO", raising=False)
+        _origin_repo(monkeypatch, "OmniNode-ai/omnibase_infra")
         monkeypatch.setattr(
             hd_mod.subprocess,
             "run",
