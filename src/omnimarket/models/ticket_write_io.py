@@ -26,6 +26,15 @@ class ModelTicketWriteRequest(ModelCreateTicketRequest):
     )
     requested_by_run: str | None = Field(default=None, min_length=1, max_length=256)
 
+    @property
+    def resend_on_no_terminal(self) -> bool:
+        """A transition with no terminal is sent once more (OMN-26927).
+
+        The write node answers the second send from the first attempt, so it
+        repeats no verifier run. No other operation is sent again.
+        """
+        return self.operation is EnumTicketOperation.TRANSITION
+
     def ticket_request(self) -> ModelCreateTicketRequest:
         return ModelCreateTicketRequest.model_validate(
             {

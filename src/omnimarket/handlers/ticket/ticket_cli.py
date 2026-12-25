@@ -193,15 +193,14 @@ def _command(operation: str) -> click.Command:
         try:
             terminal = asyncio.run(call())
         except TimeoutError:
-            click.echo(
-                json.dumps(
-                    {
-                        "status": "no_terminal",
-                        "correlation_id": str(correlation_id),
-                        "idempotency_key": key,
-                    }
-                )
-            )
+            answer: dict[str, str | bool] = {
+                "status": "no_terminal",
+                "correlation_id": str(correlation_id),
+                "idempotency_key": key,
+            }
+            if request.resend_on_no_terminal:
+                answer["retried"] = True
+            click.echo(json.dumps(answer))
             sys.exit(75)
         except (LabRunBusError, InfraConnectionError) as exc:
             click.echo(

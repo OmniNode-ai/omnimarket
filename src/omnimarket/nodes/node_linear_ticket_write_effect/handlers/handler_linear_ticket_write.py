@@ -7,6 +7,11 @@ an unknown outcome: read before retrying across a worker restart. Writes are
 serialized so concurrent redeliveries cannot both pass the replay check. Reads
 and searches change nothing and take no lock, so they answer while a write runs:
 a Done write's verifier reads its own ticket through this handler (OMN-25856).
+
+A transition sent again under the same correlation id is the same attempt: a
+caller that saw no terminal re-sends it, and gets that attempt's own answer,
+joined while it runs or replayed after, so the verifier does not run twice
+(OMN-26927). A new correlation id is a new attempt.
 """
 
 from __future__ import annotations
@@ -69,6 +74,16 @@ _READ_OPERATIONS = frozenset(
 )
 
 
+def _fingerprint(request: ModelTicketWriteRequest) -> str:
+    """Correlation ids change on retry; the operation and lane/run identity do not."""
+    return hashlib.sha256(
+        json.dumps(
+            request.model_dump(mode="json", exclude={"correlation_id"}),
+            sort_keys=True,
+        ).encode()
+    ).hexdigest()
+
+
 def _handler(lane: str) -> HandlerCreateTicket:
     return HandlerCreateTicket(lane_id=lane, require_description_stamp=True)
 
@@ -122,6 +137,9 @@ class HandlerLinearTicketWriteEffect:
         self._factory = handler_factory
         self._lock = asyncio.Lock()
         self._inflight: set[asyncio.Task[Result]] = set()
+        self._attempts: OrderedDict[tuple[UUID, str], asyncio.Task[Result]] = (
+            OrderedDict()
+        )
         self._done: OrderedDict[
             tuple[str, str, str, str], tuple[str, ModelTicketWriteCompleted]
         ] = OrderedDict()
@@ -130,10 +148,25 @@ class HandlerLinearTicketWriteEffect:
         # Canceling an await cannot stop the synchronous gateway thread. Keep
         # its lock and replay update alive until it finishes, so a retry waits
         # for that write instead of starting another one alongside it.
+        if request.operation is not EnumTicketOperation.TRANSITION or request.dry_run:
+            return await asyncio.shield(self._start(request))
+        attempt = (request.correlation_id, _fingerprint(request))
+        task = self._attempts.get(attempt)
+        if task is None:
+            task = self._attempts[attempt] = self._start(request)
+            while len(self._attempts) > _RECORD_LIMIT:
+                self._attempts.popitem(last=False)
+            return await asyncio.shield(task)
+        result = await asyncio.shield(task)
+        if isinstance(result, ModelTicketWriteCompleted):
+            return result.model_copy(update={"replayed": True})
+        return result
+
+    def _start(self, request: ModelTicketWriteRequest) -> asyncio.Task[Result]:
         task = asyncio.create_task(self._execute(request))
         self._inflight.add(task)
         task.add_done_callback(self._inflight.discard)
-        return await asyncio.shield(task)
+        return task
 
     async def _execute(self, request: ModelTicketWriteRequest) -> Result:
         identity: _Identity = {
@@ -154,13 +187,7 @@ class HandlerLinearTicketWriteEffect:
                 finding_codes=codes or [],
             )
 
-        # Correlation ids change on retry; the operation and lane/run identity do not.
-        fingerprint = hashlib.sha256(
-            json.dumps(
-                request.model_dump(mode="json", exclude={"correlation_id"}),
-                sort_keys=True,
-            ).encode()
-        ).hexdigest()
+        fingerprint = _fingerprint(request)
         key = (
             request.team,
             request.requested_by_lane,

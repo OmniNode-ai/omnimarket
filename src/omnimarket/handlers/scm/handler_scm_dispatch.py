@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import uuid
 from collections.abc import Awaitable, Callable
 from importlib import resources
@@ -49,6 +50,7 @@ from omnimarket.models.scm.model_scm_refused_verbs import (
 )
 from omnimarket.nodes.node_lab_work_unit_effect.protocols import require_ungrouped
 
+_LOG = logging.getLogger(__name__)
 _G = EnumScmNode.GATEWAY
 _W = EnumScmNode.WRITE
 
@@ -310,6 +312,18 @@ class ScmBusCaller:
             await self._bus.publish(
                 topics.command, str(correlation_id).encode("utf-8"), _bytes(envelope)
             )
+            # A request that says so is sent once more when no terminal arrives.
+            # The subscriptions stay open, so the first send's late terminal is
+            # read too (OMN-26927).
+            if getattr(request, "resend_on_no_terminal", False):
+                done, _ = await asyncio.wait({future}, timeout=timeout_s)
+                if not done:
+                    _LOG.warning("no_terminal on %s, sending once more", topics.command)
+                    await self._bus.publish(
+                        topics.command,
+                        str(correlation_id).encode("utf-8"),
+                        _bytes(envelope),
+                    )
             return await asyncio.wait_for(future, timeout=timeout_s)
         finally:
             for unsubscribe in unsubscribes:

@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-26927
 title: The ticket closer's Done write finishes inside the runtime verifier's time limit
 summary: The dod_verify evidence collector runs a test_passes or pytest command check once per run and records its outcome for every item that binds the same command, so a contract of many identical checks no longer pays the test run once per criterion.
-delivers: [AC2]
+delivers: [AC5]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -16,6 +16,10 @@ requirements:
         statement: "AC2: after the fix, the closer's Done write for a ticket whose proof passed completes and the ticket reads Done -- falsifier: a proven ticket's Done write is refused again with a verifier timeout"
       - id: AC3
         statement: "AC3: a ticket whose proof fails is still not moved to Done -- falsifier: a ticket with a failed proof item reads Done after a closer run"
+      - id: AC4
+        statement: "AC4: a Done write refused because the runtime verifier reached no check carries the verifier's error message and unresolved cause in its refusal reason, so the cause is read from the write's own terminal -- falsifier: uv run pytest tests/unit/handlers/test_done_write_refusal_carries_verifier_cause.py -q, failing at the merge base"
+      - id: AC5
+        statement: "AC5: a Done write for a ticket whose proof passed finishes inside the caller's wait, and a transition that ends with no terminal is reported as such and retried once -- falsifier: a unit test with a slow verifier reads done_write_refused at the merge base"
 evidence_requirements:
   - kind: tests
     description: The memoisation tests fail at origin/dev (23 runs) and pass at the pushed head (1 run).
@@ -72,4 +76,12 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_linear_ticket_write_effect/test_ticket_cli.py -q --no-cov -p no:cacheprovider -k default_wait
+        cwd: .
+  - id: dod-omn26927-no-terminal-retried-once
+    description: "A transition that ends with no terminal is sent once more under the same correlation id; the write node answers it from the first attempt, so a proven ticket with a slow verifier is Done after one retry, a failed proof stays refused, the verifier runs once, and a second silence reads no_terminal. At the merge base the slow proven write reads refused."
+    source: manual
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_linear_ticket_write_effect/test_done_write_no_terminal_retry.py -q --no-cov -p no:cacheprovider
         cwd: .

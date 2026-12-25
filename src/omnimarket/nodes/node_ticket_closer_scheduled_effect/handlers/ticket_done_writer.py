@@ -22,6 +22,10 @@ from omnimarket.models.ticket_write_io import (
 )
 
 
+class TicketNoTerminalError(Exception):
+    """A transition was sent twice with no terminal event; read the ticket."""
+
+
 class ProtocolTicketWriteCall(Protocol):
     """One request published to the ticket write node and its terminal event awaited."""
 
@@ -65,6 +69,11 @@ class BusTicketDoneWriter:
     ) -> ModelCloserWriteReceipt:
         try:
             terminal = self._call(self._request(operation, ticket_id, lane, fields))
+        except TicketNoTerminalError:
+            return ModelCloserWriteReceipt(
+                ok=False,
+                reason=f"{operation} no_terminal after one retry: outcome unknown",
+            )
         except Exception as exc:
             return ModelCloserWriteReceipt(
                 ok=False, reason=f"{operation} write raised {type(exc).__name__}"

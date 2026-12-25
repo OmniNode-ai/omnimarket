@@ -27,6 +27,7 @@ from omnimarket.models.ticket_write_io import (
 )
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_done_writer import (
     ProtocolTicketWriteCall,
+    TicketNoTerminalError,
 )
 
 CONFIG_ROOT_ENV = "ONEX_WORKSPACE_CONFIG_ROOT"
@@ -34,6 +35,10 @@ CONFIG_ROOT_ENV = "ONEX_WORKSPACE_CONFIG_ROOT"
 
 class TicketBusCallError(Exception):
     """The ticket write node's terminal event never arrived, or the bus could not open."""
+
+
+class TicketBusNoTerminalError(TicketBusCallError, TicketNoTerminalError):
+    """A transition sent twice and answered by no terminal: its outcome is unknown."""
 
 
 @contextlib.contextmanager
@@ -106,7 +111,12 @@ def bus_ticket_call(
             with ThreadPoolExecutor(max_workers=1) as executor:
                 return executor.submit(asyncio.run, run()).result()
         except TimeoutError as exc:
-            raise TicketBusCallError(
+            silent = (
+                TicketBusNoTerminalError
+                if request.resend_on_no_terminal
+                else TicketBusCallError
+            )
+            raise silent(
                 f"{request.operation.value} for {request.ticket_id}: no answer on lane "
                 f"{lane!r} within {timeout_s:.0f}s"
             ) from exc
