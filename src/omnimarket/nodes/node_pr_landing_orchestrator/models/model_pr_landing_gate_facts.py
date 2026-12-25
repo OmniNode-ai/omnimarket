@@ -17,11 +17,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.enums.enum_pr_landing_withheld_reason import (
+    EnumPrLandingWithheldReason,
+)
 from omnimarket.nodes.node_pr_landing_orchestrator.models.enum_pr_landing_fact_state import (
     EnumPrLandingFactState,
-)
-from omnimarket.nodes.node_pr_landing_orchestrator.models.enum_pr_landing_withheld_reason import (
-    EnumPrLandingWithheldReason,
 )
 
 
@@ -79,6 +79,17 @@ class ModelPrLandingGateFacts(BaseModel):
     unknown_detail: str | None = Field(
         default=None, description="Why a state is UNKNOWN, redacted."
     )
+
+    def matches_read(
+        self, repository: str, pr_number: int, head_sha: str, read_at: datetime
+    ) -> bool:
+        """A projection reply belongs to one head and one requested read."""
+        return (
+            self.repository == repository
+            and self.pr_number == pr_number
+            and self.head_sha == head_sha
+            and self.read_at == read_at
+        )
 
 
 class ModelPrLandingGateDecision(BaseModel):

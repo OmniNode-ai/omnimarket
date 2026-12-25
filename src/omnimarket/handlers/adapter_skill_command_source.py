@@ -92,6 +92,7 @@ def _dispatches(source: str) -> bool:
         and arguments.get("node_name") == "mapping.node_name"
         and arguments.get("contract_path") == "contract_path"
         and arguments.get("backend_overrides") == "{'event_bus': mapping.event_bus}"
+        and "runtime_factory" not in arguments
     )
 
 
@@ -106,7 +107,7 @@ def local_skill_nodes(project: str, lock: str) -> set[str]:
         or skill.value != "omnibase_infra.cli.cli_skill:run_skill_by_name"
     ):
         return set()
-    _recorded(infra, "omnibase_infra/cli/model_skill_mapping.py")
+    _recorded(infra, "omnibase_infra/models/cli/model_skill_mapping.py")
     _recorded(infra, "omnibase_infra/cli/contract_registry.py")
     cli = _recorded(infra, "omnibase_infra/cli/cli_skill.py")
     receipt = _recorded(infra, "omnibase_infra/cli/receipt_mode.py")
@@ -114,7 +115,8 @@ def local_skill_nodes(project: str, lock: str) -> set[str]:
     if not (
         _dispatches(cli)
         and "await super()._run_event_driven(bus)" in receipt
-        and "runtime = _runtime_factory(phase_stopwatch)(" in receipt
+        and "runtime = (runtime_factory or _runtime_factory(phase_stopwatch))("
+        in receipt
         and "workflow_result = runtime.run()" in receipt
         and re.search(r"await bus\.publish\(\s*subscribe_topics\[0\],", runtime)
     ):
@@ -129,5 +131,7 @@ def local_skill_nodes(project: str, lock: str) -> set[str]:
         item.node_name
         for item in registry.skills
         if item.event_bus == "inmemory"
+        # A remote_dispatch skill goes to a deployed lane, not to RuntimeLocal here.
+        and item.remote_dispatch is None
         and installed.get(item.node_name) == [f"omnimarket.nodes.{item.node_name}"]
     }

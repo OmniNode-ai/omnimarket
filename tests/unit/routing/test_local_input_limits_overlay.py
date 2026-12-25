@@ -13,15 +13,18 @@ assertion turn red. Every fixture is in memory.
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 import yaml
 
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.handlers.routing.input_token_bound import input_bound_members
 from omnimarket.handlers.routing.measured_correct_ceiling import (
     InputLimitNotDeclaredError,
     required_input_ceiling,
 )
+from omnimarket.handlers.routing.served_window_reader import ServedWindowReader
 from omnimarket.models.delegation.wire import (
     ModelDelegationConfig,
     parse_delegation_config_yaml,
@@ -235,3 +238,68 @@ def test_no_packaged_local_limit_remains() -> None:
         (_CONFIGS / "grounding_budget_by_task_class.yaml").read_text(encoding="utf-8")
     )
     assert grounding["backends"] == {}
+
+
+# OMN-23885 AC5: the size of prompt a local server is offered comes from that server.
+
+
+def _server_get(url: str, timeout: float) -> object:
+    """Three lab servers: llama.cpp (two places), an oMLX-shaped one, a small one; a fourth is down."""
+    if urlsplit(url).hostname == "lab-down.invalid":
+        raise ConnectionRefusedError("refused")
+    if url == "http://lab-slots.invalid/props":
+        return {"default_generation_settings": {"n_ctx": 524288}, "total_slots": 2}
+    if url == "http://lab-small.invalid/props":
+        return {"default_generation_settings": {"n_ctx": 32768}, "total_slots": 4}
+    if url == "http://lab-long.invalid/v1/models":
+        return {"data": [{"id": "served", "max_model_len": 1048576}]}
+    if url.endswith("/v1/models"):
+        return {"data": [{"id": "served"}]}
+    raise ValueError("404")
+
+
+def _server_post(url: str, body: object, timeout: float) -> object:
+    """Each server counts one token per 3.5 characters of the messages it is sent."""
+    assert isinstance(body, dict)
+    chars = sum(len(m["content"]) for m in body["messages"])
+    return {"count": int(chars / 3.5)}
+
+
+def _member(ref: str) -> routing.ModelTierModel:
+    return routing.ModelTierModel(
+        id="served",
+        backend_ref=ref,
+        max_context_tokens=1_000_000,
+        use_for=("code_generation",),
+    )
+
+
+def _served_backend(ref: str) -> routing.BifrostBackendRef:
+    return routing.BifrostBackendRef(
+        endpoint_url=f"http://{ref}.invalid/v1/chat/completions",
+        model_name="served",
+        timeout_ms=1000,
+        max_tokens=16384,
+    )
+
+
+def test_large_prompt_offered_to_every_fitting_server(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A 70,000 character code prompt is offered to every server whose stated window holds it."""
+    line = "    total_42 = values[17] + offsets[3]  # row 9\n"
+    prompt = (line * (70_000 // len(line) + 1))[:70_000]
+    refs = ("lab-slots", "lab-long", "lab-small", "lab-down")
+    reader = ServedWindowReader(get_json=_server_get, post_json=_server_post)
+
+    offered = input_bound_members(
+        "local",
+        tuple(_member(ref) for ref in refs),
+        prompt,
+        {ref: _served_backend(ref) for ref in refs},
+        served=reader,
+    )
+
+    assert [m.backend_ref for m in offered] == ["lab-slots", "lab-long"]
+    assert "lab-down" in caplog.text
+    assert "server unreadable" in caplog.text

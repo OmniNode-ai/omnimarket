@@ -1156,6 +1156,20 @@ jobs:
       # suite, because a contract.yaml change has no import edge to the test.
       # Shrink-only exception lists. SYNC with pre-commit hook
       # 'node-auto-wiring-in-process' and the release workflows.
+      # OMN-20785: the CI twin of the validate-review-rules pre-commit hook, run
+      # through the hook itself so the two cannot diverge. The existence test is
+      # separate because pre-commit skips a path that is not there.
+      - name: Standing review rules file (OMN-20785)
+        run: |
+          set -euo pipefail
+          rules=.onex/review/standing_rules.yaml
+          if [ ! -f "$rules" ]; then
+            echo "::error::$rules is absent; the hostile reviewer does not run without it"
+            exit 1
+          fi
+          uv run pre-commit run validate-review-rules --files "$rules"
+      - name: Standing review rules wiring (OMN-20785)
+        run: uv run --frozen pytest tests/ci/test_hostile_reviewer_standing_rules_omn20785.py -q -n 0 -p no:randomly --no-cov
       - name: Host declaration regressions (OMN-21908)
         run: uv run --frozen pytest tests/unit/nodes/node_host_profile_compute tests/unit/nodes/node_host_drift_check_effect tests/unit/nodes/node_host_gap_unit_effect -q --no-cov -n 0 -p no:randomly -m "not kafka"
 
@@ -3147,8 +3161,11 @@ jobs:
           git fetch --quiet --tags origin || true
           pins="$(mktemp -d)"
           consumer_dev=https://raw.githubusercontent.com/OmniNode-ai/omniclaude/dev
-          curl -fsSL --retry 3 -o "${pins}/omniclaude.pyproject.toml" "${consumer_dev}/pyproject.toml"
-          curl -fsSL --retry 3 -o "${pins}/omniclaude.uv.lock" "${consumer_dev}/uv.lock"
+          # 2026-12-25 18:21Z and 18:28Z: the raw file host answered 503 to all
+          # of four tries, which curl spends in 7 seconds. Eight retries back
+          # off over about four minutes; a read that still fails refuses.
+          curl -fsSL --retry 8 --retry-max-time 300 -o "${pins}/omniclaude.pyproject.toml" "${consumer_dev}/pyproject.toml"
+          curl -fsSL --retry 8 --retry-max-time 300 -o "${pins}/omniclaude.uv.lock" "${consumer_dev}/uv.lock"
           uv run python scripts/ci/check_wire_compatibility.py \
             --base "origin/${BASE}" \
             --consumer-pyproject "omniclaude=${pins}/omniclaude.pyproject.toml" \
@@ -4616,7 +4633,7 @@ jobs:
           echo "In-memory bus only: no broker, no database."
           echo "A chain that dies into the quarantine sink FAILS here."
           echo "================================================================"
-          uv run pytest tests/chains/ src/omnimarket/nodes/*/tests/test_chain_scenarios.py --deselect=src/omnimarket/nodes/node_work_ledger_emit_effect/tests/test_chain_scenarios.py -v --tb=short
+          uv run pytest tests/chains/ src/omnimarket/nodes/*/tests/test_chain_scenarios.py -v --tb=short
 
   # ============================================================================
   # CUSTOMER PATH BOUNDARY (OMN-18012)

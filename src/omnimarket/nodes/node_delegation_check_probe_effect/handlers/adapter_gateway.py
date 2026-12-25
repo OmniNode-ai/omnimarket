@@ -97,6 +97,16 @@ class DevTenantCredential:
             )
         return self._source
 
+    def declared_secret(self, folder: str, name: str) -> str | None:
+        """One value of the store the dev tenant node declares, or None when this machine cannot read it."""
+        try:
+            declared = self._declared()
+            reader = self._reader or SecretStoreSettingsReader(overlay=declared.store)
+            held = asyncio.run(reader.read(folder, name))
+        except Exception:
+            return None
+        return None if held is None else held.get_secret_value()
+
     def token(self, tenant_slug: str) -> str:
         if tenant_slug in self._cached:
             return self._cached[tenant_slug]

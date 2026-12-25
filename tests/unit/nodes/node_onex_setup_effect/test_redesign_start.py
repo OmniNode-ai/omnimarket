@@ -114,7 +114,7 @@ async def test_tips_show_on_the_first_launch_only(width: int, height: int) -> No
         assert second.query_one("#prompt", Input).region.bottom <= height
 
 
-@pytest.mark.parametrize(("width", "height"), _SIZES)
+@pytest.mark.parametrize(("width", "height"), [*_SIZES, (80, 22)])
 async def test_a_failed_status_read_says_it_plainly(
     width: int, height: int, tmp_path: Path
 ) -> None:
@@ -127,10 +127,10 @@ async def test_a_failed_status_read_says_it_plainly(
     async with app.run_test(size=(width, height)) as pilot:
         await _launch(pilot)
         text = _screen_text(app)
-        welcome = tui_design().welcome
-        roomy = width >= welcome.min_width and height >= welcome.min_height
-        # the roomy welcome has no status block: the footer carries the short wording
-        assert roomy or plain in text
+        # Amended 2026-12-24 (OMN-26620 AC217): with the big logo there is no status
+        # block: the footer carries the short wording
+        logo = height >= tui_design().welcome.start_logo_min_height
+        assert logo or plain in text
         for raw in ("Errno", "No such file", str(tmp_path), "FileNotFoundError"):
             assert raw not in text, raw
         assert "status could not be read" not in text

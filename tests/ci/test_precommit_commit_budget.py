@@ -254,9 +254,6 @@ MOVED: Mapping[str, Home] = {
             "--delta-mode",
         ),
     ),
-    "canonical-file-shape": Home(
-        "ci.yml", "canonical-file-shape", ("--rules file-shape",)
-    ),
     "check-url-authority": Home(
         "url-authority-gate.yml",
         "url-authority-gate",
@@ -269,7 +266,7 @@ MOVED: Mapping[str, Home] = {
         "canonical-inference-gate.yml",
         "canonical-inference-gate",
         (
-            "omnibase_core.validation.validator_canonical_inference",
+            "omnibase_core.nodes.node_canonical_inference_check_compute.runtime_canonical_inference_check",
             "--all --repo omnimarket --repo-root .",
         ),
     ),

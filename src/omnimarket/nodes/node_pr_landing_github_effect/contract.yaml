@@ -38,10 +38,14 @@
 # the re-runs keep GITHUB_TOKEN. handlers/ghops_rows.py folds their results,
 # and the class plan's deferred actions, into the controller's row kinds and
 # outcome words.
+#
 name: node_pr_landing_github_effect
 # 1.6.0 (OMN-28008): an arm or enqueue may carry the frozen base_ref and base_sha it was decided on;
 # the effect compares them with its own read and fails base_moved, naming the member.
-contract_version: {major: 1, minor: 6, patch: 0}
+#
+# 1.7.0 (OMN-20866): the final check uses the orchestrator contract's
+# landing_gate_facts and state_io blocks, including on recovered commands.
+contract_version: {major: 1, minor: 7, patch: 0}
 node_type: EFFECT_GENERIC
 node_version: {major: 1, minor: 0, patch: 0}
 
@@ -53,7 +57,22 @@ description: >
   request. An arm or enqueue first reads the PR's head, draft flag, hold
   markers, open state and the repository's live merge policy in one call, and
   refuses on a draft, a hold, a moved head or a policy that does not fit; its
-  mutation carries the expected head. dry_run records the requests it would
+  mutation carries the expected head. Before a new arm, immediate merge or
+  enqueue, read current ledger holds and required proof for that head.
+  Require that the orchestrator's authoritative state_io row is READY
+  with that exact request in flight. The policy read must still report
+  the same merge state as the row and pass the current arm gate (CLEAN),
+  even after restart. Missing or unknown states withhold new writes.
+  First reconcile any arm or queue entry already applied. Match the policy read's target branch
+  to the branch used to assess the checks, and the merge method to the
+  method sent by the orchestrator. A completed refusal cancels the
+  command even if its original facts become favorable on redelivery.
+  This read does not serialize simultaneous deliveries.
+  Check the target branch returned by the policy read against the lane's
+  served branches both before and after reading the facts. This does not
+  lock the branch against a later retarget.
+  A withdrawn authorization or missing, stale or unreadable facts produce
+  gate_withheld with only the reason code and no mutation. dry_run records the requests it would
   send and calls nothing; enforce sends them. Every result carries a
   ModelGithubQuotaReading parsed from the response's x-ratelimit-* headers,
   and a call is refused with the typed reason quota_floor when the last
@@ -76,7 +95,7 @@ operations:
     description: "PUT /repos/{owner}/{repo}/pulls/{pull_number}/update-branch with expected_head_sha."
     transport: rest
   - name: arm_auto_merge
-    description: "GraphQL landing policy read (head, draft, title, labels, state, merged, mergeStateStatus, autoMergeAllowed, isMergeQueueEnabled), then enablePullRequestAutoMerge with expectedHeadOid (merge method from the command, SQUASH by default). Refused without a mutation on a draft, a hold marker, a closed or merged PR, a moved head, auto-merge not allowed, or a merge queue on the base. No mutation when auto-merge is already armed. When mergeStateStatus is CLEAN, UNSTABLE or HAS_HOOKS, GitHub refuses the arm, so mergePullRequest with expectedHeadOid is sent instead (OMN-20866)."
+    description: "GraphQL landing policy read (head, draft, title, labels, state, merged, mergeStateStatus, autoMergeAllowed, isMergeQueueEnabled), then enablePullRequestAutoMerge with expectedHeadOid (merge method from the command, SQUASH by default). Refused without a mutation on a draft, a hold marker, a closed or merged PR, a moved head, auto-merge not allowed, or a merge queue on the base. No mutation when auto-merge is already armed. After all gates pass, a CLEAN head uses mergePullRequest with expectedHeadOid because GitHub refuses auto-merge for an immediately mergeable PR. UNSTABLE and HAS_HOOKS cannot pass the current arm gate (OMN-20866)."
     transport: graphql
   - name: enqueue
     description: "GraphQL landing policy read, then enqueuePullRequest with expectedHeadOid into the base branch's merge queue. Refused without a mutation on a draft, a hold marker, a closed or merged PR, a moved head, or no merge queue on the base."
@@ -113,6 +132,11 @@ modes:
   - dry_run
   - enforce
 
+# The landing orchestrator and merge override alarm both read the v1 reply.
+# Enable only after both deployed readers accept the optional timestamp.
+check_run_evidence:
+  publish_started_at: false
+
 quota_floor:
   # Quota is read only from response headers (x-ratelimit-*), never from the
   # rate_limit endpoint. A call whose resource's last remaining count is under
@@ -138,6 +162,22 @@ runtime_profiles:
 
 runtime_lanes:
   - compose-dev
+
+# The final mutation check uses the orchestrator's landing_gate_facts source
+# and landing_config mode overrides. The policy owns the mode defaults.
+env_dependencies:
+  OMNIBASE_INFRA_DB_URL:
+    required: true
+    description: "Read the landing orchestrator's existing state_io row before a new arm, merge or enqueue."
+  OMNINODE_INTERNAL_DB_URL:
+    required: true
+    description: "Read-only projection connection for holds and lab proof. Without it the effect withholds arm, merge and enqueue."
+  ONEX_PR_LANDING_GITHUB_MODE:
+    required: false
+    description: "Lane override for the repository's GitHub operations."
+  ONEX_PR_LANDING_ARM_ACTION_MODE:
+    required: false
+    description: "Lane override for the arm policy at the time of the write."
 
 secrets:
   # The same contract-declared ref node_ci_rerun_effect and

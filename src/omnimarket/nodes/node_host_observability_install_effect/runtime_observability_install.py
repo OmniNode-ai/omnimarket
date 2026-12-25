@@ -23,6 +23,9 @@ from omnimarket.nodes.node_host_observability_install_effect.models.model_observ
 from omnimarket.nodes.node_host_observability_install_effect.node import (
     NodeHostObservabilityInstallEffect,
 )
+from omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_deliver_route import (
+    HandlerLabAlarmDeliverRoute,
+)
 
 
 def _schedule(arguments: Sequence[str]) -> int:
@@ -87,7 +90,11 @@ def main(argv: Sequence[str]) -> int:
             hosts_file=args.hosts,
             publish=args.publish,
         )
-        result = NodeHostObservabilityInstallEffect().handle(request)
+        # The stall alarm goes through the lab alarm delivery, built here at the entry point from its own overlay.
+        node = NodeHostObservabilityInstallEffect(
+            deliver=HandlerLabAlarmDeliverRoute().handle
+        )
+        result = node.handle(request)
     except (ValidationError, OSError) as exc:
         sys.stderr.write(f"INDETERMINATE: {type(exc).__name__}: {exc}\n")
         return 3

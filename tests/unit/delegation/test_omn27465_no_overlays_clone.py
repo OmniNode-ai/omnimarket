@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -18,10 +19,15 @@ from uuid import uuid4
 import pytest
 
 from omnimarket.handlers import node_overlay_reader
+from omnimarket.handlers.execution_budget_overlay import resolve_execution_budget
 from omnimarket.handlers.overlay_store import declared_source
+from omnimarket.handlers.routing import delegation_backend_resolution as resolution
 from omnimarket.handlers.routing import routing_tiers_path
 from omnimarket.inference.secret_store_resolver import (
     resolve_tenant_scoped_api_key_async,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegation_dispatch import (
+    LocalDelegationDispatchPort,
 )
 from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_request import (
     ModelDelegationRequest,
@@ -29,12 +35,17 @@ from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_reque
 from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
     handler_delegation_routing as routing,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect import (
+    ModelLlmDelegationCallRequest,
+    ModelLlmDelegationCallResult,
+)
 from omnimarket.nodes.node_secret_store_effect.handlers import handler_secret_store
 from omnimarket.projection.protocol_database import InmemoryDatabaseAdapter
 from omnimarket.routing.tenant_overlay_resolver import (
     TENANT_OVERLAY_TABLE,
     resolve_tenant_overlay,
 )
+from tests.helpers.tenant_registry import mirror_tenant_in_store
 
 pytestmark = [
     pytest.mark.unit,
@@ -210,4 +221,109 @@ def test_secret_references_absent_from_the_store_are_empty(
     _declare_store(monkeypatch, {})
 
     assert handler_secret_store._rendered_references() == {}
+    assert searched_roots == []
+
+
+_CUSTOMER_ENDPOINT = "https://customer.example.com/v1/chat/completions"
+_ANSWER = (
+    "### ANSWER\n"
+    "The sky is blue because Rayleigh scattering by air molecules scatters "
+    "short blue wavelengths of sunlight far more strongly than red ones."
+)
+
+
+def _answer(request: ModelLlmDelegationCallRequest) -> ModelLlmDelegationCallResult:
+    """Stands in for the provider call only."""
+    return ModelLlmDelegationCallResult(
+        request_id=request.request_id,
+        success=True,
+        content=_ANSWER,
+        served_model_id=request.model_id,
+        tokens_in=12,
+        tokens_out=30,
+        latency_ms=5,
+        actual_cost_usd=Decimal("0"),
+        savings_usd=Decimal("0"),
+    )
+
+
+async def test_customer_path_runs_without_overlays_clone_delegation_is_answered(
+    searched_roots: list[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The delegation dispatch answers from the shipped contracts and the customer's own model declaration."""
+    declaration = tmp_path / "bifrost_overrides.yaml"
+    declaration.write_text(
+        "backends:\n"
+        "  - backend_id: local-coder\n"
+        f'    endpoint_url: "{_CUSTOMER_ENDPOINT}"\n'
+        '    model_name: "customer-local-model"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("BIFROST_OVERLAY_PATH", str(declaration))
+    monkeypatch.setattr(resolution, "_OVERLAY_PATH", declaration)
+    # This directory's conftest binds the loaders' overlay default to an absent file; bind the customer's.
+    for loader in (
+        resolution.resolve_delegation_backend,
+        resolution.load_bifrost_backends,
+    ):
+        kwdefaults = loader.__kwdefaults__
+        assert kwdefaults is not None
+        monkeypatch.setitem(kwdefaults, "overlay_path", declaration)
+    monkeypatch.setattr(
+        routing, "api_key_ref_available", lambda api_key_ref, **_k: not api_key_ref
+    )
+    _reset_routing_caches()
+    tenant = str(uuid4())
+    evidence = tmp_path / "evidence.sqlite"
+    mirror_tenant_in_store(evidence, tenant)
+    port = LocalDelegationDispatchPort(
+        effect_handler=_answer,
+        evidence_db_path=evidence,
+        effect_process_boundary=False,
+    )
+
+    result = await port.dispatch(
+        prompt="say ok",
+        task_type="document",
+        correlation_id=uuid4(),
+        max_tokens=256,
+        source_file_path=None,
+        source_session_id=None,
+        wait=True,
+        execution_timeout_seconds=240,
+        terminal_delivery_margin_seconds=60,
+        quality_contract_mode="extend_task_class",
+        acceptance_criteria=(),
+        tenant_id=tenant,
+    )
+
+    assert result["status"] == "completed", result.get("error_message")
+    assert result["model_name"] == "customer-local-model"
+    assert searched_roots == []
+
+
+def test_customer_path_reads_store_not_clone_for_the_execution_budget(
+    searched_roots: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    contract = resolve_execution_budget("document")
+    assert contract.source.startswith("contract:")
+    ceiling = contract.budget.task_class_timeout_ceiling_seconds - 1
+    store = _declare_store(
+        monkeypatch,
+        {
+            "delegation_budgets": {
+                "execution_budgets": {
+                    "document": {"task_class_timeout_ceiling_seconds": ceiling}
+                }
+            }
+        },
+    )
+
+    stored = resolve_execution_budget("document")
+
+    assert stored.budget.task_class_timeout_ceiling_seconds == ceiling
+    assert stored.source == (
+        "overlay:settings_store:delegation_budgets#execution_budgets.document"
+    )
+    assert "delegation_budgets" in store.reads
     assert searched_roots == []
