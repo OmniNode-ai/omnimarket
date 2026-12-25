@@ -20,8 +20,8 @@ import httpx
 
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
+    load_projection_api_url,
     load_structured_overlay,
-    resolve_setting,
 )
 from omnimarket.models.floor_17a.model_floor_17a import ModelGoalScope
 from omnimarket.models.model_reading import (
@@ -127,15 +127,12 @@ class WatcherFileLandingSource:
         )
 
 
-PR_STATE_NODE = "node_pr_state_read_effect"
-PROJECTION_API_URL_SETTING = "projection_api_url"
-
-
 class ProjectionLandingSource:
     """The lab backend: pull request state read from the pr_state projection through the pr_state read node.
 
-    The projection address is the ``projection_api_url`` of the ``node_pr_state_read_effect`` overlay and nothing
-    else: no environment variable shadows it and no address is written here. The page comes from the read node's
+    The projection address is the ``projection_api_url`` of the ``node_pr_state_read_effect`` overlay, the settings
+    store's record first and a declared file else, and nothing else: no environment variable shadows it and no address
+    is written here. The page comes from the read node's
     own page source (``GET /projection/{topic}``); no GitHub request is made.
 
     What a projection row can and cannot say, against the watcher's state file:
@@ -206,12 +203,7 @@ class ProjectionLandingSource:
         self, requirements: ModelLandingRequirements, now: datetime
     ) -> ModelLandingRead:
         try:
-            url = resolve_setting(
-                PR_STATE_NODE,
-                PROJECTION_API_URL_SETTING,
-                fields=frozenset({PROJECTION_API_URL_SETTING}),
-                environ=self._environ,
-            )
+            url = load_projection_api_url(self._environ)
             scope = load_structured_overlay(
                 self._route.goal_scope_overlay_id,
                 ModelGoalScope,

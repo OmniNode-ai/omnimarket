@@ -224,3 +224,75 @@ def test_no_usable_candidate_raises_naming_all_three_and_why_each_was_skipped(
         f".onex-dispatch-venv/bin/python {venv} is not executable",
     ):
         assert name in text
+
+
+@pytest.fixture
+def read_python(tmp_path: Path) -> str:
+    return _executable(tmp_path / "read-venv" / "bin" / "python")
+
+
+def test_read_command_takes_precedence_over_append_command(
+    append_env: dict[str, str], read_python: str
+) -> None:
+    env = {"ONEX_LEDGER_BUS_READ_COMMAND": f"{read_python} -m x read", **append_env}
+    run = Runner(0)
+    SubprocessLedgerRowsReader(env, run=run).rows(reader="r", window_hours=1)
+    assert run.argv[0] == read_python
+
+
+def test_read_command_is_used_when_append_command_is_unset(read_python: str) -> None:
+    env = {"ONEX_LEDGER_BUS_READ_COMMAND": f"{read_python} -m x read"}
+    run = Runner(0)
+    SubprocessLedgerRowsReader(env, run=run).rows(reader="r", window_hours=1)
+    assert run.argv[0] == read_python
+
+
+@pytest.mark.parametrize("command", ["/nonexistent/read/python -m x", "'unbalanced"])
+def test_an_unusable_read_command_falls_to_the_append_command(
+    command: str, append_env: dict[str, str], append_python: str
+) -> None:
+    env = {"ONEX_LEDGER_BUS_READ_COMMAND": command, **append_env}
+    run = Runner(0)
+    SubprocessLedgerRowsReader(env, run=run).rows(reader="r", window_hours=1)
+    assert run.argv[0] == append_python
+
+
+def test_the_reader_python_override_beats_the_read_command(
+    tmp_path: Path, read_python: str
+) -> None:
+    override = _executable(tmp_path / "reader" / "python")
+    env = {
+        "ONEX_LEDGER_READER_PYTHON": override,
+        "ONEX_LEDGER_BUS_READ_COMMAND": f"{read_python} -m x read",
+    }
+    run = Runner(0)
+    SubprocessLedgerRowsReader(env, run=run).rows(reader="r", window_hours=1)
+    assert run.argv[0] == override
+
+
+@pytest.mark.parametrize(
+    "variable", ["ONEX_LEDGER_BUS_READ_COMMAND", "ONEX_LEDGER_BUS_APPEND_COMMAND"]
+)
+def test_unparsable_command_raises_naming_the_offending_variable(variable: str) -> None:
+    with pytest.raises(LedgerReadError, match=f"{variable} does not split"):
+        SubprocessLedgerRowsReader({variable: "'unbalanced"}, run=Runner(0)).rows(
+            reader="r", window_hours=1
+        )
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {},
+        {"ONEX_LEDGER_BUS_READ_COMMAND": "", "ONEX_LEDGER_BUS_APPEND_COMMAND": ""},
+        {"ONEX_LEDGER_BUS_READ_COMMAND": "   ", "ONEX_LEDGER_BUS_APPEND_COMMAND": "  "},
+    ],
+)
+def test_missing_or_blank_read_and_append_commands_raise_naming_both(
+    env: dict[str, str],
+) -> None:
+    with pytest.raises(
+        LedgerReadError,
+        match=r"ONEX_LEDGER_BUS_READ_COMMAND.*ONEX_LEDGER_BUS_APPEND_COMMAND",
+    ):
+        SubprocessLedgerRowsReader(env, run=Runner(0)).rows(reader="r", window_hours=1)

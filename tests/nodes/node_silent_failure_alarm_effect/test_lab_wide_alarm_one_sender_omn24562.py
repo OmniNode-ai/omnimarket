@@ -42,7 +42,7 @@ def _host(
     options = world(root)
     lib = root / "alert.sh"
     lib.write_text(
-        'alert_channel_send() { printf "%s\\n" "$2" >> "$CHANNEL"; echo 1234567890.123; }\n'.replace(
+        'alert_channel_alarm() { printf "%s\\n" "$2" >> "$CHANNEL"; echo 1234567890.123; }\n'.replace(
             "$CHANNEL", str(channel)
         )
     )

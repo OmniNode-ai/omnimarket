@@ -42,7 +42,7 @@ async def test_help_lists_each_command_on_its_own_row_and_the_keys() -> None:
         "delegation",
         "dashboard",
         "doctor",
-    ):  # AC48: /metering is no longer listed; it opens the Dashboard's Usage panel.
+    ):  # AC48: /metering is no longer listed; it prints the numbers.
         row = [
             line for line in lines if f"/{name} " in f"{line} " and hints[name] in line
         ]

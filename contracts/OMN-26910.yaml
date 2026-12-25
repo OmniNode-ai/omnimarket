@@ -1,0 +1,98 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-26910
+title: Score decision-model predictions against the controller and the resolved outcome with fixed denominators
+summary: A pure compute node scores red-check decision predictions with fixed denominators and cluster-bootstrap intervals. AC5 needs real held-out predictions and stays unbound here.
+delivers:
+- AC1
+- AC2
+- AC3
+- AC4
+is_seam_ticket: false
+interface_change: true
+interfaces_touched:
+- public_api
+context:
+  ac_binding_provenance:
+    dod-omn26910-ac1:
+    - label: AC1
+      criterion_hash: f743d32c7e798d28498819273a4c20173feded62e27b429d0515fef070bcc32e
+      proposed_by: lane=q-lf-omn-26910
+    dod-omn26910-ac2:
+    - label: AC2
+      criterion_hash: 467863e24fc6b3cf8b708ffaae19c45a1dada78ce10ae273b6a658c1808ad540
+      proposed_by: lane=q-lf-omn-26910
+    dod-omn26910-ac3:
+    - label: AC3
+      criterion_hash: 10c1f623d3a99b384402f831bdef5d6b0d7f6ee2ef0193bf47f19f0edfb1901a
+      proposed_by: lane=q-lf-omn-26910
+    dod-omn26910-ac4:
+    - label: AC4
+      criterion_hash: bd84bf2b9d5d7887dc5b153172746b40e12e8b176036517abb0cc182226473e7
+      proposed_by: lane=q-lf-omn-26910
+requirements:
+- id: req-omn26910-fixed-denominator-score
+  statement: Decision predictions are scored with fixed denominators and refused calibration below the sample floor.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: the handler reproduces a hand-computed 40-prediction fixture exactly -- falsifier: uv run pytest tests/nodes/node_ci_red_decision_score_compute/test_golden.py -q fails on the base tree'
+  - id: AC2
+    statement: 'AC2: calibration metrics are refused below n 300 and emitted at n 300 or above -- falsifier: uv run pytest tests/nodes/node_ci_red_decision_score_compute/test_calibration_floor.py -q'
+  - id: AC3
+    statement: 'AC3: a class with fewer than 25 held-out examples is reported as undecided, never as passed -- falsifier: uv run pytest tests/nodes/node_ci_red_decision_score_compute/test_undecided_class.py -q'
+  - id: AC4
+    statement: 'AC4: refused and pending rows stay in the coverage denominator and intervals resample whole components -- falsifier: uv run pytest tests/nodes/node_ci_red_decision_score_compute/test_denominators.py -q'
+evidence_requirements:
+- kind: tests
+  description: The score node tests pass at the pushed head.
+  command: uv run pytest tests/nodes/node_ci_red_decision_score_compute -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn26910-ac1
+  description: 'AC1 proven by test_golden.py, which fails at the merge base where the node does not exist.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_ci_red_decision_score_compute/test_golden.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn26910-ac2
+  description: 'AC2 proven by test_calibration_floor.py, which fails at the merge base where the node does not exist.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_ci_red_decision_score_compute/test_calibration_floor.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn26910-ac3
+  description: 'AC3 proven by test_undecided_class.py, which fails at the merge base where the node does not exist.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_ci_red_decision_score_compute/test_undecided_class.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn26910-ac4
+  description: 'AC4 proven by test_denominators.py, which fails at the merge base where the node does not exist.'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_ci_red_decision_score_compute/test_denominators.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn26910-integration-proof
+  description: Run the node tests on a lab host at the pushed head; the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26910 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_ci_red_decision_score_compute -q --no-cov
+    cwd: .

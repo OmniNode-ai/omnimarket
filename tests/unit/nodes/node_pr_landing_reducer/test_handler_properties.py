@@ -511,6 +511,11 @@ _HANDED_IN_EDGES: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
         )
         for state in ("COMPANION_OPEN", "CHECKS_PENDING", "READY", "ARMED")
     },
+    # The orchestrator correlates this writer response outside the walk.
+    "edge:READY|gate_withheld|CHECKS_PENDING": (
+        {"state": "READY", "head": "h1", "seq": 1, "armed": "auto_merge"},
+        {"kind": "gate_withheld", "head": "h1"},
+    ),
     "edge:CHECKS_PENDING|verdict_green_draft_or_held|PARKED": (
         {"state": "CHECKS_PENDING", "head": "h1", "seq": 1, "held": True},
         {"kind": "head_checks", "head": "h1", "verdict": "green"},
@@ -536,7 +541,7 @@ def _contract_edges() -> set[str]:
 
 
 class TestEveryEdgeOfTheTable:
-    """AC1: the handler takes every one of the contract's 92 edges."""
+    """AC1: the handler takes every one of the contract's 93 edges."""
 
     def test_the_walks_and_the_handed_in_rows_take_every_contract_edge(self) -> None:
         taken: set[str] = set()
@@ -552,7 +557,7 @@ class TestEveryEdgeOfTheTable:
             assert took == edge, (edge, out.dropped_reason)
             taken.add(took)
         edges = _contract_edges()
-        assert len(edges) == 92
+        assert len(edges) == 93
         assert not edges - taken, sorted(edges - taken)
         assert (
             not {e for e in taken if e.startswith("edge:")}

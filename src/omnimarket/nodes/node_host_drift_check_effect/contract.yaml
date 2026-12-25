@@ -32,6 +32,20 @@ handler_routing:
     event_model:
       name: ModelHostDriftCheckRequest
       module: omnimarket.models.model_host_profile
+# The open items of a host's drift checker become lane queue lines, one per cause key per window (OMN-24239).
+drift_lane_queue:
+  handler:
+    module: omnimarket.nodes.node_host_drift_check_effect.handlers.handler_host_drift_lane_queue
+    class: HandlerHostDriftLaneQueue
+    input_model: omnimarket.nodes.node_host_drift_check_effect.models.model_host_drift_lane_queue.ModelHostDriftLaneQueueRequest
+    output_model: omnimarket.nodes.node_host_drift_check_effect.models.model_host_drift_lane_queue.ModelHostDriftLaneQueueResult
+  overlay:
+    node: node_host_drift_check_effect
+    source: settings_store
+  # Nothing on the bus ticks this step and no unit runs it yet.
+  on_demand:
+    command: python -m omnimarket.nodes.node_host_drift_check_effect.runtime_host_drift_lane_queue --registry-root <dir>
+    owner: OmniNode Platform Team
 event_bus:
   subscribe_topics:
   - onex.cmd.omnimarket.host-drift-check-requested.v1
@@ -39,6 +53,10 @@ event_bus:
   - onex.evt.omnimarket.host-drift-check-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.host-drift-check-requested.v1
+  # No schedule runs this check yet (read 2026-12-22): the lab hosts' drift unit runs an older observer of another repository.
+  on_demand:
+    command: python -m omnimarket.nodes.node_host_drift_check_effect.runtime_host_drift_check --host <host> --profiles <profiles.yaml>
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: effect
   purity: effectful

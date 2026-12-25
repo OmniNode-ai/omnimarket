@@ -144,6 +144,12 @@ event_bus:
     - onex.cmd.omniintelligence.context-pack-built.v1
     - onex.cmd.omniintelligence.context-pack-failed.v1
 
+# OMN-21334: both replies are in the omniintelligence domain, which dev does not
+# activate, so without this discovery skips the node and nothing builds a pack.
+compatibility_publish_topics:
+  - "onex.cmd.omniintelligence.context-pack-built.v1"
+  - "onex.cmd.omniintelligence.context-pack-failed.v1"
+
 # Each reply is awaited by the caller that published the command (the onex skill
 # context_pack remote locus, inline consumers, and the compaction orchestrator
 # through its request_response declaration), correlated by the command's id.
@@ -153,6 +159,8 @@ externally_consumed_topics:
 
 runtime_dispatch:
   command_topic: onex.cmd.omniintelligence.context-pack-requested.v1
+  callers:
+    - path: src/omnimarket/nodes/node_context_compaction_orchestrator/contract.yaml
   terminal_events:
     success: onex.cmd.omniintelligence.context-pack-built.v1
     failure: onex.cmd.omniintelligence.context-pack-failed.v1

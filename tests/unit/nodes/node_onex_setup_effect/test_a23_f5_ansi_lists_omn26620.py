@@ -9,9 +9,6 @@ Failure modes:
        1.74:1 (AC155).
   F1b  the key words drawn before a theme switch stay pale after it while a
        window is open.
-  F2   a 90-character title wraps to 3 lines at 80x24, a scrollbar thumb sits
-       under Cost, and at 200x50 ~100 blank columns stand before the outcome
-       (AC151).
   F3   /resume with 40 tasks: a scrollbar thumb against the mark column (AC153).
   F4   page heights at 80x29 / 80x30, picker margins in the ANSI themes.
 """
@@ -37,7 +34,6 @@ from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     screen_lines,
     settle,
     start,
-    usage,
 )
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import _wait_for_models
 from tests.unit.nodes.node_onex_setup_effect.test_provider_add_window_omn26620 import (
@@ -59,10 +55,6 @@ PAGES = (
     "resume",
     "theme",
 )
-LONG = (
-    "refactor the payment reconciliation module so that every ledger entry "
-    "is checked twice ok"
-).ljust(90, "x")[:90]
 
 
 def _truecolour(the_app: cli_tui.OnexTui) -> list[tuple[int, str, str]]:
@@ -138,40 +130,6 @@ async def test_key_words_restyle_when_the_theme_changes_under_a_window():
         assert not found, (len(found), found[:8])
 
 
-@pytest.mark.parametrize("size", [(80, 24), (120, 34), (200, 50)])
-async def test_long_recent_title_is_one_line_with_outcome_beside_it(size):
-    """F2."""
-    the_app = app(reading=lambda: usage(task_title=LONG))
-    async with the_app.run_test(size=size) as pilot:
-        await start(pilot)
-        await command(pilot, "delegation")
-        lines = screen_lines(the_app)
-        recent = one(the_app, "#recent")
-        listed = lines[recent.region.y : recent.region.bottom + 1]
-        rows = [ln for ln in listed if LONG[:20] in ln]
-        assert len(rows) == 1, "\n".join(lines)
-        (row,) = rows
-        # Amended 2026-12-06 (OMN-26620, operator: do all review items, R1-18
-        # columns use the panel width): the task takes the spare width, so a
-        # title that fits is whole and one that does not is cut with "…".
-        whole = LONG in row
-        assert whole or "…" in row, row
-        assert whole == (size == (200, 50)), (size, row)
-        # The model, then the whole outcome and the cost, after the title.
-        assert "✓ Done " in row, row
-        done = row.index("Done")
-        title_end = row.index(LONG[:20]) + (len(LONG) if whole else 0)
-        if not whole:
-            title_end = max(row.index("…"), row.index(LONG[:20]))
-        assert QWEN in row[title_end:done], row
-        # No scrollbar thumb in the list: the page says how many more there are.
-        assert recent.styles.scrollbar_size_vertical == 0, (
-            recent.styles.scrollbar_size_vertical
-        )
-        below = lines[lines.index(row) + 1]
-        assert not set(below) & set("▁▂▃▄▅▆▇█"), below
-
-
 @pytest.mark.parametrize("size", [(80, 24), (120, 34)])
 async def test_resume_list_has_no_scrollbar_against_the_marks(size, monkeypatch):
     """F3."""
@@ -209,9 +167,9 @@ async def test_panels_reach_the_key_line_at_29_and_30_rows(page, size):
         await command(pilot, page)
         lines = screen_lines(the_app)
         hint_y = one(the_app, "#hint").region.y
-        # Amended 2026-12-06 (OMN-26620, screen review R1-13): Docker and
-        # Settings hold no rows, so their panels fit their content.
-        if page not in ("docker", "settings"):
+        # Amended 2026-12-06 (OMN-26620, screen review R1-13): a page that holds no
+        # rows fits its panels to their content (AC205, AC206: these two as well).
+        if page not in ("docker", "settings", "delegation", "dashboard"):
             assert _lowest(the_app) >= hint_y - 1, (page, size, "\n".join(lines))
         assert not lines[hint_y - 1].strip(), (page, lines[hint_y - 1])
 

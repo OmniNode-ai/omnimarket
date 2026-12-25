@@ -613,3 +613,134 @@ class TestRunHook:
         )
         assert code == 2
         assert _INSTALL_PATH_PLACEHOLDER in reason
+
+
+# ---------------------------------------------------------------------------
+# 6. AC3 - a recursive search rooted at the home folder is refused at any load
+# ---------------------------------------------------------------------------
+
+#: ``{home}`` is the home folder's absolute path and ``{user}`` its last part.
+_HOME_ROOTED = [
+    "grep -r needle ~",
+    "grep -R needle ~/",
+    "grep -rn needle $HOME",
+    'grep --recursive -e needle "$HOME"',
+    "grep -Irn needle ${{HOME}}/",
+    "grep -d recurse needle {home}",
+    "rgrep needle ~",
+    "rg needle ~",
+    "rg -g '*.py' needle {home}/",
+    "rg --files ~",
+    "rg -e needle $HOME",
+    "find ~ -name x",
+    'find "$HOME"',
+    "find -L {home}/. -type f",
+    "find ~/code/.. -name x",
+    "find ~/* -name x",
+    "find ~{user} -name x",
+    "fd needle ~",
+    "fdfind . $HOME",
+    "fd --search-path ~ needle",
+    "/usr/bin/find ~ -maxdepth 4",
+    "sudo find ~ -name x",
+    "timeout 600 find ~ -name x",
+    "ls && find ~ -type f | head",
+    "find ~ -name x 2>/dev/null &",
+    "find ~ \\\n  -name x",
+    "found=$(find ~ -name x)",
+    "echo `rg needle ~`",
+    "bash -c 'find ~ -name x'",
+    "if true; then find ~; fi",
+    "(cd ~ && fd needle)",
+    "cd ~ && rg needle",
+    "cd && grep -rn needle .",
+    "cd $HOME; find -name x",
+]
+
+#: Commands that search the home folder only when they run in it.
+_HOME_BY_CWD = [
+    "rg needle",
+    "rg needle .",
+    "grep -r needle",
+    "find -name x",
+    "find . -name x",
+    "fd needle",
+]
+
+_NOT_HOME_ROOTED = [
+    "grep -r needle ~/code",
+    "rg needle $HOME/code/",
+    "find ~/.claude -name x",
+    'fd needle "${{HOME}}/code"',
+    "grep needle ~/.bashrc",
+    "grep -r '~' {home}/code",
+    'rg "$HOME" ~/code',
+    "find ~ -maxdepth 1",
+    "fd -d 1 needle ~",
+    "rg --max-depth=1 needle ~",
+    "ls ~",
+    'echo "find ~"',
+    "git commit -m 'refuse find ~'",
+    "ssh host 'find ~'",
+    "cd ~/code && rg needle",
+    "cd ~ && cd code && grep -r needle .",
+    "cat <<'EOF'\nfind ~\nEOF",
+    "cd ~ && cat notes | rg needle",
+    "cd ~ && rg needle < notes",
+    "cd ~ && rg --version",
+]
+
+
+def _search_verdict(
+    tmp_path: Path, command: str, *, cwd: str = "project"
+) -> tuple[int, str]:
+    """``decide`` on an idle host, with a temporary home folder holding ``code/``."""
+    home = tmp_path / "someone"
+    (home / "code").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "project").mkdir(exist_ok=True)
+    payload: dict[str, object] = {
+        "tool_name": "Bash",
+        "tool_input": {"command": command.format(home=home, user=home.name)},
+        "cwd": str(home if cwd == "home" else tmp_path / cwd),
+    }
+    return guard.decide(
+        payload,
+        load1=0.0,
+        cores=24,
+        bar=0.75,
+        environ={"HOME": str(home)},
+        install_path="/fake/install",
+    )
+
+
+@pytest.mark.parametrize("command", _HOME_ROOTED)
+def test_home_folder_search_is_refused_at_any_load(
+    tmp_path: Path, command: str
+) -> None:
+    code, reason = _search_verdict(tmp_path, command)
+    assert code == 2
+    assert "Name a folder" in reason
+
+
+@pytest.mark.parametrize("command", _HOME_BY_CWD)
+def test_home_folder_search_from_the_home_folder_is_refused(
+    tmp_path: Path, command: str
+) -> None:
+    assert _search_verdict(tmp_path, command, cwd="home")[0] == 2
+    assert _search_verdict(tmp_path, command, cwd="project") == (0, "")
+
+
+@pytest.mark.parametrize("command", _NOT_HOME_ROOTED)
+def test_home_folder_search_of_a_named_folder_passes(
+    tmp_path: Path, command: str
+) -> None:
+    assert _search_verdict(tmp_path, command) == (0, "")
+
+
+def test_home_folder_search_is_refused_through_run_hook(tmp_path: Path) -> None:
+    stdin_text = json.dumps(
+        {"tool_name": "Bash", "tool_input": {"command": "find ~ -name x"}}
+    )
+    code, reason = guard.run_hook(stdin_text, {"HOME": str(tmp_path)}, 0.0, 24)
+    assert code == 2
+    assert "Name a folder" in reason

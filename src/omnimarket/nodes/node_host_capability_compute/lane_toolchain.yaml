@@ -47,6 +47,11 @@ tools:
     probe: [kubectl, version, --client]
     repair: {kind: install}
     owner_fix: the host owner declares a kubectl installer argv for the host in the toolchain overlay (Homebrew kubernetes-cli on a Mac), or installs kubectl
+  unzip:
+    # A CI step the lab replays unpacks a downloaded artifact with it (the undeclared-read job's export download, OMN-21261).
+    probe: [unzip, -v]
+    repair: {kind: install}
+    owner_fix: the host owner declares an unzip installer argv for the host in the toolchain overlay, or installs unzip
   pyright:
     probe: [uvx, pyright, --version]
     repair: {kind: clear-empty-tree, path: .cache/pyright-python/nodeenv}
@@ -54,6 +59,8 @@ tools:
 # The tools every host's capacity advertisement probes, so placement finds them where a host has them. Which repository's lane
 # needs which of them is the lab hosts table's `repo_tools` (the settings store), not this file.
 advertised: [node, pnpm]
+# Tools every host row needs, appended to each row below.
+every_host: [unzip]
 hosts:
   h051: [onex, node, pnpm, make, jq, python, crush, pyright]
   h053: [onex, node, pnpm, make, jq, python, pyright]

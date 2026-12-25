@@ -3,6 +3,10 @@ ticket_id: OMN-23153
 title: One exact UTC daily receipt compares the ledger table with the accepted-row topic only, and a row planted in the projection alone turns it red
 summary: The work-ledger projection node gains a pure daily receipt. For a UTC day it lists the table rows and the accepted-row topic rows, reports missing, extra and mismatched, reads red on one row planted in the projection alone, carries the verb comparison, and takes its fixed cutoff and 10 minute close from the node contract.
 is_seam_ticket: false
+delivers:
+- AC1
+- AC2
+- AC3
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -50,6 +54,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest src/omnimarket/nodes/node_projection_work_ledger -q --no-cov -p no:randomly -k daily_receipt_verb_comparison
+    cwd: .
+- id: dod-omn23153-ac3-writer-tick
+  description: The hourly receipt writer appends the daily row after the 00:10 close with that day's verb comparison, and writes nothing before the close or twice.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_work_ledger_parity_receipt_effect/test_daily_topic_receipt.py src/omnimarket/nodes/node_projection_work_ledger/tests/test_daily_receipt_run.py -q --no-cov -p no:randomly
     cwd: .
 - id: dod-omn23153-integration-proof-lab
   description: Runs the daily receipt tests at the pushed head on a lab host through the lab work runner. Hosted CI cannot reach the lab runner, so only the local Done gate runs this unbound item.

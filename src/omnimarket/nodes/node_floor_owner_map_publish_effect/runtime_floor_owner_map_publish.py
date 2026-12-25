@@ -34,6 +34,7 @@ from omnimarket.handlers.node_overlay_reader import (
 )
 from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspace_root
 from omnimarket.models.floor_projection import (
+    DEFAULT_SIZE_WARNING_SHARE,
     ModelFloorProjectionEnvelope,
     ModelFloorProjectionPublishOverlay,
     ModelFloorProjectionPublishRequest,
@@ -62,13 +63,24 @@ def _contract() -> dict[str, Any]:
 class BusEnvelopePublisher:
     """The real backend: one publication on the contract's topic."""
 
-    def __init__(self, open_bus: Callable[[], Any], topic: str) -> None:
+    def __init__(
+        self,
+        open_bus: Callable[[], Any],
+        topic: str,
+        size_warning_share: float = DEFAULT_SIZE_WARNING_SHARE,
+    ) -> None:
         self._open_bus = open_bus
         self._topic = topic
+        self._size_warning_share = size_warning_share
 
     async def publish(self, envelope: ModelFloorProjectionEnvelope) -> None:
         async with self._open_bus() as bus:
-            await publish_envelope(bus, self._topic, envelope)
+            await publish_envelope(
+                bus,
+                self._topic,
+                envelope,
+                size_warning_share=self._size_warning_share,
+            )
 
 
 def build_publisher(
@@ -88,6 +100,7 @@ def build_publisher(
             root=workspace_root(env),
         ),
         topic,
+        overlay.size_warning_share,
     )
 
 

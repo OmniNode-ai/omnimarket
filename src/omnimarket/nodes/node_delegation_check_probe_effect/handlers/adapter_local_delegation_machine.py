@@ -37,6 +37,10 @@ from omnimarket.nodes.node_delegation_check_probe_effect.handlers.adapter_clean_
     SOURCE_TIMEOUT_S,
     CleanInstallCustomerMachine,
 )
+from omnimarket.nodes.node_delegation_check_probe_effect.handlers.grade_customer_guide import (
+    CLIENT_PACKAGE,
+    ONEX_CLIENT_PIN,
+)
 from omnimarket.nodes.node_delegation_check_probe_effect.handlers.observe_delegation_run import (
     KIND_EXTERNAL,
     KIND_NAME_LOOKUP,
@@ -70,7 +74,6 @@ SHIPPED_TIERS_PROBE: Final = (
     "print(ROUTING_TIERS_PACKAGED_DEFAULT_PATH.resolve())"
 )
 
-TOOL_PACKAGES: Final = ("omnibase-core", "omnibase-infra", "omnimarket")
 SYSTEM_PATH: Final = ("/usr/bin", "/bin")
 #: The only host variables a clean environment keeps: how to reach the package index through a proxy or a private CA.
 PASSTHROUGH_ENV: Final = (
@@ -717,14 +720,9 @@ class LocalDelegationCustomerMachine:
             raise CollectorAbsentError(
                 "clean_machine", "an onex already resolves on the clean PATH"
             )
+        # The customer launcher package: omnibase-core from 0.47.85 declares no ``onex`` of its own.
         install = self._runner.run(
-            [
-                uv,
-                "tool",
-                "install",
-                TOOL_PACKAGES[0],
-                *[a for p in TOOL_PACKAGES[1:] for a in ("--with", p)],
-            ],
+            [uv, "tool", "install", f"{CLIENT_PACKAGE}=={ONEX_CLIENT_PIN}"],
             env=env,
             cwd=root,
             timeout_s=INSTALL_TIMEOUT_S,
@@ -745,7 +743,7 @@ class LocalDelegationCustomerMachine:
         trace_dir = root / "traces"
         workdir.mkdir()
         trace_dir.mkdir()
-        python = root / "tool" / TOOL_PACKAGES[0] / "bin" / "python"
+        python = root / "tool" / CLIENT_PACKAGE / "bin" / "python"
         home = Path(env["HOME"])
         steps: dict[str, tuple[CommandResult, str]] = {}
 

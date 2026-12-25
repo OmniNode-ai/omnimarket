@@ -171,6 +171,11 @@ state_machine:
       to_state: REFUSED
       trigger: evaluated_review_status_other_head
     - version: {major: 1, minor: 0, patch: 0}
+      transition_name: waiting_to_refused_on_evaluated_ci_red
+      from_state: WAITING
+      to_state: REFUSED
+      trigger: evaluated_ci_red
+    - version: {major: 1, minor: 0, patch: 0}
       transition_name: waiting_to_refused_on_evaluated_held
       from_state: WAITING
       to_state: REFUSED

@@ -9,11 +9,13 @@ share them without reaching into this node's package.
 from __future__ import annotations
 
 from omnimarket.models.queue_backfill import (
+    ModelEndedJob,
     ModelExceptionClass,
     ModelQueueBackfillRequest,
     ModelQueueBackfillResult,
     ModelQueueLine,
     ModelReadinessRed,
+    ModelReadingAnswer,
     ModelRulingFact,
     ModelSkipped,
     ModelTicketFact,
@@ -22,11 +24,13 @@ from omnimarket.models.queue_backfill import (
 )
 
 __all__ = [
+    "ModelEndedJob",
     "ModelExceptionClass",
     "ModelQueueBackfillRequest",
     "ModelQueueBackfillResult",
     "ModelQueueLine",
     "ModelReadinessRed",
+    "ModelReadingAnswer",
     "ModelRulingFact",
     "ModelSkipped",
     "ModelTicketFact",

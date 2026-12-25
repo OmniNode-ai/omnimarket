@@ -11,15 +11,15 @@
 # file the gate reads); the gate holds no loader of its own.
 ---
 name: node_ci_summary_registry_compute
-contract_version: {major: 1, minor: 0, patch: 0}
+contract_version: {major: 1, minor: 1, patch: 0}
 node_type: compute
 runtime_profiles: [main]
-node_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 1, patch: 0}
 lifecycle: experimental
 
 description: >
   Pure COMPUTE over the parsed sweep-exclusion registry and the parsed check-mode
-  contract and overlay. A bad registry yields no entries and a named refusal and
+  contract and overlay, including the outside_service mode and its owner and service. A bad registry yields no entries and a named refusal and
   admits nothing (fail closed). No I/O and no clock.
 
 input_model:
@@ -52,6 +52,9 @@ descriptor:
   timeout_ms: 1000
 
 runtime_dispatch:
+  # Run by the CI Summary job's resolve step, not by the runtime (OMN-26490).
+  callers:
+    - path: .github/workflows/ci.yml
   command_topic: onex.cmd.omnimarket.ci-summary-registry-requested.v1
   terminal_events:
     success: onex.evt.omnimarket.ci-summary-registry-resolved.v1

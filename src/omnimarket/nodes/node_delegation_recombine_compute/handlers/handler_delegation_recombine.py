@@ -9,6 +9,9 @@ from omnimarket.models.model_delegation_split_recombine import (
     ModelDelegationRecombineRequest,
     ModelDelegationRecombineResult,
 )
+from omnimarket.nodes.node_delegation_recombine_compute.handlers.code_join import (
+    join_code,
+)
 
 
 class HandlerDelegationRecombine:
@@ -18,6 +21,8 @@ class HandlerDelegationRecombine:
         self, request: ModelDelegationRecombineRequest
     ) -> ModelDelegationRecombineResult:
         answers = sorted(request.answers, key=lambda answer: answer.position)
+        if request.declared_names:
+            return join_code(request, answers)
         findings: dict[tuple[str, int], ModelDelegationFinding] = {}
         for finding in sorted(
             (finding for answer in answers for finding in answer.findings),

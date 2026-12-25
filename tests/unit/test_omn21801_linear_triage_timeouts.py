@@ -4,12 +4,15 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
 from omnibase_core.validation.validator_contracts_and_di import ValidatorContractsAndDi
 
 from omnimarket.handlers.node_timeouts_reader import load_node_timeouts
+from omnimarket.models.model_node_timeouts import ModelNodeTimeouts
+from omnimarket.nodes.node_linear_triage import __main__ as triage_cli
 from omnimarket.nodes.node_linear_triage.handlers import handler_linear_triage
 from omnimarket.nodes.node_linear_triage.handlers.handler_git_automation_demotion_guard import (
     LinearGraphQLPerTeamTransport,
@@ -40,6 +43,7 @@ DECLARED: dict[str, float] = {
     "occ_git_timeout_seconds": 15.0,
     "dod_verify_timeout_seconds": 300.0,
     "local_git_timeout_seconds": 60.0,
+    "run_timeout_seconds": 300.0,
 }
 
 NODE_DIR = Path(handler_linear_triage.__file__).resolve().parents[1]
@@ -83,6 +87,36 @@ def test_an_injected_duration_wins_over_the_contract() -> None:
     assert DodVerifySubprocessProbe(timeout_seconds=4.5)._timeout_seconds == 4.5
     assert LinearGitAutomationProbe("k", timeout=5.5)._timeout == 5.5
     assert LinearGraphQLPerTeamTransport("k", timeout=6.5)._timeout == 6.5
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("argv", "expected"), [([], 7.0), (["--timeout", "120"], 120.0)]
+)
+def test_cli_run_timeout_is_the_declared_one_unless_given(
+    monkeypatch: pytest.MonkeyPatch, argv: list[str], expected: float
+) -> None:
+    seen: list[float] = []
+
+    async def capture(handler: object, command: object, timeout: float) -> None:
+        seen.append(timeout)
+        raise TimeoutError
+
+    # A declared value no literal in the CLI could match.
+    monkeypatch.setattr(
+        triage_cli,
+        "load_node_timeouts",
+        lambda _node: ModelNodeTimeouts(seconds={"run_timeout_seconds": 7.0}),
+    )
+    monkeypatch.setattr(triage_cli, "_run_with_timeout", capture)
+    monkeypatch.setattr(triage_cli, "HandlerLinearTriage", object)
+    monkeypatch.setattr(sys, "argv", ["node_linear_triage", *argv])
+
+    with pytest.raises(SystemExit) as exit_info:
+        triage_cli.main()
+
+    assert exit_info.value.code == 2
+    assert seen == [expected]
 
 
 @pytest.mark.unit

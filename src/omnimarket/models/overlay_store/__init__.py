@@ -28,6 +28,7 @@ from omnimarket.models.overlay_store.model_overlay_store import (
     ModelOverlayStoreReadOverlay,
     ModelOverlayStoreRecord,
     ModelOverlayStoreRefusal,
+    ModelOverlayTopicCursor,
     document_digest,
 )
 from omnimarket.models.overlay_store.model_overlay_store_write import (
@@ -68,6 +69,7 @@ __all__ = [
     "ModelOverlayStoreRecord",
     "ModelOverlayStoreRefusal",
     "ModelOverlayStoreWrite",
+    "ModelOverlayTopicCursor",
     "ModelOverlayWriteReply",
     "document_digest",
 ]

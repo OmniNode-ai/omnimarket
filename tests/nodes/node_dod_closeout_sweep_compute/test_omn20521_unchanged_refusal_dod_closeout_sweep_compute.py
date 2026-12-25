@@ -28,6 +28,9 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_scope_rule
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.handler_dod_closeout_sweep import (
     HandlerDodCloseoutSweep,
 )
+from tests.nodes.node_dod_closeout_sweep_compute.clear_guard_facts import (
+    with_clear_facts,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -117,21 +120,23 @@ def test_a_candidate_with_no_recorded_refusal_is_not_skipped() -> None:
 def _decide(prior: str) -> Any:
     return HandlerDodCloseoutSweep().handle(
         ModelDodCloseoutDecisionRequest.model_validate(
-            {
-                "kind": "decide_ticket",
-                "date": "2026-12-11",
-                "ticket_id": "OMN-20124",
-                "run_key": "2026-12-11T0945Z",
-                "acs": [
-                    {
-                        "label": "AC1",
-                        "proposed": True,
-                        "refused": "no-repo",
-                        "accepted": False,
-                    }
-                ],
-                "prior_signature": prior,
-            }
+            with_clear_facts(
+                {
+                    "kind": "decide_ticket",
+                    "date": "2026-12-11",
+                    "ticket_id": "OMN-20124",
+                    "run_key": "2026-12-11T0945Z",
+                    "acs": [
+                        {
+                            "label": "AC1",
+                            "proposed": True,
+                            "refused": "no-repo",
+                            "accepted": False,
+                        }
+                    ],
+                    "prior_signature": prior,
+                }
+            )
         )
     )
 

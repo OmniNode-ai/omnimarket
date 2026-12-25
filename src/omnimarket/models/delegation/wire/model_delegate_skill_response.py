@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal, Self
@@ -55,6 +56,7 @@ from omnimarket.enums.enum_delegation_stop_reason import EnumDelegationStopReaso
 from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
 from omnimarket.enums.enum_secret_source import EnumSecretSource
 from omnimarket.enums.enum_usage_source import EnumUsageSource
+from omnimarket.handlers.provider_secret_scrubbing import scrub_secrets
 from omnimarket.models.delegation.credential_withheld_rung import (
     ModelCredentialWithheldRung,
 )
@@ -533,6 +535,20 @@ class ModelDelegateSkillResponseMetrics(BaseModel):
         ),
     )
     latency_ms: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def total_covers_the_reported_tokens(self) -> Self:
+        """OMN-27692: readers take total_tokens; a producer that sent none gets one.
+
+        An unset total is filled once, here, from input and output (a producer
+        with cache counts sends the total itself), so no reader adds input and
+        output on its own.
+        """
+        if self.total_tokens == 0 and self.input_tokens + self.output_tokens:
+            object.__setattr__(
+                self, "total_tokens", self.input_tokens + self.output_tokens
+            )
+        return self
 
 
 class ModelDelegateSkillResponse(BaseModel):
@@ -1730,7 +1746,8 @@ def resolve_end_of_ladder_reason(
     3. the quality gate refused an answer and none was accepted,
        ``quality_veto``;
     4. every rung answered with a rate limit, ``every_rung_rate_limited``;
-    5. every rung was unreachable, ``no_rung_reachable``;
+    5. every rung was unreachable, ``no_rung_reachable``; a server that refused
+       the task (a 4xx) was reached (OMN-26620 AC208);
     6. anything else, ``every_rung_failed``.
     """
     if not attempts:
@@ -1745,7 +1762,10 @@ def resolve_end_of_ladder_reason(
         for cls, attempt in zip(classes, attempts, strict=True)
     ):
         return EnumDelegationEndOfLadderReason.EVERY_RUNG_RATE_LIMITED
-    if all(cls == _UNREACHABLE_CLASS for cls in classes):
+    if all(
+        cls == _UNREACHABLE_CLASS and (attempt.http_status or 0) // 100 != 4
+        for cls, attempt in zip(classes, attempts, strict=True)
+    ):
         return EnumDelegationEndOfLadderReason.NO_RUNG_REACHABLE
     return EnumDelegationEndOfLadderReason.EVERY_RUNG_FAILED
 
@@ -1896,6 +1916,48 @@ class ModelDelegateSkillFailed(ModelDelegateSkillResponse):
         return self
 
 
+_PROVIDER_BODY_MARKER = "| provider response:"
+_PROVIDER_TYPE_PATTERN = re.compile(r'"type"\s*:\s*"([a-z_]+_error)"')
+_PROVIDER_MESSAGE_PATTERN = re.compile(r'"message"\s*:\s*"((?:[^"\\]|\\.)*)')
+_PROVIDER_REASON_MAX_CHARS = 600
+
+
+def provider_failure_reason(
+    attempts: Sequence[ModelDelegateSkillAttemptRecord],
+) -> str:
+    """The provider's own error type and message from the attempts, secrets removed (OMN-27999).
+
+    The call effect appends the provider's response body to an attempt's
+    ``error_message`` after ``| provider response:``. This reads the error type and
+    message out of that body (the body may be cut mid-string, so the fields are
+    read by pattern when it is not whole JSON) and returns ``"<type>: <message>"``.
+    Empty when no attempt carries a provider body, so a failure with nothing to
+    say keeps the reason it had.
+    """
+    for attempt in reversed(attempts):
+        _, marker, body = attempt.error_message.partition(_PROVIDER_BODY_MARKER)
+        if not marker or not body.strip():
+            continue
+        body = body.strip()
+        error_type = message = ""
+        try:
+            parsed: Any = json.loads(body)
+        except ValueError:
+            parsed = None
+        error = parsed.get("error") if isinstance(parsed, Mapping) else None
+        if isinstance(error, Mapping):
+            error_type = str(error.get("type") or "")
+            message = str(error.get("message") or "")
+        else:
+            type_match = _PROVIDER_TYPE_PATTERN.search(body)
+            message_match = _PROVIDER_MESSAGE_PATTERN.search(body)
+            error_type = type_match.group(1) if type_match else ""
+            message = message_match.group(1) if message_match else ""
+        reason = ": ".join(part for part in (error_type, message) if part) or body
+        return scrub_secrets(reason[:_PROVIDER_REASON_MAX_CHARS])
+    return ""
+
+
 def delegate_skill_terminal_from_response(
     response: ModelDelegateSkillResponse,
 ) -> ModelDelegateSkillCompleted | ModelDelegateSkillFailed:
@@ -1925,6 +1987,16 @@ def delegate_skill_terminal_from_response(
             content_verdict="undetermined",
             terminal_failure_reason=_CONSTRUCTION_FAILED,
         )
+    if (
+        not data.get("error_message")
+        and (
+            response.terminal_failure_cause
+            or resolve_terminal_failure_cause(response.attempts)
+        )
+        is EnumDelegationTerminalFailureCause.PROVIDER_ERROR
+    ):
+        # OMN-27999: a provider's 400 keeps its error type and message.
+        data["error_message"] = provider_failure_reason(response.attempts)
     if data.get("status") == "completed":
         data["status"] = "failed"
         data["quality_gate_passed"] = False
@@ -1981,6 +2053,7 @@ __all__ = [
     "delegate_skill_terminal_from_response",
     "failed_acceptance_reason",
     "ladder_is_handed_back",
+    "provider_failure_reason",
     "resolve_end_of_ladder_reason",
     "resolve_terminal_failure_cause",
 ]

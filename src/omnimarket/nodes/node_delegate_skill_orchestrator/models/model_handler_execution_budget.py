@@ -25,17 +25,28 @@ deadline exactly.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from functools import cache
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.handlers.execution_budget_overlay import largest_execution_budget
+from omnimarket.handlers.libyaml_loader import load_yaml_text
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
+)
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
+
+if TYPE_CHECKING:
+    from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 _DEFAULT_CONTRACT_PATH = Path(__file__).resolve().parent.parent / "contract.yaml"
 _BUDGET_KEY = "handler_execution_budget"
 _PORT_CONFIG_KEY = "delegation_runtime_dispatch"
 _PORT_WAIT_KEY = "wait_timeout_seconds"
+_REAPER_KEY = "delegation_reaper"
 
 
 class ModelDelegateSkillHandlerBudget(BaseModel):
@@ -56,7 +67,7 @@ def load_handler_execution_budget(
     that wait. Each of those is a bound that would not bind, and a bound that
     does not bind reads downstream exactly like one that does.
     """
-    raw = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    raw = load_yaml_text(contract_path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError(f"{contract_path} must contain a mapping")
 
@@ -115,18 +126,51 @@ def load_delegation_reaper_config(
     contract_path: Path = _DEFAULT_CONTRACT_PATH,
 ) -> ModelDelegationReaperConfig:
     """Refuse missing or invalid reaper configuration rather than guess a deadline."""
-    raw = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    raw = load_yaml_text(contract_path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError(f"{contract_path} must contain a mapping")
-    declared = raw.get("delegation_reaper")
+    declared = raw.get(_REAPER_KEY)
     if not isinstance(declared, dict):
-        raise ValueError(f"{contract_path} missing delegation_reaper mapping")
+        raise ValueError(f"{contract_path} missing {_REAPER_KEY} mapping")
     return ModelDelegationReaperConfig.model_validate(declared)
+
+
+def resolve_delegation_reaper_config(
+    contract_path: Path = _DEFAULT_CONTRACT_PATH,
+    environ: Mapping[str, str] | None = None,
+    *,
+    store: ProtocolOverlayStore | None = None,
+) -> ModelDelegationReaperConfig:
+    """The settings store's ``delegation_reaper`` record, else the contract's block (OMN-18296).
+
+    A record is the whole block: a partial or invalid one is refused, and so is a
+    declared store that does not answer. No file is read besides the contract.
+    """
+    return load_store_setting(
+        _REAPER_KEY,
+        ModelDelegationReaperConfig,
+        environ,
+        store=store,
+        default=load_delegation_reaper_config(contract_path),
+    )
+
+
+@cache
+def process_delegation_reaper_config() -> ModelDelegationReaperConfig:
+    """One reading per process, so intake and the reaper hold the same bound.
+
+    The reaper is built at runtime start, which reads it before any command
+    arrives. A changed setting takes effect at the next runtime start.
+    """
+    return resolve_delegation_reaper_config()
 
 
 __all__ = [
     "ModelDelegateSkillHandlerBudget",
     "ModelDelegationReaperConfig",
+    "NodeOverlayError",
     "load_delegation_reaper_config",
     "load_handler_execution_budget",
+    "process_delegation_reaper_config",
+    "resolve_delegation_reaper_config",
 ]

@@ -14,7 +14,8 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-from collections.abc import Sequence
+import time
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -174,7 +175,8 @@ class FakeSystemctl:
             return subprocess.CompletedProcess(
                 argv, 0, "".join(f"{n} enabled enabled\n" for n in self.units), ""
             )
-        show, cat = self.units[argv[-1]]
+        timer = {"UnitFileState": "enabled", "ActiveState": "active"}
+        show, cat = self.units.get(argv[-1], (timer, ""))
         if argv[1] == "show":
             return subprocess.CompletedProcess(
                 argv, 0, "".join(f"{k}={v}\n" for k, v in show.items()), ""
@@ -239,3 +241,56 @@ def test_the_tick_names_every_dead_unit_reads_only_and_keeps_history(
     assert json.loads(history.read_text())["onex-retention-cleanup.service"][2:] == [
         ["3", "exit-code"]
     ]
+
+
+@pytest.fixture
+def host_in_us_eastern(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """systemctl prints a unit's timestamps in the host's own zone (OMN-28162)."""
+    monkeypatch.setenv("TZ", "EST5EDT,M3.2.0,M11.1.0")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.parametrize(
+    ("minutes_ago", "expected"), [(1, ()), (60, (ACTIVATING_TOO_LONG,))]
+)
+def test_cleanup_unit_local_time_activation_is_aged_in_the_host_zone(
+    host_in_us_eastern: None, minutes_ago: int, expected: tuple[str, ...]
+) -> None:
+    started = (NOW - timedelta(minutes=minutes_ago)).astimezone()
+    show = _show(
+        ActiveState="activating",
+        TimeoutStartUSec="10min",
+        StateChangeTimestamp=started.strftime("%a %Y-%m-%d %H:%M:%S %Z"),
+    )
+    assert _classify("onex-disk-watermark.service", show) == expected
+
+
+@pytest.mark.parametrize("quote", ['"', "'"])
+def test_cleanup_unit_quoted_project_path_is_checked_without_its_quotes(
+    quote: str,
+) -> None:
+    exec_start = (
+        "{{ path=/usr/bin/uv ; argv[]=/bin/bash -c exec uv run --project {q}{path}{q} "
+        "python -m onex ; ignore_errors=no ; status=0/0 }}"
+    )
+    seen: list[str] = []
+
+    def exists(path: str) -> bool:
+        seen.append(path)
+        return path != GONE
+
+    for path, expected in (("/x/ok", ()), (GONE, (EXECSTART_PATH_MISSING,))):
+        reasons = classify_unit(
+            "onex-retention-cleanup.service",
+            _show(ExecStart=exec_start.format(q=quote, path=path)),
+            "# /etc/systemd/system/x.service\n[Service]\nExecStart=/usr/bin/uv\n",
+            now=NOW,
+            exists=exists,
+            mtime=lambda _: None,
+            recent_results=("success",),
+        )
+        assert reasons == expected
+    assert seen == ["/usr/bin/uv", "/x/ok", "/usr/bin/uv", GONE]

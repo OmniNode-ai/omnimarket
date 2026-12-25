@@ -1,18 +1,14 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The transport, key generator and bootstrap credential seams the dev keycloak client handler asks of (OMN-24237).
+"""The transport and key generator seams the dev keycloak client handler asks of (OMN-24237).
 
 The transport answers every HTTP status as a response; only when no response arrives does it raise ``ConnectionError``,
-naming the exception type alone. The key generator wraps the seed node's generate-key operation. The bootstrap
-credential source answers with only the wanted names the host env file holds, and never logs a value.
+naming the exception type alone. The key generator wraps the seed node's generate-key operation.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from typing import Protocol, runtime_checkable
-
-from pydantic import SecretStr
 
 from omnimarket.models.secret_store.model_generate_key_result import (
     ModelGenerateKeyResult,
@@ -39,15 +35,7 @@ class ProtocolKeyGenerator(Protocol):
     async def generate(self, name: str) -> ModelGenerateKeyResult: ...
 
 
-@runtime_checkable
-class ProtocolBootstrapCredentialSource(Protocol):
-    """The host env file seam: only the wanted names found, each value carried as a secret."""
-
-    async def read(self, names: Sequence[str]) -> dict[str, SecretStr]: ...
-
-
 __all__ = [
-    "ProtocolBootstrapCredentialSource",
     "ProtocolKeyGenerator",
     "ProtocolKeycloakTransport",
 ]

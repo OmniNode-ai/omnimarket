@@ -26,6 +26,7 @@ from omnimarket.nodes.node_hook_delegate_effect.protocols.protocol_delegate_cli 
     ProtocolDelegateCli,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
+    CLOUD_KEPT_OUT,
     CLOUD_OWN_LINES,
     CLOUD_SIGN_IN_FIRST,
     cloud_blocker,
@@ -38,6 +39,10 @@ from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
 
 #: C1: why Cloud cannot run here, by the reason cloud_blocker() names.
 _BLOCKED: Final[dict[str, str]] = {
+    CLOUD_KEPT_OUT: (
+        "Cloud is off: only your own models may get a task, so onex kept this one on "
+        "them; to allow cloud models again, run onex models only --clear."
+    ),
     CLOUD_SIGN_IN_FIRST: (
         "Cloud is off: you are not signed in to {where}, so onex ran this on "
         "this computer; run onex{flag} login, then ask again."

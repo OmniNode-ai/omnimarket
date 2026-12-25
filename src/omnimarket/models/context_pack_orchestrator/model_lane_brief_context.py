@@ -14,6 +14,7 @@ from omnimarket.enums.enum_lane_brief_tier import (
     EnumLaneBriefTier,
     EnumLaneBriefTierMode,
 )
+from omnimarket.models.enola_graph import ModelEnolaPartReading
 
 
 class ModelLaneBriefReviewComment(BaseModel):
@@ -67,6 +68,9 @@ class ModelLaneBriefContextRequest(BaseModel):
     review_comments: tuple[ModelLaneBriefReviewComment, ...] = ()
     exemplar_candidates: tuple[ModelLaneBriefExemplarCandidate, ...] = ()
     ledger_rows: tuple[str, ...] = ()
+    # The part reading node_enola_graph_effect made for files_to_touch: it runs on a lab host,
+    # never in the runtime that builds the pack, so it arrives with the request.
+    contract_reading: ModelEnolaPartReading | None = None
 
     @field_validator("files_to_touch")
     @classmethod

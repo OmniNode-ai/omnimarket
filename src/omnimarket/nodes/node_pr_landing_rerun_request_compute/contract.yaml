@@ -8,8 +8,8 @@
 #
 #   handle(ModelRerunDecideInput) -> ModelLandingRerunAnswer
 #
-# The rules, in the order one request meets them: the pull request is not open or its head moved
-# (head_moved), the job is not among the tick's failed checks (job_not_failed), a re-run of this job on
+# The rules, in the order one request meets them: the tick read no facts for the pull request
+# (pr_not_read), its head moved (head_moved), the job is not among the tick's failed checks (job_not_failed), a re-run of this job on
 # this head was granted already (duplicate), the head's granted re-runs reached the per-head limit the
 # landing tick's overlay declares (limit_reached), otherwise rerun. No clock, no I/O, no model.
 # The landing tick orchestrator calls it in process for each request it reads; the re-run itself goes out
@@ -29,7 +29,7 @@ node_version:
   patch: 0
 description: >
   Pure definition-B decision of one rerun request: the verdict (rerun, duplicate, limit_reached,
-  head_moved or job_not_failed) with the requester, the reason, the re-runs already granted on the head
+  pr_not_read, head_moved or job_not_failed) with the requester, the reason, the re-runs already granted on the head
   and the limit. Deterministic; the limit is an input read from the landing overlay, never a code value.
 input_model:
   name: "ModelRerunDecideInput"
@@ -52,6 +52,10 @@ handler_routing:
       handler:
         name: "HandlerPrLandingRerunRequest"
         module: "omnimarket.nodes.node_pr_landing_rerun_request_compute.handlers.handler_pr_landing_rerun_request"
+    - operation: "decide_rerun_turn"
+      handler:
+        name: "HandlerPrLandingRerunTurn"
+        module: "omnimarket.nodes.node_pr_landing_rerun_request_compute.handlers.handler_pr_landing_rerun_turn"
 # Addressable the way the other directly-invoked compute nodes are; the landing tick orchestrator calls the
 # handler in process and nothing publishes the command yet.
 runtime_dispatch:
@@ -59,6 +63,9 @@ runtime_dispatch:
   terminal_events:
     success: "onex.evt.omnimarket.pr-landing-rerun-decision-completed.v1"
     failure: "onex.evt.omnimarket.pr-landing-rerun-decision-failed.v1"
+  # The landing tick orchestrator's handler calls this node's handler in process for each request it reads.
+  callers:
+    - path: src/omnimarket/nodes/node_pr_landing_tick_orchestrator/handlers/handler_pr_landing_tick_orchestrator.py
 event_bus:
   version:
     major: 1

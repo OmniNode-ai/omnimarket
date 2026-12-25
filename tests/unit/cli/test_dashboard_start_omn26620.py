@@ -266,7 +266,10 @@ def test_doctor_lists_dashboard_log(home: Path) -> None:
     """DS5: a registered check, shown on the Doctor page.
 
     Amended 2026-12-06 (OMN-26620 Amendment 23, item 25): the row says whether
-    the dashboard runs, not the log's location (it said healthy either way)."""
+    the dashboard runs, not the log's location (it said healthy either way).
+
+    Amended 2026-12-24 (OMN-26620 AC222): while it does not run it is one of the checks of
+    parts that are not used, which are one line; a running one has its row."""
     import tomllib
 
     from omnimarket.nodes.node_onex_setup_effect.doctor_check_dashboard import (
@@ -286,7 +289,10 @@ def test_doctor_lists_dashboard_log(home: Path) -> None:
     report = {"total": 1, "passed": 0, "failed": 0, "checks": [found.model_dump()]}
     report["checks"][0]["status"] = found.status.value
     page = "\n".join(render_doctor_page(report))
-    assert "Not running (starts when you open /dashboard)" in page, page
+    assert "1 more check is for a part you do not use" in page, page
+    report["checks"][0] |= {"status": "healthy", "message": "Running."}
+    page = "\n".join(render_doctor_page(report))
+    assert "Dashboard  Running" in page, page
 
 
 def test_status_sees_foreground_dashboard(home: Path) -> None:

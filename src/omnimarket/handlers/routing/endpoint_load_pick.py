@@ -22,24 +22,27 @@ from omnimarket.models.delegation.model_endpoint_load_snapshot import (
 def pick_least_busy_index(
     backend_refs: Sequence[str], load: ModelEndpointLoadSnapshot | None
 ) -> int | None:
-    """Index of the readable member with the fewest waiting requests.
+    """Index of the readable member with the fewest waiting requests, then the fewest running.
 
+    Running decides between members nobody waits on: a server with every slot taken
+    reads 0 waiting until one more request arrives, and that request waits (OMN-28167).
     A member the snapshot does not name, or names with no reading, is skipped,
     so an unreachable or unhealthy endpoint is never chosen while another can be
-    read. Ties resolve in declaration order (the earliest index wins). Returns
+    read. A server that does not say what it is running counts as running nothing. Ties resolve in declaration order (the earliest index wins). Returns
     ``None`` when there is no snapshot or no member is readable, and the caller
     keeps its existing pick: a blind snapshot never fails a request.
     """
     if load is None:
         return None
     best: int | None = None
-    best_waiting = 0
+    best_load = (0, 0)
     for index, ref in enumerate(backend_refs):
         reading = load.load_of(ref)
         if reading is None or reading.waiting is None:
             continue
-        if best is None or reading.waiting < best_waiting:
-            best, best_waiting = index, reading.waiting
+        load_now = (reading.waiting, reading.running or 0)
+        if best is None or load_now < best_load:
+            best, best_load = index, load_now
     return best
 
 

@@ -16,6 +16,7 @@ from omnimarket.nodes.node_host_drift_owner_dispatch_effect.adapters.inmemory_ad
     InMemoryDriftOpenItems,
     InMemoryLanePlacer,
     InMemoryLiveLanes,
+    NullSilentHosts,
 )
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.handlers.handler_host_drift_owner_dispatch import (
     HandlerHostDriftOwnerDispatch,
@@ -40,6 +41,11 @@ def overlay() -> ModelDriftOwnerOverlay:
     return ModelDriftOwnerOverlay.model_validate(
         yaml.safe_load((NODE / "overlay.example.yaml").read_text(encoding="utf-8"))
     )
+
+
+def causes(record: dict[str, str]) -> set[str]:
+    """The cause keys a dispatch record stamps, without the values kept beside them (``<cause>#...``)."""
+    return {key for key in record if "#" not in key}
 
 
 def item(
@@ -90,6 +96,7 @@ def rig(
         overlay=used,
         items=source,
         live=live,
+        silent=NullSilentHosts(),
         record=kept,
         briefs=briefs,
         runner=runner,

@@ -118,8 +118,10 @@ def test_deployed_chain_travels_the_topics_its_three_nodes_declare() -> None:
     """node_overlay_store_load_effect publishes what node_projection_overlay_store subscribes to, and
     node_projection_overlay_store publishes the snapshot node_overlay_store_read_effect reads."""
     assert LOADED_TOPIC == "onex.evt.omnimarket.overlay-store-loaded.v1"
+    # The command topic (OMN-26635) makes the runtime attach the store at boot; the loads arrive on the event topic.
     assert contract_topics("node_projection_overlay_store", "subscribe_topics") == [
-        LOADED_TOPIC
+        LOADED_TOPIC,
+        "onex.cmd.omnimarket.overlay-store-write-requested.v1",
     ]
     # onex-topic-allow: a projection snapshot topic has the projection's own name form.
     assert SNAPSHOT_TOPIC == "onex.snapshot.projection.overlay-store.v1"

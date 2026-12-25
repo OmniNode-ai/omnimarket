@@ -2,7 +2,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-27751"
 title: "The silent-failure alarm raises each lab-wide condition from one host, keeps one episode at its edge, records a job-exit episode before it dispatches and stamps each class with a ticket a lane can claim"
 summary: "Binds AC1 to AC5: one derived sender for lab-wide alarms, three healthy ticks to resolve, job-exit state written before dispatch, each alarm class and job stamped with the open ticket that owns it (a job with no map entry names none), and the handler shorter than at the merge base inside the DI ratchet ceiling. AC6 (the lab run on two hosts and the Mac) is integrated and is read after the merge, not claimed here."
-delivers: ["AC1", "AC2", "AC3", "AC4", "AC5"]
+delivers: ["AC1", "AC2", "AC3", "AC4", "AC5", "AC7"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -20,6 +20,11 @@ requirements:
         statement: "AC4: no alarm class and no job-exit row stamps an umbrella ticket (OMN-17427, OMN-19998, OMN-20655) or a ticket whose title names the detector's own build -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_alarm_one_sender_one_episode.py -q -k no_umbrella_ticket, failing at the merge base"
       - id: "AC5"
         statement: "AC5: the handler DI ratchet count stays at or below 23 and the handler loses at least as many lines as it gains -- falsifier: uv run pytest tests -q -k handler_di_baseline plus git diff --stat against the merge base"
+  - id: "req-omn27751-store-credential"
+    statement: "A raised alarm is delivered from a host whose env file holds only the settings-store identity."
+    acceptance:
+      - id: "AC7"
+        statement: "AC7: with the Slack token absent from the environment and from the env file, which holds only the settings-store identity, the silent-failure sender and the python lab-alarm sender both deliver -- falsifier: uv run pytest tests/nodes/node_lab_alarm_deliver_effect/test_channel_store_credentials_omn27751.py tests/nodes/node_silent_failure_alarm_effect/test_alarm_send_store_identity_omn27751.py -q, failing at the merge base"
 evidence_requirements:
   - kind: "tests"
     description: "The one-sender, one-episode tests pass."
@@ -69,4 +74,21 @@ dod_evidence:
       - check_type: "command"
         check_value: |-
           uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-5wsfaonesender-0600c -- uv run --frozen pytest tests/nodes/node_silent_failure_alarm_effect/test_alarm_one_sender_one_episode.py -q --no-cov
+        cwd: "."
+  - id: "dod-omn27751-store-credential"
+    description: "Binds AC7: both alarm senders deliver on a host whose env file holds only the settings-store identity. The tests fail at the merge base."
+    source: "manual"
+    binds_ac: ["AC7"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_alarm_deliver_effect/test_channel_store_credentials_omn27751.py tests/nodes/node_silent_failure_alarm_effect/test_alarm_send_store_identity_omn27751.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27751-store-credential-integration-proof"
+    description: "The pushed head, run on a lab host, passes the two store-credential test files. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane landing-L68378-6cb6c6 -- uv run --frozen pytest tests/nodes/node_lab_alarm_deliver_effect/test_channel_store_credentials_omn27751.py tests/nodes/node_silent_failure_alarm_effect/test_alarm_send_store_identity_omn27751.py -q --no-cov
         cwd: "."

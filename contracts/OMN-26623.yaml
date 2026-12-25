@@ -1,5 +1,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-26623
+delivers:
+- AC1
 title: 'The local onex dashboard shows delegation quality each week by task type and model: first-try pass rate, moves down the chain and ends with Claude'
 summary: 'delegation.quality-weekly.v1 is a new singleton exposure of node_projection_delegation, one row per tenant from the SQLite view projection_delegation_quality_weekly over delegation_events, whose cells list holds every ISO week, task type and first-rung model with runs, first-try passes and moves down the chain, by the definitions Jonah confirmed on the ticket on 2026-11-26: a first-try pass is a first rung of attempt_kind first_try that passed the quality gate with no failure_class in a run whose terminal_ok is true; a run moved down the chain when a later rung''s model differs from the first rung''s, a second rung on the same model being a redraw, and escalation_count is not read. A week with no runs for a task type and model is served with runs 0 and null rates, never 0%. The third figure (ended with Claude) is not built yet: the local store never records returned_to_caller, and that cause is reported on the ticket first. The local store gains the view through a one-time store step.'
 is_seam_ticket: false
@@ -23,6 +25,11 @@ requirements:
   acceptance:
     - id: AC6
       statement: 'AC6: the delegation daily projection_api exposure has no consumers: none opt-out, because omnidash local-page:overview.page.yaml now reads onex.snapshot.projection.delegation.daily.v1; falsifier: test_delegation_daily_exposure_declares_no_opt_out_over_its_live_reader fails on omnimarket dev, where the opt-out still stands'
+- id: req-omn26623-cloud-runs-counted
+  statement: A cloud run, ended by a canonical delegation terminal, counts in the weekly delegation-quality view.
+  acceptance:
+    - id: AC9
+      statement: 'AC9: a canonical delegation-completed or delegation-failed terminal stores an attempt history built from its escalation_history (model, first try or not, gate passed, failure class), so projection_delegation_quality_weekly counts the cloud run; a missing or unreadable ladder writes no history, and a stored history is never replaced; falsifier: test_omn26623_cloud_terminal_quality_weekly.py and test_omn26623_cloud_attempt_history_real_postgres.py fail on omnimarket dev, where the view serves total_runs 0'
 evidence_requirements:
 - kind: tests
   description: The delegation-quality weekly tests pass at the pushed head.
@@ -33,6 +40,9 @@ evidence_requirements:
 - kind: tests
   description: AC6 delegation daily opt-out removal test.
   command: uv run pytest -q --no-cov tests/test_omn23159_local_alerts_exposure_reader_declared.py::test_delegation_daily_exposure_declares_no_opt_out_over_its_live_reader
+- kind: tests
+  description: AC9 cloud terminal attempt history and weekly view tests.
+  command: uv run pytest -q --no-cov tests/unit/nodes/node_projection_delegation/test_omn26623_cloud_terminal_quality_weekly.py
 emergency_bypass:
   enabled: false
   justification: ''
@@ -56,6 +66,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: 'uv run pytest tests/projection/test_omn26623_delegation_quality_weekly.py -q -p no:randomly --no-cov -k "week_with_no_runs_serves_no_rate_never_zero or empty_week_between_two_weeks or no_served_cell_pairs_runs_with_a_missing_rate"'
     cwd: "${OMNI_HOME}/omnimarket"
+- id: dod-omn26623-ac1-non-array-history
+  description: 'AC1: the last migration that defines the weekly view takes the length of attempt_history only inside a CASE that has checked it is an array, so one row with an object or scalar history cannot stop the figures being served; fails on dev. The real-Postgres behaviour test runs in the integration suite.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q --no-cov tests/contracts/test_omn26623_quality_weekly_length_guard.py
+    cwd: .
 - id: dod-omn26623-quality-weekly-ownership
   description: The ownership manifest declares projection_delegation_quality_weekly exactly once as a tenant view owned by the migration runner; fails on dev, where the entry is absent.
   source: manual
@@ -72,6 +91,22 @@ dod_evidence:
     - check_type: test_passes
       check_value: uv run pytest -q tests/test_omn23159_local_alerts_exposure_reader_declared.py::test_delegation_daily_exposure_declares_no_opt_out_over_its_live_reader
       cwd: .
+- id: dod-omn26623-ac9-cloud-runs-counted
+  description: 'AC9: a recorded canonical cloud terminal projected through the sync writer stores first_try and whole_escalation rungs from its escalation_history and the weekly view counts the run; an empty or unreadable ladder writes none, and a stored ladder is kept. 5 of 6 fail on dev.'
+  source: manual
+  binds_ac: [AC9]
+  checks:
+    - check_type: test_passes
+      check_value: uv run pytest -q --no-cov tests/unit/nodes/node_projection_delegation/test_omn26623_cloud_terminal_quality_weekly.py
+      cwd: .
+- id: dod-omn26623-ac9-real-postgres
+  description: 'AC9 on the asyncpg writer the cloud runtime uses: real Postgres 16 with migration 0070, the view gives total_runs 1 for a climb-then-accept run, a second terminal keeps the stored ladder, and a rung with an infinite cost still projects the run; needs INTEGRATION_POSTGRES, so only the local Done gate runs it.'
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+    - check_type: test_passes
+      check_value: uv run pytest -q --no-cov -m integration tests/test_omn26623_cloud_attempt_history_real_postgres.py
+      cwd: "${OMNI_HOME}/omnimarket"
 - id: dod-omn26623-integration-proof
   description: On a lab host, runs the opt-out test and the delegation projection tests at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
   source: manual

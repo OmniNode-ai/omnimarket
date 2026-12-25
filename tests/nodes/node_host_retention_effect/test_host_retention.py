@@ -22,6 +22,7 @@ from omnimarket.nodes.node_host_retention_effect.handlers.handler_host_retention
     load_bounds,
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports import (
+    _REMOVE_SCRIPT,
     DockerCiHostRemove,
     DockerCiHostState,
     DockerContainerMounts,
@@ -373,6 +374,7 @@ def test_a_runner_that_is_busy_or_unread_is_never_touched(
 
     assert big.exists()
     assert remover.calls == []
+    assert remover.requests == []
     assert [k.reason for k in result.kept] == [reason]
 
 
@@ -496,7 +498,7 @@ def test_the_container_remove_adapter_runs_exactly_one_rm_as_the_runner_user_and
             "ci-runner-1",
             "sh",
             "-c",
-            'rm -rf -- "$HOME/$1"',
+            _REMOVE_SCRIPT,
             "sh",
             f"{CONTAINER_WORK}/big; echo pwned",
         ]
@@ -711,3 +713,118 @@ def test_a_command_that_times_out_or_is_missing_is_an_unreadable_answer_not_a_cr
     with pytest.raises(OSError, match="not installed"):
         ProcessUvCache().prune("uv", "/c/uv-cache", False, 1)
     assert DockerCiHostState(1).is_idle("c") is None
+
+
+# ------------------------------------------------------------------ visit order and kept reasons (one root, one budget)
+
+
+def _runs_root(tmp_path: Path) -> Path:
+    root = tmp_path / "lab" / "runs"
+    root.mkdir(parents=True)
+    return root
+
+
+def _ticking_handler(step: float) -> Any:
+    import itertools
+
+    from omnimarket.nodes.node_host_retention_effect.handlers.handler_host_retention import (
+        HandlerHostRetention,
+    )
+
+    ticks = itertools.count(0, 1)
+    from tests.nodes.node_host_retention_effect.host_retention_fakes import NOW
+
+    def build(refs: ProcessReferences | None = None) -> HandlerHostRetention:
+        return HandlerHostRetention(
+            now=lambda: NOW,
+            references=lambda: refs or ProcessReferences(),
+            ports=make_ports(),
+            uid=UID,
+            clock=lambda: next(ticks) * step,
+        )
+
+    return build
+
+
+def _budget_request(tmp_path: Path, root: Path, budget: float, **extra: Any) -> Any:
+    from omnimarket.nodes.node_host_retention_effect.models.model_host_retention import (
+        ModelHostRetentionRequest,
+    )
+    from tests.nodes.node_host_retention_effect.host_retention_fakes import (
+        overlay_file,
+    )
+
+    fields = {
+        "lane_run_roots": [str(root)],
+        "age_classes": [
+            {
+                "name": "lane-runs",
+                "kind": "lane_results",
+                "root": str(root),
+                "keep_days": 1,
+            }
+        ],
+    }
+    return ModelHostRetentionRequest(
+        host_name="pool-a",
+        overlay_file=overlay_file(tmp_path, **fields),
+        classes=("lane_results",),
+        class_budget_seconds=budget,
+        **extra,
+    )
+
+
+def test_oldest_first_budget_removes_old_entries_after_a_long_run_of_new_ones(
+    tmp_path: Path,
+) -> None:
+    root = _runs_root(tmp_path)
+    for number in range(1317):
+        entry(root, f"a-new-{number:04d}", days=0.1)
+    for number in range(4346 - 1317):
+        entry(root, f"z-old-{number:04d}", days=30)
+    # The clock moves 1 s per read and the budget is 800 s: about 800 entries get the full scan.
+    result = _ticking_handler(1.0)().handle(_budget_request(tmp_path, root, 800))
+
+    assert not result.refusals, result.refusals
+    removed = result.totals[0].removed_count
+    assert 0 < removed <= 801
+    assert all(Path(i.path).name.startswith("z-old-") for i in result.items)
+    assert len(list(root.glob("a-new-*"))) == 1317
+    assert result.totals[0].kept_by_reason["too_new"] == 1317
+    assert any("time budget spent" in error for error in result.errors)
+
+
+def test_kept_counts_per_reason_show_held_by_process_and_too_new(
+    tmp_path: Path,
+) -> None:
+    root = _runs_root(tmp_path)
+    held = [entry(root, f"held-{n}", days=30) for n in range(10)]
+    entry(root, "old-free", days=30)
+    entry(root, "new-a", days=0.1)
+    entry(root, "new-b", days=0.1)
+    refs = ProcessReferences(directories=[path / "deeper" for path in held], blobs=[])
+
+    result = _ticking_handler(0.0)(refs).handle(_budget_request(tmp_path, root, 0))
+
+    totals = result.totals[0]
+    assert totals.removed_count == 1
+    assert totals.kept_by_reason == {"held_by_process": 10, "too_new": 2}
+    assert totals.kept_count == 12
+
+
+def test_budget_spent_refusal_names_the_reason_counts(tmp_path: Path) -> None:
+    root = _runs_root(tmp_path)
+    for number in range(3):
+        entry(root, f"new-{number}", days=0.1)
+    for number in range(4):
+        entry(root, f"old-{number}", days=30)
+    # The clock moves 10 s per read and the budget is 5 s: the first check is already past it.
+    result = _ticking_handler(10.0)().handle(_budget_request(tmp_path, root, 5))
+
+    assert result.status == "refused"
+    assert result.totals[0].removed_count == 0
+    assert len(result.refusals) == 1
+    assert "lane-runs" in result.refusals[0]
+    assert "time budget spent" in result.refusals[0]
+    assert "too_new=3" in result.refusals[0]
+    assert len(list(root.iterdir())) == 7

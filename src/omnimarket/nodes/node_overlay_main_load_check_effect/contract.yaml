@@ -73,6 +73,14 @@ topics:
   overlay_main_load_check_completed: onex.evt.omnimarket.overlay-main-load-check-completed.v1
   overlay_main_load_check_failed: onex.evt.omnimarket.overlay-main-load-check-failed.v1
 
+# It subscribes to no topic, so the lab proof says where it runs and what proves it (OMN-28118).
+lab_proof_surface:
+  runs_by: workflow
+  reason: "The overlay load steps of ci.yml run it on a pull request; nothing on the bus starts it."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, including added-nodes run on the real tree"
+    host_classes: [lab]
+
 event_bus:
   subscribe_topics: []
   publish_topics: []

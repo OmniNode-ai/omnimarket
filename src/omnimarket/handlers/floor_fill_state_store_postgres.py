@@ -15,6 +15,7 @@ migration's own degraded values (empty, empty, false), as the migration document
 from __future__ import annotations
 
 import importlib
+from collections.abc import Sequence
 from contextlib import closing
 from typing import Any
 
@@ -77,6 +78,24 @@ class PostgresFloorStateStore:
         if row is None:
             return ModelStateRead(payload=None, version=0)
         return ModelStateRead(payload=row[0], version=row[1])
+
+    def load_many(self, keys: Sequence[str]) -> dict[str, ModelStateRead]:
+        """The rows of ``keys`` in one query. A read per key opens a connection per key: 3,251 of them took 90 s of a fill pass."""
+        try:
+            with closing(self._connect()) as connection, connection.cursor() as cursor:
+                cursor.execute(
+                    sql.SQL(
+                        "SELECT scope, payload::text, version FROM {relation} WHERE scope = ANY(%s)"
+                    ).format(relation=self._relation),
+                    (list(keys),),
+                )
+                rows = cursor.fetchall()
+        except psycopg2.Error as error:
+            raise self._unreadable(error) from error
+        return {
+            scope: ModelStateRead(payload=payload, version=version)
+            for scope, payload, version in rows
+        }
 
     def compare_and_set(
         self, key: str, expected_version: int, new_version: int, payload: str

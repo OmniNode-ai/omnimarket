@@ -14,6 +14,9 @@ import json
 import os
 from typing import Any
 
+from omnimarket.nodes.node_projection_dlq_redrive_effect.models import (
+    DeadLetterTopicUnavailableError,
+)
 from omnimarket.topic_namespace import apply_topic_namespace
 
 BOOTSTRAP_ENV = "KAFKA_BOOTSTRAP_SERVERS"
@@ -33,6 +36,28 @@ async def _consumer(bootstrap: str) -> Any:
     )
     await consumer.start()
     return consumer
+
+
+async def _partitions(consumer: Any, topic: str) -> list[Any]:
+    """Every partition of ``topic``, after loading its metadata into the client.
+
+    ``topics()`` lists names but the client does not keep them: it learns a
+    topic's partitions once one is assigned, and an offset read of that one
+    returns only after it has. Every topic has a partition 0. The listing comes
+    first so that an absent topic is refused without being asked for by name.
+    """
+    from aiokafka import TopicPartition
+
+    if topic in await consumer.topics():
+        first = TopicPartition(topic, 0)
+        consumer.assign([first])
+        await consumer.end_offsets([first])
+        numbers = consumer.partitions_for_topic(topic)
+        if numbers:
+            return [TopicPartition(topic, number) for number in sorted(numbers)]
+    raise DeadLetterTopicUnavailableError(
+        f"dead-letter topic {topic} has no partitions this login can read"
+    )
 
 
 class LazyKafkaSourceReader:
@@ -70,15 +95,12 @@ class LazyKafkaDeadLetterReader:
     async def read_dead_letters(
         self, dlq_topic: str, correlation_ids: frozenset[str]
     ) -> list[bytes]:
-        from aiokafka import TopicPartition
 
         consumer = await _consumer(os.environ[BOOTSTRAP_ENV])
         kept: list[bytes] = []
         try:
             topic = apply_topic_namespace(dlq_topic)
-            await consumer.topics()
-            partitions = consumer.partitions_for_topic(topic) or set()
-            tps = [TopicPartition(topic, p) for p in sorted(partitions)]
+            tps = await _partitions(consumer, topic)
             consumer.assign(tps)
             await consumer.seek_to_beginning(*tps)
             ends = await consumer.end_offsets(tps)
