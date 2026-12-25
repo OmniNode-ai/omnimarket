@@ -51,9 +51,7 @@ async def _load(key: str) -> tuple[str, int] | None:
     dsn = get_settings().omnibase_infra_db_url.get_secret_value().strip()
     if not dsn:
         raise ValueError("The landing state store is not configured")
-    pool = ProviderPostgresPool(
-        ModelPostgresPoolConfig.from_dsn(dsn, min_size=1, max_size=1)
-    )
+    pool = ProviderPostgresPool(ModelPostgresPoolConfig.from_dsn(dsn))
     adapter = StateStoreAdapter(
         dsn,
         table=source["table"],
