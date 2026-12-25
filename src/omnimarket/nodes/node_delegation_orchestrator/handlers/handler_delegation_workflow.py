@@ -164,6 +164,10 @@ from omnimarket.handlers.routing.customer_key_terminus import (
 from omnimarket.handlers.routing.measured_correct_ceiling import (
     refuse_above_measured_correct_ceiling,
 )
+from omnimarket.handlers.routing.repeated_floor import (
+    backend_refs_serving_model,
+    second_model_confirms_floor,
+)
 from omnimarket.handlers.routing.routing_tiers_path import resolve_routing_tiers_path
 from omnimarket.handlers.routing.task_class_contract_path import (
     TASK_CLASS_CONTRACT_PACKAGED_DEFAULT_PATH,
@@ -5246,7 +5250,7 @@ class HandlerDelegationWorkflow:
             if pre_filter_rejected
             else ()
         )
-        repeated_deterministic_floor = (
+        floor_repeated = (
             bool(deterministic_failure_rules)
             and result.finish_reason is not EnumProviderFinishReason.LENGTH
             and bool(workflow.escalation_history)
@@ -5258,6 +5262,14 @@ class HandlerDelegationWorkflow:
                 for attempt in workflow.escalation_history
             )
         )
+        # OMN-18831: only a second model failing the same rules ends the run.
+        # One model failing them twice is excluded and the run moves on.
+        failed_model = workflow.inference_model_used or ""
+        repeated_deterministic_floor = floor_repeated and second_model_confirms_floor(
+            failed_model,
+            (attempt.model_used for attempt in workflow.escalation_history),
+        )
+        same_model_floor_repeat = floor_repeated and not repeated_deterministic_floor
         # OMN-22212, OMN-23216: a refused secret or exfiltration request is the
         # right answer and no costlier rung improves it, so it ends the run on the
         # bus as it does on the local port: the declared lists make the cause
@@ -5453,15 +5465,24 @@ class HandlerDelegationWorkflow:
             fail_category=result.fail_category,
             policy_refusal=policy_refusal,
         )
+        if same_model_floor_repeat:
+            model_moved = self._maybe_move_off_failed_model(
+                workflow, failed_model, rejected_attempt_cost_usd
+            )
+            if model_moved is not None:
+                return model_moved
         retry_local_intents = (
             self._maybe_retry_local(
                 workflow, rejected_attempt_cost_usd, cause=refusal_cause
             )
-            if workflow.request is None
-            or resolve_task_class_transitions(workflow.request.task_type).kind_of(
-                refusal_cause
+            if not same_model_floor_repeat
+            and (
+                workflow.request is None
+                or resolve_task_class_transitions(workflow.request.task_type).kind_of(
+                    refusal_cause
+                )
+                is EnumTransitionKind.RETRY
             )
-            is EnumTransitionKind.RETRY
             else None
         )
         if retry_local_intents is not None:
@@ -5512,6 +5533,10 @@ class HandlerDelegationWorkflow:
         )
         terminal_failure_reason = decision.terminal_failure_reason
         next_tier = decision.next_tier_name
+        # OMN-18831: no other model is left to try, so the typed reason stands.
+        if same_model_floor_repeat and not decision.can_escalate:
+            repeated_deterministic_floor = True
+            terminal_failure_reason = "repeated_deterministic_floor"
 
         if decision.can_escalate:
             assert next_tier is not None
@@ -5612,6 +5637,34 @@ class HandlerDelegationWorkflow:
         self._advance(workflow, EnumDelegationState.FAILED)
         events.extend(self._emit_terminal(terminal_inputs))
         return events
+
+    def _maybe_move_off_failed_model(
+        self,
+        workflow: DelegationWorkflowState,
+        model_id: str,
+        attempt_cost_usd: float,
+    ) -> list[BaseModel] | None:
+        """Exclude a model that failed one floor twice; try a same-tier sibling.
+
+        OMN-18831. ``None`` leaves the run to the normal escalation, which reads
+        the same exclusions.
+        """
+        decision = workflow.routing_decision
+        failed_ref = decision.selected_backend_ref if decision is not None else ""
+        excluded = set(backend_refs_serving_model(model_id))
+        if failed_ref:
+            excluded.add(failed_ref)
+        workflow.transport_failed_backend_refs = (
+            *workflow.transport_failed_backend_refs,
+            *sorted(excluded - set(workflow.transport_failed_backend_refs)),
+        )
+        return self._maybe_retry_sibling_backend(
+            workflow,
+            failed_backend_ref=failed_ref,
+            attempt_cost_usd=attempt_cost_usd,
+            prompt_tokens=workflow.inference_prompt_tokens,
+            completion_tokens=workflow.inference_completion_tokens,
+        )
 
     def _maybe_retry_sibling_backend(
         self,
