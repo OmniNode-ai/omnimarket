@@ -108,13 +108,13 @@ def find_node_overlay(
 _REFUSED_ROOTS: set[tuple[str, str]] = set()
 
 
-def _process_declared_overlay(
+def find_process_declared_overlay(
     overlay_id: str, environ: Mapping[str, str]
 ) -> Path | None:
     """The first ``<root>/<overlay_id>/overlay.yaml`` under a root the process's own ``ONEX_SKILL_OVERLAY_ROOTS`` names.
 
-    The customer-path read of a process that declares no settings store (OMN-17427). Only the roots the process input
-    names are looked at: no resolver, no store root, no overlay clone. No input, no file.
+    The customer-path file read (OMN-17427, OMN-27465). Only the roots the process input names are looked at: no
+    resolver, no store root, no overlay clone. No input, no file.
     """
     for root in environ.get(OVERLAY_ROOTS_ENV, "").split(os.pathsep):
         if root.strip():
@@ -347,7 +347,9 @@ def load_structured_overlay[ModelT: BaseModel](
         raw = stored
         source = f"settings store overlay {overlay_id}"
     elif not files:
-        declared = _process_declared_overlay(overlay_id, env) if store is None else None
+        declared = (
+            find_process_declared_overlay(overlay_id, env) if store is None else None
+        )
         if declared is None:
             if default is not None:
                 return default

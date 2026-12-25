@@ -48,6 +48,31 @@ handler_routing:
         name: HandlerSilentFailureAlarm
         module: omnimarket.nodes.node_silent_failure_alarm_effect.handlers.handler_silent_failure_alarm
 terminal_event: onex.evt.omnimarket.silent-failure-alarm-completed.v1
+# Bounds (RULING 2026-12-21T12:03:22Z, OMN-28228): a key the configuration document does not name is this
+# default; the host's configuration document overrides one key at a time. Zero turns a results measure off.
+option_defaults:
+  min_merges_per_hour: 5
+  min_lanes_placed_per_hour: 1
+  lane_send_cap_minutes: 15
+  controller_merge_window: 60
+  hook_events_timeout_seconds: 120
+  capture_repair_cooldown_minutes: 120
+  capture_max_repairs: 8
+  dispatch_max_per_run: 3
+  job_exit_threshold: 1
+  job_cooldown_minutes: 120
+  job_max_opened: 6
+  job_reraise_after_minutes: 240
+  install_failure_threshold: 3
+  install_failure_window_minutes: 360
+  install_failure_reraise_minutes: 240
+drainer_option_defaults:
+  probe_timeout_seconds: 30
+  repair_timeout_seconds: 600
+  settle_seconds: 10
+  stale_minutes: 15
+drainer_command_defaults:
+  timeout_seconds: 660
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.silent-failure-alarm-requested.v1
   external_trigger: The host timer tick runs the tick module every 300 s on a lab host (the unit is declared in the host installer's contract).
