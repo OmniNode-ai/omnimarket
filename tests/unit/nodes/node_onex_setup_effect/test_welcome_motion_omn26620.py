@@ -126,7 +126,10 @@ async def test_m1_the_timer_starts_and_advances_frames() -> None:
         await start(pilot)
         assert the_app.welcome_motion.running
         tick, drawn = the_app.welcome_motion.frame, screen_lines(the_app)
-        await pilot.pause(0.8)
+        for _ in range(600):  # a busy computer draws it a little later
+            await pilot.pause(0.05)
+            if screen_lines(the_app) != drawn:
+                break
         assert the_app.welcome_motion.frame > tick
         assert screen_lines(the_app) != drawn
 

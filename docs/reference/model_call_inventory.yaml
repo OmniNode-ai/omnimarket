@@ -237,7 +237,7 @@ rows:
   kind: test_stub
   note: The canary's loopback model server answers requests on the chat route with a fixed reply;
     it sends none.
-- path: src/omnimarket/nodes/node_onex_setup_effect/cli_tui.py
+- path: src/omnimarket/nodes/node_onex_setup_effect/tui_base.py
   class: declared_route
   sends_via: 'none: looks up a stored test result by the connection URL plus the chat route'
   note: Builds the chat URL only as a key to find the earlier test proof of a connection's model; the test itself is sent elsewhere.

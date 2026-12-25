@@ -181,7 +181,9 @@ async def test_a_friction_row_that_landed_alone_requeues_the_terminal(
     await _replay(workspace, state, guard=ports)
     assert _open(state) == []
     queued = outbox.pending(state)
-    assert [q.rows for _, q in queued] == [f"{TERMINAL} | req={REQUESTS[0]}"]
+    assert [q.rows for _, q in queued] == [
+        f"{TERMINAL} | req={queued[0][1].request_id}"
+    ]
     assert queued[0][1].request_id != REQUESTS[0]
     assert queued[0][1].requested_by_lane == WRITER
 

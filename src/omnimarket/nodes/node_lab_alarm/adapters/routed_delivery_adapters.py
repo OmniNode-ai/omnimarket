@@ -28,6 +28,7 @@ from omnimarket.nodes.node_lab_alarm.handlers.handler_alarm_digest import (
     HandlerAlarmDigest,
 )
 from omnimarket.nodes.node_lab_alarm.models.model_alarm_severity import (
+    EnumAlarmSeverity,
     ModelAlarmSeverityTable,
 )
 from omnimarket.nodes.node_lab_alarm.overlay import ModelLabAlarmOverlay
@@ -128,6 +129,11 @@ def build_routed_delivery(
         ledger=parts.ledger,
         state=parts.state,
         clock=clock,
+        # A held or dropped condition's post never reaches the channel, so it has no repeat.
+        repeats=lambda condition: (
+            table.source(condition).severity
+            in (EnumAlarmSeverity.PAGE, EnumAlarmSeverity.FIX_CAUSE)
+        ),
     )
     return HandlerAlarmSeverityRoute(
         table=table,

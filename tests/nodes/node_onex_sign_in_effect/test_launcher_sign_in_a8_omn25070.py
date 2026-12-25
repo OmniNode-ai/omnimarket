@@ -70,6 +70,10 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_session_store im
 from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_session import (
     ModelSignInSession,
 )
+from tests.unit.nodes.node_onex_setup_effect import tui_parts
+
+#: A name replaced in cli_tui is replaced in every file of the onex TUI (OMN-26620 AC203).
+monkeypatch = tui_parts.monkeypatch
 
 pytestmark = pytest.mark.unit
 
