@@ -1,0 +1,681 @@
+{
+ "cases": [
+  {
+   "closer": {
+    "action": "comment_missing",
+    "asked": false
+   },
+   "containment": [],
+   "expected": {
+    "action": "held-gap",
+    "unmet": [
+     "pr:unmerged",
+     "cited-prs:unread",
+     "ac:unbound",
+     "checks:tally",
+     "behavior:none"
+    ]
+   },
+   "finished": false,
+   "request": {
+    "all_prs_merged": false,
+    "bound_criteria": [
+     "AC1",
+     "AC2",
+     "AC3"
+    ],
+    "criteria": [
+     "AC1",
+     "AC2",
+     "AC3",
+     "AC4"
+    ],
+    "date": "2026-12-25",
+    "guard_facts": {
+     "attachment_urls": [
+      "https://github.com/OmniNode-ai/repo-05/pull/29",
+      "https://github.com/OmniNode-ai/repo-05/pull/18"
+     ],
+     "children": [],
+     "closer_actor_id": "closer",
+     "description": "",
+     "excluded_ticket_ids": [],
+     "pull_requests": [
+      {
+       "merged_at": "",
+       "number": 18,
+       "repo": "repo-05",
+       "state": "merged"
+      }
+     ],
+     "state_history": [
+      {
+       "actor_id": "person-1",
+       "at": "2026-12-14T07:42:21.121000+00:00",
+       "from_type": "backlog",
+       "to_type": "started"
+      },
+      {
+       "actor_id": "person-1",
+       "at": "2026-12-15T01:52:19.057000+00:00",
+       "from_type": "started",
+       "to_type": "completed"
+      }
+     ]
+    },
+    "kind": "flip_decision",
+    "ticket_id": "OMN-20123",
+    "total_checks": 3,
+    "verified_count": 2
+   },
+   "ticket": "OMN-20123"
+  },
+  {
+   "closer": {
+    "action": "comment_missing",
+    "asked": true
+   },
+   "containment": [],
+   "expected": {
+    "action": "held-gap",
+    "unmet": [
+     "proof:merged-not-yet-proven-running"
+    ]
+   },
+   "finished": false,
+   "request": {
+    "all_prs_merged": true,
+    "behavior_proving_count": 2,
+    "bound_criteria": [
+     "AC1",
+     "AC2"
+    ],
+    "criteria": [
+     "AC1",
+     "AC2"
+    ],
+    "date": "2026-12-25",
+    "guard_facts": {
+     "attachment_urls": [
+      "https://github.com/OmniNode-ai/repo-03/pull/5202"
+     ],
+     "children": [],
+     "closer_actor_id": "closer",
+     "description": "",
+     "excluded_ticket_ids": [],
+     "pull_requests": [
+      {
+       "merged_at": "",
+       "number": 5202,
+       "repo": "repo-03",
+       "state": "merged"
+      }
+     ],
+     "state_history": [
+      {
+       "actor_id": "closer",
+       "at": "2026-11-08T20:50:40.203000+00:00",
+       "from_type": "backlog",
+       "to_type": "completed"
+      }
+     ]
+    },
+    "kind": "flip_decision",
+    "runtime_proof": {
+     "change_merged": true,
+     "change_sha": "rev-06",
+     "receipts": [],
+     "ticket_id": "OMN-22687"
+    },
+    "ticket_id": "OMN-22687",
+    "total_checks": 5,
+    "verified_count": 5
+   },
+   "ticket": "OMN-22687"
+  },
+  {
+   "closer": {
+    "action": "comment_missing",
+    "asked": false
+   },
+   "containment": [],
+   "expected": {
+    "action": "held-gap",
+    "unmet": [
+     "checks:tally",
+     "proof:merged-not-yet-proven-running"
+    ]
+   },
+   "finished": false,
+   "request": {
+    "all_prs_merged": true,
+    "behavior_proving_count": 4,
+    "bound_criteria": [
+     "AC1",
+     "AC2"
+    ],
+    "criteria": [
+     "AC1",
+     "AC2"
+    ],
+    "date": "2026-12-25",
+    "guard_facts": {
+     "attachment_urls": [
+      "https://github.com/OmniNode-ai/repo-03/pull/7279",
+      "https://github.com/OmniNode-ai/repo-04/pull/6449",
+      "https://github.com/OmniNode-ai/repo-04/pull/6374",
+      "https://github.com/OmniNode-ai/repo-04/pull/6362",
+      "https://github.com/OmniNode-ai/repo-04/pull/6333"
+     ],
+     "children": [],
+     "closer_actor_id": "closer",
+     "description": "",
+     "excluded_ticket_ids": [],
+     "pull_requests": [
+      {
+       "merged_at": "",
+       "number": 6449,
+       "repo": "repo-04",
+       "state": "merged"
+      },
+      {
+       "merged_at": "",
+       "number": 6374,
+       "repo": "repo-04",
+       "state": "merged"
+      },
+      {
+       "merged_at": "",
+       "number": 6362,
+       "repo": "repo-04",
+       "state": "merged"
+      },
+      {
+       "merged_at": "",
+       "number": 6333,
+       "repo": "repo-04",
+       "state": "merged"
+      },
+      {
+       "merged_at": "",
+       "number": 7279,
+       "repo": "repo-03",
+       "state": "merged"
+      }
+     ],
+     "state_history": [
+      {
+       "actor_id": "closer",
+       "at": "2026-11-26T20:18:28.216000+00:00",
+       "from_type": "backlog",
+       "to_type": "started"
+      },
+      {
+       "actor_id": "closer",
+       "at": "2026-11-30T22:40:34.923000+00:00",
+       "from_type": "started",
+       "to_type": "started"
+      },
+      {
+       "actor_id": "closer",
+       "at": "2026-12-18T00:26:34.362000+00:00",
+       "from_type": "started",
+       "to_type": "completed"
+      }
+     ]
+    },
+    "kind": "flip_decision",
+    "runtime_proof": {
+     "change_merged": true,
+     "change_sha": "rev-02",
+     "receipts": [],
+     "ticket_id": "OMN-26704"
+    },
+    "ticket_id": "OMN-26704",
+    "total_checks": 8,
+    "verified_count": 7
+   },
+   "ticket": "OMN-26704"
+  },
+  {
+   "closer": {
+    "action": "comment_missing",
+    "asked": false
+   },
+   "containment": [],
+   "expected": {
+    "action": "held-gap",
+    "unmet": [
+     "cited-prs:unread",
+     "ac:unbound",
+     "checks:tally",
+     "behavior:none",
+     "proof:merged-not-yet-proven-running"
+    ]
+   },
+   "finished": false,
+   "request": {
+    "all_prs_merged": true,
+    "criteria": [
+     "AC1",
+     "AC2",
+     "AC3",
+     "AC4"
+    ],
+    "date": "2026-12-25",
+    "failed_count": 1,
+    "guard_facts": {
+     "attachment_urls": [
+      "https://github.com/OmniNode-ai/repo-02/pull/2327",
+      "https://github.com/OmniNode-ai/repo-03/pull/7459",
+      "https://github.com/OmniNode-ai/repo-02/pull/2276",
+      "https://github.com/OmniNode-ai/repo-02/pull/2275",
+      "https://github.com/OmniNode-ai/repo-02/pull/2274",
+      "https://github.com/OmniNode-ai/repo-02/pull/2259",
+      "https://github.com/OmniNode-ai/repo-02/pull/2258",
+      "https://github.com/OmniNode-ai/repo-02/pull/2257",
+      "https://github.com/OmniNode-ai/repo-02/pull/2256",
+      "https://github.com/OmniNode-ai/repo-02/pull/2253",
+      "https://github.com/OmniNode-ai/repo-02/pull/2252",
+      "https://github.com/OmniNode-ai/repo-02/pull/2246",
+      "https://github.com/OmniNode-ai/repo-02/pull/2244",
+      "https://github.com/OmniNode-ai/repo-02/pull/2234"
+     ],
+     "children": [],
+     "closer_actor_id": "closer",
+     "description": "",
+     "excluded_ticket_ids": [],
+     "pull_requests": [
+      {
+       "merged_at": "",
+       "number": 7459,
+       "repo": "repo-03",
+       "state": "merged"
+      },
+      {
+       "merged_at": "",
+       "number": 2327,
+       "repo": "repo-02",
+       "state": "merged"
+      },
+      {
+       "merged_at": "",
+       "number": 2276,
+       "repo": "repo-02",
+       "state": "merged"
+      },
+      {
+       "merged_at": "",
+       "number": 2275,
+       "repo": "repo-02",
+       "state": "merged"
+      },
+      {
+       "merged_at": "",
+       "number": 2253,
+       "repo": "repo-02",
+       "state": "merged"
+      },
+      {
+       "merged_at": "",
+       "number": 2246,
+       "repo": "repo-02",
+       "state": "merged"
+      },
+      {
+       "merged_at": "",
+       "number": 2244,
+       "repo": "repo-02",
+       "state": "merged"
+      },
+      {
+       "merged_at": "",
+       "number": 2234,
+       "repo": "repo-02",
+       "state": "merged"
+      }
+     ],
+     "state_history": [
+      {
+       "actor_id": "person-1",
+       "at": "2026-12-02T14:23:19.743000+00:00",
+       "from_type": "backlog",
+       "to_type": "started"
+      },
+      {
+       "actor_id": "person-1",
+       "at": "2026-12-13T12:50:36.116000+00:00",
+       "from_type": "started",
+       "to_type": "completed"
+      }
+     ]
+    },
+    "kind": "flip_decision",
+    "runtime_proof": {
+     "change_merged": true,
+     "change_sha": "rev-03",
+     "receipts": [],
+     "ticket_id": "OMN-26806"
+    },
+    "ticket_id": "OMN-26806",
+    "total_checks": 10,
+    "verified_count": 2
+   },
+   "ticket": "OMN-26806"
+  },
+  {
+   "closer": {
+    "action": "comment_missing",
+    "asked": true
+   },
+   "containment": [],
+   "expected": {
+    "action": "held-gap",
+    "unmet": [
+     "proof:merged-not-yet-proven-running"
+    ]
+   },
+   "finished": false,
+   "request": {
+    "all_prs_merged": true,
+    "behavior_proving_count": 3,
+    "bound_criteria": [
+     "AC1",
+     "AC2"
+    ],
+    "criteria": [
+     "AC1",
+     "AC2"
+    ],
+    "date": "2026-12-25",
+    "guard_facts": {
+     "attachment_urls": [
+      "https://github.com/OmniNode-ai/repo-03/pull/7459"
+     ],
+     "children": [],
+     "closer_actor_id": "closer",
+     "description": "",
+     "excluded_ticket_ids": [],
+     "pull_requests": [
+      {
+       "merged_at": "",
+       "number": 7459,
+       "repo": "repo-03",
+       "state": "merged"
+      }
+     ],
+     "state_history": [
+      {
+       "actor_id": "closer",
+       "at": "2026-12-10T16:27:48.863000+00:00",
+       "from_type": "backlog",
+       "to_type": "completed"
+      }
+     ]
+    },
+    "kind": "flip_decision",
+    "runtime_proof": {
+     "change_merged": true,
+     "change_sha": "rev-07",
+     "receipts": [],
+     "ticket_id": "OMN-27008"
+    },
+    "ticket_id": "OMN-27008",
+    "total_checks": 6,
+    "verified_count": 6
+   },
+   "ticket": "OMN-27008"
+  },
+  {
+   "closer": {
+    "action": "comment_missing",
+    "asked": false
+   },
+   "containment": [],
+   "expected": {
+    "action": "held-gap",
+    "unmet": [
+     "ac:unbound",
+     "checks:tally",
+     "behavior:none",
+     "proof:merged-not-yet-proven-running"
+    ]
+   },
+   "finished": false,
+   "request": {
+    "all_prs_merged": true,
+    "criteria": [
+     "AC1",
+     "AC2",
+     "AC3",
+     "AC4",
+     "AC5"
+    ],
+    "date": "2026-12-25",
+    "guard_facts": {
+     "attachment_urls": [
+      "https://github.com/OmniNode-ai/repo-06/pull/1864"
+     ],
+     "children": [],
+     "closer_actor_id": "closer",
+     "description": "",
+     "excluded_ticket_ids": [],
+     "pull_requests": [
+      {
+       "merged_at": "",
+       "number": 1864,
+       "repo": "repo-06",
+       "state": "merged"
+      }
+     ],
+     "state_history": []
+    },
+    "kind": "flip_decision",
+    "runtime_proof": {
+     "change_merged": true,
+     "change_sha": "rev-04",
+     "receipts": [],
+     "ticket_id": "OMN-27607"
+    },
+    "ticket_id": "OMN-27607",
+    "total_checks": 5
+   },
+   "ticket": "OMN-27607"
+  },
+  {
+   "closer": {
+    "action": "no_change",
+    "asked": false
+   },
+   "containment": [],
+   "expected": {
+    "action": "held-gap",
+    "unmet": [
+     "pr:unmerged",
+     "ac:unbound",
+     "checks:tally",
+     "behavior:none"
+    ]
+   },
+   "finished": false,
+   "request": {
+    "all_prs_merged": false,
+    "criteria": [
+     "AC1",
+     "AC2",
+     "AC3",
+     "AC4",
+     "AC5"
+    ],
+    "date": "2026-12-25",
+    "guard_facts": {
+     "attachment_urls": [],
+     "children": [],
+     "closer_actor_id": "closer",
+     "description": "",
+     "excluded_ticket_ids": [],
+     "pull_requests": [],
+     "state_history": [
+      {
+       "actor_id": "person-1",
+       "at": "2026-12-17T14:32:04.799000+00:00",
+       "from_type": "backlog",
+       "to_type": "started"
+      },
+      {
+       "actor_id": "person-1",
+       "at": "2026-12-20T05:55:49.673000+00:00",
+       "from_type": "started",
+       "to_type": "started"
+      },
+      {
+       "actor_id": "person-1",
+       "at": "2026-12-20T06:04:46.214000+00:00",
+       "from_type": "started",
+       "to_type": "completed"
+      }
+     ]
+    },
+    "kind": "flip_decision",
+    "ticket_id": "OMN-27780",
+    "total_checks": 0
+   },
+   "ticket": "OMN-27780"
+  },
+  {
+   "closer": {
+    "action": "no_change",
+    "asked": false
+   },
+   "containment": [],
+   "expected": {
+    "action": "held-gap",
+    "unmet": [
+     "cited-prs:open",
+     "ac:unbound",
+     "checks:tally",
+     "behavior:none",
+     "proof:merged-not-yet-proven-running"
+    ]
+   },
+   "finished": false,
+   "request": {
+    "all_prs_merged": true,
+    "criteria": [
+     "AC1",
+     "AC2",
+     "AC3"
+    ],
+    "date": "2026-12-25",
+    "failed_count": 1,
+    "guard_facts": {
+     "attachment_urls": [
+      "https://github.com/OmniNode-ai/repo-02/pull/2433"
+     ],
+     "children": [],
+     "closer_actor_id": "closer",
+     "description": "OmniNode-ai/repo-01#3400\nOmniNode-ai/repo-02#2157",
+     "excluded_ticket_ids": [],
+     "pull_requests": [
+      {
+       "merged_at": "",
+       "number": 3400,
+       "repo": "repo-01",
+       "state": "merged"
+      },
+      {
+       "merged_at": "",
+       "number": 2433,
+       "repo": "repo-02",
+       "state": "merged"
+      },
+      {
+       "merged_at": "",
+       "number": 2157,
+       "repo": "repo-02",
+       "state": "open"
+      }
+     ],
+     "state_history": [
+      {
+       "actor_id": "person-1",
+       "at": "2026-12-17T15:55:08.415000+00:00",
+       "from_type": "backlog",
+       "to_type": "started"
+      },
+      {
+       "actor_id": "person-1",
+       "at": "2026-12-19T21:36:24.288000+00:00",
+       "from_type": "started",
+       "to_type": "completed"
+      }
+     ]
+    },
+    "kind": "flip_decision",
+    "runtime_proof": {
+     "change_merged": true,
+     "change_sha": "rev-01",
+     "receipts": [],
+     "ticket_id": "OMN-27787"
+    },
+    "ticket_id": "OMN-27787",
+    "total_checks": 5,
+    "verified_count": 2
+   },
+   "ticket": "OMN-27787"
+  },
+  {
+   "closer": {
+    "action": "comment_missing",
+    "asked": false
+   },
+   "containment": [],
+   "expected": {
+    "action": "held-gap",
+    "unmet": [
+     "ac:unbound",
+     "checks:tally",
+     "behavior:none",
+     "proof:merged-not-yet-proven-running"
+    ]
+   },
+   "finished": false,
+   "request": {
+    "all_prs_merged": true,
+    "criteria": [
+     "AC1",
+     "AC2"
+    ],
+    "date": "2026-12-25",
+    "guard_facts": {
+     "attachment_urls": [
+      "https://github.com/OmniNode-ai/repo-06/pull/2006"
+     ],
+     "children": [],
+     "closer_actor_id": "closer",
+     "description": "",
+     "excluded_ticket_ids": [],
+     "pull_requests": [
+      {
+       "merged_at": "",
+       "number": 2006,
+       "repo": "repo-06",
+       "state": "merged"
+      }
+     ],
+     "state_history": []
+    },
+    "kind": "flip_decision",
+    "runtime_proof": {
+     "change_merged": true,
+     "change_sha": "rev-05",
+     "receipts": [],
+     "ticket_id": "OMN-27968"
+    },
+    "ticket_id": "OMN-27968",
+    "total_checks": 1
+   },
+   "ticket": "OMN-27968"
+  }
+ ]
+}
