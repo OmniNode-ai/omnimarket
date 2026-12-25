@@ -121,6 +121,7 @@ from .command_drainer_watch import CommandDrainerWatchProbe
 from .decision_pin import DECISION_PIN, pin_row, pin_summary, read_decision_pin
 from .drainer_watch import DrainerWatchProbe
 from .failed_delivery import FAILED_DELIVERY, DeliveryReader, raise_failed_deliveries
+from .hook_events_database import resolve_hook_events_command
 from .host_conditions import (
     DAILY_BACKUP,
     FAILED_UNITS,
@@ -1606,6 +1607,11 @@ class HandlerSilentFailureAlarm:
                 {},
                 "ONEX_HOOK_EVENTS_COMMAND is not set; the host timer has no way to read the table",
             )
+        command, problem = resolve_hook_events_command(
+            command, self._options.hook_events_database_file
+        )
+        if problem:
+            return {}, problem
         try:
             done = subprocess.run(
                 list(command),

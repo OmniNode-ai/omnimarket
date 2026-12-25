@@ -83,6 +83,11 @@ requirements:
     acceptance:
       - id: "AC14"
         statement: "AC14: the writer declares onex_projection_single_loop_database, and twelve records admitted through the runtime's per-handler admission rule reach the writer as one batch insert; both tests fail against the merge-base writer, which the rule admits one message at a time -- falsifier: uv run pytest tests/test_omn19513_claude_hook_events_runtime_admission.py -q --no-cov"
+  - id: "req-alarm-reads-declared-hook-database"
+    statement: "The silent-failure alarm reads the hook-event database the deployment declares, at each tick, so a database move leaves no installed copy of the old address."
+    acceptance:
+      - id: "AC15"
+        statement: "AC15: a declaration naming the current database with fresh rows raises no quiet host, a silent host in it is raised, a declaration that did not move raises every host, and an unusable declaration is unread -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_hook_events_declared_database_omn19513.py -q --no-cov fails against the pre-change options model"
 evidence_requirements:
   - kind: "tests"
     description: "AC1 and AC2: registry passthrough and the raw-value wire model, plus the projection and emit-effect suites over the converted fixtures."
@@ -287,3 +292,10 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-19513 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_omn19513_claude_hook_events_runtime_admission.py tests/test_omn19513_claude_hook_events_batch.py -q --no-cov"
         cwd: "."
+  - id: "dod-omn19513-ac15-alarm-reads-declared-database"
+    description: "AC15: the alarm fills its database read from the declaration at each tick and still raises a silent host."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_hook_events_declared_database_omn19513.py -q --no-cov"
+    binds_ac: ["AC15"]

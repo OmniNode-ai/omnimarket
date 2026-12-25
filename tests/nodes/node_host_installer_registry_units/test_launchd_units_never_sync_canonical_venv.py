@@ -71,8 +71,8 @@ def test_a_launchd_unit_running_uv_run_renders_no_sync(
             unit=unit,
             mode="install",
             appender_root=str(tmp_path / "appender"),
-            hook_events_psql="psql-under-test -d events",
             host_table_path=str(tmp_path / "hosts.yaml"),
+            hook_events_database_file=str(tmp_path / "declared/overlay.yaml"),
             path_overrides={
                 name: "h200"
                 if name == "LAB_WORK_HOST_NAME"
