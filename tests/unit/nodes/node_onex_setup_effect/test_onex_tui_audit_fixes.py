@@ -63,15 +63,14 @@ async def test_an_unmeasured_cost_is_not_shown_as_free(
     log, last_run = await _finished(metrics)
     assert "$0.0000" not in log
     assert "not measured" in log
-    assert "$0.0000" not in last_run
-    assert "not measured" in last_run
+    # Amended 2026-12-24 (OMN-26620 AC219): the bottom line says no cost any more.
+    assert "$" not in last_run
 
 
 async def test_a_measured_cost_is_shown() -> None:
     """U1: a priced run keeps its figure, a measured zero too."""
-    log, last_run = await _finished({"cost_usd": 0.0042, "cost_measured": True})
+    log, _ = await _finished({"cost_usd": 0.0042, "cost_measured": True})
     assert "$0.0042" in log
-    assert "$0.0042" in last_run
     log, _ = await _finished({"cost_usd": 0.0, "cost_measured": True})
     assert "$0.0000" in log
 

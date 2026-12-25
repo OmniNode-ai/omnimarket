@@ -1,0 +1,74 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Unworked Repair Line Compute (OMN-28126 AC8)
+#
+# The landing controller tells the orchestrator by ledger MSG that a handed-off change has no fix worker, and that MSG
+# makes no queue line. This node reads those rows and the watcher's records and answers the repair lines to declare.
+# Pure: the lane fill tick reads the sources and stores the lines.
+name: "node_unworked_repair_line_compute"
+contract_name: "node_unworked_repair_line_compute"
+node_name: "node_unworked_repair_line_compute"
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version: "0.1.0"
+node_type: "COMPUTE_GENERIC"
+lifecycle: experimental
+runtime_profiles: []
+description: >-
+  Reads the landing controller's UNWORKED notices and answers one repair line per change and head, naming the refusing
+  check, for the reasons this contract lists. A draft, a held change, a moved head and a change and head the queue
+  already names give no line.
+input_model:
+  name: "ModelUnworkedRepairPlanRequest"
+  module: "omnimarket.models.unworked_repair.model_unworked_repair"
+  description: "Ledger rows, watcher records, ticket facts, the queue's lane names and the settings."
+output_model:
+  name: "ModelUnworkedRepairPlan"
+  module: "omnimarket.models.unworked_repair.model_unworked_repair"
+  description: "The repair lines to declare and the noticed changes that give none, counted by reason."
+handler:
+  module: "omnimarket.nodes.node_unworked_repair_line_compute.handlers.handler_unworked_repair_line"
+  class: "HandlerUnworkedRepairLine"
+  input_model: "omnimarket.models.unworked_repair.model_unworked_repair.ModelUnworkedRepairPlanRequest"
+  output_model: "omnimarket.models.unworked_repair.model_unworked_repair.ModelUnworkedRepairPlan"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_unworked_repair_line_compute.handlers.handler_unworked_repair_line:HandlerUnworkedRepairLine"
+  handlers:
+    - operation: "plan_unworked_repair_lines"
+      handler:
+        name: "HandlerUnworkedRepairLine"
+        module: "omnimarket.nodes.node_unworked_repair_line_compute.handlers.handler_unworked_repair_line"
+# Which notices get a repair line. The other reasons the controller writes (a paused goal among them) get none.
+unworked_repair:
+  notice_sender: landing-controller
+  notice_gate: UNWORKED
+  reasons: [external_blocker, no_worker_can_fix, not_dispatched, conflicting]
+  conflict_reason: conflicting
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: "Direct Python invocation by the lane fill tick's floor step."
+  callers:
+    - path: src/omnimarket/nodes/node_lane_fill_tick_effect/runtime_open_change_backfill.py
+descriptor:
+  node_archetype: compute
+  purity: pure
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 2000
+replay:
+  requires_validator_version: true
+  timestamp_authority: ingest_sequence
+  deterministic: true
+metadata:
+  ticket: OMN-28126
+  transport_type: local
+  description: "Pure choice of repair lines for unworked handed-off changes."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-25"
+  tags: ['compute', 'unworked-repair', 'pure']

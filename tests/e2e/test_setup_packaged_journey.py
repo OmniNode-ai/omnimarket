@@ -78,6 +78,7 @@ from omnimarket.nodes.node_release_candidate_verify_effect.models.model_release_
 from omnimarket.nodes.node_release_candidate_verify_effect.models.model_release_candidate_verify_result import (
     ModelReleaseCandidateFinding,
 )
+from tests.ci.test_omninode_onex_installer_reinstall_omn25070 import UV_ENVIRONMENT
 from tests.onex_cli import ONEX_ARGV
 
 pytestmark = pytest.mark.e2e
@@ -1845,6 +1846,10 @@ def test_one_package_uv_and_pipx(tmp_path: Path) -> None:
 # own line edited; GITHUB_PATH ignored; an older, equal or failed install not
 # shown as the approved screen; uv's reason hidden; technical detail missing
 # from ~/.onex/install.log or missing from --verbose.
+#
+# Amended 2026-12-24 (OMN-26620 AC228): uv prepares the new onex in a folder of its
+# own, so the stand-in makes a whole environment where it is told to. The bar shows
+# what is done and no longer moves by the clock: the time beside it does.
 # --------------------------------------------------------------------------
 
 _A6_REQUEST_FILE = (
@@ -1878,10 +1883,10 @@ case "$1 $2" in
     "tool dir")
         if [ "$3" = "--bin" ]; then echo "$FAKE_BIN"; else echo "$FAKE_TOOLS"; fi
         ;;
-    "tool list") cat "$FAKE_STATE/list" 2>/dev/null ;;
+    "tool list") cat "$FAKE_TOOLS/omninode-onex/list" 2>/dev/null ;;
     "tool uninstall")
         echo "$*" >> "$FAKE_STATE/uninstalls"
-        rm -f "$FAKE_STATE/list" "$FAKE_BIN/onex"
+        rm -rf "$FAKE_TOOLS/omninode-onex" "$FAKE_BIN/onex"
         ;;
     "tool install")
         echo "$*" >> "$FAKE_STATE/installs"
@@ -1896,9 +1901,7 @@ case "$1 $2" in
         echo " + omnibase-core==0.47.90" >&2
         echo " + omnimarket==0.4.340" >&2
         echo " + omninode-onex==$version" >&2
-        printf 'omninode-onex v%s\n- onex\n' "$version" > "$FAKE_STATE/list"
-        sed "s/@V@/$version/" "$FAKE_STATE/onex.template" > "$FAKE_BIN/onex"
-        chmod 755 "$FAKE_BIN/onex"
+        "$FAKE_STATE/environment" "$version" "$UV_TOOL_DIR/omninode-onex" "$UV_TOOL_BIN_DIR" onex
         ;;
 esac
 """
@@ -2009,6 +2012,7 @@ class _A6Machine:
         self.index_json = index / "json"
         self.publish(latest)
         (self.state / "onex.template").write_text(_A6_FAKE_ONEX)
+        self.stub("environment", UV_ENVIRONMENT, self.state)
         if uv_on_path:
             self.stub("uv", _A6_FAKE_UV)
         package = root / "fakecore" / "omnibase_core"
@@ -2016,13 +2020,8 @@ class _A6Machine:
         (package / "__init__.py").write_text("")
         (package / "cli" / "__init__.py").write_text("")
         (package / "cli" / "cli_commands.py").write_text(_A6_FAKE_CORE)
-        python = root / "tool-envs" / "omninode-onex" / "bin" / "python"
-        python.parent.mkdir(parents=True)
-        python.write_text(
-            "#!/bin/sh\n"
-            f"PYTHONPATH='{root / 'fakecore'}' exec '{sys.executable}' \"$@\"\n"
-        )
-        python.chmod(0o755)
+        python = f"PYTHONPATH='{root / 'fakecore'}' exec '{sys.executable}' \"$@\"\n"
+        self.stub("python", f"#!/bin/sh\n{python}", self.state)
         self.env = {
             "HOME": str(self.home),
             "PATH": f"{self.stubs}:{tools}",
@@ -2047,8 +2046,12 @@ class _A6Machine:
         return path
 
     def preinstall(self, version: str) -> None:
-        (self.state / "list").write_text(f"omninode-onex v{version}\n- onex\n")
-        self.stub("onex", _A6_FAKE_ONEX.replace("@V@", version), self.bin)
+        place = Path(self.env["FAKE_TOOLS"]) / "omninode-onex"
+        subprocess.run(
+            [self.state / "environment", version, place, self.bin, "onex"],
+            env=self.env,
+            check=True,
+        )
 
     def installs(self) -> list[str]:
         path = self.state / "installs"
@@ -2184,26 +2187,28 @@ def test_installer_no_github_download(tmp_path: Path) -> None:
 
 
 def test_installer_bar_keeps_moving(tmp_path: Path) -> None:
-    """AC27: while uv is quiet for 12 s, the bar still moves at least every 5 s,
-    never goes backwards, and shows 100% only after the install has finished."""
+    """AC27: while uv is quiet for 12 s, the time beside the bar still goes on at least
+    every 5 s, the bar never goes backwards, and it shows 100% only after the install
+    has finished."""
     machine = _A6Machine(tmp_path)
     machine.env["FAKE_INSTALL_SLEEP"] = "12"
     code, raw, chunks = machine.run_in_terminal()
     assert code == 0, raw
-    seen: list[tuple[float, int]] = []
+    seen: list[tuple[float, tuple[int, str]]] = []
     for when, text in chunks:
-        for found in re.findall(
-            r"(\d{1,3})%", re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text)
+        for percent, waited in re.findall(
+            r"(\d{1,3})%(?:[^\r\n%]*?(\d+:\d\d))?",
+            re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text),
         ):
-            if not seen or seen[-1][1] != int(found):
-                seen.append((when, int(found)))
-    percents = [value for _, value in seen]
+            if not seen or seen[-1][1] != (int(percent), waited):
+                seen.append((when, (int(percent), waited)))
+    percents = [value for value, _ in itertools.groupby(done for _, (done, _) in seen)]
     assert percents == sorted(percents), percents
     assert percents[-1] == 100, percents
     assert percents.count(100) == 1, percents
     times = [when for when, _ in seen]
     gaps = [later - earlier for earlier, later in itertools.pairwise(times)]
-    assert max(gaps) <= 5.0, (gaps, percents)
+    assert max(gaps) <= 5.0, (gaps, seen)
     assert times[-1] - times[0] >= 12.0, (times, percents)
 
 
@@ -2544,6 +2549,7 @@ def test_installer_ctrl_c_changes_nothing(tmp_path: Path) -> None:
     script_file.write_text(machine.script)
     pid, master = pty.fork()
     if pid == 0:
+        signal.signal(signal.SIGINT, signal.SIG_DFL)  # a test run may ignore it
         fd = os.open(script_file, os.O_RDONLY)
         os.dup2(fd, 0)
         os.close(fd)
