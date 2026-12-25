@@ -4,6 +4,7 @@ title: Each open host drift item past its limit gets one owned fix lane
 summary: A new effect node reads the host drift checker's open items, renders each as the FRICTION row the alarm owner responder reads, and starts one lane per cause that no live lane covers, through the remote-lane runner. The runner path, the bounds, the actor and the paths are the node's overlay; the unit that runs it is declared in the registry units installer, so the dispatch command is no longer set by hand.
 delivers:
 - AC35
+- AC38
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -54,6 +55,11 @@ requirements:
   acceptance:
   - id: AC35
     statement: 'AC35: isolated: the pinned tree tick run with --check names in its receipt each branch installed unit and whether its change has merged, and re-renders nothing -- falsifier: uv run --frozen pytest tests/test_host_reconcile_pinned_trees.py -k check_receipt_names_unit_and_merged -q --no-cov -n 0 fails when the receipt row carries no merged value or check mode re-renders'
+- id: req-omn24239-history-import-carried-rows
+  statement: A host that holds the ledger files can hand their rows to the store with no file on the runtime.
+  acceptance:
+  - id: AC38
+    statement: 'AC38: isolated: the history import node splits a planned history into one request per window and applies a request that carries its rows with no file present, and a request naming both or neither source is refused -- falsifier: uv run pytest tests/nodes/node_work_ledger_history_import_effect -q -k "carried_plan or one_source" fails at the merge base and passes on the change'
 evidence_requirements:
 - kind: tests
   description: The tests of the owner dispatch node and of its installer unit pass.
@@ -276,4 +282,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/test_host_reconcile_pinned_trees.py -k check_receipt_names_unit_and_merged -q --no-cov -n 0 -p no:cacheprovider
+    cwd: .
+- id: dod-omn24239-history-import-carried-rows
+  description: A split request applies after the source file is removed and a request names exactly one source of rows.
+  source: manual
+  binds_ac:
+  - AC38
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_work_ledger_history_import_effect -q --no-cov -n 0 -p no:cacheprovider -k "carried_plan or one_source"
     cwd: .

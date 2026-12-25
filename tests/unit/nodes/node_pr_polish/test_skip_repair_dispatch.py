@@ -70,7 +70,7 @@ class TestSkipRepairDispatch:
         assert completed.dispatch_execution_result_path == ""
         assert completed.delegation_payloads_path == ""
         assert (
-            "onex.cmd.omnimarket.delegation-request.v1"
+            "onex.cmd.omnibase-infra.delegation-request.v1"
             in Path(workflow_runner.__file__)
             .parent.joinpath("contract.yaml")
             .read_text()
