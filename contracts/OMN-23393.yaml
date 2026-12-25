@@ -46,13 +46,13 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/unit/contracts/test_landing_act_inventory.py -q --no-cov -p no:randomly
     cwd: .
 - id: dod-omn23393-act-inventory-recorded-ticks
-  description: Runs the act inventory test alone. It fails when a kind of action the recorded controller ticks performed is covered by no inventory row, or when a row's recorded count differs from the recorded ticks. Its two known-bad cases drop the merge row and change its count, and each must be reported.
+  description: Runs the two recorded-tick matching tests of the act inventory and their two known-bad cases. It fails when a kind of action the recorded controller ticks performed is covered by no inventory row, or when a row's recorded count differs from the recorded ticks. Its two known-bad cases drop the merge row and change its count, and each must be reported.
   source: manual
   binds_ac:
   - AC4
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/unit/contracts/test_landing_act_inventory.py -q --no-cov -p no:randomly
+    check_value: uv run --frozen pytest tests/unit/contracts/test_landing_act_inventory.py::test_landing_act_inventory_covers_every_recorded_kind tests/unit/contracts/test_landing_act_inventory.py::test_landing_act_inventory_recorded_counts_match_the_ticks tests/unit/contracts/test_landing_act_inventory.py::test_a_dropped_row_leaves_a_recorded_kind_uncovered tests/unit/contracts/test_landing_act_inventory.py::test_a_changed_recorded_count_is_reported -q --no-cov -p no:randomly
     cwd: .
 - id: dod-omn23393-integration-proof-lab
   description: Runs the landing workflow and inventory test at the pushed head on a lab host through the lab work runner. Hosted CI cannot reach the lab runner, so only the local Done gate runs this unbound item.
