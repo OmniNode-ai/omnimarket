@@ -15,7 +15,7 @@ import re
 import shlex
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -44,6 +44,11 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_already_met imp
     ModelAlreadyMetRequest,
     ModelAlreadyMetSettings,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
+    ModelLaneQueueLimits,
+)
+from omnimarket.nodes.node_lane_fill_tick_effect import runtime_fill_tick
+from tests.nodes.node_lane_fill_tick_effect.test_lane_fill_tick import _Lab, _settings
 
 pytestmark = pytest.mark.unit
 
@@ -651,3 +656,117 @@ def test_receipt_first_an_unknown_ledger_outcome_places_the_job(
     assert run.outcome == "placed"
     row = run.queue.row("q-a") or {}
     assert "reason" not in row
+
+
+class _Sender:
+    """One whole pass of the program that sends queued lines, ``runtime_fill_tick.main``, over the line ``q-a``.
+
+    The store, the running lanes, the runner, the lab command, the clone head and the ledger append are faked. The pass's
+    own config, its readers and its launch step are the ones that run.
+    """
+
+    def __init__(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        unit: _Unit,
+        *,
+        host: str = "lab-a",
+        with_clone_folder: bool = True,
+        brief: str = BRIEF,
+        now: datetime = NOW,
+        earlier: Mapping[str, str] | None = None,
+        documents: Mapping[str, dict[str, object]] | None = None,
+        environ: Mapping[str, str] | None = None,
+    ) -> None:
+        self.unit = unit
+        self.rows: list[str] = []
+        self.heads: list[str] = []
+        self.clones = tmp_path / "clones"
+        self.clones.mkdir()
+        lab = _Lab(tmp_path, running=29)
+        lab.store = InMemoryFloorStateStore()
+        lab.queue = HandlerFloorFillWorkQueue(
+            store=lab.store, now=lambda: now, lease_ttl_seconds=600
+        )
+        for lane, document in (earlier or {}).items():
+            lab.queue.enqueue_documents({lane: document})
+            assert lab.queue.lease(lane, "before")
+            assert lab.queue.complete(lane, "before")
+        flat = brief.replace("\n", "\\n")
+        lab.queue.enqueue_documents(
+            {"q-a": f"q-a\t{TICKET}\tomnimarket\tlab\t-\t{flat}\tsonnet"}
+        )
+        lab.queue.put_document(fill.SETTINGS_KEY, _settings().model_dump_json())
+        self.lab = lab
+        store = InMemoryOverlayStore()
+        monkeypatch.setattr(
+            customer_path_settings, "declared_store_from_inputs", lambda *_: store
+        )
+        _write(store, "lane_queue_read_first", {"host": host})
+        _write(store, "rsd_version", {"split_enabled": True})
+        for overlay, document in (documents or {}).items():
+            _write(store, overlay, document)
+        monkeypatch.setattr(
+            fill,
+            "read_queue_limits",
+            lambda *_, **__: ModelLaneQueueLimits(max_parallel=1),
+        )
+        monkeypatch.setattr(fill, "clone_head", self._head)
+        monkeypatch.setattr(fill, "run_unit", unit)
+        monkeypatch.setattr(fill, "ledger_appender", lambda *_: self._append)
+        given = dict(environ or {})
+        if with_clone_folder:
+            given["OMNI_HOME"] = str(self.clones)
+        self.code = runtime_fill_tick.main(
+            [
+                "--state-dir",
+                str(lab.state),
+                "--plans-today-dir",
+                str(lab.plans),
+                "--min-lanes",
+                "30",
+                "--max-lanes",
+                "40",
+            ],
+            store=lab.store,
+            environ=given,
+            read_lanes=lambda since, until: self._lanes(since, until, earlier or {}),
+            settle_lanes=lab._settle_lanes,
+            make_placer=lab._make_placer,
+            now=lambda: now,
+        )
+
+    def _lanes(
+        self, since: datetime, until: datetime, earlier: Mapping[str, str]
+    ) -> fill.ModelLaneRows:
+        """The running lanes, and the earlier jobs' lanes as claimed, so their done lines are not sent again."""
+        rows = self.lab._read_lanes(since, until)
+        return rows._replace(claimed=rows.claimed | frozenset(earlier))
+
+    def _head(self, registry_root: str, _repo: str, _limit: int) -> str:
+        self.heads.append(registry_root)
+        return HEAD
+
+    def _append(self, rows: str, _request_id: str) -> str:
+        self.rows.extend(rows.splitlines())
+        return ""
+
+    def state(self) -> str:
+        return str((self.lab.queue.row("q-a") or {}).get("state"))
+
+
+def test_nothing_changed_starts_no_job_through_the_sender(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sent = _Sender(monkeypatch, tmp_path, _Unit((0, NOTHING_CHANGED)))
+    assert sent.code == 0
+    assert sent.lab.sent == []
+    assert sent.state() == "done"
+    (row,) = [r for r in sent.rows if "state=already-met" in r]
+    assert f"lane=q-a | state=already-met | ticket={TICKET}" in row
+    (argv,) = sent.unit.sent
+    # The reading runs under the running interpreter and reads the clones under OMNI_HOME, not the state directory.
+    assert argv[0] == sys.executable
+    assert argv[argv.index("--omnibase-path") + 1] == str(sent.clones)
+    assert sent.heads == [str(sent.clones)]
