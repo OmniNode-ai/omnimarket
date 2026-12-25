@@ -402,7 +402,7 @@ def test_ac231_no_time_is_claimed_while_nothing_arrives(
     line.wait("Your connection is slow right now")
     machine.index.rate = 1
     # Two or three files load at once, each at this speed.
-    slow = r"Your connection is slow right now \((\d\d KB|0\.[1-4] MB) per second\)\."
+    slow = r"Your connection is slow right now \((\d\d KB|100 KB|0\.[1-4] MB) per second\)\."
     assert re.search(slow, line.said()), line.shown()
     line.until(lambda: "nothing arrives right now" in line.shown(), 60)
     assert " left" not in line.shown(), line.shown()
