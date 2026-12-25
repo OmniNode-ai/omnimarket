@@ -73,7 +73,7 @@ class BusCodeJobEventPublisher:
             )
 
     def publish(self, topic: str, event: ModelCodeJobPlanned) -> None:
-        with ThreadPoolExecutor(max_workers=1) as pool:
+        with ThreadPoolExecutor() as pool:  # one submission starts one thread
             pool.submit(
                 asyncio.run,
                 asyncio.wait_for(self._publish(topic, event), timeout=self._timeout_s),
