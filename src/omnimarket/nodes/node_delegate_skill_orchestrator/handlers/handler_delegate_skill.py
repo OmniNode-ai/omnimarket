@@ -18,6 +18,7 @@ import math
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any, Literal, Protocol, TypedDict
 from uuid import UUID
 
@@ -147,8 +148,10 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_prompt_size_
     load_prompt_size_bound,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_delegation_claim import (
+    ModelDelegationClaimOutcome,
     ProtocolDelegationCorrelationGuardPort,
     ProtocolDelegationIdempotencyPort,
+    claim_store_call,
     request_input_identity,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_harness_delegation_dispatch import (
@@ -2071,6 +2074,11 @@ class HandlerDelegateSkill:
                 terminal_failure_cause=(
                     EnumDelegationTerminalFailureCause.RUNTIME_SHUTDOWN
                 ),
+                # OMN-18925: a run stopped after routing names what it ran on.
+                model_name=str(
+                    (progress.in_flight_attempt or {}).get("model_id") or ""
+                ),
+                provider=progress.in_flight_endpoint_ref or "",
                 queue_wait_ms=queue_wait_ms,
                 execution_duration_ms=_elapsed_ms(picked_up_monotonic),
                 budget_evidence=budget_evidence,
@@ -2201,28 +2209,35 @@ class HandlerDelegateSkill:
         # command that holds it with different content is refused before any
         # dispatch, so no earlier completion on the shared correlation can
         # answer this one. A true replay carries the same input and runs.
-        if isinstance(port, ProtocolDelegationCorrelationGuardPort):
-            other = port.conflicting_delivery(
+        context = _request_reap_context(request)
+
+        def check_and_claim() -> UUID | ModelDelegationClaimOutcome:
+            # OMN-28298: one step under the store lock, so two commands on one
+            # correlation cannot both pass the check before either claims.
+            if isinstance(port, ProtocolDelegationCorrelationGuardPort):
+                other = port.conflicting_delivery(
+                    delivery_id=delivery_id,
+                    correlation_id=request.correlation_id,
+                    input_identity=request_input_identity(request),
+                )
+                if other is not None:
+                    return other
+            return port.claim(
                 delivery_id=delivery_id,
                 correlation_id=request.correlation_id,
-                input_identity=request_input_identity(request),
+                reap_context=context,
             )
-            if other is not None:
-                return _refused_reuse(
-                    request,
-                    delivery_id,
-                    "correlation_reused_by_different_command: "
-                    f"command_id={other} holds this correlation with "
-                    "different content, so no rung was run; issue the "
-                    "command on a new correlation_id",
-                )
 
-        context = _request_reap_context(request)
-        outcome = port.claim(
-            delivery_id=delivery_id,
-            correlation_id=request.correlation_id,
-            reap_context=context,
-        )
+        outcome, cancelled = await claim_store_call(check_and_claim)
+        if isinstance(outcome, UUID):
+            return _refused_reuse(
+                request,
+                delivery_id,
+                "correlation_reused_by_different_command: "
+                f"command_id={outcome} holds this correlation with "
+                "different content, so no rung was run; issue the "
+                "command on a new correlation_id",
+            )
         # OMN-27774: the delivery id is the replay key, so it must not answer
         # different content. The first command keeps its terminal slot.
         if outcome.content_conflict:
@@ -2249,13 +2264,19 @@ class HandlerDelegateSkill:
             # terminal, or the reaper's, answer the command.
             return None
 
+        if cancelled:
+            # The shutdown landed during the claim: deliver it to the dispatch,
+            # which answers the command with its shutdown terminal (OMN-20117).
+            current = asyncio.current_task()
+            if current is not None:
+                current.cancel()
         terminal = await self._dispatch_and_build_terminal(request)
-        terminal_outcome = port.record_terminal(
-            delivery_id=delivery_id,
-            terminal={
-                "cls": type(terminal).__name__,
-                "data": terminal.model_dump(mode="json"),
-            },
+        record: dict[str, object] = {
+            "cls": type(terminal).__name__,
+            "data": terminal.model_dump(mode="json"),
+        }
+        terminal_outcome, _ = await claim_store_call(
+            partial(port.record_terminal, delivery_id=delivery_id, terminal=record)
         )
         if not terminal_outcome.won:
             # The reaper (or another worker) already holds this command's one

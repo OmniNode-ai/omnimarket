@@ -447,9 +447,6 @@ records:
   - record: node_item_owner_dispatch_effect
     read_by: nodes/node_item_owner_dispatch_effect/overlay.py
     decides: no-row-yet
-  - record: node_job_log_filler_effect
-    read_by: nodes/node_job_log_filler_effect/handlers/adapter_red_facts.py
-    decides: no-row-yet
   - record: node_job_start_source_effect
     read_by: nodes/node_job_start_source_effect/overlay.py
     decides: no-row-yet
