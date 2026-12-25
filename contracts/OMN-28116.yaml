@@ -8,7 +8,7 @@ summary: >-
   and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
   stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
   submit-command criteria are the manifest change's, not this one's.
-delivers: ["AC23"]
+delivers: ["AC25"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -81,6 +81,11 @@ requirements:
     acceptance:
       - id: "AC23"
         statement: "AC23: the fill pass's ledger snapshot read takes under the time the placement settings give it -- falsifier: uv run pytest tests/nodes/node_work_ledger_host_mirror_effect/test_snapshot_read_time_omn28116.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac25"
+    statement: "a held line carries why it is held and when the hold ends, and is leased once that time has passed"
+    acceptance:
+      - id: "AC25"
+        statement: "AC25: a line stored held carries the reason it is held and the time the hold ends: queue-load --held refuses without both, queue-read --reasons prints them, and once that time has passed the line is leased like any waiting line with no hand step -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_held_line_reason_until_omn28116.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -246,4 +251,24 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_work_ledger_host_mirror_effect/test_snapshot_read_time_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac25-held-line"
+    description: >-
+      queue-load --held refuses without a reason and a time with a UTC offset and stores nothing, queue-read --reasons
+      prints both, and the line is leased once the time has passed. All eleven cases fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC25"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_held_line_reason_until_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac25-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the held-line test file runs through the lab work unit.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac25 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_held_line_reason_until_omn28116.py -q --no-cov -p no:randomly"
         cwd: "."
