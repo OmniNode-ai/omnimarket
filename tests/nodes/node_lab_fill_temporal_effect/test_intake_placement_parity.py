@@ -163,7 +163,7 @@ def _world(root: Path) -> Path:
     return state
 
 
-def _normalise(request: dict) -> dict:  # type: ignore[type-arg]
+def _normalise(request: dict[str, Any]) -> dict[str, Any]:
     """The request without folders, commit ids and clock times; the replaying program runs this same source."""
     out = dict(request)
     for name in ("roots", "state_age_s", "as_of"):

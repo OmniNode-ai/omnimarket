@@ -126,6 +126,11 @@ inputs:
     description: "Seconds one ticket's read may take in a read_batch before that ticket is marked unread"
     required: false
     default: 30.0
+  max_age_s:
+    type: float
+    description: "read and read_batch: above zero, a kept copy no older than this answers with no Linear request, up to the settings store's ceiling"
+    required: false
+    default: 0
   readback_attempts:
     type: int
     description: "transition to a completed state: reads of the new state and history before the write is unconfirmed"

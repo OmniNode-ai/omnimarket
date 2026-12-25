@@ -210,6 +210,10 @@ class ModelTicketOutcome(BaseModel):
         default=None,
         description="Error class of a refused or failed integration-rows read; the verdict rests on the other bases.",
     )
+    unread_reason: str | None = Field(
+        default=None,
+        description="Why the ticket was not read; it is not judged, nothing is written, and the next run takes it first.",
+    )
 
 
 class ModelSprintCloserPlan(BaseModel):
@@ -251,5 +255,5 @@ class ModelSprintCloserRunResult(BaseModel):
     outcomes: tuple[ModelTicketOutcome, ...] = ()
     not_reached: tuple[str, ...] = Field(
         default=(),
-        description="Tickets no batch started before the run budget ran out; the next run reads them first.",
+        description="Tickets no batch started before the run budget ran out; the next run reads them after the unread ones.",
     )

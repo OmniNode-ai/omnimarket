@@ -100,6 +100,16 @@ local_servers:
     context_fields: [max_model_len, meta.n_ctx]
     # owned_by -> the server's name, shown beside the provider.
     owners: {vllm: vLLM, llamacpp: llama.cpp}
+  # OMN-23885: how routing asks a server how large a request it takes. A server
+  # with places (llama.cpp slots) states one place's window at per_place;
+  # otherwise context_fields above is read. token_counts are tried in order and
+  # take the chat messages. A reading is remembered for remember_seconds.
+  served_window:
+    remember_seconds: 60
+    per_place: {path: /props, field: default_generation_settings.n_ctx}
+    token_counts:
+      - {path: /tokenize, field: count}
+      - {path: /v1/messages/count_tokens, field: input_tokens}
   # A server that states its capabilities on a page of its own: GET <base><path>
   # once; each dotted field that is true or false sets that capability.
   server_props:

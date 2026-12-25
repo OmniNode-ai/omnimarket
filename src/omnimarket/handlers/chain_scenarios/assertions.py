@@ -87,11 +87,24 @@ def assert_scenario(
                 _C.EVENT_FIELDS,
                 f"{seen.topic}: payload {dict(seen.payload)} lacks {dict(want.fields)}",
             )
-    for index, seen in enumerate(run.events):
-        if seen.correlation_id != run.correlation_id:
+    for index, (seen, want) in enumerate(
+        zip(run.events, case.expected_events, strict=True)
+    ):
+        where = f"event {index} on {seen.topic}"
+        carried = seen.correlation_id
+        if seen.payload_correlation_id is not None:
+            # A node's own id is one the case states; unstated, it is the chain's.
+            own = str(want.fields.get("correlation_id", run.correlation_id))
+            if seen.payload_correlation_id != own:
+                raise ChainScenarioAssertionError(
+                    _C.CORRELATION,
+                    f"{where} states {seen.payload_correlation_id}, expected {own}",
+                )
+            carried = seen.envelope_correlation_id or run.correlation_id
+        if carried != run.correlation_id:
             raise ChainScenarioAssertionError(
                 _C.CORRELATION,
-                f"event {index} on {seen.topic} carries {seen.correlation_id}, expected {run.correlation_id}",
+                f"{where} carries {carried}, expected {run.correlation_id}",
             )
     last = run.events[-1]
     if case.kind is EnumChainScenarioKind.GOLDEN:
@@ -115,10 +128,12 @@ def _golden(
     case: ModelChainScenarioCase,
     scenario: ModelChainScenarioSubcontract,
 ) -> None:
-    if run.events[-1].topic != scenario.success_topic:
+    last = run.events[-1].topic
+    if last != scenario.success_topic and last not in run.command_topics:
         raise ChainScenarioAssertionError(
             _C.EVENT_ORDER,
-            f"the chain ends on {run.events[-1].topic}, not the success event {scenario.success_topic}",
+            f"the chain ends on {last}, not the success event "
+            f"{scenario.success_topic} or a command the contract publishes",
         )
     for seen in run.events:
         if seen.failure is not None:

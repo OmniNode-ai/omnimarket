@@ -1,0 +1,10 @@
+# AC4 reading, dev lane: owner MSG rows the reading writer appended, cells taken unchanged from the rolling ledger.
+# Ledger copy taken 2026-12-25T08:14:54Z; rows selected 2026-12-25T08:20:25Z.
+# Each window: the lines of that UTC hour matching '| MSG | from=reading-writer ', counted with grep -c by to= cell.
+#   2026-12-24T17: to=orchestrator-31d9-swarm 1, to=orchestrator 0
+#   2026-12-24T18: to=orchestrator-31d9-swarm 1, to=orchestrator 0
+# The last row, from before the fix, is the control: the count of to=orchestrator can be non-zero.
+# Only the stamp, type, from, to, ticket, piece, key and req cells are kept; the other cells and the text are left out.
+2026-12-24T17:17:41Z | MSG | from=reading-writer | to=orchestrator-31d9-swarm | ticket=OMN-23588 | piece=9 | key=piece-9-snapshot-stale-newest-20261224t132816z-over-900s | req=7f8e61a3-359a-52b0-b98a-e0dd3cba03eb
+2026-12-24T18:19:31Z | MSG | from=reading-writer | to=orchestrator-31d9-swarm | ticket=OMN-23588 | piece=2 | key=piece-2-source-fail-canary-source-fail-host-table-copies | req=18e27737-338b-5058-909a-031b91e49e76
+2026-12-16T18:18:33Z | MSG | from=reading-writer | to=orchestrator | ticket=OMN-23588 | piece=6 | key=piece-6-stale-source-parity-no-row-in-129600s | req=36ca507c-db96-5c23-ba8a-9a0eedfc38fe
