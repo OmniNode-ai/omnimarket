@@ -25,6 +25,7 @@ Failure modes, listed before the code:
       waits for that task and nobody knows why.
   E14 Tab goes on with the commands of the old onex.
   E15 a repair leaves a damaged file where it is, for the versions are the same.
+  E16 the new onex needs long for its first start, and the time stands still meanwhile.
 """
 
 from __future__ import annotations
@@ -98,13 +99,15 @@ def publish(
     unpacked: int = 0,
     parts: dict[str, str] = _PARTS,
     text: str = "",
+    starts_after: int = 0,
 ) -> None:
     """A version of onex with a part that changes, one that does not, and one that only
     another system needs."""
     index.add(
         "omnimarket", version, {**parts, "omnimarket/large.bin": os.urandom(_LARGE)}
     )
-    files = {"onex_program.py": f"def main():\n    print('onex {version}')\n"}
+    does = f"import time\ndef main():\n    time.sleep({starts_after})\n    print('onex {version}')\n"
+    files = {"onex_program.py": does}
     if listed:
         index.add("other-part", "1.0", {"other_part.py": ""})
         rows = [
@@ -453,6 +456,19 @@ def test_ac228_nothing_that_is_no_longer_true_stands_below_the_steps(
     assert "For more information" in line.shown()
     rows = [row for row in line.shown().splitlines() if row]
     assert [row for row in rows if not row.startswith(" ")] == [], line.shown()
+
+
+def test_ac228_the_time_goes_on_while_the_new_onex_starts_for_the_first_time(
+    machine: Machine, terminal: Callable[..., Terminal]
+) -> None:
+    """E16: a Mac looks at every new file then, which takes ten seconds and more."""
+    publish(machine.index, NEW, starts_after=6)
+    line = terminal()
+    line.wait("esc cancel")
+    line.press(ENTER)
+    row = re.compile(r"● +Put together and check +0:0[5-9]")
+    line.until(lambda: bool(row.search(line.shown())))
+    line.wait(f"onex {NEW} is installed.", 60)
 
 
 @pytest.mark.parametrize("width", [100, 60])

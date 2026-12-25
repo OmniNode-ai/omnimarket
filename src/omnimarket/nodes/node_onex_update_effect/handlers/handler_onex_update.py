@@ -589,8 +589,7 @@ class HandlerOnexUpdate:
                             command, plan, plan.exact, aside, report, stop
                         )
                 if not there:  # else another update has just put it there
-                    report.step(97, say("update_step_checking"))
-                    self._check(new, plan, stop)
+                    self._check(new, plan, report, stop)
                     placed = False
                     while not placed:
                         self._wait_for(go, report, look)
@@ -883,13 +882,23 @@ class HandlerOnexUpdate:
             )
 
     def _check(
-        self, new: Path, plan: ModelOnexUpdatePlan, stop: threading.Event | None
+        self,
+        new: Path,
+        plan: ModelOnexUpdatePlan,
+        report: _Report,
+        stop: threading.Event | None,
     ) -> None:
-        """Load every command of the onex in ``new`` with its own Python."""
+        """Load every command of the onex in ``new`` with its own Python. A Mac looks at
+        every new file then, and the time goes on meanwhile."""
+
+        def meanwhile() -> None:
+            report.step(97, say("update_step_checking"))
+
+        meanwhile()
         probe = [str(new / "bin" / "python"), "-P", "-c", COMMAND_LOAD_PROBE]
         with tempfile.TemporaryFile("w+", encoding="utf-8") as said:
             try:
-                broken = self._run(probe, said, plan, stop)
+                broken = self._run(probe, said, plan, stop, meanwhile=meanwhile)
             except OSError as error:
                 broken = 127
                 said.write(f"{type(error).__name__}: {error}\n")

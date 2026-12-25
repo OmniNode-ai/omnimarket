@@ -29,6 +29,8 @@ Failure modes, listed before the code:
       cannot be written, a launcher of another program, another installation that runs, sudo.
   V16 everything is loaded, and this same update runs in another window at that moment: the
       second one says that another installation runs, although it only has to wait.
+  V17 a Mac needs ten seconds and more for the first start of the new onex, and the time
+      stands still meanwhile.
 """
 
 from __future__ import annotations
@@ -513,6 +515,20 @@ def test_ac231_the_time_goes_on_while_the_second_onex_is_made(
     assert window.ended()
     assert window.failed is None
     said = [step.seconds for step in window.steps if step.percent == 95]
+    assert len(said) > 2, said
+
+
+def test_ac231_the_time_goes_on_while_the_new_onex_is_checked(
+    window: Window, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """V17."""
+    slowly = "import time; time.sleep(4)\n" + handler_onex_update.COMMAND_LOAD_PROBE
+    monkeypatch.setattr(handler_onex_update, "COMMAND_LOAD_PROBE", slowly)
+    window.go.set()
+    window.start()
+    assert window.ended()
+    assert window.failed is None
+    said = [step.seconds for step in window.steps if step.percent == 97]
     assert len(said) > 2, said
 
 

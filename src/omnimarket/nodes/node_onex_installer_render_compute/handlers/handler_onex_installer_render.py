@@ -629,6 +629,7 @@ run_with_bar() {
             fi
         else
             draw_bar "$from"
+            [ "$BY_LIST" = "0" ] || screen_running # the time of the step goes on
         fi
         ticks=$((ticks + 1))
         pause
