@@ -4,7 +4,7 @@ title: Delegation routing picks Qwen4-35B-A3B on the PC for real local tasks
 summary: First rung of OMN-26905 - the lab host row accepts extra serving ports beside model_port, so a host can declare :8112 beside :8111. The routing overlay rung that delivers AC1 to AC4 follows in a later change, which carries those bindings; this contract declares AC1 for the prerequisite item to bind and finishes none of AC1 to AC4.
 is_seam_ticket: false
 interface_change: false
-delivers: [AC5, AC6]
+delivers: [AC7]
 interfaces_touched: []
 requirements:
 - id: req-omn26905-routing-rung
@@ -16,6 +16,8 @@ requirements:
     statement: "AC5: a harness reply published before the waiting run's consumer group is assigned reaches the waiter, so a harness-pinned delegation does not hold its slot until the wait budget ends -- falsifier: with the reply written before the group is assigned, the waiter ends with status timeout"
   - id: AC6
     statement: "AC6: the harness reply read joins no consumer group and ends with its request whatever the outcome, so no group member is left on the broker -- falsifier: a harness-pinned delegation that completed, was refused or timed out leaves a consumer group or an open reply read"
+  - id: AC7
+    statement: "AC7: the local rung ruling tick that exits 2 says why in its log -- falsifier: uv run pytest tests -k local_rung_ruling_unreadable_says_why -q"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -101,4 +103,12 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/delegation/test_harness_reply_read_joins_no_group_omn26905.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26905-local-rung-tick-says-why
+  description: Every exit 2 of the local rung ruling tick writes one stderr line naming the input it could not read (the settings store's ruled local model, or the routing overlay's local rung), and a settings store read that raises is named with its exception type and message instead of being swallowed. The three tests fail at the merge base, where stderr is empty. It binds AC7 only.
+  source: manual
+  binds_ac: [AC7]
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_health_compute/test_local_rung_ruling_unreadable_says_why_omn26905.py -q --no-cov -n 0 -p no:randomly
     cwd: .
