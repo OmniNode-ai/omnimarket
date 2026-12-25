@@ -201,6 +201,12 @@ db_io:
       access: read
       role: tenant_routing_overlay
 
+# OMN-28334: where the machine keeps its copies of the settings store's records (str, a folder path). A process that
+# declares no store and names an overlay root holding delegation_routing reads the kept copy of that record here in place
+# of the root's file. How old a copy may be is its stale_after_s (int, seconds) in the machine's keep list record.
+delegation_routing:
+  store_snapshot_root: ~/.local/state/onex/overlay-store
+
 config:
   BIFROST_CONTRACT_PATH:
     description: "Path to the Bifrost delegation contract file."
