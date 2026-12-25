@@ -19,7 +19,6 @@ from omnimarket.models.floor_fill.model_start_criterion import (
     M0Verdict,
     ModelFloorStartCriterion,
 )
-from omnimarket.models.model_factory_floor_input import ItemState
 
 OVERLAY_KEYS = (
     "max_age_minutes",
@@ -276,6 +275,11 @@ class ModelFloorFillCandidatesResult(BaseModel):
 # The pill (`status_pill`) is deliberately not declared: the node cannot read what it does not model.
 
 
+# The item states the reader knows, declared apart from the publisher's ``ItemState`` on purpose: a state added there
+# must be handled here before the seam test passes. Until it is, the record reads FLOOR-UNREAD and nothing starts.
+RecordItemState = Literal["done", "integrating", "active", "prep", "wait", "stop"]
+
+
 class ModelRecordItem(BaseModel):
     """One task of a station in the floor record."""
 
@@ -283,7 +287,7 @@ class ModelRecordItem(BaseModel):
 
     id: str
     kind: str
-    state: ItemState
+    state: RecordItemState
     note: str = ""
     prs: tuple[str, ...] = ()
 

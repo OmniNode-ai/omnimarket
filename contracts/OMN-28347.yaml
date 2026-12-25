@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28347
+title: "A queued code job is told the commit and push checks that stop finished changes before its first edit"
+summary: >-
+  The repo commit checks compute also selects a commit or push hook whose comment in the pre-commit config has a line
+  starting "# before-writing:", when the hook covers a declared path. The omnimarket config marks five checks. No check
+  is changed. AC3 stays open.
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28347-before-writing
+    statement: A queued code line is told the marked commit and push checks of its sites.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a commit or pre-push hook marked before-writing is named with its comment in the stored brief of a code line whose site it covers, a hook without a pattern covers every site, and a manual hook is not named"
+      - id: AC2
+        statement: "AC2: the omnimarket config marks the five checks, so a line whose sites are a node contract, a test file and a ticket contract is told all five"
+evidence_requirements:
+  - kind: tests
+    description: Run the queue-load repo checks tests.
+    command: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_repo_checks.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28347-marked-hooks-selected
+    description: A marked commit or push hook covering a site is in the stored brief; a manual, uncovering or unmarked push hook is not.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_repo_checks.py -q --no-cov -n 0 -p no:randomly -k before_writing
+        cwd: .
+  - id: dod-omn28347-five-checks-marked
+    description: A queue load over this repository's config stores a brief naming all five checks with their marker lines.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_repo_checks.py -q --no-cov -n 0 -p no:randomly -k marked_hooks
+        cwd: .
+  - id: dod-omn28347-integration-proof
+    description: Run the queue-load repo checks tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28347 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .

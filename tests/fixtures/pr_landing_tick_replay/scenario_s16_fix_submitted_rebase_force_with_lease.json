@@ -14,7 +14,7 @@
      "deadline_at": "2026-09-28T01:05:00Z",
      "engine": "claude_sonnet",
      "head_sha": "3c1ef7c83cf227d2a38f5fa8283a5e52eb6ce571",
-     "instructions": "This head conflicts with its base. Rebase onto the base, resolving only mechanical conflicts (imports, lockfiles, adjacent edits), and push with force-with-lease naming the head you rebased.",
+     "instructions": "This head conflicts with its base. Merge the base into the head, never rebase, resolving only mechanical conflicts (imports, lockfiles, adjacent edits), commit the merge, and push a plain fast-forward.",
      "lease_id": 1,
      "pr": "acme/app#1",
      "push_rule": "Push only with a plain fast-forward push, or with --force-with-lease=<ref>:<expected_old_head> naming the old head explicitly. Never push with a bare --force. Report every push in push_evidence, in order, as {ref, expected_old_head, new_head, mode}; the first expected_old_head is the head you were dispatched on or a head you last saw, and the last new_head is the head you report.",

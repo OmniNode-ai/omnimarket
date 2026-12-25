@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 
 from pydantic import ValidationError
 
@@ -23,11 +24,13 @@ from omnimarket.nodes.node_source_read_cache_effect.handlers.cached_source_reade
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="beta_board")
-    ap.add_argument("stage", choices=("build", "publish", "run"))
+    ap.add_argument(
+        "stage", nargs="?", default="run", choices=("build", "publish", "run")
+    )
     ap.add_argument("--home", "--omni-home", dest="home", help="the registry home")
     ap.add_argument(
         "--state-dir",
-        help="accepted for the module tick; this node keeps its files under the registry home",
+        help="the module tick's evidence directory: the result is also written there as last-run.json",
     )
     args = ap.parse_args(argv)
     cache = build_cached_source_reader()
@@ -42,5 +45,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     finally:
         cache.close()
-    sys.stdout.write(result.model_dump_json(indent=1) + "\n")
+    report = result.model_dump_json(indent=1) + "\n"
+    if args.state_dir:
+        evidence = Path(args.state_dir) / "last-run.json"
+        evidence.parent.mkdir(parents=True, exist_ok=True)
+        evidence.write_text(report, "utf-8")
+    sys.stdout.write(report)
     return 0 if result.ok else 2

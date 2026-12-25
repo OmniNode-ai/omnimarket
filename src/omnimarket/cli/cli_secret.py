@@ -56,7 +56,7 @@ from omnimarket.handlers.model_default_listing import key_models, listed_default
 from omnimarket.handlers.models_add_flow import (
     add_hosted_key,
     add_local_model,
-    say_failed_test,
+    say_last_test,
 )
 from omnimarket.handlers.models_group import MODELS_HELP, ModelsGroup
 from omnimarket.handlers.models_list_edit_commands import (
@@ -76,12 +76,11 @@ from omnimarket.handlers.routing.byok_provider_backends import (
 from omnimarket.handlers.routing.central_tenant_key_store import (
     CentralTenantKeyStore,
 )
-from omnimarket.handlers.routing.customer_key_revoke import (
-    registering_host,
-)
+from omnimarket.handlers.routing.customer_key_revoke import registering_host
 from omnimarket.handlers.routing.customer_key_revoke import (
     revoke_tenant_key as revoke_tenant_key_handler,
 )
+from omnimarket.handlers.routing.gateway_key_values import gateway_key_values
 from omnimarket.handlers.routing.gateway_tenant_key_client import (
     parse_expires,
     refusals_as_click_messages,
@@ -119,8 +118,10 @@ from omnimarket.nodes.node_captured_secret_store_effect.models.model_captured_se
     ModelCapturedSecretStoreRequest,
 )
 from omnimarket.nodes.node_model_setup_effect.cli_local_pick import (
+    added_as,
     offered_rows,
-    pick_server_model,
+    server_and_models,
+    typed_server_name,
 )
 from omnimarket.nodes.node_model_setup_effect.credential_output import (
     registered_credential_view,
@@ -807,7 +808,6 @@ def check_captured(reference: str, accessor: str) -> None:
 
 _MODEL_LABELS = provider_labels.MODEL_LABELS
 _LABEL_WIDTH = provider_labels.LABEL_WIDTH
-_LOCAL_HOW = model_keys.LOCAL_HOW
 _NOT_ROUTED = NOT_ROUTED
 _show_model_test = show_model_test
 
@@ -842,7 +842,7 @@ def _read_model_key(provider: str) -> str:
 
 _model_choice = provider_labels.ModelProviderChoice()
 #: OMN-27629 AC16: ``onex models add`` offers what the TUI's /config offers.
-_add_choice = provider_labels.ModelProviderAddChoice()
+_add_choice = provider_labels.ModelProviderAddChoice(typed_server_name)
 
 
 models_group = ModelsGroup(
@@ -900,18 +900,18 @@ def add_model(
 
     local is a Local Provider: any server that speaks the OpenAI API, on this
     computer, your network or your tailnet, with no key. --url names it, such as http://localhost:11434 (Ollama) or
-    the address of another computer on your network or tailnet, and each
-    --model a model it runs;
-    without --model onex lists the server's models for you to pick. It must
-    answer before it is declared in the local routes. Local Providers are tried in
-    order before any key; onex models reorder local and onex models remove
-    local --model change them.
+    the address of another computer on your network or tailnet, and each --model a model it runs;
+    without --model onex lists the server's models for you to pick. Without --url onex looks for
+    Ollama, LM Studio, llama.cpp and vLLM on this computer only and asks before it uses one;
+    ollama, lmstudio, llamacpp or vllm in place of local names the one to use. It must answer
+    before it is declared in the local routes. Local Providers are tried in order before any key;
+    onex models reorder local and onex models remove local --model change them.
 
     openai_compatible is any hosted provider that speaks the OpenAI API, such
     as Groq, Together, Mistral or DeepSeek: --url names its address, and its
     key is read like any other key, then sent only to that address.
     """
-    name = provider.lower()
+    name = added_as(provider)
     handler = _model_handler()
     if url is not None and name not in ("local", "openai_compatible"):
         raise click.ClickException(
@@ -919,10 +919,9 @@ def add_model(
             "<base url> --model <name>"
         )
     if name == "local":
-        if url is None:
-            raise click.ClickException(_LOCAL_HOW)
-        if not model_options:
-            model_options = (pick_server_model(url, interactive=_stdin_is_tty()),)
+        url, model_options = server_and_models(
+            provider, url, model_options, interactive=_stdin_is_tty()
+        )
         add_local_model(handler, model_options, url, as_json, verbose)
         return
     if len(set(model_options)) != len(model_options):
@@ -985,19 +984,10 @@ def list_models(as_json: bool, verbose: bool) -> None:
         if row.provider in provider_labels.RETIRED_PROVIDERS:
             click.echo(f"{label} no longer offered{models_text(row)}")
             continue
-        last = row.last_test
-        models = models_text(row)
         if not row.set_up:
             click.echo(f"{label} not set up")
-        elif last is None:
-            click.echo(f"{label} set up, not tested yet{models}")
-        elif last.status == "passed":
-            click.echo(
-                f"{label} set up, last test passed {last.tested_at} "
-                f"({last.model}){models}"
-            )
         else:
-            say_failed_test(row, label, models, verbose)
+            say_last_test(row, label, models_text(row), verbose)
 
 
 @models_group.command("default-model")
@@ -1243,7 +1233,7 @@ def review_gateway(
     store = _tenant_key_store()
     handler = HandlerClaudeReviewGateway(
         catalog=SqliteDatabaseAdapter(store.db_path),
-        key_values=store,
+        key_values=gateway_key_values(store),
         # The one sanctioned model caller (OMN-20295); it resolves the key's
         # value through the secret store at its own boundary.
         call=HandlerLlmDelegationCall(),

@@ -633,7 +633,7 @@ def test_onex_dev_legacy_overlay_shape_still_loads_and_its_docker_urls_are_never
 
     loaded = ModelDevDeployReadingOverlay.model_validate(doc)
     assert loaded.deploy_agent.namespace == ""
-    assert loaded.deploy_agent.deployment == ""
+    assert loaded.deploy_agent.deployment == "omninode-runtime"
     assert loaded.deploy_agent.kubectl_command == ()
     assert "health_url" not in loaded.deploy_agent.model_dump()
 
@@ -663,3 +663,28 @@ def test_onex_dev_unreadable_unknown_an_overlay_naming_no_namespace_reader_reads
     assert reason is not None
     assert "no namespace reader" in reason
     assert not ran
+
+
+def test_onex_dev_reader_defaults_overlay_without_deploy_agent_block_loads() -> None:
+    """Popping the whole deploy_agent key still loads; every field falls back to its contract default."""
+    from omnimarket.nodes.node_dev_deploy_reading_effect.overlay import (
+        ModelDevDeployReadingOverlay,
+    )
+    from tests.nodes.node_dev_deploy_reading_effect.dev_deploy_effect_support import (
+        document,
+    )
+
+    doc = document()
+    doc.pop("deploy_agent")
+
+    loaded = ModelDevDeployReadingOverlay.model_validate(doc)
+
+    assert loaded.deploy_agent.timeout_seconds == 10
+    assert loaded.deploy_agent.idle_grace_seconds == 7200
+    assert loaded.deploy_agent.provenance_section == "build_context"
+    assert loaded.deploy_agent.source_repo == "omnibase_infra"
+    assert loaded.deploy_agent.namespace == ""
+    assert loaded.deploy_agent.deployment == "omninode-runtime"
+    assert loaded.deploy_agent.kubectl_command == ()
+    assert len(loaded.deploy_agent.merge_repos) == 1
+    assert loaded.deploy_agent.merge_repos[0].source_repo == "omnibase_infra"

@@ -31,6 +31,12 @@ pytestmark = pytest.mark.unit
 
 #: The read of the ticket's measurement: the recorded TERMINAL is inside the 3 hour claim lookback.
 NOW = datetime(2026, 12, 18, 11, 55, tzinfo=UTC)
+#: A placed brief the queue's intake admits: a named criterion, quoted with its falsifier.
+BRIEF = (
+    "fix it\nproves: AC1\nticket-criteria: OMN-27859\n"
+    "> - [ ] AC1: the verb prints a line -- falsifier: uv run pytest tests/test_x.py -q\n"
+    "Read at: 2026-12-18T08:50:00Z"
+)
 END_MARK = lane_queue.END_MARK
 
 #: The rows of lane q-5wdevbusticket-0130c as the ledger holds them (the cells of its TERMINAL are cut after the outcome text).
@@ -68,7 +74,7 @@ def _reader(tmp_path: Path, rows: list[dict[str, str]]) -> str:
     return f"{sys.executable} {reader}"
 
 
-def _placed(lane: str, brief: str = "fix it\nRead at: 2026-12-18T08:50:00Z") -> str:
+def _placed(lane: str, brief: str = BRIEF) -> str:
     return "\t".join(
         (lane, "OMN-27859", "omnimarket", "lab", "-", brief.replace("\n", "\\n"), "")
     )
@@ -121,7 +127,7 @@ def test_resend_unowned_partial_end_sends_once(tmp_path: Path) -> None:
     assert len(sent) == 1
     resent = lane_queue.parse_line(sent[0])
     assert resent.lane == lane
-    assert resent.brief.startswith("fix it\nRead at: 2026-12-18T08:50:00Z")
+    assert resent.brief.startswith(BRIEF)
     assert f"\n\n{END_MARK}: pr: omnimarket#9\n" in resent.brief
     assert resent.pr == "omnimarket#9"
     # The paragraph is the stored path's own: the same function writes both.
@@ -131,7 +137,16 @@ def test_resend_unowned_partial_end_sends_once(tmp_path: Path) -> None:
 
 def test_resend_unowned_leaves_owned_finished_and_resent_lanes(tmp_path: Path) -> None:
     rows: list[dict[str, str]] = []
-    for lane in ("q-stored", "q-done", "q-handed", "q-blocked", "q-reclaimed", "q-two"):
+    for lane in (
+        "q-stored",
+        "q-done",
+        "q-handed",
+        "q-blocked",
+        "q-reclaimed",
+        "q-two",
+        "q-died",
+        "q-open",
+    ):
         rows.append(_stamped("2026-12-18T10:00:00Z", "CLAIM", lane))
     rows += [
         _stamped("2026-12-18T10:20:00Z", "TERMINAL", "q-stored", "outcome=partial"),
@@ -142,14 +157,28 @@ def test_resend_unowned_leaves_owned_finished_and_resent_lanes(tmp_path: Path) -
         _stamped("2026-12-18T10:30:00Z", "CLAIM", "q-reclaimed"),
         _stamped("2026-12-18T09:00:00Z", "CLAIM", "q-two"),
         _stamped("2026-12-18T10:20:00Z", "TERMINAL", "q-two", "outcome=needs-pr-open"),
+        # The store's own path also re-sends ``died``; this verb takes partial and needs-pr-open only.
+        _stamped("2026-12-18T10:20:00Z", "TERMINAL", "q-died", "outcome=died"),
+        _stamped("2026-12-18T10:20:00Z", "TERMINAL", "q-open", "outcome=partial"),
     ]
-    lanes = ["q-stored", "q-done", "q-handed", "q-blocked", "q-reclaimed", "q-two"]
+    lanes = [
+        "q-stored",
+        "q-done",
+        "q-handed",
+        "q-blocked",
+        "q-reclaimed",
+        "q-two",
+        "q-died",
+        "q-open",
+    ]
     store = InMemoryFloorStateStore()
     HandlerFloorFillWorkQueue(
         store=store, now=lambda: NOW, lease_ttl_seconds=600
     ).enqueue_documents({"q-stored": _placed("q-stored")})
     before = json.dumps(sorted(store.__dict__.items(), key=str), default=str)
-    assert _resend(tmp_path, rows, [_placed(lane) for lane in lanes], store) == []
+    sent = _resend(tmp_path, rows, [_placed(lane) for lane in lanes], store)
+    # q-open is the control: without it an empty answer would also pass when every line is refused.
+    assert [lane_queue.parse_line(line).lane for line in sent] == ["q-open"]
     # A lane the store holds is the store's; the read left the store as it found it.
     assert json.dumps(sorted(store.__dict__.items(), key=str), default=str) == before
 
@@ -172,3 +201,16 @@ def test_resend_unowned_recorded_lane_rows(tmp_path: Path) -> None:
     assert len(sent) == 1
     assert f"{END_MARK}: row: " in lane_queue.parse_line(sent[0]).brief
     assert "outcome=partial" in lane_queue.parse_line(sent[0]).brief
+
+
+def test_resend_unowned_names_a_line_intake_refuses(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A line the queue would refuse at load is not printed (it would refuse the caller's whole file) and is named."""
+    lane = "q-unfit"
+    rows = [
+        _stamped("2026-12-18T10:00:00Z", "CLAIM", lane),
+        _stamped("2026-12-18T10:20:00Z", "TERMINAL", lane, "outcome=partial"),
+    ]
+    assert _resend(tmp_path, rows, [_placed(lane, "fix it")]) == []
+    assert f"resend-unowned SKIPPED {lane}" in capsys.readouterr().err

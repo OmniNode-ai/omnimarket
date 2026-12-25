@@ -61,7 +61,9 @@ _RECEIPT = re.compile(r"receipt=(\S+)")
 # The runner's own check of the brief, before anything is placed: a lab lane that mints a
 # ticket, a time limit past the default with no reason line. The brief, not the host, is
 # what is wrong, so the same brief is refused again.
-_BRIEF_CHECK = re.compile(r"REMOTE-LANE-(?:MINT|TIMEOUT)-REFUSED\b.*")
+_BRIEF_CHECK = re.compile(
+    r"REMOTE-LANE-(?:MINT|TIMEOUT|LIVE-CLAIM|TICKET-STATE)-REFUSED\b.*"
+)
 _TIMED_OUT = 124
 
 

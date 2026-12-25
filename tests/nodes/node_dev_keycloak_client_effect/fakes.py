@@ -18,14 +18,12 @@ name, protocol ``openid-connect``, a protocolMapper and a config (else 400, 500 
 ``fail_mapper_create``, answered 201 and stored with a fresh id) -- and its mapper PUT replaces the
 stored one (unknown id 404, bad body 400, 500 on ``fail_mapper_update``, answered 204). It records
 every request it accepted or refused and holds the secret it received, so a test can prove which
-values moved on the wire. ``FakeSettingStore``, ``FakeKeyGenerator`` and ``FakeCredentialSource``
-are the store, generator and bootstrap credential seams; the generator holds the value it
+values moved on the wire. ``FakeSettingStore`` and ``FakeKeyGenerator`` are the store and generator seams; the generator holds the value it
 generated in memory so a test can prove it never appears in a result, a repr or a log.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from typing import Any
 
 from pydantic import SecretStr
@@ -80,23 +78,6 @@ class FakeKeyGenerator:
             detail=None,
             correlation_id=None,
         )
-
-
-class FakeCredentialSource:
-    """The host env file seam in memory: only the wanted names found, each value a secret."""
-
-    def __init__(self, values: dict[str, str] | None = None) -> None:
-        self._values: dict[str, str] = dict(values or {})
-        self.calls: list[list[str]] = []
-
-    async def read(self, names: Sequence[str]) -> dict[str, SecretStr]:
-        wanted = list(names)
-        self.calls.append(wanted)
-        return {
-            name: SecretStr(value)
-            for name, value in self._values.items()
-            if name in wanted
-        }
 
 
 class FakeKeycloak:

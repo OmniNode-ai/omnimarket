@@ -4,19 +4,28 @@
 
 import json
 import os
+import shutil
 import socket
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from omnimarket.handlers.handler_packaged_contract_loader import (
+    load_packaged_contract_section,
+)
 from omnimarket.models.alarm_post_policy import ModelAlarmPostPolicy
+from omnimarket.models.model_contract_section_layering import (
+    lay_contract_section_under,
+)
 
-from ..host_table import HostTableError, read_host_aliases
+from ..host_table import HostTableError, own_host_id, read_host_aliases
 from .model_closer_liveness_options import ModelCloserLivenessOptions
+from .model_delivery_results_options import ModelDeliveryResultsOptions
 from .model_drainer_watch_options import ModelDrainerWatchOptions
 from .model_quiet_host_repair import ModelHostDrainerCommand
+from .model_settings_wait_options import ModelSettingsWaitOptions
 
 # The open ticket that owns the thing each alarm class watches (OMN-27751). A class with no entry
 # names no ticket and its rows say so; none falls back to an umbrella. Throughput-results,
@@ -24,6 +33,11 @@ from .model_quiet_host_repair import ModelHostDrainerCommand
 ALARM_CLASS_TICKETS: dict[str, str] = {
     "controller-merges": "OMN-26950",  # sibling on the same count: OMN-27710
     "drainer-dead": "OMN-23976",
+    "daily-backup": "OMN-26619",
+    "decision-pin": "OMN-28075",
+    "failed-delivery": "OMN-26619",
+    "failed-units": "OMN-28152",
+    "settings-store-wait": "OMN-24052",
 }
 # The open ticket that owns each launchd job, by label: the rows loader and answerer timeout.
 JOB_TICKETS: dict[str, str] = {
@@ -49,6 +63,36 @@ PLUGIN_UNDER_HOME = Path(".claude/plugins/marketplaces/omninode-internal/plugins
 _RUNNER_UNDER_PLUGIN = Path("skills/remote-lane/scripts/onex_remote_lane.py")
 
 
+FAILED_UNITS_COMMAND: tuple[str, ...] = (
+    "systemctl",
+    "--user",
+    "list-units",
+    "--state=failed",
+    "--type=service",
+    "--plain",
+    "--no-legend",
+    "onex-*",
+)
+
+
+class ModelDecisionPinDeclaration(BaseModel):
+    """The node contract's ``decision_pin`` section (OMN-28075)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    installed_file: str
+    ref: str
+    also_pinned: tuple[str, ...]
+
+    @classmethod
+    def packaged(cls) -> "ModelDecisionPinDeclaration":
+        return cls.model_validate(
+            load_packaged_contract_section(
+                "node_silent_failure_alarm_effect", "decision_pin"
+            )
+        )
+
+
 class ModelSilentFailureAlarmOptions(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -62,14 +106,14 @@ class ModelSilentFailureAlarmOptions(BaseModel):
     watcher_state: Path | None = None
     # The results bounds: merges per hour while non-draft PRs are open (the throughput tick's own
     # --min-merges-per-hour) and lanes placed on a pool host per hour. Zero turns a measure off.
-    min_merges_per_hour: int = Field(default=5, ge=0)
-    min_lanes_placed_per_hour: int = Field(default=1, ge=0)
+    min_merges_per_hour: int = Field(ge=0)
+    min_lanes_placed_per_hour: int = Field(ge=0)
     # How long a lane the lab fill handed to a detached send job may read ``pending`` with no CLAIM
     # row before the placement alarm counts it unplaced: the fill's own send cap (sendCapS 900 s).
-    lane_send_cap_minutes: int = Field(default=15, ge=1)
+    lane_send_cap_minutes: int = Field(ge=1)
     # Minutes the landing controller may merge nothing, by its own decisions.jsonl, while it holds
     # merge decisions deferred (OMN-26950). Zero turns the measure off.
-    controller_merge_window: int = Field(default=60, ge=0)
+    controller_merge_window: int = Field(ge=0)
     controller_state_dir: Path = Field(
         default_factory=lambda: Path.home() / ".local/state/omni/landing"
     )
@@ -85,11 +129,19 @@ class ModelSilentFailureAlarmOptions(BaseModel):
     # No state file posts every alert as before.
     post_policy: ModelAlarmPostPolicy | None = None
     post_policy_state_file: Path | None = None
+    # The command that lists this host's failed service units, one unit name first on each line (OMN-26619).
+    # None is off; ``from_environment`` fills the systemd command on a host that has systemctl.
+    failed_units_command: tuple[str, ...] | None = None
+    # Raise the daily ledger backup from its check's newest ledger row (OMN-26619); ``from_environment`` turns it on.
+    watch_daily_backup: bool = False
+    # The installed commit pin of the landing decision, read against the merged changes of the nodes it pins (OMN-28075).
+    # None is off; ``from_environment`` fills it on the host whose landing controller install holds the file.
+    decision_pin_file: Path | None = None
     # The command that reads the hook-event table: it prints ``<hostname>|<UTC stamp>``, one line
     # for each host, the stamp being that host's newest hook event (OMN-19998). None means this
     # host has none configured, which the tick reports and never treats as a pass.
     hook_events_command: tuple[str, ...] | None = None
-    hook_events_timeout_seconds: int = Field(default=120, gt=0)
+    hook_events_timeout_seconds: int = Field(gt=0)
     # Where the hook-emit drainer is watched and reinstalled (OMN-19998). None means this caller
     # configured none, which the tick reports as UNCONFIGURED and never treats as a pass.
     drainer: ModelDrainerWatchOptions | None = None
@@ -120,8 +172,8 @@ class ModelSilentFailureAlarmOptions(BaseModel):
             _state_home() / "omni/silent-failure-alarm/capture-repairs.json"
         )
     )
-    capture_repair_cooldown_minutes: int = Field(default=120, gt=0)
-    capture_max_repairs: int = Field(default=8, gt=0)
+    capture_repair_cooldown_minutes: int = Field(gt=0)
+    capture_max_repairs: int = Field(gt=0)
     repair_disabled_hosts: tuple[str, ...] = ()
     launchctl: str = "launchctl"
     uid: int = Field(default_factory=os.getuid)
@@ -145,7 +197,7 @@ class ModelSilentFailureAlarmOptions(BaseModel):
     # The omni plugin root that holds the lane-brief skill (OMN-18603); unset reads OMNI_PLUGIN_ROOT.
     lane_brief_root: Path | None = None
     # Lane starts attempted in one run: the rest of the open episodes wait for the next run (OMN-18603).
-    dispatch_max_per_run: int = Field(default=3, gt=0)
+    dispatch_max_per_run: int = Field(gt=0)
     dispatch_unconfigured_state_file: Path = Field(
         default_factory=lambda: (
             _state_home() / "omni/silent-failure-alarm/dispatch-unconfigured.json"
@@ -158,9 +210,9 @@ class ModelSilentFailureAlarmOptions(BaseModel):
     job_tickets: dict[str, str] = Field(default_factory=lambda: dict(JOB_TICKETS))
     # One failed exit opens an episode (OMN-19998): a daily job at three runs in a row stayed
     # unseen for three days. The cooldown and the per-tick cap keep that from flooding the lab.
-    job_exit_threshold: int = Field(default=1, gt=0)
-    job_cooldown_minutes: int = Field(default=120, ge=0)
-    job_max_opened: int = Field(default=6, gt=0)
+    job_exit_threshold: int = Field(gt=0)
+    job_cooldown_minutes: int = Field(ge=0)
+    job_max_opened: int = Field(gt=0)
     # Seconds between fires for calendar jobs, which launchd prints no run interval for. An
     # interval job's own "run interval" line is read from launchctl print; a key here overrides it.
     job_intervals: dict[str, int] = Field(
@@ -170,11 +222,11 @@ class ModelSilentFailureAlarmOptions(BaseModel):
     # floors under is working, so its episode briefs a lane to act on the finding, not the job.
     job_finding_exits: dict[str, tuple[int, ...]] = Field(default_factory=dict)
     # The job-exit reraise bound and the install-failure alarm settings (OMN-21663).
-    job_reraise_after_minutes: int = Field(default=240, ge=0)
+    job_reraise_after_minutes: int = Field(ge=0)
     install_failures_file: Path | None = None
-    install_failure_threshold: int = Field(default=3, gt=0)
-    install_failure_window_minutes: int = Field(default=360, gt=0)
-    install_failure_reraise_minutes: int = Field(default=240, ge=0)
+    install_failure_threshold: int = Field(gt=0)
+    install_failure_window_minutes: int = Field(gt=0)
+    install_failure_reraise_minutes: int = Field(ge=0)
     install_failure_state_file: Path = Field(
         default_factory=lambda: (
             _state_home() / "omni/silent-failure-alarm/install-failure.json"
@@ -183,8 +235,22 @@ class ModelSilentFailureAlarmOptions(BaseModel):
     # The ticket closer's staleness check (OMN-20718). None means this caller configured none,
     # which the tick reports as UNCONFIGURED and never treats as a pass.
     closer: ModelCloserLivenessOptions | None = None
+    # The settings store's writer this host watches (OMN-24052). None means this caller configured none, which the
+    # tick reports as UNCONFIGURED and never treats as a pass.
+    settings_wait: ModelSettingsWaitOptions | None = None
+    # The bus the lab alarm delivery publishes its results on (OMN-26619). None means this caller configured none,
+    # which the tick reports as UNCONFIGURED and never treats as a pass.
+    delivery_results: ModelDeliveryResultsOptions | None = None
     bash: str = "bash"
     python: str = Field(default_factory=lambda: sys.executable)
+
+    @model_validator(mode="before")
+    @classmethod
+    def contract_option_defaults(cls, data: object) -> object:
+        """A bound the configuration does not name is the node contract's ``option_defaults``."""
+        return lay_contract_section_under(
+            "node_silent_failure_alarm_effect", "option_defaults", data
+        )
 
     @model_validator(mode="before")
     @classmethod
@@ -225,11 +291,32 @@ class ModelSilentFailureAlarmOptions(BaseModel):
         value the configuration names is never replaced.
         """
         options = cls._load_environment()
-        if options.host_id is None:
-            # A configuration with no host id (the Mac's) names this machine by its own short name, so it is
-            # never an anonymous sender of lab-wide alarms (OMN-27751).
+        # A configuration with no host id names this machine by the pool id its short hostname answers to, else by
+        # that short name, so it is never an anonymous sender of lab-wide alarms (OMN-27751). The drainer this host
+        # watches is its own, so its row carries that id and never a host the configuration names (OMN-27826).
+        host_id = own_host_id(
+            options.host_id, socket.gethostname(), options.host_aliases
+        )
+        options = options.model_copy(update={"host_id": host_id})
+        # The two host conditions are on wherever the alarm runs from its environment (OMN-26619): a host
+        # configuration rendered before them names neither, and nothing re-renders it.
+        if "watch_daily_backup" not in options.model_fields_set:
+            options = options.model_copy(update={"watch_daily_backup": True})
+        if (
+            "failed_units_command" not in options.model_fields_set
+            and shutil.which("systemctl") is not None
+        ):
             options = options.model_copy(
-                update={"host_id": socket.gethostname().split(".", 1)[0].lower()}
+                update={"failed_units_command": FAILED_UNITS_COMMAND}
+            )
+        pin_file = Path(
+            ModelDecisionPinDeclaration.packaged().installed_file
+        ).expanduser()
+        if "decision_pin_file" not in options.model_fields_set and pin_file.is_file():
+            options = options.model_copy(update={"decision_pin_file": pin_file})
+        if options.drainer is not None:
+            options = options.model_copy(
+                update={"drainer": options.drainer.model_copy(update={"host": host_id})}
             )
         runner = Path.home() / PLUGIN_UNDER_HOME / _RUNNER_UNDER_PLUGIN
         if options.dispatch_command is None and runner.is_file():
@@ -259,7 +346,12 @@ class ModelSilentFailureAlarmOptions(BaseModel):
             raise ValueError(
                 "OMNI_HOME or ONEX_SILENT_FAILURE_ALARM_CONFIG is required"
             )
+        # The bounds are passed by mapping, so the call names only what the environment gives.
+        bounds = lay_contract_section_under(
+            "node_silent_failure_alarm_effect", "option_defaults", {}
+        )
         return cls(
+            **cast("dict[str, Any]", bounds),
             registry_root=Path(root),
             install_failures_file=Path(
                 os.environ.get("ONEX_INSTALL_FAILURES_FILE")

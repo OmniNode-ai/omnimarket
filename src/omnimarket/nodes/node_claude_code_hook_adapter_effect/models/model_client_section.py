@@ -14,6 +14,7 @@ from omnimarket.models.claude_code_binding import (
     ModelAdditiveClientBinding,
     ModelClientBinding,
     ModelCompactionClientBinding,
+    ModelSessionRecoveryClientBinding,
 )
 
 
@@ -25,7 +26,10 @@ class ModelClientSection(BaseModel):
     default_max_mode: EnumClientMaxMode = Field(default=EnumClientMaxMode.OBSERVE)
     host_max_modes: dict[str, EnumClientMaxMode] = Field(default_factory=dict)
     bindings: tuple[
-        ModelAdditiveClientBinding | ModelCompactionClientBinding | ModelClientBinding,
+        ModelAdditiveClientBinding
+        | ModelSessionRecoveryClientBinding
+        | ModelCompactionClientBinding
+        | ModelClientBinding,
         ...,
     ] = Field(default=())
 
@@ -34,7 +38,7 @@ class ModelClientSection(BaseModel):
         """An additive row is a ModelAdditiveClientBinding: a profile, a budget, a cap (OMN-22016)."""
         for row in self.bindings:
             if row.kind is EnumBindingKind.ADDITIVE and not isinstance(
-                row, ModelAdditiveClientBinding
+                row, ModelAdditiveClientBinding | ModelSessionRecoveryClientBinding
             ):
                 raise ValueError(
                     f"additive row {row.name!r} names no profile or latency_budget_ms"

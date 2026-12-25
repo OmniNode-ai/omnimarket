@@ -79,8 +79,8 @@ from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegatio
     next_eligible_tier,
     tier_max_retries,
 )
-from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent import (
-    HandlerRoutingIntent,
+from omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider import (
+    RoutingIntentDecider,
 )
 
 pytestmark = pytest.mark.usefixtures("stub_provider_quota_reader")
@@ -340,7 +340,7 @@ class TestSeaExecutorLadderParity:
                 max_tokens=512,
                 emitted_at=datetime.now(UTC),
             )
-            decision = HandlerRoutingIntent().handle(
+            decision = RoutingIntentDecider().decide(
                 ModelRoutingIntent(payload=request)
             )
             assert decision.correlation_id == correlation_id

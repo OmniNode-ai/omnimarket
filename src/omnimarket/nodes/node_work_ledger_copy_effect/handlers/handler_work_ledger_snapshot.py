@@ -13,8 +13,6 @@ accepted-row rows alone and compares it with the projection rows, row for row an
 
 from __future__ import annotations
 
-import ipaddress
-
 from omnimarket.nodes.node_work_ledger_copy_effect.models import (
     EnumDrillOutcome,
     EnumSnapshotOutcome,
@@ -25,6 +23,7 @@ from omnimarket.nodes.node_work_ledger_copy_effect.models import (
     ModelSnapshotManifest,
     ModelSnapshotRequest,
     ModelSnapshotResult,
+    host_key,
 )
 from omnimarket.nodes.node_work_ledger_copy_effect.protocols import (
     CopyStepError,
@@ -34,16 +33,6 @@ from omnimarket.nodes.node_work_ledger_copy_effect.protocols import (
     ProtocolSourceProbe,
     ProtocolTableRebuilder,
 )
-
-
-def host_key(name: str) -> str:
-    """The name two spellings of one host share: case, a trailing dot and the domain suffix do not tell hosts apart."""
-    bare = name.strip().rstrip(".").lower()
-    try:
-        ipaddress.ip_address(bare)
-    except ValueError:
-        return bare.split(".", 1)[0]
-    return bare
 
 
 def find_damaged_rows(bundle: ModelSnapshotBundle) -> tuple[str, ...]:

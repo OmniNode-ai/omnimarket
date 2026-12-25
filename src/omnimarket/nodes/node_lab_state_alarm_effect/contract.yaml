@@ -67,6 +67,9 @@ terminal_event: onex.evt.omnimarket.lab-state-alarmed.v1
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.lab-state-alarm-requested.v1
+  # The scheduled lab-state alarm runs this node on its ticks.
+  callers:
+    - path: src/omnimarket/nodes/node_lab_state_alarm_scheduled_effect/handlers/handler_lab_state_alarm_scheduled.py
 
 event_bus:
   subscribe_topics: []

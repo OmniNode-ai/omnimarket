@@ -37,6 +37,7 @@ class ModelEndpointLoadSnapshot(BaseModel):
         """One line naming each reading, for the decision's rationale."""
         readings = ", ".join(
             f"{load.backend_ref}={load.waiting}"
+            + (f" (+{load.running} running)" if load.running else "")
             if load.waiting is not None
             else f"{load.backend_ref}=unreadable ({load.reason})"
             for load in self.loads

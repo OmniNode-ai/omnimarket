@@ -37,6 +37,13 @@ from omnimarket.models.claude_code_binding.model_client_binding import (
 from omnimarket.models.claude_code_binding.model_compaction_client_binding import (
     ModelCompactionClientBinding,
 )
+from omnimarket.models.claude_code_binding.model_session_recovery_client_binding import (
+    ModelSessionRecoveryClientBinding,
+)
+from omnimarket.models.claude_code_binding.model_session_recovery_reply import (
+    EnumSessionRecoveryFailure,
+    ModelSessionRecoveryReply,
+)
 
 __all__ = [
     "ADDITIVE_BUDGET_CAPS_MS",
@@ -46,6 +53,7 @@ __all__ = [
     "EnumBindingKind",
     "EnumClientMaxMode",
     "EnumClientVerdictAction",
+    "EnumSessionRecoveryFailure",
     "ModelAdditiveClientBinding",
     "ModelAdditiveMissRecord",
     "ModelBindingRegistration",
@@ -54,4 +62,6 @@ __all__ = [
     "ModelClientArgument",
     "ModelClientBinding",
     "ModelCompactionClientBinding",
+    "ModelSessionRecoveryClientBinding",
+    "ModelSessionRecoveryReply",
 ]

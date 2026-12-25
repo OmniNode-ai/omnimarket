@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from omnimarket.handlers.work_ledger_text import ledger_order_key
 from omnimarket.models.work_ledger_query import (
     EnumWorkLedgerParityStatus,
+    EnumWorkLedgerPromiseState,
     ModelWorkLedgerHoldCounts,
     ModelWorkLedgerHoldInForce,
     ModelWorkLedgerInbox,
@@ -291,6 +292,45 @@ def _hold_release_state(
     return bool(covered) and covered <= freed, frozenset(freed)
 
 
+def _hold_standing(
+    row: LedgerRow, releases: Sequence[LedgerRow], now: datetime
+) -> tuple[str, frozenset[str]]:
+    """The one in-force rule: ``released``, ``expired`` (a surface lease past until=) or ``active``."""
+    fully, freed = _hold_release_state(row, releases)
+    if fully:
+        return "released", freed
+    if row.token("surface") and _expired(row.token("until"), now):
+        return "expired", freed
+    return "active", freed
+
+
+def _releases_by_hold(rows: Sequence[LedgerRow]) -> dict[str | None, list[LedgerRow]]:
+    releases: dict[str | None, list[LedgerRow]] = {}
+    for row in rows:
+        if row.row_type == "RELEASE":
+            releases.setdefault(row.token("re"), []).append(row)
+    return releases
+
+
+def ids_in_force(
+    rows: Sequence[LedgerRow], *, types: Iterable[str], now: datetime
+) -> frozenset[tuple[str, str, bool]]:
+    """(id, row id, partly released) of each ``types`` row neither released nor expired. The caller
+    drops the stale ones, as the ``holds`` verb does: a partly released hold is never stale."""
+    wanted = frozenset(types)
+    releases = _releases_by_hold(rows)
+    standing = [
+        (identifier, row, _hold_standing(row, releases.get(identifier, ()), now))
+        for row in rows
+        if row.row_type in wanted and (identifier := row.token("id"))
+    ]
+    return frozenset(
+        (identifier, row.record.row_id, bool(freed))
+        for identifier, row, (state, freed) in standing
+        if state == "active"
+    )
+
+
 def _hold_view(row: LedgerRow, freed: frozenset[str]) -> ModelWorkLedgerHoldInForce:
     return ModelWorkLedgerHoldInForce(
         hold_id=row.token("id") or "",
@@ -320,10 +360,7 @@ def holds_in_force(
     The caller splits the stale ones off (``partition_stale_holds``).
     """
     held = [row for row in rows if row.row_type in _HOLD_TYPES]
-    releases: dict[str | None, list[LedgerRow]] = {}
-    for row in rows:
-        if row.row_type == "RELEASE":
-            releases.setdefault(row.token("re"), []).append(row)
+    releases = _releases_by_hold(rows)
     active: list[tuple[LedgerRow, frozenset[str]]] = []
     released = expired = legacy = 0
     for row in held:
@@ -331,10 +368,10 @@ def holds_in_force(
         if not identifier:
             legacy += 1
             continue
-        fully, freed = _hold_release_state(row, releases.get(identifier, ()))
-        if fully:
+        standing, freed = _hold_standing(row, releases.get(identifier, ()), now)
+        if standing == "released":
             released += 1
-        elif row.token("surface") and _expired(row.token("until"), now):
+        elif standing == "expired":
             expired += 1
         else:
             active.append((row, freed))
@@ -365,8 +402,53 @@ def holds_in_force(
     return shown, counts
 
 
-def inbox(rows: Sequence[LedgerRow], lane: str) -> ModelWorkLedgerInbox:
-    """The ``inbox`` verb for one lane: MSG with no ACK, HOLD with no RELEASE."""
+def _promise_entry(
+    row: LedgerRow, needs_action: bool, now: datetime | None
+) -> ModelWorkLedgerInboxEntry:
+    """The entry of one open row, marked from a MSG's ``due=``, ``after=`` or ``until=`` cell."""
+    plain = ModelWorkLedgerInboxEntry(row=row.record, needs_action=needs_action)
+    if row.row_type != "MSG":
+        return plain
+    due = row.value("due")
+    if due:
+        try:
+            due_time = datetime.fromisoformat(due)
+        except ValueError:
+            due_time = None
+        if due_time is not None and due_time.tzinfo is not None:
+            overdue = now is not None and due_time < now
+            state = (
+                EnumWorkLedgerPromiseState.OVERDUE
+                if overdue
+                else EnumWorkLedgerPromiseState.PENDING
+            )
+            return plain.model_copy(
+                update={"due": due, "overdue": overdue, "promise": state}
+            )
+        condition = f"due={due}"
+    else:
+        condition = next(
+            (
+                f"{key}={value}"
+                for key in ("after", "until")
+                if (value := row.value(key))
+            ),
+            "",
+        )
+    if not condition:
+        return plain
+    return plain.model_copy(
+        update={
+            "promise": EnumWorkLedgerPromiseState.CONDITIONAL,
+            "condition": condition,
+        }
+    )
+
+
+def inbox(
+    rows: Sequence[LedgerRow], lane: str, now: datetime | None = None
+) -> ModelWorkLedgerInbox:
+    """The ``inbox`` verb for one lane: MSG with no ACK, HOLD with no RELEASE, overdue promises first."""
     acked = {row.token("re") for row in rows if row.row_type == "ACK"}
     released = {row.token("re") for row in rows if row.row_type == "RELEASE"}
     entries = []
@@ -379,11 +461,9 @@ def inbox(rows: Sequence[LedgerRow], lane: str) -> ModelWorkLedgerInbox:
         if row.token("id") in (acked if row.row_type == "MSG" else released):
             continue
         entries.append(
-            ModelWorkLedgerInboxEntry(
-                row=row.record,
-                needs_action=row.row_type == "HOLD" or lane in addressed,
-            )
+            _promise_entry(row, row.row_type == "HOLD" or lane in addressed, now)
         )
+    entries.sort(key=lambda entry: not entry.overdue)
     return ModelWorkLedgerInbox(lane=lane, entries=tuple(entries))
 
 

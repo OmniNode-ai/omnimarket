@@ -1,0 +1,130 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""The first step of the lab dev build: poll the dev head, read the registry, decide, write the answer (OMN-27641).
+
+``python -m omnimarket.nodes.node_lab_dev_build_decision_compute.runtime_lab_dev_build_decide`` reads the head of the dev branch over HTTPS, the runtime
+and onex-api tags (and the build labels of the runtime tags) from the lab registry, and the pinned commits from the
+extras file, asks the shared decision and writes the answer as a shell-sourceable file for the later steps. Every
+address, repository name and bound is an argument: the CronJob that runs it declares them, none is held here. It prints
+one JSON line. Exit 0 is build or skip, 3 is hold, 2 is a read or declaration that cannot be used (no answer file).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
+
+from omnimarket.handlers.lab_dev_build_decision import (
+    LabDevBuildError,
+    decide_lab_dev_build,
+    parse_extras,
+)
+from omnimarket.handlers.lab_dev_build_reads import (
+    Fetch,
+    HttpImageTagSource,
+    ProtocolRegistryReader,
+    fetch_dev_head,
+    make_fetch,
+    read_registry,
+    render_env,
+)
+from omnimarket.models.lab_dev_build import (
+    EnumDevBuildAction,
+    ModelLabDevBuildDecisionRequest,
+)
+
+EXIT_REFUSED = 2
+EXIT_HOLD = 3
+
+
+def _registry(url: str, fetch: Fetch) -> ProtocolRegistryReader:
+    return HttpImageTagSource(url, fetch)
+
+
+_OPEN_READ = argparse.FileType("r", encoding="utf-8")
+_OPEN_WRITE = argparse.FileType("w", encoding="utf-8")
+
+
+def _read(path: str) -> str:
+    with _OPEN_READ(path) as handle:
+        text: str = handle.read()
+    return text
+
+
+def _write(path: str, text: str) -> None:
+    with _OPEN_WRITE(path) as handle:
+        handle.write(text)
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    fetch_head: Callable[..., str] = fetch_dev_head,
+    registry_factory: Callable[[str, Fetch], ProtocolRegistryReader] = _registry,
+    clock: Callable[[], datetime] = _now,
+    write: Callable[[str], object] = sys.stdout.write,
+) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--git-url",
+        required=True,
+        help="the smart HTTP git-upload-pack address of the repository",
+    )
+    parser.add_argument("--branch", required=True)
+    parser.add_argument("--registry-url", required=True)
+    parser.add_argument("--runtime-repository", required=True)
+    parser.add_argument("--api-repository", required=True)
+    parser.add_argument("--extras-file", required=True)
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--timeout-seconds", type=int, required=True)
+    args = parser.parse_args(argv)
+
+    now = clock()
+    fetch = make_fetch(args.timeout_seconds)
+    try:
+        extras_text = _read(args.extras_file)
+        extras = parse_extras(extras_text, now)
+        registry = registry_factory(args.registry_url, fetch)
+        head = fetch_head(args.branch, url=args.git_url, fetch=fetch)
+        reading = read_registry(registry, args.runtime_repository)
+        decision = decide_lab_dev_build(
+            ModelLabDevBuildDecisionRequest(
+                head=head,
+                extras=extras,
+                base_tag=reading.base_tag,
+                newest_build=reading.newest_build,
+                api_tags=registry.tags(args.api_repository),
+                now=now,
+            )
+        )
+    except LabDevBuildError as error:
+        sys.stderr.write(f"lab-dev-build: {error}\n")
+        return EXIT_REFUSED
+    _write(args.out, render_env(decision))
+    write(
+        json.dumps(
+            {
+                "action": decision.action.value,
+                "reason": decision.reason,
+                "head": decision.head,
+                "tag": decision.tag,
+                "base": decision.base_tag,
+                "extras": list(decision.extras),
+            }
+        )
+        + "\n"
+    )
+    return EXIT_HOLD if decision.action is EnumDevBuildAction.HOLD else 0
+
+
+__all__: list[str] = ["EXIT_HOLD", "EXIT_REFUSED", "main"]
+
+if __name__ == "__main__":
+    sys.exit(main())

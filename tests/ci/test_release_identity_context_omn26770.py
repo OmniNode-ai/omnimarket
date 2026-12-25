@@ -110,7 +110,12 @@ def test_ci_gate_matches_the_auto_tag_release_pr_predicate() -> None:
     )
     release_pr = _gate_step()["env"]["RELEASE_PR"].strip()
     predicate = " ".join(release_pr.removeprefix("${{").removesuffix("}}").split())
-    tag_condition = " ".join(auto_tag["jobs"]["auto-tag"]["if"].split())
+    # OMN-27971: the predicate is decided by the job's first step, so a closed pull
+    # request that is no release ends green instead of leaving a skipped job row.
+    decide = auto_tag["jobs"]["auto-tag"]["steps"][0]["env"]["IS_RELEASE_PR"]
+    tag_condition = " ".join(
+        decide.strip().removeprefix("${{").removesuffix("}}").split()
+    )
     assert tag_condition.endswith(f"&& ({predicate})")
 
 

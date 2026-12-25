@@ -8,7 +8,7 @@ import base64
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
@@ -16,6 +16,7 @@ import pytest
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
+    LabRolloutCommandError,
     ModelCommandResult,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.container.container_lab_rollout_scheduled import (
@@ -35,6 +36,15 @@ EXE_KUBECTL = "kubectl"
 EXE_CHECK = "lab-check"
 EXE_APPLY = "apply-lab-lane"
 EXE_STATUS = "lab-status"
+OPTIONAL_KEYS = {
+    "retired_deployments",
+    "image_factory",
+    "pin_namespaces",
+    "max_age_hours",
+    "merged_max_age_hours",
+    "runtime_merged_max_age_hours",
+    "alarm_repeat_minutes",
+}
 
 _KUBECONFIG_B64 = base64.b64encode(b"kubeconfig-placeholder").decode()
 
@@ -92,6 +102,8 @@ class FakeRunner:
     running_by_image: dict[str, str] = field(default_factory=dict)
     tags_by_repository: dict[str, tuple[str, ...]] = field(default_factory=dict)
     extra_images: tuple[str, ...] = ("postgres:16.4-alpine",)
+    extra_items: tuple[dict[str, Any], ...] = ()
+    exceptions: dict[str, str] | None = None
     check_json: str = '{"signin_ok": true, "answer_ok": true}'
     calls: list[tuple[tuple[str, ...], dict[str, str], str | None]] = field(
         default_factory=list
@@ -112,15 +124,35 @@ class FakeRunner:
             return ModelCommandResult(
                 returncode=0, stdout=json.dumps({"tags": list(tags)})
             )
+        if exe == EXE_KUBECTL and "configmap" in argv:
+            # ``--ignore-not-found``: a namespace with no declaration answers nothing at all.
+            body = (
+                "" if self.exceptions is None else json.dumps({"data": self.exceptions})
+            )
+            return ModelCommandResult(returncode=0, stdout=body)
         if exe == EXE_KUBECTL:
             containers = [
                 {"image": f"{image}:{self.running_by_image.get(image, self.running)}"}
                 for image in IMAGES.values()
             ] + [{"image": image} for image in self.extra_images]
             item = {"spec": {"template": {"spec": {"containers": containers}}}}
-            return ModelCommandResult(
-                returncode=0, stdout=json.dumps({"items": [item]})
-            )
+            items = [
+                {
+                    **i,
+                    "status": i.get(
+                        "status",
+                        {"readyReplicas": i.get("spec", {}).get("replicas", 1)},
+                    ),
+                }
+                for i in (item, *self.extra_items)
+            ]
+            return ModelCommandResult(returncode=0, stdout=json.dumps({"items": items}))
+        if exe == EXE_APPLY:
+            for image, tag in (
+                value.rsplit(":", 1) for value in argv[1:] if ":" in value
+            ):
+                self.running_by_image[image] = tag
+            return ModelCommandResult(returncode=0, stdout="")
         if exe == EXE_CHECK:
             return ModelCommandResult(returncode=0, stdout=self.check_json)
         return ModelCommandResult(returncode=0, stdout="")
@@ -145,7 +177,8 @@ def _full_store() -> dict[str, str]:
         "namespace": "lab-dev",
         **IMAGES,
     }
-    assert set(values) == set(keys)
+    # Optional: a store row for it is set by the test that needs it, so every other test reads an unset key.
+    assert set(values) | OPTIONAL_KEYS == set(keys)
     return {keys[name]: value for name, value in values.items()}
 
 
@@ -318,8 +351,8 @@ def test_seconds_stamped_merge_build_tag_is_rolled_to() -> None:
     assert _flag_value(argv, "--runtime-image").endswith(f":{SECONDS_TAG}")
 
 
-def test_image_whose_repository_lacks_the_tag_takes_its_newest_tag() -> None:
-    """A merge build never pushes the cloud-migrate bundle: it keeps its own newest tag, never a tag it lacks."""
+def test_roll_whose_migrate_bundle_is_missing_is_refused_before_it_applies() -> None:
+    """OMN-27930: a tag with no cloud-migrate bundle is refused by name; the roll never takes an older bundle."""
     runner = FakeRunner(
         tags=(SECONDS_TAG, OLDER_TAG),
         tags_by_repository={"cloud-migrate": (CLOUD_ONLY_TAG, "latest")},
@@ -327,12 +360,25 @@ def test_image_whose_repository_lacks_the_tag_takes_its_newest_tag() -> None:
     handler, runner = _build(runner=runner)
     event = handler.handle(tick(T0))
     assert event is not None, event
+    assert event.outcome == "failed", event
+    assert "cloud-migrate" in event.detail, event
+    assert SECONDS_TAG in event.detail, event
+    assert "nothing was changed" in event.detail, event
+    assert _find_apply_calls(runner, EXE_APPLY) == []
+
+
+def test_roll_whose_every_bundle_carries_the_tag_applies_it_to_all_four() -> None:
+    runner = FakeRunner(
+        tags=(SECONDS_TAG, OLDER_TAG),
+        tags_by_repository={"cloud-migrate": (SECONDS_TAG, CLOUD_ONLY_TAG)},
+    )
+    handler, runner = _build(runner=runner)
+    event = handler.handle(tick(T0))
+    assert event is not None, event
     assert event.outcome == "completed", event
     argv = _find_apply_calls(runner, EXE_APPLY)[0][0]
-    assert _flag_value(argv, "--runtime-image").endswith(f":{SECONDS_TAG}")
-    assert _flag_value(argv, "--api-image").endswith(f":{SECONDS_TAG}")
     assert _flag_value(argv, "--cloud-migrate-image") == (
-        f"{IMAGES['image_cloud_migrate']}:{CLOUD_ONLY_TAG}"
+        f"{IMAGES['image_cloud_migrate']}:{SECONDS_TAG}"
     )
 
 
@@ -388,3 +434,284 @@ def test_check_runs_with_the_deploy_kubeconfig() -> None:
     assert checks
     assert "KUBECONFIG" in checks[0][1]
     assert checks[0][0][-1] == "lab-dev"
+
+
+def test_a_deployment_scaled_to_zero_takes_no_part_in_the_decision() -> None:
+    """A member parked at zero replicas on an old tag runs nothing: it must not make the namespace read as behind."""
+    parked = {
+        "kind": "Deployment",
+        "spec": {
+            "replicas": 0,
+            "template": {
+                "spec": {
+                    "containers": [{"image": f"{IMAGES['image_runtime']}:{OLDER_TAG}"}]
+                }
+            },
+        },
+    }
+    runner = FakeRunner(tags=(NEWER_TAG, OLDER_TAG), running=NEWER_TAG)
+    runner.extra_items = (parked,)
+    handler, runner = _build(runner=runner)
+    event = handler.handle(tick(T0))
+    assert event is not None
+    assert event.outcome == "completed"
+    assert "no roll" in event.detail
+    assert _find_apply_calls(runner, EXE_APPLY) == []
+
+
+def test_a_running_deployment_on_an_old_tag_still_takes_part() -> None:
+    running = {
+        "kind": "Deployment",
+        "spec": {
+            "replicas": 1,
+            "template": {
+                "spec": {
+                    "containers": [{"image": f"{IMAGES['image_runtime']}:{OLDER_TAG}"}]
+                }
+            },
+        },
+    }
+    runner = FakeRunner(tags=(NEWER_TAG, OLDER_TAG), running=NEWER_TAG)
+    runner.extra_items = (running,)
+    handler, runner = _build(runner=runner)
+    handler.handle(tick(T0))
+    assert len(_find_apply_calls(runner, EXE_APPLY)) == 1
+
+
+# ---------------------------------------------------------------------------
+# OMN-26097: the rollback target and the held failed roll
+# ---------------------------------------------------------------------------
+
+MIDDLE_TAG = "20261216T0900Z-cccccccc"
+
+
+def _stray_runtime_on(tag: str) -> dict[str, Any]:
+    """A Deployment the overlay does not carry: it runs the runtime image and keeps its tag through every apply."""
+    return {
+        "kind": "Deployment",
+        "spec": {
+            "replicas": 1,
+            "template": {
+                "spec": {"containers": [{"image": f"{IMAGES['image_runtime']}:{tag}"}]}
+            },
+        },
+    }
+
+
+def _failing_roll_with_stray_runtime() -> tuple[Any, FakeRunner]:
+    runner = FakeRunner(
+        tags=(SECONDS_TAG, MIDDLE_TAG, OLDER_TAG),
+        running=MIDDLE_TAG,
+        check_json=json.dumps({"signin_ok": False, "answer_ok": False}),
+    )
+    runner.extra_items = (_stray_runtime_on(OLDER_TAG),)
+    return _build(runner=runner)
+
+
+def test_rollback_does_not_take_the_tag_a_workload_outside_the_overlay_kept() -> None:
+    """The overlay's own workloads ran MIDDLE; the stray one's OLDER tag must not become the runtime's rollback."""
+    handler, runner = _failing_roll_with_stray_runtime()
+    event = handler.handle(tick(T0))
+    assert event is not None
+    assert event.outcome == "failed"
+    rollback = _find_apply_calls(runner, EXE_APPLY)[1][0]
+    assert _flag_value(rollback, "--runtime-image").endswith(f":{MIDDLE_TAG}")
+    assert _flag_value(rollback, "--api-image").endswith(f":{MIDDLE_TAG}")
+
+
+def test_a_roll_whose_check_failed_is_not_applied_again_on_the_next_tick() -> None:
+    """A failed roll restarted every workload each tick; it waits for a newer build instead."""
+    handler, runner = _failing_roll_with_stray_runtime()
+    handler.handle(tick(T0))
+    assert len(_find_apply_calls(runner, EXE_APPLY)) == 2
+    again = handler.handle(tick(T0 + timedelta(hours=1)))
+    assert again is not None
+    assert again.outcome == "failed"
+    assert "held" in again.detail
+    assert len(_find_apply_calls(runner, EXE_APPLY)) == 2
+
+
+def test_a_held_failed_roll_is_applied_again_when_a_newer_build_lands() -> None:
+    handler, runner = _failing_roll_with_stray_runtime()
+    handler.handle(tick(T0))
+    newest = "20261218T0900Z-dddddddd"
+    runner.tags = (newest, SECONDS_TAG, MIDDLE_TAG, OLDER_TAG)
+    handler.handle(tick(T0 + timedelta(hours=1)))
+    applies = _find_apply_calls(runner, EXE_APPLY)
+    assert len(applies) == 4
+    assert _flag_value(applies[2][0], "--runtime-image").endswith(f":{newest}")
+
+
+def test_the_failed_check_detail_and_a_failed_rollbacks_command_reach_the_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner = FakeRunner(
+        tags=(SECONDS_TAG, OLDER_TAG),
+        check_json=json.dumps(
+            {
+                "signin_ok": False,
+                "answer_ok": False,
+                "detail": "smoke exited 1: FATAL: no correlation id",
+            }
+        ),
+    )
+    handler, runner = _build(runner=runner)
+    rows: list[str] = []
+    ports = handler._ports
+    monkeypatch.setattr(ports.status, "write", lambda row: rows.append(row.detail))
+    original = ports.applier.roll_back
+
+    def failing_roll_back(roll: Any) -> None:
+        original(roll)
+        raise LabRolloutCommandError("python exited 1")
+
+    monkeypatch.setattr(ports.applier, "roll_back", failing_roll_back)
+    handler.handle(tick(T0))
+    assert len(rows) == 1
+    assert "smoke exited 1: FATAL: no correlation id" in rows[0]
+    assert "the rollback failed: LabRolloutCommandError (python exited 1)" in rows[0]
+
+
+def _deployment(name: str, *, tag: str, replicas: int = 1) -> dict[str, Any]:
+    return {
+        "kind": "Deployment",
+        "metadata": {"name": name},
+        "spec": {
+            "replicas": replicas,
+            "template": {
+                "spec": {"containers": [{"image": f"{IMAGES['image_runtime']}:{tag}"}]}
+            },
+        },
+    }
+
+
+BRANCH_TAG = "20261215T0524Z-aaaaaaaa-mkt-0123456789"
+LEDGER_QUERY = "omninode-runtime-dev-bus-ledger-query"
+
+
+def test_a_declared_exception_takes_no_part_in_the_decision() -> None:
+    """A Deployment the overlay declares as staying on its own build, with a reason, is intended and not left behind (OMN-27589)."""
+    runner = FakeRunner(tags=(NEWER_TAG, OLDER_TAG), running=NEWER_TAG)
+    runner.extra_items = (_deployment(LEDGER_QUERY, tag=BRANCH_TAG),)
+    runner.exceptions = {LEDGER_QUERY: "runs the ledger cut branch until it merges"}
+    handler, runner = _build(runner=runner)
+    event = handler.handle(tick(T0))
+    assert event is not None
+    assert event.outcome == "completed"
+    assert "no roll" in event.detail
+    assert _find_apply_calls(runner, EXE_APPLY) == []
+
+
+def test_an_exception_declared_with_no_reason_still_takes_part() -> None:
+    runner = FakeRunner(tags=(NEWER_TAG, OLDER_TAG), running=NEWER_TAG)
+    runner.extra_items = (_deployment(LEDGER_QUERY, tag=OLDER_TAG),)
+    runner.exceptions = {LEDGER_QUERY: "   "}
+    handler, runner = _build(runner=runner)
+    handler.handle(tick(T0))
+    assert len(_find_apply_calls(runner, EXE_APPLY)) == 1
+
+
+def test_an_exception_names_only_its_own_deployment() -> None:
+    runner = FakeRunner(tags=(NEWER_TAG, OLDER_TAG), running=NEWER_TAG)
+    runner.extra_items = (
+        _deployment("omninode-runtime-dev-bus-delegation", tag=OLDER_TAG),
+    )
+    runner.exceptions = {LEDGER_QUERY: "runs the ledger cut branch until it merges"}
+    handler, runner = _build(runner=runner)
+    handler.handle(tick(T0))
+    assert len(_find_apply_calls(runner, EXE_APPLY)) == 1
+
+
+def test_a_namespace_with_no_declaration_reads_every_deployment() -> None:
+    runner = FakeRunner(tags=(NEWER_TAG, OLDER_TAG), running=NEWER_TAG)
+    runner.extra_items = (_deployment(LEDGER_QUERY, tag=OLDER_TAG),)
+    handler, runner = _build(runner=runner)
+    handler.handle(tick(T0))
+    assert len(_find_apply_calls(runner, EXE_APPLY)) == 1
+    declaration_reads = [c for c in runner.calls if "configmap" in c[0]]
+    assert declaration_reads
+    assert all("--ignore-not-found" in c[0] for c in declaration_reads)
+
+
+def test_an_unready_deployment_is_read_from_its_status_and_blocks_the_apply() -> None:
+    """The real reader reads ready and desired replicas and the Available condition; the apply is never run (OMN-27589)."""
+    crashing = {
+        **_deployment("qdrant", tag=OLDER_TAG),
+        "status": {
+            "readyReplicas": 0,
+            "conditions": [
+                {
+                    "type": "Available",
+                    "status": "False",
+                    "reason": "MinimumReplicasUnavailable",
+                },
+                {
+                    "type": "Progressing",
+                    "status": "True",
+                    "reason": "ReplicaSetUpdated",
+                },
+            ],
+        },
+    }
+    runner = FakeRunner(tags=(NEWER_TAG, OLDER_TAG), running=OLDER_TAG)
+    runner.extra_items = (crashing,)
+    handler, runner = _build(runner=runner)
+    event = handler.handle(tick(T0))
+    assert event is not None
+    assert event.outcome == "failed"
+    assert "Deployment qdrant is not Ready (0/1 replicas ready" in event.detail
+    assert "Available=False MinimumReplicasUnavailable" in event.detail
+    assert event.detail.endswith("nothing was changed")
+    assert _find_apply_calls(runner, EXE_APPLY) == []
+
+
+def test_an_unready_deployment_the_overlay_declares_as_an_exception_does_not_block() -> (
+    None
+):
+    crashing = {
+        **_deployment("qdrant", tag=OLDER_TAG),
+        "status": {"readyReplicas": 0},
+    }
+    runner = FakeRunner(tags=(NEWER_TAG, OLDER_TAG), running=OLDER_TAG)
+    runner.extra_items = (crashing,)
+    runner.exceptions = {"qdrant": "runs its own build"}
+    handler, runner = _build(runner=runner)
+    event = handler.handle(tick(T0))
+    assert event is not None
+    assert _find_apply_calls(runner, EXE_APPLY) != []
+
+
+def _unready_vector_store_rig(store: dict[str, str]) -> tuple[Any, FakeRunner]:
+    crashing = {
+        **_deployment("vector-store", tag=OLDER_TAG),
+        "status": {"readyReplicas": 0},
+    }
+    runner = FakeRunner(tags=(NEWER_TAG, OLDER_TAG), running=OLDER_TAG)
+    runner.extra_items = (crashing,)
+    return _build(store=store, runner=runner)
+
+
+def test_an_unready_deployment_the_store_lists_as_retired_does_not_block_the_apply() -> (
+    None
+):
+    """A Deployment the lab no longer runs (RULING 2026-12-20T21:08:23Z) holds no roll while it lingers; the list is a store row."""
+    store = _full_store()
+    store[load_lab_rollout_keys()["retired_deployments"]] = (
+        " other-gone , vector-store "
+    )
+    handler, runner = _unready_vector_store_rig(store)
+    event = handler.handle(tick(T0))
+    assert event is not None
+    assert "is not Ready" not in event.detail
+    assert _find_apply_calls(runner, EXE_APPLY) != []
+
+
+def test_with_no_retired_deployments_row_an_unready_deployment_still_blocks_the_apply() -> (
+    None
+):
+    handler, runner = _unready_vector_store_rig(_full_store())
+    event = handler.handle(tick(T0))
+    assert event is not None
+    assert event.outcome == "failed"
+    assert "Deployment vector-store is not Ready" in event.detail
+    assert _find_apply_calls(runner, EXE_APPLY) == []

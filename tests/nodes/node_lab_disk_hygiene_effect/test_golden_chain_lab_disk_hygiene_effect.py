@@ -47,7 +47,7 @@ def test_golden_chain_lab_disk_hygiene_effect(tmp_path: Path) -> None:
             overlay=deployment,
             run=docker.run,
             disk_free=docker.disk_free,
-            which=lambda _: "docker",
+            which=lambda name: name if name == "docker" else None,
             held_paths=set,
         )
         request = request_type(omni_home=tmp_path)

@@ -4,9 +4,10 @@ title: "A line a lane ended unfinished is sent again whichever path placed it: a
 summary: >-
   Adds the verb queue-resend-unowned to the lab queue fill node: it reads the lane rows of the claim lookback and the caller's
   placed lines, and prints each line whose lane ended partial or needs-pr-open with one CLAIM, no later CLAIM and no stored
-  document, with the end paragraph the stored path writes (one shared function), once per lane, never writing the store. AC4,
-  read on a lab host after the deploy and the Mac fill calling the verb, is not delivered here.
-delivers: ["AC1", "AC2", "AC3"]
+  document, with the end paragraph the stored path writes (one shared function), once per lane, never writing the store. AC3
+  is not delivered here: it asks for the recorded sent row of q-5wdevbusticket-0130c, which the lab cannot read, and the test
+  builds that row. AC4, read on a lab host after the deploy and the Mac fill calling the verb, is not delivered here.
+delivers: ["AC1", "AC2"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -30,10 +31,9 @@ dod_evidence:
   - id: "dod-omn27882-resend-unowned-tests"
     description: >-
       queue-resend-unowned prints an unowned unfinished line once with the end paragraph, prints nothing for a stored, finished,
-      re-claimed or twice-claimed lane, and does so on the recorded rows of q-5wdevbusticket-0130c. At the merge base the verb
-      does not exist.
+      re-claimed or twice-claimed lane, and names a line intake refuses. At the merge base the verb does not exist.
     source: "manual"
-    binds_ac: ["AC1", "AC2", "AC3"]
+    binds_ac: ["AC1", "AC2"]
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_resend_unowned.py -q --no-cov -p no:randomly"

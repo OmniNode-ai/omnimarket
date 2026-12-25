@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
@@ -76,6 +77,7 @@ FIX_TICK = (
     / "tests/fixtures/pr_landing_tick_replay/scenario_s22_green_disarmed_hold_release.json"
 )
 RUNTIME_ATTACHING_BLOCKS = ("event_bus", "handler_routing")
+EXPECTED_STARTS = frozenset({"lab-node/infra/pr-1869", "lab-node/infra/pr-1871"})
 
 
 class RuntimeStoppedError(RuntimeError):
@@ -128,7 +130,9 @@ class RuntimeAttachedBus:
             if runtime.up:
                 await deliver(message)
 
-        return await self._bus.subscribe(topic, gated, group_id)
+        return await self._bus.subscribe(
+            topic, node_identity=node_identity, on_message=gated, group_id=group_id
+        )
 
 
 def attached_to_runtime(contract: dict[str, Any]) -> bool:
@@ -183,6 +187,13 @@ class DrillResult:
     def passed(self) -> bool:
         return not self.failures
 
+    def starts_complete(self) -> bool:
+        return (
+            len(self.commands) == len(EXPECTED_STARTS)
+            and {command.get("requested_by") for command in self.commands}
+            == EXPECTED_STARTS
+        )
+
 
 def _drill_repo(subject: str) -> tuple[str, str]:
     """The fixture's subjects name a synthetic owner; the policy only admits the real one."""
@@ -216,6 +227,8 @@ async def run_drill(
     runtime = DrillRuntime()
     bus = Bus()
     snapshot = ModelTickSnapshot.model_validate_json(FIX_TICK.read_text("utf-8"))
+    assert snapshot.decision is not None
+    assert snapshot.decision.actions
     repo, _ = _drill_repo(snapshot.decision.actions[0].subject)
     policy = fix_policy(repo)
     topics = load_dev_merge_redeploy_topics()
@@ -236,7 +249,9 @@ async def run_drill(
     async def record(message: ProtocolBusMessage) -> None:
         result.commands.append(json.loads(message.value)["payload"])
 
-    await bus.subscribe(topics.start_command, record, "drill-recorder")
+    await bus.subscribe(
+        topics.start_command, on_message=record, group_id="drill-recorder"
+    )
     try:
         await host.start()
         runtime.stop()
@@ -263,10 +278,16 @@ async def run_drill(
                 event_type=event_type_for(topics.merged),
             )
             await bus.publish(topics.merged, event.repo.encode(), _bytes(envelope))
+        # The host handles each merge in a separate task. Stopping after one
+        # start cancels the other task before the recorder can see its command.
         try:
-            await wait_for(lambda: len(result.commands) >= 1, timeout=0.5)
+            await wait_for(result.starts_complete, timeout=0.5)
         except AssertionError:
-            result.failures.append("no redeploy-start command was published")
+            if result.commands:
+                seen = [c.get("requested_by") for c in result.commands]
+                result.failures.append(f"expected one start per merged PR, saw {seen}")
+            else:
+                result.failures.append("no redeploy-start command was published")
     except RuntimeStoppedError as exc:
         result.failures.append(f"redeploy trigger needs the runtime: {exc}")
     finally:
@@ -302,11 +323,56 @@ def test_runtime_down_a_fix_lands_and_the_redeploy_trigger_fires() -> None:
     assert result.passed
     assert result.merges_by_tick == 2
     assert len(result.commands) == 2
-    assert {c["requested_by"] for c in result.commands} == {
-        "lab-node/infra/pr-1869",
-        "lab-node/infra/pr-1871",
-    }
+    assert {c["requested_by"] for c in result.commands} == EXPECTED_STARTS
     assert all(c["runtime_lane"] == "dev" for c in result.commands)
+
+
+@pytest.mark.parametrize("delayed_pr", [1869, 1871])
+def test_runtime_down_waits_for_each_redeploy_start(delayed_pr: int) -> None:
+    """Hold one start until the waiter has seen the other, in both arrival orders."""
+    topic = load_dev_merge_redeploy_topics().start_command
+    first_recorded = asyncio.Event()
+    release = asyncio.Event()
+    publish = Bus.publish
+    wait = wait_for
+
+    async def stagger(
+        bus: Bus, name: str, key: bytes | None, value: bytes, *args: Any, **kwargs: Any
+    ) -> None:
+        if name == topic and json.loads(value)["payload"]["requested_by"] == delayed:
+            await release.wait()
+        await publish(bus, name, key, value, *args, **kwargs)
+        if name == topic:
+            first_recorded.set()
+
+    async def observe(predicate: Callable[[], bool], timeout: float) -> None:
+        def checked() -> bool:
+            complete = predicate()
+            if first_recorded.is_set() and not complete:
+                release.set()
+            return complete
+
+        await wait(checked, timeout)
+
+    delayed = f"lab-node/infra/pr-{delayed_pr}"
+    with patch.object(Bus, "publish", stagger), patch(f"{__name__}.wait_for", observe):
+        result = asyncio.run(run_drill(_trigger_contract(), _served_by_lab_host))
+
+    assert result.passed
+    assert len(result.commands) == 2
+    assert result.commands[-1]["requested_by"] == delayed
+
+
+@pytest.mark.parametrize(
+    "prs", [(1869,), (1869, 1869), (1869, 9999), (1869, 1871, 1871)]
+)
+def test_runtime_down_rejects_missing_duplicate_or_unrelated_starts(
+    prs: tuple[int, ...],
+) -> None:
+    result = DrillResult(
+        commands=[{"requested_by": f"lab-node/infra/pr-{pr}"} for pr in prs]
+    )
+    assert not result.starts_complete()
 
 
 def test_dependent_trigger_fails_the_drill() -> None:

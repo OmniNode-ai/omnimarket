@@ -122,6 +122,7 @@ async def test_the_open_tab_fills_in_when_the_read_lands() -> None:
 
 async def test_a_task_with_no_model_set_up_says_so_and_runs_nothing() -> None:
     """F3."""
+    import time
 
     async def none_set_up() -> ModelTuiStatus:
         return ModelTuiStatus(models=0, delegation="off")
@@ -137,13 +138,18 @@ async def test_a_task_with_no_model_set_up_says_so_and_runs_nothing() -> None:
             "".join(segment.text for segment in strip)
             for strip in app.screen._compositor.render_strips()
         )
+        # Amended 2026-12-23 (OMN-26620 AC191): Providers opens itself and, once it has
+        # read what is set up, says the task is kept; no hint has to name /config.
+        note = app.screen.query_one("#note", Static)
+        deadline = time.monotonic() + 10.0
+        while not str(note.render()) and time.monotonic() < deadline:
+            await pilot.pause(0.05)
+        said = " ".join(str(note.render()).split())
     assert not [call for call in runner.calls if call[:1] == ("delegate",)], (
         runner.calls
     )
-    # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
-    assert "/config" in shown, shown
     assert "ONEX_CORE" not in shown
-    assert tui_design().words["task_no_model"].split(".")[0] in " ".join(shown.split())
+    assert said == tui_design().words["providers_task_kept"], shown
 
 
 def test_the_model_tab_points_to_the_config_tab() -> None:

@@ -1,0 +1,10 @@
+{
+  "source": "built from the landing controller script's lab_step and controller_step (the decision log was not readable on this host); one row per kind and outcome the recorded ticks 16464 to 16763 performed: lab_spawn spawned 25 (ticks 16468, 16482), lab_release recorded 26 (ticks 16467, 16472)",
+  "now": "2026-12-14T05:50:00Z",
+  "rows": [
+    {"tick": 16467, "kind": "lab_release", "subject": "omnimarket", "lease_id": 7, "outcome": "recorded", "detail": "PASS=2"},
+    {"tick": 16468, "kind": "lab_spawn", "subject": "omnimarket", "lease_id": 8, "outcome": "spawned", "detail": "omnimarket#7001 omnimarket#7002 prefix=1"},
+    {"tick": 16472, "kind": "lab_release", "subject": "omnibase_infra", "lease_id": 3, "outcome": "recorded", "detail": "FAIL=1"},
+    {"tick": 16482, "kind": "lab_spawn", "subject": "omnibase_infra", "lease_id": 4, "outcome": "spawned", "detail": "omnibase_infra#501"}
+  ]
+}

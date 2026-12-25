@@ -177,6 +177,19 @@ class ModelLandingPrFacts(BaseModel):
 
     pr: str = Field(..., pattern=PR_KEY_PATTERN)
     head_sha: str = Field(..., pattern=SHA_PATTERN)
+    base_ref: str | None = Field(
+        default=None,
+        min_length=1,
+        description="The base branch, read with head_sha (OMN-28008).",
+    )
+    base_sha: str | None = Field(
+        default=None,
+        pattern=SHA_PATTERN,
+        description=(
+            "The base branch's head, read with head_sha; an arm or enqueue refuses when "
+            "it moved. A row whose read gave none is suspended base_unread (OMN-28008)."
+        ),
+    )
     state: EnumLandingPrState
     ci: EnumLandingCi
     red_class: EnumLandingRedClass | None = Field(

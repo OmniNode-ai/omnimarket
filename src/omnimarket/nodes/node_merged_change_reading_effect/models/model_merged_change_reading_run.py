@@ -116,3 +116,18 @@ class ModelMcrLogLabels(BaseModel):
     merge_subject_pattern: str = Field(min_length=1)
     git_timeout_seconds: int = Field(gt=0)
     store_source: str = Field(min_length=1)
+
+
+class ModelMcrKubernetesRead(BaseModel):
+    """The read-only kubectl read of the dev runtime: its wrapper argv, namespace, deployment and call timeout.
+
+    Taken from the dev deploy reading overlay's ``deploy_agent`` settings, the same ones the ready-edge sampler uses.
+    The source runs the verbs ``get`` and ``logs`` only; the reading account holds no exec or proxy right.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    kubectl_command: tuple[str, ...] = Field(min_length=1)
+    namespace: str = Field(min_length=1)
+    deployment: str = Field(min_length=1)
+    timeout_seconds: int = Field(gt=0)

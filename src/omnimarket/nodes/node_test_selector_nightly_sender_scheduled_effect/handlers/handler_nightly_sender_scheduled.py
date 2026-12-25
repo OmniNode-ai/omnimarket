@@ -13,6 +13,7 @@ with the collect effect's slot check. An unwritable sent record fails the run be
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime, timedelta
@@ -21,6 +22,9 @@ from typing import Literal
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.handlers.node_overlay_reader import NodeOverlayNotFoundError
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    SETTINGS_UNLOADABLE_ERRORS,
+)
 from omnimarket.handlers.schedule_gate import ScheduleGate
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
 from omnimarket.models.schedule_trigger.model_schedule_trigger import (
@@ -64,6 +68,8 @@ from omnimarket.nodes.node_test_selector_nightly_sender_scheduled_effect.protoco
     SenderStateError,
 )
 
+logger = logging.getLogger(__name__)
+
 NODE_NAME = "node_test_selector_nightly_sender_scheduled_effect"
 _SENT_PUBLISH = frozenset(
     {EnumPublishStatus.PUBLISHED, EnumPublishStatus.ALREADY_PUBLISHED}
@@ -101,6 +107,14 @@ class HandlerNightlySenderScheduled:
         outcome: Literal["completed", "failed"],
         detail: str,
     ) -> ModelScheduleRunEvent:
+        # The run event goes to the bus; this line is what a reader of the runtime's container log sees of a run.
+        logger.info(
+            "%s run: tick_id=%s outcome=%s detail=%s",
+            NODE_NAME,
+            request.tick_id,
+            outcome,
+            detail,
+        )
         return self._gate.run_event(
             tick_id=str(request.tick_id),
             scheduled_for=request.now,
@@ -159,9 +173,10 @@ class HandlerNightlySenderScheduled:
                 raise NodeOverlayNotFoundError(
                     f"{NODE_NAME}: the overlay is not a nightly sender schedule overlay"
                 )
-        except NodeOverlayNotFoundError as exc:
+        except SETTINGS_UNLOADABLE_ERRORS as exc:
             self._refusals.refuse(exc)
             return None
+        self._refusals.recovered()
         now = request.now.astimezone(UTC)
         if not self._gate.due(now):
             return None

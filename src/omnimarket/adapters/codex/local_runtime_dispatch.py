@@ -389,6 +389,7 @@ class LocalRuntimeDispatch:
             result = ModelDelegationResult(
                 correlation_id=request.correlation_id,
                 task_type=request.task_type,
+                tenant_id=request.tenant_id,
                 model_used="local-runtime-fallback",
                 endpoint_url="local://inmemory-delegation-effect",
                 content="Delegation request completed by local runtime fallback.",
@@ -399,7 +400,6 @@ class LocalRuntimeDispatch:
                 completion_tokens=0,
                 total_tokens=0,
                 fallback_to_claude=False,
-                failure_reason="",
             )
             envelope = ModelEventEnvelope[ModelDelegationResult](
                 payload=result,

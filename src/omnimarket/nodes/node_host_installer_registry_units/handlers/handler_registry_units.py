@@ -42,18 +42,35 @@ from omnimarket.handlers.rules_unit_roots import (
     UnitRootPinnedError,
     UnitRootRefusedError,
     pinned_plugin_cache_version,
+    under_branch_installs,
     under_worktrees,
+)
+from omnimarket.handlers.scm.scm_branch_checkout import (
+    checkout_path,
+    default_expiry,
+    make_checkout,
+    pushed_revision,
+    require_entry_file,
 )
 from omnimarket.handlers.venv_build_aside import fingerprint, refresh_aside
 from omnimarket.models.overlay_keys import ModelLabHostsTable
+from omnimarket.nodes.node_host_installer_registry_units.handlers.agent_wake_unit import (
+    run_agent_wake,
+)
 from omnimarket.nodes.node_host_installer_registry_units.handlers.dev_host_unit import (
     Applier,
     bootstrap_apply,
     run_dev_host_config,
 )
+from omnimarket.nodes.node_host_installer_registry_units.handlers.installed_inputs import (
+    with_installed_inputs,
+)
 from omnimarket.nodes.node_host_installer_registry_units.handlers.node_schedule_unit import (
     default_overlay,
     run_node_schedule,
+)
+from omnimarket.nodes.node_host_installer_registry_units.handlers.required_inputs import (
+    missing_required_inputs,
 )
 from omnimarket.nodes.node_host_installer_registry_units.handlers.serve_front_unit import (
     run_serve_fronts,
@@ -368,8 +385,12 @@ class HandlerRegistryUnits:
                 "nothing was written, loaded, unloaded or run\n"
             )
             return self.result(request, 0, out=plan_text)
+        if request.mode in ("dry-run", "install"):
+            request = with_installed_inputs(request, unit)
         try:
             with self.install_lock(request, unit):
+                if request.branch:
+                    self.refuse_branch(request, unit)
                 if unit.get("kind") == "copied_tree":
                     return self.copied_unit(request, unit)
                 if unit.get("kind") == "dev_host_config":
@@ -394,6 +415,19 @@ class HandlerRegistryUnits:
                         run=lambda command: self.run(list(command)),
                         overlay_root=self.overlays_root,
                         overlay=self.schedule_overlay,
+                    )
+                if request.branch:
+                    planned = self.branch_checkout(request, unit)
+                    if isinstance(planned, ModelRegistryUnitsResult):
+                        return planned
+                    request = planned
+                if unit.get("kind") == "agent_wake_units":
+                    project, _ = self.project_for(request, unit)
+                    return run_agent_wake(
+                        request,
+                        unit,
+                        run=lambda command: self.run(list(command)),
+                        project=project,
                     )
                 if unit.get("platform") == "systemd":
                     return self.dispatch_systemd(request, unit)
@@ -431,7 +465,7 @@ class HandlerRegistryUnits:
             handle.seek(0)
             handle.truncate()
             handle.write(
-                f"pid={os.getpid()} mode={request.mode} project={request.project_path or 'canonical'} "
+                f"pid={os.getpid()} mode={request.mode} project={request.project_path or request.branch or 'canonical'} "
                 f"since={datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}\n"
             )
             handle.flush()
@@ -534,13 +568,60 @@ class HandlerRegistryUnits:
                 f"project_path {request.project_path!r} is not an absolute path"
             )
         # OMN-26549: a unit that runs a worktree dies when the worktree is removed (uv exits 2 on every fire).
-        if under_worktrees(str(project)):
+        # A branch install with no declared expiry goes the same way. The installer's own --branch checkout carries
+        # one, which the host reconcile honours (OMN-22171), so it is not refused.
+        if under_worktrees(str(project)) or (
+            under_branch_installs(str(project))
+            and not request.branch_install_expires_at
+        ):
             raise UnitRootRefusedError(request.unit, [str(project)])
         # A lane's tree outside omni_worktrees (a remote lane's run directory) is removed the same way: the
         # silent-failure alarm unit on a lab host died on 2026-11-16 from one, so git is asked, not the path.
         if self.is_linked_worktree(project):
             raise UnitProjectWorktreeError(request.unit, str(project))
         return project, project.resolve() == canonical.resolve()
+
+    @staticmethod
+    def refuse_branch(request: ModelRegistryUnitsRequest, unit: dict[str, Any]) -> None:
+        if not unit.get("project_path_override"):
+            raise ValueError(f"{request.unit} declares no project path override")
+        if request.mode not in ("dry-run", "install"):
+            raise ValueError(
+                f"branch applies to install or dry-run, not {request.mode}; the install record names the checkout"
+            )
+
+    def branch_checkout(
+        self, request: ModelRegistryUnitsRequest, unit: dict[str, Any]
+    ) -> ModelRegistryUnitsRequest | ModelRegistryUnitsResult:
+        """The request with ``branch`` turned into the installer's own checkout; a dry run returns its plan."""
+        root = Path(request.registry_root)
+        source = root / str(unit["registry_project"])
+        revision = pushed_revision(
+            self.run, source, request.branch, request.expected_revision
+        )
+        require_entry_file(self.run, source, revision, str(unit["entry_file"]))
+        target = checkout_path(
+            root, request.unit, str(unit["registry_project"]), revision
+        )
+        if request.mode == "dry-run":
+            return self.result(
+                request,
+                0,
+                out=f"dry-run: would check out origin/{request.branch} at {revision} into {target} and install "
+                f"{request.unit} from it; nothing was written\n",
+                project=target,
+                revision=revision,
+                canonical=False,
+            )
+        make_checkout(self.run, source, target, revision)
+        return request.model_copy(
+            update={
+                "project_path": str(target),
+                "expected_revision": revision,
+                "branch_install_expires_at": request.branch_install_expires_at
+                or default_expiry(),
+            }
+        )
 
     def is_linked_worktree(self, project: Path) -> bool:
         """True when ``project`` is a linked worktree: its git directory is not the common one of its repository.
@@ -605,7 +686,7 @@ class HandlerRegistryUnits:
         values = {"home": request.home, "registry_root": request.registry_root}
         if request.workspace_config_root:
             values["workspace_config_root"] = request.workspace_config_root
-        for key in ("plans_path", "marketplace_root"):
+        for key in ("plans_path", "marketplace_root", "host_name"):
             if getattr(request, key):
                 values[key] = getattr(request, key)
         ledger_host = request.ledger_host_name.strip()
@@ -1217,6 +1298,7 @@ class HandlerRegistryUnits:
                     "project_is_canonical": canonical,
                     "held": request.held,
                     "branch_install": self.branch_install(request, canonical),
+                    "branch": request.branch,
                     "revision": revision,
                     "config_inputs": self.config_inputs(request, unit),
                     "installed_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -1311,12 +1393,22 @@ class HandlerRegistryUnits:
             raise ValueError(
                 f"{unit['label']} reads its settings from store keys under the host prefix: the request names no host_name"
             )
+        folder = str(store["folder"])
+        if "{snapshot_store_folder}" in folder:
+            if not request.snapshot_store_folder:
+                raise ValueError(
+                    f"{unit['label']} reads its key from a store folder the request must name: "
+                    "set ONEX_LINEAR_SNAPSHOT_STORE_FOLDER or pass --snapshot-store-folder"
+                )
+            folder = folder.replace(
+                "{snapshot_store_folder}", request.snapshot_store_folder
+            )
         words = [
             str(store["interpreter"]),
             str(store["reader"]).replace("{registry_root}", request.registry_root),
             f"{request.home}/{store['identity_file']}",
             "--folder",
-            str(store["folder"]),
+            folder,
             "--timeout-seconds",
             str(store["timeout_s"]),
             *(
@@ -1691,6 +1783,7 @@ class HandlerRegistryUnits:
                     "project_is_canonical": canonical,
                     "held": request.held,
                     "branch_install": self.branch_install(request, canonical),
+                    "branch": request.branch,
                     "revision": revision,
                     "config_inputs": self.config_inputs(request, unit),
                     "installed_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -1714,6 +1807,20 @@ class HandlerRegistryUnits:
             record=str(record),
             config=config,
             config_path=str(config_path or ""),
+        )
+
+    @staticmethod
+    def missing_input_line(
+        request: ModelRegistryUnitsRequest, unit: dict[str, Any]
+    ) -> str:
+        """The status line naming each required input the installed unit lacks; empty when it lacks none."""
+        label = str(unit["label"])
+        missing = missing_required_inputs(Path(request.home), unit, label)
+        if not missing:
+            return ""
+        return (
+            f"{label} MISSING INPUT: {', '.join(missing)} unset in the installed unit; its next run will refuse. "
+            f"Install {request.unit} again with the input declared\n"
         )
 
     def status_systemd(
@@ -1746,6 +1853,10 @@ class HandlerRegistryUnits:
             out += f"installed revision {recorded.get('revision')} of {recorded.get('project')}\n"
         except (OSError, ValueError):
             out += f"no install record at {record}\n"
+        line = self.missing_input_line(request, unit)
+        if line:
+            out += line
+            failed = 1
         text, differs = self.unit_text_lines(request, unit, record)
         out += text
         if differs:
@@ -1842,6 +1953,10 @@ class HandlerRegistryUnits:
             out += f"installed revision {recorded.get('revision')} of {recorded.get('project')}\n"
         except (OSError, ValueError):
             out += f"no install record at {record}\n"
+        line = self.missing_input_line(request, unit)
+        if line:
+            out += line
+            failed = 1
         return self.result(request, failed, out=out)
 
     @staticmethod
@@ -1982,9 +2097,15 @@ class HandlerRegistryUnits:
                     sha.update(hashlib.sha256(path.read_bytes()).digest())
                 digest = sha.hexdigest()
                 schedule = unit["schedule"]
-                ledger = request.ledger_path or str(
-                    Path(request.registry_root) / "docs/tracking/ROLLING_WORK_LEDGER.md"
-                )
+                # OMN-28309: only a payload whose arguments name {ledger} is handed the file.
+                ledger_environment: dict[str, str] = {}
+                ledger = ""
+                if any("{ledger}" in str(arg) for arg in payload.arguments):
+                    ledger = request.ledger_path or str(
+                        Path(request.registry_root)
+                        / "docs/tracking/ROLLING_WORK_LEDGER.md"
+                    )
+                    ledger_environment = {"ONEX_LEDGER_PATH": ledger}
                 arguments = [
                     str(arg).format(state=str(state), ledger=ledger)
                     for arg in payload.arguments
@@ -2008,7 +2129,7 @@ class HandlerRegistryUnits:
                             "OMNI_HOME": request.registry_root,
                             "USER": user,
                             "LOGNAME": user,
-                            "ONEX_LEDGER_PATH": ledger,
+                            **ledger_environment,
                             "ONEX_STATE_DIR": str(
                                 Path(request.registry_root) / ".onex_state"
                             ),

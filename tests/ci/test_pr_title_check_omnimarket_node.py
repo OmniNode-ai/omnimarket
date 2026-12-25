@@ -51,9 +51,14 @@ def _job() -> dict[str, Any]:
     return job
 
 
+def _steps() -> list[dict[str, Any]]:
+    """The job's steps after the OMN-26815 draft refusal."""
+    return [s for s in _job()["steps"] if s.get("id") != "draft-refusal"]
+
+
 def _pinned_release() -> str:
     """The release the workflow installs, read from its own step environment."""
-    release: str = _job()["steps"][1]["env"]["OMNIMARKET_VERSION"]
+    release: str = _steps()[1]["env"]["OMNIMARKET_VERSION"]
     return release
 
 
@@ -75,11 +80,13 @@ def test_job_keeps_context_triggers_and_runner_routing() -> None:
         "edited",
         "synchronize",
         "reopened",
+        "ready_for_review",
+        "converted_to_draft",
     ]
 
 
 def test_job_runs_the_published_node_without_checkout() -> None:
-    steps = _job()["steps"]
+    steps = _steps()
     assert len(steps) == 2
     bootstrap = steps[0]
     assert all("uses" not in step for step in steps)
