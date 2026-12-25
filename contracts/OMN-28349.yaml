@@ -7,7 +7,7 @@ summary: >-
   Both workflow steps ran a module with no __main__ block, so they imported it, checked nothing and exited 0.
   Each step now runs the node runtime module of the same check. The one line the canonical inference check then
   refuses, a model name read from the environment with a default in code, now reads model_id from the agent's
-  own contract.yaml.
+  own model_registry.yaml.
 delivers: [AC1]
 is_seam_ticket: false
 interface_change: false

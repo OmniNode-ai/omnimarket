@@ -14,7 +14,7 @@ Output contract: agent is prompted to return a JSON payload parseable as
 SCOPE NOTE (OMN-12743): Track A lives in experiments/adk_eval/track_a_adk/
 and runs in a dedicated venv isolated from the omnimarket demo bus. It is
 classified as EXPERIMENT-ONLY — not on the live demo path. The model is the
-``model_id`` of ``app/contract.yaml``; this module holds no default.
+``model_id`` in ``app/model_registry.yaml``; this module holds no default.
 """
 
 import os
@@ -32,8 +32,8 @@ from google.adk.apps import App
 from google.adk.models import Gemini
 from google.genai import types
 
-_CONTRACT = yaml.safe_load(Path(__file__).with_name("contract.yaml").read_text())
-TRACK_A_GEMINI_MODEL = _CONTRACT["model_id"]
+_REGISTRY = yaml.safe_load(Path(__file__).with_name("model_registry.yaml").read_text())
+TRACK_A_GEMINI_MODEL = _REGISTRY["models"]["track_a"]["model_id"]
 _ATTEMPTS = int(os.environ["TRACK_A_GEMINI_RETRY_ATTEMPTS"])
 
 
