@@ -621,7 +621,7 @@ def _model_overlay_rows() -> dict[tuple[str, str], Mapping[str, object]]:
     """The overlay's rows by ``(provider, plan)``, failing closed when absent."""
     for root, pattern in _OVERLAY_GLOBS:
         for path in sorted(root.glob(pattern)):
-            document = yaml.safe_load(path.read_text(encoding="utf-8"))
+            document = load_yaml_text(path.read_text(encoding="utf-8"))
             rows = document.get("rows") if isinstance(document, dict) else None
             if not isinstance(rows, list):
                 raise ByokCatalogError(f"BYOK model overlay at {path} has no 'rows'.")
