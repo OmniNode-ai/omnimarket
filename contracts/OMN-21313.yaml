@@ -105,15 +105,11 @@ dod_evidence:
         cwd: "."
   - id: "dod-omn21313-endpoint-source-provenance"
     description: >-
-      PROPOSED, NOT ACCEPTED. The rung calls the declared endpoint, and the field provenance, model_id_source and a
-      refused attempt's error message name local_endpoints. Not shown by this check: a successful delegation receipt
-      carries no endpoint-source field.
+      AC4 IS NOT MET BY THIS CHECK for a successful receipt. It shows that the rung calls the declared endpoint and
+      that the field provenance, model_id_source and a refused attempt's error message name local_endpoints. A
+      successful delegation receipt carries no endpoint-source field.
     source: "manual"
     binds_ac: ["AC4"]
-    ac_bindings:
-      - label: "AC4"
-        criterion_hash: "31f822ea333a6b6bd51d9bc5cb627c3b4779fbe010faa282bf89cae5771ceb49"
-        proposed_by: "lane=q-provsrc-1100c"
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/delegation/test_rung_endpoint_source_omn21313.py -q --no-cov"
