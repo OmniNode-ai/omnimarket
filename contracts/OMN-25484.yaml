@@ -25,7 +25,7 @@ evidence_requirements:
 - kind: tests
   description: The runner read workflow's tests pass at the pushed head.
   command: uv run --frozen pytest tests/nodes/node_merged_change_runner_read_workflow/test_runner_read_workflow.py -q --no-cov -n 0 -p no:randomly
-delivers: [AC2]
+delivers: [AC2, AC6]
 emergency_bypass:
   enabled: false
   justification: ''
