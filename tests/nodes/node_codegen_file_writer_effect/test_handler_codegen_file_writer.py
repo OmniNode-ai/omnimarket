@@ -15,10 +15,10 @@ import pytest
 
 from omnimarket.codegen.models import (
     ModelCodegenPipelineState,
-    ModelCodegenSpec,
     ModelFileWriteCommand,
     ModelGeneratedFile,
 )
+from omnimarket.models.model_codegen_spec import ModelCodegenSpec
 from omnimarket.nodes.node_codegen_file_writer_effect.handlers.handler_codegen_file_writer import (
     HandlerCodegenFileWriter,
 )
@@ -28,7 +28,12 @@ def _command(
     target_root: Path, files: tuple[ModelGeneratedFile, ...]
 ) -> ModelFileWriteCommand:
     spec = ModelCodegenSpec(
-        node_name="NodeGreeterCompute", namespace="ns", archetype="compute"
+        inputs={"name": {"type": "str"}},
+        outputs={"greeting": {"type": "str"}},
+        rule="Greet by name.",
+        node_name="NodeGreeterCompute",
+        namespace="ns",
+        archetype="compute",
     )
     return ModelFileWriteCommand(
         state=ModelCodegenPipelineState(spec=spec),

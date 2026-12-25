@@ -22,6 +22,10 @@ from omnimarket.handlers.delegation_scenario_runtime import (
     InMemoryScenarioEventSink,
     render_systemd,
 )
+from omnimarket.handlers.delegation_scenario_settings import (
+    fill_declared_settings,
+    load_settings_overlay,
+)
 from omnimarket.models.model_delegation_scenario import (
     EnumScenarioConclusion,
     EnumScenarioTrigger,
@@ -55,8 +59,16 @@ SETTINGS = {
 class ScriptedOnex:
     """A stand-in for the onex command with the product's behaviour, and one named wrong behaviour when asked."""
 
-    def __init__(self, brk: str | None = None) -> None:
+    def __init__(
+        self,
+        brk: str | None = None,
+        *,
+        provider_name: str = "openai_compatible",
+        dead_url: str = SETTINGS[RUNTIME.dead_url_env],
+    ) -> None:
         self.brk = brk
+        self.provider_name = provider_name
+        self.dead_url = dead_url
         self.provider: str | None = None
         self.local: list[str] = []
         self.calls: list[list[str]] = []
@@ -75,9 +87,11 @@ class ScriptedOnex:
         self.stdin.append(stdin)
         assert home.is_dir()
         if args[:2] == ["models", "list"]:
+            if self.brk == "model_list_unreadable" and self.local:
+                return ModelCommandOutcome(returncode=0, stdout='{"provider": "lo')
             rows = [
                 {
-                    "provider": "openai_compatible",
+                    "provider": self.provider_name,
                     "set_up": self.provider is not None,
                     "models": ["provider-model"] if self.provider else [],
                 },
@@ -96,10 +110,7 @@ class ScriptedOnex:
                     args[args.index("--url") + 1],
                     args[args.index("--model") + 1],
                 )
-                if (
-                    url == SETTINGS[RUNTIME.dead_url_env]
-                    and self.brk != "dead_url_accepted"
-                ):
+                if url == self.dead_url and self.brk != "dead_url_accepted":
                     return ModelCommandOutcome(
                         returncode=1, stderr="the server did not answer"
                     )
@@ -113,6 +124,10 @@ class ScriptedOnex:
             self.provider = args[2]
             return ModelCommandOutcome(returncode=0, stdout="{}")
         if args[0] == "delegate":
+            if self.brk == "delegate_result_unreadable":
+                return ModelCommandOutcome(returncode=0, stdout='{"result": {"term')
+            if self.brk == "probe_unanswered":
+                return ModelCommandOutcome(returncode=124, stderr="timed out")
             backend = "cloud" if self.brk == "delegation_leaves_local" else "local-url"
             attempt = {
                 "backend_id": backend,
@@ -215,6 +230,35 @@ def test_golden_chain_scenario_r2_passes_writes_one_row_and_emits_one_event(
     assert sink.events[0][1]["conclusion"] == "success"
 
 
+def test_golden_chain_scenario_r2_passes_on_the_committed_settings_overlay(
+    tmp_path: Path,
+) -> None:
+    assert RUNTIME.settings_overlay_relpath is not None
+    overlay = load_settings_overlay(
+        Path(str(files("omnimarket.nodes.node_delegation_scenario_r2_effect")))
+        / RUNTIME.settings_overlay_relpath
+    )
+    # Only the names the committed overlay asks for carry synthetic values; every literal comes from the file.
+    environment, unresolved = fill_declared_settings(
+        {
+            "LLM_GLM_API_KEY": KEY,
+            "LLM_GLM_MODEL_NAME": "provider-model",
+            "LLM_CODER_URL": "http://lab-a.invalid:8000",
+            "LLM_CODER_PC2_URL": "http://lab-b.invalid:8000",
+        },
+        overlay,
+        home=tmp_path,
+    )
+    assert unresolved == ()
+    onex = ScriptedOnex(
+        provider_name=environment[RUNTIME.onboarding.provider_env],
+        dead_url=environment[RUNTIME.dead_url_env],
+    )
+    handler, _, _ = _run(tmp_path, onex, settings=environment)
+    result = handler.run()
+    assert result.conclusion is EnumScenarioConclusion.SUCCESS, result.detail
+
+
 def test_golden_chain_scenario_r2_keeps_the_key_on_stdin_only(tmp_path: Path) -> None:
     onex = ScriptedOnex()
     handler, rows, sink = _run(tmp_path, onex)
@@ -274,6 +318,36 @@ def test_error_chain_scenario_r2_names_the_break_it_catches(
     # The same scripted product without the break is green: the break is what turned it red.
     clean, _, _ = _run(tmp_path / "clean", ScriptedOnex())
     assert clean.run().conclusion is EnumScenarioConclusion.SUCCESS
+
+
+@pytest.mark.parametrize(
+    ("brk", "failed", "why"),
+    [
+        (
+            "delegate_result_unreadable",
+            "-delegated_to_local_url",
+            "exit 0, accepted attempt: None",
+        ),
+        (
+            "probe_unanswered",
+            "-delegated_to_local_url",
+            "exit 124, accepted attempt: None",
+        ),
+        ("model_list_unreadable", "-local_added", "local models: None"),
+    ],
+)
+def test_golden_chain_scenario_r2_fails_on_an_unreadable_result_or_an_unanswered_probe(
+    tmp_path: Path, brk: str, failed: str, why: str
+) -> None:
+    handler, rows, sink = _run(tmp_path, ScriptedOnex(brk))
+    result = handler.run()
+    assert result.conclusion is EnumScenarioConclusion.FAILURE
+    assert failed in result.assertions
+    assert why in result.detail
+    parsed = from_status_row(rows[0])
+    assert parsed is not None
+    assert parsed.conclusion is EnumScenarioConclusion.FAILURE
+    assert sink.events[0][1]["conclusion"] == "failure"
 
 
 def test_error_chain_scenario_r2_a_missing_setting_is_a_failure_that_runs_no_command(
