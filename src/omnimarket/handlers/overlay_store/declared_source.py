@@ -19,17 +19,18 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
 
 from omnimarket.handlers.node_overlay_reader import (
     find_node_overlay,
-    find_process_declared_overlay,
     load_structured_overlay,
 )
 from omnimarket.handlers.overlay_store.bootstrap_file import parse_bootstrap_file
-from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    NodeOverlayNotFoundError,
+)
 from omnimarket.handlers.overlay_store.store_backend_registry import (
     ProtocolStoreBackend,
 )
@@ -101,21 +102,38 @@ def resolve_lane_overlay_store(environ: Mapping[str, str]) -> LaneStore | None:
     if environ.get(KIND_INPUT, "").strip():
         return None
     # Imported here: the loader's runtime reads its settings through the modules that import this one.
+    from omnimarket.models.overlay_store import ModelOverlayStoreLoadOverlay
     from omnimarket.nodes.node_overlay_setting_set_effect.runtime_overlay_setting_set import (
         LOADER_NODE,
     )
 
-    pointer = find_process_declared_overlay(LOADER_NODE, environ)
-    if pointer is None:
+    try:
+        # store=None, files=False: this overlay names the store's own bus, so it is read before the store, and only
+        # from a root the process declares.
+        overlay = load_structured_overlay(
+            LOADER_NODE,
+            ModelOverlayStoreLoadOverlay,
+            environ,
+            store=None,
+            files=False,
+        )
+    except NodeOverlayNotFoundError:
         return None
     from omnimarket.handlers.overlay_store.bus_opener import workspace_root
 
-    return _store_at(pointer, workspace_root(environ))
+    return _store_at(
+        overlay.bus, overlay.bus_lane, overlay.kafka_bootstrap, workspace_root(environ)
+    )
 
 
 @cache
-def _store_at(pointer: Path, root: Path | None) -> LaneStore:
-    """One store per loader overlay per process, so one in-process run reads the topic once."""
+def _store_at(
+    bus: Literal["kafka", "inmemory"],
+    bus_lane: str | None,
+    kafka_bootstrap: str | None,
+    root: Path | None,
+) -> LaneStore:
+    """One store per declared bus per process, so one in-process run reads the topic once."""
     # Imported here: the bus opener's package imports modules that read this one.
     from omnimarket.handlers.overlay_store.bus_opener import (
         open_lane_bus,
@@ -123,29 +141,19 @@ def _store_at(pointer: Path, root: Path | None) -> LaneStore:
     from omnimarket.handlers.overlay_store.store_bus_snapshot import (
         BusSnapshotOverlayStore,
     )
-    from omnimarket.models.overlay_store import ModelOverlayStoreLoadOverlay
     from omnimarket.nodes.node_overlay_setting_set_effect.runtime_overlay_setting_set import (
-        LOADER_NODE,
         _contract,
     )
 
-    overlay = load_structured_overlay(
-        LOADER_NODE,
-        ModelOverlayStoreLoadOverlay,
-        {},
-        explicit=_read_pointer(pointer),
-    )
     contract = _contract()
     config = contract["config"]
     topic = contract["snapshot_read"]["topic"]
 
     def open_bus() -> Any:
         return open_lane_bus(
-            bus=overlay.bus,
-            lane=None
-            if overlay.kafka_bootstrap or overlay.bus == "inmemory"
-            else overlay.bus_lane,
-            kafka_bootstrap=overlay.kafka_bootstrap,
+            bus=bus,
+            lane=None if kafka_bootstrap or bus == "inmemory" else bus_lane,
+            kafka_bootstrap=kafka_bootstrap,
             root=root,
         )
 
@@ -159,18 +167,8 @@ def _store_at(pointer: Path, root: Path | None) -> LaneStore:
             max_window_s=float(config["read_max_window_s"]),
             tail_max_age_s=float(config["read_tail_max_age_s"]),
         ),
-        name=f"snapshot topic {topic} on lane {overlay.bus_lane or overlay.bus}",
+        name=f"snapshot topic {topic} on lane {bus_lane or bus}",
     )
-
-
-def _read_pointer(pointer: Path) -> object:
-    """The loader overlay's document; an unreadable one raises, naming the file."""
-    try:
-        return yaml.safe_load(pointer.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, yaml.YAMLError) as exc:
-        raise NodeOverlayError(
-            f"{pointer} is unreadable ({type(exc).__name__})"
-        ) from None
 
 
 __all__ = ["LaneStore", "resolve_declared_overlay_store", "resolve_lane_overlay_store"]
