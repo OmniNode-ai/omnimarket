@@ -30,7 +30,8 @@ from typing import Any
 # AC9: "a delegated run lasting 90-240 seconds is answered, not timed out".
 LONG_RUN_BOUND_S = 240
 # AC9: "the hook injects no --criteria, --criteria-mode, --max-tokens, --task-type".
-FLAGS_OF_ITS_OWN = ("--task-type", "--criteria", "--criteria-mode", "--max-tokens")
+# The hook may add only what carries the run, never what changes it: these three.
+HOOK_TRANSPORT_FLAGS = frozenset({"--json", "--output-dir", "--timeout"})
 
 
 class _Recorder:
@@ -59,8 +60,18 @@ def hook_cloud_call(prompt: str) -> tuple[list[str], float]:
     # Typed as Any: the candidate is any omnimarket version, and its hook's signature
     # changed with OMN-27629 AC56 (cloud_first lost its intent argument).
     route: Any = cloud_route
+    saved, blocker = route.cloud_saved, route.cloud_blocker
     route.cloud_saved = lambda *_a, **_k: True
     route.cloud_blocker = lambda *_a, **_k: None
+    try:
+        return _record_cloud_call(route, cli_claude_hook, prompt)
+    finally:
+        route.cloud_saved, route.cloud_blocker = saved, blocker
+
+
+def _record_cloud_call(
+    route: Any, cli_claude_hook: Any, prompt: str
+) -> tuple[list[str], float]:
     recorder = _Recorder()
     # The hook's own limit, read the way the hook reads it (ONEX_HOOK_DELEGATE_TIMEOUT_S).
     limit = float(cli_claude_hook._limit())
@@ -95,11 +106,15 @@ def _gates(run: dict[str, Any]) -> set[str]:
 
 
 def _wait(args: list[str]) -> int | None:
-    if "--timeout" not in args:
-        return None
+    value: str | None = None
+    for at, arg in enumerate(args):
+        if arg == "--timeout":
+            value = args[at + 1] if at + 1 < len(args) else None
+        elif arg.startswith("--timeout="):
+            value = arg.split("=", 1)[1]
     try:
-        return int(float(args[args.index("--timeout") + 1]))
-    except (IndexError, ValueError):
+        return None if value is None else int(float(value))
+    except ValueError:
         return None
 
 
@@ -110,19 +125,26 @@ def judge(
     hook_run: dict[str, Any],
     direct_doc: dict[str, Any],
     direct_run: dict[str, Any],
+    hook_limit_s: float,
 ) -> list[str]:
     """Every way the two runs differ that AC9 forbids; [] when they agree."""
+    flags = sorted({a.split("=", 1)[0] for a in hook_args if a.startswith("--")})
     refusals = [
         f"the hook adds {flag} of its own; the person's command has none"
-        for flag in FLAGS_OF_ITS_OWN
-        if flag in hook_args
+        for flag in flags
+        if flag not in HOOK_TRANSPORT_FLAGS
     ]
     for side, doc in (("hook", hook_doc), ("direct", direct_doc)):
         if doc.get("status") != "completed":
             refusals.append(
                 f"the {side} run did not complete: {doc.get('status')!r} {doc.get('failure_reason')!r}"
             )
-    if hook_doc.get("task_type") != direct_doc.get("task_type"):
+    if not hook_doc.get("task_type") or not direct_doc.get("task_type"):
+        refusals.append(
+            f"a run recorded no task type: hook {hook_doc.get('task_type')!r}, "
+            f"direct {direct_doc.get('task_type')!r}"
+        )
+    elif hook_doc.get("task_type") != direct_doc.get("task_type"):
         refusals.append(
             f"task type differs: hook {hook_doc.get('task_type')!r}, direct {direct_doc.get('task_type')!r}"
         )
@@ -144,6 +166,10 @@ def judge(
         refusals.append(
             f"the hook waits {wait} s for a cloud run; AC9 needs a run of up to {LONG_RUN_BOUND_S} s answered"
         )
+    if hook_limit_s < LONG_RUN_BOUND_S:
+        refusals.append(
+            f"the hook itself gives up after {hook_limit_s:g} s; AC9 needs a run of up to {LONG_RUN_BOUND_S} s answered"
+        )
     return refusals
 
 
@@ -155,14 +181,29 @@ def _run_cloud(
         [onex, *args, *extra], capture_output=True, text=True, check=False
     )
     seconds = round(time.monotonic() - started, 1)
-    lines = [line for line in done.stdout.splitlines() if line.strip().startswith("{")]
-    document = (
-        json.loads(lines[-1])
-        if lines
-        else {"status": f"exit {done.returncode}", "failure_reason": done.stderr[-400:]}
-    )
+    document = parse_document(done.stdout) or {
+        "status": f"exit {done.returncode}",
+        "failure_reason": done.stderr[-400:],
+    }
     out.write_text(json.dumps(document, indent=2), encoding="utf-8")
     return document, seconds
+
+
+def parse_document(stdout: str) -> dict[str, Any] | None:
+    """The --json document: the last object that starts a line and runs to the end
+    of the output, pretty-printed or on one line; None when there is none."""
+    lines = stdout.splitlines()
+    for at in reversed(range(len(lines))):
+        if not lines[at].lstrip().startswith("{"):
+            continue
+        for text in ("\n".join(lines[at:]), lines[at]):
+            try:
+                value = json.loads(text)
+            except ValueError:
+                continue
+            if isinstance(value, dict):
+                return value
+    return None
 
 
 def _without_output_dir(args: list[str]) -> list[str]:
@@ -203,6 +244,7 @@ def main(argv: list[str] | None = None) -> int:
         hook_run=hook_run,
         direct_doc=direct_doc,
         direct_run=direct_run,
+        hook_limit_s=limit,
     )
     record = {
         "prompt": given.prompt,

@@ -58,7 +58,54 @@ def test_no_job_names_an_environment_which_would_change_the_oidc_subject() -> No
 
 
 def test_permissions_are_the_oidc_token_and_read_only_contents() -> None:
-    assert _load()["permissions"] == {"id-token": "write", "contents": "read"}
+    assert _load()["permissions"] == {"contents": "read"}
+    jobs = _load()["jobs"]
+    assert jobs["release-check"]["permissions"] == {
+        "id-token": "write",
+        "contents": "read",
+    }
+
+
+def test_w1_only_the_job_that_signs_in_to_aws_can_mint_the_oidc_token() -> None:
+    # The hook journey runs the candidate's own tests; with id-token: write a test
+    # could assume the role and read the key (#9147 review).
+    for name, job in _load()["jobs"].items():
+        signs_in = any(
+            str(s.get("uses", "")).startswith("aws-actions/configure-aws-credentials@")
+            for s in job.get("steps", [])
+        )
+        assert ("id-token" in job.get("permissions", {})) == signs_in, name
+
+
+def test_w2_the_candidate_never_runs_with_the_aws_session() -> None:
+    steps = _load()["jobs"]["release-check"]["steps"]
+    sign_in = next(
+        i
+        for i, s in enumerate(steps)
+        if str(s.get("uses", "")).startswith("aws-actions/")
+    )
+    runs_candidate = [
+        s
+        for s in steps[sign_in + 1 :]
+        if "$RUNNER_TEMP/onex/bin/" in str(s.get("run", ""))
+    ]
+    assert len(runs_candidate) == 2
+    for step in runs_candidate:
+        first = [ln.strip() for ln in step["run"].splitlines() if ln.strip()][1]
+        assert (
+            first == "unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN"
+        ), step["name"]
+
+
+def test_w4_the_candidates_gateway_must_be_this_workflows_own() -> None:
+    steps = _load()["jobs"]["release-check"]["steps"]
+    trusted = [s for s in steps if s.get("with", {}).get("path") == "trusted"]
+    assert len(trusted) == 1
+    assert trusted[0]["with"]["ref"] == "${{ github.sha }}"
+    assert trusted[0]["with"]["persist-credentials"] is False
+    (gateway,) = [s for s in steps if "DEV_GATEWAY=" in str(s.get("run", ""))]
+    assert '[ "$gateway" = "$trusted" ]' in gateway["run"]
+    assert steps.index(trusted[0]) < steps.index(gateway)
 
 
 def test_the_aws_step_is_sha_pinned_and_assumes_the_role_from_the_repository_variable() -> (
@@ -101,6 +148,12 @@ def test_the_key_goes_to_a_private_file_never_to_the_job_environment_or_outputs(
     assert "umask 077" in run
     assert "GITHUB_ENV" not in run
     assert "GITHUB_OUTPUT" not in run
+
+
+def test_w5_a_missing_or_multi_line_secret_is_refused() -> None:
+    run = _read_step()["run"]
+    assert '[ "$key" != "None" ]' in run
+    assert "*$'\\n'*" in run
 
 
 def test_cloud_requests_use_the_key_file_and_the_candidates_own_dev_gateway() -> None:
@@ -210,6 +263,17 @@ def test_the_files_the_check_keeps_are_searched_for_the_key_before_upload() -> N
     assert scan < upload
 
 
+def test_w3_the_kept_files_are_searched_for_the_exact_key_before_its_file_is_removed() -> (
+    None
+):
+    steps = _load()["jobs"]["release-check"]["steps"]
+    names = [s.get("name", "") for s in steps]
+    scan = names.index("Search the kept files for the key")
+    assert scan < names.index("Remove the key file")
+    assert '"$RUNNER_TEMP/test-customer.key"' in steps[scan]["run"]
+    assert "key in p.read_text" in steps[scan]["run"]
+
+
 def _parity_step() -> dict[str, Any]:
     (step,) = [s for s in _steps() if "(AC9)" in str(s.get("name"))]
     return step
@@ -228,8 +292,11 @@ def test_ac9_runs_while_the_key_file_exists_and_before_the_kept_files_are_search
 ):
     names = [str(s.get("name")) for s in _load()["jobs"]["release-check"]["steps"]]
     at = next(i for i, n in enumerate(names) if "(AC9)" in n)
-    assert at < names.index("Remove the key file")
-    assert at < names.index("Search the kept files for the key")
+    assert (
+        at
+        < names.index("Search the kept files for the key")
+        < names.index("Remove the key file")
+    )
     assert "if" not in _parity_step(), (
         "AC9 must fail the job, never be skipped by a condition"
     )

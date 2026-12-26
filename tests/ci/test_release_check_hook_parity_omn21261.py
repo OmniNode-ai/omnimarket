@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -63,6 +64,7 @@ def _judge(
     hook_run: dict[str, object] | None = None,
     direct_doc: dict[str, object] | None = None,
     direct_run: dict[str, object] | None = None,
+    hook_limit_s: float = 240.0,
 ) -> list[str]:
     return parity.judge(
         hook_args=_hook_args() if hook_args is None else hook_args,
@@ -70,6 +72,7 @@ def _judge(
         hook_run=_run("length", "grounded") if hook_run is None else hook_run,
         direct_doc=_doc() if direct_doc is None else direct_doc,
         direct_run=_run("grounded", "length") if direct_run is None else direct_run,
+        hook_limit_s=hook_limit_s,
     )
 
 
@@ -135,3 +138,55 @@ def test_read_run_reads_run_json_from_the_documents_run_dir(tmp_path: Path) -> N
 
 def test_read_run_without_a_run_dir_is_empty() -> None:
     assert parity.read_run({}) == {}
+
+
+@pytest.mark.parametrize(
+    "extra", [["--model", "x"], ["--criteria=x"], ["--task-type=auto"]]
+)
+def test_j9_any_flag_beyond_the_hooks_transport_is_refused(extra: list[str]) -> None:
+    refusals = _judge(hook_args=_hook_args(*extra))
+    assert any(extra[0].split("=")[0] in r for r in refusals), refusals
+
+
+def test_j8_no_task_type_on_either_run_is_refused() -> None:
+    refusals = _judge(hook_doc=_doc(task_type=None), direct_doc=_doc(task_type=None))
+    assert any("no task type" in r for r in refusals), refusals
+
+
+def test_j10_the_hooks_own_limit_below_the_bound_is_refused() -> None:
+    refusals = _judge(hook_limit_s=120.0)
+    assert any("gives up after 120 s" in r for r in refusals), refusals
+
+
+@pytest.mark.parametrize(("wait", "refused"), [(240, False), (239, True)])
+def test_j11_the_240_second_boundary(wait: int, refused: bool) -> None:
+    refusals = _judge(hook_args=_hook_args(wait=wait))
+    assert any("240" in r for r in refusals) is refused, refusals
+
+
+def test_j11_the_equals_form_of_timeout_is_read() -> None:
+    args = [a for a in _hook_args() if a not in {"--timeout", "240"}] + [
+        "--timeout=240"
+    ]
+    assert _judge(hook_args=args) == []
+
+
+def test_j7_the_hook_module_is_left_as_it_was() -> None:
+    from omnimarket.nodes.node_hook_delegate_effect.handlers import cloud_route
+
+    route: Any = cloud_route
+    saved, blocker = route.cloud_saved, route.cloud_blocker
+    parity.hook_cloud_call(_PROMPT)
+    assert route.cloud_saved is saved
+    assert route.cloud_blocker is blocker
+
+
+def test_j12_a_pretty_printed_document_is_parsed() -> None:
+    pretty = json.dumps({"status": "completed", "task_type": "summarization"}, indent=2)
+    want = {"status": "completed", "task_type": "summarization"}
+    assert parity.parse_document(pretty) == want
+    assert parity.parse_document("progress line\n" + pretty) == want
+    assert parity.parse_document('noise\n{"status": "completed"}') == {
+        "status": "completed"
+    }
+    assert parity.parse_document("no json here") is None
