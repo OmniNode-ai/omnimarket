@@ -104,19 +104,25 @@ def read_window_sources(
     until = now + timedelta(seconds=1)
     lines: list[str] = []
     for number, read in enumerate(settings.ledger_reads, start=1):
-        lines.extend(
-            _read_pages(
-                read,
-                number,
-                settings,
-                since=since.astimezone(UTC),
-                until=until.astimezone(UTC),
-                argv=argv,
-                source=source,
-                started=started,
-                monotonic=monotonic,
+        # Each read walks the window in bucket-sized slices: no slice nears the page cap, and a slow page costs one slice.
+        for slice_since, slice_until in window_slices(
+            since.astimezone(UTC),
+            until.astimezone(UTC),
+            timedelta(hours=settings.bucket_hours),
+        ):
+            lines.extend(
+                _read_pages(
+                    read,
+                    number,
+                    settings,
+                    since=slice_since,
+                    until=slice_until,
+                    argv=argv,
+                    source=source,
+                    started=started,
+                    monotonic=monotonic,
+                )
             )
-        )
     return [
         ModelFrictionRollupSource(
             display=SOURCE_DISPLAY,
@@ -124,6 +130,23 @@ def read_window_sources(
             text="\n".join(sorted(lines)) + "\n",
         )
     ]
+
+
+def window_slices(
+    since: datetime, until: datetime, width: timedelta
+) -> list[tuple[datetime, datetime]]:
+    """The half-open window cut into consecutive slices of ``width``, oldest first; the last slice ends at ``until``."""
+    slices: list[tuple[datetime, datetime]] = []
+    start = since
+    while start < until:
+        end = min(start + width, until)
+        slices.append((start, end))
+        start = end
+    return slices
+
+
+def _stamp(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _read_pages(
@@ -141,6 +164,7 @@ def _read_pages(
     label = (
         f"read {number} ({','.join(read.kinds)}{' ' + read.term if read.term else ''})"
     )
+    where = f"slice {_stamp(since)}..{_stamp(until)}"
     collected: list[str] = []
     cursor: str | None = None
     page_size = settings.ledger_page_size
@@ -150,7 +174,7 @@ def _read_pages(
         left = settings.ledger_time_budget_seconds - (monotonic() - started)
         if left <= 0:
             raise LedgerUnreadError(
-                f"the ledger {label} is unread: the {settings.ledger_time_budget_seconds} s time budget ended before page {page}"
+                f"the ledger {label} is unread: the {settings.ledger_time_budget_seconds} s time budget ended before page {page} in {where} ({len(collected)} rows read)"
             )
         port = source or CommandPointRead(
             argv, max(1, min(settings.ledger_page_timeout_seconds, math.ceil(left)))
@@ -172,7 +196,7 @@ def _read_pages(
             smaller = smaller_page_size(answer.error, page_size)
             if smaller is None:
                 raise LedgerUnreadError(
-                    f"the ledger {label} is unread: page {page} is over the answer bound at page size 1 ({answer.error})"
+                    f"the ledger {label} is unread: page {page} is over the answer bound at page size 1 in {where} ({answer.error}; {len(collected)} rows read)"
                 )
             page_size = smaller
             page -= 1
@@ -180,7 +204,7 @@ def _read_pages(
         if answer.error:
             exited = _READ_COMMAND_EXIT.match(answer.error)
             raise LedgerUnreadError(
-                f"the ledger {label} is unread: page {page} did not answer ({answer.error})",
+                f"the ledger {label} is unread: page {page} did not answer ({answer.error}) in {where}, {len(collected)} rows read",
                 read_command_exit=int(exited.group(1)) if exited else None,
             )
         collected.extend(answer.lines)
@@ -188,5 +212,5 @@ def _read_pages(
         if not cursor:
             return collected
     raise LedgerUnreadError(
-        f"the ledger {label} is unread: {settings.ledger_max_pages} pages and the cursor is still open"
+        f"the ledger {label} is unread: {where} has {settings.ledger_max_pages} pages and the cursor is still open ({len(collected)} rows read)"
     )

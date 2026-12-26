@@ -39,6 +39,17 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_request_deadline_omn26609.py tests/nodes/node_lane_host_pool_snapshot_effect/test_open_claims_lanes_source.py -q --no-cov -p no:randomly -k 'omn27528 or bus_limit or not_a_timeout'"
         cwd: "."
+  - id: "dod-omn27528-sliced-window-read"
+    description: >-
+      The friction tick reads its window in bucket-sized slices: a 24 h window of 2,700 rows over a fake point reader finishes,
+      and a slice whose page times out refuses with the kind, the slice, the page and the rows read named. The 2,700-row test
+      ends 'cursor is still open' at the merge base.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_friction_rollup_tick_effect/test_sliced_window_read.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn27528-integration-proof"
     description: >-
       On a lab host, at the pushed sha, the focused tests run through the lab work unit (hosted CI holds no lab bus, so only the
