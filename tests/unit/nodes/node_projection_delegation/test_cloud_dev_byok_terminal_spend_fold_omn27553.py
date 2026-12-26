@@ -10,13 +10,15 @@ walked with their own ids: terminal, projection cost step, metering fold.
 from __future__ import annotations
 
 import json
+import re
 from decimal import Decimal
 from importlib.resources import files
+from pathlib import Path
 
 import pytest
+import yaml
 
 from omnimarket.nodes.node_projection_delegation.handlers import byok_actual_cost
-from tests.constants import MODEL_GEMINI_2_5_FLASH_LITE
 from tests.unit.nodes.node_projection_delegation.test_cloud_dev_byok_terminal_spend_fold_omn27585 import (
     _fold,
     _stored_row,
@@ -42,6 +44,16 @@ def _shipped_openrouter_prices() -> dict[str, tuple[Decimal, Decimal]]:
     }
 
 
+def _models_ac1_names() -> set[str]:
+    """The model ids the OMN-27585 contract's AC1 statement names."""
+    contract = Path(__file__).parents[4] / "contracts" / "OMN-27585.yaml"
+    requirements = yaml.safe_load(contract.read_text(encoding="utf-8"))["requirements"]
+    statement = requirements[0]["acceptance"][0]["statement"]
+    named = re.search(r"for (\S+/\S+) and (\S+/\S+) -- falsifier", statement)
+    assert named is not None, statement
+    return set(named.groups())
+
+
 def test_every_shipped_paid_openrouter_model_folds_as_measured_with_spend(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -53,7 +65,8 @@ def test_every_shipped_paid_openrouter_model_folds_as_measured_with_spend(
             (prices[model], "2026-12-05T23:45:02+00:00") if model in prices else None
         ),
     )
-    assert any(m.endswith(f"/{MODEL_GEMINI_2_5_FLASH_LITE}") for m in prices)
+    # AC1 names these two, so a price list that drops either one must not pass.
+    assert _models_ac1_names() <= prices.keys()
 
     unmeasured: list[str] = []
     for model in prices:
