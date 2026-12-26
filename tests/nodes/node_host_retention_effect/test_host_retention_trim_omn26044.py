@@ -24,6 +24,7 @@ from pydantic import ValidationError
 
 from omnimarket.nodes.node_host_retention_effect.handlers import (
     handler_host_retention,
+    host_retention_trim,
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports import (
     LaneLedgerState,
@@ -684,3 +685,65 @@ def test_trim_refuses_a_swapped_parent(
     if step == "tree_bytes":
         assert contents(tmp_path / "moved") == original
         assert result.items == ()
+
+
+# A swap that is put back before the last name check must not let the twin answer for the real run (AC18).
+@pytest.mark.parametrize("swap_at", ["_survey", "tree_bytes"])
+@pytest.mark.parametrize("level", LEVELS, ids=str)
+def test_trim_refuses_a_swapped_parent_put_back_over_an_edit(
+    tmp_path: Path,
+    clone: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    level: Path,
+    swap_at: str,
+) -> None:
+    root = tmp_path / NESTED
+    root.parent.mkdir(parents=True)
+    copy = lane_run(root, clone, RUN)
+    twin: list[str] = []
+    swapped: list[bool] = []
+    restored: list[bool] = []
+    swap = swap_in_twin(tmp_path, level, twin)
+
+    def edit_and_swap() -> None:
+        shutil.copytree(tmp_path / level, tmp_path / "before", symlinks=True)
+        # Edited after the twin was taken, and dated old, so only reading this folder shows it.
+        (copy / "code.py").write_text("x = 8\n")
+        os.utime(copy / "code.py", (NOW - 5 * DAY, NOW - 5 * DAY))
+        swap()
+        shutil.rmtree(tmp_path / "twin")
+        (tmp_path / "before").rename(tmp_path / "twin")
+        swapped.append(True)
+
+    real_named = host_retention_trim._still_named
+
+    def put_back() -> None:
+        if swapped and not restored:
+            (tmp_path / level).unlink()
+            (tmp_path / "moved").rename(tmp_path / level)
+            restored.append(True)
+
+    def named(*args: Any) -> bool:
+        put_back()
+        return real_named(*args)
+
+    target = host_retention_trim if swap_at == "_survey" else handler_host_retention
+    real = getattr(target, swap_at)
+
+    def step(*args: Any, **kwargs: Any) -> Any:
+        if not swapped:
+            edit_and_swap()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(target, swap_at, step)
+    monkeypatch.setattr(host_retention_trim, "_still_named", named)
+
+    result = pass_over(tmp_path, root)
+
+    assert swapped
+    # A judgment that refuses the run never reaches the name check, so put the folder back here.
+    put_back()
+    assert result.items == ()
+    assert (copy / "code.py").read_text() == "x = 8\n"
+    assert_whole(root, RUN)
+    assert contents(tmp_path / "twin") == twin

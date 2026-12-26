@@ -47,8 +47,8 @@ class _Survey:
 
 
 def _survey(folder: Path, device: int) -> _Survey:
-    """One walk of a folder, symlinks not followed; a ``.git`` below the folder's own is a nested repository."""
-    info = folder.lstat()
+    """One walk of a folder, symlinks below it not followed; a ``.git`` below the folder's own is a nested repository."""
+    info = folder.stat()  # a held path is itself a link to the folder
     newest = changed_at(info)
     special = info.st_dev != device
     nested = False
@@ -230,16 +230,19 @@ def _copy_targets(trim: ModelTrimRule, copy: Path) -> list[Path]:
 
 def _judge(
     context: Path,
-    copy: Path,
+    copy: Path | None,
     *,
     cutoff: float,
     device: int,
     guard_copy: bool,
     git_seconds: float,
 ) -> tuple[str | None, dict[str, str]]:
-    """Why the run's folders must stay whole now, or None with what the copy was checked out at."""
+    """Why the run's folders must stay whole now, or None with what the copy was checked out at.
+
+    ``context`` and ``copy`` are held paths: what is judged is what the trim removes from, whatever a name leads to meanwhile.
+    """
     surveys = [_survey(context, device)]
-    if copy.is_dir() and not copy.is_symlink():
+    if copy is not None:
         surveys.append(_survey(copy, device))
     if any(s.newest >= cutoff for s in surveys):
         return "too_new", {}
@@ -247,7 +250,7 @@ def _judge(
         return "special_file", {}
     if any(s.nested_git for s in surveys):
         return "nested_git", {}
-    if guard_copy:
+    if guard_copy and copy is not None:
         return _copy_guard(copy, git_seconds)
     return None, {}
 
@@ -283,8 +286,8 @@ def _pinned(folders: list[Path]) -> Iterator[dict[Path, list[int]]]:
 
 
 def _held(chain: list[int]) -> Path:
-    """A path to the folder a chain ends at, through its handle and not through its name."""
-    return Path(f"/proc/self/fd/{chain[-1]}")
+    """A path to the folder a chain ends at, through its handle and not through its name; git, a child process, can follow it too."""
+    return Path(f"/proc/{os.getpid()}/fd/{chain[-1]}")
 
 
 def _still_named(folder: Path, chain: list[int]) -> bool:
@@ -381,8 +384,6 @@ def trim_runs(
                 reason = "batch_limit"
         judge = partial(
             _judge,
-            context,
-            copy,
             cutoff=cutoff,
             device=device,
             guard_copy=bool(emptied),
@@ -393,8 +394,11 @@ def trim_runs(
             continue
         try:
             # Held from before the first survey: a folder swapped later is told apart from the one surveyed.
-            with _pinned([context, *([copy] if emptied else [])]) as pinned:
-                reason, record = judge()
+            has_copy = copy.is_dir() and not copy.is_symlink()
+            with _pinned([context, *([copy] if has_copy else [])]) as pinned:
+                held_context = _held(pinned[context])
+                held_copy = _held(pinned[copy]) if has_copy else None
+                reason, record = judge(held_context, held_copy)
                 if reason is not None:
                     out.keep(age.name, keep_path, reason)
                     continue
@@ -437,7 +441,7 @@ def trim_runs(
                 if seen is None or run in seen or name in seen:
                     out.keep(age.name, keep_path, "held_by_process")
                     continue
-                if judge() != (None, record) or not all(
+                if judge(held_context, held_copy) != (None, record) or not all(
                     _still_named(folder, chain) for folder, chain in pinned.items()
                 ):
                     out.keep(age.name, keep_path, "changed_under_pass")
