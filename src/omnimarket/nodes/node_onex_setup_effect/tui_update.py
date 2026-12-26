@@ -30,6 +30,7 @@ from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Button, Static
 
+from omnimarket.handlers.cli_failure import say
 from omnimarket.handlers.container.container_overlay_dependencies import (
     packaged_contract_value,
 )
@@ -118,7 +119,9 @@ class QuietLoad:
             plan = updater.plan(ModelOnexUpdateRequest())
             if plan.status is EnumOnexUpdateStatus.UPDATE:
                 version = plan.target
-                if plan.exact and not self._stop.is_set():
+                # Another onex that comes first is said in the window, before any load (AC236).
+                alone = updater.comes_first() is None
+                if plan.exact and alone and not self._stop.is_set():
                     updater.load_ahead(plan, self._stop)
                     loaded = True
         except Exception as error:
@@ -150,6 +153,8 @@ class UpdateJob:
         self.installed = installed
         self.state: State = "looking"
         self.plan: ModelOnexUpdatePlan | None = None
+        #: Says that another onex starts when onex is typed, or nothing.
+        self.other = ""
         self.step: ModelOnexUpdateStep | None = None
         #: What the bar shows: it never goes back.
         self.percent = 0
@@ -213,6 +218,10 @@ class UpdateJob:
             plan = self._updater.plan(ModelOnexUpdateRequest())
             self.plan = plan
             if plan.status is EnumOnexUpdateStatus.UPDATE:
+                if first := self._updater.comes_first():
+                    self.other = say(
+                        "update_other_first", path=first, own=self._updater.launcher
+                    )
                 asks = _rest(plan) and chosen(onex_root()) is None
                 self.offer = "asks" if asks else ""
                 self._becomes("new")
@@ -427,6 +436,8 @@ def _new(job: UpdateJob, plan: ModelOnexUpdatePlan, width: int) -> View:
         if plan.here:
             lines.append(_muted("update_here", 3, size=size_of(plan.here)))
     lines.append(_muted("update_stays", 4))
+    if job.other:
+        lines += [_BLANK, Line(Text(job.other, style=_style("warning")))]
     if job.offer == "asks":
         lines += [_BLANK, _muted("update_ask_ahead", 7)]
     elif job.offer == "yes":

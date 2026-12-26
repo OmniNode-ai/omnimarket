@@ -289,8 +289,52 @@ def hand_over(args: list[str]) -> None:
     _core_cli().main(args=args, prog_name="onex")
 
 
+def _settings_trouble() -> str:
+    """What to say about settings that are there and cannot be used; empty when all is well."""
+    import yaml
+    from omnibase_core.cli.cli_user_config import user_config_path
+
+    from omnimarket.handlers.cli_failure import say, shown_path
+
+    config = user_config_path()
+    try:
+        told = yaml.safe_load(config.read_text(encoding="utf-8"))
+    except (FileNotFoundError, NotADirectoryError):
+        return ""
+    except OSError:
+        return say("cli_failed_read_file", file=shown_path(config))
+    except (ValueError, yaml.YAMLError):
+        told = "damaged"
+    if told is None or isinstance(told, dict):
+        return ""
+    return say("cli_failed_damaged_file", file=shown_path(config))
+
+
+def _say_what_broke(error: Exception) -> None:
+    """Plain words for a person, and the whole error in the log (OMN-26620 AC9)."""
+    import traceback
+
+    from omnimarket.handlers.cli_failure import log_detail, say
+
+    log_detail("onex", "".join(traceback.format_exception(error)))
+    sentence = _settings_trouble() or say("cli_failed_unexpected")
+    click.echo(f"Error: {sentence}", err=True)
+
+
 def main(argv: Sequence[str] | None = None) -> None:
-    """The ``onex`` command: refuse unless signed in or on the allow list."""
+    """The ``onex`` command. What nobody expected ends in plain words, not a traceback."""
+    try:
+        _main(argv)
+    except click.ClickException as refused:
+        refused.show()
+        sys.exit(refused.exit_code)
+    except Exception as error:
+        _say_what_broke(error)
+        sys.exit(1)
+
+
+def _main(argv: Sequence[str] | None) -> None:
+    """Refuse unless signed in or on the allow list, then run the command."""
     args = list(sys.argv[1:] if argv is None else argv)
     try:
         args = _take_environment(args)
@@ -311,6 +355,12 @@ def main(argv: Sequence[str] | None = None) -> None:
             onex = onex_argv()
             os.execv(onex[0], [*onex, *sys.argv[1:]])
         _run(args, a_task=True)
+
+
+def _refuse_damaged_settings() -> None:
+    """A task reads the settings in another package, which would show the raw error (AC9)."""
+    if trouble := _settings_trouble():
+        raise click.ClickException(trouble)
 
 
 def _run(args: list[str], *, a_task: bool) -> None:
@@ -346,6 +396,8 @@ def _run(args: list[str], *, a_task: bool) -> None:
         sys.exit(refused.exit_code)
     except KeyboardInterrupt:  # while it waited for the piped text
         sys.exit(130)
+    if a_task:
+        _refuse_damaged_settings()
     try:
         hand_over(args)
     except SystemExit as ended:

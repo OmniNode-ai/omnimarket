@@ -35,6 +35,7 @@ from omnimarket.models.onex_update import (
     ModelOnexUpdateRequest,
     ModelOnexUpdateStep,
 )
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update import (
     DOCS_URL,
     LOG_NAME,
@@ -110,6 +111,10 @@ class ProgressBar:
             sys.stdout.isatty() and not os.environ.get("CI") and not _term_is_dumb()
         )
         self._colour = self._live and not os.environ.get("NO_COLOR")
+        design = tui_design()
+        red, green, blue = bytes.fromhex(design.theme.primary[1:])
+        self._full_colour = (red, green, blue)
+        self._empty_colour = str(design.terminal_tokens["muted"]).removeprefix("ansi_")
         encoding = (getattr(sys.stdout, "encoding", None) or "").lower()
         self._full, self._empty = (
             ("■", "■" if self._colour else "･") if "utf" in encoding else ("#", "-")
@@ -147,9 +152,9 @@ class ProgressBar:
         done = self._full * filled
         rest = self._empty * (self._width - filled)
         if self._colour:
-            done = click.style(done, fg=(96, 165, 250))
-            rest = click.style(rest, fg="bright_black")
-            label = click.style(f"{percent:3d}%", fg=(96, 165, 250))
+            done = click.style(done, fg=self._full_colour)
+            rest = click.style(rest, fg=self._empty_colour)
+            label = click.style(f"{percent:3d}%", fg=self._full_colour)
         else:
             label = f"{percent:3d}%"
         click.echo(f"\r{done}{rest} {label}{beside}", nl=False)

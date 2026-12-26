@@ -78,6 +78,7 @@ from omnimarket.nodes.node_onex_setup_effect.tui_base import (
     signed_in_account,
     stay_signed_in_offered,
 )
+from omnimarket.nodes.node_onex_setup_effect.tui_offer import OfferingInput
 from omnimarket.nodes.node_onex_setup_effect.tui_output import welcome_renderable
 from omnimarket.nodes.node_onex_setup_effect.tui_paste import PastedTexts
 from omnimarket.nodes.node_onex_sign_in_effect.cli import choose_local_only
@@ -1547,7 +1548,7 @@ class Choice(RadioSet):
             self._value = event.pressed.name
 
 
-class PromptInput(Input):
+class PromptInput(OfferingInput):
     """The task prompt: ? on an empty prompt is the help key, in a task it is
     text. A digit is always text, so a task may start with a number (amendment 13).
     A pasted text of several lines stands in it as one mark (OMN-26620 AC207)."""

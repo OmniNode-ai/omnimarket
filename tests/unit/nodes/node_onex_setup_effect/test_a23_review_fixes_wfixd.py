@@ -358,7 +358,7 @@ def test_d7_context_of_999600_tokens_is_1m() -> None:
 
 
 def test_d15_unreadable_routing_log_is_a_plain_sentence(
-    fake_home: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    fake_home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """D15: the routing log's sqlite or OS text and path never reach the
     screen; the cause goes to the log."""
@@ -372,12 +372,12 @@ def test_d15_unreadable_routing_log_is_a_plain_sentence(
         raise sqlite3.OperationalError(raw)
 
     monkeypatch.setattr(routing_log, "routing_counts", broken)
-    with caplog.at_level("WARNING"):
-        result = CliRunner().invoke(cli_delegation.delegation_group, ["log"])
+    result = CliRunner().invoke(cli_delegation.delegation_group, ["log"])
     assert result.exit_code != 0, result.output
     _plain(result.output, fake_home)
     assert "routing" in result.output.lower(), result.output
-    assert raw in caplog.text, caplog.text
+    logs = "".join(one.read_text() for one in (fake_home / ".onex/logs").glob("*"))
+    assert raw in logs, logs
 
 
 # --- D9 ---------------------------------------------------------------------
