@@ -996,9 +996,6 @@ entries:
     rule: file_read
     text: read_text(...)
   - path: src/omnimarket/nodes/node_landing_temporal_workflow/runtime_landing_temporal.py
-    rule: file_read
-    text: read_text(...)
-  - path: src/omnimarket/nodes/node_landing_temporal_workflow/runtime_landing_temporal.py
     rule: filesystem_write
     text: base.mkdir(...)
   - path: src/omnimarket/nodes/node_landing_temporal_workflow/runtime_landing_temporal.py

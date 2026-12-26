@@ -39,6 +39,11 @@ requirements:
   acceptance:
   - id: AC9
     statement: 'AC9 (spec AC14): a file committed at the export path does not survive a failed download; the set refuses a declared_repo_variables line the undeclared-read check cannot read and publishes nothing; an empty --register-file is INDETERMINATE (exit 3) in the diff check and the tree ceiling; the undeclared-read job runs the download step tests. Falsifier: test_d7, the unreadable-line cases of the set test or test_f11 fail, or the Undeclared Read Check job log does not run the download step tests.'
+- id: req-omn21261-release-check
+  statement: "Before each onex CLI release, a hand-started release check installs the candidate in its own environment and proves it answers one real cloud request as the test customer, hands hook work back to Claude, sends hook prompts the way onex cloud delegate does, and leaves no key in any log."
+  acceptance:
+  - id: AC10
+    statement: 'AC10 (spec AC5, AC9, AC10 and AC11): release-check.yml runs only by hand, builds and installs the candidate onex from the chosen ref, signs in as the release check role, sends one cloud request to the dev gateway as the test customer and needs an answer, runs the candidate hook journey, runs the hook parity judge (same task type and gate set as onex cloud delegate, no flag of the hook''s own, a wait of at least 240 s), and searches every log of the run for the key. Falsifier: uv run pytest tests/ci/test_release_check_workflow_omn21261.py tests/ci/test_release_check_hook_parity_omn21261.py fails, or a dispatched run of the workflow on a candidate fails a job.'
 evidence_requirements:
 - kind: tests
   description: The register's repository-variable list is set through the store and read by the undeclared-read check.
@@ -58,6 +63,9 @@ evidence_requirements:
 - kind: tests
   description: The download step names each failure and leaves no export file after one, even when the pull request committed a file there.
   command: uv run pytest tests/test_register_export_download_step_omn21261.py -q --no-cov -n 0 -p no:cacheprovider
+- kind: tests
+  description: The release check workflow's shape and its hook parity judge.
+  command: uv run pytest tests/ci/test_release_check_workflow_omn21261.py tests/ci/test_release_check_hook_parity_omn21261.py -q -n 0 --no-cov -p no:cacheprovider
 emergency_bypass:
   enabled: false
   justification: ''
@@ -68,6 +76,7 @@ delivers:
 - AC6
 - AC7
 - AC9
+- AC10
 dod_evidence:
 - id: dod-omn21261-ac8-register-list-settable
   description: "A set of the register's repository-variable list keeps the added line as operator-set and the undeclared-read check counts its name declared; a value that is not a list of strings publishes nothing."
@@ -173,4 +182,14 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/.github/workflows/ci.yml?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "the check cannot trust a committed one" > /dev/null'
+    cwd: .
+- id: dod-omn21261-ac10-release-check
+  description: "The release check runs only by hand, proves the candidate on one real cloud request, the hook journey and hook parity, and searches its logs for the key; the parity judge refuses each way the hook can differ from onex cloud delegate."
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC10
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_release_check_workflow_omn21261.py tests/ci/test_release_check_hook_parity_omn21261.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
