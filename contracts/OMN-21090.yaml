@@ -13,6 +13,8 @@ context:
       - label: AC10
         criterion_hash: 5b20e59de5706364380d40f619b9c7ae8aadc26ab89c3595fce62e747ba16e72
         proposed_by: lane=q-endedmsg21090-1945
+        accepted_by: lane=accept5-2050
+        accepted_at: '2026-12-26T22:28:32Z'
 requirements:
   - id: "req-omn21090-current-context-fold"
     statement: |-
