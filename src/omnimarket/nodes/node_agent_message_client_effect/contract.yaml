@@ -158,9 +158,9 @@ agent_wake_bounds:
 # the overlay names them.
 agent_wake:
   agent_name: ""                    # the recipient name on the topic
-  thread: ""                        # the one conversation it answers in
+  thread: ""                        # the one conversation it answers in, or "*" for every thread
   allowed_senders: []               # bus names whose messages may start a turn
-  reply_to: ""                      # bus name the answer goes to
+  reply_to: ""                      # bus name the alarm goes to; an answer goes to its sender
   reply_mention: ""                 # whom the answer names first when the message carries no sender of its own
   platform: other
   bus_lane: dev

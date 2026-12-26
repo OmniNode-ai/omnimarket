@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,6 +30,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources i
     map_dod_checks,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models import (
+    ModelSprintCloserLimits,
     ModelSprintCloserPlan,
     ModelTicketOutcome,
 )
@@ -209,3 +211,17 @@ def one_criterion(
     falsifier: str = "uv run pytest tests/test_one.py -q",
 ) -> str:
     return f"## Acceptance criteria\n\n- [ ] AC1: one -- falsifier: {falsifier}\n"
+
+
+def stored_limits(
+    timeout: int = 5000, interval: float = 0.2
+) -> Callable[[], ModelSprintCloserLimits]:
+    """What the settings store holds for the closer's ticket reads, as a test states it.
+
+    The long default suits tests that move the server's clock during a read, which no real heartbeat keeps up with.
+    """
+    limits = ModelSprintCloserLimits(
+        activity_heartbeat_timeout_seconds=timeout,
+        activity_heartbeat_interval_seconds=interval,
+    )
+    return lambda: limits

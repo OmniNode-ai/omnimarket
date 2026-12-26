@@ -38,6 +38,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     EnumCloserVerdict,
     ModelSprintCloserPlan,
 )
+from tests.nodes.node_sprint_closer_effect.closer_seam import stored_limits
 
 pytestmark = pytest.mark.unit
 
@@ -115,6 +116,7 @@ async def test_owed_list_published_once_with_the_time_of_the_run(
         linear=cast(Any, None),
         dod=cast(Any, None),
         readings_owed_publisher=published.append,
+        ticket_read_limits=stored_limits(),
     )
 
     result = await _run(env, sources)
@@ -138,6 +140,7 @@ async def test_owed_list_published_failure_is_named_and_the_run_ends_normally(
         linear=cast(Any, None),
         dod=cast(Any, None),
         readings_owed_publisher=refuse,
+        ticket_read_limits=stored_limits(),
     )
 
     result = await _run(env, sources)
