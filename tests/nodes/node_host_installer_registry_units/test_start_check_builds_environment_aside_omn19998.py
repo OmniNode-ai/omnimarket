@@ -159,3 +159,25 @@ def test_a_project_with_no_lock_keeps_the_unmanaged_probe(tmp_path: Path) -> Non
     result = install(tmp_path, run, revision, branch)
     assert result.status == "success", result.stderr
     assert "--no-sync" not in run.uv_calls()[0]
+
+
+def test_the_programs_checked_include_the_workers_a_unit_contract_declares(
+    tmp_path: Path,
+) -> None:
+    node = tmp_path / "src" / "pkg" / "node_a"
+    node.mkdir(parents=True)
+    (node / "runtime_a.py").write_text("", encoding="utf-8")
+    (node / "runtime_b.py").write_text("", encoding="utf-8")
+    (node / "contract.yaml").write_text(
+        "worker:\n  module: pkg.node_a.runtime_b\n  also_serves:\n"
+        "    - {module: pkg.node_a.absent}\n",
+        encoding="utf-8",
+    )
+    units = {
+        "a": {"module": "pkg.node_a.runtime_a"},
+        "elsewhere": {"module": "other.module"},
+    }
+    assert HandlerRegistryUnits(units=units).unit_programs(tmp_path) == [
+        "pkg.node_a.runtime_a",
+        "pkg.node_a.runtime_b",
+    ]
