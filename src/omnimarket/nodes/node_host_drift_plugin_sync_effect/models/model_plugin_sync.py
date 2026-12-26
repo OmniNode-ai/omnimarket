@@ -16,6 +16,19 @@ class EnumPluginSyncOutcome(StrEnum):
     FAILED = "FAILED"
 
 
+class ModelScheduledPlugin(BaseModel):
+    """The one plugin the hourly host unit keeps current (OMN-26902)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str = Field(min_length=1, description="plugin@marketplace")
+    home: str = Field(min_length=1, description="the directory that holds .claude")
+    registry_clone: str = Field(
+        min_length=1, description="the marketplace repository's clone in the registry"
+    )
+    marketplace_path: str = Field(min_length=1)
+
+
 class ModelPluginSyncSettings(BaseModel):
     """Every setting of the sync, read from the node overlay and never hard-coded."""
 
@@ -33,6 +46,7 @@ class ModelPluginSyncSettings(BaseModel):
         min_length=1, description="the manifest inside a plugin tree"
     )
     sha_pattern: str = Field(min_length=1)
+    scheduled_plugin: ModelScheduledPlugin | None = None
 
 
 class ModelPluginSyncRequest(BaseModel):

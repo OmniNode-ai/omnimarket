@@ -912,6 +912,35 @@ units:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}:{marketplace_root}/plugins/onex-overlays/overlays"
     evidence_file: .local/state/omni/lane-ctx-ledger-dedupe/last-run.json
     state_directory: .onex_state/lane-ctx-ledger-dedupe
+  # The customer plugin (onex@omninode-tools) on a Linux lab host (OMN-26902): once an hour and at load one tick reads the
+  # default branch of its marketplace from the registry's omniclaude clone and moves the installed entry to the version that
+  # branch declares, with the staged manifest check and the kept previous tree of node_host_drift_plugin_sync_effect. The
+  # plugin, the clone and the marketplace file are the scheduled_plugin block of that node's contract.
+  customer-plugin-update-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-customer-plugin-update
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 3600
+      # The node's own contract bound (timeout_ms 900000); far under the hour, so a hung tick ends before the next is due.
+      run_timeout_s: 900
+      run_at_load: true
+      description: every 3600 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_host_drift_plugin_sync_effect.runtime_customer_plugin_tick
+    entry_file: src/omnimarket/nodes/node_host_drift_plugin_sync_effect/runtime_customer_plugin_tick.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    evidence_file: .local/state/omni/customer-plugin-update/last-run.json
+    state_directory: .onex_state/customer-plugin-update
   # The lab host's ledger mirror (node_work_ledger_host_mirror_effect, OMN-25537): every 120 s a Linux lab host appends the
   # rows of the ledger of record it has not seen to <registry root>/.onex_state/ledger-mirror/host-ledger-mirror.md (authority rows, 1 day) and host-ledger-rulings.md (rulings and consents, 30 days), read over
   # the bus from the work ledger read node (the unit names the read command and the workspace config root the command resolves
