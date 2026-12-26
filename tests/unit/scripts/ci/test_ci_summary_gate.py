@@ -473,6 +473,10 @@ def test_every_gate_name_maps_to_a_real_ci_job() -> None:
     for defn in jobs.values():
         if isinstance(defn, dict) and defn.get("name"):
             display_names.add(str(defn["name"]))
+    # OMN-26822: a check of the Short Checks job reports a row of its own, by its step's name.
+    display_names |= {
+        str(step["name"]) for step in jobs["short-checks"]["steps"] if step.get("id")
+    }
 
     for gate_name in (*STRICT_GATE_JOBS, *SKIPPABLE_GATE_JOBS):
         if " / " in gate_name:
