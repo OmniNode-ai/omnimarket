@@ -54,6 +54,10 @@ handler_routing:
       handler:
         name: HandlerQueueEmptyEndings
         module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_empty_endings
+    - operation: placement_check
+      handler:
+        name: HandlerPlacementCheck
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_check
 event_bus:
   subscribe_topics: []
   publish_topics: []
@@ -125,6 +129,13 @@ lane_queue:
   # flight: about 220 MiB of resident memory (the runner process about 110, its child about 40, its node call about 80),
   # over a pass process of about 200.
   limits_overlay: lane_queue_limits
+  # The placement door's own brief and fix-site check (OMN-27841), run at queue-load from the installed plugin above the
+  # settings row's runner. It exits 0 clear, 2 refused, 3 unknown; anything else stops the whole load with exit 69.
+  # limit_overlay names the settings store record that alone holds its time limit: key time_limit_seconds, integer of 1
+  # or more, in seconds. No value is written here, and a load that cannot read the record stops.
+  placement_check:
+    module: omni.nodes.node_dispatch_brief_shape_compute.handlers.handler_dispatch_brief_shape
+    limit_overlay: lane_queue_placement_check
   # The settings store record of the rule that sends no third job after empty endings (OMN-28209), and its only holder:
   # key endings_in_a_row, a count of jobs, integer of 2 or more, and key lookback_seconds, how far back an ending is
   # looked for, in seconds. No value is written here. While the record does not hold both, the rule is off and every line

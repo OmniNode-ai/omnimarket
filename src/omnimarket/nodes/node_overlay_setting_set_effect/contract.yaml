@@ -272,6 +272,14 @@ settable_settings:
     path: max_lanes
     document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits:ModelLaneQueueLimits"
     first_document: {}
+  # OMN-27841: the longest one run of the placement check at queue-load may take. The store holds the only value; with no
+  # record every queue load stops.
+  - overlay_id: lane_queue_placement_check
+    loader_asserted: false
+    key: time_limit_seconds
+    path: time_limit_seconds
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_placement_check:ModelPlacementCheckLimit"
+    first_document: {}
   # OMN-28209: when the lane queue fill sends no third job after empty endings. Off until the record holds both keys.
   - overlay_id: lane_queue_empty_endings
     loader_asserted: false
