@@ -1,0 +1,52 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-28341
+title: A new node with topics must declare a golden case and an error case
+summary: >-
+  The node shape check refuses a node with a subscribed and a published topic whose contract declares no golden case
+  or no error case. The nodes that lacked either when the rule was installed are in one shrink-only list. The other
+  criteria of the ticket are open and this change does not deliver them.
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+requirements:
+- id: req-omn28341-new-node-cases
+  statement: A new node with topics cannot merge without both a golden case and an error case.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: the node shape check refuses a new node with a subscribed and a published topic whose contract declares no golden case or no error case -- falsifier: `uv run pytest tests/ci -q -k scenario_debt_new_node` fails at the merge base'
+evidence_requirements:
+- kind: tests
+  description: Run the node shape ratchet tests.
+  command: uv run --frozen pytest tests/ci/test_node_purity_baseline_only_shrinks.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28341-scenario-debt-new-node
+  description: The AC1 cases of the node shape ratchet tests. They fail at the merge base.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/ci -q --no-cov -n 0 -p no:randomly -k scenario_debt_new_node
+    cwd: .
+- id: dod-omn28341-deploy-head-content
+  description: 'Deploy-gate evidence, read from the pushed head on GitHub: the head carries the scenario rule.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_shape_ratchet_effect/handlers/shape_breaks.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def _declares_both_cases(' > /dev/null
+    cwd: .
+- id: dod-omn28341-integration-proof
+  description: Run the node shape check over the whole tree at the pushed revision on a lab worker. It binds no criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28341 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen python -m omnimarket.nodes.node_shape_ratchet_effect.runtime_shape_ratchet check --root .
+    cwd: .

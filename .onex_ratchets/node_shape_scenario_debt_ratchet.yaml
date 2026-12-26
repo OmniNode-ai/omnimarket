@@ -1,0 +1,2978 @@
+# Shrink-only list of the breaks of one node shape rule that existed when the check was installed (OMN-27106).
+# One entry per break: the file, the rule id and the name the check reports. Entries are counted.
+# A break not listed here fails. A listed break that is gone fails until its entry is removed. The list may
+# not hold an entry the merge base's copy does not. write-lists only ever removes entries from this file.
+---
+schema_version: 1
+hook: node-shape-scenario-debt
+entries:
+  - path: src/omnimarket/nodes/node_ab_compare_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ab_compare_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ab_inference_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_active_work_binding_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_adoption_notice_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_adr_canary_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_adr_decision_extraction_llm_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_adr_document_ingestion_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_adr_draft_generation_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_adr_extraction_grader_llm_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_adr_segmentation_llm_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_advanced_features_resolve_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_adversarial_pipeline_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_advisory_red_alarm_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_agent_coordinator_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_agent_learning_retrieval_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_agent_performance_review_finish_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_agent_performance_review_start_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_agent_review_cloud_rung_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_agent_review_dispatch_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_agent_review_gate_accept_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_agent_review_harness_rung_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_aislop_sweep/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_alarm_owner_responder_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_alert_channel_liveness_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_antipattern_index_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_antipattern_match_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_approved_folder_write_guard_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_architectural_invariant_loop/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_architecture_discovery_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_architecture_graph_populate_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_architecture_graph_query_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ask_done_check_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ask_done_check_schedule_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ask_state_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ast_node_analyzer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_audit_trail_compact_schedule_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_audit_trail_compactor/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_authorize/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_auto_merge_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_automatic_fix_install_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_automation_liveness_deadman_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_automation_liveness_deadman_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_automation_liveness_overlay_check_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_automation_liveness_watchdog_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_automation_liveness_watchdog_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_automation_run_observer_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_autopilot_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_awaiting_reply_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_awaiting_reply_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_baseline_cluster_ticket_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_baseline_compare/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_binding_conformance_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_binding_parity_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_board_truth_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_board_truth_reconcile_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_boot_hotload_prove_running_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_branch_claim_check_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_branch_deploy_command_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_branch_deploy_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_branch_deploy_probe_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_branch_deploy_slot_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_branch_protection_audit_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_branch_prune_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_brief_prerequisites_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_broker_acl_overlay_render_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_broker_acl_reconcile_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_budget_policy_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_build_delegation_checks/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_build_dispatch_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_build_loop/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_build_loop_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_bus_audit_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_bus_login_exposure_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_bus_login_exposure_scheduled_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_bus_model_seam_check_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_c32_probe_scheduled_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_canary_score_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_capsule_effectiveness_feedback_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_capture_arrival_compare_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_capture_item_identity_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_capture_silence_watch_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_cause_claim_ownership_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_cause_ticket_unresolved_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_chain_diff/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_chain_diff_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_changelog_audit_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_checkpoint_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ci_fix_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ci_red_decision_score_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ci_red_decision_shadow_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ci_red_decision_train_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ci_red_kind_rule_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ci_red_shadow_report_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ci_rerun_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ci_state_verdict_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ci_summary_registry_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ci_watch/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_claim_index_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_claim_resolver/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_classify_eval_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_claude_code_binding_install_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_claude_code_binding_render_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_claude_code_history_read_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_claude_code_hook_adapter_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_claude_review_batch_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_cleanup_unit_liveness_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_close_out/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_closeout_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_closeout_verifier_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_closer_run_verdict_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_code_contract_score_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_code_edit_scope_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_code_embedding_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_code_enrichment_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_code_eval_suite_census_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_code_eval_trial_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_code_graph_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_codebase_intelligence_bridge_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_codegen_file_writer_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_codegen_handler_test_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_codegen_outcome_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_codex_gitlink_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_codex_hook_registration_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_codex_landing_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_collaborator_instruction_forward_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_commitment_check_scheduled_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_compact_package_read_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_compaction_arm_assignment_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_compaction_arm_run_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_compaction_continuation_replay_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_compaction_loss_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_compaction_probe_run_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_compliance_sweep/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_composed_boot_loop_hold_check/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_conflict_hunk_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_consumer_flow_prune_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_consumer_flow_stall_alert_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_consumer_group_guard_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_consumer_group_reap_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_consumer_group_state_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_content_ingestion_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_context_additive_latency_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_context_artifact_resolver_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_context_compaction_latency_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_context_compaction_manifest_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_context_compaction_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_context_install_confirm_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_context_install_confirm_request_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_context_install_confirm_trigger_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_context_pack_builder_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_context_pack_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_context_pack_render_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_context_profile_resolver_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_context_recall_reading_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_context_replay_eval_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_context_roi_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_context_roi_runner/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_context_selection_policy_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_context_source_guidance_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_context_source_ledger_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_context_source_repo_doctrine_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_context_source_work_state_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_context_task_kind_rules_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_contract_assemble_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_contract_bound_checks_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_contract_diagram_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_contract_digest_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_contract_drift_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_contract_graph_ir_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_contract_matcher_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_contract_projection_check_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_contract_projection_check_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_contract_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_contract_registry/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_contract_seams_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_contract_seams_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_contract_serialize_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_contract_sweep/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_contract_topic_reader_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_contractor_integration_note_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_controller_fix_plan_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_convergence_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_coverage_sweep/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_create_followup_tickets_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_create_ticket/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_cross_cli_originator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_cross_owner_ask_check_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_daily_line_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_daily_line_scheduled_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_daily_report_check_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_daily_report_tick_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_dashboard_sweep/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_data_flow_sweep/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_data_verification/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_database_sweep/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_dead_letter_prune_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_decision_store_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_decompose_epic_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_deep_dive_report_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegate_fanout_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegate_skill_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegated_code_edit_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegated_test_control_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_ab_runner/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_acceptance_judge_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_acceptance_judge_request_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_acceptance_judged_publish_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_acceptance_judged_replay_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_answer_gate_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_arm_compare_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_availability_report_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_bus_probe_judge_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_bus_probe_trigger_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_check_regression_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_check_transition_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_client_verdict_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_code_budget_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_completion_rate_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_dod_verify_request_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_escalation_decision_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_eval_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_eval_run_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_eval_sample_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_events_defect_scan_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_events_defect_scan_scheduled_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_experiment_record_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_failure_explanation_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_gate_eval_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_ground_truth_label_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_health_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_quality_gate_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_readiness_verdict_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_receipt_verdict_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_recombine_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_routing_feedback_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_routing_order_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_routing_overlay_check_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_routing_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_rubric_check_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_scenario_days_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_seam_measure_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_seam_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_second_arm_scheduled_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_shrink_retry_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_size_band_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_split_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_synthetic_probe_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_delegation_tier_comparison_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_demo_cost_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_demo_drift_detector/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_demo_fanout_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_demo_fix_dispatcher/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_demo_rehearsal/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_demo_renderer_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_dep_cascade_dedup_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_dependency_health_sweep/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_deploy_agent_key_check_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_deployment_evidence_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_design_process_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_design_record_check_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_design_to_plan/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_dev_deploy_reading_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_dev_roll_decision_request_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_dev_roll_failure_capture_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_dev_roll_request_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_dev_roll_verify_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_dev_roll_window_gate_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_dev_running_revision_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_dev_signed_in_read_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_dev_tag_lineage_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_developer_lane_admission_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_dirty_canonical_sweep/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_dispatch_brief_shape_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_dispatch_outcome_bridge_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_dispatch_queue_drainer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_dispatch_reading_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_dispatch_repo_grant_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_dispatch_watchdog_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_dispatch_worker/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_dispatch_worker_execution_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_dod_closeout_sweep_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_dod_criteria_check_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_dod_sweep_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_dod_verify/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_dropped_work_audit_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_dropped_work_audit_scheduled_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_duplication_sweep/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_e2e_bridge_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_e2e_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_effect_backends_check_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_effect_backends_load_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_effect_bypass_ratchet_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_emit_daemon/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_entropy_experiment_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_entrypoint_lib_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_env_parity_collect_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_env_parity_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_env_sync_alert_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_envelope_example_get_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_envelope_example_post_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_environment_difference_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_environment_health_scanner/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_epic_team_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_error_class_normalize_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_eval_tracking_schedule_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_event_chain_generator_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_event_emit_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_evidence_collector_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_evidence_dashboard_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_evidence_dashboard_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_evidence_extractor_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_evidence_pipeline_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_evidence_publisher_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_exception_queue_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_exemplar_admission_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_exemplar_registry_reconcile_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_experiment_result_record_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_external_deadman_check_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_extraction_rung_harness_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_facts_first_prompt_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_failure_alarm_router_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_feature_dashboard_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_federation_edge_decision_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_federation_egress_gate_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_filesystem_crawler_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_finding_aggregator_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_fixer_dispatcher/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_floor_document_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_floor_fill_alarm_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_floor_fill_scheduled_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_floor_page_api_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_floor_panel_answer_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_floor_projection_read_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_floor_simple_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_floor_simple_scheduled_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_floor_task_ticket_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_flow_measures_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_friction_rollup_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_friction_rollup_tick_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_friction_synthesis_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_friction_triage_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_frozen_repo_change_verdict_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_fsm_single_source_check_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_full_triage_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_gap_analyzer_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_gap_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_gateway_workflow_terminal_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_generate_node_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_generated_code_validator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_generated_node_publish_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_generation_consumer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_git_mirror_sync_schedule_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_git_query_mirror_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_github_diff_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_github_git_credential_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_github_job_log_probe_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_github_pr_poller_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_github_repo_gateway_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_github_repo_write_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_github_review_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_github_schedule_observer_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_github_webhook_ingress_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_goal_scope_admission_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_goal_verification_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_golden_chain_generator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_golden_chain_generator_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_gpu_power_caps_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_green_controller_read_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_green_draft_clock_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_handler_correctness_gate/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_handler_exercise_generator_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_handoff_check_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_handoff_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_handshake_policy_gate_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_handshake_policy_gate_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_handwritten_event_payload_check_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_harness_invocation_check_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_harness_usage_receipt_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_hook_chain_probe_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_hook_chain_probe_trigger_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_hook_chain_probe_verdict_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_hook_drain_probe_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_hook_event_capture/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_hook_install_emission_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_hook_install_silence_alert_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_hook_lane_join_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_hook_parse_probe_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_hook_refusal_row_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_hook_tool_outcome_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_credential_drift_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_disk_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_drift_check_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_drift_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_drift_plugin_folder_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_drift_plugin_install_judge_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_drift_plugin_revision_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_drift_plugin_revision_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_drift_plugin_rules_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_drift_plugin_sync_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_gap_unit_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_hygiene_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_install_file_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_install_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_install_readback_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_install_state_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_installer_clone_sync_units/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_installer_registry_units/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_installer_serve_units/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_local_config_drift_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_pool_alarm_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_power_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_profile_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_reconcile_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_role_baseline_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_state_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_storage_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_table_keys_ingest_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_thermal_observe_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_host_tree_install_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_hostile_reviewer_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_hourly_tick_decision_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_hourly_tick_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_house_routing_overlay_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_hybrid_codegen_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_insights_to_plan_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_install_canary_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_install_only_preserve_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_install_reading_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_install_refusal_trace_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_integration_reading_publish_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_integration_sweep_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_integration_test_runner/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_intelligence_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_intelligence_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_intent_event_consumer_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_intent_query_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_intent_storage_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_internal_release_path_guard_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_job_log_filler_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_judge_verdict_parse_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_kafka_topic_emit_probe/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_kb_adr_publisher/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_kb_document_classify_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_kb_repowise_index_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_knowledge_context_assembler_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_knowledge_context_assembler_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_knowledge_health_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_knowledge_health_probe_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_knowledge_query_federation_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_kreuzberg_parse_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lab_alarm_deliver_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lab_alarm_scheduled_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lab_dev_build_decision_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lab_disk_growth_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lab_fill_eval_catalog_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lab_fill_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lab_fill_plan_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lab_fill_receipt_table_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lab_first_routing_check_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lab_history_archive_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lab_idle_cost_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lab_job_check_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lab_job_check_schedule_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lab_receipt_check_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lab_rollout_decision_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lab_rollout_scheduled_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lab_sli_alert_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lab_sli_board_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lab_sli_collect_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lab_sli_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lab_sli_schedule_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lab_ssh_probe_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lab_state_alarm_scheduled_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lab_story_log_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lab_test_harness_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lab_test_harness_reading_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lab_test_harness_schedule_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_landing_canary_scheduled_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_landing_pr_owner_verdict_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_landing_private_reads_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_landing_queue_drop_read_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_landing_stall_expectation_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_brief_draft_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_brief_gate_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_brief_parse_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_brief_pr_gate_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_brief_section_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_census_alias_parity_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_closeout_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_closeout_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_closeout_sweep_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_container_budget_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_dispatch_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_failure_recovery_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_gh_read_guard_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_gh_read_scan_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_github_budget_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_host_pool_snapshot_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_liveness_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_mirror_refresh_scheduled_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_pin_fallback_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_push_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_queue_argv_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_queue_start_decision_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_reader_provision_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_report_relay_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_result_sweep_scheduled_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_rules_block_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_toolchain_provision_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_tree_inventory_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_work_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_work_worker_brief_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lane_work_worker_brief_write_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_launch_validity_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_lease_receipt_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ledger_append_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ledger_hash_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ledger_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ledger_outbox_drain_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ledger_outbox_drain_scheduled_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ledger_outbox_settle_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ledger_reconcile_command_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ledger_reconcile_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ledger_reconcile_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ledger_row_grammar_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ledger_rows_build_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ledger_state_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ledger_stats_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ledger_tail_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_linear_comments_decision_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_linear_comments_sweep_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_linear_ticket_write_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_linear_triage/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_linear_updater_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_llm_codegen_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_llm_delegation_call_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_llm_delegation_projection/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_llm_delegation_routing_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_llm_eval_harness/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_local_done_gate_receipt_store_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_local_environment_observe_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_local_file_bus_read_scan_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_local_file_bus_read_scan_scheduled_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_local_review/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_local_supervisor/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_log_persistence_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_log_projection/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_loop_state_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_mac_step_surface_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_machine_grant_role_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_mcp_adapter_generate_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_mcp_uncertain_delivery_recovery_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_measured_model_selection_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_media_capability_resolve_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_memory_lifecycle_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_memory_pilot_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_memory_retrieval_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_memory_storage_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_merge_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_merge_override_alarm_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_merge_sweep_auto_merge_arm_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_merge_sweep_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_merge_sweep_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_merge_sweep_plan_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_merge_sweep_reading_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_merge_sweep_request_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_merge_sweep_state_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_merge_sweep_triage_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_metering_summary_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_metering_summary_refresh_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_migration_rls_policy_check_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_migration_sync_plan_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_model_comparison_runner/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_model_eval_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_model_router/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_monitor_alert_responder/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_morning_friction_sweep_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_morning_ground_state_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_morning_handoff_generator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_morning_trigger_install_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_mypy_check_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_navigation_history_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_network_graph_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_nightly_loop_controller/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_observability_sink_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_omnigate_check_executor/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_omnigate_projection/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_omnigate_receipt_generator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_omnigate_receipt_verifier/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_on_vs_off_experiment_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_onboarding/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_onboarding_clean_vm_walk_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_oneoff_register_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_onex_ledger_admission_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_onex_pillar_owner_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_onex_setup_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_open_work_roll_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_operator_ask_register_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_operator_waiting_tick_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_output_schema_registry_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_overlay_drift_compute_scheduled_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_overlay_drift_scheduled_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_overlay_resolver_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_overlay_root_read_ratchet_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_overnight/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_overseer_benchmarker/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_overseer_observer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_overseer_verifier/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_owner_summary_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_package_announce_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_patch_apply_dispatch_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pattern_b_broker/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_persona_builder_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_persona_lifecycle_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_persona_retrieval_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_persona_storage_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pilot_manifest_check_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pipeline_audit_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pipeline_cache_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pipeline_fill/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_plan_audit_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_plan_first_slice_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_plan_review_ladder_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_plan_to_tickets/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_platform_diagnostics/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_platform_readiness/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_plugin_bump_stuck_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_polish_task_classifier/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pool_usage_verdict_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_post_merge_knowledge_sync_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_arm_gate_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_claim_registry_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_delegated_fix_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_handoff_dod_receipt_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_handoff_install_proof_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_handoff_ledger_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_handoff_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_head_stage_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_health_monitor/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_landing_criteria_hold_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_landing_decision_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_landing_github_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_landing_heal_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_landing_lease_revoke_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_landing_ledger_facts_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_landing_ledger_relay_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_landing_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_landing_rerun_request_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_landing_snapshot_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_landing_tick_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_landing_tick_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_landing_watcher_facts_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_landing_worker_kill_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_landing_worker_lease_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_landing_worker_release_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_lifecycle_fix_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_lifecycle_inventory_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_lifecycle_merge_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_lifecycle_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_lifecycle_state_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_lifecycle_worktree_prune_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_polish/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_review_fsm_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_review_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_semantic_grader_llm_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_snapshot_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_state_emit_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_title_check_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_pr_watch_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_private_hosted_minutes_watch_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_process_spine_reading_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_process_watchdog/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_prod_promotion_gate_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_prod_promotion_grant_resolver_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_product_floor_verdict_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_agent_actions/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_agent_message/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_alert_channel_liveness/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_automation_liveness/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_baselines/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_baselines_quality/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_baselines_roi/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_board_probe_results/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_capsule_store/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_ci_attempt_outcome/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_claude_hook_events/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_compaction_receipts/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_consumer_flow/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_context_audit/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_context_roi/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_cost_by_repo/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_cost_summary/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_cost_token_usage/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_delegation/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_delegation_budget_readings/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_delegation_capability_map/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_delegation_disposition/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_delegation_eval/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_delegation_inference_response/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_dod_verdict/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_done_items/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_eval_results/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_event_chain/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_experiment_result/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_floor_integration/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_freshness_alert_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_goal_trace/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_hook_ledger/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_host_disk/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_infra_routing_decisions/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_instruction_eval/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_intent_classification/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_lab_container_memory/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_lab_job/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_lab_lane_health/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_lab_proof_receipts/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_lane_work/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_live_events/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_llm_cost/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_llm_routing/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_local_alerts/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_local_environment/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_local_identity/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_mcp_tools/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_metering_summary/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_open_obligations/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_overlay_store/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_overnight/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_pattern_learning/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_pr_landing/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_pr_state/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_prod_promotion_gate/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_provider_quota/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_query_api_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_read_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_receipt_gate/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_receipt_gate_pin_friction/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_registration/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_replay_check_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_required_contexts/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_routing_decision/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_routing_feedback/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_run_trace/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_runner_fleet/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_runtime_error_fingerprints/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_sandbox_decisions/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_savings/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_session_content/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_session_outcome/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_session_replay/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_skill_executions/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_skill_lifecycle/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_swarm/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_tenant_credentials/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_tenant_registry/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_topic_activity/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_traces/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_usage_by_model_day/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_voice_sessions/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_work_events/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_work_ledger/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_worktree_reconcile/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_projection_write_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_prompt_cost_estimate_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_prompt_intent_classify_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_provider_rung_canary_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_prrp_snapshot_publish_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_public_consumer_check_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_push_validation_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_quality_scoring_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_question_guard_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_queue_status_readings_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_quiet_job_report_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_readiness_gate_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_readiness_scorer_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_reading_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_rebase_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_recall_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_receipt_gate_pin_advance_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_receipt_gate_pin_friction_ledger_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_red_main_alarm_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_redeploy_deploy_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_redeploy_fsm_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_redeploy_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_refill_sprint_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_regression_test_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_release/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_release_candidate_verify_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_release_pin_guard_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_release_queue_wait_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_release_sibling_premise_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_remote_lane_close_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_remote_lane_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_remote_lane_handoff_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_renderer_capability_projection/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_replay_bundle_writer_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_repo_health_classify_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_repo_health_repair_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_rescue_patch_review_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_rescue_patch_review_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_resume_session_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_retention_cleanup/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_retired_model_reference_check_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_retrieval_eval_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_retrospective_audit_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_retrospective_calculate_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_retrospective_collect_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_retrospective_digest_render_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_retrospective_run_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_retrospective_run_projection_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_retrospective_run_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_review_convergence_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_review_finding_disposition_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_review_finding_veto_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_review_prompt_builder_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_review_record_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_review_replay_set_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_review_response_parser_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_review_thread_reconciler/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_reviewer_eval_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_rewind_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_route_line_parse_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_routing_complexity_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_routing_policy_engine/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_rrh_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_rsd_fill_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ruling_mechanism_owed_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ruling_register_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_runner_group_exposure_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_runner_group_reading_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_runner_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_runner_pool_canary_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_runner_stop_idle_proof_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_runtime_boot_set_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_runtime_closeout_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_runtime_coverage_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_runtime_coverage_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_runtime_deploy_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_runtime_resources_render_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_runtime_sweep/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_savings_estimate_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_schedule_run_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_schedule_verdict_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_schedule_verdict_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_schema_repair_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_script_node_src_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_seam_classify_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_seam_conservation_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_seam_crossing_name_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_seam_graph_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_seam_graph_defects_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_seam_match_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_seam_parallel_executor/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_seam_read_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_seam_reading_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_secret_store_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_self_healing_dispatch_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_semantic_analyzer_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_semantic_antipattern_classifier_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_semantic_antipattern_validator_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_session_bootstrap/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_session_context_sources_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_session_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_session_phase_dispatcher/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_session_phase_evaluator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_session_phase_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_session_phase_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_session_post_mortem/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_shadow_review_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_shared_blocker_escalation_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_shim_scanner/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_sibling_pin_hook_revs_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_silent_failure_alarm_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_similarity_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_skill_contract_validate_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_skill_functional_audit_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_skill_hygiene_validate_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_skill_tree_read_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_slack_publish_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_staging_readiness_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_stall_responder_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_stall_responder_scheduled_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_standup_draft_check_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_standup_retrospective_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_start_path_census_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_state_persist_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_stop_only_on_withdrawal_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_stop_only_on_withdrawal_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_stray_file_detector_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_stub_detector/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_subcontract_render_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_superseded_run_cancel_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_superseded_run_sweep_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_swarm_aggregator_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_swarm_custody_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_swarm_decomposer_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_swarm_dispatch_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_swarm_endpoint_health_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_swarm_fanout_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_swarm_fleet_discovery_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_swarm_registry_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_swarm_subtask_state_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_swarm_supervisor_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_sweep_outcome_classify/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_task_execution_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_tech_debt_sweep_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_tenant_api_key_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_tenant_delegations_read_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_tenant_outbox_flush_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_tenant_outbox_flush_scheduled_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_tenant_plan_assign_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_tenant_provision_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_tenant_savings_read_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_tenant_topic_provision_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_test_duration_record_check_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_test_generator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_test_generator_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_test_selection_selector_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_test_selector_nightly_sender_scheduled_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_test_selector_reading_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_thread_reply_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_throughput_goal_check_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_throughput_tick_decision_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_throughput_tick_facts_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_throughput_tick_record_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ticket_classify_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ticket_closer_scheduled_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ticket_contract_merge_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ticket_contract_render_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ticket_hand_edit_alarm_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ticket_pipeline/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ticket_plan_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ticket_query/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ticket_research_enrichment_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ticket_text_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ticket_work/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ticketing_epic_org_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_ticketing_insights_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_tool_result_reduce_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_tool_reuse_matcher_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_tool_use_rubric_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_topic_activity_sampler_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_topic_never_produced_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_topic_provision_plan_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_topic_reaper_scheduled_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_topic_required_absent_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_trajectory_evaluation_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_transcript_manifest_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_transcript_parse_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_transcript_read_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_transcript_session_facts_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_transcript_session_scan_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_two_strike_arbiter/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_typed_decision_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_unit_probe_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_user_correction_observer_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_validator_workflow_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_venv_atomic_install_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_verification_receipt_generator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_verification_sweep_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_verified_dispatch_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_verify_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_version_skew_detector/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_volume_config_drift_sweep/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_walk_lifecycle_controls_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_wave_scheduler_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_wire_consumer_pin_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_work_classify_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_work_intent_classify_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_work_ledger_graph_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_work_ledger_graph_query_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_work_ledger_history_import_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_work_ledger_query_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_work_ledger_reducer_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_work_ledger_reducer_scheduled_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_work_ledger_runtime_append_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_work_ledger_seam_counter_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_work_ledger_snapshot_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_work_progress_alert_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_work_progress_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_work_state_projection_scheduled_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_worker_stall_recovery/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_workflow_baseline_compare_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_workflow_comparison_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_workflow_routing_scan_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_worktree_prune_workflow_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_worktree_reconcile_compute/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
