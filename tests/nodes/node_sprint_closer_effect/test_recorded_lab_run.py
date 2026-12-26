@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import subprocess
@@ -25,6 +26,9 @@ from pydantic import ValidationError
 from omnimarket.enums.enum_dod_verify_execution_audience import (
     EnumDodVerifyExecutionAudience,
 )
+from omnimarket.handlers.overlay_store import declared_source
+from omnimarket.handlers.overlay_store.keep_list import KEEP_LIST_OVERLAY_ID
+from omnimarket.handlers.overlay_store.snapshot_root import FileOverlaySnapshot
 from omnimarket.models.criterion_reading.model_recorded_check_run import (
     EnumRecordedRunReason,
     ModelRecordedCheckRun,
@@ -32,6 +36,7 @@ from omnimarket.models.criterion_reading.model_recorded_check_run import (
 )
 from omnimarket.models.model_bus_record import ModelBusRecord
 from omnimarket.models.model_dod_verify_state import EnumEvidenceCheckStatus
+from omnimarket.models.overlay_store import ModelOverlayStoreRecord, document_digest
 from omnimarket.nodes.node_dod_verify import __main__ as dod_cli
 from omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify import (
     HandlerDodVerify,
@@ -325,6 +330,92 @@ def test_age_limit_is_a_setting(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(recorded, "load_store_setting", _stored)
     assert recorded.read_recorded_run_settings() == (SETTINGS, None)
+
+
+def _host_copy(
+    home: Path, overlay_id: str, document: dict[str, Any], age: timedelta
+) -> None:
+    at = datetime.now(UTC) - age
+    FileOverlaySnapshot(home / ".local/state/onex/overlay-store").write(
+        ModelOverlayStoreRecord(
+            overlay_id=overlay_id,
+            digest=document_digest(document),
+            document=document,
+            source_ref="x@1",
+            loaded_by="loader",
+            loaded_at=at,
+        ),
+        written_at=at,
+    )
+
+
+@pytest.mark.parametrize(
+    ("bounded", "copied", "age", "reason"),
+    [
+        (True, True, timedelta(minutes=1), None),
+        (True, True, timedelta(hours=2), "longer ago than its bound"),
+        (False, True, timedelta(minutes=1), "no bound"),
+        (True, False, timedelta(minutes=1), "holds no copy"),
+    ],
+    ids=["fresh", "stale", "not-in-keep-list", "no-copy"],
+)
+def test_age_limit_is_a_setting_read_from_the_host_copy(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    bounded: bool,
+    copied: bool,
+    age: timedelta,
+    reason: str | None,
+) -> None:
+    """The closer's host declares no store and holds only the copies its keep list names."""
+    monkeypatch.setattr(
+        declared_source,
+        "resolve_declared_overlay_store",
+        inspect.unwrap(declared_source.resolve_declared_overlay_store),
+    )
+    monkeypatch.delenv("ONEX_SETTINGS_STORE_KIND", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    kept = {"stale_after_s": 3600, "on_stale": "read"}
+    name = recorded.SETTING_ID if bounded else "another_setting"
+    _host_copy(tmp_path, KEEP_LIST_OVERLAY_ID, {"kept": {name: kept}}, timedelta(0))
+    if copied:
+        _host_copy(tmp_path, recorded.SETTING_ID, {"recorded_run_max_age_s": 77}, age)
+    settings, error = recorded.read_recorded_run_settings()
+    if reason is None:
+        assert (settings, error) == (
+            ModelRecordedRunSettings(recorded_run_max_age_s=77),
+            None,
+        )
+    else:
+        assert settings is None
+        assert error is not None
+        assert reason in error
+
+
+def test_age_limit_is_a_setting_a_declared_store_is_the_only_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept = {"stale_after_s": 3600, "on_stale": "read"}
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _host_copy(
+        tmp_path,
+        KEEP_LIST_OVERLAY_ID,
+        {"kept": {recorded.SETTING_ID: kept}},
+        timedelta(0),
+    )
+    _host_copy(
+        tmp_path, recorded.SETTING_ID, {"recorded_run_max_age_s": 77}, timedelta(0)
+    )
+
+    def silent(*args: object, **kwargs: object) -> None:
+        raise LookupError("the store does not answer")
+
+    monkeypatch.setattr(recorded, "declared_store_from_inputs", lambda *_a: object())
+    monkeypatch.setattr(recorded, "load_store_setting", silent)
+    settings, error = recorded.read_recorded_run_settings()
+    assert settings is None
+    assert error is not None
+    assert "does not answer" in error
 
 
 def test_record_topics_are_the_declared_ones() -> None:

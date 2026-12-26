@@ -13,14 +13,17 @@ import json
 import re
 import shlex
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timedelta
-from functools import partial
+from datetime import UTC, datetime, timedelta
 from importlib import resources
 
 import yaml
 
 from omnimarket.handlers.overlay_store.customer_path_settings import (
+    declared_store_from_inputs,
     load_store_setting,
+)
+from omnimarket.handlers.overlay_store.snapshot_document import (
+    read_fresh_snapshot_overlay,
 )
 from omnimarket.models.criterion_reading.model_recorded_check_run import (
     UNBOUND_LABEL,
@@ -176,19 +179,23 @@ def answer_recorded_run(q: ModelRecordedRunQuestion) -> ModelRecordedRunAnswer:
     )
 
 
-def record_topics() -> tuple[str, str]:
-    """The topics of the receipts and of the requests, in the order they are read, as this node's contract names them.
-
-    Receipts first: the request of every receipt read is then already on the topic read second.
-    """
+def _declared_in_contract(name: str) -> str:
     text = (
         resources.files("omnimarket.nodes.node_sprint_closer_effect")
         .joinpath("contract.yaml")
         .read_text(encoding="utf-8")
     )
-    declared = yaml.safe_load(text)["sprint_closer"]
-    return str(declared["recorded_runs_topic"]), str(
-        declared["recorded_run_requests_topic"]
+    return str(yaml.safe_load(text)["sprint_closer"][name])
+
+
+def record_topics() -> tuple[str, str]:
+    """The topics of the receipts and of the requests, in the order they are read, as this node's contract names them.
+
+    Receipts first: the request of every receipt read is then already on the topic read second.
+    """
+    return (
+        _declared_in_contract("recorded_runs_topic"),
+        _declared_in_contract("recorded_run_requests_topic"),
     )
 
 
@@ -368,11 +375,26 @@ def newest_run(
 
 
 def read_recorded_run_settings() -> tuple[ModelRecordedRunSettings | None, str | None]:
-    """The stored limits, or why they were not read. No file and no code holds a value."""
+    """The stored limits, or why they were not read. No code holds a value.
+
+    A declared store is the only source when there is one. With none, the host's copy of the record, refreshed within
+    its keep-list bound, as for the exclusion list.
+    """
     try:
-        return partial(load_store_setting, SETTING_ID, ModelRecordedRunSettings)(), None
+        store = declared_store_from_inputs(SETTING_ID)
+        if store is not None:
+            return load_store_setting(
+                SETTING_ID, ModelRecordedRunSettings, store=store
+            ), None
+        root = _declared_in_contract("store_snapshot_root")
+        held = read_fresh_snapshot_overlay(
+            SETTING_ID, ModelRecordedRunSettings, root, now=datetime.now(UTC)
+        )
     except Exception as exc:
         return None, f"{type(exc).__name__}: {exc}"[:300]
+    if held is None:
+        return None, f"no store is declared and {root} holds no copy of {SETTING_ID}"
+    return held, None
 
 
 def recorded_run_answers(
