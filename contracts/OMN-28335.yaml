@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28335
+title: "A record that arrives twice is counted once, and a missed credential row is published on the second delivery"
+summary: >-
+  The cost-by-repo and skill-execution writers keep the identity of every record a minute row holds and skip one they
+  already added, and they take the minute from the envelope time when the payload has none. A committed list that only
+  shrinks names every reducer on the bus that states nothing about a second run. The trace count, the credential rows
+  and the lab reading of the same ticket stay open.
+delivers: [AC1, AC4]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28335-totals-counted-once
+    statement: A record delivered twice to a totals writer is counted once.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the same record given twice to either totals writer leaves the stored rows as one delivery leaves them"
+  - id: req-omn28335-silent-reducer-list
+    statement: The reducers that state nothing about a second run are a list that only shrinks.
+    acceptance:
+      - id: AC4
+        statement: "AC4: every such reducer is named in one committed list that refuses a new, stale or grown entry"
+evidence_requirements:
+  - kind: tests
+    description: Run the second-delivery tests.
+    command: uv run --frozen pytest tests/unit/projection/test_second_delivery_rows.py tests/ci/test_second_delivery_reducer_list.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28335-totals
+    description: A repeated record leaves both totals tables as one delivery leaves them; two records are both counted.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/projection/test_second_delivery_rows.py -q --no-cov -n 0 -p no:randomly -k second_delivery_totals
+        cwd: .
+  - id: dod-omn28335-silent-reducer-list
+    description: The committed list equals the silent reducers of the tree and may only shrink.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_second_delivery_reducer_list.py -q --no-cov -n 0 -p no:randomly -k second_delivery_list
+        cwd: .
+  - id: dod-omn28335-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      guard of the cost writer.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_projection_cost_by_repo/handlers/handler_cost_by_repo.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'WHERE NOT {TABLE}.applied_records' > /dev/null"
+        cwd: .
+  - id: dod-omn28335-integration-proof
+    description: Run the second-delivery tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28335 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/projection/test_second_delivery_rows.py tests/ci/test_second_delivery_reducer_list.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .

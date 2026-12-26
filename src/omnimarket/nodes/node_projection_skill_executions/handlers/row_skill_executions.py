@@ -29,6 +29,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
+from omnimarket.projection.envelope import envelope_event_timestamp
 from omnimarket.projection.runner import safe_parse_date
 
 # Honest sentinels for absent dimensions. NOT fabricated identifiers.
@@ -128,7 +129,9 @@ def resolve_event_type(topic: str, payload: Mapping[str, Any]) -> str:
     return EVENT_TYPE_STARTED
 
 
-def _snapshot_timestamp_minute(payload: Mapping[str, Any]) -> datetime:
+def _snapshot_timestamp_minute(
+    data: Mapping[str, Any], payload: Mapping[str, Any]
+) -> datetime:
     raw = _first_present(
         payload,
         "snapshot_timestamp_minute",
@@ -139,7 +142,13 @@ def _snapshot_timestamp_minute(payload: Mapping[str, Any]) -> datetime:
         "event_timestamp",
         "timestamp_iso",
     )
-    dt = safe_parse_date(raw) if raw is not None else datetime.now(UTC)
+    # OMN-28335: the envelope time holds a record in one minute when it is delivered
+    # again; the clock is read only when the record carries neither time.
+    dt = (
+        safe_parse_date(raw)
+        if raw is not None
+        else envelope_event_timestamp(data) or datetime.now(UTC)
+    )
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=UTC)
     return dt.astimezone(UTC).replace(second=0, microsecond=0)
@@ -202,7 +211,7 @@ def build_skill_executions_row(
         "skill_name": skill_name,
         "repo_id": repo_id,
         "window": window,
-        "snapshot_timestamp_minute": _snapshot_timestamp_minute(payload),
+        "snapshot_timestamp_minute": _snapshot_timestamp_minute(data, payload),
         "started_count": started_count,
         "completed_count": completed_count,
         "success_count": success_count,
