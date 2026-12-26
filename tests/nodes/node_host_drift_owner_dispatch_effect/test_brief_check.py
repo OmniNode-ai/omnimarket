@@ -116,6 +116,7 @@ def _task() -> str:
         "host-drift-x-20261113T1000Z",
         "2026-11-13T16:00:00Z",
         overlay().brief.sections,
+        ticket=overlay().dispatch.ticket,
     )
 
 
