@@ -18,6 +18,7 @@ from omnimarket.models.delegation.model_size_band import EnumSizeBand
 from omnimarket.models.delegation_capability_map.enum_capability_inadmissible_reason import (
     EnumCapabilityInadmissibleReason,
 )
+from omnimarket.nodes.contract_topics import code_job_topic
 from omnimarket.nodes.node_projection_delegation_capability_map.handlers import (
     HandlerDelegationCapabilityMapWriter,
     HandlerProjectionDelegationCapabilityMap,
@@ -144,13 +145,13 @@ def test_the_writer_declares_in_process_dispatch() -> None:
 def test_the_contract_declares_the_topics_and_the_cells_table() -> None:
     contract = yaml.safe_load((_NODE / "contract.yaml").read_text())
     assert contract["event_bus"] == {
-        "subscribe_topics": [_IN_TOPIC],
+        "subscribe_topics": [_IN_TOPIC, code_job_topic("ended")],
         "publish_topics": [_OUT_TOPIC],
         "dlq_topics": [_DLQ_TOPIC],
     }
     assert contract["terminal_event"] == _OUT_TOPIC
-    assert _writer()[0].subscribe_topics == [_IN_TOPIC]
-    (table,) = contract["db_io"]["db_tables"]
+    assert _writer()[0].subscribe_topics == [_IN_TOPIC, code_job_topic("ended")]
+    table = contract["db_io"]["db_tables"][0]
     assert (table["schema"], table["name"], table["access"]) == (
         "public",
         "delegation_capability_cells",

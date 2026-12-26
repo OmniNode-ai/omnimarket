@@ -19,6 +19,13 @@ import asyncpg
 import pytest
 
 from omnimarket.adapters.asyncpg_adapter import AsyncpgAdapter
+from omnimarket.models.model_code_job import EnumCodeFit
+from omnimarket.models.model_code_job_event import (
+    EnumCodeJobEnd,
+    ModelCodeJobEnded,
+)
+from omnimarket.models.model_delegated_code_edit import EnumCodeEditStatus
+from omnimarket.nodes.contract_topics import code_job_topic
 from omnimarket.nodes.node_projection_delegation_capability_map.handlers import (
     HandlerDelegationCapabilityMapWriter,
 )
@@ -286,3 +293,35 @@ async def test_capability_cells_are_tenant_scoped_on_real_postgres() -> None:
                 tenant,
                 tenant=str(tenant),
             )
+
+
+@pytest.mark.integration
+async def test_code_job_size_band_counts_once_per_event_on_real_postgres() -> None:
+    """OMN-28279 AC3: the runtime writer counts one ended code job once."""
+    delivery = ModelCodeJobEnded(
+        correlation_id="code-job-real-postgres",
+        observed_at=_OBSERVED,
+        size_of_work=100,
+        limit_used="unknown",
+        fit=EnumCodeFit.LIMIT_UNKNOWN,
+        number_of_parts=1,
+        model_key="test-model",
+        backend_id="test-backend",
+        parent_tests="not_run",
+        end=EnumCodeJobEnd.CUT_OFF,
+        status=EnumCodeEditStatus.CUT_OFF,
+    ).model_dump(mode="json") | {"_topic": code_job_topic("ended")}
+    async with _migrated_writer() as (writer, _):
+        first = await asyncio.to_thread(writer.handle, delivery)
+        again = await asyncio.to_thread(writer.handle, delivery)
+    assert (first["rows_upserted"], again["rows_upserted"]) == (1, 0)
+    assert first["size_band"] == "S"
+    assert (
+        first["counts"]
+        == again["counts"]
+        == {
+            "passed": 0,
+            "failed": 0,
+            "cut_off": 1,
+        }
+    )
