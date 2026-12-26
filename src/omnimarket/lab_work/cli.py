@@ -3,8 +3,6 @@
 """``onex lab-work``: serve lab work units on a pool host, list the pool's
 capacity, and place and send one unit over the bus (OMN-20105).
 
-    onex lab-work serve --host-name h202 --kafka-bootstrap <broker>
-    onex lab-work hosts --kafka-bootstrap <broker>
     onex lab-work run --repo OmniNode-ai/omnimarket --sha <pushed sha> \
         --lane <lane> --kafka-bootstrap <broker> -- uv run pytest tests/unit -q
 
@@ -80,6 +78,15 @@ _bus_options = [
     click.option("--kafka-bootstrap", default=None, help="The broker, named directly."),
 ]
 
+_avoid_host_option = click.option(
+    "--avoid-host",
+    "avoid_hosts",
+    multiple=True,
+    envvar="ONEX_LAB_AVOID_HOSTS",
+    callback=lambda _c, _p, v: {n.strip() for x in v for n in x.split(",")} - {""},
+    help="Leave this pool host alone (repeatable; env: comma separated).",
+)
+
 
 def _with_bus_options(func: click.decorators.FC) -> click.decorators.FC:
     for option in reversed(_bus_options):
@@ -110,11 +117,10 @@ async def serve_until_stopped(
     return 0
 
 
-@click.group("lab-work")
-@click.pass_context
-def lab_work_group(ctx: click.Context) -> None:
-    """Place heavy work on the pool host with the most free capacity, over the bus."""
-    ctx.ensure_object(dict)
+lab_work_group = click.Group(
+    "lab-work",
+    help="Place heavy work on the pool host with the most free capacity, over the bus.",
+)
 
 
 @lab_work_group.command("serve")
@@ -215,6 +221,7 @@ def serve_command(
     "--window", type=float, default=0.0, help="Seconds to listen (default 2 cadences)."
 )
 @click.option("--json", "as_json", is_flag=True)
+@_avoid_host_option
 def hosts_command(
     omnibase_path: Path | None,
     bus: BusKind,
@@ -222,6 +229,7 @@ def hosts_command(
     kafka_bootstrap: str | None,
     window: float,
     as_json: bool,
+    avoid_hosts: set[str],
 ) -> None:
     """Print the newest capacity advertisement of every serving pool host."""
 
@@ -240,21 +248,21 @@ def hosts_command(
                 )
             finally:
                 await caller.stop()
-        newest = newest_per_host(ads)
+        heard = newest_per_host(ads)
+        newest = [ad for ad in heard if ad.host_name not in avoid_hosts]
+        for ad in heard:
+            if ad.host_name in avoid_hosts:
+                click.echo(f"{ad.host_name}: left alone by the caller", err=True)
         if as_json:
             click.echo(
                 json.dumps([ad.model_dump(mode="json") for ad in newest], indent=2)
             )
-            return
-        if not newest:
+        elif not heard:
             click.echo("no pool host advertised in the window", err=True)
-        for ad in newest:
-            click.echo(
-                f"{ad.host_name}: load/core={ad.load_per_core:.2f} (load1={ad.load1:.1f}"
-                f"+{ad.running_units} running on {ad.cores} cores) "
-                f"free={ad.mem_available_bytes / 1024**3:.1f}GB tools={','.join(ad.tools)} "
-                f"at {ad.advertised_at:%H:%M:%SZ}"
-            )
+        for ad in [] if as_json else newest:
+            click.echo(ad.describe())
+        if heard and not newest:
+            sys.exit(EXIT_NO_HOST)
 
     try:
         asyncio.run(main())
@@ -275,6 +283,7 @@ def hosts_command(
 )
 @click.option("--timeout", "timeout_seconds", type=int, default=1800, show_default=True)
 @click.option("--need", "need_tools", multiple=True, help="A tool the host must have.")
+@_avoid_host_option
 @click.option(
     "--host", "only_host", default=None, help="Only this pool host (bar still applies)."
 )
@@ -299,6 +308,7 @@ def run_command(
     timeout_seconds: int,
     need_tools: tuple[str, ...],
     only_host: str | None,
+    avoid_hosts: set[str],
     read_only: bool,
     max_load_per_core: float | None,
     gib: float | None,
@@ -332,6 +342,7 @@ def run_command(
                     test_environment_repo=repo if need_test_env else "",
                     need_tools=need_tools,
                     only_host=only_host,
+                    avoid_hosts=tuple(sorted(avoid_hosts)),
                     read_only=read_only,
                     repo=repo,
                     kind=kind,
@@ -391,16 +402,3 @@ lab_work_group.add_command(judge_command)
 # ``python -m omnimarket.lab_work.cli``: the same group without the onex CLI.
 if __name__ == "__main__":
     lab_work_group()
-
-
-__all__ = [
-    "EXIT_NOT_RUN",
-    "EXIT_NO_ADVERTISEMENT",
-    "EXIT_NO_HOST",
-    "EXIT_STUCK_WORKER",
-    "hosts_command",
-    "lab_work_group",
-    "run_command",
-    "serve_command",
-    "serve_until_stopped",
-]

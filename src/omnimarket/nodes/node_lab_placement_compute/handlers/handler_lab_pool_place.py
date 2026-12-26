@@ -231,7 +231,11 @@ class HandlerLabPoolPlace:
             bound = timedelta(seconds=2 * ad.cadence_seconds).total_seconds()
             table = table_verdicts.get(ad.host_name)
             reason = ""
-            if ad.host_name in down:
+            if ad.host_name in request.avoid_hosts:
+                # The host did advertise, so a refusal it leaves behind is "no host admits it", not "nothing heard".
+                fresh_seen = True
+                reason = "left alone by the caller"
+            elif ad.host_name in down:
                 reason = "down: the host-down reading reads this host down, so it takes no lane"
             elif age > bound or age < -bound:
                 reason = f"stale ({age:.0f}s old, bound {bound:.0f}s)"
