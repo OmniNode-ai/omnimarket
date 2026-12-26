@@ -70,6 +70,17 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/chains/test_lab_fill_plan_starts_one_unit.py -q -k not_taken_is_named
         cwd: .
+  - id: dod-omn28431-planted-versions
+    description: >-
+      Cases added after wrong versions passed the earlier tests: another revision or host is its own start, items behind
+      a repeated one are started, every bad item has its own refusal record, and an unreadable table is raised.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1, AC2, AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/chains/test_lab_fill_plan_starts_one_unit.py -q
+        cwd: .
   - id: dod-omn28431-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head rather than from the working tree: the head carries the refusal

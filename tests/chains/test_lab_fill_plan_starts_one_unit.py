@@ -576,3 +576,136 @@ def test_the_declared_topics_carry_the_not_taken_is_named_route() -> None:
     )
     assert _check_due_topic() not in orchestrator["publish_topics"]
     assert _check_due_topic() == "onex.evt.omnimarket.lab-fill-unit-check-due.v1"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param({"workUnit": {**_UNIT, "commit_sha": "2" * 40}}, id="revision"),
+        pytest.param({"host": "h2", "workUnit": _UNIT}, id="host"),
+    ],
+)
+def test_another_revision_or_host_has_its_own_one_start_after_restart(
+    change: dict[str, object],
+) -> None:
+    table = _Table()
+    sent = ["ModelLabFillUnitDispatched", "ModelLabWorkUnitRequest"]
+
+    assert _start(table, _planned({**_ITEM, "workUnit": _UNIT})) == sent
+    assert _start(table, _planned({**_ITEM, **change})) == sent
+    assert len(table.rows) == 2
+
+
+def test_items_behind_a_repeated_one_get_their_one_start_after_restart() -> None:
+    first = {**_ITEM, "workUnit": _UNIT}
+    other = {**_ITEM, "lane": "lab-fill-omn2-0101", "workUnit": _UNIT}
+
+    events = HandlerLabFillFireHeadroom().handle(_plan(first, first, other)).events
+
+    assert [e.payload.command.lane for e in events] == [
+        _ITEM["lane"],
+        other["lane"],
+    ]
+
+
+@pytest.mark.parametrize(
+    "state", ["taken", "not_taken", "finished", "failed", "refused"]
+)
+def test_only_a_sent_state_makes_one_start_after_restart(state: str) -> None:
+    planned = _event(_planned({**_ITEM, "workUnit": _UNIT}))
+    said = ModelLabFillUnitState(
+        work_unit_id=planned.work_unit_id,
+        lane="lab-fill-omn1-0101",
+        ticket="OMN-1",
+        host="h1",
+        state=state,
+        command=planned.command,
+    )
+
+    assert HandlerLabFillUnitStart().handle(said).events == ()
+
+
+def test_each_item_with_no_start_of_its_own_is_refused_is_recorded() -> None:
+    other = {**_ITEM, "lane": "lab-fill-omn2-0101"}
+    items: tuple[object, ...] = (_ITEM, other, None, "", {})
+
+    events = HandlerLabFillFireHeadroom().handle(_plan(*items)).events
+
+    assert [e.event_type for e in events] == [_topic("refused_topic")] * len(items)
+    assert len({e.payload.work_unit_id for e in events}) == len(items)
+    named = events[0].payload
+    assert (named.lane, named.ticket, named.host) == (
+        _ITEM["lane"],
+        _ITEM["ticket"],
+        _ITEM["host"],
+    )
+
+
+@pytest.mark.parametrize("later", ["taken", "receipt", "tick"])
+def test_a_stored_refusal_keeps_its_reason_so_it_is_refused_is_recorded(
+    later: str,
+) -> None:
+    events = HandlerLabFillFireHeadroom().handle(_plan(_ITEM)).events
+    table = _Table()
+    stored = _fold(table, events[0].payload)
+    assert stored is not None
+    key = stored.work_unit_id
+    before = table.rows[key]
+    row = StateIoCodec().decode(before[0])
+    assert (row.state, row.detail) == ("refused", "the planned item names no work unit")
+
+    event: object = {
+        "taken": _taken(key),
+        "receipt": _receipt(key),
+        "tick": ModelLabFillUnitCheckDue(
+            work_unit_id=key, tick_now=10_000, limit_seconds=_LIMIT
+        ),
+    }[later]
+    assert _fold(table, event) is None
+    assert table.rows[key] == before
+
+
+def test_a_refusal_never_replaces_a_sent_row_so_refused_is_recorded_beside_it() -> None:
+    table = _Table()
+    state = _fold(table, _planned({**_ITEM, "workUnit": _UNIT}))
+    assert state is not None
+    before = table.rows[state.work_unit_id]
+    refusal = ModelLabFillUnitEvent(
+        work_unit_id=state.work_unit_id, refused_reason="a later refusal"
+    )
+
+    assert _fold(table, refusal) is None
+    assert table.rows[state.work_unit_id] == before
+
+
+class _BrokenConnection(_Connection):
+    def cursor(self) -> _Cursor:
+        raise OSError("the table is gone")
+
+
+def test_an_unreadable_table_is_said_aloud_before_not_taken_is_named() -> None:
+    connections = [_BrokenConnection(), _Connection()]
+    reader = PostgresWaitingUnitReader(connect=lambda: connections.pop(0))
+    at = datetime.fromtimestamp(1000, tz=UTC)
+
+    with pytest.raises(OSError, match="the table is gone"):
+        reader.waiting(at)
+    assert reader.waiting(at) == ("lf-1",)
+
+
+def test_the_tick_time_decides_when_not_taken_is_named(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    table, reader, key = _sent_unit(monkeypatch)
+    at = datetime.fromtimestamp(1000, tz=UTC)
+    late = _tick(1000).model_copy(
+        update={"scheduled_at": datetime.fromtimestamp(5000, tz=UTC)}
+    )
+    assert late.now == at
+
+    (check,) = reader.handle(late).events
+    assert check.tick_now == 1000
+    _fold(table, check)
+    started = table.rows[key]
+    _ticked(table, reader, 1001)
+    assert table.rows[key] == started, "a tick inside the wait rewrote the row"
