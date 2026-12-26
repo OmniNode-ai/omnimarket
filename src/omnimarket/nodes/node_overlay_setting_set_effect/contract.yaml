@@ -1787,6 +1787,14 @@ settable_settings:
     path: monthly_spend_limit_usd
     document_model: "omnimarket.models.overlay_documents.model_c29_customer_byo_key_check_overlay:ModelC29CustomerByoKeyCheckOverlay"
     first_document: {}
+  # OMN-28393: a lab job's commit check stops at this many finished rounds even when each round failed at a new place.
+  # The caller refuses while it is absent. Not a secret.
+  - overlay_id: lane_commit_rounds
+    loader_asserted: false
+    key: round_ceiling
+    path: round_ceiling
+    document_model: "omnimarket.models.overlay_documents.model_lane_commit_rounds_overlay:ModelLaneCommitRoundsOverlay"
+    first_document: {}
   - overlay_id: node_c28_check_trigger_effect
     loader_asserted: false
     key: compose_project
