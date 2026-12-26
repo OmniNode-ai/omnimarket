@@ -43,6 +43,28 @@ class ModelFloorProjectionEnvelope(_Frozen):
     chunk_total: int | None = Field(
         default=None, ge=1, exclude_if=lambda value: value is None
     )
+    # OMN-26167: set only on a change record, whose payload holds the changed and removed rows: the digest of the
+    # payload it applies to, the digest of the payload it makes, and its number since the last full copy.
+    follows: str | None = Field(
+        default=None, min_length=1, exclude_if=lambda value: value is None
+    )
+    state: str | None = Field(
+        default=None, min_length=1, exclude_if=lambda value: value is None
+    )
+    change_seq: int | None = Field(
+        default=None, ge=1, exclude_if=lambda value: value is None
+    )
+
+    @model_validator(mode="after")
+    def _a_change_names_what_it_follows(self) -> ModelFloorProjectionEnvelope:
+        named = (self.follows, self.state, self.change_seq)
+        if all(value is None for value in named):
+            return self
+        if any(value is None for value in named) or self.batch_id is not None:
+            raise ValueError(
+                "a change carries follows, state and change_seq, and is not a part"
+            )
+        return self
 
     @model_validator(mode="after")
     def _a_part_names_its_batch(self) -> ModelFloorProjectionEnvelope:

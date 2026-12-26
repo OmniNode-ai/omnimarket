@@ -5,22 +5,33 @@
 A publication that fits the producer's request limit keeps its one-record form. A larger one is cut into parts: each
 carries the batch id, its index and the total, and a fragment of the payload's JSON text. A reader takes a parted
 publication only when every part arrived; an incomplete one is unread, and no older publication stands in for it.
+
+A publication of keyed ``rows`` also goes out as a change record: the rows that changed, the keys that were removed
+and every other field of the payload. It names the digest of the payload it applies to and of the payload it makes, so
+a reader that lacks an earlier record reads the publication as incomplete. A full copy goes out on the producer's
+declared interval.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from omnibase_infra.event_bus.models.config import ModelKafkaEventBusConfig
-from pydantic import ValidationError
+from pydantic import JsonValue, ValidationError
 
 from omnimarket.models.floor_projection import ModelFloorProjectionEnvelope
 
+logger = logging.getLogger(__name__)
+
 FRAGMENT = "fragment"
+ROWS = "rows"
+REMOVED = "removed"
+HEAD = "head"
 # Stands in for the total while a part is sized, so no real total makes a record longer.
 _TOTAL_PLACEHOLDER = 10**9
 _BATCHES_HELD = 4
@@ -117,32 +128,135 @@ def _assemble(
         return None, f"{held} is incomplete: its parts do not join into a payload"
 
 
+def _digest(payload: dict[str, JsonValue]) -> str:
+    text = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _apply(
+    held: ModelFloorProjectionEnvelope, change: ModelFloorProjectionEnvelope
+) -> ModelFloorProjectionEnvelope | None:
+    """``held`` with ``change`` applied; None when the change does not apply to it or does not make what it says."""
+    if change.follows != _digest(held.payload):
+        return None
+    rows, head = held.payload.get(ROWS), change.payload.get(HEAD)
+    changed, removed = change.payload.get(ROWS), change.payload.get(REMOVED)
+    if not (
+        isinstance(rows, dict)
+        and isinstance(head, dict)
+        and isinstance(changed, dict)
+        and isinstance(removed, list)
+    ):
+        return None
+    gone = {str(key) for key in removed}
+    kept = {key: row for key, row in rows.items() if key not in gone}
+    payload: dict[str, JsonValue] = {**head, ROWS: {**kept, **changed}}
+    if _digest(payload) != change.state:
+        return None
+    return ModelFloorProjectionEnvelope(
+        projection_id=change.projection_id,
+        as_of=change.as_of,
+        producer=change.producer,
+        payload=payload,
+    )
+
+
 @dataclass(frozen=True)
 class FoldedPublication:
     """The newest publication of one projection on a topic.
 
     ``envelope`` is None when the topic holds none, or when the newest one is incomplete (``incomplete`` says so).
-    ``unparsable`` counts records that are not envelopes, ``foreign`` those of another projection.
+    ``unparsable`` counts records that are not envelopes, ``foreign`` those of another projection. ``full_as_of`` is
+    the time of the full copy the publication was built from, and ``changes`` the number of change records applied to it.
     """
 
     envelope: ModelFloorProjectionEnvelope | None
     incomplete: str = ""
     unparsable: int = 0
     foreign: int = 0
+    full_as_of: datetime | None = None
+    changes: int = 0
 
     @property
     def skipped(self) -> int:
         return self.unparsable + self.foreign
 
 
+def change_publication(
+    envelope: ModelFloorProjectionEnvelope,
+    held: FoldedPublication,
+    *,
+    full_copy_interval_s: int,
+    max_bytes: int,
+) -> ModelFloorProjectionEnvelope | None:
+    """The change record that takes ``held`` to ``envelope``; None when a full copy has to go out instead.
+
+    A full copy goes out when nothing whole is held, the interval since the held full copy has passed, the pass is
+    older than the held one, or the change does not fit one record.
+    """
+    previous = held.envelope
+    if previous is None or held.full_as_of is None:
+        return None
+    if envelope.as_of < previous.as_of:
+        return None
+    if envelope.as_of - held.full_as_of >= timedelta(seconds=full_copy_interval_s):
+        return None
+    before, after = previous.payload.get(ROWS), envelope.payload.get(ROWS)
+    if not (isinstance(before, dict) and isinstance(after, dict)):
+        return None
+    record = ModelFloorProjectionEnvelope(
+        projection_id=envelope.projection_id,
+        as_of=envelope.as_of,
+        producer=envelope.producer,
+        payload={
+            HEAD: {k: v for k, v in envelope.payload.items() if k != ROWS},
+            ROWS: {k: v for k, v in after.items() if k not in before or before[k] != v},
+            REMOVED: sorted(set(before) - set(after)),
+        },
+        follows=_digest(previous.payload),
+        state=_digest(envelope.payload),
+        change_seq=held.changes + 1,
+    )
+    return record if _record_size(record) <= max_bytes else None
+
+
+def _with_changes(
+    full: ModelFloorProjectionEnvelope,
+    changes: list[ModelFloorProjectionEnvelope],
+) -> tuple[ModelFloorProjectionEnvelope | None, str, int]:
+    """``full`` with every change that chains from it, or None and why the newest publication cannot be read."""
+    head = full
+    applied = 0
+    pending = sorted(changes, key=lambda change: change.as_of)
+    while True:
+        for index, change in enumerate(pending):
+            whole = _apply(head, change) if change.as_of >= head.as_of else None
+            if whole is not None:
+                head = whole
+                applied += 1
+                del pending[index]
+                break
+        else:
+            break
+    if any(change.as_of > head.as_of for change in pending):
+        return (
+            None,
+            f"changes after {head.as_of.isoformat()} are incomplete: an earlier one is missing",
+            applied,
+        )
+    return head, "", applied
+
+
 def fold_publications(
     publications: Sequence[bytes], projection_id: str
 ) -> FoldedPublication:
-    """The newest publication by ``as_of`` (a later arrival wins a tie), assembled when it came in parts."""
+    """The newest full copy by ``as_of`` (a later arrival wins a tie), assembled when it came in parts, with the
+    change records that follow it applied."""
     unparsable = foreign = 0
     singles: list[tuple[int, ModelFloorProjectionEnvelope]] = []
     batches: dict[str, dict[int, ModelFloorProjectionEnvelope]] = {}
     arrived: dict[str, int] = {}
+    changes: list[ModelFloorProjectionEnvelope] = []
     for position, raw in enumerate(publications):
         try:
             envelope = ModelFloorProjectionEnvelope.model_validate_json(raw)
@@ -151,6 +265,8 @@ def fold_publications(
             continue
         if envelope.projection_id != projection_id:
             foreign += 1
+        elif envelope.follows is not None:
+            changes.append(envelope)
         elif envelope.batch_id is None or envelope.chunk_index is None:
             singles.append((position, envelope))
         else:
@@ -164,37 +280,55 @@ def fold_publications(
         for batch, parts in batches.items()
     ]
     if not candidates:
-        return FoldedPublication(None, "", unparsable, foreign)
+        missing = "the changes are incomplete: no full copy is held" if changes else ""
+        return FoldedPublication(None, missing, unparsable, foreign)
     _, _, batch, single = max(candidates, key=lambda item: (item[0], item[1]))
-    if single is not None:
-        return FoldedPublication(single, "", unparsable, foreign)
-    whole, reason = _assemble(batches[batch])
-    return FoldedPublication(whole, reason, unparsable, foreign)
+    full, reason = (single, "") if single is not None else _assemble(batches[batch])
+    if full is None:
+        return FoldedPublication(None, reason, unparsable, foreign)
+    whole, reason, applied = _with_changes(full, changes)
+    return FoldedPublication(whole, reason, unparsable, foreign, full.as_of, applied)
 
 
 class EnvelopeAssembler:
     """The same fold for a consumer the bus hands one record at a time.
 
-    Parts are held in memory until the last one arrives. A restart drops them, so that publication is never taken and
-    the next one is.
+    Parts are held in memory until the last one arrives, and the newest whole publication of each projection is held
+    for the change records that follow it. A restart drops both, so change records are not taken until the next full
+    copy.
     """
 
     def __init__(self) -> None:
         self._batches: dict[
             tuple[str, str], dict[int, ModelFloorProjectionEnvelope]
         ] = {}
+        self._held: dict[str, ModelFloorProjectionEnvelope] = {}
 
     def add(
         self, envelope: ModelFloorProjectionEnvelope
     ) -> tuple[ModelFloorProjectionEnvelope | None, str]:
         """The whole publication once every part is here, else None and what is missing."""
+        if envelope.follows is not None:
+            held = self._held.get(envelope.projection_id)
+            whole = None if held is None else _apply(held, envelope)
+            if whole is None:
+                reason = (
+                    f"change {envelope.change_seq} as of {envelope.as_of.isoformat()} is incomplete: "
+                    "the publication it follows is not held"
+                )
+                logger.warning("%s", reason)
+                return None, reason
+            self._held[envelope.projection_id] = whole
+            return whole, ""
         if envelope.batch_id is None or envelope.chunk_index is None:
+            self._held[envelope.projection_id] = envelope
             return envelope, ""
         key = (envelope.projection_id, envelope.batch_id)
         parts = self._batches.setdefault(key, {})
         parts[envelope.chunk_index] = envelope
         whole, reason = _assemble(parts)
         if whole is not None:
+            self._held[envelope.projection_id] = whole
             del self._batches[key]
         while len(self._batches) > _BATCHES_HELD:
             del self._batches[next(iter(self._batches))]
@@ -204,6 +338,7 @@ class EnvelopeAssembler:
 __all__ = [
     "EnvelopeAssembler",
     "FoldedPublication",
+    "change_publication",
     "fold_publications",
     "max_record_bytes",
     "split_envelope",

@@ -20,6 +20,8 @@ runtime_profiles: [effects]
 description: >
   Publishes the integration projection of an integration pass with the pass's own time.
   Incremental passes retain previous readings from the integration snapshot before publishing.
+  Between full copies, the command line's pass publishes only the rows that changed or were removed since what the
+  snapshot topic holds; a demand on the command topic publishes a full copy.
 
 handler:
   module: omnimarket.nodes.node_integration_reading_publish_effect.handlers.handler_integration_reading_publish_requested
@@ -130,6 +132,9 @@ runtime:
   # OMN-26167: a publication over the bus config's max_request_size less this headroom goes out in parts. The
   # headroom covers the record key, the headers the bus adds and the protocol framing.
   envelope_headroom_bytes: 65536
+  # OMN-26167: between full copies a pass publishes only its changed and removed rows. A reader that restarts reads
+  # nothing new until the next full copy, so this bounds that wait.
+  full_copy_interval_s: 10800
   journal_relpath: .onex_state/floor-simple/emissions.jsonl
   piece: 17
   chain: node_integration_reading_publish_effect:publish_floor_integration
