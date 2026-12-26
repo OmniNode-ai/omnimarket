@@ -16,6 +16,8 @@ queue-load      load queue lines from a file, or ``-`` for stdin, each brief car
                 Each line's ``proves:`` labels are stored as its job's delivers list; a changed list for a lane that claimed
                 is refused and ends the line as ``needs-split``. A code line with a declared site gains, in its brief,
                 the commit-stage ratchets of the target repository's base branch that cover the site
+queue-check     run the text rules of ``queue-load`` on a file, or ``-`` for stdin: no live read, no registry root and
+                nothing stored; exit 65 names each refused line. ``queue-load`` can still refuse a line this passes
 queue-activate  make held lines placeable (``--lane`` names them, a refused line too once its cause is fixed; none is all held)
                 Before it leases, ``queue-plan`` loads through this same load one follow-up line for each merged change
                 whose contract ``delivers`` list leaves a criterion of its ticket out, once per change (OMN-26961)
@@ -195,6 +197,7 @@ VERBS = (
     "queue-plan",
     "queue-place",
     "queue-load",
+    "queue-check",
     "queue-activate",
     "queue-settings",
     "queue-read",
@@ -1953,8 +1956,9 @@ def queue_owed_criteria(
 
 
 def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
-    parser.add_argument("--registry-root", required=True)
-    if verb in ("queue-load", "queue-settings"):
+    if verb != "queue-check":
+        parser.add_argument("--registry-root", required=True)
+    if verb in ("queue-load", "queue-check", "queue-settings"):
         parser.add_argument("--file", required=True)
     if verb == "queue-load":
         parser.add_argument("--held", action="store_true")
@@ -2189,6 +2193,22 @@ def _answer(
     return json.dumps(answer)
 
 
+def _check(path: str) -> int:
+    """``queue-check``: the text rules of the load over a file, storing nothing."""
+    # None of the load's live reads is made (settings, clones, watcher, tickets), so the load can still refuse more.
+    lines, refused = split_lines(_file_text(path), require_read_at=True)
+    answer = {
+        "read": len(lines),
+        "passed_names": list(lines),
+        "refused_names": [each.lane for each in refused],
+        "refused": [each.model_dump() for each in refused],
+    }
+    sys.stdout.write(json.dumps(answer) + "\n")
+    for each in refused:
+        sys.stderr.write(f"lane-queue REFUSED {each.reason}\n")
+    return EXIT_LINE_REFUSED if refused else 0
+
+
 def run_verb(
     args: argparse.Namespace,
     *,
@@ -2196,6 +2216,8 @@ def run_verb(
     environ: Mapping[str, str] | None = None,
     limits_store: ProtocolOverlayStore | None = None,
 ) -> int:
+    if args.verb == "queue-check":
+        return _check(args.file)
     config = load_queue_config(args.registry_root)
 
     def now() -> datetime:

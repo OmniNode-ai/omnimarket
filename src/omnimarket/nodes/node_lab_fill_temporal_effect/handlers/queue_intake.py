@@ -442,6 +442,10 @@ _PROVES_LINE = re.compile(
     r"^[ \t]*[-*]?[ \t]*proves:[ \t]*(AC\d+(?:[ \t,]+AC\d+)*)[ \t]*$",
     re.MULTILINE | re.IGNORECASE,
 )
+_PROVES_OPEN = re.compile(
+    r"^[ \t]*[-*]?[ \t]*proves:",
+    re.MULTILINE | re.IGNORECASE,
+)
 _APPENDS = re.compile(r"^[ \t]*appends-criterion:[ \t]*(AC\d+)\b", re.MULTILINE)
 #: Every label an ``appends-criterion:`` line names; prose after the list is not read.
 _APPENDED_LIST = re.compile(
@@ -1067,7 +1071,20 @@ def _fit_refusals(ticket: str, brief: str) -> list[str]:
     claimed = head_delivers_of(brief)
     known = {*quote, *claimed, *(appended_labels(brief) if claimed else ())}
     if not named:
-        why = "it carries no `proves:` line and no `appends-criterion:` line with the verb named"
+        own = _own_lines(brief)
+        unreadable = [
+            line.strip()
+            for line in own.splitlines()
+            if _PROVES_OPEN.match(line) and not _PROVES_LINE.match(line)
+        ]
+        if unreadable:
+            quoted = ", ".join(f"`{line}`" for line in unreadable)
+            why = (
+                f"{quoted} could not be read (only labels follow the colon, separated by commas or spaces, "
+                f"as `proves: AC1, AC2`), and it carries no `appends-criterion:` line with the verb named"
+            )
+        else:
+            why = "it carries no `proves:` line and no `appends-criterion:` line with the verb named"
     elif stray := [label for label in dict.fromkeys(named) if label not in known]:
         why = f"`proves:` names {', '.join(stray)}, not a label of the quote ({', '.join(quote) or 'none'})"
     else:
