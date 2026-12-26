@@ -27,15 +27,15 @@ from omnimarket.events.capsule_feedback import (
     EnumRowAttributionClass,
     ModelScoredRuntimeRow,
 )
+from omnimarket.models.context_selection.model_selection_request import (
+    ModelContextCandidate,
+    ModelContextSelectionRequest,
+)
 from omnimarket.nodes.node_capsule_effectiveness_feedback_reducer.handlers.handler_capsule_effectiveness_feedback import (
     HandlerCapsuleEffectivenessFeedback,
 )
 from omnimarket.nodes.node_context_selection_policy_compute.handlers.handler_context_selection_policy import (
     HandlerContextSelectionPolicy,
-)
-from omnimarket.nodes.node_context_selection_policy_compute.models.model_selection_request import (
-    ModelContextCandidate,
-    ModelContextSelectionRequest,
 )
 from omnimarket.projection.protocol_database import InmemoryDatabaseAdapter
 

@@ -20,12 +20,16 @@ from omnimarket.models.function_generation import (
     ModelCheckResult,
     ModelGenerationContract,
     ModelGenerationRunRequest,
+    ModelPieceSource,
     ModelTestRunCompleted,
     ModelTestRunRequest,
 )
 
 RUN_ID = UUID("00000000-0000-4000-8000-000000028423")
 AT = datetime(2026, 12, 26, tzinfo=UTC)
+SOURCE = ModelPieceSource(
+    source_artifact="tests/shop_contract.json", source_commit="0" * 40
+)
 
 
 class Item(BaseModel):
@@ -299,7 +303,10 @@ def contract() -> ModelGenerationContract:
 
 def run_request() -> ModelGenerationRunRequest:
     return ModelGenerationRunRequest(
-        correlation_id=RUN_ID, emitted_at=AT, contract=contract()
+        correlation_id=RUN_ID,
+        emitted_at=AT,
+        contract=contract(),
+        source=SOURCE,
     )
 
 

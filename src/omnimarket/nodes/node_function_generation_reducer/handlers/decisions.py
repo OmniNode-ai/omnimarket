@@ -41,4 +41,20 @@ def overdue_calls(
     return (to_stamp, expired)
 
 
-__all__ = ["choose_failing_test", "keeps_answer", "overdue_calls"]
+def judge_trial(pairs: Sequence[tuple[bool, str, bool, str]]) -> tuple[float, bool]:
+    """Paired score and whether all calls used one non-empty model."""
+    if not pairs:
+        return (0.5, False)
+    passed_with = sum(1 for passed, _, _, _ in pairs if passed)
+    passed_without = sum(1 for _, _, passed, _ in pairs if passed)
+    score = 0.5 + (passed_with - passed_without) / (2 * len(pairs))
+    models = {model for _, model, _, _ in pairs} | {model for _, _, _, model in pairs}
+    return (score, len(models) == 1 and next(iter(models)) != "")
+
+
+__all__ = [
+    "choose_failing_test",
+    "judge_trial",
+    "keeps_answer",
+    "overdue_calls",
+]

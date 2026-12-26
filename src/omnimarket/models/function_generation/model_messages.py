@@ -18,12 +18,20 @@ from omnibase_core.models.delegation.wire.model_delegation_result import (
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.events.capsule_feedback import ModelScoredRuntimeRow
 from omnimarket.models.delegation.wire.model_delegation_request import (
     ModelDelegationRequest,
 )
 from omnimarket.models.function_generation.model_contract import (
     ModelDoneCheck,
     ModelGenerationContract,
+)
+from omnimarket.models.function_generation.model_pieces import (
+    ModelArmResult,
+    ModelContextPiece,
+    ModelPieceSource,
+    ModelStoredPieceScore,
+    ModelSuppliedPiece,
 )
 from omnimarket.models.overlay_documents.model_function_generation_overlay import (
     ModelFunctionGenerationOverlay,
@@ -43,6 +51,7 @@ class EnumRunOutcome(StrEnum):
     STUCK = "stuck"
     UNSERVED = "unserved"
     REFUSED = "refused"
+    TRIAL_JUDGED = "trial_judged"
 
 
 class EnumGateStatus(StrEnum):
@@ -58,6 +67,18 @@ class ModelGenerationRunRequest(BaseModel):
     correlation_id: UUID
     emitted_at: datetime
     contract: ModelGenerationContract
+    source: ModelPieceSource | None = Field(
+        default=None, description="The file and commit the contract was read from."
+    )
+    optional_pieces: tuple[ModelSuppliedPiece, ...] = ()
+    stored_scores: tuple[ModelStoredPieceScore, ...] = ()
+    trial_piece: str = Field(
+        default="",
+        description=(
+            "Content hash of one optional piece. Set, the run is a paired trial: each "
+            "task is asked with and without it, once, and judged by the contract's checks."
+        ),
+    )
 
 
 class ModelCheckResult(BaseModel):
@@ -114,6 +135,9 @@ class ModelGenerationTaskRequested(BaseModel):
     function: str
     task_correlation_id: UUID
     failing_check: str = ""
+    context_package_hash: str
+    context_pieces: tuple[ModelContextPiece, ...]
+    arm: str = ""
 
 
 class ModelGenerationVerdict(BaseModel):
@@ -187,6 +211,10 @@ class ModelPendingCall(BaseModel):
     proof: bool = False
     baseline: bool = False
     imports: bool = False
+    arm: str = ""
+    package_hash: str = ""
+    model: str = ""
+    cost_usd: float = 0.0
     waiting_since: datetime | None = Field(
         default=None, description="The time of the first tick that saw the call."
     )
@@ -228,6 +256,15 @@ class ModelGenerationState(BaseModel):
     gates: dict[str, ModelGateState] = Field(default_factory=dict)
     pending: dict[str, ModelPendingCall] = Field(default_factory=dict)
     outcome: EnumRunOutcome | None = None
+    source: ModelPieceSource | None = None
+    optional_pieces: tuple[ModelSuppliedPiece, ...] = ()
+    stored_scores: tuple[ModelStoredPieceScore, ...] = ()
+    trial_piece: str = ""
+    packages: dict[str, tuple[ModelContextPiece, ...]] = Field(
+        default_factory=dict,
+        description="The pieces of every question sent, by the hash of the package.",
+    )
+    arms: dict[str, ModelArmResult] = Field(default_factory=dict)
 
 
 class ModelGenerationReduceInput(BaseModel):
@@ -256,7 +293,8 @@ class ModelGenerationReduceOutput(BaseModel):
         | ModelTestRunRequest
         | ModelGenerationTaskRequested
         | ModelGenerationVerdict
-        | ModelGenerationEnded,
+        | ModelGenerationEnded
+        | ModelScoredRuntimeRow,
         ...,
     ] = ()
     dropped: str = ""

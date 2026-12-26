@@ -10,7 +10,7 @@ from typing import Literal
 from omnibase_core.enums.enum_context_factor import EnumContextFactor
 from pydantic import BaseModel, ConfigDict, Field
 
-from omnimarket.nodes.node_context_selection_policy_compute.models.model_selection_request import (
+from omnimarket.models.context_selection.model_selection_request import (
     ModelContextCandidate,
 )
 

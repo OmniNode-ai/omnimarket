@@ -7,14 +7,15 @@
 name: "node_function_generation_reducer"
 contract_name: "node_function_generation_reducer"
 node_name: "node_function_generation_reducer"
-contract_version: {major: 0, minor: 1, patch: 0}
+contract_version: {major: 0, minor: 2, patch: 0}
 node_version: {major: 0, minor: 1, patch: 0}
 node_type: "REDUCER_GENERIC"
 lifecycle: experimental
 description: >
   Pure reducer of a function generation run: one delegation command per function, each judged alone by its own
   checks, joined only when it passed, then the part and the workflow are tested; progress is kept, a run without
-  progress closes as stuck, an unanswered call closes as unserved.
+  progress closes as stuck, an unanswered call closes as unserved. Every question names its pieces; the
+  context selection policy says which optional ones go in; a paired trial gives the scored row of a piece.
 input_model:
   name: "ModelGenerationReduceInput"
   module: "omnimarket.models.function_generation"

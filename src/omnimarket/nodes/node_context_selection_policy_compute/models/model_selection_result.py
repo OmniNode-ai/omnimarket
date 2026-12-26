@@ -22,7 +22,7 @@ from omnibase_core.enums.enum_context_factor import EnumContextFactor
 from omnibase_core.enums.enum_selection_reason import EnumSelectionReason
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from omnimarket.nodes.node_context_selection_policy_compute.models.model_selection_rule_ref import (
+from omnimarket.models.context_selection.model_selection_rule_ref import (
     ModelSelectionRuleRef,
 )
 

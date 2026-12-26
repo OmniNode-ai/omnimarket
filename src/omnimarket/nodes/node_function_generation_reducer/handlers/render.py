@@ -8,6 +8,8 @@ import ast
 import textwrap
 from collections.abc import Mapping, Sequence
 
+from omnibase_core.enums.enum_context_factor import EnumContextFactor
+
 from omnimarket.models.function_generation import (
     ModelDoneCheck,
     ModelFunctionSpec,
@@ -56,7 +58,12 @@ _DESCRIBE = """def _describe(record):
     return record.__name__ + " (" + kind + "): " + ", ".join(items)"""
 _UNPARSED = 'raise NotImplementedError("the answer did not parse")'
 
-_EXEMPLAR = """Example of a correct answer for another function:
+# Where the fixed example below was read from, so a question can name it.
+EXEMPLAR_SOURCE = (
+    "src/omnimarket/nodes/node_function_generation_reducer/handlers/render.py",
+    "848485062a0ad143d3d2b7c048affb011358c3d4",
+)
+EXEMPLAR = """Example of a correct answer for another function:
 signature: def clamp_low(value: int, floor: int) -> int:
 rule: 1. Return value, or floor when value is under floor.
 answer:
@@ -247,7 +254,7 @@ def level_test_source(
     return imports + "\n\n" + "\n\n".join([_SAME, *tests])
 
 
-def task_prompt(
+def task_pieces(
     contract: ModelGenerationContract,
     function: str,
     bodies: Mapping[str, str],
@@ -255,33 +262,75 @@ def task_prompt(
     error: str = "",
     failed_answers: Sequence[tuple[str, str]] = (),
     records: Sequence[str] = (),
-) -> str:
+) -> list[tuple[EnumContextFactor, str]]:
+    """The pieces of a question that every run sends; the question is them joined by newlines."""
     specs = contract.functions()
-    lines = [
-        _EXEMPLAR,
-        f"\nTask: {contract.task}",
-        *(["The module starts with:", *contract.imports] if contract.imports else []),
-        *(["The record types, with their fields:", *records] if records else []),
-        "All functions of the module (signature, then numbered requirements):",
-        *(f"{s.signature()}\n{s.rule()}" for s in specs.values()),
-        "Present code of the module:",
-        module_source(contract, bodies, list(specs)),
-    ]
-    if failing is not None:
-        lines += [
-            "This test fails. Its source:",
-            one_test(failing, "module"),
-            f"Its error: {error}",
-        ]
-    for body, led_to in failed_answers:
-        lines.append(f"An answer that did not help:\n{body}\nIt led to: {led_to}")
-    lines.append(
-        f"Write the body of `{specs[function].signature()}` only. Reply with one python code block and nothing else."
+    invariants = EnumContextFactor.INVARIANTS
+    pieces = [(invariants, f"\nTask: {contract.task}")]
+    if contract.imports:
+        pieces.append(
+            (
+                EnumContextFactor.REPO_STATE,
+                "\n".join(["The module starts with:", *contract.imports]),
+            )
+        )
+    if records:
+        pieces.append(
+            (
+                EnumContextFactor.CANONICAL_SHAPES,
+                "\n".join(["The record types, with their fields:", *records]),
+            )
+        )
+    pieces.append(
+        (
+            invariants,
+            "\n".join(
+                [
+                    "All functions of the module (signature, then numbered requirements):",
+                    *(f"{s.signature()}\n{s.rule()}" for s in specs.values()),
+                ]
+            ),
+        )
     )
-    return "\n".join(lines)
+    pieces.append(
+        (
+            EnumContextFactor.REPO_STATE,
+            "Present code of the module:\n"
+            + module_source(contract, bodies, list(specs)),
+        )
+    )
+    if failing is not None:
+        pieces.append(
+            (
+                EnumContextFactor.LOCAL_FAILURES,
+                "\n".join(
+                    [
+                        "This test fails. Its source:",
+                        one_test(failing, "module"),
+                        f"Its error: {error}",
+                    ]
+                ),
+            )
+        )
+    for body, led_to in failed_answers:
+        pieces.append(
+            (
+                EnumContextFactor.LOCAL_FAILURES,
+                f"An answer that did not help:\n{body}\nIt led to: {led_to}",
+            )
+        )
+    pieces.append(
+        (
+            invariants,
+            f"Write the body of `{specs[function].signature()}` only. Reply with one python code block and nothing else.",
+        )
+    )
+    return pieces
 
 
 __all__ = [
+    "EXEMPLAR",
+    "EXEMPLAR_SOURCE",
     "extract_body",
     "function_source",
     "header",
@@ -292,5 +341,5 @@ __all__ = [
     "module_source",
     "one_test",
     "stand_in",
-    "task_prompt",
+    "task_pieces",
 ]

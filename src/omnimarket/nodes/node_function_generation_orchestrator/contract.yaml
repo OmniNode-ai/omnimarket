@@ -7,7 +7,7 @@
 name: "node_function_generation_orchestrator"
 contract_name: "node_function_generation_orchestrator"
 node_name: "node_function_generation_orchestrator"
-contract_version: {major: 0, minor: 1, patch: 0}
+contract_version: {major: 0, minor: 2, patch: 0}
 node_version: {major: 0, minor: 1, patch: 0}
 node_type: "ORCHESTRATOR_GENERIC"
 lifecycle: experimental
@@ -59,6 +59,7 @@ event_bus:
     - onex.evt.omnimarket.function-generation-task-requested.v1
     - onex.evt.omnimarket.function-generation-verdict.v1
     - onex.evt.omnimarket.function-generation-ended.v1
+    - onex.evt.omnimarket.context-roi-runtime-row-scored.v1
 published_events:
   - event_type: "DelegationRequest"
     topic: onex.cmd.omnibase-infra.delegation-request.v1
@@ -75,6 +76,9 @@ published_events:
   - event_type: "GenerationEnded"
     topic: onex.evt.omnimarket.function-generation-ended.v1
     description: "The end of a run."
+  - event_type: "ScoredRuntimeRow"
+    topic: onex.evt.omnimarket.context-roi-runtime-row-scored.v1
+    description: "A piece of context scored: a claim only after a paired trial, else observational."
 externally_consumed_topics:
   - onex.evt.omnimarket.function-generation-task-requested.v1
   - onex.evt.omnimarket.function-generation-verdict.v1
@@ -91,6 +95,8 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-task-requested.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-verdict.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-verdict.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.context-roi-runtime-row-scored.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.context-roi-runtime-row-scored.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.function-generation-requested.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.function-generation-requested.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-test-run-completed.v1, operation: READ}
@@ -159,3 +165,4 @@ metadata:
     - code-generation
   related_tickets:
     - "OMN-28423"
+    - "OMN-13651"

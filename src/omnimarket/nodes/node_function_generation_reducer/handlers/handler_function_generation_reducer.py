@@ -17,12 +17,19 @@ The same rule serves every level (the level is a field of a gate):
 7. a call that ended without an answer, or whose answer was refused, is no try: it is asked again until the
    stored limit of such calls, then the run closes as unserved;
 8. time comes from the runtime tick alone: a call still unanswered the stored time after a tick first saw it
-   counts as a call that ended without an answer.
+   counts as a call that ended without an answer;
+9. every question names each of its pieces by kind, content hash, source file and commit, kept by the hash of the
+   package; the selection policy says which optional pieces go in; a run or piece without a source is refused;
+10. a trial asks each task once with and once without one optional piece and judges both by the contract's checks.
+    Only that gives a scored row that claims; a task with a call that was not served is judged in no arm. An
+    ordinary run reports its optional pieces as observational rows.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
+from typing import Protocol
 from uuid import UUID, uuid5
 
 from omnibase_core.models.delegation.wire.model_delegation_result import (
@@ -30,13 +37,23 @@ from omnibase_core.models.delegation.wire.model_delegation_result import (
 )
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
+from omnimarket.enums.enum_proof_class import EnumProofClass
+from omnimarket.events.capsule_feedback import (
+    EnumRowAttributionClass,
+    ModelScoredRuntimeRow,
+)
+from omnimarket.models.context_selection.model_selection_request import (
+    ModelContextSelectionRequest,
+)
 from omnimarket.models.delegation.wire.model_delegation_request import (
     ModelDelegationRequest,
 )
 from omnimarket.models.function_generation import (
+    PAIRED_SCOPE_PREFIX,
     EnumGateStatus,
     EnumGenerationLevel,
     EnumRunOutcome,
+    ModelArmResult,
     ModelDoneCheck,
     ModelGateState,
     ModelGenerationEnded,
@@ -46,6 +63,7 @@ from omnimarket.models.function_generation import (
     ModelGenerationState,
     ModelGenerationTaskRequested,
     ModelGenerationVerdict,
+    ModelSuppliedPiece,
     ModelTestRunCompleted,
     ModelTestRunRequest,
 )
@@ -57,15 +75,26 @@ from omnimarket.models.function_generation.model_messages import (
 from omnimarket.models.overlay_documents.model_function_generation_overlay import (
     ModelFunctionGenerationOverlay,
 )
-from omnimarket.nodes.node_function_generation_reducer.handlers import render
+from omnimarket.nodes.node_function_generation_reducer.container.container_inmemory import (
+    bind_selection_policy,
+)
+from omnimarket.nodes.node_function_generation_reducer.handlers import pieces, render
 from omnimarket.nodes.node_function_generation_reducer.handlers.decisions import (
     choose_failing_test,
+    judge_trial,
     keeps_answer,
     overdue_calls,
 )
 
 _WORKFLOW = "workflow"
 _IMPORTS = "imports"
+_WITH = "with"
+_WITHOUT = "without"
+_ROW_SCOPE = "function_generation"
+
+
+class ProtocolSelectionPolicy(Protocol):
+    def handle(self, request: ModelContextSelectionRequest) -> object: ...
 
 
 def _gate_key(level: EnumGenerationLevel, item: str) -> str:
@@ -75,8 +104,13 @@ def _gate_key(level: EnumGenerationLevel, item: str) -> str:
 class _Run:
     """One transition: a mutable copy of the state and what it sends."""
 
-    def __init__(self, state: ModelGenerationState) -> None:
+    def __init__(
+        self, state: ModelGenerationState, policy: ProtocolSelectionPolicy
+    ) -> None:
         self.base = state
+        self.policy = policy
+        self.packages = dict(state.packages)
+        self.arms = dict(state.arms)
         self.contract = state.contract
         self.specs = state.contract.functions()
         self.part_index = state.part_index
@@ -98,6 +132,7 @@ class _Run:
             | ModelGenerationTaskRequested
             | ModelGenerationVerdict
             | ModelGenerationEnded
+            | ModelScoredRuntimeRow
         ] = []
 
     def state(self) -> ModelGenerationState:
@@ -116,6 +151,8 @@ class _Run:
                 "gates": self.gates,
                 "pending": self.pending,
                 "outcome": self.outcome,
+                "packages": self.packages,
+                "arms": self.arms,
             }
         )
 
@@ -131,6 +168,49 @@ class _Run:
 
     def put_gate(self, gate: ModelGateState) -> None:
         self.gates[_gate_key(gate.level, gate.item)] = gate
+
+    def selected(self, arm: str = "") -> frozenset[str]:
+        """The pieces of the next question: the policy's answer, then the trial's arm."""
+        assert self.base.source is not None
+        offered = pieces.candidates(
+            self.base.source, self.base.optional_pieces, self.base.stored_scores
+        )
+        answer = self.policy.handle(ModelContextSelectionRequest(candidates=offered))
+        kept = {row.source for row in getattr(answer, "selections", ())}
+        if arm == _WITH:
+            kept.add(self.base.trial_piece)
+        elif arm == _WITHOUT:
+            kept.discard(self.base.trial_piece)
+        return frozenset(kept)
+
+    def ask(
+        self,
+        function: str,
+        call: ModelPendingCall,
+        failing: ModelDoneCheck | None = None,
+        error: str = "",
+        failed_answers: Sequence[tuple[str, str]] = (),
+    ) -> None:
+        assert self.base.source is not None
+        prompt, named = pieces.question(
+            self.base.source,
+            self.base.optional_pieces,
+            render.task_pieces(
+                self.contract,
+                function,
+                self.bodies,
+                failing,
+                error,
+                failed_answers,
+                self.records,
+            ),
+            self.selected(call.arm),
+        )
+        package = pieces.package_hash(named)
+        self.packages[package] = named
+        self.send_delegation(
+            function, prompt, call.model_copy(update={"package_hash": package})
+        )
 
     def send_delegation(
         self, function: str, prompt: str, call: ModelPendingCall
@@ -155,6 +235,9 @@ class _Run:
                 function=function,
                 task_correlation_id=correlation_id,
                 failing_check=call.asked_check,
+                context_package_hash=call.package_hash,
+                context_pieces=self.packages[call.package_hash],
+                arm=call.arm,
             )
         )
 
@@ -233,7 +316,22 @@ class _Run:
         self.records = tuple(r.detail for r in results.results if r.detail)
         self.start_part()
 
+    def start_trial(self) -> None:
+        for function in self.specs:
+            for arm in (_WITH, _WITHOUT):
+                self.ask(
+                    function,
+                    ModelPendingCall(
+                        function=function,
+                        gate=_gate_key(EnumGenerationLevel.FUNCTION, function),
+                        arm=arm,
+                    ),
+                )
+
     def start_part(self) -> None:
+        if self.base.trial_piece:
+            self.start_trial()
+            return
         for spec in self.contract.parts[self.part_index].functions:
             self.send_tests(
                 ModelPendingCall(
@@ -247,11 +345,8 @@ class _Run:
                 spec.done,
                 stand_ins=True,
             )
-            self.send_delegation(
+            self.ask(
                 spec.name,
-                render.task_prompt(
-                    self.contract, spec.name, self.bodies, records=self.records
-                ),
                 ModelPendingCall(
                     function=spec.name,
                     gate=_gate_key(EnumGenerationLevel.FUNCTION, spec.name),
@@ -311,6 +406,11 @@ class _Run:
     def close(self, outcome: EnumRunOutcome, **named: object) -> None:
         self.outcome = outcome
         self.pending = {}
+        if not self.base.trial_piece and outcome in (
+            EnumRunOutcome.WORKS,
+            EnumRunOutcome.STUCK,
+        ):
+            self.observe(outcome is EnumRunOutcome.WORKS)
         source = ""
         if outcome is EnumRunOutcome.WORKS:
             source = render.module_source(self.contract, self.bodies, list(self.specs))
@@ -326,28 +426,100 @@ class _Run:
             )
         )
 
+    # -- scored rows -----------------------------------------------------------
+
+    def scored(
+        self,
+        piece: ModelSuppliedPiece,
+        rate: float,
+        *,
+        paired: bool,
+        model: str,
+        cost_per_success: float = 0.0,
+    ) -> None:
+        """A row of one optional piece; only a paired one claims."""
+        self.emissions.append(
+            ModelScoredRuntimeRow(
+                factor=piece.factor,
+                content=piece.content,
+                source_artifact=piece.source_artifact,
+                source_commit=piece.source_commit,
+                validity_scope=(PAIRED_SCOPE_PREFIX if paired else "run:") + _ROW_SCOPE,
+                final_success_rate=rate,
+                first_pass_rate=rate,
+                cost_per_success_usd=cost_per_success,
+                proof_class=EnumProofClass.RUNTIME_OBSERVED_ONLY,
+                attribution_class=(
+                    EnumRowAttributionClass.CONTROLLED_INTERVENTION
+                    if paired
+                    else EnumRowAttributionClass.OBSERVATIONAL
+                ),
+                routing_source=f"delegation:{model}",
+                event_timestamp=self.now,
+            )
+        )
+
+    def observe(self, worked: bool) -> None:
+        sent = {p.content_hash for package in self.packages.values() for p in package}
+        for piece in pieces.offered(self.base.optional_pieces):
+            if pieces.content_hash(piece.content) in sent:
+                self.scored(piece, float(worked), paired=False, model="unrecorded")
+
+    def judge_arms(self) -> None:
+        """Every task judged in both arms: one row for the piece on trial."""
+        pairs = [
+            (
+                self.arms[f"{f}#{_WITH}"],
+                self.arms[f"{f}#{_WITHOUT}"],
+            )
+            for f in self.specs
+        ]
+        score, controlled = judge_trial(
+            [(a.passed, a.model, b.passed, b.model) for a, b in pairs]
+        )
+        piece = next(
+            p
+            for p in pieces.offered(self.base.optional_pieces)
+            if pieces.content_hash(p.content) == self.base.trial_piece
+        )
+        passed = sum(a.passed for a, _ in pairs)
+        self.scored(
+            piece,
+            score,
+            paired=controlled,
+            model=pairs[0][0].model or "unrecorded",
+            cost_per_success=(
+                sum(a.cost_usd for a, _ in pairs) / passed if passed else 0.0
+            ),
+        )
+        self.close(EnumRunOutcome.TRIAL_JUDGED)
+
+    def on_arm(self, call: ModelPendingCall, results: ModelTestRunCompleted) -> None:
+        self.arms[f"{call.function}#{call.arm}"] = ModelArmResult(
+            passed=all(r.passed for r in results.results),
+            model=call.model,
+            cost_usd=call.cost_usd,
+        )
+        self.report(call, results)
+        if len(self.arms) == 2 * len(self.specs):
+            self.judge_arms()
+
     # -- the rule ------------------------------------------------------------
 
     def ask_again(
         self, gate: ModelGateState, function: str, check: ModelDoneCheck
     ) -> None:
         self.put_gate(gate.model_copy(update={"status": EnumGateStatus.OPEN}))
-        self.send_delegation(
+        self.ask(
             function,
-            render.task_prompt(
-                self.contract,
-                function,
-                self.bodies,
-                check,
-                gate.errors.get(check.id, ""),
-                [(a.body, a.error) for a in gate.failed_answers],
-                self.records,
-            ),
             ModelPendingCall(
                 function=function,
                 gate=_gate_key(gate.level, gate.item),
                 asked_check=check.id,
             ),
+            check,
+            gate.errors.get(check.id, ""),
+            [(a.body, a.error) for a in gate.failed_answers],
         )
 
     def stuck(self, gate: ModelGateState, function: str, test: str) -> None:
@@ -580,9 +752,27 @@ class _Run:
                 call, result.failure_reason or "the call ended without an answer"
             )
             return
-        self.candidates[call.function] = render.extract_body(
-            result.content, call.function
-        )
+        body = render.extract_body(result.content, call.function)
+        if call.arm:
+            spec = self.specs[call.function]
+            self.send_tests(
+                call.model_copy(
+                    update={
+                        "delegation": None,
+                        "model": result.model_used,
+                        "cost_usd": result.cumulative_attempt_cost,
+                        "unserved_calls": 0,
+                        "waiting_since": None,
+                    }
+                ),
+                EnumGenerationLevel.FUNCTION,
+                call.function,
+                render.lone_module_source(self.contract, call.function, body),
+                spec.done,
+                stand_ins=True,
+            )
+            return
+        self.candidates[call.function] = body
         self.test_function(call.function, call.asked_check)
 
     def report(self, call: ModelPendingCall, results: ModelTestRunCompleted) -> None:
@@ -608,6 +798,9 @@ class _Run:
             unrun = "the verdict does not cover exactly the tests asked for"
         if unrun:
             self.unserved(call, unrun)
+            return
+        if call.arm:
+            self.on_arm(call, results)
             return
         if call.imports or call.proof or call.baseline:
             self.report(call, results)
@@ -661,12 +854,13 @@ class HandlerFunctionGenerationReducer:
         self, request: ModelGenerationReduceInput
     ) -> ModelGenerationReduceOutput:
         state, message = request.state, request.message
+        policy = bind_selection_policy()
         if isinstance(message, ModelGenerationRunRequest):
-            return self._start(state, message, request.limits)
+            return self._start(state, message, request.limits, policy)
         if state is None or state.outcome is not None:
             return ModelGenerationReduceOutput(state=state, dropped="no open run")
         if isinstance(message, ModelRuntimeTick):
-            waiting = _Run(state)
+            waiting = _Run(state, policy)
             waiting.on_tick(message.now)
             return ModelGenerationReduceOutput(
                 state=waiting.state(), emissions=tuple(waiting.emissions)
@@ -686,7 +880,7 @@ class HandlerFunctionGenerationReducer:
                 )
         elif call.delegation is None:
             return ModelGenerationReduceOutput(state=state, dropped="not a model call")
-        run = _Run(state)
+        run = _Run(state, policy)
         del run.pending[str(message.correlation_id)]
         if isinstance(message, ModelDelegationResult):
             run.on_answer(call, message)
@@ -701,6 +895,7 @@ class HandlerFunctionGenerationReducer:
         state: ModelGenerationState | None,
         message: ModelGenerationRunRequest,
         limits: ModelFunctionGenerationOverlay | None,
+        policy: ProtocolSelectionPolicy,
     ) -> ModelGenerationReduceOutput:
         if state is not None:
             return ModelGenerationReduceOutput(
@@ -717,14 +912,33 @@ class HandlerFunctionGenerationReducer:
             return ModelGenerationReduceOutput(state=None, emissions=(ended,))
         run = _Run(
             ModelGenerationState(
+                source=message.source,
+                optional_pieces=message.optional_pieces,
+                stored_scores=message.stored_scores,
+                trial_piece=message.trial_piece,
                 run_id=message.correlation_id,
                 contract=message.contract,
                 contract_hash=contract_hash,
                 emitted_at=message.emitted_at,
                 limits=limits,
-            )
+            ),
+            policy,
         )
-        if gap := message.contract.call_without_value():
+        refusal = pieces.without_source(message.source, message.optional_pieces)
+        offered = {
+            pieces.content_hash(p.content)
+            for p in pieces.offered(message.optional_pieces)
+        }
+        if not refusal and message.trial_piece and message.trial_piece not in offered:
+            refusal = "the piece on trial is no optional piece of the run"
+        if refusal:
+            run.close(
+                EnumRunOutcome.REFUSED,
+                level=EnumGenerationLevel.FUNCTION,
+                item=_IMPORTS,
+                error=refusal,
+            )
+        elif gap := message.contract.call_without_value():
             run.close(
                 EnumRunOutcome.REFUSED,
                 level=EnumGenerationLevel.FUNCTION,

@@ -33,15 +33,26 @@ from omnimarket.models.function_generation.model_messages import (
     ModelTestRunCompleted,
     ModelTestRunRequest,
 )
+from omnimarket.models.function_generation.model_pieces import (
+    PAIRED_SCOPE_PREFIX,
+    ModelArmResult,
+    ModelContextPiece,
+    ModelPieceSource,
+    ModelStoredPieceScore,
+    ModelSuppliedPiece,
+)
 
 __all__ = [
+    "PAIRED_SCOPE_PREFIX",
     "EnumCheckSource",
     "EnumGateStatus",
     "EnumGenerationLevel",
     "EnumRunOutcome",
     "EnumValueType",
     "ModelArgument",
+    "ModelArmResult",
     "ModelCheckResult",
+    "ModelContextPiece",
     "ModelDoneCheck",
     "ModelFunctionSpec",
     "ModelGateState",
@@ -56,8 +67,11 @@ __all__ = [
     "ModelLevelSpec",
     "ModelParameter",
     "ModelPartSpec",
+    "ModelPieceSource",
     "ModelRequirement",
     "ModelStatedCall",
+    "ModelStoredPieceScore",
+    "ModelSuppliedPiece",
     "ModelTestRunCompleted",
     "ModelTestRunRequest",
     "ModelTypedValue",
