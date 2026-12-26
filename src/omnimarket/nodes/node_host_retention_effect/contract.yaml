@@ -25,6 +25,8 @@ description: >-
   container (re-read before every removal; an unreadable state refuses the runner), or, for a runner that is running a job, in the gap after it (the folders are measured while the job runs, and in the gap
   one rename moves the excess into a folder no job reads, which is then removed) and only through `docker exec` in that
   container as the runner's own user. UV CACHE: `uv cache prune` once the cache holds min_gib, and, when a cap is declared, evict whole entries (unpacked wheels, git dependency checkouts) of the declared buckets oldest-first until the cache is at or under cap_gib, keeping entries that are hardlinked into a virtual environment, changed within keep_days, held by a live process, or not a plain folder. A cache may instead declare a free_disk rule: the node never measures it; it reads the free space of the cache's filesystem once and, only when that is below min_free_gib, evicts whole entries of the declared buckets untouched for keep_days, oldest first, until their bytes bring the free space to target_free_gib (the same keep guards apply).
+  MYPY CACHE: under a declared type-check cache, a lane's folder (`<root>/<repository>/<lane>`) is removed when nothing
+  under it changed inside keep_days and no live process or lane names it; the next check rebuilds it.
   PRE-COMMIT STORE: a hook repository folder of the pre-commit cache is removed when nothing under it changed inside
   keep_days and no live process names it, together with its row in the store's index under the store's lock. A dry run reads everything and removes
   nothing: it lists each entry it would remove with its bytes and the totals per class. SUPERSEDED CACHE: a row of `superseded_caches` names a folder (or one per id) of a cache layout no longer used; its name must be one the contract allows and it may not overlap a path the row still uses. It is listed, and removed only when the row says `remove: true`, no container (running or stopped) mounts it or a folder above or inside it, and no live process or unit file names it. A folder another user owns is emptied only by a container of the row's `remover_image` running as that owner, never as root. Never a docker volume, never a secret path,
@@ -131,6 +133,8 @@ retention_bounds:
     runner_mount: [work, tmp, npm, pip, pnpm, pre-commit, ci-envs, ms-playwright]
     uv_cache: [uv-cache, uv]
     pre_commit_store: [pre-commit]
+    # A shared type-check cache, aged out one lane folder at a time (OMN-28167).
+    mypy_cache: [mypy]
     # A folder of a superseded cache layout (OMN-28172): a row may name only a folder called one of these.
     superseded_cache: [uv-cache, uv, .npm, npm, node, pip, pnpm, pre-commit, ci-envs, ms-playwright, work, tmp]
   # A runner mount's container root is relative to the runner user's home and must sit under one of these.

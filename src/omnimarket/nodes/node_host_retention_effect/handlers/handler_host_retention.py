@@ -533,6 +533,22 @@ def _held_folder(root: Path, dry_run: bool) -> Iterator[bool]:
         os.close(handle)
 
 
+def _age_roots(age: ModelAgeClass) -> list[ModelAgeClass]:
+    """The class as the folders whose direct entries age out.
+
+    A shared type-check cache is ``<root>/<repository>/<lane>`` (OMN-28167): a repository folder is in use as long as any
+    lane checks that repository, so each one is a root of its own. A link is never followed.
+    """
+    root = Path(age.root)
+    if age.kind != "mypy_cache" or not root.is_dir():
+        return [age]
+    return [
+        age.model_copy(update={"root": str(folder)})
+        for folder in sorted(root.iterdir())
+        if folder.is_dir() and not folder.is_symlink()
+    ]
+
+
 def _age_class(
     age: ModelAgeClass,
     bounds: ModelRetentionBounds,
@@ -1415,23 +1431,24 @@ class HandlerHostRetention:
                                 remove=_remove_entry,
                             )
                             continue
-                        _age_class(
-                            age,
-                            bounds,
-                            now=now,
-                            uid=self.uid,
-                            dry_run=request.dry_run,
-                            refs=refs,
-                            live=live,
-                            mounts=mounts,
-                            unit_refs=ProcessReferences(blobs=units),
-                            store=ports.pre_commit_store,
-                            states=states,
-                            receipts=ports.lane_receipts,
-                            archive=ports.archive,
-                            host=request.host_name,
-                            out=out,
-                        )
+                        for part in _age_roots(age):
+                            _age_class(
+                                part,
+                                bounds,
+                                now=now,
+                                uid=self.uid,
+                                dry_run=request.dry_run,
+                                refs=refs,
+                                live=live,
+                                mounts=mounts,
+                                unit_refs=ProcessReferences(blobs=units),
+                                store=ports.pre_commit_store,
+                                states=states,
+                                receipts=ports.lane_receipts,
+                                archive=ports.archive,
+                                host=request.host_name,
+                                out=out,
+                            )
         out.deadline = total_deadline
         if runs("runner_work"):
             for group in row.runner_groups:

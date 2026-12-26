@@ -152,7 +152,8 @@ class ModelAgeClass(_Frozen):
     """
 
     name: NonEmptyStr
-    kind: Literal["lane_scratch", "lane_results", "pre_commit_store"]
+    # mypy_cache: the entries that age out are two levels down, ``<root>/<repository>/<lane>``.
+    kind: Literal["lane_scratch", "lane_results", "pre_commit_store", "mypy_cache"]
     root: HostPath
     keep_days: float = Field(gt=0)
     protected_name_patterns: tuple[NonEmptyStr, ...] = ()
@@ -579,6 +580,7 @@ class ModelRetentionBounds(_Frozen):
                 "uv_cache",
                 "pre_commit_store",
                 "superseded_cache",
+                "mypy_cache",
             ],
             tuple[NonEmptyStr, ...],
         ],
@@ -633,6 +635,7 @@ class ModelHostRetentionRequest(_Frozen):
             "pre_commit_store",
             "cold_store",
             "superseded_cache",
+            "mypy_cache",
         ],
         ...,
     ] = ()

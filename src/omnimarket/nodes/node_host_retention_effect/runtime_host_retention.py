@@ -90,6 +90,7 @@ def _parser() -> argparse.ArgumentParser:
             "uv_cache",
             "pre_commit_store",
             "superseded_cache",
+            "mypy_cache",
         ),
         help="restrict which classes run",
     )
