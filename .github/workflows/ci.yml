@@ -2007,11 +2007,45 @@ jobs:
           set -o pipefail
           rc=0
           paths=$(echo '${{ needs.detect-changes.outputs.selected_paths }}' | python -c "import json,sys; print(' '.join(json.load(sys.stdin)))")
-          uv run pytest $paths \
+          # OMN-19684: a test that asserts a wall-clock limit cannot share its processor with
+          # three busy workers. Every file that reads a clock runs first, alone.
+          mapfile -t alone < <(grep -rlE --include='test_*.py' 'perf_counter|monotonic(_ns)?\(' $paths | sort -u)
+          together=()
+          for path in $paths; do
+            printf '%s\n' "${alone[@]}" | grep -qxF "$path" || together+=("$path")
+          done
+          ignored=()
+          for path in "${alone[@]}"; do ignored+=("--ignore=$path"); done
+          if (( ${#alone[@]} )); then
+            uv run pytest "${alone[@]}" \
+              --splits ${{ needs.detect-changes.outputs.split_count }} \
+              --group ${{ matrix.split }} \
+              -n 0 \
+              --cov=src --cov-append --cov-report= \
+              -v --tb=short -m "not kafka and not release_proof and not tui_pilot" \
+              --timeout=300 --timeout-method=thread \
+              --junitxml=junit-${{ matrix.split }}-alone.xml 2>&1 \
+              | tee "$RUNNER_TEMP/pytest-${{ matrix.split }}.log" || rc=$?
+            # 0 passed, 1 tests failed, 5 none selected: run the rest. Any other status is a
+            # crash, and its log stays for the step that names the test.
+            case "$rc" in
+              0 | 1) ;;
+              5) rc=0 ;;
+              *)
+                echo "$rc" > "$RUNNER_TEMP/pytest-${{ matrix.split }}.rc"
+                exit "$rc"
+                ;;
+            esac
+          fi
+          if (( ! ${#together[@]} )); then
+            echo "$rc" > "$RUNNER_TEMP/pytest-${{ matrix.split }}.rc"
+            exit "$rc"
+          fi
+          uv run pytest "${together[@]}" "${ignored[@]}" \
             --splits ${{ needs.detect-changes.outputs.split_count }} \
             --group ${{ matrix.split }} \
             -n 4 --dist loadfile \
-            --cov=src --cov-report= \
+            --cov=src --cov-append --cov-report= \
             -v --tb=short -m "not kafka and not release_proof and not tui_pilot" \
             --timeout=300 --timeout-method=thread \
             --junitxml=junit-${{ matrix.split }}.xml 2>&1 \
@@ -2054,12 +2088,41 @@ jobs:
           rc=0
           mapfile -t shard_files < .shard_test_files
           test "${#shard_files[@]}" -gt 0
-          uv run pytest "${shard_files[@]}" \
+          # OMN-19684: a test that asserts a wall-clock limit cannot share its processor with
+          # three busy workers. Every file that reads a clock runs first, alone.
+          mapfile -t alone < <(grep -lE 'perf_counter|monotonic(_ns)?\(' "${shard_files[@]}" || true)
+          mapfile -t together < <(printf '%s\n' "${shard_files[@]}" | grep -vxF -f <(printf '%s\n' "${alone[@]}"))
+          if (( ${#alone[@]} )); then
+            uv run pytest "${alone[@]}" \
+              --store-durations \
+              --clean-durations \
+              --durations-path .test_durations.${{ matrix.split }} \
+              -n 0 \
+              --cov=src --cov-append --cov-report= \
+              -v --tb=short -m "not kafka and not release_proof and not tui_pilot" \
+              --timeout=300 --timeout-method=thread \
+              --junitxml=junit-${{ matrix.split }}-alone.xml 2>&1 \
+              | tee "$RUNNER_TEMP/pytest-${{ matrix.split }}.log" || rc=$?
+            # 0 passed, 1 tests failed, 5 none selected: run the rest. Any other status is a
+            # crash, and its log stays for the step that names the test.
+            case "$rc" in
+              0 | 1) ;;
+              5) rc=0 ;;
+              *)
+                echo "$rc" > "$RUNNER_TEMP/pytest-${{ matrix.split }}.rc"
+                exit "$rc"
+                ;;
+            esac
+          fi
+          if (( ! ${#together[@]} )); then
+            echo "$rc" > "$RUNNER_TEMP/pytest-${{ matrix.split }}.rc"
+            exit "$rc"
+          fi
+          uv run pytest "${together[@]}" \
             --store-durations \
-            --clean-durations \
             --durations-path .test_durations.${{ matrix.split }} \
             -n 4 --dist loadfile \
-            --cov=src --cov-report= \
+            --cov=src --cov-append --cov-report= \
             -v --tb=short -m "not kafka and not release_proof and not tui_pilot" \
             --timeout=300 --timeout-method=thread \
             --junitxml=junit-${{ matrix.split }}.xml 2>&1 \
@@ -2215,7 +2278,9 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: test-results-${{ matrix.split }}
-          path: junit-${{ matrix.split }}.xml
+          path: |
+            junit-${{ matrix.split }}.xml
+            junit-${{ matrix.split }}-alone.xml
           retention-days: 7
 
   # ============================================================================

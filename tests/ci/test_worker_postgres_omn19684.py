@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ast
 import re
+import subprocess
 from pathlib import Path
 from typing import TypeGuard
 
@@ -131,3 +132,50 @@ def test_the_lane_switch_is_turned_on_by_one_test() -> None:
 
 def test_the_lane_switch_is_off_again_in_the_next_test() -> None:
     assert not wire.lane_overlay_files_allowed()
+
+
+@pytest.mark.parametrize("step", _steps("Run pytest"), ids=lambda s: str(s["name"]))
+def test_the_files_that_read_a_clock_run_first_and_alone(
+    step: dict[str, object],
+) -> None:
+    run = str(step["run"])
+    alone, together = run.split('uv run pytest "${together[@]}"')
+    assert re.findall(r"-n (\d+)", alone) == ["0"]
+    assert re.findall(r"-n (\d+) --dist (\w+)", together) == [("4", "loadfile")]
+    assert "--cov-append" in together
+
+
+def test_the_full_suite_step_splits_its_files_by_who_reads_a_clock(
+    tmp_path: Path,
+) -> None:
+    (step,) = [s for s in _steps("Run pytest") if "full suite" in str(s["name"])]
+    split = [
+        line.strip()
+        for line in str(step["run"]).splitlines()
+        if line.strip().startswith(("mapfile -t alone", "mapfile -t together"))
+    ]
+    assert len(split) == 2
+    files = {
+        "test_quick.py": "def test_a() -> None: ...\n",
+        "test_limit.py": "start = time.perf_counter()\n",
+        "test_wait.py": "deadline = time.monotonic() + 1\n",
+    }
+    for name, text in files.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    script = "\n".join(
+        [
+            f"shard_files=({' '.join(files)})",
+            *split,
+            'echo "${alone[*]}"',
+            'echo "${together[*]}"',
+        ]
+    )
+    done = subprocess.run(
+        ["bash", "-c", script],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    assert done.stdout.splitlines() == ["test_limit.py test_wait.py", "test_quick.py"]
