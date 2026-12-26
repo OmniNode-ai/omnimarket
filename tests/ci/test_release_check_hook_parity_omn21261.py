@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.ci import release_check_hook_parity as parity
+from tests.ci import release_check_hook_parity as parity
 
 pytestmark = pytest.mark.unit
 
@@ -56,16 +56,21 @@ def _hook_args(*extra: str, wait: int = 240) -> list[str]:
     ]
 
 
-def _judge(**over: object) -> list[str]:
-    given: dict[str, object] = {
-        "hook_args": _hook_args(),
-        "hook_doc": _doc(),
-        "hook_run": _run("length", "grounded"),
-        "direct_doc": _doc(),
-        "direct_run": _run("grounded", "length"),
-    }
-    given.update(over)
-    return parity.judge(**given)  # type: ignore[arg-type]
+def _judge(
+    *,
+    hook_args: list[str] | None = None,
+    hook_doc: dict[str, object] | None = None,
+    hook_run: dict[str, object] | None = None,
+    direct_doc: dict[str, object] | None = None,
+    direct_run: dict[str, object] | None = None,
+) -> list[str]:
+    return parity.judge(
+        hook_args=_hook_args() if hook_args is None else hook_args,
+        hook_doc=_doc() if hook_doc is None else hook_doc,
+        hook_run=_run("length", "grounded") if hook_run is None else hook_run,
+        direct_doc=_doc() if direct_doc is None else direct_doc,
+        direct_run=_run("grounded", "length") if direct_run is None else direct_run,
+    )
 
 
 def test_matching_runs_pass() -> None:
@@ -97,7 +102,10 @@ def test_j3_no_gates_recorded_is_refused_even_when_both_are_empty() -> None:
 
 @pytest.mark.parametrize("side", ["hook_doc", "direct_doc"])
 def test_j4_a_run_that_did_not_complete_is_refused(side: str) -> None:
-    refusals = _judge(**{side: _doc(status="failed")})
+    failed = _doc(status="failed")
+    refusals = (
+        _judge(hook_doc=failed) if side == "hook_doc" else _judge(direct_doc=failed)
+    )
     assert any("did not complete" in r for r in refusals), refusals
 
 

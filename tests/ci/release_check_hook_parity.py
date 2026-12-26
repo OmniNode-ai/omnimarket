@@ -4,7 +4,7 @@
 
 Run by `.github/workflows/release-check.yml` with the installed candidate's python:
 
-    python scripts/ci/release_check_hook_parity.py --onex <onex> --key-file <file> \
+    python tests/ci/release_check_hook_parity.py --onex <onex> --key-file <file> \
         --base-url <dev gateway> --out <proof dir> --prompt "<prompt>"
 
 1. The hook's exact cloud command is read from the candidate's own hook code
@@ -63,7 +63,7 @@ def hook_cloud_call(prompt: str) -> tuple[list[str], float]:
     route.cloud_blocker = lambda *_a, **_k: None
     recorder = _Recorder()
     # The hook's own limit, read the way the hook reads it (ONEX_HOOK_DELEGATE_TIMEOUT_S).
-    limit = float(cli_claude_hook._limit())  # noqa: SLF001
+    limit = float(cli_claude_hook._limit())
     if "intent" in inspect.signature(route.cloud_first).parameters:
         # A candidate from before OMN-27629 AC56 still picks a task type from the intent.
         from omnimarket.handlers.prompt_screening.task_intent_classifier import (

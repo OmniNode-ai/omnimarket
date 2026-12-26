@@ -217,7 +217,7 @@ def _parity_step() -> dict[str, Any]:
 
 def test_ac9_runs_the_parity_judge_as_the_test_customer_on_the_dev_gateway() -> None:
     run = _parity_step()["run"]
-    assert "candidate/scripts/ci/release_check_hook_parity.py" in run
+    assert "candidate/tests/ci/release_check_hook_parity.py" in run
     assert '--key-file "$RUNNER_TEMP/test-customer.key"' in run
     assert '--base-url "$DEV_GATEWAY"' in run
     assert '--out "$RUNNER_TEMP/proof/ac9"' in run

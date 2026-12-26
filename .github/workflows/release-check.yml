@@ -132,7 +132,7 @@ jobs:
       - name: The hook sends a cloud prompt the way onex cloud delegate does (AC9)
         run: |
           set -euo pipefail
-          ONEX_ENV=dev "$RUNNER_TEMP/onex/bin/python" candidate/scripts/ci/release_check_hook_parity.py \
+          ONEX_ENV=dev "$RUNNER_TEMP/onex/bin/python" candidate/tests/ci/release_check_hook_parity.py \
             --onex "$RUNNER_TEMP/onex/bin/onex" \
             --key-file "$RUNNER_TEMP/test-customer.key" \
             --base-url "$DEV_GATEWAY" \
