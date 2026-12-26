@@ -154,6 +154,7 @@ from omnimarket.nodes.node_dod_verify.services.ac_falsifier_checks import (
 )
 from omnimarket.nodes.node_dod_verify.services.behavior_check_execution import (
     command_failure,
+    pytest_ran_no_test,
     scrub_broker_environment,
     scrub_database_environment,
 )
@@ -7520,7 +7521,13 @@ class EvidenceCollector:
                 self._last_check_budget_exceeded = budget_exceeded
                 return ok, message
         outcome = self._execute_command_check(
-            cmd_str, run_cwd, run_env, timeout_s, interpreter_routed
+            cmd_str,
+            run_cwd,
+            run_env,
+            timeout_s,
+            interpreter_routed,
+            runs_tests=check.get("check_type") == "test_passes"
+            or _PYTEST_COMMAND_RE.search(cmd_str) is not None,
         )
         if outcome_key is not None and not budget_exhausted():
             self._command_outcomes[outcome_key] = (
@@ -7538,6 +7545,8 @@ class EvidenceCollector:
         run_env: dict[str, str] | None,
         timeout_s: float,
         interpreter_routed: bool,
+        *,
+        runs_tests: bool,
     ) -> tuple[bool, str]:
         """Run one resolved command and classify its outcome (OMN-26927 split)."""
         start = time.monotonic()
@@ -7602,6 +7611,13 @@ class EvidenceCollector:
                 f"FAILED {self._last_command_failure.summary()} "
                 f"({elapsed_ms}ms): {detail}",
                 cmd_str,
+            )
+
+        # OMN-8474: exit 0 over an all-skipped run is not a proof.
+        if runs_tests and (nothing_ran := pytest_ran_no_test(stdout, stderr)):
+            return False, (
+                f"NO_TEST_EXECUTED: pytest exited 0 without executing a test "
+                f"({elapsed_ms}ms): {nothing_ran}"
             )
 
         return True, f"OK ({elapsed_ms}ms): {stdout[:200]}"
