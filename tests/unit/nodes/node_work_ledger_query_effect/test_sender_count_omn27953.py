@@ -120,6 +120,24 @@ def test_sender_count_starts_again_in_the_next_window(
     assert [s["counts"] for s in _summaries(caplog)] == [{"first": 1}, {"second": 1}]
 
 
+def test_sender_count_of_a_later_window_holds_every_request_of_that_window(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    window = load_sender_count_settings(CONTRACT).window_seconds
+    clock = Clock()
+    member = _member(clock)
+    with caplog.at_level(logging.INFO):
+        _ask(member, sender="first")
+        clock.now = NOW + timedelta(seconds=window)
+        _ask(member, sender="second")
+        # Still inside the window the line above opened: counted there, not logged.
+        clock.now = NOW + timedelta(seconds=window + 1)
+        _ask(member, sender="second")
+        clock.now = NOW + timedelta(seconds=2 * window)
+        _ask(member, sender="third")
+    assert [s["counts"] for s in _summaries(caplog)] == [{"first": 1}, {"second": 2}]
+
+
 def test_sender_count_counts_a_request_that_expired_unanswered(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
