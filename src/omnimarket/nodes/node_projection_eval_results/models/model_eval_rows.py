@@ -37,6 +37,9 @@ class EnumEvalRefusal(StrEnum):
     INVALID_ITEM = "invalid_item"
     TRACE_DIGEST_MISMATCH = "trace_digest_mismatch"
     INVALID_EVENT = "invalid_event"
+    UNKNOWN_TASK_SET = "unknown_task_set"
+    SIZE_NOT_MEASURED = "size_not_measured"
+    CONFLICTING_ANSWER = "conflicting_answer"
 
 
 class ModelEvalItemRow(ModelEvalItemScored):
@@ -66,12 +69,21 @@ class ModelEvalItemRow(ModelEvalItemScored):
 
     def digest_material(self) -> bytes:
         """The canonical bytes ``outcome_digest`` covers: every stored field but the digest."""
+        # An absent model_call_ids is left out, so a row without it keeps the digest it had.
+        excluded = {"outcome_digest"}
+        if self.model_call_ids is None:
+            excluded.add("model_call_ids")
         return json.dumps(
-            self.model_dump(mode="json", exclude={"outcome_digest"}),
+            self.model_dump(mode="json", exclude=excluded),
             sort_keys=True,
             ensure_ascii=True,
             separators=(",", ":"),
         ).encode("utf-8")
+
+    def same_answer(self, other: ModelEvalItemRow) -> bool:
+        """True when ``other`` is this answer again, whichever deployment wrote it."""
+        stamps = {"outcome_digest", "lane", "host", "install_revision"}
+        return self.model_dump(exclude=stamps) == other.model_dump(exclude=stamps)
 
     def supersedes(self, standing: ModelEvalItemRow) -> bool:
         """True when this row replaces ``standing``: a later ``scored_at``, or at an equal one the greater digest."""

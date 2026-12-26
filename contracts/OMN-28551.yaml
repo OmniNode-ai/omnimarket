@@ -1,0 +1,115 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-28551
+title: "The evaluation projection keeps the tries of the function loop apart from the weekly numbers and from live routing"
+summary: >-
+  The eval-results projection takes a try whose task set is rsd into the table it already has, with its own time of scoring, trace digest and model call ids, keeps the first answer of an item and ordinal, writes no rate for it, and the context score projection stores none. No new table, node or topic. The integrated reading on a lab host after an install stays open.
+delivers: [AC1, AC2, AC3, AC4, AC5]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: [events]
+requirements:
+  - id: req-omn28551-ac1
+    statement: >-
+      a try whose task set is `rsd` is stored once with its own time of scoring, the digest of its trace inside its scoring id and the ordered ids of its model calls, also when the event arrives twice
+    acceptance:
+      - id: AC1
+        statement: >-
+          a try whose task set is `rsd` is stored once with its own time of scoring, the digest of its trace inside its scoring id and the ordered ids of its model calls, also when the event arrives twice -- falsifier: `uv run pytest tests/nodes/node_projection_eval_results/test_rsd_tries.py -q -k stored_once` fails at the merge base
+  - id: req-omn28551-ac2
+    statement: >-
+      an `rsd` try with an empty provider, or whose size was not measured, is refused with its reason, while `no_model` and `unknown` are stored under those names and never count for a model
+    acceptance:
+      - id: AC2
+        statement: >-
+          an `rsd` try with an empty provider, or whose size was not measured, is refused with its reason, while `no_model` and `unknown` are stored under those names and never count for a model -- falsifier: `uv run pytest tests/nodes/node_projection_eval_results/test_rsd_tries.py -q -k refused_or_named` fails at the merge base
+  - id: req-omn28551-ac3
+    statement: >-
+      when two different answers arrive for one item and ordinal, the first stays and the second is refused to the dead-letter topic for `rsd`, in both orders, while for the weekly trial the later one still wins
+    acceptance:
+      - id: AC3
+        statement: >-
+          when two different answers arrive for one item and ordinal, the first stays and the second is refused to the dead-letter topic for `rsd`, in both orders, while for the weekly trial the later one still wins -- falsifier: `uv run pytest tests/nodes/node_projection_eval_results/test_rsd_tries.py -q -k two_answers_one_ordinal` fails at the merge base
+  - id: req-omn28551-ac4
+    statement: >-
+      `rsd` tries write no rate row, and the rates of a stored weekly set are byte for byte the same with and without them
+    acceptance:
+      - id: AC4
+        statement: >-
+          `rsd` tries write no rate row, and the rates of a stored weekly set are byte for byte the same with and without them -- falsifier: `uv run pytest tests/nodes/node_projection_eval_results/test_rsd_tries.py -q -k weekly_rates_unchanged` fails at the merge base
+  - id: req-omn28551-ac5
+    statement: >-
+      the context score table that live routing reads takes no `rsd` row, so ten failed `rsd` tries suppress no model tier, while the same ten rows without the mark do
+    acceptance:
+      - id: AC5
+        statement: >-
+          the context score table that live routing reads takes no `rsd` row, so ten failed `rsd` tries suppress no model tier, while the same ten rows without the mark do -- falsifier: `uv run pytest tests/nodes/node_projection_eval_results/test_rsd_tries.py -q -k routing_unchanged` fails at the merge base
+evidence_requirements:
+  - kind: tests
+    description: The five named cases pass at the pushed head.
+    command: uv run --frozen pytest tests/nodes/node_projection_eval_results/test_rsd_tries.py -q -n 0 --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28551-ac1
+    description: >-
+      The cases named stored_once in the rsd tries test.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_projection_eval_results/test_rsd_tries.py -q -n 0 --no-cov -k stored_once
+        cwd: .
+  - id: dod-omn28551-ac2
+    description: >-
+      The cases named refused_or_named in the rsd tries test.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_projection_eval_results/test_rsd_tries.py -q -n 0 --no-cov -k refused_or_named
+        cwd: .
+  - id: dod-omn28551-ac3
+    description: >-
+      The cases named two_answers_one_ordinal in the rsd tries test.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_projection_eval_results/test_rsd_tries.py -q -n 0 --no-cov -k two_answers_one_ordinal
+        cwd: .
+  - id: dod-omn28551-ac4
+    description: >-
+      The cases named weekly_rates_unchanged in the rsd tries test.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_projection_eval_results/test_rsd_tries.py -q -n 0 --no-cov -k weekly_rates_unchanged
+        cwd: .
+  - id: dod-omn28551-ac5
+    description: >-
+      The cases named routing_unchanged in the rsd tries test.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_projection_eval_results/test_rsd_tries.py -q -n 0 --no-cov -k routing_unchanged
+        cwd: .
+  - id: dod-omn28551-integration-proof
+    description: >-
+      The eval-results and context-ROI projection tests pass on a lab worker at the pushed revision. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28551 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_projection_eval_results tests/test_golden_chain_projection_eval_results.py tests/test_handler_routing_boot_resolvable.py tests/test_no_cross_node_reach_in.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .

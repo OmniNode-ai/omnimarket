@@ -29,10 +29,15 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.enums.enum_projection_noop_reason import (
+    NOOP_REASON_KEY,
+    EnumProjectionNoopReason,
+)
 from omnimarket.events.context_roi import (
     ModelAttemptReductionRow,
     ModelContextRoiRunResult,
 )
+from omnimarket.models.context_roi_trial_fields import is_weekly_task_set
 from omnimarket.projection.protocol_database import DatabaseAdapter
 from omnimarket.projection.tenant_isolation import house_tenant_write_stamp
 
@@ -92,7 +97,13 @@ class HandlerProjectionContextRoi:
         }
         result = ModelContextRoiRunResult(**event_data)
         projection = self.project(result, db_raw)
-        return projection.model_dump(mode="json")
+        outcome = projection.model_dump(mode="json")
+        if result.rows and not any(
+            is_weekly_task_set(row.task_set_id) for row in result.rows
+        ):
+            # Zero rows on purpose: the table live routing reads takes no rsd try.
+            outcome[NOOP_REASON_KEY] = EnumProjectionNoopReason.SKIPPED.value
+        return outcome
 
     def project(
         self,
@@ -102,7 +113,8 @@ class HandlerProjectionContextRoi:
         """UPSERT one row per attempt-reduction row in the run result."""
         now = datetime.now(tz=UTC).isoformat()
         upserted = 0
-        for row in result.rows:
+        weekly = tuple(r for r in result.rows if is_weekly_task_set(r.task_set_id))
+        for row in weekly:
             db_row: dict[str, object] = {
                 "run_id": row.run_id or result.run_id,
                 "correlation_id": row.correlation_id,
