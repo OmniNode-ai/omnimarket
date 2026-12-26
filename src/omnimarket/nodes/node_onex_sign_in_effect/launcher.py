@@ -284,6 +284,26 @@ def _say_too_long(args: Sequence[str]) -> None:
         click.echo(piped_text.TOO_LONG, err=True)
 
 
+def _keep_run_here(args: Sequence[str]) -> None:
+    """Keep a ``delegate`` run in this process when another one could not serve it.
+
+    Only a script that asks for the machine output, and gave this run nothing else,
+    leaves it to ``delegate`` to move the run (OMN-20288).
+    """
+    if args[:1] != ["delegate"]:
+        return
+    from omnimarket.handlers import piped_text, run_progress, task_context
+
+    if (
+        run_progress.heard()
+        or task_context.given()
+        or not piped_text.READ_BY_A_PROGRAM & set(args)
+    ):
+        from omnimarket.handlers.delegate_in_this_process import keep_run_here
+
+        keep_run_here()
+
+
 def hand_over(args: list[str]) -> None:
     """Run omnibase_core's cli with ``args`` as the command line."""
     _core_cli().main(args=args, prog_name="onex")
@@ -398,6 +418,7 @@ def _run(args: list[str], *, a_task: bool) -> None:
         sys.exit(130)
     if a_task:
         _refuse_damaged_settings()
+        _keep_run_here(args)
     try:
         hand_over(args)
     except SystemExit as ended:

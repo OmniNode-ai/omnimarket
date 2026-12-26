@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 """The lab's fact sources for piece 11 (OMN-22958): merges from the clone, receipts from the lane-health
-projection, the probe from the runtime's health answer and its recorded build commit, the running dev build from
-the dev namespace (OMN-27834).
+projection, the probe from the runtime's health answer and its recorded build commit, the running dev build, its
+infra commit and its serving answer from the dev namespace and the image's labels (OMN-27834, OMN-28342).
 
 Each source returns what it read and, when it could not read, the reason: a source that cannot be read is
 never an empty list. The receipt source reads the projection's one row per lane, which holds the lane's newest
@@ -20,8 +20,15 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import yaml
 from pydantic import ValidationError
 
+from omnimarket.handlers.lab_dev_build_decision import LabDevBuildError
+from omnimarket.handlers.lab_dev_build_reads import (
+    HttpImageTagSource,
+    ProtocolRegistryReader,
+    make_fetch,
+)
 from omnimarket.handlers.lab_rollout_decision import parse_build_tag
 from omnimarket.models.model_dev_deploy_reading import (
     ModelDeployAgentFacts,
@@ -47,7 +54,39 @@ Runner = Callable[
     [Sequence[str], bytes | None, int], "subprocess.CompletedProcess[bytes]"
 ]
 Fetch = Callable[[str, int], str]
+RegistryFactory = Callable[[str, int], ProtocolRegistryReader]
 _START = "\x01"
+#: The label the lab dev build writes on a runtime image: the base it was laid on.
+LABEL_RUNTIME_BASE = "com.omninode.dev_build.runtime_base"
+#: An infra runtime base is tagged ``<stamp>-<the omnibase_infra commit>``.
+_INFRA_BASE = re.compile(r"(?:^|/)infra-runtime-base:\d{8}T\d{6}Z-([0-9a-f]{40})$")
+
+
+def http_registry(base_url: str, timeout: int) -> ProtocolRegistryReader:
+    return HttpImageTagSource(base_url, make_fetch(timeout))
+
+
+def split_image(image: str) -> tuple[str, str, str]:
+    """``<registry>/<repository>:<tag>`` or ``@<digest>`` into (registry, repository, tag or digest)."""
+    registry, _, rest = image.partition("/")
+    repository, _, ref = rest.partition("@") if "@" in rest else rest.rpartition(":")
+    if not (registry and repository and ref):
+        raise ValueError("the image reference names no registry, repository and tag")
+    return registry, repository, ref
+
+
+def registry_address(settings: ModelDeployAgentSettings, registry: str) -> str:
+    """Where the registry answers: the setting, else the host's mirror of it, else its own name over HTTP."""
+    if settings.registry_url:
+        return settings.registry_url
+    path = Path(settings.registry_mirrors_path)
+    if path.is_file():
+        try:
+            document = yaml.safe_load(path.read_text(encoding="utf-8"))
+            return str(document["mirrors"][registry]["endpoint"][0])
+        except (yaml.YAMLError, KeyError, IndexError, TypeError):
+            pass
+    return f"http://{registry}"
 
 
 def run_process(
@@ -422,17 +461,10 @@ class RuntimeProbeSource:
             raise ValueError("the provenance file is not an object")
         return document
 
-    def read_serving(
-        self, now: datetime, running_sha: str
-    ) -> tuple[tuple[ModelRuntimeProbeFact, ...], str | None]:
-        """The health answer alone, with the sha the namespace's image tag names as the observed one (no build record read)."""
-        return self.read(now, running_sha, observed_override=running_sha)
-
     def read(
         self,
         now: datetime,
         expected_sha: str,
-        observed_override: str | None = None,
     ) -> tuple[tuple[ModelRuntimeProbeFact, ...], str | None]:
         s = self._settings
         try:
@@ -440,11 +472,7 @@ class RuntimeProbeSource:
                 json.loads(self._fetch(s.health_url, s.timeout_seconds)),
                 s.health_ok_path,
             )
-            observed = (
-                observed_override
-                if observed_override is not None
-                else _walk(self.build_record(), s.sha_path)
-            )
+            observed = _walk(self.build_record(), s.sha_path)
             if not isinstance(healthy, bool):
                 raise ValueError("the health answer's serving flag is not a boolean")
             fact = ModelRuntimeProbeFact(
@@ -471,12 +499,13 @@ class RuntimeProbeSource:
 
 
 class OnexDevDeploySource:
-    """The running dev build, read from the dev namespace: the runtime deployment's image tag (OMN-27834).
+    """The running dev build, read from the dev namespace: the runtime deployment's image and its pods (OMN-27834).
 
-    One read-only ``kubectl get deploy -o jsonpath`` of the container image. The tag is ``<UTC stamp>-<8 hex>`` and its
-    suffix is the omnibase_infra commit the image was built from. A namespace that cannot be read (forbidden, timeout, no
-    such deployment, a tag that does not parse) is named with its cause and never a pass or a fail. The namespace holds no
-    deploy job, so the rollout that put the tag in place stands as the one finished job: ``namespace:<tag>``.
+    The running omnibase_infra commit is the one the running image's runtime base label records (OMN-28342); the tag's
+    8 hex name another repository and are never read as it. The image asked about is the one a pod of the deployment runs
+    under the read tag, by its digest, else the deployment's own. A namespace or label that cannot be read is named with
+    its cause and never a pass or a fail. The namespace holds no deploy job, so the rollout that put the tag in place
+    stands as the one finished job: ``namespace:<tag>``.
     """
 
     def __init__(
@@ -485,14 +514,16 @@ class OnexDevDeploySource:
         merges: ModelMergeSettings,
         environ: Mapping[str, str],
         run: Runner = run_process,
+        registry: RegistryFactory = http_registry,
     ) -> None:
         self._settings = settings
         self._merges = merges
         self._environ = environ
         self._run = run
+        self._registry = registry
 
-    def _expand(self, short: str, clone_path_env: str) -> str:
-        """The exact sha the 8 hex name in the clone; a commit the clone does not hold is named, never guessed."""
+    def _held(self, commit: str, clone_path_env: str) -> str:
+        """The commit as the clone holds it; a commit the clone does not hold is named, never guessed."""
         clone = self._environ.get(clone_path_env, "").strip()
         if not clone:
             raise ValueError(f"{clone_path_env} is not set")
@@ -504,57 +535,151 @@ class OnexDevDeploySource:
                 "rev-parse",
                 "--verify",
                 "--quiet",
-                f"{short}^{{commit}}",
+                f"{commit}^{{commit}}",
             ],
             None,
             self._merges.git_timeout_seconds,
         )
         if done.returncode:
-            raise ValueError(f"commit {short} is not in the clone")
+            raise ValueError(f"commit {commit} is not in the clone")
         return done.stdout.decode().strip()
 
-    def image_tag(self) -> str:
+    def _get(self, *args: str) -> Any:
         s = self._settings
         if not (s.kubectl_command and s.namespace and s.deployment):
             raise ValueError("the overlay names no namespace reader")
         done = self._run(
-            [
-                *s.kubectl_command,
-                "-n",
-                s.namespace,
-                "get",
-                "deploy",
-                s.deployment,
-                "-o",
-                "jsonpath={.spec.template.spec.containers[0].image}",
-            ],
+            [*s.kubectl_command, "-n", s.namespace, "get", *args, "-o", "json"],
             None,
             s.timeout_seconds,
         )
         if done.returncode:
             raise ValueError(f"kubectl exited {done.returncode}")
-        image = done.stdout.decode().strip()
-        if not image:
-            raise ValueError("the deployment names no image")
-        return image.rsplit(":", 1)[1] if ":" in image else image
+        return json.loads(done.stdout)
+
+    def deployment(self) -> tuple[str, str]:
+        """The deployment's image and the label selector of its pods."""
+        document = self._get("deploy", self._settings.deployment)
+        try:
+            image = str(document["spec"]["template"]["spec"]["containers"][0]["image"])
+            labels = document["spec"]["selector"]["matchLabels"]
+            selector = ",".join(f"{k}={v}" for k, v in sorted(labels.items()))
+        except (KeyError, IndexError, TypeError, AttributeError):
+            raise ValueError("the deployment names no image and pod selector") from None
+        if not (image and selector):
+            raise ValueError("the deployment names no image and pod selector")
+        return image, selector
+
+    def pods_running(self, image: str, selector: str) -> list[tuple[bool, str]]:
+        """(ready, image digest reference or empty) of each live pod of the deployment that runs ``image``."""
+        document = self._get("pods", "-l", selector)
+        found: list[tuple[bool, str]] = []
+        for pod in document["items"]:
+            containers = pod["spec"]["containers"]
+            if pod["metadata"].get("deletionTimestamp") or (
+                containers[0]["image"] != image
+            ):
+                continue
+            status = pod.get("status", {})
+            ready = any(
+                c.get("type") == "Ready" and c.get("status") == "True"
+                for c in status.get("conditions", ())
+            )
+            name = containers[0].get("name")
+            image_id = next(
+                (
+                    str(c.get("imageID", ""))
+                    for c in status.get("containerStatuses", ())
+                    if c.get("name") == name
+                ),
+                "",
+            )
+            found.append((ready, image_id if "@sha256:" in image_id else ""))
+        return found
+
+    def base_commit(self, image: str) -> str:
+        """The omnibase_infra commit the image's runtime base label records; an absent or unread label raises."""
+        registry, repository, ref = split_image(image)
+        address = registry_address(self._settings, registry)
+        try:
+            labels = self._registry(
+                address, self._settings.timeout_seconds
+            ).image_labels(repository, ref)
+        except (
+            LabDevBuildError,
+            OSError,
+            ValueError,
+            KeyError,
+            IndexError,
+            TypeError,
+            AttributeError,
+        ) as exc:
+            raise ValueError(
+                f"the running image's labels are unread ({type(exc).__name__})"
+            ) from None
+        base = labels.get(LABEL_RUNTIME_BASE, "")
+        if not base:
+            raise ValueError(f"the running image records no {LABEL_RUNTIME_BASE} label")
+        match = _INFRA_BASE.search(base)
+        if match is None:
+            raise ValueError(
+                f"the runtime base label names no omnibase_infra commit: {base}"
+            )
+        return match.group(1)
+
+    def read_serving(
+        self, now: datetime, running_sha: str, tag: str
+    ) -> tuple[tuple[ModelRuntimeProbeFact, ...], str | None]:
+        """Serving is the Ready condition of a dev runtime pod that runs the read tag; no address is asked."""
+        try:
+            image, selector = self.deployment()
+            if image.rsplit(":", 1)[-1] != tag:
+                raise ValueError("the deployment's tag moved during the read")
+            pods = self.pods_running(image, selector)
+            if not pods:
+                raise ValueError(f"no dev runtime pod runs {tag}")
+            fact = ModelRuntimeProbeFact(
+                probe_id=f"probe-{now.strftime('%Y%m%dT%H%M%SZ')}",
+                probed_at=now,
+                expected_sha=running_sha,
+                observed_sha=running_sha,
+                ok=any(ready for ready, _ in pods),
+            )
+        except subprocess.TimeoutExpired:
+            return (), "runtime probe unreadable: timeout"
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            IndexError,
+            TypeError,
+            AttributeError,
+            subprocess.SubprocessError,
+        ) as exc:
+            return (), f"runtime probe unreadable: {exc}"
+        return (fact,), None
 
     def read_facts(
         self, provenance_section: str, source_repo: str, clone_path_env: str
     ) -> tuple[ModelDeployAgentFacts | None, str | None]:
         if provenance_section != "build_context":
             return None, (
-                f"dev image tag names the {self._settings.source_repo} commit only, "
+                f"dev runtime base label names the {self._settings.source_repo} commit only, "
                 f"not {source_repo}'s"
             )
         try:
-            tag = self.image_tag()
+            image, selector = self.deployment()
+            tag = image.rsplit(":", 1)[-1]
             parsed = parse_build_tag(tag)
             if parsed is None:
                 return None, "dev namespace unreadable: image tag does not parse"
-            stamp, short = parsed
+            stamp = parsed[0]
+            pods = self.pods_running(image, selector)
+            digests = [digest for _, digest in sorted(pods, reverse=True) if digest]
+            commit = self.base_commit(digests[0] if digests else image)
             return (
                 ModelDeployAgentFacts(
-                    running_sha=self._expand(short, clone_path_env),
+                    running_sha=self._held(commit, clone_path_env),
                     build_time=stamp,
                     in_flight_job_id=None,
                     in_flight_started_at=None,
@@ -573,7 +698,15 @@ class OnexDevDeploySource:
             )
         except subprocess.TimeoutExpired:
             return None, "dev namespace unreadable: timeout"
-        except (OSError, ValueError, IndexError, subprocess.SubprocessError) as exc:
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            IndexError,
+            TypeError,
+            AttributeError,
+            subprocess.SubprocessError,
+        ) as exc:
             return None, f"dev namespace unreadable: {exc}"
 
     def source(
@@ -589,6 +722,11 @@ class OnexDevDeploySource:
         )
 
 
+def read_tag(facts: ModelDeployAgentFacts) -> str:
+    """The image tag the namespace read named, as its one finished job records it."""
+    return (facts.last_job_id or "").removeprefix("namespace:")
+
+
 class LabDevDeployFacts:
     """All three sources together. The probe expects the newest runtime-affecting merge past its deadline."""
 
@@ -599,6 +737,7 @@ class LabDevDeployFacts:
         *,
         run: Runner = run_process,
         fetch: Fetch = http_get,
+        registry: RegistryFactory = http_registry,
     ) -> None:
         self._deadline = timedelta(seconds=overlay.thresholds.receipt_deadline_seconds)
         self._merges = GitRuntimeMergeSource(overlay.merges, environ, run)
@@ -611,7 +750,7 @@ class LabDevDeployFacts:
         self._required_lane = overlay.thresholds.required_lane
         self._overlay = overlay
         self._deploy = OnexDevDeploySource(
-            overlay.deploy_agent, overlay.merges, environ, run
+            overlay.deploy_agent, overlay.merges, environ, run, registry
         )
 
     def _merges_clone_env(self, source_repo: str) -> str:
@@ -635,8 +774,8 @@ class LabDevDeployFacts:
         if deploy.facts is None:
             probes_error = f"no running sha to expect: {deploy.unread_reason}"
         else:
-            probes, probes_error = self._probe.read_serving(
-                now, deploy.facts.running_sha
+            probes, probes_error = self._deploy.read_serving(
+                now, deploy.facts.running_sha, read_tag(deploy.facts)
             )
             if merges_error is None:
                 lineage = [
@@ -717,6 +856,7 @@ class LabDevDeployFacts:
 
 
 __all__ = [
+    "LABEL_RUNTIME_BASE",
     "GitLineageSource",
     "GitRuntimeMergeSource",
     "LabDevDeployFacts",
@@ -724,4 +864,7 @@ __all__ = [
     "OnexDevDeploySource",
     "RuntimeProbeSource",
     "glob_regex",
+    "read_tag",
+    "registry_address",
+    "split_image",
 ]

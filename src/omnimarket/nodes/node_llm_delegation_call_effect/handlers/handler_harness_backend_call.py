@@ -29,6 +29,9 @@ from omnimarket.models.delegation.wire.model_bifrost_delegation_config import (
     EnumDelegationBackendSurface,
     ModelDelegationBackendConfig,
 )
+from omnimarket.models.model_harness_backend_call import (
+    HARNESS_NO_MODEL_EXIT_CAUSES,
+)
 from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_harness_escalation_chain import (
     resolve_class_escalation_chain,
 )
@@ -227,6 +230,9 @@ class HandlerHarnessBackendCall:
                 backend_id=backend.backend_id,
                 harness=backend.harness.value,
                 model_name=receipt.model or backend.model_name,
+                host=None
+                if receipt.exit_cause in HARNESS_NO_MODEL_EXIT_CAUSES
+                else receipt.host,
                 tokens_in=receipt.tokens_in,
                 tokens_out=receipt.tokens_out,
                 cost_usd=receipt.cost_usd,
