@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Handler Exercise Verdict Compute (OMN-26337)
+#
+# The pass rule of the graph-generated handler exercise. It takes the events that were to be
+# dispatched and what was observed for each, and judges them. It dispatches nothing itself.
+name: node_handler_exercise_verdict_compute
+contract_name: node_handler_exercise_verdict_compute
+node_name: node_handler_exercise_verdict_compute
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+node_type: compute
+lifecycle: experimental
+runtime_profiles: []
+
+description: >
+  Pass rule of the graph-generated handler exercise. A dispatched event passes only with a typed
+  output or a typed error, answered inside its deadline, with no orphaned dispatch. An expected
+  event with no observation never returned and fails; a run with no expected event does not pass.
+
+input_model:
+  name: ModelHandlerExerciseVerdictRequest
+  module: omnimarket.nodes.node_handler_exercise_verdict_compute.models.model_handler_exercise_verdict
+  description: The expected dispatches and what was observed for each.
+output_model:
+  name: ModelHandlerExerciseVerdictResult
+  module: omnimarket.nodes.node_handler_exercise_verdict_compute.models.model_handler_exercise_verdict
+  description: One verdict per expected event and the run verdict.
+
+handler:
+  module: omnimarket.nodes.node_handler_exercise_verdict_compute.handlers.handler_handler_exercise_verdict
+  class: HandlerHandlerExerciseVerdict
+  input_model: omnimarket.nodes.node_handler_exercise_verdict_compute.models.model_handler_exercise_verdict.ModelHandlerExerciseVerdictRequest
+  output_model: omnimarket.nodes.node_handler_exercise_verdict_compute.models.model_handler_exercise_verdict.ModelHandlerExerciseVerdictResult
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: judge
+      handler:
+        name: HandlerHandlerExerciseVerdict
+        module: omnimarket.nodes.node_handler_exercise_verdict_compute.handlers.handler_handler_exercise_verdict
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+runtime_dispatch:
+  external_trigger: "Direct Python invocation: the handler exercise judges a run with it; the dispatching side is not yet built."
+
+descriptor:
+  node_archetype: compute
+  purity: pure
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 30000
