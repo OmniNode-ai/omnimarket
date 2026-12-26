@@ -114,6 +114,51 @@ def is_request(sentence: str, policy: ModelClaimGroundingPolicy) -> bool:
     return all(not re.search(p, sentence) for p in policy.anchor_patterns)
 
 
+def is_requirement(sentence: str, policy: ModelClaimGroundingPolicy) -> bool:
+    """Whether one sentence is a requirement rather than a fact.
+
+    True only when the sentence holds a requirement word, any entry of
+    ``policy.requirement_words`` as a whole word or whole phrase without
+    case, with the words of a phrase separated by whitespace; no pattern
+    of ``policy.anchor_patterns`` matches anywhere in the sentence; and
+    the subject of the sentence begins with a word of
+    ``policy.reply_nouns``, after an optional list marker (``-``, ``*``,
+    ``+``, ``1.`` or ``1)``) and one optional word of
+    ``policy.reply_determiners``, without case. A word is letters,
+    apostrophes and hyphens starting with a letter. Every other sentence
+    is a fact.
+    """
+    for entry in policy.requirement_words:
+        parts = entry.split()
+        if not parts:
+            continue
+        pattern = (
+            r"(?<![A-Za-z'-])"
+            + r"\s+".join(re.escape(part) for part in parts)
+            + r"(?![A-Za-z'-])"
+        )
+        if re.search(pattern, sentence, re.IGNORECASE):
+            break
+    else:
+        return False
+    if any(re.search(p, sentence) for p in policy.anchor_patterns):
+        return False
+    m = re.match(r"^\s*(?:[-*+]|\d+[.)])\s*", sentence)
+    remainder = sentence[m.end() :] if m else sentence
+    m_word = re.match(r"^([A-Za-z][A-Za-z'-]*)", remainder)
+    if not m_word:
+        return False
+    if m_word.group(1).lower() in {w.lower() for w in policy.reply_determiners}:
+        rest = remainder[m_word.end() :]
+        m_next = re.match(r"\s+([A-Za-z][A-Za-z'-]*)", rest)
+        if not m_next:
+            return False
+        subject_word = m_next.group(1).lower()
+    else:
+        subject_word = m_word.group(1).lower()
+    return subject_word in {w.lower() for w in policy.reply_nouns}
+
+
 def fact_text(source: str, policy: ModelClaimGroundingPolicy) -> str:
     """The text of the prompt that counts as facts.
 
@@ -121,11 +166,11 @@ def fact_text(source: str, policy: ModelClaimGroundingPolicy) -> str:
     unfenced paragraph for which ``opens_instruction`` is True is dropped
     whole. Otherwise each of its lines is cut into sentences after ``.``,
     ``!`` or ``?`` followed by whitespace; sentences for which ``is_request``
-    is True are dropped and the rest are rejoined with one space. A line that
-    loses every sentence is dropped, so it leaves no empty line. A blank-line
-    unit is kept as an empty line. Kept lines and units are joined with
-    newlines in their order. When nothing but whitespace is left, returns
-    "".
+    or ``is_requirement`` is True are dropped and the rest are rejoined with
+    one space. A line that loses every sentence is dropped, so it leaves no
+    empty line. A blank-line unit is kept as an empty line. Kept lines and
+    units are joined with newlines in their order. When nothing but
+    whitespace is left, returns "".
     """
     units = split_units(source)
     result_parts: list[str] = []
@@ -146,7 +191,11 @@ def fact_text(source: str, policy: ModelClaimGroundingPolicy) -> str:
             for line in text.split("\n"):
                 # Split into sentences after ., ! or ? followed by whitespace
                 sentences = re.split(r"(?<=[.!?])\s+", line)
-                kept_sentences = [s for s in sentences if not is_request(s, policy)]
+                kept_sentences = [
+                    s
+                    for s in sentences
+                    if not (is_request(s, policy) or is_requirement(s, policy))
+                ]
                 if kept_sentences:
                     kept_lines.append(" ".join(kept_sentences))
             # A line that loses every sentence is dropped
@@ -157,4 +206,10 @@ def fact_text(source: str, policy: ModelClaimGroundingPolicy) -> str:
     return result if result.strip() else ""
 
 
-__all__: list[str] = ["fact_text", "is_request", "opens_instruction", "split_units"]
+__all__: list[str] = [
+    "fact_text",
+    "is_request",
+    "is_requirement",
+    "opens_instruction",
+    "split_units",
+]

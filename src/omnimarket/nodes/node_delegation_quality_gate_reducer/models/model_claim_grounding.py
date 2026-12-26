@@ -105,6 +105,22 @@ class ModelClaimGroundingPolicy(BaseModel):
         default=(),
         description="Lowercase words that follow a command (OMN-21367).",
     )
+    requirement_words: tuple[str, ...] = Field(
+        default=(),
+        description=(
+            "Lowercase words that state a requirement, some of two words. A "
+            "sentence that holds one and is about the reply is a request "
+            "(OMN-21367)."
+        ),
+    )
+    reply_nouns: tuple[str, ...] = Field(
+        default=(),
+        description="Lowercase words for the thing being written (OMN-21367).",
+    )
+    reply_determiners: tuple[str, ...] = Field(
+        default=(),
+        description="Lowercase words allowed before a reply noun (OMN-21367).",
+    )
     excluded_answer_spans: tuple[str, ...] = Field(default=())
     imperative_subject_patterns: tuple[str, ...] = Field(
         default=(),

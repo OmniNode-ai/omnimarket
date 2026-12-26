@@ -450,6 +450,15 @@ claim_grounding:
   request_words_also_nouns: [state, draft, write, return, answer, output, list, start, begin, end, use, report, leave, include, add]
   # The words that follow a command and not the noun of a status line.
   request_followers: [the, a, an, that, whether, if, your, each, every, only, it, its, this, "no", one, exactly, which, what]
+  # OMN-21367. "The reply must be complete and finished." opens with no request
+  # word, so it was read as a fact and grounded a false "merged". A sentence that
+  # says how the thing being written must be is a request too: it holds a
+  # requirement word, names no identifier, and its subject starts with a word for
+  # that thing (after an optional determiner). "The change must be merged first"
+  # is about the work, so it stays a fact.
+  requirement_words: [must, should, shall, has to, have to, needs to, need to]
+  reply_nouns: [reply, answer, response, output, summary, message, text, comment, title, body, line, sentence, result, it, you]
+  reply_determiners: [the, a, an, your, this, each]
   excluded_answer_spans:
     - '```.*?(?:```|\Z)'
   # OMN-20492. The first word of a conventional commit subject is an imperative
