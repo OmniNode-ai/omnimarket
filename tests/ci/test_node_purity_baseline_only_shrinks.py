@@ -343,6 +343,8 @@ def _scenarios(*kinds: str, refused: tuple[str, ...] = ()) -> dict[str, object]:
     [
         ("compute", _BOTH_TOPICS),
         ("effect", _BOTH_TOPICS),
+        ("reducer", _BOTH_TOPICS),
+        ("orchestrator", _BOTH_TOPICS),
         ("compute", {**_BOTH_TOPICS, "chain_scenarios": _scenarios("GOLDEN")}),
         ("compute", {**_BOTH_TOPICS, "chain_scenarios": _scenarios("ERROR")}),
         (
@@ -371,6 +373,8 @@ def _scenarios(*kinds: str, refused: tuple[str, ...] = ()) -> dict[str, object]:
     ids=[
         "none",
         "effect",
+        "reducer",
+        "orchestrator",
         "golden-only",
         "error-only",
         "refusals-only",
