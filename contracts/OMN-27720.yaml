@@ -11,6 +11,14 @@ delivers: ["AC1", "AC2", "AC3", "AC9"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27720-spent-budget-order-tests:
+    - label: AC9
+      criterion_hash: "502f70c0ee606e162f2885b9581349cd5d3fcfdab24cb9d147bfc7e1eb40a6f1"
+      proposed_by: "lane=q-clockfree27720-1945"
+      accepted_by: "lane=accept6-2230"
+      accepted_at: "2026-12-26T23:03:32Z"
 requirements:
   - id: "req-omn27720-row-verdict"
     statement: >-
