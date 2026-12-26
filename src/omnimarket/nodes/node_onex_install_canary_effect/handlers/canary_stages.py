@@ -32,8 +32,12 @@ from urllib.parse import urlsplit
 
 PROMPT = "say hello in one word"
 MODEL = "canary-stub-model"
-# A question whose answer is a sentence: a bare one-word reply is refused by delegation's quality check.
-REAL_QUESTION = "Explain in two sentences why the sky looks blue during the day."
+# One checkable answer, asked as a full sentence because a bare word is refused by
+# delegation's quality check. No "why": it asks for a cause the question does not give.
+REAL_QUESTION = (
+    "Name the planet that is closest to the Sun, and answer in one full sentence."
+)
+EXPECTED_ANSWER = "Mercury"
 STUB_HOST = "127.0.0.1"
 STUB_ROUTE = "/v1/chat/completions"
 
@@ -224,6 +228,10 @@ def read_answer(state_root: Path) -> str:
     answer = path.read_text(encoding="utf-8").strip() if path.is_file() else ""
     if not answer:
         raise CanaryError("answer: result.txt is missing or empty")
+    if not re.search(rf"\b{re.escape(EXPECTED_ANSWER)}\b", answer, re.IGNORECASE):
+        raise CanaryError(
+            f"answer: the reply does not hold the expected answer '{EXPECTED_ANSWER}' to the question asked ({len(answer)} characters)"
+        )
     return answer
 
 

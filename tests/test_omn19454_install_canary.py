@@ -535,6 +535,17 @@ def test_canary_imports_only_the_standard_library() -> None:
 
 
 MODEL_URL = "http://model.example.test:9000/v1"
+# Made-up text with the shape of the non-answer the canary once accepted: a
+# marker line and two sentences, about 330 characters, holding no answer.
+NON_ANSWER = (
+    "[unverified]\n"
+    "The material supplied with this request does not contain anything that "
+    "would let a reader settle the matter that was raised, so the reason for "
+    "it has to be treated as unknown at this point. Anything further that "
+    "could be offered here would amount to nothing more than a guess and "
+    "should be read and weighed with that in mind.\n"
+)
+ANSWER = "Mercury is the planet closest to the Sun.\n"
 
 
 def run_install_canary_setup(
@@ -563,8 +574,10 @@ def run_install_canary_setup(
         elif command[1] == "delegate":
             run = Path(command[command.index("--state-root") + 1]) / "runs/one"
             run.mkdir(parents=True)
-            if broken != "answer":
-                (run / "result.txt").write_text("Short waves scatter more.\n")
+            if broken == "non_answer":
+                (run / "result.txt").write_text(NON_ANSWER)
+            elif broken != "answer":
+                (run / "result.txt").write_text(ANSWER)
             if broken != "receipt":
                 (run / "receipt.json").write_text(
                     json.dumps(
@@ -628,6 +641,7 @@ def test_install_canary_setup_runs_setup_and_asks_the_model(
         ("setup", "setup"),
         ("no_model", "setup"),
         ("answer", "answer"),
+        ("non_answer", "answer"),
         ("receipt", "receipt"),
         ("endpoint", "receipt"),
     ],
@@ -645,6 +659,26 @@ def test_install_canary_setup_names_the_failed_stage_and_exits_nonzero(
     monkeypatch.setattr(canary, "run_canary", lambda *_a, **_k: summary)
     argv = ["--marketplace-json", "m.json", "--summary-json", str(tmp_path / "s.json")]
     assert runtime.main(argv) == 1
+
+
+def test_install_canary_setup_names_why_a_non_answer_failed(
+    tmp_path: Path,
+    marketplace: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    summary, commands = run_install_canary_setup(
+        tmp_path, marketplace, monkeypatch, "non_answer"
+    )
+    assert summary["failed_stage"] == "answer"
+    failed = summary["stages"][-1]
+    assert failed["status"] == "failed"
+    assert "does not hold the expected answer 'Mercury'" in failed["detail"]
+    assert f"{len(NON_ANSWER.strip())} characters" in failed["detail"]
+    assert "unknown" not in failed["detail"]
+    question = next(c for c in commands if c[1] == "delegate")[-1]
+    assert question == canary.REAL_QUESTION
+    # The word "why" makes the product ask for a cause it was not given.
+    assert "why" not in question.lower()
 
 
 @pytest.mark.parametrize("writes_summary", [True, False])
