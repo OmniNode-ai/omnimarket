@@ -12,6 +12,7 @@ from uuid import UUID
 
 import pytest
 
+from omnimarket.github_landing.github_landing_requests import MERGE_AT_HEAD_MUTATION
 from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubHttpRequest,
     ModelGithubHttpResponse,
@@ -28,6 +29,7 @@ from omnimarket.nodes.node_pr_landing_github_effect.handlers.ghops_rows import (
     ModelGhopsRow,
     deferred_rows,
     ghops_row,
+    merge_row,
 )
 from omnimarket.nodes.node_pr_landing_github_effect.models import (
     EnumPrLandingGithubMode,
@@ -35,6 +37,24 @@ from omnimarket.nodes.node_pr_landing_github_effect.models import (
     ModelPrLandingGithubCompleted,
     ModelPrLandingGithubFailed,
     ModelPrLandingGithubRequest,
+)
+from omnimarket.nodes.node_pr_landing_github_effect.protocols.protocol_pr_landing_github_transport import (
+    ProtocolPrLandingGithubTransport,
+)
+from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_gate_facts import (
+    ModelPrLandingLedgerHold,
+)
+from tests.unit.nodes.node_pr_landing_github_effect.fake_transport import (
+    FakeGithubLandingTransport,
+    load_scenario,
+)
+from tests.unit.nodes.node_pr_landing_github_effect.test_clean_pr_merges_omn_20866 import (
+    _command,
+)
+from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
+    FixedGateFacts,
+    passing_gate_facts,
+    pending_command,
 )
 
 pytestmark = pytest.mark.unit
@@ -399,3 +419,99 @@ def test_the_command_refuses_fields_that_do_not_fit_the_operation(
 def test_ghops_row_refuses_a_kind_that_is_not_a_github_write() -> None:
     with pytest.raises(ValueError, match="not a post-decision GitHub write"):
         ghops_row("merge", [])
+
+
+# ---------------------------------------------------------------------------
+# merge (OMN-27676 AC1): the recorded merge outcomes, from the effect's results.
+# The repository holds tick outcome counts, not per-tick facts, so each case is
+# built from the recorded GitHub fixtures and labelled with the recorded tick.
+# ---------------------------------------------------------------------------
+
+_CLEAN = "arm_auto_merge_clean_merges"
+
+
+async def _merge_write(
+    scenario: str,
+    facts: FixedGateFacts | None = None,
+    mode: EnumPrLandingGithubMode = EnumPrLandingGithubMode.ENFORCE,
+    transport: ProtocolPrLandingGithubTransport | None = None,
+) -> ModelPrLandingGithubCompleted | ModelPrLandingGithubFailed:
+    command = _command(scenario).model_copy(update={"mode": mode})
+    gate = passing_gate_facts() if facts is None else facts
+    return await HandlerPrLandingGithubEffect(
+        transport or FakeGithubLandingTransport.for_scenario(scenario),
+        gate_facts_factory=lambda _: gate,
+        command_pending=pending_command(command),
+    ).handle(command)
+
+
+@pytest.mark.parametrize(
+    ("scenario", "outcome"),
+    [
+        pytest.param(_CLEAN, "merged", id="merged-16465"),
+        pytest.param(_CLEAN, "merged", id="merged-16467"),
+        pytest.param("enqueue_200", "enqueued", id="enqueued-16470"),
+        pytest.param("enqueue_200", "enqueued", id="enqueued-16471"),
+    ],
+)
+async def test_merge_at_head_reads_as_the_recorded_merge_row(
+    scenario: str, outcome: str
+) -> None:
+    row = merge_row(await _merge_write(scenario))
+    assert row == ModelGhopsRow(kind="merge", outcome=outcome)
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [
+        pytest.param(
+            FixedGateFacts(
+                pass_every_head=True,
+                holds=(ModelPrLandingLedgerHold(hold_id="h", pr="omnimarket#3538"),),
+            ),
+            id="ledger-hold-16464",
+        ),
+        pytest.param(FixedGateFacts(), id="lab-pass-missing-16465"),
+    ],
+)
+async def test_merge_held_before_the_write_reads_deferred(
+    facts: FixedGateFacts,
+) -> None:
+    result = await _merge_write(_CLEAN, facts)
+    assert isinstance(result, ModelPrLandingGithubFailed)
+    assert merge_row(result) == ModelGhopsRow(kind="merge", outcome="deferred")
+
+
+async def test_merge_refused_by_github_reads_failed_16703() -> None:
+    policy_read = load_scenario(_CLEAN).exchanges[0].response
+    refusal = ModelGithubHttpResponse(
+        status=200,
+        headers=policy_read.headers,
+        body={
+            "data": {"mergePullRequest": None},
+            "errors": [{"type": "UNPROCESSABLE", "message": "not mergeable"}],
+        },
+    )
+    transport = _ScriptedTransport(iter((policy_read, refusal)))
+    result = await _merge_write(_CLEAN, transport=transport)
+    assert transport.sent[-1].body is not None
+    assert transport.sent[-1].body["query"] == MERGE_AT_HEAD_MUTATION
+    assert merge_row(result) == ModelGhopsRow(kind="merge", outcome="failed")
+
+
+@pytest.mark.parametrize(
+    ("scenario", "mode"),
+    [
+        ("arm_auto_merge_200", EnumPrLandingGithubMode.ENFORCE),
+        ("enqueue_already_queued", EnumPrLandingGithubMode.ENFORCE),
+        (_CLEAN, EnumPrLandingGithubMode.DRY_RUN),
+        ("enqueue_200", EnumPrLandingGithubMode.DRY_RUN),
+    ],
+    ids=["armed-only", "already-queued", "shadow-arm", "shadow-enqueue"],
+)
+async def test_merge_row_claims_no_merge_that_was_not_sent(
+    scenario: str, mode: EnumPrLandingGithubMode
+) -> None:
+    result = await _merge_write(scenario, mode=mode)
+    assert isinstance(result, ModelPrLandingGithubCompleted)
+    assert merge_row(result) == ModelGhopsRow(kind="merge", outcome="deferred")

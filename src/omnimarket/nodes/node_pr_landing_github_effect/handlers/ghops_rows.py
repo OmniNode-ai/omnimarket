@@ -11,6 +11,10 @@ and ``escalation_actions``: ``closed`` (``already_closed`` when the PR was no lo
 ``commented``, ``retargeted``, ``rerun``, ``partial`` (a stale-summary rerun over several jobs
 where some, not all, failed), ``failed`` and ``deferred`` (the quota cap left the action for the
 next tick).
+
+The ``merge`` row (OMN-27676) is read by ``merge_row`` from one arm or enqueue result:
+``merged`` when ``mergePullRequest`` was sent, ``enqueued`` when the enqueue mutation was sent,
+``deferred`` when the effect held the write back or sent no merge, else ``failed``.
 """
 
 from __future__ import annotations
@@ -19,12 +23,17 @@ from collections.abc import Sequence
 
 from pydantic import BaseModel, ConfigDict
 
+from omnimarket.github_landing.github_landing_requests import (
+    ENQUEUE_AT_HEAD_MUTATION,
+    MERGE_AT_HEAD_MUTATION,
+)
 from omnimarket.models.model_landing_class_plan import (
     CLASS_KIND,
     ModelLandingClassPlanResult,
 )
 from omnimarket.nodes.node_pr_landing_github_effect.models import (
     EnumPrLandingGithubFailureReason,
+    EnumPrLandingGithubMode,
     ModelPrLandingGithubCompleted,
     ModelPrLandingGithubFailed,
 )
@@ -39,6 +48,17 @@ _OK_OUTCOME: dict[str, str] = {
     "stale_copy_rerun": "rerun",
     "cancelled_rerun": "rerun",
 }
+
+
+# The effect's refusals that hold a merge back for a later tick, before any mutation.
+_MERGE_HELD: frozenset[EnumPrLandingGithubFailureReason] = frozenset(
+    {
+        EnumPrLandingGithubFailureReason.GATE_WITHHELD,
+        EnumPrLandingGithubFailureReason.HELD,
+        EnumPrLandingGithubFailureReason.DRAFT,
+        EnumPrLandingGithubFailureReason.QUOTA_FLOOR,
+    }
+)
 
 
 class ModelGhopsRow(BaseModel):
@@ -75,6 +95,28 @@ def ghops_row(
     return ModelGhopsRow(kind=kind, outcome="failed")
 
 
+def merge_row(
+    result: ModelPrLandingGithubCompleted | ModelPrLandingGithubFailed,
+) -> ModelGhopsRow:
+    """The controller's ``merge`` row for one arm or enqueue result.
+
+    A dry_run result records requests and sends none, so it never reads as a merge.
+    """
+    if isinstance(result, ModelPrLandingGithubFailed):
+        outcome = "deferred" if result.reason in _MERGE_HELD else "failed"
+        return ModelGhopsRow(kind="merge", outcome=outcome)
+    sent: set[object] = set()
+    if result.mode is EnumPrLandingGithubMode.ENFORCE:
+        sent = {(r.body or {}).get("query") for r in result.requests}
+    if MERGE_AT_HEAD_MUTATION in sent:
+        outcome = "merged"
+    elif ENQUEUE_AT_HEAD_MUTATION in sent:
+        outcome = "enqueued"
+    else:
+        outcome = "deferred"
+    return ModelGhopsRow(kind="merge", outcome=outcome)
+
+
 def deferred_rows(plan: ModelLandingClassPlanResult) -> list[ModelGhopsRow]:
     """One ``deferred`` row for each class action the quota cap left for the next tick."""
     return [
@@ -83,4 +125,4 @@ def deferred_rows(plan: ModelLandingClassPlanResult) -> list[ModelGhopsRow]:
     ]
 
 
-__all__: list[str] = ["ModelGhopsRow", "deferred_rows", "ghops_row"]
+__all__: list[str] = ["ModelGhopsRow", "deferred_rows", "ghops_row", "merge_row"]
