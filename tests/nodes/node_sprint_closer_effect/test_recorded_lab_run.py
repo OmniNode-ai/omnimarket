@@ -1343,9 +1343,11 @@ def test_absent_record_is_not_a_failure_and_a_failed_topic_read_is_unread(
         closeout=None,
         overlay=None,
     )
-    (answer,) = sources.LiveSprintCloserSources._recorded_facts(
+    answers = sources.LiveSprintCloserSources._recorded_facts(
         live, TICKET, (CHECK,), ()
     )
+    assert len(answers) == 1
+    answer = answers[0]
     assert answer.reason == EnumRecordedRunReason.RECORDS_UNREAD
     assert "ConnectionError" in answer.detail
 
