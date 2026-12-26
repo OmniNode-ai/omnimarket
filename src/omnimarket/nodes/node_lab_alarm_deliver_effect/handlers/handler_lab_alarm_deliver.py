@@ -271,9 +271,14 @@ class HandlerLabAlarmDeliver:
         prefix = f"{request.condition}:"
         steps: dict[str, ModelAlarmDelivery] = {}
         cleared: list[str] = []
+        # A recovery notice that names its subjects ends those episodes only, each after its own notice (OMN-28112).
+        recovered = {
+            f"{prefix}{subject}"
+            for subject in (request.cleared_subjects if request.recovery_detail else ())
+        }
         if request.outcome is EnumDeliveryCondition.OK:
             for key in tuple(active):
-                if not key.startswith(prefix):
+                if not key.startswith(prefix) or (recovered and key not in recovered):
                     continue
                 if request.recovery_detail:
                     channel, channel_ref, failure = self._send(
@@ -291,7 +296,7 @@ class HandlerLabAlarmDeliver:
                 del active[key]
                 cleared.append(key)
 
-        for subject in request.cleared_subjects:
+        for subject in () if recovered else request.cleared_subjects:
             key = f"{prefix}{subject}"
             if key in active:
                 del active[key]

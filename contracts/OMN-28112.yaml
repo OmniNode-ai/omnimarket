@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28112
+title: "A failed lab user unit publishes one alarm request to the lab alarm delivery"
+summary: >-
+  A host command in the delivery node publishes one request per failed unit over the host's bus login. AC1 to AC4 are
+  delivered elsewhere. Wiring the command into the unit template is a second change.
+delivers: [AC5]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28112-unit-failure-alarm
+    statement: A failed lab user unit raises an alarm with no channel credential on the host.
+    acceptance:
+      - id: AC5
+        statement: "AC5: a failed lab user unit raises one alarm per host and unit that reaches the orchestrator, with no key or token on the host -- falsifier: uv run pytest tests/test_unit_failure_alarm.py -q"
+evidence_requirements:
+  - kind: tests
+    description: Run the unit failure alarm tests.
+    command: uv run --frozen pytest tests/test_unit_failure_alarm.py -q
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28112-ac5
+    description: One request per failed unit, one alarm per host and unit at the delivery, and the host login's grant.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/test_unit_failure_alarm.py -q
+        cwd: .
+  - id: dod-omn28112-deploy-head-content
+    description: Deploy-gate evidence. The delivery contract grants the host login WRITE and DESCRIBE on the request topic.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/test_unit_failure_alarm.py -q -k contract_grants
+        cwd: .
+  - id: dod-omn28112-integration-proof
+    description: Run the command's and the delivery's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28112 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_unit_failure_alarm.py tests/nodes/node_lab_alarm_deliver_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .

@@ -110,6 +110,11 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-alarm-delivery-completed.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-alarm-delivery-completed.v1, operation: DESCRIBE}
+  # OMN-28112: a host's unit-failure command publishes the request under that host's bus login, and needs nothing else.
+  - principal: "${ONEX_ACL_HOST_RECONCILER_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1, operation: DESCRIBE}
 
 # The lab dev roll alarms whose owner node_alarm_owner_responder_compute answers (OMN-28302): each episode names
 # that lane in its alarm and writes one MSG row to it, with no owner route needed in the overlay. The two bounds
@@ -119,6 +124,14 @@ config:
     conditions: [onex_dev_image_stale]
     owner_required_after_hours: 1
     redispatch_after_hours: 24
+  # OMN-28112: how runtime_unit_failure_alarm names a unit's end. finding_exits are the exits by which a unit reports
+  # what it found (the census: a count over its ratchet; the disk watermark: a page); any other failure is a broken run.
+  unit_failure_alarm:
+    failed_condition: lab_unit_failed
+    finding_condition: lab_unit_finding
+    finding_exits:
+      - {unit: onex-ledger-file-census.service, status: 1}
+      - {unit: onex-disk-watermark.service, status: 2}
 
 overlay:
   node: node_lab_alarm_deliver_effect
