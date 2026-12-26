@@ -153,6 +153,19 @@ def test_lanes_ended_since_previous_pass_are_replaced_at_the_floor(
     )
 
 
+def test_floor_30_running_30_and_7_ended_since_previous_pass_gives_room_for_7(
+    tmp_path: Path,
+) -> None:
+    """The reading of 2026-12-26 14:02Z: this pass took room 0, and the next one read 18 running."""
+    lab = _Rows(tmp_path)
+    lab.live = tuple(f"live-{n}" for n in range(30))
+    lab.tick(T0, floor=30)
+    lab.ended = {f"ended-{n}": T0 + timedelta(minutes=4) for n in range(7)}
+    # A dry run reads the room before the one-worker test queue bounds how many lines can start in time.
+    kept = lab.tick(LATER, floor=30, dry=True)
+    assert (kept["running"], kept["ended"], kept["room"]) == (30, 7, 7)
+
+
 def test_over_the_floor_by_more_than_ended_since_previous_pass_places_nothing(
     tmp_path: Path,
 ) -> None:
