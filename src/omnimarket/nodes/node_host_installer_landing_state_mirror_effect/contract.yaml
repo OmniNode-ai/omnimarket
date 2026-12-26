@@ -9,8 +9,8 @@ node_version: "1.0.0"
 description: >-
   One pull of the lab landing controller's state files (OMN-27594) to the path the Mac readers of the landing
   controller read: one ssh read of the lab copy (which declared files exist, their sizes, an anchor hash of each
-  append-only file), then rsync of the new bytes of ticks.jsonl, decisions.jsonl and cost.jsonl, and of state.json and
-  installed-revision.json whole. It refuses while a Mac landing controller agent is loaded (one writer of one state),
+  append-only file), then rsync of the new bytes of ticks.jsonl, decisions.jsonl and cost.jsonl, and of state.json,
+  last-facts.json, sidecar.json and installed-revision.json whole. It refuses while a Mac landing controller agent is loaded (one writer of one state),
   and refuses an append-only file whose lab copy is shorter than the local one or differs before its end. The lab
   copy is named by the declared setting ONEX_LANDING_STATE_SOURCE (no default). Exit codes: 0 pulled or skipped on a
   held lock, 1 a read or pull failed, 2 refused for a missing or malformed setting, 3 a Mac controller is loaded,
