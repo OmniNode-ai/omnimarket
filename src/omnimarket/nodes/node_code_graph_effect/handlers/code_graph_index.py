@@ -19,6 +19,7 @@ from datetime import datetime
 
 import yaml
 
+from omnimarket.handlers.libyaml_loader import load_yaml_text
 from omnimarket.models.model_code_graph import ModelRepoSnapshot
 from omnimarket.models.model_code_graph_lookup import (
     ModelCodeGraphVersion,
@@ -101,7 +102,7 @@ def _archetype(document: object) -> str | None:
 
 def _exemplar(path: str, text: str) -> ModelExemplarNode | None:
     try:
-        document = yaml.safe_load(text)
+        document = load_yaml_text(text)
     except yaml.YAMLError:
         return None
     archetype = _archetype(document)
