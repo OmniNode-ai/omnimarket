@@ -18,6 +18,9 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_shell_work_runne
     LocalShellLabWorkExecutor,
     ProtocolLabWorkRunner,
 )
+from omnimarket.nodes.node_lab_work_unit_effect.protocols.newest_advertisement import (
+    newest_per_host,
+)
 from omnimarket.nodes.node_lab_work_unit_effect.protocols.protocol_ungrouped_bus import (
     ProtocolUngroupedLabRunBus,
     require_ungrouped,
@@ -34,6 +37,7 @@ __all__ = [
     "ProtocolUngroupedLabRunBus",
     "draining_until_from_tools",
     "load_lane_reader",
+    "newest_per_host",
     "require_ungrouped",
     "running_lanes_from_tools",
 ]

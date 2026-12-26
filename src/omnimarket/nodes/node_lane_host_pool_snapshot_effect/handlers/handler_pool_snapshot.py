@@ -25,6 +25,7 @@ from omnimarket.models.model_host_capacity_advertisement import (
     ModelHostCapacityAdvertisement,
 )
 from omnimarket.models.overlay_keys import ModelLabHostRow
+from omnimarket.nodes.node_lab_work_unit_effect.protocols import newest_per_host
 from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader import (
     draining_until_from_tools,
 )
@@ -102,11 +103,7 @@ def build_pool_snapshot(
     otherwise admit lanes then carries an ``open-claims-unread`` refusal, because its running lanes are unknown and a free figure
     built on zero running lanes would be a guess. Every other part of the row (accounts, away state, advertisement) is as read.
     """
-    ad_by_host: dict[str, ModelHostCapacityAdvertisement] = {}
-    for candidate in ads:
-        held = ad_by_host.get(candidate.host_name)
-        if held is None or candidate.advertised_at > held.advertised_at:
-            ad_by_host[candidate.host_name] = candidate
+    ad_by_host = {ad.host_name: ad for ad in newest_per_host(ads)}
     acc_by_host = {a.host: a for a in accounts}
 
     host_rows: list[ModelPoolHostRow] = []
