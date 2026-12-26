@@ -207,6 +207,8 @@ failed_jobs:
 # max_database_bytes, is an ALARM. host_command reaches a shell on the server host with the right that reads the database
 # folder; journal_window_seconds is at least the age bound.
 # Compaction does not shrink the file, only a vacuum does: declare max_database_bytes above the size the file has now.
+# A server on its own etcd: database_path is <data-dir>/server/db/etcd/member/snap/db, and max_database_bytes stays below
+# etcd's space quota (2 GiB unless set), at which it refuses every write.
 k3s_datastore:
   host_command: [ssh, -o, BatchMode=yes, -o, ConnectTimeout=10, example-user@example-host, sudo, -n]
   unit: k3s.service

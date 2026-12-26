@@ -54,8 +54,10 @@ _PASS = re.compile(r"COMPACT compacted from (\d+) to (\d+)")
 _BATCH = re.compile(
     r"COMPACT deleted \d+ rows from (\d+) revisions in \S+ - compacted to (\d+)"
 )
+#: The same round on a server whose datastore is its own etcd (JSON). Every start repeats the last one.
+_ETCD = re.compile(r'"finished scheduled compaction","compact-revision":(\d+)')
 _FAILED = re.compile(r'Compact failed: ([^"]*)')
-_TIME = re.compile(r'time="([^"]+)"')
+_TIME = re.compile(r'(?:time=|"ts":)"([^"]+)"')
 
 
 def load_topics(path: Traversable = CONTRACT) -> dict[str, str]:
@@ -96,8 +98,12 @@ def _compaction_lines(
     """The newest success that moved the compact revision (with the revision) and the newest failure."""
     success: tuple[datetime, int] | None = None
     failure: tuple[datetime, str] | None = None
+    etcd_reached = 0
     for line in journal.splitlines():
         reached = _moved_to(line)
+        etcd = _ETCD.search(line)
+        if etcd and int(etcd.group(1)) > etcd_reached:
+            reached = etcd_reached = int(etcd.group(1))
         if reached is not None:
             at = _line_time(line)
             if success is None or at > success[0]:
