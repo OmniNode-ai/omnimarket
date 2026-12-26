@@ -1638,3 +1638,132 @@ def test_claims_read_timeout_failure_still_blocks_the_clone(
     handler = HandlerCanonicalCloneDirtyConvergeEffect(tmp_path, env={})
     with pytest.raises(LedgerReadError):
         handler._open_claims()
+
+
+# -- an index lock no process holds (OMN-20495 AC6) ------------------------------------------
+
+#: Far past the contract's stale-lock bound; the two real locks were 71 and 84 hours old.
+LOCK_AGE = 3 * 24 * 3600
+
+
+def _plant_index_lock(clone: Path, age: float = LOCK_AGE) -> Path:
+    lock = clone / ".git/index.lock"
+    lock.write_text("")
+    then = time.time() - age
+    os.utime(lock, (then, then))
+    return lock
+
+
+def test_converge_stale_index_lock_is_removed_and_the_detached_clone_reattached(
+    detached_case: Planted,
+) -> None:
+    clone = detached_case.clone
+    lock = _plant_index_lock(clone)
+    handler = detached_case.handler()
+    _next_run(handler, detached_case, "detached HEAD: the clone tracks no branch")
+    (outcome,) = handler.tick()
+    assert outcome.status is EnumDirtyConvergeStatus.CONVERGED, outcome
+    assert not lock.exists()
+    assert str(lock) in outcome.reason
+    assert _git("symbolic-ref", "--quiet", "--short", "HEAD", cwd=clone) == "dev"
+    assert _git("rev-parse", "HEAD", cwd=clone) == detached_case.tip
+
+
+def test_converge_stale_index_lock_is_removed_from_a_clean_clone_behind_its_upstream(
+    clean_case: Planted,
+) -> None:
+    lock = _plant_index_lock(clean_case.clone)
+    (outcome,) = _decide(clean_case)
+    assert outcome.status is EnumDirtyConvergeStatus.CONVERGED, outcome
+    assert not lock.exists()
+    assert str(lock) in outcome.reason
+
+
+def test_converge_stale_index_lock_is_removed_and_local_work_stays_refused(
+    staged_case: Planted,
+) -> None:
+    before = tree_state(staged_case.clone)
+    lock = _plant_index_lock(staged_case.clone)
+    (outcome,) = _decide(staged_case)
+    assert outcome.status is EnumDirtyConvergeStatus.REFUSED, outcome
+    assert not lock.exists()
+    assert str(lock) in outcome.reason
+    assert tree_state(staged_case.clone) == before
+
+
+def test_converge_stale_index_lock_held_open_by_a_process_is_kept(
+    clean_case: Planted,
+) -> None:
+    lock = _plant_index_lock(clean_case.clone)
+    before = tree_state(clean_case.clone)
+    # The holder's working directory is outside the clone: only its open file says it holds the lock.
+    with lock.open("a") as handle:
+        holder = subprocess.Popen(
+            ["sleep", "60"], pass_fds=[handle.fileno()], cwd=clean_case.home
+        )
+    # Only the child now has the lock open.
+    try:
+        (outcome,) = _decide(clean_case)
+    finally:
+        holder.kill()
+        holder.wait()
+    assert outcome.status is EnumDirtyConvergeStatus.SKIPPED, outcome
+    assert "holds" in outcome.reason
+    assert lock.exists()
+    assert tree_state(clean_case.clone) == before
+
+
+def test_converge_stale_index_lock_younger_than_the_bound_is_kept(
+    clean_case: Planted,
+) -> None:
+    lock = _plant_index_lock(clean_case.clone, age=30)
+    (outcome,) = _decide(clean_case)
+    assert outcome.status is EnumDirtyConvergeStatus.SKIPPED, outcome
+    assert lock.exists()
+
+
+def test_converge_stale_index_lock_whose_holder_cannot_be_told_is_raised_by_name(
+    clean_case: Planted, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lock another user owns: that user's open files are unreadable, so it is named, not removed."""
+    lock = _plant_index_lock(clean_case.clone)
+    other = os.geteuid() + 1
+    monkeypatch.setattr(handler_module.os, "geteuid", lambda: other)
+    (outcome,) = _decide(clean_case)
+    assert outcome.status is EnumDirtyConvergeStatus.FAILED, outcome
+    assert str(lock) in outcome.reason
+    assert lock.exists()
+
+
+def test_converge_stale_index_lock_in_a_clone_an_open_claim_names_is_kept(
+    clean_case: Planted,
+) -> None:
+    lock = _plant_index_lock(clean_case.clone)
+    claim = (
+        "2026-10-31T10:00:00Z | CLAIM | lane=other-lane | ticket=OMN-1 | works in "
+        f"{clean_case.clone} right now"
+    )
+    handler = clean_case.handler(FakeLedgerRows([claim]))
+    _next_run(handler, clean_case, "index.lock present")
+    (outcome,) = handler.tick()
+    assert outcome.status is EnumDirtyConvergeStatus.SKIPPED, outcome
+    assert "other-lane" in outcome.reason
+    assert lock.exists()
+
+
+def test_converge_stale_index_lock_evidence_check_collects_only_this_directory() -> (
+    None
+):
+    """The evidence check is killed at 300 s and collecting all of tests/ ran past it."""
+    repo_root = Path(__file__).resolve().parents[3]
+    test_dir = Path(__file__).resolve().parent.relative_to(repo_root)
+    contract_path = repo_root / "contracts" / "OMN-20495.yaml"
+    with open(contract_path) as f:
+        contract = yaml.safe_load(f)
+    checks = [
+        c["check_value"]
+        for dod in contract["dod_evidence"]
+        for c in dod.get("checks", [])
+        if c["check_type"] == "test_passes"
+    ]
+    assert checks == [f"uv run pytest {test_dir} -k converge_stale_index_lock -q"]

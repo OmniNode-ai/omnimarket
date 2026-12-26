@@ -24,6 +24,11 @@ tree is cleared. A clone that is clean and behind is fast-forwarded by the engin
 Left alone (SKIPPED): a clone a live lane is using (an open CLAIM naming its path, or a process whose
 working directory is inside it, or a host where that cannot be told), a clone an image build holds,
 one with an operation in progress, and one with no local work whose refusal has another cause.
+
+An ``index.lock`` is an operation in progress only while something holds it (OMN-20495): git killed
+mid-write leaves the file behind, and the clone was then skipped for days. A lock older than the
+declared bound that no process holds is removed and the clone is judged as usual; one whose holder
+cannot be told is FAILED by name.
 """
 
 from __future__ import annotations
@@ -522,6 +527,83 @@ class HandlerCanonicalCloneDirtyConvergeEffect:
                 return f"pid {pid}"
         return ""
 
+    # -- a stale index lock (OMN-20495) --------------------------------------------------------
+    def _lock_holder(self, lock: Path, clone: Path) -> str:
+        """The process holding the lock or running git on the clone, '' for none, 'unknown' if unreadable.
+
+        Git closes the lock file before renaming it into place (a commit waiting on its editor), so
+        an open file is not the only sign: a working directory inside the clone and a git command
+        line naming it count too.
+        """
+        inside = self._process_inside(clone)
+        if inside:
+            return inside
+        target = str(lock.resolve())
+        proc = Path("/proc")
+        if not (proc / "self" / "fd").exists():
+            try:
+                done = self._run(
+                    ["lsof", "-F", "p", target],
+                    capture_output=True,
+                    text=True,
+                    timeout=_TIMEOUTS.get("lock_holder_read_seconds"),
+                    check=False,
+                )
+            except (OSError, subprocess.SubprocessError):
+                return "unknown"
+            if done.returncode not in (0, 1):
+                return "unknown"
+            pids = [ln[1:] for ln in (done.stdout or "").splitlines() if ln[:1] == "p"]
+            return f"pid {pids[0]}" if pids else ""
+        names = {str(clone), str(clone.resolve())}
+        for entry in proc.iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                command = (entry / "cmdline").read_bytes().decode(errors="replace")
+                argv = command.split("\0")
+                if Path(argv[0]).name.startswith("git") and any(
+                    a.rstrip("/").endswith(n) or f"{n}/" in a
+                    for a in argv[1:]
+                    for n in names
+                ):
+                    return f"pid {entry.name}"
+                for descriptor in (entry / "fd").iterdir():
+                    if os.readlink(descriptor) == target:
+                        return f"pid {entry.name}"
+            except OSError:
+                continue  # another user's process, or one that just exited
+        return ""
+
+    def _clear_index_lock(self, clone: Path, lock: Path) -> tuple[str, str]:
+        """Remove a lock no process holds: (verdict, why), verdict one of removed, held, young, unknown."""
+        bound = _TIMEOUTS.get("stale_index_lock_seconds")
+        try:
+            seen = lock.stat()
+        except OSError as exc:
+            return "unknown", f"{lock} could not be read: {exc}"
+        age = int(time.time() - seen.st_mtime)
+        if age < bound:
+            return "young", f"{lock} is {age}s old, below the declared {int(bound)}s"
+        if seen.st_uid != os.geteuid():
+            return "unknown", (
+                f"{lock} is {age}s old and owned by uid {seen.st_uid}, whose processes "
+                "cannot be read: not removed, its owner removes it"
+            )
+        holder = self._lock_holder(lock, clone)
+        if holder == "unknown":
+            return "unknown", f"{lock} is {age}s old and its holder cannot be told"
+        if holder:
+            return "held", f"a process ({holder}) holds or uses the clone of {lock}"
+        try:
+            now = lock.stat()
+            if (now.st_ino, now.st_mtime_ns) != (seen.st_ino, seen.st_mtime_ns):
+                return "held", f"{lock} changed while it was checked"
+            lock.unlink()
+        except OSError as exc:
+            return "unknown", f"{lock} is {age}s old and was not removed: {exc}"
+        return "removed", f"removed {lock}, {age}s old and held by no process"
+
     # -- one clone ----------------------------------------------------------------------------
     def converge_clone(
         self, clone: Path, refused_for: int
@@ -543,6 +625,38 @@ class HandlerCanonicalCloneDirtyConvergeEffect:
             return outcome(
                 skipped, f"an image build holds {building}: converged after it ends"
             )
+        git_dir_text = self._out(clone, "rev-parse", "--absolute-git-dir")
+        lock = Path(git_dir_text) / "index.lock" if git_dir_text else None
+        if lock is None or not lock.exists():
+            return self._converge_unlocked(clone, refused_for, outcome)
+        blocked = self._claim_block(clone)
+        if blocked:
+            return outcome(skipped, blocked)
+        verdict, why = self._clear_index_lock(clone, lock)
+        if verdict == "unknown":
+            return outcome(EnumDirtyConvergeStatus.FAILED, why[:1900])
+        if verdict != "removed":
+            return outcome(skipped, why[:1900])
+        result = self._converge_unlocked(clone, refused_for, outcome)
+        update: dict[str, Any] = {"reason": f"{why}; {result.reason}"[:2000]}
+        still_in_progress = any(
+            (lock.parent / marker).exists() for marker in _IN_PROGRESS
+        )
+        if result.status is skipped and not still_in_progress:
+            update["status"] = EnumDirtyConvergeStatus.CONVERGED
+            update["converged_to"] = self._out(
+                clone, "rev-parse", "--verify", "--quiet", "HEAD"
+            )
+        return result.model_copy(update=update)
+
+    def _converge_unlocked(
+        self,
+        clone: Path,
+        refused_for: int,
+        outcome: Callable[..., ModelDirtyConvergeOutcome],
+    ) -> ModelDirtyConvergeOutcome:
+        """Decide for a clone with no index lock in the way."""
+        skipped = EnumDirtyConvergeStatus.SKIPPED
         if self._out(clone, "rev-parse", "--is-bare-repository") == "true":
             return self._repair_bare(clone, refused_for, outcome)
         branch = self._out(clone, "symbolic-ref", "--quiet", "--short", "HEAD")

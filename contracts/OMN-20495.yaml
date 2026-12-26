@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-20495
+title: "A canonical clone behind an index lock that no process holds is repaired or raised by name"
+summary: >-
+  The canonical clone dirty-converge tick skipped a clone for as long as a leftover .git/index.lock stayed in it.
+  It now removes a lock older than the declared bound that no process holds, and fails by name when the holder
+  cannot be told. This file delivers AC6 only; the other criteria of the ticket are left unbound.
+delivers: [AC6]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn20495-stale-index-lock
+    statement: A leftover index lock does not keep a canonical clone skipped.
+    acceptance:
+      - id: AC6
+        statement: "AC6: a clone with an index lock that no process holds is repaired or raised by name, not skipped for days"
+evidence_requirements:
+  - kind: tests
+    description: Run the stale index lock tests.
+    command: uv run --frozen pytest tests/unit/clone_dirty_converge -q -k converge_stale_index_lock --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn20495-stale-index-lock
+    description: A lock nothing holds is removed or the clone is named; a held or young lock is kept.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/clone_dirty_converge -k converge_stale_index_lock -q
+        cwd: .
+  - id: dod-omn20495-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      stale lock step in the handler.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_canonical_clone_dirty_converge_effect/handlers/handler_canonical_clone_dirty_converge_effect.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def _clear_index_lock' > /dev/null"
+        cwd: .
+  - id: dod-omn20495-integration-proof
+    description: Run the dirty-converge tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-20495 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/clone_dirty_converge -q --no-cov -n 0 -p no:randomly'
+        cwd: .
