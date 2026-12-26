@@ -21,6 +21,8 @@ from pydantic import (
 
 #: The condition the delivery derives itself, from the placement attempts a request carries.
 PLACEMENT_OUTAGE_CONDITION = "lab_wide_placement_outage"
+#: The condition of the test alarm the delivery probe sends; its subject is the rolled image tag (OMN-26619).
+PROBE_CONDITION = "lab_alarm_delivery_probe"
 
 
 class EnumDeliveryCondition(StrEnum):
@@ -173,12 +175,55 @@ class ModelLabAlarmDeliveryResult(BaseModel):
     failure: str = ""
 
 
+class EnumProbeStep(StrEnum):
+    """The step a refused delivery probe failed at."""
+
+    #: The probe's own bus or time is not declared, or its ports could not be built; nothing was sent.
+    SETTINGS = "settings"
+    #: The request could not be put on the command topic.
+    REQUEST = "request"
+    #: No completed event of this request came back inside the declared time.
+    COMPLETED = "completed"
+    CHANNEL = "channel"
+    LEDGER = "ledger"
+
+
+class ModelDeliveryProbeRequest(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    correlation_id: str = Field(min_length=1)
+    #: The image tag the roll just put on the member; the subject of the test alarm.
+    image_tag: str = Field(min_length=1)
+
+
+class ModelDeliveryProbeResult(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    correlation_id: str
+    image_tag: str
+    refused: bool
+    failed_step: EnumProbeStep | None = None
+    reason: str = ""
+    #: What the completed event read for the two steps; None when no event carried them.
+    channel: EnumDeliveryStep | None = None
+    ledger: EnumDeliveryStep | None = None
+    channel_ref: str = ""
+    #: Whether the probe removed its own test post from the channel.
+    post_deleted: bool = False
+    #: A post or an episode the probe could not remove; it does not refuse a delivery that arrived.
+    cleanup_failure: str = ""
+
+
 __all__ = [
     "PLACEMENT_OUTAGE_CONDITION",
+    "PROBE_CONDITION",
     "EnumDeliveryCondition",
     "EnumDeliveryOutcome",
     "EnumDeliveryStep",
+    "EnumProbeStep",
     "ModelAlarmDelivery",
+    "ModelDeliveryProbeRequest",
+    "ModelDeliveryProbeResult",
     "ModelLabAlarm",
     "ModelLabAlarmDeliveryRequest",
     "ModelLabAlarmDeliveryResult",
