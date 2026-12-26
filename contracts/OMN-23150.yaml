@@ -7,6 +7,7 @@ summary: >-
   in the overlay's base unit and reads NOT WORKING when they differ. A park list defined in a file the overlay lists as outside
   every overlay is reported by the same read. The consumers, paths, units and patterns come from the node's overlay with no
   default (a missing overlay is refused), and the result is one reading row the floor can show.
+delivers: [AC4]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -20,6 +21,8 @@ requirements:
         statement: 'AC2: a planted shell default of 5 GiB against an overlay value of 3072 MiB turns the check red and the matching pair passes -- falsifier: uv run pytest src/omnimarket/nodes/node_overlay_drift_compute -q -k planted_floor_mismatch'
       - id: AC3
         statement: 'AC3: a park list held outside an overlay is reported by the same check -- falsifier: uv run pytest src/omnimarket/nodes/node_overlay_drift_compute -q -k park_list_outside_overlay'
+      - id: AC4
+        statement: 'AC4: a declared schedule or producer starts the overlay join check -- falsifier: uv run pytest src/omnimarket/nodes/node_overlay_drift_compute/tests/test_trigger_omn23150.py -q fails at the merge base and passes on the change'
 evidence_requirements:
   - kind: tests
     description: The node's focused tests, golden and error chain event tests, and the named breaks.
@@ -55,6 +58,24 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest src/omnimarket/nodes/node_overlay_drift_compute -q --no-cov -k park_list_outside_overlay
+        cwd: .
+  - id: dod-omn23150-declared-producer-tests
+    description: The compute contract names its caller, the trigger reader accepts it, and a runtime tick to the declared producer runs the join check and writes its row.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest src/omnimarket/nodes/node_overlay_drift_compute/tests/test_trigger_omn23150.py -q --no-cov
+        cwd: .
+  - id: dod-omn23150-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the node contract
+      names the tick module as its caller.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_overlay_drift_compute/contract.yaml?ref=$(git rev-parse HEAD) -H 'Accept: application/vnd.github.raw' | grep 'path: src/omnimarket/handlers/overlay_consumer_join_scheduled_tick.py' > /dev/null"
         cwd: .
   - id: dod-omn23150-node-tests
     description: All tests of the node pass, including the golden and error chain event tests.
