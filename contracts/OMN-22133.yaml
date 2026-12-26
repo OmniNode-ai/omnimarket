@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-22133
 title: The factory floor draws every task of a line's plan as a station with its own state and ticket, read from merged and typed evidence
 summary: node_factory_floor_compute draws one station per task (contract config station_grouping task), the station carrying its task's state, tickets and wave label; tasks come from the plan's tasks.yaml, else its task headings read by the contract-declared heading patterns; a merged pull request sets its task's station through the existing merged-PR mapping.
+delivers: [AC1, AC2, AC3, AC4]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -10,25 +11,17 @@ requirements:
   statement: 'Five of six plan lines on the published floor drew one station each (a 59-task plan read as one box) because stations were grouped by wave and a plan that declares no wave fell back to one station.'
   acceptance:
   - id: AC1
-    statement: 'AC1: every task of a line''s plan is a station with its own state and tickets, for a tasks.yaml plan, a task-headings plan and a wave manifest -- falsifier: uv run pytest tests/nodes/node_factory_floor_compute/test_station_per_task.py -q'
+    statement: 'AC1: a plan with a tasks.yaml draws one station per task, each carrying the task id, its state and its ticket from the file -- falsifier: uv run pytest src/omnimarket/nodes/node_factory_floor_compute/tests -k tasks_yaml_stations -q'
   - id: AC2
-    statement: 'AC2: stations come from the plan''s tasks.yaml (id, state, tickets) where it has one, else from its task headings; the heading rule is declared in the effect contract, not in a handler -- falsifier: uv run pytest tests/nodes/node_factory_floor_compute/test_station_per_task.py -k "heading_rule or recorded_done" -q'
+    statement: 'AC2: a plan with no tasks.yaml draws one station per task heading, and the heading rule is read from the node contract or overlay with no literal in the handler -- falsifier: uv run pytest src/omnimarket/nodes/node_factory_floor_compute/tests -k heading_stations -q'
   - id: AC3
-    statement: 'AC3: one fixture per plan shape runs under the in-memory and the overlay profile, and each fails on the merge base -- falsifier: uv run pytest tests/nodes/node_factory_floor_compute/test_station_per_task.py -k every_task -q'
+    statement: 'AC3: a fixture per plan shape (tasks.yaml, headings, wave manifest) built from the recorded plans of the six lines fails on the current code and passes on the fix, and the line totals read 59, 19, 28, 28, 6 and 20 stations or items as recorded -- falsifier: uv run pytest src/omnimarket/nodes/node_factory_floor_compute/tests -k plan_shape_fixture -q'
   - id: AC4
-    statement: 'AC4: a merged pull request sets its task''s station through the existing merged-PR mapping, with no second mapping -- falsifier: uv run pytest tests/nodes/node_factory_floor_compute/test_station_per_task.py -k every_task -q'
+    statement: 'AC4: a merged pull request mapped by omnimarket#4863 sets the state of the station of its task, with no second mapping in the handler -- falsifier: uv run pytest src/omnimarket/nodes/node_factory_floor_compute/tests -k pr_state_on_station -q'
   - id: AC5
-    statement: 'AC5: the three floor node suites pass -- falsifier: uv run pytest src/omnimarket/nodes/node_factory_floor_compute src/omnimarket/nodes/node_factory_floor_effect src/omnimarket/nodes/node_factory_floor_publish_effect tests/nodes/node_factory_floor_compute tests/nodes/node_factory_floor_effect -q'
+    statement: 'AC5: merged and running: from a real publish of the merged revision (or of the branch revision at the preview address on the lab host before the merge) the record lists per line as many stations as the plan has tasks, recorded as installed=host:revision and observed=what ran -- falsifier: python3 reading factory-floor.json from the preview or live address and comparing station counts with the plan task counts of the same read'
   - id: AC6
-    statement: 'AC6: a merged task with a stale blocked TERMINAL reads merged -- falsifier: uv run pytest tests/nodes/node_factory_floor_compute -k stale_terminal_merged -q'
-  - id: AC7
-    statement: 'AC7: task rows and stations carry the ticket and PR from the task-to-ticket map STATUS row -- falsifier: uv run pytest tests/nodes/node_factory_floor_compute -k map_status_ticket_pr -q'
-  - id: AC8
-    statement: 'AC8: a text-only mention of a task id is not evidence -- falsifier: uv run pytest tests/nodes/node_factory_floor_compute -k text_mention_not_evidence -q'
-  - id: AC9
-    statement: 'AC9: a done item behind a failed gate shows "built ahead of gate" and is excluded from built percent -- falsifier: uv run pytest tests/nodes/node_factory_floor_compute -k built_ahead_of_gate -q'
-  - id: AC10
-    statement: 'AC10 (merged and running): a real publish on the served floor after the install shows W0.1 to W0.5 as merged, and W1.2a, W1.2b, W1.2e not done -- falsifier: python3 reading the served record and printing the state of those eight tasks'
+    statement: 'AC6: the integration check passes on a lab host through lab-run -- falsifier: lab-run receipt with exit code 0 for uv run pytest src/omnimarket/nodes/node_factory_floor_compute src/omnimarket/nodes/node_factory_floor_effect src/omnimarket/nodes/node_factory_floor_publish_effect -q'
 evidence_requirements:
 - kind: tests
   description: The station-per-task tests and the three floor node suites.
@@ -157,4 +150,84 @@ dod_evidence:
   - check_type: command
     check_value: |
       gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_factory_floor_compute/contract.yaml?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -Ec 'station_grouping: *task' && gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_factory_floor_effect/contract.yaml?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -c 'heading_task_patterns:' && PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_factory_floor_compute/test_station_per_task.py -q --no-cov --tb=line
+    cwd: .
+- id: dod-omn22133-tasks-yaml-stations
+  description: AC1 of the ticket, by its named test selection.
+  source: manual
+  binds_ac:
+  - AC1
+  supersedes_ac_binding:
+  - item: dod-omn22133-ac5
+    label: AC5
+    reason_kind: no_longer_applicable
+    reason: "The ticket now carries AC1 to AC6 only, or gives this label other words; dod-omn22133-ac5 still runs its own checks."
+    retired_by: q-sprint-omn-22133
+    retired_at: "2026-12-26T17:35:00Z"
+  - item: dod-omn22133-ac-a
+    label: AC6
+    reason_kind: no_longer_applicable
+    reason: "The ticket now carries AC1 to AC6 only, or gives this label other words; dod-omn22133-ac-a still runs its own checks."
+    retired_by: q-sprint-omn-22133
+    retired_at: "2026-12-26T17:35:00Z"
+  - item: dod-omn22133-ac-b
+    label: AC7
+    reason_kind: no_longer_applicable
+    reason: "The ticket now carries AC1 to AC6 only, or gives this label other words; dod-omn22133-ac-b still runs its own checks."
+    retired_by: q-sprint-omn-22133
+    retired_at: "2026-12-26T17:35:00Z"
+  - item: dod-omn22133-ac-c
+    label: AC8
+    reason_kind: no_longer_applicable
+    reason: "The ticket now carries AC1 to AC6 only, or gives this label other words; dod-omn22133-ac-c still runs its own checks."
+    retired_by: q-sprint-omn-22133
+    retired_at: "2026-12-26T17:35:00Z"
+  - item: dod-omn22133-ac-d
+    label: AC9
+    reason_kind: no_longer_applicable
+    reason: "The ticket now carries AC1 to AC6 only, or gives this label other words; dod-omn22133-ac-d still runs its own checks."
+    retired_by: q-sprint-omn-22133
+    retired_at: "2026-12-26T17:35:00Z"
+  - item: dod-omn22133-ac-e
+    label: AC10
+    reason_kind: no_longer_applicable
+    reason: "The ticket now carries AC1 to AC6 only, or gives this label other words; dod-omn22133-ac-e still runs its own checks."
+    retired_by: q-sprint-omn-22133
+    retired_at: "2026-12-26T17:35:00Z"
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest src/omnimarket/nodes/node_factory_floor_compute/tests -k tasks_yaml_stations -q --no-cov --tb=line
+    cwd: .
+- id: dod-omn22133-heading-stations
+  description: AC2 of the ticket, by its named test selection.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest src/omnimarket/nodes/node_factory_floor_compute/tests -k heading_stations -q --no-cov --tb=line
+    cwd: .
+- id: dod-omn22133-plan-shape-fixture
+  description: AC3 of the ticket, by its named test selection.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest src/omnimarket/nodes/node_factory_floor_compute/tests -k plan_shape_fixture -q --no-cov --tb=line
+    cwd: .
+- id: dod-omn22133-pr-state-on-station
+  description: AC4 of the ticket, by its named test selection.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest src/omnimarket/nodes/node_factory_floor_compute/tests -k pr_state_on_station -q --no-cov --tb=line
+    cwd: .
+- id: dod-omn22133-deploy-heading-sections
+  description: Deploy probe. The effect contract at the pushed head declares the heading section rule.
+  source: manual
+  checks:
+  - check_type: command
+    check_value: "gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_factory_floor_effect/contract.yaml?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -c 'heading_sections:'"
     cwd: .

@@ -133,6 +133,7 @@ def _in_memory(tmp_path: Path) -> dict[str, Any]:
             manifest_suffix=runtime.manifest_suffix,
             header_keys=runtime.plan_header_keys,
             heading_task_patterns=runtime.heading_task_patterns,
+            heading_section_rule=runtime.heading_sections,
             contains=LINE_CONTAINS,
             plans_today=None,
         ),
@@ -250,6 +251,7 @@ def test_a_recorded_done_without_a_merged_pull_request_is_not_built(
         manifest_suffix=runtime.manifest_suffix,
         header_keys=runtime.plan_header_keys,
         heading_task_patterns=runtime.heading_task_patterns,
+        heading_section_rule=runtime.heading_sections,
         contains=("account-limit-monitoring",),
         plans_today=None,
     )
@@ -279,6 +281,7 @@ def test_the_heading_rule_is_the_contracts_not_the_loaders(tmp_path: Path) -> No
         manifest_suffix=runtime.manifest_suffix,
         header_keys=runtime.plan_header_keys,
         heading_task_patterns=(bold_only,),
+        heading_section_rule=runtime.heading_sections,
         contains=("context-plan",),
         plans_today=None,
     )

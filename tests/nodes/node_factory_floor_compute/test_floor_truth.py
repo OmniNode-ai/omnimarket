@@ -119,6 +119,7 @@ def _in_memory(tmp_path: Path, *, proven: bool = False) -> dict[str, Any]:
             manifest_suffix=runtime.manifest_suffix,
             header_keys=runtime.plan_header_keys,
             heading_task_patterns=runtime.heading_task_patterns,
+            heading_section_rule=runtime.heading_sections,
             contains=(LINE,),
             plans_today=None,
         ),

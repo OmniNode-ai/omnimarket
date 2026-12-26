@@ -159,6 +159,16 @@ class ModelLedgerProjectionWindow(BaseModel):
     settle_seconds: int = Field(ge=0)
 
 
+class ModelFactoryFloorHeadingSections(BaseModel):
+    """Which ``## `` sections of a plan hold its tasks, and how a task heading inside one is written."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    task_section_pattern: str = Field(min_length=1)
+    excluded_section_pattern: str = Field(min_length=1)
+    task_heading_pattern: str = Field(min_length=1)
+
+
 class ModelFactoryFloorRuntime(BaseModel):
     """The ``runtime`` block of contract.yaml."""
 
@@ -195,6 +205,7 @@ class ModelFactoryFloorRuntime(BaseModel):
     plan_header_keys: tuple[str, ...] = Field(min_length=1)
     plans_relpath: str = Field(min_length=1)
     heading_task_patterns: tuple[str, ...] = Field(min_length=1)
+    heading_sections: ModelFactoryFloorHeadingSections
     sources: ModelFactoryFloorSources
     lane_sources: ModelFactoryFloorLaneSources
     cloud_source: ModelFactoryFloorCloudSource

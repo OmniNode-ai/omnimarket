@@ -157,6 +157,13 @@ runtime:
   # that finds a task in the plan is the plan's form; the others are not read. Bold-led task paragraphs
   # (``**T1. Title.** ...``, ``1. **S1, now:** ...``) come first; markdown task headings of level 2 to 4
   # (``### T1. Title``, ``## Task W2.3: Title``) are read for a plan that has none.
+  # A plan that writes its tasks as headings inside a task section: the ``## `` heading matching task_section_pattern
+  # (and not excluded_section_pattern) holds them, one per line matching task_heading_pattern. These win over the
+  # paragraph patterns below. A task paragraph or table row found only in an excluded section is never a task.
+  heading_sections:
+    task_section_pattern: '\btasks?\b'
+    excluded_section_pattern: 'adversarial|review|checklist'
+    task_heading_pattern: '^#{3,4}\s+(?P<id>[A-Z]{1,4}\.\d+(?:\.\d+)*[a-z]?)[.:]?\s+(?P<title>.+?)\s*$'
   heading_task_patterns:
     - '^(?:\d+\.\s+|[-*]\s+)?\*\*(?P<id>[A-Z]{1,4}\.?\d+(?:\.\d+)*[a-z]?)[.,:]?(?:\s+(?P<title>.+?))?\*\*(?P<rest>.*)$'
     - '^#{2,4}\s+(?:Task\s+)?(?P<id>[A-Z]{1,4}\.?\d+(?:\.\d+)*[a-z]?)[.,:]?\s+(?P<title>.+?)\s*$'

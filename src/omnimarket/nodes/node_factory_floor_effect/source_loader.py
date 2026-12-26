@@ -14,6 +14,7 @@ import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -83,6 +84,7 @@ from omnimarket.nodes.node_factory_floor_effect.models.model_factory_floor_runti
     ModelFactoryFloorContainerHost,
     ModelFactoryFloorContainerSource,
     ModelFactoryFloorEffectContract,
+    ModelFactoryFloorHeadingSections,
     ModelFactoryFloorPlanRef,
     ModelFactoryFloorTaskLinks,
 )
@@ -731,11 +733,29 @@ def heading_patterns(patterns: tuple[str, ...]) -> tuple[re.Pattern[str], ...]:
 
 
 SECTION_RE = re.compile(r"^## (.*)$", re.MULTILINE)
-REVIEW_SECTION_RE = re.compile(r"adversarial|review|checklist", re.IGNORECASE)
-TASK_SECTION_RE = re.compile(r"\btasks?\b", re.IGNORECASE)
-SUBHEADING_TASK_RE = re.compile(
-    r"^#{3,4}\s+([A-Z]{1,4}\.\d+(?:\.\d+)*[a-z]?)[.:]?\s+(.+?)\s*$", re.MULTILINE
-)
+
+
+@dataclass(frozen=True)
+class HeadingSections:
+    """The contract's ``heading_sections`` rule, compiled: which ``## `` sections hold tasks and how one is written."""
+
+    task_section: re.Pattern[str]
+    excluded_section: re.Pattern[str]
+    task_heading: re.Pattern[str]
+
+
+def heading_sections(rule: ModelFactoryFloorHeadingSections) -> HeadingSections:
+    """Compile the rule; its task heading pattern must name the groups ``id`` and ``title``."""
+    task_heading = re.compile(rule.task_heading_pattern, re.MULTILINE)
+    if not {"id", "title"} <= set(task_heading.groupindex):
+        raise SourceRefusedError(
+            f"task heading pattern {rule.task_heading_pattern!r} names no 'id' and 'title' groups: correct heading_sections"
+        )
+    return HeadingSections(
+        task_section=re.compile(rule.task_section_pattern, re.IGNORECASE),
+        excluded_section=re.compile(rule.excluded_section_pattern, re.IGNORECASE),
+        task_heading=task_heading,
+    )
 
 
 def _sections(text: str) -> tuple[tuple[str, int, int], ...]:
@@ -751,15 +771,15 @@ def _sections(text: str) -> tuple[tuple[str, int, int], ...]:
     )
 
 
-def _in_review_section(text: str, offset: int) -> bool:
+def _in_review_section(text: str, offset: int, excluded: re.Pattern[str]) -> bool:
     """True when ``offset`` falls in an adversarial-review or checklist section: its R1 to R8 are checks on the plan, not its tasks."""
     return any(
-        start <= offset < end and REVIEW_SECTION_RE.search(heading) is not None
+        start <= offset < end and excluded.search(heading) is not None
         for heading, start, end in _sections(text)
     )
 
 
-def _only_in_review(label: str, text: str) -> bool:
+def _only_in_review(label: str, text: str, excluded: re.Pattern[str]) -> bool:
     """True when every place the plan leads a line with the label (bold or a table cell) is in a review section."""
     leads = [
         match.start()
@@ -769,25 +789,28 @@ def _only_in_review(label: str, text: str) -> bool:
             re.MULTILINE,
         )
     ]
-    return bool(leads) and all(_in_review_section(text, at) for at in leads)
+    return bool(leads) and all(_in_review_section(text, at, excluded) for at in leads)
 
 
 def _heading_tasks(
-    text: str, links: dict[str, tuple[str, ...]], epic: str
+    text: str,
+    links: dict[str, tuple[str, ...]],
+    epic: str,
+    rule: HeadingSections,
 ) -> tuple[ModelFloorManifestTask, ...]:
     """The tasks a plan writes as ``### CM.1 Title`` headings inside its own ``## Tasks`` section, which win over any bold list."""
     tasks: dict[str, ModelFloorManifestTask] = {}
     for heading, start, end in _sections(text):
         if (
-            TASK_SECTION_RE.search(heading) is None
-            or REVIEW_SECTION_RE.search(heading) is not None
+            rule.task_section.search(heading) is None
+            or rule.excluded_section.search(heading) is not None
         ):
             continue
-        for match in SUBHEADING_TASK_RE.finditer(text, start, end):
-            task_id = match.group(1)
+        for match in rule.task_heading.finditer(text, start, end):
+            task_id = match.group("id")
             if task_id in tasks:
                 continue
-            title = match.group(2).strip(" .:")
+            title = match.group("title").strip(" .:")
             tasks[task_id] = ModelFloorManifestTask(
                 id=task_id,
                 title=f"{task_id} {title}"[:200],
@@ -815,6 +838,7 @@ def parse_heading_tasks(
     epic: str = "",
     *,
     patterns: tuple[re.Pattern[str], ...],
+    sections: HeadingSections,
 ) -> tuple[ModelFloorManifestTask, ...]:
     """A plan's tasks from its bold-led task paragraphs (``**T1. Title.** ...``, ``1. **S1, now:** ...``), for a plan with no manifest and no table.
 
@@ -824,7 +848,7 @@ def parse_heading_tasks(
     (``**D3.**``) are not drawn as tasks, and a repeated id keeps its first paragraph. The tasks are ``scoped``: a bare
     ``T1`` names a different task in every plan.
     """
-    sectioned = _heading_tasks(text, links, epic)
+    sectioned = _heading_tasks(text, links, epic, sections)
     if sectioned:
         return sectioned
     found = next(
@@ -835,7 +859,9 @@ def parse_heading_tasks(
                 matches := [
                     match
                     for match in pattern.finditer(text)
-                    if not _in_review_section(text, match.start())
+                    if not _in_review_section(
+                        text, match.start(), sections.excluded_section
+                    )
                 ]
             )
         ),
@@ -905,6 +931,7 @@ def _plan_input(
     header_keys: tuple[str, ...],
     links: dict[str, tuple[str, ...]],
     patterns: tuple[re.Pattern[str], ...],
+    sections_rule: HeadingSections,
 ) -> ModelFloorPlanInput:
     header = header_text(text, header_keys)
     title = re.search(r"^# (.*)", text, re.MULTILINE)
@@ -919,7 +946,11 @@ def _plan_input(
         else tuple(sorted(set(TICKET_RE.findall(header))))
     )
     # A review checklist is not a part: its R1 to R8 are checks on the plan, whatever table the plans-today writer found.
-    table = tuple(row for row in table if not _only_in_review(row.label, text))
+    table = tuple(
+        row
+        for row in table
+        if not _only_in_review(row.label, text, sections_rule.excluded_section)
+    )
     # A section heading is not a part: the plans-today table lists a plan's ``### A.1`` headings beside its tasks.
     sections = {row.label for row in table if is_section_heading(row.label, text)}
     parts = tuple(row for row in table if row.label not in sections)
@@ -933,6 +964,7 @@ def _plan_input(
             merge_task_links(prose_task_tickets(text, epic), links),
             epic=epic,
             patterns=patterns,
+            sections=sections_rule,
         )
         if written:
             by_label = {row.label: row for row in table}
@@ -965,12 +997,14 @@ def load_plans(
     manifest_suffix: str,
     header_keys: tuple[str, ...],
     heading_task_patterns: tuple[str, ...],
+    heading_section_rule: ModelFactoryFloorHeadingSections,
     contains: tuple[str, ...],
     plans_today: dict[str, Any] | None,
     plan_refs: tuple[ModelFactoryFloorPlanRef, ...] = (),
     task_links: tuple[ModelFactoryFloorTaskLinks, ...] = (),
 ) -> tuple[ModelFloorPlanInput, ...]:
     patterns = heading_patterns(heading_task_patterns)
+    sections_rule = heading_sections(heading_section_rule)
     directory = kb / plans_relpath
     with _source(directory):
         if not directory.is_dir():
@@ -1021,6 +1055,7 @@ def load_plans(
                     header_keys=header_keys,
                     links=links_of(relative),
                     patterns=patterns,
+                    sections_rule=sections_rule,
                 )
             )
     drawn = {plan.plan_path for plan in plans}
@@ -1047,6 +1082,7 @@ def load_plans(
                     header_keys=header_keys,
                     links=links_of(plan_ref.path),
                     patterns=patterns,
+                    sections_rule=sections_rule,
                 )
             )
             # The first readable ref of a plan draws it; a stale declared ref does not hide the pull request's head.

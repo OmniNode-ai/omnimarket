@@ -539,6 +539,7 @@ class HandlerFactoryFloorEffect:
             manifest_suffix=rt.manifest_suffix,
             header_keys=rt.plan_header_keys,
             heading_task_patterns=rt.heading_task_patterns,
+            heading_section_rule=rt.heading_sections,
             contains=contains,
             plans_today=plans_today,
             # A plan not on the default branch is read from its open pull request's head when no declared ref names it.

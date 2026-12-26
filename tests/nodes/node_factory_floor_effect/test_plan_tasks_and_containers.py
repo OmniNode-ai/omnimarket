@@ -31,6 +31,7 @@ from omnimarket.nodes.node_factory_floor_effect.models.model_factory_floor_runti
 )
 from omnimarket.nodes.node_factory_floor_effect.source_loader import (
     heading_patterns,
+    heading_sections,
     load_contract,
     load_lane_containers,
     load_plans,
@@ -47,6 +48,8 @@ CONTRACT = (
 )
 PATTERNS = load_contract(CONTRACT).runtime.heading_task_patterns
 COMPILED = heading_patterns(PATTERNS)
+SECTION_RULE = load_contract(CONTRACT).runtime.heading_sections
+SECTIONS = heading_sections(SECTION_RULE)
 PLAN_TEXT = """# A plan
 
 - **Tickets:** OMN-100 (the epic), OMN-200.
@@ -69,7 +72,9 @@ PLAN_TEXT = """# A plan
 def test_a_plans_own_paragraphs_become_scoped_tasks() -> None:
     tasks = {
         t.id: t
-        for t in parse_heading_tasks(PLAN_TEXT, {}, epic="OMN-100", patterns=COMPILED)
+        for t in parse_heading_tasks(
+            PLAN_TEXT, {}, epic="OMN-100", patterns=COMPILED, sections=SECTIONS
+        )
     }
     # D1 and the S items lose to the most common letter; only the T tasks remain.
     assert list(tasks) == ["T1", "T2"]
@@ -84,7 +89,9 @@ def test_list_items_read_their_whole_line_and_the_epic_belongs_to_no_task() -> N
     text = "1. **S1, now:** tokens, OMN-100 and OMN-300.\n2. **S2:** the models.\n"
     tasks = {
         t.id: t
-        for t in parse_heading_tasks(text, {}, epic="OMN-100", patterns=COMPILED)
+        for t in parse_heading_tasks(
+            text, {}, epic="OMN-100", patterns=COMPILED, sections=SECTIONS
+        )
     }
     assert list(tasks) == ["S1", "S2"]
     assert tasks["S1"].tickets == ("OMN-300",)
@@ -93,7 +100,9 @@ def test_list_items_read_their_whole_line_and_the_epic_belongs_to_no_task() -> N
 def test_links_add_the_tickets_a_plan_does_not_name() -> None:
     tasks = {
         t.id: t
-        for t in parse_heading_tasks(PLAN_TEXT, {"T1": ("OMN-500",)}, patterns=COMPILED)
+        for t in parse_heading_tasks(
+            PLAN_TEXT, {"T1": ("OMN-500",)}, patterns=COMPILED, sections=SECTIONS
+        )
     }
     assert tasks["T1"].tickets == ("OMN-500",)
 
@@ -116,6 +125,7 @@ def _load(
         manifest_suffix=".tasks.yaml",
         header_keys=("ticket", "tickets", "epic"),
         heading_task_patterns=PATTERNS,
+        heading_section_rule=SECTION_RULE,
         contains=("a-plan", "unmerged"),
         plans_today={
             "plans": [{"path": "beta/plans/2026-11-01-a-plan.md", "tasks": []}]
@@ -427,6 +437,7 @@ def _checklist_plans(tmp_path: Path, text: str, rows: list[str]) -> ModelFloorPl
         header_keys=("ticket", "tickets", "epic"),
         contains=("checklist-plan",),
         heading_task_patterns=PATTERNS,
+        heading_section_rule=SECTION_RULE,
         plans_today={
             "plans": [
                 {
@@ -448,7 +459,11 @@ def _checklist_plans(tmp_path: Path, text: str, rows: list[str]) -> ModelFloorPl
 
 def test_a_review_checklist_is_not_the_plans_tasks() -> None:
     tasks = parse_heading_tasks(
-        CHECKLIST_PLAN, {"CM.1": ("OMN-301",)}, epic="OMN-300", patterns=COMPILED
+        CHECKLIST_PLAN,
+        {"CM.1": ("OMN-301",)},
+        epic="OMN-300",
+        patterns=COMPILED,
+        sections=SECTIONS,
     )
     # Falsifier: the old reader returned R1, R2, R3 here (the only bold-led ids) and no CM task.
     assert [t.id for t in tasks] == ["CM.0", "CM.1", "CM.2"]
@@ -468,7 +483,7 @@ def test_a_review_section_is_skipped_even_when_it_is_the_only_bold_list(
     tmp_path: Path,
 ) -> None:
     text = "# P\n\n## 2. Adversarial pass\n\n- **R1 One.** x\n- **R2 Two.** y\n"
-    assert parse_heading_tasks(text, {}, patterns=COMPILED) == ()
+    assert parse_heading_tasks(text, {}, patterns=COMPILED, sections=SECTIONS) == ()
     plan = _checklist_plans(tmp_path, text, ["R1", "R2"])
     assert plan.manifest is None
     assert plan.table_tasks == ()

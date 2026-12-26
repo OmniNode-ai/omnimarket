@@ -503,6 +503,7 @@ def test_determinism_or_cli_a_plan_without_a_plans_today_entry_maps_only_its_hea
         manifest_suffix=".tasks.yaml",
         header_keys=("ticket", "tickets", "epic"),
         heading_task_patterns=load_contract(CONTRACT).runtime.heading_task_patterns,
+        heading_section_rule=load_contract(CONTRACT).runtime.heading_sections,
         contains=("example",),
         plans_today=None,
     )
