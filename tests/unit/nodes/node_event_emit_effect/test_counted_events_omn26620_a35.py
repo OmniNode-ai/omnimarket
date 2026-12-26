@@ -149,7 +149,8 @@ def test_ac215_the_folder_is_not_listed_again(
         return paths(self)
 
     monkeypatch.setattr(SpoolOutbox, "_pending_paths", listing)
-    assert box.append(listed).dropped_count >= 1
+    appended = box.append(listed)
+    assert appended.dropped_count >= 1
     assert seen == []
 
 
@@ -274,7 +275,7 @@ def test_ac215_what_others_can_read_is_still_closed(tmp_path: Path) -> None:
     assert left.stat().st_mode & 0o077 == 0
     assert marker.parent.stat().st_mode & 0o077 == 0
     store(3)
-    os.chmod(marker, 0o644)  # written again, as after each failed publish
+    marker.chmod(0o644)  # written again, as after each failed publish
     store(4)
     assert marker.stat().st_mode & 0o077 == 0
 
@@ -305,7 +306,7 @@ def test_ac215_an_event_waits_while_another_program_counts(tmp_path: Path) -> No
     box = SpoolOutbox(tmp_path)
     box.append(_record("first", RESULT))
     store = threading.Thread(target=box.append, args=(_record("second", RESULT),))
-    with held_count(tmp_path, owner_only=False) as kept:
+    with held_count(tmp_path) as kept:
         assert kept is not None
         store.start()
         store.join(0.3)
@@ -338,12 +339,12 @@ def test_ac215_what_is_added_while_the_folder_is_counted_is_not_forgotten(
 
 def test_ac215_a_full_disk_is_no_error_when_the_count_is_closed(tmp_path: Path) -> None:
     """S13: the event is stored already, and what is held back is written on closing."""
-    with held_count(tmp_path, owner_only=True) as kept:
+    with held_count(tmp_path) as kept:
         keep_count(kept, FolderCount(results=7))
     assert (tmp_path / "counted").stat().st_size > 0
     before = resource.getrlimit(resource.RLIMIT_FSIZE)
     try:
-        with held_count(tmp_path, owner_only=True) as kept:
+        with held_count(tmp_path) as kept:
             resource.setrlimit(resource.RLIMIT_FSIZE, (0, before[1]))
             keep_count(kept, FolderCount(results=8))
     finally:
@@ -413,7 +414,7 @@ def test_ac215_an_event_is_not_moved_while_another_program_counts(
     else:
         move = threading.Thread(target=box.quarantine, args=(stored.path, reason))
     before = _ids(box)
-    with held_count(tmp_path, owner_only=False) as kept:
+    with held_count(tmp_path) as kept:
         assert kept is not None
         move.start()
         move.join(0.3)

@@ -51,7 +51,7 @@ class _Answers(BaseHTTPRequestHandler):
         self.end_headers()
 
     def log_message(self, format: str, *args: object) -> None:
-        del format, args
+        """Nothing: the server would write a line for each answer."""
 
 
 @pytest.fixture

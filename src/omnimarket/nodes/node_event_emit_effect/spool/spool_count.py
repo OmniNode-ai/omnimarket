@@ -110,12 +110,12 @@ def keep_count(kept: IO[bytes] | None, count: FolderCount) -> None:
 
 
 @contextlib.contextmanager
-def held_count(folder: Path, *, owner_only: bool) -> Iterator[IO[bytes] | None]:
+def held_count(folder: Path) -> Iterator[IO[bytes] | None]:
     """The file with the count, held alone. None where it cannot be had: then the folder
     is counted, and the event is stored all the same."""
     flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW
     try:
-        number = os.open(folder / NAME, flags, 0o600 if owner_only else 0o666)
+        number = os.open(folder / NAME, flags, 0o600)
     except OSError:
         yield None
         return

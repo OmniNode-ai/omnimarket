@@ -362,7 +362,7 @@ def test_by_hand_a_folder_stays_as_it_is(
     assert _rights(chosen) == 0o777
     assert _rights(older) == 0o644
     assert [_rights(path) for path in _files(chosen)] == [0o644] * (2 + _NOTE)
-    assert _rights(chosen / _COUNT) == 0o644
+    assert _rights(chosen / _COUNT) == 0o600
 
 
 __all__: list[str] = ["pytestmark"]

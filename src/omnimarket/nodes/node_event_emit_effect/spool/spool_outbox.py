@@ -259,7 +259,7 @@ class SpoolOutbox:
         """Close what others can read. While nobody has added a file since the last event
         was stored, only the folders inside can hold one. What lies in quarantine was
         closed before it was moved there."""
-        with held_count(self._spool_dir, owner_only=True) as kept:
+        with held_count(self._spool_dir) as kept:
             count = read_count(kept)
         if count is None or count.changed != changed_at(self._spool_dir):
             close_to_others(self._spool_dir)
@@ -457,12 +457,12 @@ class SpoolOutbox:
     def _move(self, path: Path, to: Path) -> None:
         """Move an event into the folder or out of it, while no other program counts. The
         next one that is stored counts again."""
-        with held_count(self._spool_dir, owner_only=self._owner_only):
+        with held_count(self._spool_dir):
             os.replace(path, to)
 
     def _append_duty_critical(self, record: SpoolRecord) -> AppendOutcome:
         body_bytes = len(record.to_json().encode("utf-8"))
-        with held_count(self._spool_dir, owner_only=self._owner_only) as kept:
+        with held_count(self._spool_dir) as kept:
             count = self._count(kept)
             if self._too_many(count, body_bytes):
                 count = self._counted()  # nothing is refused on a count that was kept
@@ -508,7 +508,7 @@ class SpoolOutbox:
             return AppendOutcome(spool_file=None, dropped_count=1)
 
         dropped = 0
-        with held_count(self._spool_dir, owner_only=self._owner_only) as kept:
+        with held_count(self._spool_dir) as kept:
             count = self._count(kept)
             self._still(count)
             existing_bytes = count.progress_bytes
@@ -707,7 +707,7 @@ class SpoolOutbox:
     def ack(self, path: Path) -> None:
         """Delete a spooled file after a confirmed publish. Idempotent."""
         name = _RECORD_NAME.fullmatch(path.name)
-        with held_count(self._spool_dir, owner_only=self._owner_only) as kept:
+        with held_count(self._spool_dir) as kept:
             count = read_count(kept)
             right = count is not None and count.changed == changed_at(self._spool_dir)
             size = self._size_of(path)
