@@ -12,13 +12,14 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
 
+from omnibase_core.models.delegation.wire.model_delegation_result import (
+    ModelDelegationResult,
+)
+from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.models.delegation.wire.model_delegation_request import (
     ModelDelegationRequest,
-)
-from omnimarket.models.delegation.wire.model_delegation_result import (
-    ModelDelegationResult,
 )
 from omnimarket.models.function_generation.model_contract import (
     ModelDoneCheck,
@@ -182,6 +183,9 @@ class ModelPendingCall(BaseModel):
     proof: bool = False
     baseline: bool = False
     imports: bool = False
+    waiting_since: datetime | None = Field(
+        default=None, description="The time of the first tick that saw the call."
+    )
 
 
 class ModelRepairOrigin(BaseModel):
@@ -202,7 +206,9 @@ class ModelGenerationState(BaseModel):
     run_id: UUID
     contract: ModelGenerationContract
     contract_hash: str
-    emitted_at: datetime
+    emitted_at: datetime = Field(
+        description="The latest time seen: of the run command, then of each runtime tick."
+    )
     limits: ModelFunctionGenerationOverlay
     part_index: int = 0
     sent: int = 0
@@ -223,7 +229,12 @@ class ModelGenerationReduceInput(BaseModel):
     model_config = _FROZEN
 
     state: ModelGenerationState | None
-    message: ModelGenerationRunRequest | ModelDelegationResult | ModelTestRunCompleted
+    message: (
+        ModelGenerationRunRequest
+        | ModelDelegationResult
+        | ModelTestRunCompleted
+        | ModelRuntimeTick
+    )
     limits: ModelFunctionGenerationOverlay | None = None
 
 

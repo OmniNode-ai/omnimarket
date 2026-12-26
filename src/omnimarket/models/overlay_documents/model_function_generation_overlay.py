@@ -14,6 +14,9 @@ class ModelFunctionGenerationOverlay(BaseModel):
     max_unserved_calls: int = Field(
         ge=1, description="Calls of one task without an answer that end the run."
     )
+    max_call_wait_seconds: int = Field(
+        ge=1, description="Time a sent command may stay unanswered before it counts."
+    )
 
 
 __all__ = ["ModelFunctionGenerationOverlay"]

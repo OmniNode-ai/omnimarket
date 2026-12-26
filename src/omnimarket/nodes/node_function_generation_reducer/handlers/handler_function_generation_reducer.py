@@ -15,18 +15,23 @@ The same rule serves every level (the level is a field of a gate):
    sent down as a new function test that fails on the present code;
 6. tries without progress reaching the stored limit close the run as stuck;
 7. a call that ended without an answer, or whose answer was refused, is no try: it is asked again until the
-   stored limit of such calls, then the run closes as unserved.
+   stored limit of such calls, then the run closes as unserved;
+8. time comes from the runtime tick alone: a call still unanswered the stored time after a tick first saw it
+   counts as a call that ended without an answer.
 """
 
 from __future__ import annotations
 
+from datetime import datetime
 from uuid import UUID, uuid5
+
+from omnibase_core.models.delegation.wire.model_delegation_result import (
+    ModelDelegationResult,
+)
+from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.models.delegation.wire.model_delegation_request import (
     ModelDelegationRequest,
-)
-from omnimarket.models.delegation.wire.model_delegation_result import (
-    ModelDelegationResult,
 )
 from omnimarket.models.function_generation import (
     EnumGateStatus,
@@ -56,6 +61,7 @@ from omnimarket.nodes.node_function_generation_reducer.handlers import render
 from omnimarket.nodes.node_function_generation_reducer.handlers.decisions import (
     choose_failing_test,
     keeps_answer,
+    overdue_calls,
 )
 
 _WORKFLOW = "workflow"
@@ -75,6 +81,7 @@ class _Run:
         self.specs = state.contract.functions()
         self.part_index = state.part_index
         self.sent = state.sent
+        self.now = state.emitted_at
         self.bodies = dict(state.bodies)
         self.candidates = dict(state.candidates)
         self.ready = set(state.ready)
@@ -97,6 +104,7 @@ class _Run:
             update={
                 "part_index": self.part_index,
                 "sent": self.sent,
+                "emitted_at": self.now,
                 "bodies": self.bodies,
                 "candidates": self.candidates,
                 "ready": frozenset(self.ready),
@@ -130,7 +138,7 @@ class _Run:
             prompt=prompt,
             task_type="code_generation",
             correlation_id=correlation_id,
-            emitted_at=self.base.emitted_at,
+            emitted_at=self.now,
         )
         self.pending[str(correlation_id)] = call.model_copy(
             update={"delegation": request}
@@ -526,7 +534,7 @@ class _Run:
                 error=reason,
             )
             return
-        again = call.model_copy(update={"unserved_calls": count})
+        again = call.model_copy(update={"unserved_calls": count, "waiting_since": None})
         if call.delegation is not None:
             self.send_delegation(call.function, call.delegation.prompt, again)
         elif call.test_run is not None:
@@ -538,6 +546,23 @@ class _Run:
                 update={"test_run": request}
             )
             self.emissions.append(request)
+
+    def on_tick(self, now: datetime) -> None:
+        """Stamp the calls a tick sees first; end the wait of those past the stored time."""
+        self.now = now
+        limit = self.base.limits.max_call_wait_seconds
+        to_stamp, expired = overdue_calls(
+            {key: call.waiting_since for key, call in self.pending.items()}, now, limit
+        )
+        for key in to_stamp:
+            self.pending[key] = self.pending[key].model_copy(
+                update={"waiting_since": now}
+            )
+        for key in expired:
+            if self.outcome is not None:
+                return
+            call = self.pending.pop(key)
+            self.unserved(call, f"no answer within {limit} seconds")
 
     def on_answer(self, call: ModelPendingCall, result: ModelDelegationResult) -> None:
         # A refused answer (a quality veto too) is neither a try nor a kept answer.
@@ -649,6 +674,12 @@ class HandlerFunctionGenerationReducer:
             return self._start(state, message, request.limits)
         if state is None or state.outcome is not None:
             return ModelGenerationReduceOutput(state=state, dropped="no open run")
+        if isinstance(message, ModelRuntimeTick):
+            waiting = _Run(state)
+            waiting.on_tick(message.now)
+            return ModelGenerationReduceOutput(
+                state=waiting.state(), emissions=tuple(waiting.emissions)
+            )
         call = state.pending.get(str(message.correlation_id))
         if call is None:
             return ModelGenerationReduceOutput(state=state, dropped="not waited for")

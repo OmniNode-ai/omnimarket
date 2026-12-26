@@ -5,9 +5,12 @@
 from __future__ import annotations
 
 import copy
+from datetime import timedelta
 from typing import Any
+from uuid import uuid4
 
 import pytest
+from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 from pydantic import ValidationError
 
 from omnimarket.models.delegation.wire.model_delegation_request import (
@@ -33,6 +36,7 @@ from omnimarket.nodes.node_function_generation_reducer.handlers import (
     HandlerFunctionGenerationReducer,
 )
 from tests.nodes.node_function_generation_reducer.generation_fixtures import (
+    AT,
     RIGHT,
     answer,
     contract,
@@ -52,7 +56,9 @@ class Run:
             None
             if max_tries is None
             else ModelFunctionGenerationOverlay(
-                max_tries_without_progress=max_tries, max_unserved_calls=2
+                max_tries_without_progress=max_tries,
+                max_unserved_calls=2,
+                max_call_wait_seconds=60,
             )
         )
         self.state: ModelGenerationState | None = None
@@ -330,7 +336,9 @@ def test_stuck_is_named_apart_from_a_vetoed_answer_which_is_neither_try_nor_kept
 
 def _limits_for_run() -> ModelFunctionGenerationOverlay:
     return ModelFunctionGenerationOverlay(
-        max_tries_without_progress=3, max_unserved_calls=2
+        max_tries_without_progress=3,
+        max_unserved_calls=2,
+        max_call_wait_seconds=60,
     )
 
 
@@ -406,3 +414,49 @@ def test_import_lines_that_import_are_written_into_every_module() -> None:
 def test_a_line_that_is_not_one_import_is_refused(line: str) -> None:
     with pytest.raises(ValidationError):
         ModelGenerationContract.model_validate({**contract_data(), "imports": [line]})
+
+
+def _tick(seconds: int) -> ModelRuntimeTick:
+    now = AT + timedelta(seconds=seconds)
+    return ModelRuntimeTick(
+        now=now,
+        tick_id=uuid4(),
+        sequence_number=seconds,
+        scheduled_at=now,
+        correlation_id=uuid4(),
+        scheduler_id="test",
+        tick_interval_ms=1000,
+    )
+
+
+def test_a_call_nobody_answers_ends_the_run_as_unserved() -> None:
+    run = Run()
+    run.feed(run_request())
+    assert run.state is not None
+    first = set(run.state.pending)
+    assert not run.feed(_tick(0)).emissions
+    assert not run.feed(_tick(59)).emissions
+    again = run.feed(_tick(60))
+    assert any(
+        isinstance(e, ModelGenerationVerdict) and "no answer" in e.unserved
+        for e in again.emissions
+    )
+    assert run.state is not None
+    assert not first & set(run.state.pending)
+    for seconds in (61, 121, 182):
+        run.feed(_tick(seconds))
+    assert run.state is not None
+    assert run.state.outcome is EnumRunOutcome.UNSERVED
+    ended = [e for e in run.sent if isinstance(e, ModelGenerationEnded)]
+    assert len(ended) == 1
+
+
+def test_a_call_is_stamped_with_the_latest_tick_not_the_run_start() -> None:
+    """Delegation expires a request emitted long before it arrives, so a late call must not carry the start time."""
+    run = Run()
+    run.feed(run_request())
+    run.feed(_tick(1000))
+    again = run.feed(_tick(1060))
+    sent = [e for e in again.emissions if isinstance(e, ModelDelegationRequest)]
+    assert sent
+    assert {e.emitted_at for e in sent} == {AT + timedelta(seconds=1060)}

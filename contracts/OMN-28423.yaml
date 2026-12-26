@@ -6,8 +6,8 @@ title: "A workflow writes a part one function at a time and repeats until its te
 summary: >-
   A new orchestrator and reducer pair. One typed contract holds every function, its rule and its definition of done.
   A model writes one function body per task through delegation; each is judged alone, then joined and tested as a
-  part and as a workflow. A test effect node serves the test run command. The integrated runtime proof (AC5) stays
-  open.
+  part and as a workflow. A test effect node serves the test run command. The integrated runtime proof (AC5) is not
+  bound here: it is a lab run read back from a bus that no hosted check can reach.
 delivers: [AC1, AC2, AC3, AC4, AC6, AC7]
 is_seam_ticket: false
 interface_change: true

@@ -9,9 +9,10 @@ from datetime import UTC, datetime
 from types import ModuleType
 from uuid import UUID
 
-from omnimarket.models.delegation.wire.model_delegation_result import (
+from omnibase_core.models.delegation.wire.model_delegation_result import (
     ModelDelegationResult,
 )
+
 from omnimarket.models.function_generation import (
     ModelCheckResult,
     ModelGenerationContract,

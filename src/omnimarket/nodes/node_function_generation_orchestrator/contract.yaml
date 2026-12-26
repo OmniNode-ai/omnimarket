@@ -41,6 +41,10 @@ settings:
       type: int
       unit: calls
       description: "Calls of one task without an answer, a refused answer included, that close the run as unserved."
+    - name: max_call_wait_seconds
+      type: int
+      unit: seconds
+      description: "Time a sent command may stay unanswered, counted from the first tick that saw it."
 event_bus:
   version: {major: 1, minor: 0, patch: 0}
   subscribe_topics:
@@ -48,6 +52,7 @@ event_bus:
     - onex.evt.omnibase-infra.delegation-completed.v1
     - onex.evt.omnibase-infra.delegation-failed.v1
     - onex.evt.omnimarket.function-generation-test-run-completed.v1
+    - onex.intent.platform.runtime-tick.v1
   publish_topics:
     - onex.cmd.omnibase-infra.delegation-request.v1
     - onex.cmd.omnimarket.function-generation-test-run-requested.v1
@@ -90,6 +95,8 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.function-generation-requested.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-test-run-completed.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-test-run-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: DESCRIBE}
 handler_routing:
   routing_strategy: "payload_type_match"
   handlers:
@@ -109,8 +116,8 @@ handler_routing:
         name: "HandlerFunctionGenerationOrchestrator"
         module: "omnimarket.nodes.node_function_generation_orchestrator.handlers.handler_function_generation_orchestrator"
       event_model:
-        name: "ModelDelegationResult"
-        module: "omnimarket.models.delegation.wire.model_delegation_result"
+        name: "ModelDelegationCompleted"
+        module: "omnibase_core.models.delegation.wire.model_delegation_completed"
       topic: onex.evt.omnibase-infra.delegation-completed.v1
       description: "A model's answer to one task."
     - operation: "function_generation.unanswered"
@@ -119,8 +126,8 @@ handler_routing:
         name: "HandlerFunctionGenerationOrchestrator"
         module: "omnimarket.nodes.node_function_generation_orchestrator.handlers.handler_function_generation_orchestrator"
       event_model:
-        name: "ModelDelegationResult"
-        module: "omnimarket.models.delegation.wire.model_delegation_result"
+        name: "ModelDelegationFailed"
+        module: "omnibase_core.models.delegation.wire.model_delegation_failed"
       topic: onex.evt.omnibase-infra.delegation-failed.v1
       description: "A call that ended without an answer."
     - operation: "function_generation.judged"
@@ -133,6 +140,15 @@ handler_routing:
         module: "omnimarket.models.function_generation"
       topic: onex.evt.omnimarket.function-generation-test-run-completed.v1
       description: "A test verdict."
+    - operation: "function_generation.tick"
+      handler:
+        name: "HandlerFunctionGenerationOrchestrator"
+        module: "omnimarket.nodes.node_function_generation_orchestrator.handlers.handler_function_generation_orchestrator"
+      event_model:
+        name: "ModelRuntimeTick"
+        module: "omnibase_infra.runtime.models.model_runtime_tick"
+      topic: onex.intent.platform.runtime-tick.v1
+      description: "The time: ends the wait of a call nobody answered."
 metadata:
   description: "Function generation orchestrator."
   author: "OmniNode Team"
