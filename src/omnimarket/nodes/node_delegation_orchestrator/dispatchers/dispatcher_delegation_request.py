@@ -32,6 +32,9 @@ from omnibase_infra.nodes.node_registration_orchestrator.dispatchers._util_envel
 from omnibase_infra.utils import sanitize_error_message
 from pydantic import ValidationError
 
+from omnimarket.models.delegation.wire.model_given_facts_delegation_request import (
+    ModelGivenFactsDelegationRequest,
+)
 from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_request import (
     ModelDelegationRequest,
 )
@@ -98,7 +101,7 @@ class DispatcherDelegationRequest(MixinAsyncCircuitBreaker):
             payload = raw_payload
             if not isinstance(payload, ModelDelegationRequest):
                 if isinstance(payload, dict):
-                    payload = ModelDelegationRequest.model_validate(payload)
+                    payload = ModelGivenFactsDelegationRequest.model_validate(payload)
                 else:
                     return ModelDispatchResult(
                         dispatch_id=uuid4(),

@@ -430,8 +430,8 @@ handler_routing:
         name: "HandlerDelegationWorkflow"
         module: "omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_workflow"
       event_model:
-        name: "ModelDelegationRequest"
-        module: "omnibase_core.models.delegation.wire"
+        name: "ModelGivenFactsDelegationRequest"
+        module: "omnimarket.models.delegation.wire.model_given_facts_delegation_request"
       event_type: "omnibase-infra.delegation-request"
       topic: "onex.cmd.omnibase-infra.delegation-request.v1"
       description: "Receive a delegation request and emit the routing intent."
