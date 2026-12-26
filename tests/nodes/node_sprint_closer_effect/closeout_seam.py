@@ -15,7 +15,8 @@ import asyncio
 import json
 import os
 import subprocess
-from datetime import UTC, datetime
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
@@ -52,6 +53,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources i
 from omnimarket.nodes.node_sprint_closer_effect.models import (
     ModelSprintCloserPlan,
     ModelTicketOutcome,
+    ModelWorkClaim,
 )
 from tests.nodes.node_create_ticket.test_compact_result import _Resolver
 from tests.nodes.node_sprint_closer_effect import closer_seam
@@ -319,6 +321,32 @@ class World:
             dry_run=False,
         )
         return self.sources(linear, dod=dod).run_ticket(plan, TICKET)
+
+
+def work_record(ticket_id: str, runs: Sequence[str]) -> list[ModelWorkClaim]:
+    """The author's claim before the merge and the claim of another session's reader, run ``run-reader``."""
+    now = datetime.now(UTC)
+    return [
+        ModelWorkClaim(
+            ticket_id=ticket_id,
+            lane=lane,
+            run=run,
+            parent=parent,
+            opened_at=now + timedelta(hours=hours),
+        )
+        for lane, run, parent, hours in (
+            ("author-lane", "run-author", "session-a", -1),
+            ("reader-lane", "run-reader", "session-b", 1),
+        )
+    ]
+
+
+def stored_rows(readings: Sequence[dict[str, Any]]) -> list[bytes]:
+    """The publications of ``readings``, stored in the order of their ``read_at``."""
+    return [
+        json.dumps({"row": r, "stored_at": r["read_at"]}).encode("utf-8")
+        for r in readings
+    ]
 
 
 def assert_done(outcome: ModelTicketOutcome, linear: Linear) -> None:

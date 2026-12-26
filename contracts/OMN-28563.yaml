@@ -1,0 +1,107 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28563
+title: "A second worker's reading counts only with proof of the reader, the control and the merged revision"
+summary: >-
+  The ticket closer looks the reader and the authors of a lab reading up in the work record by run, requires a control
+  that fails the expectation the working state satisfies, accepts only a merged revision, joins readings by run, label,
+  revision and the digest of the text, and orders them as they were stored. No source of readings and no work record is
+  declared, so no live run uses it; the live readings of AC6 stay open.
+delivers: [AC1, AC2, AC3, AC4, AC5]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28563-control-fails:
+      - label: AC2
+        criterion_hash: 66947bb88ee5d6c0eb7f945135456c3ebec8d7c8f6360abb0e955512ec7262e7
+        proposed_by: lane=q-rsd-readingproof-1930
+        accepted_by: lane=q-rsd-readingreader-2115
+        accepted_at: "2026-12-26T23:12:36Z"
+requirements:
+  - id: req-omn28563-reading-proof
+    statement: A lab reading answers a requirement only with proof of its reader, its check and its revision.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the reader and the authors are looked up in the work record by run and never taken from the reading; a reader who wrote the change, a second job of the author's session and a reader who cannot be looked up each leave the requirement open with their own reason"
+      - id: AC2
+        statement: "AC2: a reading counts only with a control that fails the same expectation the working state satisfies"
+      - id: AC3
+        statement: "AC3: the revision read is on the base branch at or past the merge, or has the same tree as one named merged revision of that repository"
+      - id: AC4
+        statement: "AC4: a reading is joined to a check by run, label, revision and the digest of the check's words at the present text, and an ambiguous join leaves the requirement open"
+      - id: AC5
+        statement: "AC5: the order of readings is the order in which they were stored"
+evidence_requirements:
+  - kind: tests
+    description: Run the reading proof tests.
+    command: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_reading_proof.py -q
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28563-reader-is-not-the-author
+    description: An author, a job of the author's session and an unknown reader each hold the ticket.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_sprint_closer_effect/test_reading_proof.py -q -k reader_is_not_the_author
+        cwd: .
+  - id: dod-omn28563-control-fails
+    description: A reading with no control, or one that also satisfies the expectation, holds the ticket.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_sprint_closer_effect/test_reading_proof.py -q -k control_fails_the_same_expectation
+        cwd: .
+  - id: dod-omn28563-revision-merged
+    description: An unmerged later commit holds the ticket; a merged revision or one with its tree answers.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_sprint_closer_effect/test_reading_proof.py -q -k revision_is_merged
+        cwd: .
+  - id: dod-omn28563-joined-by-run-and-digest
+    description: Two runs that disagree on one revision of one text hold the ticket.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_sprint_closer_effect/test_reading_proof.py -q -k joined_by_run_and_digest
+        cwd: .
+  - id: dod-omn28563-late-redelivery
+    description: An older pass delivered again never replaces a newer reading.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_sprint_closer_effect/test_reading_proof.py -q -k late_redelivery_changes_nothing
+        cwd: .
+  - id: dod-omn28563-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      identity rule.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_sprint_closer_effect/handlers/sprint_closer_lab_reading.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def _identity_hold(' > /dev/null"
+        cwd: .
+  - id: dod-omn28563-integration-proof
+    description: Run the closer's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28563 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .

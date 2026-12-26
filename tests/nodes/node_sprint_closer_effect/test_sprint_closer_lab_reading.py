@@ -8,7 +8,6 @@ readings are recorded sample rows, as a snapshot topic would hold them.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -25,7 +24,9 @@ from tests.nodes.node_sprint_closer_effect.closeout_seam import (
     _git,
     assert_done,
     assert_held,
+    stored_rows,
     watcher_pr,
+    work_record,
 )
 
 pytestmark = pytest.mark.unit
@@ -60,6 +61,8 @@ def reading(world: World, **changed: Any) -> dict[str, Any]:
         "running_line": "run 1 ended status=ok rows=3",
         "command": "onex run node_sprint_closer_effect",
         "expected": {"comparison": "contains", "value": "status=ok"},
+        "control_command": "onex run node_sprint_closer_effect --stopped",
+        "control_line": "run 1 ended status=failed",
         "read_at": at(2),
         "reader_lane": "reader-lane",
         "reader_run": "run-reader",
@@ -69,7 +72,7 @@ def reading(world: World, **changed: Any) -> dict[str, Any]:
 
 
 def rows(*readings: dict[str, Any]) -> list[bytes]:
-    return [json.dumps({"row": r}).encode("utf-8") for r in readings]
+    return stored_rows(readings)
 
 
 def run(
@@ -89,6 +92,7 @@ def run(
 
     if publications is not None or broken:
         sources.criterion_readings = read
+    sources.work_record = work_record
     from omnimarket.nodes.node_sprint_closer_effect.models import (
         ModelSprintCloserPlan,
     )
@@ -279,6 +283,8 @@ def test_lab_reading_held_merge_time_unread() -> None:
         "reader_started_at": at(1),
         "reader_lane": "reader-lane",
         "reader_run": "run-reader",
+        "control_command": "onex run node_sprint_closer_effect --stopped",
+        "control_line": "status=failed",
     }
     evidence = ModelTicketEvidence.model_validate(
         {
@@ -287,6 +293,15 @@ def test_lab_reading_held_merge_time_unread() -> None:
             "falsifiers": parse_falsifiers(INTEGRATED_LINE),
             "criterion_hashes": contract_pin_hashes(DESCRIPTION),
             "readings": (row,),
+            "work_claims": tuple(work_record(TICKET, ())),
+            "merged_states": (
+                {
+                    "repository": "omnimarket",
+                    "revision": revision,
+                    "merged": True,
+                    "commit": revision,
+                },
+            ),
             "merged_changes": (
                 {"repository": "omnimarket", "name": "omnimarket#7", "commit": commit},
             ),
