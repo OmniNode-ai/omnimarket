@@ -5,11 +5,14 @@
 A code try row (``ModelAttemptReductionRow``, row kind try) maps to scorer ``contract_checks``;
 a judged event (``ModelDelegationAcceptanceJudgedEvent``) maps to scorer ``reviewer_model``. The
 code row carries no time of its own, so the envelope's event time is its ``scored_at``.
+
+An rsd try says its own run, time and trace. It is refused when its run is not the envelope's or
+it has no trace digest, and its time is stored in UTC, so one instant gives one scoring id.
 """
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -203,6 +206,26 @@ def code_try_items(
                 )
             )
             continue
+        if rsd and row.run_id != run_id:
+            refused.append(
+                ModelEvalRefusedPart(
+                    reason=EnumEvalRefusal.RUN_MISMATCH,
+                    subject=subject,
+                    detail=f"the row names run {row.run_id!r}, "
+                    f"its envelope run {run_id!r}",
+                )
+            )
+            continue
+        if rsd and row.trace_sha256 is None:
+            refused.append(
+                ModelEvalRefusedPart(
+                    reason=EnumEvalRefusal.UNDECIDABLE_ANSWER,
+                    subject=subject,
+                    detail="an rsd try carries no trace_sha256, so a second answer "
+                    "at its ordinal could not be told from it",
+                )
+            )
+            continue
         if rsd and row.scored_at is None:
             refused.append(
                 ModelEvalRefusedPart(
@@ -246,7 +269,9 @@ def code_try_items(
                         else EnumEvalStepVerdict.REJECT
                     ),
                     "step_verdict_source": EnumEvalStepVerdictSource.DETERMINISTIC,
-                    "scored_at": row.scored_at if rsd else request.observed_at,
+                    "scored_at": row.scored_at.astimezone(UTC)
+                    if rsd and row.scored_at is not None
+                    else request.observed_at,
                     "trace_sha256": (row.trace_sha256 or "") if rsd else "",
                     "model_call_ids": row.model_call_ids if rsd else None,
                     **_lane_stamps(request),
@@ -261,7 +286,7 @@ def code_try_items(
                 )
             )
             continue
-        items.append(ModelEvalItemRow.of(item))
+        items.append(ModelEvalItemRow.of(item, diff_hash=row.diff_hash if rsd else ""))
     return tuple(items), tuple(refused)
 
 

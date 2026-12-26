@@ -95,6 +95,8 @@ _DLQ_REFUSALS = frozenset(
         EnumEvalRefusal.UNKNOWN_TASK_SET,
         EnumEvalRefusal.SIZE_NOT_MEASURED,
         EnumEvalRefusal.CONFLICTING_ANSWER,
+        EnumEvalRefusal.RUN_MISMATCH,
+        EnumEvalRefusal.UNDECIDABLE_ANSWER,
     }
 )
 _TENANT_TABLE = "eval_item_scores"

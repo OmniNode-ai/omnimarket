@@ -104,6 +104,16 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_projection_eval_results/test_rsd_tries.py -q -n 0 --no-cov -k routing_unchanged
         cwd: .
+  - id: dod-omn28551-run-identity
+    description: >-
+      The run identity cases of the rsd tries test: a row of another run is refused, an answer without its trace digest is refused as undecidable, two diffs are two answers, one instant is one time, a repeat is one row and two ordinals are two.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1, AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_projection_eval_results/test_rsd_tries.py -q -n 0 --no-cov -k run_identity
+        cwd: .
   - id: dod-omn28551-integration-proof
     description: >-
       The eval-results and context-ROI projection tests pass on a lab worker at the pushed revision. It binds no criterion.

@@ -12,6 +12,12 @@ Expected table contents, written from the ticket before the code:
 | two answers, one item and ordinal (rsd) | 1, the first | the second | 0 |
 | the same two (weekly) | 1, the later | none | 1 per size label |
 | ten failed local rsd tries | 10; context_roi_scores 0 | none | 0 |
+| row of run A in the envelope of run A, then of run B | 1 | run_mismatch | 0 |
+| rows of runs A and B in the envelope of run A | 1, run A's | run_mismatch | 0 |
+| no trace digest | 0 | undecidable_answer | 0 |
+| one trace digest, two diffs, no call ids | 1, the first | conflicting_answer | 0 |
+| one instant written with two offsets | 1 | none | 0 |
+| ordinals 1 and 2 | 2 | none | 0 |
 
 The storage cases run over the in-memory store and through the real SQL (INTEGRATION_POSTGRES_*
 settings; the real-database cases skip without a reachable database).
@@ -22,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 from collections.abc import Callable
+from datetime import timedelta, timezone
 from typing import Any, cast
 
 import pytest
@@ -253,6 +260,110 @@ def test_two_answers_one_ordinal_the_later_weekly_one_wins() -> None:
     assert item.passed is False
     assert [o["refused"] for o in outcomes] == [[], []]
     assert not _dead_letters(published)
+
+
+def _enveloped(run_id: str, *rows: dict[str, Any]) -> dict[str, Any]:
+    """An event whose envelope names ``run_id`` whatever run its rows say."""
+    return _event(*rows) | {"run_id": run_id}
+
+
+def _reasons(outcomes: list[Any]) -> list[str]:
+    return [r["reason"] for o in outcomes for r in o["refused"]]
+
+
+def _offset(minutes: int, hours: int) -> str:
+    return at(minutes).astimezone(timezone(timedelta(hours=hours))).isoformat()
+
+
+#: (events sent, rows held, reasons refused): the run-identity cases, then the two that
+#: were right before them.
+IDENTITY_CASES: dict[str, tuple[list[dict[str, Any]], int, list[str]]] = {
+    "one_row_of_run_a_delivered_under_a_then_b": (
+        [
+            _enveloped("run-a", _rsd_row(run_id="run-a")),
+            _enveloped("run-b", _rsd_row(run_id="run-a")),
+        ],
+        1,
+        ["run_mismatch"],
+    ),
+    "rows_of_runs_a_and_b_under_one_envelope": (
+        [_enveloped("run-a", _rsd_row(run_id="run-a"), _rsd_row(run_id="run-b"))],
+        1,
+        ["run_mismatch"],
+    ),
+    "answers_without_call_ids_or_trace": (
+        [
+            _event(
+                _without(
+                    _without(_rsd_row(diff_hash=diff), "model_call_ids"),
+                    "trace_sha256",
+                )
+            )
+            for diff in ("a" * 64, "b" * 64)
+        ],
+        0,
+        ["undecidable_answer", "undecidable_answer"],
+    ),
+    "answers_without_call_ids_told_apart_by_their_diff": (
+        [
+            _event(_without(_rsd_row(diff_hash=diff), "model_call_ids"))
+            for diff in ("a" * 64, "b" * 64)
+        ],
+        1,
+        ["conflicting_answer"],
+    ),
+    "one_instant_written_with_two_offsets": (
+        [
+            _event(_rsd_row(scored_at=_offset(5, 2))),
+            _event(_rsd_row(scored_at=_offset(5, 0))),
+            _event(_rsd_row(scored_at=_offset(5, -7))),
+        ],
+        1,
+        [],
+    ),
+    "a_replay_gives_one_row": ([_event(_rsd_row())] * 2, 1, []),
+    "ordinals_one_and_two_give_two_rows": (
+        [_event(_rsd_row(try_ordinal=1)), _event(_rsd_row(try_ordinal=2))],
+        2,
+        [],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", IDENTITY_CASES)
+def test_run_identity_stored_once(case: str) -> None:
+    events, rows, reasons = IDENTITY_CASES[case]
+    store, outcomes, published = _feed(*events)
+
+    assert len(store.items) == rows
+    assert _reasons(outcomes) == reasons
+    assert len(_dead_letters(published)) == len(reasons)
+
+
+def test_a_row_of_another_run_is_refused_by_name_stored_once() -> None:
+    _, (outcome,), _ = _feed(_enveloped("run-a", _rsd_row(run_id="run-b")))
+
+    (refused,) = outcome["refused"]
+    assert "run-a" in refused["detail"]
+    assert "run-b" in refused["detail"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("case", IDENTITY_CASES)
+async def test_run_identity_stored_once_in_the_table(case: str) -> None:
+    events, rows, reasons = IDENTITY_CASES[case]
+    async with _migrated_schema() as (db, _admin):
+        writer, _ = await _postgres_writer(db)
+        outcomes = [
+            await deliver(writer, TOPIC_CODE_TRY, event, at(60 + n))
+            for n, event in enumerate(events)
+        ]
+        held = await db.execute(
+            "SELECT count(*) AS n FROM public.eval_item_scores", tenant=TENANT
+        )
+
+        assert held[0]["n"] == rows
+        assert _reasons(outcomes) == reasons
 
 
 async def _postgres_writer(db: Any) -> tuple[Any, list[tuple[str, bytes]]]:
