@@ -82,7 +82,7 @@ def _updates() -> str:
     """The row that says when onex looks for a new version, and which addresses it asks."""
     index, files = (
         urlsplit(service_endpoint_url(f"pypi.{name}")).hostname
-        for name in ("base_url", "files_url")
+        for name in ("base_url", "files_origin_url")
     )
     when = chosen(onex_root()) or "tell"
     asked = _say(f"privacy_updates_{when}", index=index, files=files)

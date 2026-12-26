@@ -147,7 +147,7 @@ def _page(options: argparse.Namespace) -> dict[str, Any]:
     request = urllib.request.Request(url, headers={"User-Agent": "onex"})
     for last in (False, False, True):
         try:
-            with urllib.request.urlopen(
+            with options.opener(
                 request, timeout=exact_parts.SILENCE, context=exact_parts.trusted()
             ) as answer:
                 return dict(json.loads(answer.read()))
@@ -186,7 +186,7 @@ def _release(options: argparse.Namespace, folder: Path) -> _Release:
             int(own["size"]),
             str(own["digests"]["sha256"]),
         )
-        load([itself], folder)
+        load([itself], folder, opener=options.opener)
         content = (folder / itself.file).read_bytes()
         told = read_list(io.BytesIO(content))
         if told is None or json.loads(told) == {}:
@@ -258,7 +258,7 @@ def _load(options: argparse.Namespace, missing: Sequence[Part], folder: Path) ->
             "-" if left is None else int(left + options.finish),
         )
 
-    load(missing, folder, told)
+    load(missing, folder, told, opener=options.opener)
 
 
 def _run(options: argparse.Namespace, command: list[str], env: dict[str, str]) -> int:
@@ -311,6 +311,8 @@ def _put_together(
 
 
 def load_command(options: argparse.Namespace) -> int:
+    """Have the parts of the release and put them together. options.opener opens an
+    address; the caller hands it in, as for exact_parts.load."""
     folder, tools = Path(options.home) / ".onex" / "parts", Path(options.live).parent
     try:
         release = _release(options, folder)

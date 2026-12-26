@@ -38,6 +38,7 @@ import os
 import re
 import shutil
 import time
+import urllib.request
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -660,6 +661,7 @@ def test_ac236_what_an_older_version_left_makes_room(
     code = onex_install_program.load_command(
         argparse.Namespace(
             uv="uv",
+            opener=urllib.request.urlopen,
             pages=f"{machine.index.url}/pypi",
             package="omninode-onex",
             version=NEW,

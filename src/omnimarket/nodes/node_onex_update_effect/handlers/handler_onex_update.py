@@ -34,6 +34,7 @@ import tempfile
 import threading
 import time
 import tomllib
+import urllib.request
 import zipfile
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
@@ -744,7 +745,14 @@ class HandlerOnexUpdate:
             raise OnexUpdateRefusedError(say("update_another_runs", now=plan.installed))
         began = time.monotonic()
         with self._in_words(plan, stop):
-            load(exact.missing, self.parts_folder, report.loading, stop=stop, **slowly)
+            load(
+                exact.missing,
+                self.parts_folder,
+                report.loading,
+                opener=urllib.request.urlopen,
+                stop=stop,
+                **slowly,
+            )
         took = time.monotonic() - began
         if rest and took >= _SPEED_AFTER and not ahead:
             keep(self._home / ".onex", speed=rest / took)

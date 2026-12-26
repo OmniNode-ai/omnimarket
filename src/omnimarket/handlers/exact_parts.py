@@ -311,12 +311,15 @@ def load(
     folder: Path,
     told: Callable[[int, int], None] | None = None,
     *,
+    opener: Callable[..., Any],
     stop: threading.Event | None = None,
     together: int = 8,
     speed: float | None = None,
 ) -> None:
     """Have every part in the folder, whole and checked. What is there is not loaded again.
 
+    opener opens an address. The caller hands it in (urllib.request.urlopen); this module has
+    none of its own.
     told hears five times a second how many bytes are there and how many there are in all.
     together is how many files arrive at the same time, speed the most bytes a second.
     Raises PartsError.
@@ -326,7 +329,7 @@ def load(
             raise PartsError("list", part.address)
     with in_use(folder):
         work = _Work(
-            sorted(parts, key=lambda part: -part.size), folder, speed, together
+            sorted(parts, key=lambda part: -part.size), folder, opener, speed, together
         )
         everything = sum(part.size for part in parts)
         hands = [
@@ -355,7 +358,12 @@ class _Work:
     """The parts that are still to come, for the threads that fetch them."""
 
     def __init__(
-        self, parts: list[Part], folder: Path, speed: float | None, together: int
+        self,
+        parts: list[Part],
+        folder: Path,
+        opener: Callable[..., Any],
+        speed: float | None,
+        together: int,
     ) -> None:
         self.failed: list[PartsError] = []
         #: Set when the load has ended, whatever the reason.
@@ -364,6 +372,7 @@ class _Work:
         self._next = iter(parts)
         self._turn = threading.Lock()
         self._folder = folder
+        self._opener = opener
         self._speed = speed / together if speed else None
         self._trusted = trusted()
         self._ready: set[Part] = set()
@@ -466,7 +475,7 @@ class _Work:
             part.address,
             headers={"User-Agent": "onex", "Accept-Encoding": "identity", **rest},
         )
-        return urllib.request.urlopen(request, timeout=SILENCE, context=self._trusted)
+        return self._opener(request, timeout=SILENCE, context=self._trusted)
 
     def _again(self, error: Exception, part: Part) -> None:
         """Wait a little for another try, or say why there is none."""

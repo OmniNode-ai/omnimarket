@@ -4,14 +4,16 @@
 
 The rendered installer writes this module and the ones it uses into its temporary folder and
 runs it there: ``load`` has the files of onex's list and puts the new onex together, ``place``
-puts it in the place of the installed one. Standard library only.
+puts it in the place of the installed one. The script hands ``main`` the way to open an
+address. Standard library only.
 """
 
 from __future__ import annotations
 
 import argparse
 import signal
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from typing import Any
 
 from omnimarket.handlers.onex_install_program import load_command, place_command
 
@@ -22,7 +24,7 @@ def _stop(number: int, _: object) -> None:
     raise KeyboardInterrupt
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(opener: Callable[..., Any], argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="onex installer")
     commands = parser.add_subparsers(required=True)
     loading = commands.add_parser("load")
@@ -34,7 +36,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     loading.add_argument("--all", action="store_true")
     for name in ("seconds", "over", "after", "finish"):
         loading.add_argument(f"--{name}", type=float, required=True)
-    loading.set_defaults(run=load_command)
+    loading.set_defaults(run=load_command, opener=opener)
     placing = commands.add_parser("place")
     for name in ("new", "live", "launchers", "home"):
         placing.add_argument(f"--{name}", required=True)

@@ -2215,10 +2215,10 @@ EOF
 # ---------------------------------------------------------------- the list of parts
 
 # Runs the Python program that the script carries.
-PROGRAM_START='import sys
+PROGRAM_START='import sys, urllib.request
 sys.path.insert(0, sys.argv.pop(1))
 from omnimarket.nodes.node_onex_installer_render_compute.runtime_onex_install_program import main
-sys.exit(main())'
+sys.exit(main(urllib.request.urlopen))'
 
 # The Python of the version onex runs on, brought by uv when there is none.
 find_python() {

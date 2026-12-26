@@ -30,6 +30,7 @@ listed before the code:
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
@@ -39,6 +40,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -51,7 +53,6 @@ from omnimarket.handlers.exact_parts import (
     PartsError,
     clear,
     listed,
-    load,
 )
 from tests.e2e.slow_package_index import PackageIndex
 
@@ -59,16 +60,23 @@ pytestmark = [pytest.mark.e2e, pytest.mark.timeout(120)]
 
 LARGE, SMALL = 1_600_000, 40_000
 
+#: The load with the way to open an address that onex and its installer hand in.
+load = functools.partial(exact_parts.load, opener=urllib.request.urlopen)
+
 #: A load in a program of its own, for the tests that kill it or run two of them.
 _LOAD = """
-import json, resource, signal, sys
+import json, resource, signal, sys, urllib.request
 from pathlib import Path
 from omnimarket.handlers.exact_parts import Part, PartsError, load
 signal.signal(signal.SIGINT, signal.default_int_handler)  # a test run may ignore it
 if len(sys.argv) > 3:
     resource.setrlimit(resource.RLIMIT_FSIZE, (int(sys.argv[3]), int(sys.argv[3])))
 try:
-    load([Part(*row) for row in json.loads(sys.argv[1])], Path(sys.argv[2]))
+    load(
+        [Part(*row) for row in json.loads(sys.argv[1])],
+        Path(sys.argv[2]),
+        opener=urllib.request.urlopen,
+    )
 except PartsError as error:
     print(error.kind)
 """
