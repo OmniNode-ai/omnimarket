@@ -18,7 +18,8 @@ description: >-
   reported in the result and tried again on the next tick; nothing is raised. The unit's worker supervisor also raises one alarm row for a
   worker unconfigured (exit 78) for more than one hour, and one recovery row when it is served. A declared schedule
   whose two newest closed runs did not complete raises one alarm row naming it (reason run-not-completed), and one
-  recovery row when a run completes.
+  recovery row when a run completes. Each new episode and its recovery are also published once as a request to
+  node_lab_alarm_deliver_effect, which posts them to the lab alert channel.
 input_model:
   name: ModelTemporalHealthAlarmRequest
   module: omnimarket.nodes.node_temporal_health_alarm_effect.models.model_temporal_health_alarm
@@ -73,6 +74,7 @@ descriptor:
   - runs the temporal CLI against the declared address
   - appends an alarm or recovery row to the rolling work ledger
   - writes the open episode to its state directory
+  - publishes an alert-channel delivery request for a new and for a recovered episode
 metadata:
   ticket: OMN-24900
   transport_type: local
@@ -94,6 +96,9 @@ config:
   namespace: default
   task_queue: run-engine
   cli_timeout_s: 20
+  # The bus lane of the alert-channel requests (node_lab_alarm_deliver_effect consumes them there) and the bound of one.
+  notice_bus_lane: dev
+  notice_timeout_s: 20
   # The schedule ids the node contracts declare; the closed runs of each are read on every tick. A test refuses a
   # contract schedule_id that is missing here.
   schedules:

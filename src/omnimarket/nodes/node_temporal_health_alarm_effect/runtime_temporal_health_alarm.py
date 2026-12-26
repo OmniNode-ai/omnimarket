@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT
 """The tick of the Temporal health alarm: read the facts, run the handler, print one JSON result line.
 
+Each new or recovered episode is published as a request to the lab alarm's delivery, on the bus lane the contract names.
+
 Run by its registry_module_tick unit (``node_host_installer_registry_units``), every 60 s. ``--probe`` validates the
 contract settings and returns without a read, a row or a write. Rows are appended over the bus by the append command
 the unit's environment names, the ledger writer every host uses; this module never names the ledger file.
@@ -10,23 +12,35 @@ the unit's environment names, the ledger writer every host uses; this module nev
 from __future__ import annotations
 
 import argparse
+import asyncio
+import contextlib
 import json
 import os
 import shlex
 import socket
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
 import yaml
+from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 
+from omnimarket.delegated_test_loop.lab_run_bus import (
+    ProtocolLabRunBus,
+    event_type_for,
+)
+from omnimarket.delegated_test_loop.lane_bus import open_lab_run_bus
+from omnimarket.handlers.bus_binding.select import positional_opener
+from omnimarket.models.lab_alarm_delivery import ModelLabAlarmDeliveryRequest
+from omnimarket.nodes.contract_topics import lab_alarm_delivery_requested_topic
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     CommandLedgerAppender,
 )
 from omnimarket.nodes.node_temporal_health_alarm_effect.handlers.handler_temporal_health_alarm import (
     Appender,
     HandlerTemporalHealthAlarm,
+    Notifier,
 )
 from omnimarket.nodes.node_temporal_health_alarm_effect.handlers.temporal_cli_reader import (
     read_facts,
@@ -82,12 +96,50 @@ def ledger_appender(
     return append
 
 
+def bus_notifier(
+    settings: ModelTemporalHealthSettings,
+    *,
+    registry_root: Path | None,
+    opener: Callable[
+        ..., contextlib.AbstractAsyncContextManager[ProtocolLabRunBus]
+    ] = open_lab_run_bus,
+) -> Notifier | None:
+    """Publish each delivery request on the contract's bus lane; None when no lane or time bound is declared."""
+    lane, timeout_s = settings.notice_bus_lane, settings.notice_timeout_s
+    if not lane or timeout_s is None:
+        return None
+    topic = lab_alarm_delivery_requested_topic()
+    open_bus = positional_opener(opener)
+
+    async def send(request: ModelLabAlarmDeliveryRequest) -> None:
+        envelope = ModelEventEnvelope[dict[str, object]](
+            payload=request.model_dump(mode="json"),
+            correlation_id=uuid5(NAMESPACE_URL, request.correlation_id),
+            event_type=event_type_for(topic),
+        )
+        async with open_bus("kafka", lane, None, registry_root) as bus:
+            await bus.publish(
+                topic,
+                request.correlation_id.encode("utf-8"),
+                envelope.model_dump_json().encode("utf-8"),
+            )
+
+    def notify(request: ModelLabAlarmDeliveryRequest) -> str:
+        try:
+            asyncio.run(asyncio.wait_for(send(request), timeout_s))
+        except Exception as exc:  # a notice informs; the tick never fails on it
+            return f"publish {topic}: {type(exc).__name__}: {str(exc)[:160]}"
+        return ""
+
+    return notify
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="node_temporal_health_alarm_effect")
     parser.add_argument("--probe", action="store_true")
     parser.add_argument("--state-dir", default="")
     # The registry_module_tick unit passes --omni-home with --state-dir; the tick reads the registry root from it.
-    parser.add_argument("--omni-home", default="")
+    parser.add_argument("--omni-home", dest="registry_root", default="")
     parser.add_argument("--host", default="")
     args = parser.parse_args(argv)
     environ = dict(os.environ)
@@ -104,7 +156,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     host = args.host or environ.get("ONEX_HOST_NAME", "") or socket.gethostname()
     handler = HandlerTemporalHealthAlarm(
-        settings=settings, append=ledger_appender(environ)
+        settings=settings,
+        append=ledger_appender(environ),
+        notify=bus_notifier(
+            settings,
+            registry_root=Path(args.registry_root) if args.registry_root else None,
+        ),
     )
     result = handler.handle(
         ModelTemporalHealthAlarmRequest(
