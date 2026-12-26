@@ -34,6 +34,8 @@ class ModelTemporalHealthFacts(BaseModel):
     detail: str = ""
     schedule_runs: tuple[ModelScheduleRuns, ...] = ()
     unread_schedules: tuple[str, ...] = ()
+    # None: not read (no command declared, or the command could not reach the environment).
+    environment_imports: bool | None = None
 
 
 class ModelTemporalHealthSettings(BaseModel):
@@ -53,6 +55,8 @@ class ModelTemporalHealthSettings(BaseModel):
     namespace: str = "default"
     task_queue: str = ""
     cli_timeout_s: float = Field(default=20.0, gt=0)
+    # The argv that imports in the watched shared environment; empty reads nothing.
+    environment_import_command: tuple[str, ...] = ()
     schedules: tuple[str, ...] = ()
     # The bus lane the alert-channel requests are published on; empty sends none. The value is the contract's.
     notice_bus_lane: str = ""

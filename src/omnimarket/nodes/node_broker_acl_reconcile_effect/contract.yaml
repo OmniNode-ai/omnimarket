@@ -14,6 +14,19 @@ broker_acl_reconcile:
   reconcile_command_env: ONEX_ACL_RECONCILE_COMMAND
   ssh_target_env: ONEX_LAB_BROKER_SSH_TARGET
   timeout_seconds: 300
+  # OMN-24005 AC6: the login of the read-only check (runtime_broker_acl_read_check_tick),
+  # by name only, in an env file of the host that runs it. The login needs exactly one row,
+  # ALLOW CLUSTER LITERAL kafka-cluster DESCRIBE, declared for it in a scoped overlay broker_acls_<name>. It must hold
+  # no CLUSTER ALTER, which would let it grant itself any topic. This contract creates no login and holds no value;
+  # until the three names are set the check reads as unread.
+  network_read:
+    env_file: "~/.omnibase/.env"
+    bootstrap_name: KAFKA_ACL_READ_BOOTSTRAP_SERVERS
+    username_name: KAFKA_ACL_READ_SASL_USERNAME
+    password_name: KAFKA_ACL_READ_SASL_PASSWORD
+    security_protocol: SASL_PLAINTEXT
+    sasl_mechanism: SCRAM-SHA-256
+    request_timeout_seconds: 30
   # The overlay scope naming which login runs which node (node_broker_acl_overlay_render_compute derives its rows from
   # the contracts' topics). Absent overlay: nothing is derived and only declared rows apply.
   derive_principals_scope: broker_acl_principals
@@ -146,6 +159,7 @@ runtime_dispatch:
   # OMN-24005: on the broker host, the host timer of node_host_installer_registry_units runs runtime_broker_acl_check_tick.
   # It is the apply: it creates each missing declared or derived row, reads the broker back, names each row still
   # missing and exits non-zero when one is or the broker is unread, which fails the unit. It never removes a row.
+  # The unit broker-acl-read-check-systemd runs runtime_broker_acl_read_check_tick, read-only over the network.
   host_unit:
     unit: broker-acl-check-systemd
   # OMN-26490: a person or a lane runs the reconcile when broker rows change, dry run first.

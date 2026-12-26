@@ -61,6 +61,8 @@ ENV_OVERRIDES = {
     "ONEX_TEMPORAL_NAMESPACE": "namespace",
     "ONEX_TEMPORAL_TASK_QUEUE": "task_queue",
 }
+# The same, for the one key that is an argv: split as a shell would, run without one.
+ENVIRONMENT_IMPORT_COMMAND_ENV = "ONEX_TEMPORAL_ENVIRONMENT_IMPORT_COMMAND"
 
 
 def load_settings(environ: Mapping[str, str]) -> ModelTemporalHealthSettings:
@@ -69,6 +71,10 @@ def load_settings(environ: Mapping[str, str]) -> ModelTemporalHealthSettings:
     for name, key in ENV_OVERRIDES.items():
         if environ.get(name):
             config[key] = environ[name]
+    if environ.get(ENVIRONMENT_IMPORT_COMMAND_ENV):
+        config["environment_import_command"] = shlex.split(
+            environ[ENVIRONMENT_IMPORT_COMMAND_ENV]
+        )
     return ModelTemporalHealthSettings.model_validate(config)
 
 

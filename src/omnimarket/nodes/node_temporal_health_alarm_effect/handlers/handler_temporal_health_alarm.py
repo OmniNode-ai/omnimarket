@@ -53,6 +53,7 @@ EPISODE_FILE = "episode.json"
 SCHEDULE_EPISODES_FILE = "schedule_episodes.json"
 NOTICES_FILE = "notices.json"
 RUN_NOT_COMPLETED = "run-not-completed"
+ENVIRONMENT_DOES_NOT_IMPORT = "environment-does-not-import"
 
 # An appender takes one row and returns an error text, or "" when the row was appended.
 Appender = Callable[[str], str]
@@ -67,7 +68,7 @@ def _stamp(moment: datetime) -> str:
 def evaluate(
     facts: ModelTemporalHealthFacts, settings: ModelTemporalHealthSettings
 ) -> tuple[str, ...]:
-    """The reasons the reading is unhealthy, in a fixed order; empty when all three facts hold."""
+    """The reasons the reading is unhealthy, in a fixed order; empty when every fact read holds."""
     reasons: list[str] = []
     if not facts.server_answers:
         reasons.append("server-down")
@@ -79,6 +80,8 @@ def evaluate(
         age_s = (facts.read_at - facts.newest_poll_at).total_seconds()
         if age_s >= settings.poll_stale_after_s:
             reasons.append("no-task-polled")
+    if facts.environment_imports is False:
+        reasons.append(ENVIRONMENT_DOES_NOT_IMPORT)
     return tuple(reasons)
 
 
@@ -136,6 +139,16 @@ def build_recovery_row(
         f"Temporal on {request.host} is healthy again: the server answers and a worker polled at {newest}",
     ]
     return " | ".join(cells)
+
+
+def _episode_reasons(state_dir: Path) -> tuple[str, ...]:
+    """The reasons the open episode was opened for; empty when there is no readable episode."""
+    try:
+        data = json.loads((state_dir / EPISODE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ()
+    reasons = data.get("reasons") if isinstance(data, dict) else None
+    return tuple(str(r) for r in reasons) if isinstance(reasons, list) else ()
 
 
 def _read_episode(state_dir: Path) -> str:
@@ -281,6 +294,7 @@ class HandlerTemporalHealthAlarm:
     def handle(
         self, request: ModelTemporalHealthAlarmRequest
     ) -> ModelTemporalHealthAlarmResult:
+        request = self._hold_unread_environment(request)
         server = self._handle_server(request)
         rows, failing = self._handle_schedules(request)
         reasons = (*server.reasons, RUN_NOT_COMPLETED) if failing else server.reasons
@@ -293,6 +307,19 @@ class HandlerTemporalHealthAlarm:
                 "notices": self._handle_notices(request),
             }
         )
+
+    def _hold_unread_environment(
+        self, request: ModelTemporalHealthAlarmRequest
+    ) -> ModelTemporalHealthAlarmRequest:
+        """An unread import does not end an episode that was opened because the import failed."""
+        if (
+            request.facts.environment_imports is not None
+            or not self._settings.environment_import_command
+            or ENVIRONMENT_DOES_NOT_IMPORT not in _episode_reasons(request.state_dir)
+        ):
+            return request
+        facts = request.facts.model_copy(update={"environment_imports": False})
+        return request.model_copy(update={"facts": facts})
 
     def _handle_notices(
         self, request: ModelTemporalHealthAlarmRequest

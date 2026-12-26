@@ -13,8 +13,9 @@ contract_version: {major: 1, minor: 0, patch: 0}
 node_version: "1.0.0"
 description: >-
   Reads three facts of the self-hosted Temporal server on a lab host: the server answers, a worker is polling its task
-  queue, and the newest workflow task poll is under poll_stale_after_s (600 s) old. When any is false it appends one
-  alarm row per episode, and when all three hold again it appends one recovery row. A row that cannot be appended is
+  queue, and the newest workflow task poll is under poll_stale_after_s (600 s) old. Where the unit declares the
+  command, it also reads whether the watched shared worker environment imports. When any fact is false it appends one
+  alarm row per episode, and when all hold again it appends one recovery row. A row that cannot be appended is
   reported in the result and tried again on the next tick; nothing is raised. The unit's worker supervisor also raises one alarm row for a
   worker unconfigured (exit 78) for more than one hour, and one recovery row when it is served. A declared schedule
   whose two newest closed runs did not complete raises one alarm row naming it (reason run-not-completed), and one
@@ -72,6 +73,7 @@ descriptor:
   timeout_ms: 60000
   side_effects:
   - runs the temporal CLI against the declared address
+  - runs the declared import command against the watched environment
   - appends an alarm or recovery row to the rolling work ledger
   - writes the open episode to its state directory
   - publishes an alert-channel delivery request for a new and for a recovered episode
@@ -96,6 +98,10 @@ config:
   namespace: default
   task_queue: run-engine
   cli_timeout_s: 20
+  # The argv that imports in the watched host's shared worker environment, run on every tick under cli_timeout_s;
+  # ONEX_TEMPORAL_ENVIRONMENT_IMPORT_COMMAND in the unit's environment sets it. Empty reads nothing. An exit other
+  # than 0, 124 (timeout) or 255 (a remote shell that could not connect) is environment-does-not-import.
+  environment_import_command: []
   # The bus lane of the alert-channel requests (node_lab_alarm_deliver_effect consumes them there) and the bound of one.
   notice_bus_lane: dev
   notice_timeout_s: 20
