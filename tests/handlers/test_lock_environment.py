@@ -28,8 +28,13 @@ UV = shutil.which("uv") or "uv"
 
 
 def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
-    environ = scrub_git_location_env(os.environ)
-    environ.pop("VIRTUAL_ENV", None)
+    # A caller's UV_NO_SYNC or UV_PROJECT_ENVIRONMENT would change what ``uv run`` does here.
+    environ = {
+        name: value
+        for name, value in scrub_git_location_env(os.environ).items()
+        if name != "VIRTUAL_ENV"
+        and (not name.startswith("UV_") or name == "UV_CACHE_DIR")
+    }
     environ["UV_OFFLINE"] = "1"
     return subprocess.run(
         argv, capture_output=True, text=True, env=environ, check=False
