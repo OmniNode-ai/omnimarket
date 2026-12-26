@@ -1317,27 +1317,37 @@ def test_clone_verdict_when_the_branch_advances_after_the_delegate(
 
 
 @pytest.mark.parametrize(
-    ("ahead", "verdict"),
-    [(False, "ALREADY_AT_TARGET"), (True, "DID_NOT_MOVE")],
-    ids=["already-on-delegate-tip", "ahead-of-delegate-tip"],
+    ("ahead", "delegate_step", "verdict"),
+    [
+        (0, "status --short", "ALREADY_AT_TARGET"),
+        (1, "status --short", "DID_NOT_MOVE"),
+        (2, "reset -q --hard HEAD~1", "DID_NOT_MOVE"),
+    ],
+    ids=["already-on-delegate-tip", "ahead-of-delegate-tip", "moved-back"],
 )
 def test_clone_the_delegate_left_alone_when_the_branch_advances_after_it(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    ahead: bool,
+    ahead: int,
+    delegate_step: str,
     verdict: str,
 ) -> None:
     root = setup_workspace(tmp_path, monkeypatch, behind=False)
     seed = tmp_path / "seed"
     if ahead:
-        # A commit the clones hold and origin gets only with the later merge.
-        run_git(seed, "commit", "-q", "--allow-empty", "-m", "ahead")
+        # Commits the clones hold and origin gets only with the later merge.
+        for index in range(ahead):
+            run_git(seed, "commit", "-q", "--allow-empty", "-m", f"ahead {index}")
         for repo in ("omnibase_infra", "omnimarket"):
             run_git(root / repo, "fetch", "-q", str(seed), "dev")
             run_git(root / repo, "reset", "-q", "--hard", "FETCH_HEAD")
     (
         root / "omnibase_infra/scripts/runtime_build/reconcile_deploy_clones.sh"
-    ).write_text(advance_after_delegate(seed))
+    ).write_text(
+        "for repo in omnibase_infra omnimarket; do\n"
+        f'git -C "$OMNI_HOME/$repo" {delegate_step}\n'
+        "done\n" + advance_after_delegate(seed)
+    )
 
     result = handler(RecordingEvaluator(), RecordingPublisher()).handle(command(root))
 
