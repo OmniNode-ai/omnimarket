@@ -1,6 +1,10 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Read the rows of a Concord store (the vendor's SQLite file) without ever writing to it."""
+"""Read the rows of a Concord store (the vendor's SQLite file) without changing them.
+
+The store is opened through the shared read boundary: every statement that would change it is refused, and a
+journal left by a writer that was killed is rolled back so the store stays readable.
+"""
 
 from __future__ import annotations
 
@@ -11,6 +15,8 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
+
+from omnimarket.handlers.adapter_sqlite_existing_read import connect_existing_for_read
 
 # The store's tables that hold work and messages. The first two are required; the rest are read when the store's
 # schema has them.
@@ -46,10 +52,10 @@ class ConcordStoreReader:
     def _open(self) -> Iterator[sqlite3.Connection]:
         if not self._path.is_file():
             raise ConcordStoreError(f"no store file at {self._path}")
-        uri = f"{self._path.resolve().as_uri()}?mode=ro"
         try:
-            with closing(sqlite3.connect(uri, uri=True)) as db:
-                db.row_factory = sqlite3.Row
+            with closing(
+                connect_existing_for_read(self._path, row_factory=sqlite3.Row)
+            ) as db:
                 db.execute("BEGIN")
                 yield db
         except sqlite3.Error as exc:

@@ -29,6 +29,7 @@ from omnimarket.nodes.node_concord_row_publish_effect.models.model_concord_row_p
     ModelConcordRowPublishResult,
 )
 from omnimarket.nodes.node_concord_row_publish_effect.runtime_concord_row_publish import (
+    BusRowPublisher,
     main,
     topic_from_contract,
 )
@@ -213,6 +214,19 @@ async def test_the_store_is_read_only_and_never_created(
     assert not missing.exists()
 
 
+async def test_a_record_cut_short_in_the_position_file_is_published_again(
+    store: Path, tmp_path: Path
+) -> None:
+    position = tmp_path / "position.db"
+    await _pass(store, position, InMemoryRowPublisher())
+    # A crash part way through the last record.
+    position.write_bytes(position.read_bytes()[:-5])
+
+    again = InMemoryRowPublisher()
+    assert (await _pass(store, position, again)).published == 1
+    assert (await _pass(store, position, InMemoryRowPublisher())).published == 0
+
+
 class _SettingsStore:
     """The settings store as the runtime reads it: the current record of one overlay id."""
 
@@ -274,3 +288,28 @@ def test_the_topic_is_the_one_the_contract_declares() -> None:
         .read_text(encoding="utf-8")
     )
     assert [topic_from_contract()] == contract["event_bus"]["publish_topics"]
+
+
+async def test_each_row_is_sent_on_the_row_observed_topic(
+    store: Path, tmp_path: Path
+) -> None:
+    class _Bus:
+        def __init__(self) -> None:
+            self.sent: list[tuple[str, bytes]] = []
+
+        async def publish(self, topic: str, key: bytes, value: bytes) -> None:
+            self.sent.append((topic, key))
+
+    bus = _Bus()
+    handler = HandlerConcordRowPublish(
+        reader=ConcordStoreReader(store),
+        position=ReadPositionStore(tmp_path / "position.db"),
+        publisher=BusRowPublisher(bus, topic_from_contract()),
+    )
+    await handler.handle(ModelConcordRowPublishRequest(store_id="recorded"))
+
+    assert len(bus.sent) == RECORDED_ROWS
+    assert {topic for topic, _ in bus.sent} == {
+        "onex.evt.omnimarket.concord-row-observed.v1"
+    }
+    assert len({key for _, key in bus.sent}) == RECORDED_ROWS

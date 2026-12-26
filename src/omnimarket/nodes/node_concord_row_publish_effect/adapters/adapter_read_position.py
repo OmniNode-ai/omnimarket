@@ -8,43 +8,51 @@ in a migration and when a text key sorts below one already read.
 
 from __future__ import annotations
 
-import sqlite3
-from contextlib import closing
+import json
+import os
 from pathlib import Path
 
 
 class ReadPositionStore:
-    """One SQLite file of ``(store_id, table, row_key)``."""
+    """An append-only file of one JSON ``[store_id, table, row_key]`` record per line.
+
+    A record counts once its newline is on disk. A record cut short by a crash is ignored, so that row is
+    published again under the same event id.
+    """
 
     def __init__(self, path: Path) -> None:
         self._path = path
 
-    def _connect(self) -> sqlite3.Connection:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        db = sqlite3.connect(self._path)
-        db.execute(
-            "CREATE TABLE IF NOT EXISTS published (store_id TEXT NOT NULL, table_name TEXT NOT NULL,"
-            " row_key TEXT NOT NULL, PRIMARY KEY (store_id, table_name, row_key))"
-        )
-        return db
+    def _read(self) -> bytes:
+        try:
+            return self._path.read_bytes()
+        except FileNotFoundError:
+            return b""
 
     def seen(self, store_id: str) -> set[tuple[str, str]]:
-        with closing(self._connect()) as db:
-            return {
-                (table, key)
-                for table, key in db.execute(
-                    "SELECT table_name, row_key FROM published WHERE store_id = ?",
-                    (store_id,),
-                )
-            }
+        found: set[tuple[str, str]] = set()
+        # The piece after the last newline is empty or an unfinished record.
+        for line in self._read().split(b"\n")[:-1]:
+            try:
+                recorded_store, table, row_key = json.loads(line)
+            except ValueError:
+                continue
+            if recorded_store == store_id:
+                found.add((table, row_key))
+        return found
 
     def mark(self, store_id: str, table: str, row_key: str) -> None:
-        """Record one row, committed before the next is published."""
-        with closing(self._connect()) as db, db:
-            db.execute(
-                "INSERT OR IGNORE INTO published VALUES (?, ?, ?)",
-                (store_id, table, row_key),
-            )
+        """Record one row, on disk before the next is published."""
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        record = json.dumps([store_id, table, row_key]).encode("utf-8") + b"\n"
+        with self._path.open("a+b") as handle:
+            if handle.tell():
+                handle.seek(-1, os.SEEK_END)
+                if handle.read(1) != b"\n":
+                    record = b"\n" + record
+            handle.write(record)
+            handle.flush()
+            os.fsync(handle.fileno())
 
 
 __all__ = ["ReadPositionStore"]

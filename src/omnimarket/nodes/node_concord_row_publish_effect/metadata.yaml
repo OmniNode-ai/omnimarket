@@ -18,6 +18,7 @@ capabilities:
 dependencies:
   - "omnibase_core>=0.39.0"
   - "omnibase_infra"
+  - "omnibase-spi>=0.23.15,<0.24.0"
   - "pyyaml>=6.0"
   - "pydantic>=2.0"
 tags: [effect, concord, capture]
