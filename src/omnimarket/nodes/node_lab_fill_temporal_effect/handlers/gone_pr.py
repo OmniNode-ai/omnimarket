@@ -63,6 +63,16 @@ def named_prs(pr_cell: str, brief: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(named))
 
 
+#: The brief cell of a second lane, which accepts a change another lane wrote. Only a whole line of its own declares it,
+#: so a brief that quotes the cell in a sentence declares nothing (OMN-24049).
+_SECOND_LANE = re.compile(r"(?m)^[ \t]*second-lane-pr=([\w.-]+#\d+)[ \t]*$")
+
+
+def second_lane_prs(brief: str) -> tuple[str, ...]:
+    """The pull requests a brief declares itself the second lane for."""
+    return tuple(dict.fromkeys(_SECOND_LANE.findall(brief)))
+
+
 def first_gone(prs: Sequence[str], reader: GonePrReader) -> ModelGonePr | None:
     for pr in prs:
         gone = reader(pr)
