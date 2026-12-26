@@ -59,6 +59,10 @@ runtime_dispatch:
   terminal_events:
     success: "onex.evt.omnimarket.pr-landing-ledger-facts-completed.v1"
     failure: "onex.evt.omnimarket.pr-landing-ledger-facts-failed.v1"
+  # Nothing publishes the command yet; these run the derivation in process.
+  callers:
+    - path: src/omnimarket/nodes/node_pr_landing_orchestrator/orchestration/gate_facts_reader.py
+    - path: src/omnimarket/nodes/node_review_gate_context_orchestrator/adapters/ledger_review_verdicts.py
 event_bus:
   subscribe_topics:
     - "onex.cmd.omnimarket.pr-landing-ledger-facts-requested.v1"
