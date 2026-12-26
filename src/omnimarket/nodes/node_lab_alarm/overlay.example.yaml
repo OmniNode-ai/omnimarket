@@ -199,6 +199,17 @@ failed_jobs:
   # CronJobs that must keep succeeding, such as a backup (OMN-28167): no success newer than max_age_seconds is an ALARM.
   required_successes:
     - {namespace: example-lab-namespace, cronjob: example-datastore-backup, max_age_seconds: 93600}
+  # Backup coverage judged from the databases (OMN-28167). Every running database workload of these namespaces, and every
+  # outside database, needs one entry: the required job that backs it up (<namespace>/<cronjob> of required_successes) or
+  # an exempt_reason. An unmapped one, or a list that cannot be read, is an ALARM. Without this block only the named
+  # CronJobs above are read.
+  backup_coverage:
+    namespaces: [example-lab-namespace]
+    outside_databases: [example-cluster-datastore]
+    coverage:
+      - {database: example-lab-namespace/example-db, job: example-lab-namespace/example-datastore-backup}
+      - {database: example-lab-namespace/example-cache, exempt_reason: a cache rebuilt from the database}
+      - {database: example-cluster-datastore, job: example-lab-namespace/example-datastore-backup}
 # The db-standby condition (OMN-28366) has no block here: its login and every limit are the settings store's record
 # node_lab_alarm_db_standby (onex settings set node_lab_alarm_db_standby standby '<whole document>'), so no file holds a
 # limit. Only its schedule is declared, under condition_schedules.

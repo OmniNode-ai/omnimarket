@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 import shlex
 import subprocess
 from collections.abc import Mapping, Sequence
@@ -21,11 +22,17 @@ class InMemoryJobReader:
         documents: Mapping[str, str] | None = None,
         unreadable: Mapping[str, str] | None = None,
         cronjobs: Mapping[str, str] | None = None,
+        namespaces: Sequence[str] | None = None,
+        workloads: Mapping[str, str] | None = None,
     ) -> None:
         self.documents = dict(documents or {})
         #: ``<namespace>/<name>`` to its document; a CronJob not named here does not exist.
         self.cronjobs = dict(cronjobs or {})
         self.unreadable = dict(unreadable or {})
+        #: The cluster's namespace names; None when the list cannot be read.
+        self.namespaces = None if namespaces is None else tuple(namespaces)
+        #: Namespace to its workload list document.
+        self.workloads = dict(workloads or {})
         self.calls: list[str] = []
 
     def read(self, namespace: str, timeout: float) -> str:
@@ -40,6 +47,20 @@ class InMemoryJobReader:
         if namespace in self.unreadable:
             raise JobsUnreadableError(self.unreadable[namespace])
         return self.cronjobs.get(f"{namespace}/{cronjob}", "")
+
+    def read_namespaces(self, timeout: float) -> str:
+        if self.namespaces is None:
+            raise JobsUnreadableError("the fixture lists no namespaces")
+        return json.dumps(
+            {"items": [{"metadata": {"name": name}} for name in self.namespaces]}
+        )
+
+    def read_workloads(self, namespace: str, timeout: float) -> str:
+        if namespace in self.unreadable:
+            raise JobsUnreadableError(self.unreadable[namespace])
+        if namespace not in self.workloads:
+            raise JobsUnreadableError(f"{namespace} has no fixture workload list")
+        return self.workloads[namespace]
 
 
 class SshKubectlJobReader:
@@ -75,6 +96,15 @@ class SshKubectlJobReader:
             f"kubectl get cronjob {cronjob} -n {namespace}",
             timeout,
         ).strip()
+
+    def read_namespaces(self, timeout: float) -> str:
+        args = ["get", "namespaces", "-o", "json"]
+        return self._run(args, "kubectl get namespaces", timeout)
+
+    def read_workloads(self, namespace: str, timeout: float) -> str:
+        kinds = "deployments,statefulsets,daemonsets"
+        args = ["get", kinds, "-n", namespace, "-o", "json"]
+        return self._run(args, f"kubectl get workloads -n {namespace}", timeout)
 
     def _run(self, args: Sequence[str], label: str, timeout: float) -> str:
         try:

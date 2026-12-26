@@ -115,6 +115,10 @@ description: >
   INDETERMINATE when a namespace cannot be read or an answer is not a Job list, which dominates an alarm found in the others.
   It also reads each CronJob of the overlay's required_successes (OMN-28167), such as a backup: ALARM when the CronJob does
   not exist or has had no successful run within its max_age_seconds, counted from its creation when it never succeeded.
+  With the overlay's backup_coverage block it judges coverage from the databases too: every running Deployment, StatefulSet or
+  DaemonSet of a declared namespace that runs one of backup_coverage_bounds.database_images, and every declared outside
+  database, must map to one of required_successes or to an exemption with a reason. An unmapped database, and a namespace or
+  workload list that cannot be read, is ALARM under backup-coverage/<subject>, even when a Job read failed in the same run.
 
   The k3s-datastore condition (HandlerK3sDatastore, verb k3s-datastore, OMN-28167) reads the lab cluster server's
   compaction lines (journalctl) and database file size (stat) through the overlay's argv prefix. It is ALARM when the newest
@@ -670,6 +674,10 @@ lab_proof_surface:
 # Bounds (RULING 2026-12-21T12:03:22Z, OMN-28228): a value lives here; the code holds no default of its own.
 k3s_datastore_bounds:
   detail_limit: 300
+
+# The image names (registry, path, tag and digest dropped) that make a workload a database for backup coverage (OMN-28167).
+backup_coverage_bounds:
+  database_images: [postgres, postgresql, pgvector, timescaledb, mysql, mariadb, mongo, valkey, redis, clickhouse-server, qdrant, memgraph, neo4j, falkordb, etcd]
 
 # The topic and serving node the delegation-consumer-live condition watches, and the bound on one broker read
 # (OMN-27589). The code holds no default of its own.

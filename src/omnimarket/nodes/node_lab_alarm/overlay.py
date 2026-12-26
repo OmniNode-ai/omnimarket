@@ -249,6 +249,39 @@ class ModelRequiredSuccess(BaseModel):
     max_age_seconds: float = Field(gt=0)
 
 
+class ModelBackupCoverageEntry(BaseModel):
+    """What covers one database (OMN-28167): a required backup job, or a named exemption with its reason."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", str_strip_whitespace=True)
+
+    #: ``<namespace>/<workload>``, or the name of one of the declared outside databases.
+    database: str = Field(min_length=1)
+    #: ``<namespace>/<cronjob>`` of an entry of required_successes.
+    job: str = ""
+    #: Why this database needs no backup job.
+    exempt_reason: str = ""
+
+    @model_validator(mode="after")
+    def _job_or_reason(self) -> ModelBackupCoverageEntry:
+        if bool(self.job) == bool(self.exempt_reason):
+            raise ValueError(
+                f"{self.database}: declare exactly one of job or exempt_reason"
+            )
+        return self
+
+
+class ModelBackupCoverageSettings(BaseModel):
+    """Which databases must be covered by a backup (OMN-28167); none is assumed."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: Every database workload running in these namespaces must have a coverage entry.
+    namespaces: tuple[str, ...] = Field(min_length=1)
+    #: Databases that are no workload of those namespaces; each must have a coverage entry too.
+    outside_databases: tuple[str, ...] = ()
+    coverage: tuple[ModelBackupCoverageEntry, ...] = ()
+
+
 class ModelFailedJobsSettings(BaseModel):
     """The failed-jobs condition (OMN-28033): which lab Kubernetes namespaces, reached how, and how far back a failure counts."""
 
@@ -264,6 +297,8 @@ class ModelFailedJobsSettings(BaseModel):
     timeout_seconds: float = Field(gt=0)
     #: The CronJobs whose missing success is an ALARM; none is assumed.
     required_successes: tuple[ModelRequiredSuccess, ...] = ()
+    #: Judge coverage from the databases that run; absent, only the named CronJobs are read.
+    backup_coverage: ModelBackupCoverageSettings | None = None
 
 
 class ModelK3sDatastoreSettings(BaseModel):
@@ -829,6 +864,8 @@ __all__ = [
     "SCHEDULABLE_VERBS",
     "ModelAlarmBackend",
     "ModelAlarmDeliveryWiring",
+    "ModelBackupCoverageEntry",
+    "ModelBackupCoverageSettings",
     "ModelBrokerListenerSettings",
     "ModelClusterApiSettings",
     "ModelConditionPersistence",
