@@ -45,6 +45,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
     handler_llm_delegation_call as effect,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.claude_credit_guard import (
+    ClaudeCreditGuard,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.credential_failover import (
     slot_receipt_fields,
 )
@@ -88,6 +91,15 @@ def _document() -> dict[str, Any]:
             ]
         },
     }
+
+
+@pytest.fixture(autouse=True)
+def _limit_admits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The spend limit has its own tests; here every call is within it, on the request's keys."""
+    monkeypatch.setattr(ClaudeCreditGuard, "run", lambda *args: args[2]())
+    monkeypatch.setattr(
+        ClaudeCreditGuard, "on_declared_accounts", lambda *args: args[1]
+    )
 
 
 @pytest.fixture

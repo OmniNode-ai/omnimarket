@@ -87,6 +87,7 @@ from omnimarket.nodes.node_test_selection_selector_compute.models.model_stage_re
 from omnimarket.nodes.node_test_selection_selector_compute.models.model_stage_receipt import (
     ModelMeasuredTargets,
     ModelReceiptComparison,
+    ModelReceiptPullRequestRuns,
     ModelStageReceipt,
     ModelStageReceiptValidationRequest,
     ModelStageReceiptValidationResult,
@@ -227,6 +228,17 @@ def _receipt_matching(recorded: ModelRecordedSet) -> ModelStageReceipt:
             merge_narrowed_share=result.merge_narrowed_share,
             test_seconds_per_merge=result.test_seconds_per_merge,
             ci_minutes_per_pr=result.ci_minutes_per_pr,
+        ),
+        pull_request_runs=ModelReceiptPullRequestRuns(
+            report_path="config/test_selection_time_saved_report.json",
+            narrowed_share=0.5,
+            runs_sample_size=2,
+            narrowed_sample_size=1,
+            full_sample_size=1,
+            narrowed_test_seconds_per_run=1.0,
+            full_test_seconds_per_run=2.0,
+            narrowed_ci_minutes_per_pr=1.0,
+            full_ci_minutes_per_pr=2.0,
         ),
     )
 
@@ -811,7 +823,12 @@ def test_stage_receipt_recomputed_stage_one_receipt_of_this_tree_passes_on_the_r
 def test_stage_receipt_recomputed_stage_one_figures_equal_what_the_comparison_computes() -> (
     None
 ):
-    assert _stage_one() == _receipt_matching(_recorded_set())
+    # The live pull request figures are no output of the comparison; test_selection_time_saved_report.py
+    # holds them to their own report.
+    computed = _receipt_matching(_recorded_set()).model_copy(
+        update={"pull_request_runs": _stage_one().pull_request_runs}
+    )
+    assert _stage_one() == computed
 
 
 def test_stage_receipt_recomputed_stage_one_never_reads_the_nightly_records() -> None:
