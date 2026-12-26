@@ -1747,6 +1747,17 @@ repos:
         require_serial: true
         stages: [pre-commit]
 
+      # OMN-26424: a node that reads an overlay key the settings setter does not declare is refused, against a count ceiling that
+      # only falls. Whole tree, no register needed. SYNC with ci.yml job undeclared-read-check.
+      - id: undeclared-read-setter-keys
+        name: Setter declares every overlay key read (OMN-26424)
+        language: system
+        entry: uv run python -m omnimarket.nodes.node_undeclared_read_check_compute.runtime_undeclared_read_check --setter-ceiling .onex_ratchets/undeclared_read_ceiling.yaml --setter-contract src/omnimarket/nodes/node_overlay_setting_set_effect/contract.yaml --package-dir src/omnimarket
+        files: ^(src/omnimarket/|\.onex_ratchets/undeclared_read_ceiling\.yaml)
+        pass_filenames: false
+        require_serial: true
+        stages: [pre-commit]
+
       - id: delegation-env-read-gate
         require_serial: true
         name: Delegation env-read gate (OMN-13295)

@@ -167,7 +167,7 @@ async def test_a_host_the_table_does_not_hold_is_refused_and_not_added() -> None
 
 @pytest.mark.parametrize(
     "key",
-    ["hosts.host-b.target", "hosts.host-b.unit_slots", "hosts"],
+    ["hosts.host-b.target", "hosts.host-b.unit_slots", "unit_needs"],
 )
 async def test_another_key_of_the_host_table_is_still_refused(key: str) -> None:
     handler, bus, _ = build({OVERLAY_ID: hosts_record()})

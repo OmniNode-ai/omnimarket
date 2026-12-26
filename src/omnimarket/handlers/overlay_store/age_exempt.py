@@ -16,6 +16,7 @@ from typing import Any
 import yaml
 
 from omnimarket.models.overlay_store import ModelOverlayReadPolicy
+from omnimarket.models.overlay_store.model_overlay_store import overlay_id_covered
 
 _SET_NODE = "node_overlay_setting_set_effect"
 
@@ -42,11 +43,21 @@ def loader_unasserted_ids(contract: Mapping[str, Any] | None = None) -> frozense
 def with_declared_age_exemption(
     policies: Mapping[str, ModelOverlayReadPolicy], exempt_ids: frozenset[str]
 ) -> dict[str, ModelOverlayReadPolicy]:
-    """The policies with ``age_exempt`` set on each id in ``exempt_ids``; every other policy as it stands."""
+    """The policies with ``age_exempt`` set on each id in ``exempt_ids``, or of a declared family whose prefix is in it;
+    every other policy as it stands."""
+    families = tuple(
+        str(row["overlay_id"])
+        for row in _declared_contract().get("settable_settings", ())
+        if row.get("family") and row["overlay_id"] in exempt_ids
+    )
     return {
         overlay_id: (
             policy.model_copy(update={"age_exempt": True})
-            if overlay_id in exempt_ids and not policy.age_exempt
+            if (
+                overlay_id in exempt_ids
+                or any(overlay_id_covered(p, True, overlay_id) for p in families)
+            )
+            and not policy.age_exempt
             else policy
         )
         for overlay_id, policy in policies.items()

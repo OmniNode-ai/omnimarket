@@ -1908,6 +1908,58 @@ settable_settings:
     key: targets
     path: targets
     document_model: "omnimarket.models.overlay_documents.model_observability_overlay:ModelObservabilityOverlay"
+  # OMN-26424: the settings open overlay changes added to files, each set here instead.
+  # The whole lab host list, the one way to add a row the file does not hold: a refresh drops an operator path to a named row
+  # the file lacks. A set marks the whole list operator-set, so later file edits to it are not taken until it is removed.
+  - overlay_id: lab_hosts
+    key: hosts
+    path: hosts
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  # The public key lines node_lab_host_key_distribution_effect appends on the pool hosts. Public keys only.
+  - overlay_id: lab_host_public_keys
+    loader_asserted: false
+    key: keys
+    path: keys
+    document_model: "omnimarket.nodes.node_lab_host_key_distribution_effect.models.model_lab_host_public_keys_install:ModelLabHostPublicKeysOverlay"
+    first_document: {}
+  # One family row for every broker grant scope, broker_acls_<name>: the rows one change needs, validated as the scope
+  # document. A new scope takes no row of its own. Storing a scope applies no row on any broker.
+  - overlay_id: broker_acls_
+    family: true
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.broker_acl.model_broker_acl_overlay:ModelBrokerAclScopeOverlay"
+    first_document: {}
+    whole_document: true
+  # The one-label runs-on lists, each a list under ``value``.
+  - overlay_id: arc_runs_on_omnibase_ci
+    loader_asserted: false
+    key: value
+    path: value
+    document_model: "omnimarket.models.overlay_documents.model_registry_documents:ModelVocabularyOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: arc_runs_on_omnibase_ci_mq
+    loader_asserted: false
+    key: value
+    path: value
+    document_model: "omnimarket.models.overlay_documents.model_registry_documents:ModelVocabularyOverlay"
+    first_document: {schema_version: 1}
+  # The cloud dev forwarder variant of the batch ingest door. The first record is set as the whole ``document``; after that the
+  # allowed topic prefixes are set on their own. References only, never the address or the token.
+  - overlay_id: gateway_batch_ingest_cloud_dev_forward
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_runtime_bus_forward_effect.overlay:ModelRuntimeBusForwardOverlay"
+    first_document: {}
+    whole_document: true
+  - overlay_id: gateway_batch_ingest_cloud_dev_forward
+    loader_asserted: false
+    key: allowed_topic_prefixes
+    path: allowed_topic_prefixes
+    document_model: "omnimarket.nodes.node_runtime_bus_forward_effect.overlay:ModelRuntimeBusForwardOverlay"
+
 config:
   # The live record the set builds on must have been loaded within this many seconds: the loader asserts every overlay
   # each cycle, so an older record means the read did not reach the newest one, and a set built on it would replace newer settings.

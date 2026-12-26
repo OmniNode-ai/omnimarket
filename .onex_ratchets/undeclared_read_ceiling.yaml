@@ -11,3 +11,6 @@ schema_version: 1
 ticket: OMN-26424
 ceiling:
   undeclared_reads: 329
+  # Overlay keys the package reads through the settings store that no settable_settings row declares. Same rule: the number
+  # only falls. A new read is answered with a row in node_overlay_setting_set_effect's contract.
+  setter_undeclared_keys: 2062

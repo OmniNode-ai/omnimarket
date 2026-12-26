@@ -98,6 +98,12 @@ _READ_CURRENT = f"""
     ORDER BY revision DESC, last_loaded_at DESC LIMIT 1
 """
 
+_READ_IDS_UNDER = f"""
+    SELECT DISTINCT overlay_id FROM {STORE_TABLE}
+    WHERE starts_with(overlay_id, $1) AND overlay_id <> $1
+    ORDER BY overlay_id
+"""
+
 
 def _held_paths(held: Any) -> list[str]:
     """The operator paths of the held row: a JSON array in the column, empty for a row with none."""
@@ -272,6 +278,12 @@ class PostgresOverlayStore:
             operator_paths=tuple(json.loads(row["operator_paths"] or "[]")),
             revision=int(row["revision"]),
         ).model_dump(mode="json")
+
+    async def read_ids_under(self, prefix: str) -> list[str]:
+        """The ids the table holds that start with ``prefix`` and go on past it, sorted."""
+        async with self._pool.acquire() as conn:
+            rows = await conn.fetch(_READ_IDS_UNDER, prefix)
+        return [str(row["overlay_id"]) for row in rows]
 
     async def read_provenance(
         self, overlay_id: str

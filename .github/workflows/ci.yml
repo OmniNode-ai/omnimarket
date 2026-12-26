@@ -5422,6 +5422,23 @@ jobs:
         run: uv sync --locked
       - name: The planted undeclared reads turn the check red
         run: uv run pytest tests/test_undeclared_read_check.py tests/test_undeclared_read_tree_ceiling.py tests/test_undeclared_read_register_file_omn21261.py tests/test_register_export_download_step_omn21261.py -q --no-cov -p no:cacheprovider
+      # OMN-26424: every overlay key the package reads through the settings store has a settable_settings row, so a route can
+      # write it. The count of keys without one is held by a ceiling that only falls, also against the base's copy. Needs no register.
+      - name: The settings setter declares every overlay key read beyond the count ceiling
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          ratchet=.onex_ratchets/undeclared_read_ceiling.yaml
+          base_flag=()
+          if git show "${BASE_SHA:-HEAD~1}:$ratchet" > "$RUNNER_TEMP/base-ceiling.yaml" 2>/dev/null \
+            && grep -q 'setter_undeclared_keys:' "$RUNNER_TEMP/base-ceiling.yaml"; then
+            base_flag=(--setter-base-ceiling "$RUNNER_TEMP/base-ceiling.yaml")
+          fi
+          uv run python -m omnimarket.nodes.node_undeclared_read_check_compute.runtime_undeclared_read_check \
+            --setter-ceiling "$ratchet" "${base_flag[@]}" \
+            --setter-contract src/omnimarket/nodes/node_overlay_setting_set_effect/contract.yaml \
+            --package-dir src/omnimarket
       - name: This pull request adds no read of a setting that no overlay declares
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
