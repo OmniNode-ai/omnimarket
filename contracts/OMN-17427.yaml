@@ -411,6 +411,11 @@ requirements:
     statement: "A delegated answer that repeats the request's own operator-voice directive or acceptance rule is not vetoed for the copy: a quoted or reflowed copy of the directive is not read as a grant, a trailing echo of the acceptance requirements is cut from the answer, and a draft's own go-ahead is still vetoed."
   - id: "req-window-replay-terminal-friction-rows"
     statement: "The L11 window replay's bounded state holds the FRICTION rows a TERMINAL names for its lane, so a TERMINAL whose lane friction row is on the ledger is not listed as a difference between the file and the database."
+  - id: "req-gate-flag-not-shared-between-tests"
+    statement: "A test that runs the CI Summary gate does not change the verdict a later test in the same worker reads."
+    acceptance:
+      - id: "AC1742799"
+        statement: "AC1742799: isolated: a CI Summary gate run with no own job reported, followed in one worker by the recorded replay, still reads the replay as a failure -- falsifier: uv run pytest tests/ci/test_ci_summary_replacement_in_flight_omn17427.py fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: "tests"
     description: "AC71: token-pool unit and contract-handler golden-chain tests use temporary stores and fake tokens."
@@ -5448,3 +5453,11 @@ dod_evidence:
         reason: "The live ticket no longer carries AC1742798 and nothing on it replaces it; the item stays and still runs."
         retired_by: "q-reacc7522-1035c"
         retired_at: "2026-12-09T10:55:00Z"
+  - id: "dod-omn17427-own-jobs-flag-not-shared"
+    description: "A test that runs the CI Summary gate leaves no supersession state for the next test in the same worker. The replay fails at the merge base once a run of main with no own job comes before it."
+    source: manual
+    binds_ac: ["AC1742799"]
+    checks:
+      - check_type: test_passes
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/ci/test_ci_summary_replacement_in_flight_omn17427.py -q --no-cov -n 0 -p no:randomly --refuse-skips"
+        cwd: .
