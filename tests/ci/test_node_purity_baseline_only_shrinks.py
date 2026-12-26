@@ -206,10 +206,8 @@ def test_what_each_kind_may_do_is_not_reported(tmp_path: Path) -> None:
         tmp_path,
         "node_d_reducer",
         "reducer",
-        event_bus={
-            "subscribe_topics": ["onex.cmd.omnimarket.do-it.v1"],
-            "publish_topics": ["onex.evt.omnimarket.done.v1"],
-        },
+        **_BOTH_TOPICS,
+        chain_scenarios=_scenarios("GOLDEN", "ERROR"),
     )
     assert _judge(tmp_path, write=True).ok
     assert all(item.found == 0 for item in _judge(tmp_path).lists)
@@ -292,6 +290,144 @@ def test_the_command_line_exits_one_on_a_new_break(tmp_path: Path) -> None:
     _node(tmp_path, "node_a_compute", "compute", textwrap.dedent(_CLOCK))
 
     assert main(argv) == 1
+
+
+_SUBSCRIBED = "onex.cmd.omnimarket.do-it.v1"
+_PUBLISHED = "onex.evt.omnimarket.done.v1"
+_BOTH_TOPICS: dict[str, object] = {
+    "event_bus": {
+        "subscribe_topics": [_SUBSCRIBED],
+        "publish_topics": [_PUBLISHED],
+    }
+}
+
+
+def _scenarios(*kinds: str, refused: tuple[str, ...] = ()) -> dict[str, object]:
+    """A ``chain_scenarios`` block that parses, holding one case of each named kind."""
+    case: dict[str, object] = {
+        "input": {"topic": _SUBSCRIBED, "correlation_field": "correlation_id"},
+        "oracle": {"basis": "STATED_BY_PERSON", "statement": "stated by a person"},
+    }
+    error: dict[str, object] = {
+        "fault": {"kind": "BAD_PAYLOAD"},
+        "failure": "refused",
+        "ledger_failure_row": {"row_type": "FRICTION", "subject": "planted"},
+        "reading": "NOT_WORKING",
+    }
+    return {
+        "schema_version": 1,
+        "success_topic": _PUBLISHED,
+        "failures": [
+            {"name": "refused", "topic": "onex.evt.omnimarket.refused.v1"},
+        ],
+        "cases": [
+            {"case_name": f"case_{kind.lower()}", "kind": kind, **case}
+            | (error if kind == "ERROR" else {})
+            for kind in kinds
+        ],
+        "refusals": [
+            {
+                "applies_to": kind,
+                "subject": "refused",
+                "kind": "FAILURE_NOT_TYPED",
+                "reason": "planted reason long enough to be a real refusal",
+                "unblocked_by": "OMN-28341",
+            }
+            for kind in refused
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    ("kind", "contract"),
+    [
+        ("compute", _BOTH_TOPICS),
+        ("effect", _BOTH_TOPICS),
+        ("compute", {**_BOTH_TOPICS, "chain_scenarios": _scenarios("GOLDEN")}),
+        ("compute", {**_BOTH_TOPICS, "chain_scenarios": _scenarios("ERROR")}),
+        (
+            "compute",
+            {
+                **_BOTH_TOPICS,
+                "chain_scenarios": _scenarios(refused=("GOLDEN", "ERROR")),
+            },
+        ),
+        ("compute", {**_BOTH_TOPICS, "chain_scenarios": {"cases": "none"}}),
+        (
+            "compute",
+            {
+                "event_bus": {"subscribe_topics": [_SUBSCRIBED]},
+                "published_events": [{"topic": _PUBLISHED}],
+            },
+        ),
+        (
+            "compute",
+            {
+                "subscribe_topics": [{"topic": _SUBSCRIBED}],
+                "publish_topics": [{"topic": _PUBLISHED}],
+            },
+        ),
+    ],
+    ids=[
+        "none",
+        "effect",
+        "golden-only",
+        "error-only",
+        "refusals-only",
+        "unreadable",
+        "published-events",
+        "top-level",
+    ],
+)
+def test_scenario_debt_new_node_without_both_cases_is_refused(
+    tmp_path: Path, kind: str, contract: dict[str, object]
+) -> None:
+    _node(tmp_path, "node_old_compute", "compute", **_BOTH_TOPICS)
+    base = _record(tmp_path)
+    assert _judge(tmp_path, base=base).ok
+    _node(tmp_path, "node_planted", kind, **contract)
+
+    verdict = _judge(tmp_path, base=base)
+
+    assert not verdict.ok
+    new = [entry for item in verdict.lists for entry in item.new]
+    assert len(new) == 1
+    assert "node_planted" in new[0]
+    assert "scenario_debt" in new[0]
+
+
+@pytest.mark.parametrize(
+    "contract",
+    [
+        {**_BOTH_TOPICS, "chain_scenarios": _scenarios("GOLDEN", "ERROR")},
+        {"event_bus": {"subscribe_topics": [_SUBSCRIBED]}},
+        {"event_bus": {"publish_topics": [_PUBLISHED]}},
+    ],
+    ids=["both-cases", "subscribe-only", "publish-only"],
+)
+def test_scenario_debt_new_node_that_owes_nothing_is_accepted(
+    tmp_path: Path, contract: dict[str, object]
+) -> None:
+    _node(tmp_path, "node_old_compute", "compute")
+    base = _record(tmp_path)
+    _node(tmp_path, "node_planted", "compute", **contract)
+
+    assert _judge(tmp_path, base=base).ok
+
+
+def test_scenario_debt_new_node_cannot_be_listed_by_its_author(
+    tmp_path: Path,
+) -> None:
+    _node(tmp_path, "node_old_compute", "compute")
+    base = _record(tmp_path)
+    _node(tmp_path, "node_planted", "compute", **_BOTH_TOPICS)
+    # The author deletes the lists and writes them again so the new node is listed.
+    shutil.rmtree(tmp_path / load_policy().list_dir)
+    assert _judge(tmp_path, write=True).ok
+    argv = ["check", "--root", str(tmp_path), "--base-list-dir", str(base)]
+
+    assert main(argv) == 1
+    assert any(item.raised for item in _judge(tmp_path, base=base).lists)
 
 
 def test_the_declared_terminal_event_is_granted_and_consumed() -> None:

@@ -5,8 +5,10 @@
 Outside work is judged by omnibase_core: ``check_no_io_outside_effects`` for every non-effect node, plus
 ``ValidatorNodePurity`` on compute and reducer nodes for the lines only it sees. A module is judged against the
 nearest node contract above it, and a handler module a contract binds from outside its node package is judged
-against that contract. Two rules are read from the contract alone: a reducer declares no outgoing command topic,
-and an orchestrator declares no ``state_io``.
+against that contract. Three rules are read from the contract alone: a reducer declares no outgoing command topic,
+an orchestrator declares no ``state_io``, and a node of any kind with a subscribed and a published topic declares a
+golden case and an error case in ``chain_scenarios`` (OMN-28341). A ``refusals`` entry is neither case, and a block
+that does not parse declares none.
 
 An entry's text is the name the check reports (``datetime.now(...)``, ``import of httpx``), never the source line:
 editing a listed line does not break its entry, and a second use of the same name in the file is a new entry.
@@ -19,6 +21,10 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 import yaml
+from omnibase_core.enums.enum_chain_scenario_kind import EnumChainScenarioKind
+from omnibase_core.models.contracts.subcontracts.model_chain_scenario_subcontract import (
+    ModelChainScenarioSubcontract,
+)
 from omnibase_core.models.contracts.subcontracts.model_validator_rule import (
     ModelValidatorRule,
 )
@@ -40,6 +46,7 @@ from omnibase_core.validation.validator_no_io_outside_effects import (
     ValidatorNoIoOutsideEffects,
 )
 from omnibase_core.validation.validator_node_purity import ValidatorNodePurity
+from pydantic import ValidationError
 
 from omnimarket.nodes.node_shape_ratchet_effect.models import (
     EnumShapeRule,
@@ -80,6 +87,20 @@ def _outgoing_topics(contract: Mapping[str, object]) -> Iterator[str]:
         declared.append(bus.get("publish_topics"))
     if isinstance(dispatch, dict):
         declared.append(dispatch.get("terminal_events"))
+    yield from _topic_names(declared)
+
+
+def _incoming_topics(contract: Mapping[str, object]) -> Iterator[str]:
+    """Every topic the contract declares the node subscribes to."""
+    bus = contract.get("event_bus")
+    declared: list[object] = [contract.get("subscribe_topics")]
+    if isinstance(bus, dict):
+        declared.append(bus.get("subscribe_topics"))
+    yield from _topic_names(declared)
+
+
+def _topic_names(declared: list[object]) -> Iterator[str]:
+    """The topic strings inside the declared values, whichever way they are nested."""
     while declared:
         value = declared.pop(0)
         if isinstance(value, str):
@@ -88,6 +109,17 @@ def _outgoing_topics(contract: Mapping[str, object]) -> Iterator[str]:
             declared.extend(value)
         elif isinstance(value, dict):
             declared.extend([value["topic"]] if "topic" in value else value.values())
+
+
+def _declares_both_cases(contract: Mapping[str, object]) -> bool:
+    """True when ``chain_scenarios`` parses and holds a golden case and an error case."""
+    try:
+        scenario = ModelChainScenarioSubcontract.model_validate(
+            contract.get("chain_scenarios")
+        )
+    except ValidationError:
+        return False
+    return {case.kind for case in scenario.cases} >= set(EnumChainScenarioKind)
 
 
 def _is_command_topic(topic: str) -> bool:
@@ -257,6 +289,18 @@ class ShapeBreaks:
         if not isinstance(data, dict):
             self.errors.append(f"{label}: contract is not a mapping")
             return
+        if (
+            any(_incoming_topics(data))
+            and any(_outgoing_topics(data))
+            and not _declares_both_cases(data)
+        ):
+            self._add(
+                EnumShapeRule.SCENARIO_DEBT,
+                label,
+                0,
+                "scenario_debt",
+                "declares no golden case or no error case",
+            )
         descriptor = data.get("descriptor")
         archetype = (
             descriptor.get("node_archetype") if isinstance(descriptor, dict) else None
