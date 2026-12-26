@@ -38,7 +38,10 @@ plan time every ``__SECRET_<NAME>__`` placeholder is replaced by the value the s
 printed and never reaches a result field. The sha256 pin of such a file is the pin of its template BEFORE the secret
 is filled, and a secret file's content and digest are withheld from the dry-run output, the install log and the
 result. ``nut-config`` places its files directly under ``/etc/nut/`` in group ``nut``; a unit's ``active_services``
-must all be active before an install counts as a success.
+must all be active before an install counts as a success. The host's low-battery limits are read from the settings store
+and added to ``ups.conf`` after its pin is checked; a host with no limits there is refused before anything is written. A GPU's power limit in ``gpu-power-caps.service``
+is read from the store the same way, by host and card name, after the file's pin is checked; a card with no limit there
+is refused before anything is written, and a number the units file carries for it is never installed.
 """
 
 from __future__ import annotations
@@ -66,6 +69,11 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    declared_store_from_inputs,
+    load_store_setting,
+)
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.models.model_net_units_overlay import (
     ModelNetUnitDeclaration,
     ModelNetUnitsOverlay,
@@ -80,12 +88,18 @@ from omnimarket.models.secret_store.model_secret_store_request import (
 from omnimarket.models.secret_store.model_secret_store_result import (
     EnumSecretStoreOutcome,
 )
+from omnimarket.nodes.node_host_installer_net_units.models.model_gpu_power_limits import (
+    ModelGpuPowerLimitsOverlay,
+)
 from omnimarket.nodes.node_host_installer_net_units.models.model_net_units import (
     ModelBinaryReading,
     ModelGpuBudget,
     ModelHostCapabilityReadback,
     ModelNetUnitsRequest,
     ModelNetUnitsResult,
+)
+from omnimarket.nodes.node_host_installer_net_units.models.model_nut_low_battery import (
+    ModelNutLowBatteryOverlay,
 )
 from omnimarket.nodes.node_secret_store_effect.handlers.handler_secret_store import (
     HandlerSecretStore,
@@ -96,6 +110,12 @@ INTERFACE_NAME = re.compile(r"^[A-Za-z0-9_.:-]{1,15}$")
 
 Runner = Callable[[list[str]], "subprocess.CompletedProcess[str]"]
 SecretReader = Callable[[str, str], str]
+LowBatteryReader = Callable[[], ModelNutLowBatteryOverlay]
+#: The settings store's record of each host's low-battery limits, and their only home.
+LOW_BATTERY_OVERLAY_ID = "nut_ups_limits"
+PowerLimitsReader = Callable[[], ModelGpuPowerLimitsOverlay]
+#: The settings store's record of each host's GPU power limits, and their only home.
+POWER_LIMITS_OVERLAY_ID = "gpu_power_limits"
 
 
 def run_command(argv: list[str]) -> subprocess.CompletedProcess[str]:
@@ -145,6 +165,44 @@ def resolve_secret(
     if result.outcome is EnumSecretStoreOutcome.RESOLVED and result.value is not None:
         return result.value.get_secret_value()
     raise SecretUnavailableError(outcome=str(result.outcome.value))
+
+
+def read_low_battery() -> ModelNutLowBatteryOverlay:
+    """The low-battery limits, from the settings store only.
+
+    The store is the one this process declares, else the store's snapshot topic, as ``onex settings get`` reads it.
+    """
+    from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_settings_source import (
+        live_store_document,
+    )
+
+    store = declared_store_from_inputs(LOW_BATTERY_OVERLAY_ID)
+    return load_store_setting(
+        LOW_BATTERY_OVERLAY_ID,
+        ModelNutLowBatteryOverlay,
+        explicit=live_store_document(LOW_BATTERY_OVERLAY_ID) if store is None else None,
+        store=store,
+    )
+
+
+def read_power_limits() -> ModelGpuPowerLimitsOverlay:
+    """The GPU power limits, from the settings store only.
+
+    The store is the one this process declares, else the store's snapshot topic, as ``onex settings get`` reads it.
+    """
+    from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_settings_source import (
+        live_store_document,
+    )
+
+    store = declared_store_from_inputs(POWER_LIMITS_OVERLAY_ID)
+    return load_store_setting(
+        POWER_LIMITS_OVERLAY_ID,
+        ModelGpuPowerLimitsOverlay,
+        explicit=live_store_document(POWER_LIMITS_OVERLAY_ID)
+        if store is None
+        else None,
+        store=store,
+    )
 
 
 class RefusalError(Exception):
@@ -201,6 +259,7 @@ class UnitPlan:
     active_services: list[str] = field(default_factory=list)
     package: str = ""
     binaries: list[str] = field(default_factory=list)
+    keeps_running: bool = False
 
 
 @dataclass(frozen=True)
@@ -231,6 +290,8 @@ class HandlerNetUnits:
         contract: dict[str, Any] | None = None,
         secret_reader: SecretReader | None = None,
         sleep: Callable[[float], None] = time.sleep,
+        low_battery_reader: LowBatteryReader = read_low_battery,
+        power_limits_reader: PowerLimitsReader = read_power_limits,
     ) -> None:
         self.run = run
         self.sleep = sleep
@@ -241,6 +302,8 @@ class HandlerNetUnits:
         self.fs_root = fs_root
         self.contract = contract if contract is not None else load_contract()
         self.secret_reader = secret_reader
+        self.low_battery_reader = low_battery_reader
+        self.power_limits_reader = power_limits_reader
         self.secret_store: ModelSecretStoreOverlay | None = None
         self.overlay_units: dict[str, ModelNetUnitDeclaration] = {}
 
@@ -346,6 +409,7 @@ class HandlerNetUnits:
             service=service,
             slice=slice_name,
             restart=str(spec.get("restarts_service") or ""),
+            keeps_running=bool(spec.get("keeps_running")),
         )
         plan.serving = bool(unit.get("serving"))
         plan.gpu_budget = unit.get("gpu_budget")
@@ -694,7 +758,15 @@ class HandlerNetUnits:
                 data = base64.b64decode(data, validate=False)
             except (binascii.Error, ValueError) as exc:
                 raise RefusalError("payload-undecodable", f"{source}: {exc}") from exc
+        template = data
+        limits_rule = self.contract["power_limits"]
+        limited = item.destination == limits_rule["destination"]
         render = entry.get("render")
+        if limited and render != "values":
+            raise RefusalError(
+                "power-limit-not-templated",
+                f"{item.destination} holds power limits and must be a `render: values` template",
+            )
         if render:
             rule = (self.contract.get("render") or {}).get(str(render))
             if rule is None:
@@ -702,7 +774,15 @@ class HandlerNetUnits:
                     "render-not-supported", f"{source} asks for render {render!r}"
                 )
             if str(render) == "values":
-                data = self.render_values(source, entry, plan, item, data, rule)
+                data = self.render_values(
+                    source,
+                    entry,
+                    plan,
+                    item,
+                    data,
+                    rule,
+                    later=self.limit_placeholders(entry) if limited else frozenset(),
+                )
             else:
                 placeholder = str(rule["placeholder"]).encode()
                 if placeholder not in data:
@@ -727,9 +807,113 @@ class HandlerNetUnits:
                     "digest-mismatch",
                     f"{item.destination}: rendered bytes hash to {hashlib.sha256(data).hexdigest()}, the declared pin is {pin}",
                 )
+        if item.destination == self.contract["nut_low_battery"]["destination"]:
+            data = self.add_low_battery_limits(request, item, data)
+        if limited:
+            data = self.fill_power_limits(request, source, entry, plan, item, template)
         if entry.get("secrets"):
             data = self.fill_secrets(entry, data)
         return data
+
+    def limit_placeholders(self, entry: dict[str, Any]) -> frozenset[str]:
+        """The limit placeholders of the cards the entry names; the settings store fills them."""
+        rule = self.contract["power_limits"]
+        values = entry.get("values")
+        if not isinstance(values, dict):
+            return frozenset()
+        prefix = str(rule["name_prefix"])
+        return frozenset(
+            f"__{rule['watts_prefix']}{str(name).removeprefix(prefix)}__"
+            for name in values
+            if str(name).startswith(prefix)
+        )
+
+    def fill_power_limits(
+        self,
+        request: ModelNetUnitsRequest,
+        source: str,
+        entry: dict[str, Any],
+        plan: UnitPlan,
+        item: FilePlan,
+        template: bytes,
+    ) -> bytes:
+        """Render the pinned template again with this host's limits from the settings store."""
+        rule = self.contract["power_limits"]
+        values = dict(entry.get("values") or {})
+        prefix = str(rule["name_prefix"])
+        cards = {
+            str(name).removeprefix(prefix): str(value)
+            for name, value in values.items()
+            if str(name).startswith(prefix)
+        }
+        if not cards:
+            raise RefusalError(
+                "power-limit-not-templated",
+                f"{item.destination} names no card by a {prefix} value",
+            )
+        try:
+            overlay = self.power_limits_reader()
+        except NodeOverlayError as exc:
+            raise RefusalError("power-limits-unread", str(exc)) from None
+        except (
+            Exception
+        ) as exc:  # any other failure is the same fact: no limit was read
+            raise RefusalError(
+                "power-limits-unread",
+                f"settings overlay {POWER_LIMITS_OVERLAY_ID} could not be read ({type(exc).__name__})",
+            ) from None
+        host = next((h for h in overlay.hosts if h.name == request.host_name), None)
+        stored = {card.name: card.watts for card in host.cards} if host else {}
+        for index, card in cards.items():
+            if card not in stored:
+                raise RefusalError(
+                    "power-limit-unset",
+                    f"settings overlay {POWER_LIMITS_OVERLAY_ID} key hosts holds no limit for {card!r}"
+                    f" of {request.host_name!r}",
+                )
+            values[f"{rule['watts_prefix']}{index}"] = stored[card]
+        return self.render_values(
+            source,
+            {**entry, "values": values},
+            plan,
+            item,
+            template,
+            self.contract["render"]["values"],
+        )
+
+    def add_low_battery_limits(
+        self, request: ModelNetUnitsRequest, item: FilePlan, data: bytes
+    ) -> bytes:
+        """End the file's one UPS section with this host's limits from the settings store."""
+        rule = self.contract["nut_low_battery"]
+        text = data.decode("utf-8")
+        sections = [line for line in text.splitlines() if line.lstrip().startswith("[")]
+        if len(sections) != 1:
+            raise RefusalError(
+                "ups-section-ambiguous",
+                f"{item.destination} holds {len(sections)} UPS sections; the limits belong to exactly one",
+            )
+        try:
+            overlay = self.low_battery_reader()
+        except NodeOverlayError as exc:
+            raise RefusalError("low-battery-limits-unread", str(exc)) from None
+        except (
+            Exception
+        ) as exc:  # any other failure is the same fact: no limit was read
+            raise RefusalError(
+                "low-battery-limits-unread",
+                f"settings overlay {LOW_BATTERY_OVERLAY_ID} could not be read ({type(exc).__name__})",
+            ) from None
+        limits = next((h for h in overlay.hosts if h.name == request.host_name), None)
+        if limits is None:
+            raise RefusalError(
+                "low-battery-limits-unset",
+                f"settings overlay {LOW_BATTERY_OVERLAY_ID} key hosts names no {request.host_name!r}",
+            )
+        added = "".join(
+            f"{str(line).format(**limits.model_dump())}\n" for line in rule["lines"]
+        )
+        return f"{text.rstrip()}\n{added}".encode()
 
     def render_values(
         self,
@@ -739,7 +923,9 @@ class HandlerNetUnits:
         item: FilePlan,
         data: bytes,
         rule: dict[str, Any],
+        later: frozenset[str] = frozenset(),
     ) -> bytes:
+        """Fill the declared values; a placeholder named in ``later`` may be left for the settings store."""
         values = entry.get("values") or {}
         if not isinstance(values, dict):
             raise RefusalError(
@@ -756,6 +942,7 @@ class HandlerNetUnits:
             found
             - declared
             - {gpu_placeholder}
+            - later
             - set(secret_pattern.findall(data.decode("utf-8")))
         )
         if missing:
@@ -781,7 +968,9 @@ class HandlerNetUnits:
             text = text.replace(gpu_placeholder, fraction)
         for name, value in values.items():
             text = text.replace(f"__{name}__", str(value))
-        remaining = set(pattern.findall(text)) - set(secret_pattern.findall(text))
+        remaining = (
+            set(pattern.findall(text)) - set(secret_pattern.findall(text)) - later
+        )
         if remaining:
             raise RefusalError(
                 "placeholder-remaining",
@@ -1018,11 +1207,51 @@ class HandlerNetUnits:
         todo = [item for item in plan.files if item.state != "identical"]
         if plan.slice:
             return self.install_slice(request, plan, todo)
+        if plan.keeps_running:
+            return self.install_keeping_running(request, plan, todo)
         if plan.service:
             return self.install_service(request, plan, todo)
         if plan.restart:
             return self.install_restarted(request, plan, todo)
         return self.install_dropins(request, plan, todo)
+
+    def install_keeping_running(
+        self, request: ModelNetUnitsRequest, plan: UnitPlan, todo: list[FilePlan]
+    ) -> ModelNetUnitsResult:
+        """Write a packaged service's drop-ins and start it when it is enabled and down; never restart or stop it."""
+        out = ""
+        for item in todo:
+            self.write(item.path, item.data, item.mode, item.group)
+            out += f"wrote {item.destination} (sha256 {item.digest})\n"
+        if todo:
+            self.systemctl("daemon-reload")
+        if self.enabled_and_down(plan.service):
+            self.systemctl("start", plan.service)
+            out += f"started {plan.service}\n"
+            if not self.is_active(plan.service):
+                return self.result(
+                    request,
+                    1,
+                    out=out,
+                    error=f"{plan.service} is not active after the start\n",
+                    plan=plan,
+                    changed=True,
+                )
+        if not out:
+            out = f"no change: {plan.name} already matches its declaration\n"
+            return self.result(request, 0, out=out, plan=plan)
+        return self.result(request, 0, out=out, plan=plan, changed=True)
+
+    def enabled_and_down(self, service: str) -> bool:
+        """A loaded, enabled service that is not running; a disabled or absent one is left as it is."""
+        read = self.slice_properties(
+            service, ["LoadState", "UnitFileState", "ActiveState"]
+        )
+        return (
+            read.get("LoadState") == "loaded"
+            and read.get("UnitFileState") == "enabled"
+            and read.get("ActiveState") in ("inactive", "failed")
+        )
 
     def install_service(
         self, request: ModelNetUnitsRequest, plan: UnitPlan, todo: list[FilePlan]
@@ -1269,6 +1498,12 @@ class HandlerNetUnits:
             if present:
                 self.systemctl("restart", plan.restart)
                 out += f"restarted {plan.restart}\n"
+        elif plan.keeps_running:
+            for item in present:
+                self.remove(item.path)
+                out += f"removed {item.destination}\n"
+            if present:
+                self.systemctl("daemon-reload")
         elif plan.service:
             if present:
                 self.systemctl("disable", "--now", plan.service)
@@ -1405,11 +1640,11 @@ class HandlerNetUnits:
         return None
 
     def needs_start(self, plan: UnitPlan) -> bool:
-        return (
-            bool(plan.service)
-            and all(i.state == "identical" for i in plan.files)
-            and not self.is_active(plan.service)
-        )
+        if not plan.service or any(i.state != "identical" for i in plan.files):
+            return False
+        if plan.keeps_running:
+            return self.enabled_and_down(plan.service)
+        return not self.is_active(plan.service)
 
     def write(self, path: Path, data: bytes, mode: int, group: str = "root") -> None:
         if self.sudo:

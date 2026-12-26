@@ -14,7 +14,8 @@ description: >
   Successful free-text writes replay in-process (1024 records); concurrent writes are
   serialized; reads and searches take no write lock in the handler; caller cancellation
   cannot release the replay lock while the synchronous gateway still runs. After a worker restart or timeout read before retrying: replay
-  records do not survive restart. Read results are always fresh.
+  records do not survive restart. A read is live unless it passes max_age_s above zero; a
+  rate-limit refusal carries retry_at (OMN-27938).
 input_model:
   name: ModelTicketWriteRequest
   module: omnimarket.models.ticket_write_io
@@ -38,6 +39,11 @@ operations:
       Search the team's tickets by text, any state, with optional state, parent and assignee
       filters and a limit of 1 to 100; one entry per match, best match first. The duplicate check
       before a create. Read-only: never replayed.
+  - name: list_comments
+    description: >
+      List every comment created after an exact instant, in every team: ticket, id, created time
+      and the body's first line only. A window too large to read whole is marked incomplete.
+      Read-only: never replayed.
   - name: comment
     description: Post a comment through the Linear adapter.
   - name: transition
@@ -56,6 +62,13 @@ operations:
   - name: remove_criterion
     description: >
       Remove one criterion line, named by its exact current text; of identical twins one stays.
+# OMN-27938: without this the runtime awaits each command inside its poll loop, so a Done
+# write, which runs its check inside the call, held every ticket read behind it. Writes are
+# still one at a time (the handler's lock). A write waiting for that lock holds a place, so
+# a read waits only when this many records are unfinished.
+consume_concurrency:
+  max_in_flight_records: 32
+
 descriptor:
   node_archetype: effect
   purity: impure

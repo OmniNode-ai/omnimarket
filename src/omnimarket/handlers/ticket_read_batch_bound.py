@@ -1,6 +1,10 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""How many tickets a read_batch reads at once: the settings store's value, else the contract's (OMN-27938)."""
+"""The ticket node's read settings from the settings store (OMN-27938).
+
+How many tickets a read_batch reads at once (else the contract's value), and the oldest kept copy a
+read may be answered with (else none).
+"""
 
 from __future__ import annotations
 
@@ -38,3 +42,24 @@ def read_batch_concurrency(
             f"{contract_path} read_batch.max_concurrent_reads must be a positive integer"
         )
     return declared
+
+
+def read_copy_max_age_ceiling(*, store: ProtocolOverlayStore | None = None) -> int:
+    """Seconds a kept copy may be at most; 0, so every read is live, with no record."""
+    overlay = load_store_setting(
+        NODE_NAME,
+        ModelTicketReadBatchOverlay,
+        process_environment(),
+        store=store,
+        default=ModelTicketReadBatchOverlay(),
+    )
+    return overlay.read_copy_max_age_ceiling_s or 0
+
+
+def comment_page_limit(contract_path: Path) -> int:
+    """The contract's page bound for list_comments; past it the answer is incomplete."""
+    contract = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    limit = contract["list_comments"]["page_limit"]
+    if not isinstance(limit, int) or limit < 1:
+        raise ValueError(f"{contract_path} list_comments.page_limit must be >= 1")
+    return limit

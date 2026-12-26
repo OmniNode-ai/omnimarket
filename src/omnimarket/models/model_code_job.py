@@ -116,7 +116,11 @@ class ModelCodeLimitReading(BaseModel):
     state: EnumCodeLimitState
     model: str = ""
     expected_answer_tokens: int | None = None
-    reason: str = Field(default="", description="Why the limit is unknown.")
+    reason: str = Field(
+        default="",
+        description="Why the limit is unknown. store_not_declared: no store could be "
+        "named, so nothing was asked; no_record: a store answered and holds none.",
+    )
 
     @model_validator(mode="after")
     def _validate_state(self) -> ModelCodeLimitReading:

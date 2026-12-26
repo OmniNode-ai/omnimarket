@@ -59,9 +59,11 @@ async def test_the_prompt_is_a_marker_and_a_borderless_input(
         assert mark.region.right <= prompt.region.x
         assert prompt.region.height == 1
         assert prompt.styles.border.top[0] == ""  # no box
-        assert prompt.placeholder == design.prompt_placeholder
-        assert "onex" in prompt.placeholder
-        assert "ONEX" not in prompt.placeholder
+        # Amended 2026-12-24 (OMN-26620 AC217): with a model the empty prompt offers a
+        # first task; without one it says what onex does.
+        assert prompt.placeholder.endswith(" or type / for commands, @ for files")
+        assert "onex" in design.prompt_placeholder
+        assert "ONEX" not in design.prompt_placeholder
         assert prompt.region.bottom <= height
 
 

@@ -106,6 +106,19 @@ hygiene_last_run_stale:
     persist_runs: 1
     streak_path: .onex_state/lab-alarm/hygiene-last-run-stale-streaks.json
 
+# The delegation queue-wait condition. Needed by the delegation-queue-wait verbs only. A delegation receipt
+# modified inside the window alarms when it waited longer than queue_wait_above_ms for a handler and then ran for
+# less than execution_below_ms. An optional pickup_wait block (window_seconds, wait_above_ms, share_above,
+# timeout_seconds, tenant; all required) adds the share of every machine's runs that waited too long; without it that reading
+# says it has no bound. Its values are held in the settings store and are not repeated here. The two bounds sit far from the measured controls: a breach at
+# 244799 ms wait against 9728 ms run, and healthy waits of 51 to 552 ms. In 5380 receipts of one host that carried
+# both figures, the median wait was 501 ms and the 90th percentile 4608 ms; 28 were past both bounds.
+delegation_queue_wait:
+  runs_dir: $OMNI_HOME/.onex_state/runs
+  recent_window_seconds: 900
+  queue_wait_above_ms: 30000
+  execution_below_ms: 10000
+
 # The dev-tag heartbeat condition (OMN-24400). Needed by the dev-tag-heartbeat verbs only; the other verbs run without it.
 # The deploy agent re-reads every followed repository each minute and publishes a beat every 15 minutes, so the alarm script's
 # 30 minute bound (two publish periods) is held here as data. A repository alarms only after persist_runs consecutive
@@ -160,9 +173,6 @@ delegation_chain_canary:
 # The work-ledger projection condition (OMN-24400). Needed by the work-ledger-projection-stale verbs only. The alarm script's 30 minute
 # bound and 256 KiB tail are held here as data; projection_window_seconds is how far back the projection is asked for its newest row.
 work_ledger_projection_stale:
-  ledger_path: .onex_state/example-ledger.md
-  tail_bytes: 262144
-  row_types: [CLAIM, STATUS, TERMINAL]
   projection_name: example.work_ledger_rows
   max_lag_seconds: 1800
   projection_window_seconds: 86400
@@ -189,6 +199,9 @@ failed_jobs:
   # CronJobs that must keep succeeding, such as a backup (OMN-28167): no success newer than max_age_seconds is an ALARM.
   required_successes:
     - {namespace: example-lab-namespace, cronjob: example-datastore-backup, max_age_seconds: 93600}
+# The db-standby condition (OMN-28366) has no block here: its login and every limit are the settings store's record
+# node_lab_alarm_db_standby (onex settings set node_lab_alarm_db_standby standby '<whole document>'), so no file holds a
+# limit. Only its schedule is declared, under condition_schedules.
 # The k3s-datastore condition (OMN-28167). Needed by the k3s-datastore verbs only. The cluster server's compaction runs every
 # five minutes; a newest successful compaction older than max_compaction_age_seconds, or a database file over
 # max_database_bytes, is an ALARM. host_command reaches a shell on the server host with the right that reads the database
@@ -202,6 +215,21 @@ k3s_datastore:
   max_database_bytes: 8589934592
   journal_window_seconds: 86400
   timeout_seconds: 60
+# The node-unreachable condition (OMN-27589). Needed by the node-unreachable verbs only. Each Ready node's kubelet health
+# path is read through the API server's node proxy; an answer of 502 or a dial error is an ALARM naming the node. The
+# identity behind kubectl_command needs get on nodes and nodes/proxy; without it the read is INDETERMINATE.
+node_unreachable:
+  kubectl_command: [ssh, -o, BatchMode=yes, -o, ConnectTimeout=10, example-user@example-host, sudo, -n, example-kubectl]
+  timeout_seconds: 30
+# The host-down condition (OMN-28167). Needed by the host-down verbs only. Every available row of the lab host table is
+# connected to on probe_port from the host that runs the verb; a row silent for down_after_seconds is an ALARM. Run it on
+# more than one host (condition_schedules), so no single host's loss silences it.
+host_down:
+  probe_port: 22
+  probe_timeout_seconds: 3
+  down_after_seconds: 300
+  unknown_when_no_host_answers: true
+  state_path: .onex_state/lab-alarm/host-down-failures.json
 # The house-route-drift condition (OMN-23906). Needed by the house-route-drift verbs only. rows_command runs the query it is
 # given on standard input against the database that holds the routing overlay table (psql where that database is); a
 # house row naming an address or model the delegation ladder and its server do not is an ALARM.
@@ -407,12 +435,60 @@ condition_schedules:
         scheduler: systemd-user
         venv: examplepkg/.venv
         environment: {}
+  # The db-standby condition's own schedule (OMN-28366): run it on a host that is neither the primary nor the standby.
+  db-standby:
+    unit_name: example-lab-alarm-db-standby
+    launchd_label: example.lab-alarm-db-standby
+    state_directory: .onex_state/lab-alarm
+    interval_seconds: 300
+    timeout_seconds: 240
+    hosts:
+      - name: example-mac
+        scheduler: launchd
+        venv: examplepkg/.venv
+        environment: {}
+      - name: example-linux
+        scheduler: systemd-user
+        venv: examplepkg/.venv
+        environment: {}
   # The k3s-datastore condition's own schedule (OMN-28167).
   k3s-datastore:
     unit_name: example-lab-alarm-k3s-datastore
     launchd_label: example.lab-alarm-k3s-datastore
     state_directory: .onex_state/lab-alarm
     interval_seconds: 900
+    timeout_seconds: 120
+    hosts:
+      - name: example-mac
+        scheduler: launchd
+        venv: examplepkg/.venv
+        environment:
+          EXAMPLE_SETTING: $OMNI_HOME/example
+      - name: example-linux
+        scheduler: systemd-user
+        venv: examplepkg/.venv
+        environment: {}
+  node-unreachable:
+    unit_name: example-lab-alarm-node-unreachable
+    launchd_label: example.lab-alarm-node-unreachable
+    state_directory: .onex_state/lab-alarm
+    interval_seconds: 900
+    timeout_seconds: 120
+    hosts:
+      - name: example-mac
+        scheduler: launchd
+        venv: examplepkg/.venv
+        environment:
+          EXAMPLE_SETTING: $OMNI_HOME/example
+      - name: example-linux
+        scheduler: systemd-user
+        venv: examplepkg/.venv
+        environment: {}
+  host-down:
+    unit_name: example-lab-alarm-host-down
+    launchd_label: example.lab-alarm-host-down
+    state_directory: .onex_state/lab-alarm
+    interval_seconds: 60
     timeout_seconds: 120
     hosts:
       - name: example-mac
@@ -476,6 +552,22 @@ condition_schedules:
   hygiene-last-run-stale:
     unit_name: example-lab-alarm-hygiene-last-run-stale
     launchd_label: example.lab-alarm-hygiene-last-run-stale
+    state_directory: .onex_state/lab-alarm
+    interval_seconds: 300
+    timeout_seconds: 120
+    hosts:
+      - name: example-mac
+        scheduler: launchd
+        venv: examplepkg/.venv
+        environment:
+          EXAMPLE_SETTING: $OMNI_HOME/example
+      - name: example-linux
+        scheduler: systemd-user
+        venv: examplepkg/.venv
+        environment: {}
+  delegation-queue-wait:
+    unit_name: example-lab-alarm-delegation-queue-wait
+    launchd_label: example.lab-alarm-delegation-queue-wait
     state_directory: .onex_state/lab-alarm
     interval_seconds: 300
     timeout_seconds: 120

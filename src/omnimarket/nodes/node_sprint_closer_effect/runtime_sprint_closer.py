@@ -6,7 +6,7 @@ worker         run the Temporal worker for the closer's task queue on the shared
 schedule       create (or update) the every-2-hours schedule
 seen-running   start one closer run for a change the integration reader marked SEEN RUNNING (signal-with-start)
 run-once       run the closer in this process, ticket by ticket, with the same handler (the one-time triage)
-read           print a finished workflow run's per-ticket decision list
+read           print a finished workflow run's per-ticket decision list, also of a run that ended as failed
 """
 
 from __future__ import annotations
@@ -26,19 +26,56 @@ import yaml
 if TYPE_CHECKING:
     from temporalio.client import Client
 
+from omnimarket.models.runtime_proof.model_runtime_proof_close import (
+    ModelProofCloseRequest,
+)
 from omnimarket.models.temporal_run_bounds import (
     DEFAULT_EXECUTION_TIMEOUT,
     schedule_execution_timeout,
 )
+from omnimarket.models.ticket_closer import (
+    ModelCloserCandidate,
+    ModelCloserVerifyReading,
+)
+from omnimarket.nodes.node_closer_run_verdict_compute.handlers.handler_closer_run_verdict import (
+    CloserRunVerdict,
+)
+from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.handler_dod_closeout_sweep import (
+    HandlerDodCloseoutSweep,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
+    LiveSprintCloserSources,
     live_sources_from_env,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     ModelSprintCloserPlan,
     ModelSprintCloserRunResult,
+    readings_owed_of,
+)
+from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.handler_ticket_closer_scheduled import (
+    HandlerTicketCloserScheduled,
 )
 
 CONTRACT = Path(__file__).with_name("contract.yaml")
+
+
+class _ScheduledCloserProof(HandlerTicketCloserScheduled):
+    """The scheduled closer, asked only for the receipt a clean verifier pass adds to a proof request."""
+
+    def verifier_receipt(
+        self, candidate: ModelCloserCandidate, reading: ModelCloserVerifyReading
+    ) -> ModelProofCloseRequest | None:
+        return self._runtime_proof(candidate, reading)
+
+
+def live_sources(home_root: Path) -> LiveSprintCloserSources:
+    """The closer as it runs: its live readers, with the closeout decision node asked before every Done."""
+    decision_node = HandlerDodCloseoutSweep()
+    return live_sources_from_env(
+        home_root,
+        closeout_node=decision_node,
+        verifier_receipt=_ScheduledCloserProof().verifier_receipt,
+    )
 
 
 def load_config() -> dict[str, object]:
@@ -84,8 +121,8 @@ async def run_worker(target: str, namespace: str, queue: str, home_root: Path) -
         SprintCloserWorkflow,
     )
 
-    sources = live_sources_from_env(home_root)
-    acts = SprintCloserActivities(sources)
+    sources = live_sources(home_root)
+    acts = SprintCloserActivities(sources, CloserRunVerdict())
     client = await _client(target, namespace)
     # One slot per ticket of a batch: a ticket waiting for a slot spends its schedule-to-start limit.
     width = sources.batch_width
@@ -94,7 +131,7 @@ async def run_worker(target: str, namespace: str, queue: str, home_root: Path) -
             client,
             task_queue=queue,
             workflows=[SprintCloserWorkflow],
-            activities=[acts.list_tickets, acts.run_ticket],
+            activities=[acts.list_tickets, acts.run_ticket, acts.run_verdict],
             activity_executor=pool,
             max_concurrent_activities=width,
         ).run()
@@ -185,8 +222,21 @@ async def start_seen_running(
 
 
 async def read_run(target: str, namespace: str, workflow_id: str) -> str:
+    from temporalio.client import WorkflowFailureError
+    from temporalio.exceptions import ApplicationError
+
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.temporal_sprint_closer import (
+        RUN_FAILED_TYPE,
+    )
+
     client = await _client(target, namespace)
-    return cast(str, await client.get_workflow_handle(workflow_id).result())
+    try:
+        return cast(str, await client.get_workflow_handle(workflow_id).result())
+    except WorkflowFailureError as exc:
+        cause = exc.cause
+        if isinstance(cause, ApplicationError) and cause.type == RUN_FAILED_TYPE:
+            return str(cause.details[0])
+        raise
 
 
 def _home_root(ap: argparse.ArgumentParser, value: str | None) -> Path:
@@ -281,7 +331,7 @@ def main(argv: list[str] | None = None) -> int:
             + "\n"
         )
         return 0
-    sources = live_sources_from_env(_home_root(ap, args.home_root))
+    sources = live_sources(_home_root(ap, args.home_root))
     outcomes = []
     failed: list[str] = []
     for tid in sources.list_ticket_ids(plan):
@@ -304,9 +354,12 @@ def main(argv: list[str] | None = None) -> int:
                 fh.write(line + "\n")
     sys.stderr.write(
         ModelSprintCloserRunResult(
-            workflow_id="run-once", trigger="manual", outcomes=tuple(outcomes)
+            workflow_id="run-once",
+            trigger="manual",
+            outcomes=tuple(outcomes),
+            readings_owed=readings_owed_of(outcomes),
         ).model_dump_json()
         + "\n"
     )
-    # a ticket whose close attempt raised stays open: the run says so in its exit code
-    return 1 if failed else 0
+    # a ticket whose close attempt raised or that was not read stays open: the run says so in its exit code
+    return 1 if failed or any(o.unread_reason for o in outcomes) else 0

@@ -15,6 +15,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -41,9 +42,9 @@ def _ledger() -> dict[str, Any]:
     return ledger
 
 
-def _git(*args: str) -> subprocess.CompletedProcess[str]:
+def _git(*args: str, repo: Path | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["git", "-C", str(REPO_ROOT), *args],
+        ["git", "-C", str(repo or REPO_ROOT), *args],
         capture_output=True,
         text=True,
         check=False,
@@ -54,9 +55,16 @@ def _git(*args: str) -> subprocess.CompletedProcess[str]:
 def _baseline_at(rev: str) -> Counter[str]:
     proc = _git("show", f"{rev}:{BASELINE}")
     if proc.returncode != 0:
-        # A shallow CI checkout lacks the debank commit and its parent.
-        _git("fetch", "--quiet", "--no-tags", "--depth=2", "origin", DEBANK_COMMIT)
-        proc = _git("show", f"{rev}:{BASELINE}")
+        # A shallow CI checkout lacks the debank commit and its parent. The depth-limited
+        # fetch runs in a throwaway repository: in a worktree it marks the whole shared
+        # repository shallow for every other worktree of it (OMN-18984).
+        url = _git("remote", "get-url", "origin").stdout.strip()
+        with tempfile.TemporaryDirectory() as scratch:
+            throwaway = Path(scratch)
+            _git("init", "--quiet", "--bare", repo=throwaway)
+            fetch = ("fetch", "--quiet", "--no-tags", "--depth=2", url, DEBANK_COMMIT)
+            _git(*fetch, repo=throwaway)
+            proc = _git("show", f"{rev}:{BASELINE}", repo=throwaway)
     if proc.returncode != 0:
         pytest.fail(f"cannot read {rev}:{BASELINE}: {proc.stderr.strip()}")
     findings = json.loads(proc.stdout)["findings"]

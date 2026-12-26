@@ -31,6 +31,8 @@ BEHAVIOR_PROOF_CLASS = "behavior"
 _CRITERION_LINE = re.compile(
     r"^\s*[-*]\s*\[[ xX]\]\s*\**\s*(AC\d+)\b(?P<text>.*)$", re.MULTILINE
 )
+# A requirement that begins "integrated:", after its label's punctuation and any bold marks.
+_INTEGRATED = re.compile(r"[\s*:.)\]\-\u2013\u2014]*integrated\**\s*:", re.IGNORECASE)
 _MARKER = re.compile(r"(?is).*(?:\bfalsifier\s*:|\bfalsified by\b)")
 _LINK = re.compile(r"\[([^\]]*)\]\(<?[^)]*>?\)")
 _ESCAPE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!~|<>])")
@@ -170,6 +172,85 @@ def _rest_is_about_the_run(rest: str) -> tuple[bool, str]:
     return True, repository
 
 
+# The wider set, tried only when the closed set above refuses, so a line read there is read the same way. These are
+# the usual sentences of the ticket form: the run fails on the base, or without the change, and passes with it.
+_SHA = r"(?:commit |head |tip )?[0-9a-f]{7,40}"
+_BASE = (
+    r"(?:the )?(?:(?:current |unfixed |unchanged )?(?:merge[- ]base(?: commit| tree)?|base(?: branch| tree| commit| head)?|origin/(?:dev|main)|dev(?: tip| head)?|main(?: tip| head)?|parent(?: commit)?|pre-(?:fix|change)(?: tree| code| commit)?|"
+    r"code before (?:this|the) (?:change|fix)|tree before (?:this|the) (?:change|fix)|old code|unfixed (?:code|tree|head))|"
+    + _SHA
+    + r")(?: without (?:this|the) (?:change|fix))?"
+)
+_CHANGED_HEAD = r"(?:the )?(?:(?:pull request|pr|branch|fixed|changed|new|merged)(?: head| branch| tree| commit)?|change|fix|head|branch(?: head)?)"
+_MORE = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        rf"(?:and |it )?(?:must )?(?:fails?|failing|failed|red|is red|goes red|exits (?:non-?zero|1))(?: today)?(?: at| on| in| against| run at| with) {_BASE}(?![\w/-])",
+        rf"(?:run )?(?:at|on) {_BASE} (?:fails|is red|exits non-?zero)(?![\w/-])",
+        r"(?:fails?|failing|red)(?: today)? (?:without|before) (?:this|the) (?:change|fix)(?![\w/-])",
+        rf"(?:and |but )?(?:passes|passing|pass|green|is green|exits 0|goes green)(?: at| on| with| after| in) {_CHANGED_HEAD}(?![\w/-])",
+        r"(?:fails|failing|red) today(?![\w/-])",
+        r"and(?= |$)",
+        r"[;,]",
+    )
+)
+_WHERE = re.compile(r"(?:where|because|since|as|which) ", re.IGNORECASE)
+_RED_WHEN = re.compile(r"(?:is |goes |turns )?red (?:when|if) ", re.IGNORECASE)
+_USUAL_REPOSITORY = re.compile(
+    r"\(?in (?:the )?(omni[a-z_-]+|onex_change_control)(?: repository| repo)?\)?(?![\w-])",
+    re.IGNORECASE,
+)
+_ASKS_MORE = re.compile(
+    r"[;(]|\bincluding\b|\bplus\b|\balso\b|, with\b|\band\b(?! passes)", re.IGNORECASE
+)
+
+
+def _rest_in_the_usual_sentences(rest: str) -> tuple[bool, str]:
+    """(admitted, repository named) for the words after the command."""
+    repository = ""
+    rest = rest.strip().rstrip(".").strip()
+    if rest.startswith("(") and rest.endswith(")"):
+        rest = rest[1:-1].strip().rstrip(".").strip()
+    matched = 0
+    while rest:
+        named = _USUAL_REPOSITORY.match(rest)
+        if named:
+            repository = named.group(1)
+            rest = rest[named.end() :].strip()
+            continue
+        free = None
+        when = _FAILS_WHEN.match(rest)
+        if when:
+            free = rest[when.end() :]
+        else:
+            red_when = _RED_WHEN.match(rest)
+            if red_when:
+                free = rest[red_when.end() :]
+            elif matched > 4:
+                where = _WHERE.match(rest)
+                if where:
+                    free = rest[where.end() :]
+        if free is not None:
+            return (
+                not _ASKS_FOR_A_READING.search(free) and not _ASKS_MORE.search(free),
+                repository,
+            )
+        for pattern in _MORE:
+            found = pattern.match(rest)
+            if found:
+                break
+        else:
+            for pattern in _ABOUT_THE_RUN:
+                found = pattern.match(rest)
+                if found:
+                    break
+            else:
+                return False, repository
+        matched += found.end()
+        rest = rest[found.end() :].strip()
+    return True, repository
+
+
 def parse_falsifier(label: str, falsifier: str) -> ModelCriterionFalsifier:
     """Type one falsifier's text."""
 
@@ -187,7 +268,10 @@ def parse_falsifier(label: str, falsifier: str) -> ModelCriterionFalsifier:
     targets, used = _selection(words)
     if not targets:
         return undetermined("its test command names no test file or directory")
-    admitted, repository = _rest_is_about_the_run(" ".join(words[used:]))
+    rest = " ".join(words[used:])
+    admitted, repository = _rest_is_about_the_run(rest)
+    if not admitted:
+        admitted, repository = _rest_in_the_usual_sentences(rest)
     if not admitted:
         return undetermined("it also asks for something a test run does not show")
     return ModelCriterionFalsifier(
@@ -206,6 +290,14 @@ def parse_falsifiers(description: str) -> tuple[ModelCriterionFalsifier, ...]:
         if label in found:
             continue
         text = line.group("text")
+        if _INTEGRATED.match(text):
+            # Its tests do not count, whatever its falsifier says.
+            found[label] = ModelCriterionFalsifier(
+                label=label,
+                kind=EnumFalsifierKind.LAB_READING,
+                reason="an integrated requirement is answered only by a lab reading",
+            )
+            continue
         marker = _MARKER.match(text)
         found[label] = (
             ModelCriterionFalsifier(label=label, reason="it declares no falsifier")

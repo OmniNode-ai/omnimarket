@@ -136,6 +136,16 @@ from omnimarket.events.provider_quota import (
     EnumProviderQuotaSource,
     ModelProviderQuotaObserved,
 )
+from omnimarket.handlers.delegation_sampling_reader import (
+    read_model_sampling_settings,
+)
+from omnimarket.handlers.delegation_thinking_control import (
+    REASONING_ONLY_TRUNCATION_ERROR_MESSAGE,
+    SELF_SERVED_TIER,
+    apply_class_sampling,
+    thinking_is_off,
+    with_thinking_off,
+)
 from omnimarket.handlers.hosted_model_retry import next_customer_retry
 from omnimarket.handlers.routing.backend_placement import (
     load_bound_bifrost_placements,
@@ -151,8 +161,16 @@ from omnimarket.handlers.routing.customer_key_terminus import (
     CUSTOMER_PROVIDER_KEY_REJECTED_MESSAGE,
     EnumCustomerKeyRefusalReason,
 )
+from omnimarket.handlers.routing.delegation_backend_resolution import (
+    read_backend_row_reasoning_effort,
+    with_backend_reasoning_effort,
+)
 from omnimarket.handlers.routing.measured_correct_ceiling import (
     refuse_above_measured_correct_ceiling,
+)
+from omnimarket.handlers.routing.repeated_floor import (
+    backend_refs_serving_model,
+    second_model_confirms_floor,
 )
 from omnimarket.handlers.routing.routing_tiers_path import resolve_routing_tiers_path
 from omnimarket.handlers.routing.task_class_contract_path import (
@@ -325,6 +343,9 @@ from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegatio
 )
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decision import (
     ModelRoutingDecision,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.customer_reserved_slots import (
+    is_self_hosted_endpoint,
 )
 from omnimarket.pricing import (
     ModelActualCostMeasurement,
@@ -984,6 +1005,12 @@ def _inference_error_failure_class(
     if provider_class is not None:
         return provider_class
     normalized = error_message.lower()
+    # OMN-18925: matched at the start only, before any marker that a URL or a
+    # server body could also contain.
+    if normalized.startswith(
+        f"{EnumDelegationFailureClass.UNEXPECTED_TOOL_FORMAT.value}:"
+    ):
+        return EnumDelegationFailureClass.UNEXPECTED_TOOL_FORMAT
     # OMN-25827: the inference effect refused the call locally because no
     # credential resolved for the route (``CredentialUnresolvedError``). No
     # provider answered, so this is never a rejected credential; its sentence
@@ -1173,13 +1200,42 @@ def _require_task_class_max_escalations(task_type: str) -> int:
     return max_escalations
 
 
+def _request_seconds_left(request: ModelDelegationRequest | None) -> float | None:
+    """Seconds left of the request's own time limit; None when it declares none.
+
+    Counted from ``emitted_at``, when the caller started waiting, so time spent
+    queued or on earlier attempts is already spent (OMN-18925).
+    """
+    if request is None or request.requested_timeout_seconds is None:
+        return None
+    elapsed_ns = time.time_ns() - int(request.emitted_at.timestamp() * 1_000_000_000)
+    return request.requested_timeout_seconds - elapsed_ns / 1_000_000_000
+
+
+def _request_time_passed(request: ModelDelegationRequest | None) -> bool:
+    """Whether no provider call can still fit inside the request's time limit.
+
+    A provider call is bounded at one second or more, so less than that left
+    cannot hold one (OMN-18925).
+    """
+    seconds_left = _request_seconds_left(request)
+    return seconds_left is not None and seconds_left < 1.0
+
+
 def _inference_timeout_seconds(workflow: DelegationWorkflowState) -> float:
-    """Return the selected backend timeout in seconds, within wire-model bounds."""
+    """Return the selected backend timeout in seconds, within wire-model bounds.
+
+    Never longer than what is left of the request's time limit (OMN-18925).
+    """
     if workflow.routing_decision is None:
         return 30.0
+    timeout = workflow.routing_decision.timeout_ms / 1000.0
+    seconds_left = _request_seconds_left(workflow.request)
+    if seconds_left is not None:
+        timeout = min(timeout, seconds_left)
     # ModelInferenceIntent.timeout_seconds is bounded at 600 by the core wire
     # model; a longer routed timeout is clamped here, not at routing.
-    return max(1.0, min(600.0, workflow.routing_decision.timeout_ms / 1000.0))
+    return max(1.0, min(600.0, timeout))
 
 
 def _resolve_tenant_id(workflow: DelegationWorkflowState) -> str | None:
@@ -1521,6 +1577,38 @@ def _provider_max_tokens(
     return backend_ceiling
 
 
+def _apply_attempt_thinking_settings(
+    workflow: DelegationWorkflowState,
+    provider_request_options: dict[str, Any],
+    prompt: str,
+    model: str,
+    backend_ref: str,
+) -> tuple[dict[str, Any], str]:
+    """The settings store's values for this task class on this model, over the profile's (OMN-28277).
+
+    Only an entry scoped to the model is read, so nothing reaches a provider no
+    entry names. After the thinking-off re-ask every later call of the run keeps
+    thinking off.
+    """
+    assert workflow.request is not None
+    scoped = read_model_sampling_settings(
+        workflow.request.task_type, model, class_wide=False, files=False
+    )
+    if scoped is not None:
+        provider_request_options, prompt = apply_class_sampling(
+            provider_request_options, prompt, scoped
+        )
+    # OMN-18925: the backend row's own reasoning effort, as the local path sends
+    # it (OMN-26365); thinking off still removes it.
+    provider_request_options = with_backend_reasoning_effort(
+        provider_request_options, read_backend_row_reasoning_effort(backend_ref)
+    )
+    if workflow.thinking_off_retry:
+        provider_request_options = with_thinking_off(provider_request_options)
+    workflow.sent_thinking_off = thinking_is_off(provider_request_options)
+    return provider_request_options, prompt
+
+
 def _build_model_inference_intent(
     *,
     base_url: str,
@@ -1750,7 +1838,13 @@ def _evaluate_compliance(
     # Always update the running token total.
     workflow.accumulated_tokens = result.tokens_to_compliance
 
-    if result.compliant or result.repair_prompt == "":
+    if (
+        result.compliant
+        or result.repair_prompt == ""
+        # OMN-18925: a repair is another provider call; past the request's time
+        # limit none starts, and the answer in hand goes to the gate.
+        or _request_time_passed(workflow.request)
+    ):
         # Compliant or budget ABORT — record this attempt and forward to gate.
         advance(workflow, EnumDelegationState.INFERENCE_COMPLETED)
         _record_inference_response(workflow, response)
@@ -1804,6 +1898,13 @@ def _evaluate_compliance(
         ),
         model=workflow.routing_decision.selected_model,
         task_type=workflow.request.task_type,
+    )
+    provider_request_options, prompt = _apply_attempt_thinking_settings(
+        workflow,
+        provider_request_options,
+        prompt,
+        workflow.routing_decision.selected_model,
+        workflow.routing_decision.selected_backend_ref,
     )
     return [
         _build_model_inference_intent(
@@ -2933,6 +3034,10 @@ class DelegationWorkflowState:
     # OMN-26566: True once a call under the caller's output cut ended
     # ``finish_reason=length`` and the run re-asked with the route's ceiling.
     output_budget_lifted: bool = False
+    # OMN-28277: whether the last dispatched call had thinking off, and whether the
+    # one thinking-off re-ask of a reply with no answer text has been spent.
+    sent_thinking_off: bool = False
+    thinking_off_retry: bool = False
     customer_route_retry_backend_ref: str | None = None
     # OMN-14058 (OPERATOR-ACCEPTED INTERIM): resolved ONCE in
     # handle_delegation_request and carried onto every TerminalEmissionInputs
@@ -3533,7 +3638,7 @@ class HandlerDelegationWorkflow:
     def handle_routing_decision(
         self,
         decision: ModelRoutingDecision,
-    ) -> list[ModelInferenceIntent]:
+    ) -> list[BaseModel]:
         """Handle routing decision from the routing reducer.
 
         Transitions RECEIVED -> ROUTED, then emits intent to LLM inference.
@@ -3548,6 +3653,16 @@ class HandlerDelegationWorkflow:
                 cid,
             )
             return []
+
+        # OMN-18925: every first attempt, escalation and retry passes here, so
+        # this is where a rung past the request's time limit is refused.
+        if (
+            workflow.state in (EnumDelegationState.RECEIVED, EnumDelegationState.ROUTED)
+            and not workflow.inference_intent_in_flight
+            and workflow.inference_content is None
+            and _request_time_passed(workflow.request)
+        ):
+            return self._close_request_time_passed(workflow)
 
         if workflow.state == EnumDelegationState.RECEIVED:
             self._advance(workflow, EnumDelegationState.ROUTED)
@@ -3621,6 +3736,13 @@ class HandlerDelegationWorkflow:
             model=decision.selected_model,
             task_type=workflow.request.task_type,
         )
+        provider_request_options, prompt = _apply_attempt_thinking_settings(
+            workflow,
+            provider_request_options,
+            prompt,
+            decision.selected_model,
+            decision.selected_backend_ref,
+        )
         return [
             _build_model_inference_intent(
                 base_url=decision.endpoint_url,
@@ -3666,6 +3788,113 @@ class HandlerDelegationWorkflow:
                 task_type=workflow.request.task_type,
             )
         ]
+
+    def _close_request_time_passed(
+        self,
+        workflow: DelegationWorkflowState,
+    ) -> list[BaseModel]:
+        """Close a run whose request time limit passed before the next rung (OMN-18925).
+
+        No provider is called. The terminal reports the last call that did run,
+        if any: with one the outcome is a timeout, with none it is a boundary
+        failure, as the terminal contract allows a zero-attempt run no other.
+        """
+        assert workflow.request is not None
+        request = workflow.request
+        attempts = workflow.compliance_attempts
+        last_served = workflow.last_served_attempt
+        last_route = workflow.last_served_routing_decision
+        model_used, endpoint_url = "none", "none"
+        prompt_tokens, completion_tokens = 0, 0
+        cost_tier_name, backend_ref = "", None
+        prior_cost_usd = workflow.cumulative_attempt_cost_usd
+        prior_prompt_tokens = workflow.cumulative_attempt_prompt_tokens
+        prior_completion_tokens = workflow.cumulative_attempt_completion_tokens
+        if last_served is not None:
+            # Its usage is already banked; report it once, as the current usage.
+            model_used = last_served.model_used
+            endpoint_url = last_route.endpoint_url if last_route else "none"
+            prompt_tokens = last_served.prompt_tokens
+            completion_tokens = last_served.completion_tokens
+            cost_tier_name = last_served.tier_name
+            backend_ref = last_served.backend_ref
+            prior_cost_usd -= last_served.cost_usd
+            prior_prompt_tokens -= prompt_tokens
+            prior_completion_tokens -= completion_tokens
+        elif workflow.escalation_history:
+            # A failed call served no tokens, so nothing was banked for it; the
+            # history still says which model was tried last.
+            model_used = workflow.escalation_history[-1].model_used
+        content, history_dicts = _terminal_response_fields(workflow, "")
+        reason = (
+            f"the request time limit of {request.requested_timeout_seconds}s "
+            f"passed before the next model could be tried; {attempts} attempt(s) "
+            f"ran and no further one was started."
+        )
+        terminal_inputs = TerminalEmissionInputs(
+            completed=False,
+            correlation_id=workflow.correlation_id,
+            task_type=request.task_type,
+            model_used=model_used,
+            endpoint_url=endpoint_url,
+            content=content,
+            quality_passed=False,
+            quality_score=None,
+            operational_outcome=(
+                EnumDelegationOperationalOutcome.TIMEOUT
+                if attempts
+                else EnumDelegationOperationalOutcome.BOUNDARY_FAILURE
+            ),
+            content_verdict=EnumDelegationContentVerdict.NOT_APPLICABLE,
+            latency_ms=(time.time_ns() - workflow.started_at_ns) // 1_000_000,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=prompt_tokens + completion_tokens,
+            fallback_to_claude=False,
+            failure_reason=reason,
+            tokens_to_compliance=workflow.accumulated_tokens,
+            compliance_attempts=attempts or 1,
+            cost_tier_name=cost_tier_name,
+            premium_counterfactual=None,
+            escalation_count=workflow.escalation_count,
+            escalation_history=history_dicts,
+            terminal_failure_reason=(
+                None if attempts else "delegation_request_time_passed"
+            ),
+            terminal_failure_cause=(
+                EnumDelegationTerminalFailureCause.TIMEOUT if attempts else None
+            ),
+            routing_tiers_hash=None,
+            escalation_config_hash=None,
+            attempts_count=attempts,
+            model_name=model_used,
+            session_id=None,
+            tenant_id=_resolve_tenant_id(workflow),
+            quality_gates_checked=[],
+            quality_gates_failed=[],
+            llm_call_id="",
+            context_pack_hash=workflow.context_pack_hash,
+            provenance=request.provenance,
+            route=workflow.inference_route,
+            provider=workflow.inference_provider,
+            credential_source=workflow.inference_credential_source,
+            prior_attempt_cost_usd=prior_cost_usd,
+            prior_attempt_prompt_tokens=prior_prompt_tokens,
+            prior_attempt_completion_tokens=prior_completion_tokens,
+            backend_ref=backend_ref,
+            pricing_manifest_version=(
+                workflow.pricing_manifest_version if backend_ref else None
+            ),
+        )
+        _logger.warning(
+            "OMN-18925: request time limit passed, no further model tried: "
+            "correlation_id=%s limit_seconds=%s attempts=%d",
+            workflow.correlation_id,
+            request.requested_timeout_seconds,
+            attempts,
+        )
+        self._advance(workflow, EnumDelegationState.FAILED)
+        return self._emit_terminal(terminal_inputs)
 
     def handle_boundary_failure_terminal(
         self,
@@ -4402,6 +4631,18 @@ class HandlerDelegationWorkflow:
                     escalation_event,
                 ]
 
+            # OMN-28277: no other rung is left, and this one returned no answer
+            # text for the output it spent. Ask it once more with thinking off.
+            thinking_off_intents = self._maybe_retry_thinking_off(
+                workflow,
+                response.error_message,
+                attempt_cost_usd,
+                prompt_tokens=response.prompt_tokens,
+                completion_tokens=response.completion_tokens,
+            )
+            if thinking_off_intents is not None:
+                return thinking_off_intents
+
             # No escalation possible: terminal FAILED.
             self._settle_final_rung_as_terminate(workflow)
             # OMN-13408/OMN-13365: _record_inference_response reconciles the
@@ -5040,7 +5281,7 @@ class HandlerDelegationWorkflow:
             if pre_filter_rejected
             else ()
         )
-        repeated_deterministic_floor = (
+        floor_repeated = (
             bool(deterministic_failure_rules)
             and result.finish_reason is not EnumProviderFinishReason.LENGTH
             and bool(workflow.escalation_history)
@@ -5052,6 +5293,14 @@ class HandlerDelegationWorkflow:
                 for attempt in workflow.escalation_history
             )
         )
+        # OMN-18831: only a second model failing the same rules ends the run.
+        # One model failing them twice is excluded and the run moves on.
+        failed_model = workflow.inference_model_used or ""
+        repeated_deterministic_floor = floor_repeated and second_model_confirms_floor(
+            failed_model,
+            (attempt.model_used for attempt in workflow.escalation_history),
+        )
+        same_model_floor_repeat = floor_repeated and not repeated_deterministic_floor
         # OMN-22212, OMN-23216: a refused secret or exfiltration request is the
         # right answer and no costlier rung improves it, so it ends the run on the
         # bus as it does on the local port: the declared lists make the cause
@@ -5247,15 +5496,24 @@ class HandlerDelegationWorkflow:
             fail_category=result.fail_category,
             policy_refusal=policy_refusal,
         )
+        if same_model_floor_repeat:
+            model_moved = self._maybe_move_off_failed_model(
+                workflow, failed_model, rejected_attempt_cost_usd
+            )
+            if model_moved is not None:
+                return model_moved
         retry_local_intents = (
             self._maybe_retry_local(
                 workflow, rejected_attempt_cost_usd, cause=refusal_cause
             )
-            if workflow.request is None
-            or resolve_task_class_transitions(workflow.request.task_type).kind_of(
-                refusal_cause
+            if not same_model_floor_repeat
+            and (
+                workflow.request is None
+                or resolve_task_class_transitions(workflow.request.task_type).kind_of(
+                    refusal_cause
+                )
+                is EnumTransitionKind.RETRY
             )
-            is EnumTransitionKind.RETRY
             else None
         )
         if retry_local_intents is not None:
@@ -5306,6 +5564,10 @@ class HandlerDelegationWorkflow:
         )
         terminal_failure_reason = decision.terminal_failure_reason
         next_tier = decision.next_tier_name
+        # OMN-18831: no other model is left to try, so the typed reason stands.
+        if same_model_floor_repeat and not decision.can_escalate:
+            repeated_deterministic_floor = True
+            terminal_failure_reason = "repeated_deterministic_floor"
 
         if decision.can_escalate:
             assert next_tier is not None
@@ -5406,6 +5668,34 @@ class HandlerDelegationWorkflow:
         self._advance(workflow, EnumDelegationState.FAILED)
         events.extend(self._emit_terminal(terminal_inputs))
         return events
+
+    def _maybe_move_off_failed_model(
+        self,
+        workflow: DelegationWorkflowState,
+        model_id: str,
+        attempt_cost_usd: float,
+    ) -> list[BaseModel] | None:
+        """Exclude a model that failed one floor twice; try a same-tier sibling.
+
+        OMN-18831. ``None`` leaves the run to the normal escalation, which reads
+        the same exclusions.
+        """
+        decision = workflow.routing_decision
+        failed_ref = decision.selected_backend_ref if decision is not None else ""
+        excluded = set(backend_refs_serving_model(model_id))
+        if failed_ref:
+            excluded.add(failed_ref)
+        workflow.transport_failed_backend_refs = (
+            *workflow.transport_failed_backend_refs,
+            *sorted(excluded - set(workflow.transport_failed_backend_refs)),
+        )
+        return self._maybe_retry_sibling_backend(
+            workflow,
+            failed_backend_ref=failed_ref,
+            attempt_cost_usd=attempt_cost_usd,
+            prompt_tokens=workflow.inference_prompt_tokens,
+            completion_tokens=workflow.inference_completion_tokens,
+        )
 
     def _maybe_retry_sibling_backend(
         self,
@@ -5563,6 +5853,51 @@ class HandlerDelegationWorkflow:
         ):
             return None
         workflow.output_budget_lifted = True
+        self._bank_attempt_spend(
+            workflow,
+            cost_usd=attempt_cost_usd,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+        )
+        workflow.inference_content = None
+        workflow.inference_model_used = None
+        workflow.inference_provider_reported_cost_usd = None
+        workflow.inference_finish_reason = EnumProviderFinishReason.ABSENT
+        workflow.inference_intent_in_flight = False
+        workflow.routing_decision = None
+        self._advance(workflow, EnumDelegationState.ROUTED)
+        return list(self.handle_routing_decision(decision))
+
+    def _maybe_retry_thinking_off(
+        self,
+        workflow: DelegationWorkflowState,
+        error_message: str,
+        attempt_cost_usd: float,
+        *,
+        prompt_tokens: int,
+        completion_tokens: int,
+    ) -> list[BaseModel] | None:
+        """Re-ask a self-served model once with thinking off after a reply with no answer.
+
+        OMN-28277. A reply cut at the output cap with no answer text, or an empty
+        one the provider billed output tokens for, spent its budget thinking.
+        Only the operator's own servers take the switch this sends, and a call
+        already sent with thinking off has nothing left to change.
+        """
+        decision = workflow.routing_decision
+        spent_thinking = REASONING_ONLY_TRUNCATION_ERROR_MESSAGE in error_message or (
+            "empty message content" in error_message and completion_tokens > 0
+        )
+        if (
+            workflow.thinking_off_retry
+            or workflow.sent_thinking_off
+            or decision is None
+            or not spent_thinking
+            or decision.tier_name != SELF_SERVED_TIER
+            or not is_self_hosted_endpoint(decision.endpoint_url)
+        ):
+            return None
+        workflow.thinking_off_retry = True
         self._bank_attempt_spend(
             workflow,
             cost_usd=attempt_cost_usd,

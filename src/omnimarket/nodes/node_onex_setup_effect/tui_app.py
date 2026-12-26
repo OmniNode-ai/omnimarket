@@ -15,7 +15,7 @@ import time
 from abc import abstractmethod
 from collections import Counter
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import partial
 from typing import TYPE_CHECKING, Protocol, cast
 from weakref import WeakKeyDictionary
@@ -49,6 +49,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
     cloud_blocker,
     cloud_saved,
     run_environment,
+    save_cloud,
     task_types,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_feedback import (
@@ -57,6 +58,10 @@ from omnimarket.nodes.node_onex_setup_effect.cli_feedback import (
     ToastApp,
     ToastStack,
     terminal_notification,
+)
+from omnimarket.nodes.node_onex_setup_effect.cli_history import (
+    HistoryUnreadableError,
+    earlier_tasks,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_model_table import cut_middle
 from omnimarket.nodes.node_onex_setup_effect.cli_selection import TINT, selection_css
@@ -89,11 +94,13 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command impor
     stop_and_reap_running,
 )
 from omnimarket.nodes.node_onex_setup_effect.handlers.project_files import (
+    file_to_explain,
     files_of,
     files_offered,
     names_here,
     typed_name,
 )
+from omnimarket.nodes.node_onex_setup_effect.handlers.system_programs import copy_text
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_status import (
     ModelTuiStatus,
@@ -143,18 +150,38 @@ from omnimarket.nodes.node_onex_setup_effect.tui_base import (
 )
 from omnimarket.nodes.node_onex_setup_effect.tui_follow_up import Sending, Talk, asked
 from omnimarket.nodes.node_onex_setup_effect.tui_output import (
+    DoneTask,
     OutputPane,
     _CommandMenu,
     activity_renderable,
     flow_renderable,
     welcome_renderable,
 )
+from omnimarket.nodes.node_onex_setup_effect.tui_paste import PastedTexts
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice import (
     badge_for,
 )
 
 if TYPE_CHECKING:
     from omnimarket.handlers.model_removal_undo import ModelRemovalSnapshot
+    from omnimarket.handlers.update_record import Choice
+    from omnimarket.nodes.node_onex_setup_effect.tui_restart import ModelKeptSession
+
+
+#: What a person puts in: a paste waits its turn as a key does (AC207).
+_Typed = events.Key | events.Paste
+
+
+def _key_of(event: _Typed) -> str:
+    """The name of a key, and none for a paste."""
+    return event.key if isinstance(event, events.Key) else ""
+
+
+def _writes(event: _Typed) -> bool:
+    """Whether ``event`` is text for a line. "?" on an empty one opens the keys."""
+    if isinstance(event, events.Paste):
+        return True
+    return event.is_printable and event.key != "question_mark"
 
 
 class ProtocolSignIn(Protocol):
@@ -219,6 +246,11 @@ class OnexApp(ToastApp):
     #palette-more { display: none; height: 1; padding: 0; background: $background; color: $muted; }
     Screen.-roomy #palette, Screen.-roomy #palette-more { padding: 0 0 0 1; }
     #promptrow { height: 1; margin-top: 1; }
+    /* An update whose window is closed (AC232): one line in the blank row above the
+       prompt, so nothing on the page moves when it comes or goes. */
+    #updating { height: 1; padding: 0 1; display: none; }
+    Screen.-updating #updating { display: block; }
+    Screen.-updating #promptrow { margin-top: 0; }
     #promptmark { width: 2; color: $primary; text-style: bold; }
     #prompt { border: none; height: 1; padding: 0; background: $background; }
     #status { height: 1; padding: 0 1; background: $panel; color: $text-muted; }
@@ -238,6 +270,7 @@ class OnexApp(ToastApp):
     BINDINGS = [
         Binding("ctrl+c", "interrupt", "Cancel or quit", priority=True),
         Binding("ctrl+p", "slash_menu", show=False, priority=True),
+        Binding("ctrl+y", "copy_answer", "Copy the answer", show=False, priority=True),
         Binding("f2", "toggle_debug", "Debug drawer", show=False, priority=True),
         Binding("alt+up", "block_up", "Previous block", show=False, priority=True),
         Binding("alt+down", "block_down", "Next block", show=False, priority=True),
@@ -277,12 +310,8 @@ class OnexApp(ToastApp):
         self._check_updates = check_updates
         #: Asks failed local models again when Models opens (OMN-26620 AC97).
         self.recheck_local = _recheck_local
-        #: The measured numbers the pages show, as last read.
+        #: The order of the models and their tests, as last read.
         self.usage = ModelTuiUsage()
-        #: Whether ``usage`` was read at least once.
-        self.usage_was_read = False
-        #: The past task the next /resume opens on: when it ran, and its title.
-        self.resume_open: tuple[datetime | None, str] | None = None
         self._stored_key: StoredKey | None = stored_key
         self._load_index: LoadIndex = load_index
         self._read_server: ReadServer = read_server
@@ -386,6 +415,8 @@ class OnexApp(ToastApp):
         self.removal_undo = RemovalUndo() if own_runner else None
         #: The last removal: what was read, until when, what, delegation then.
         self._undo: tuple[ModelRemovalSnapshot, float, str, bool] | None = None
+        #: The bottom line's words after a task: the key that copies its answer, and its
+        #: run (OMN-26620 AC219). The task's own line has the model and the cost.
         self._last_run = ""
         #: OMN-27629 C1/C2: whether a typed task goes to the cloud, and its type.
         #: S1: from the saved choice, while it can run here.
@@ -395,11 +426,8 @@ class OnexApp(ToastApp):
         self._cloud_result_type = ""
         #: C6: the environment this onex uses, read once; DEV or STAGING off prod.
         self._environment = run_environment()
-        #: The last run without its run id, for a narrow window.
+        #: The same without the run, for a narrow window.
         self._last_run_short = ""
-        self._last_run_cost = ""
-        #: The narrowest bar's last run: the cost alone, after "last".
-        self._last_run_cost_tight = ""
         self._started = False
         #: The welcome's animation and Settings' Motion switch (E5).
         self.welcome_motion = WelcomeMotion(self, redraw=self._render_guide)
@@ -422,20 +450,18 @@ class OnexApp(ToastApp):
         #: The tab a Tab press is switching to, until it is on screen.
         self.tab_pending: str | None = None
         #: The key sent to a page last, and the part of it, until it has done its work.
-        self._at_work: events.Key | None = None
+        self._at_work: _Typed | None = None
         self._at_part: Widget | None = None
-        # The keys typed meanwhile, held until what it did is on screen, then
-        # replayed one at a time (K1, K2, K7).
-        self._held_keys: list[events.Key] | None = None
-        self._replays: list[events.Key] = []
+        # The keys and pastes typed meanwhile, held until what it did is on screen,
+        # then replayed one at a time (K1, K2, K7, AC207).
+        self._held_keys: list[_Typed] | None = None
+        self._replays: list[_Typed] = []
         self._hold_timer: Timer | None = None
         self._hold_until = 0.0
         #: When the first Ctrl+C that waits goes ahead of the others.
         self._stop_by = 0.0
         #: The page each key was sent to, until it is back from there (K5).
-        self._sent_to: WeakKeyDictionary[events.Key, Screen[object]] = (
-            WeakKeyDictionary()
-        )
+        self._sent_to: WeakKeyDictionary[_Typed, Screen[object]] = WeakKeyDictionary()
         self._spinner: Timer | None = None
         self._history: list[str] = []
         #: The project's files while an ``@`` offers them, else None; and those
@@ -443,10 +469,20 @@ class OnexApp(ToastApp):
         self._offered_files: tuple[str, ...] | None = None
         self._offered_in = ("", 0)  # what was typed then, and where the cursor was
         self._taken_files: set[str] = set()
+        #: What was pasted into the tasks (AC207).
+        self.pasted = PastedTexts()
         #: What a follow-up goes on from; /clear begins a new one (AC201).
         self._talk = Talk()
         self._cloud_person: str | None = None  # whose tasks the cloud's are
         self._recall = 0
+        #: What was typed, and what the prompt held after the last arrow key.
+        self._typed = self._recalled = ""
+        #: The arrow keys pressed until the tasks of earlier days are read, which the first
+        #: up key asks for; None from then on (AC227).
+        self._recall_steps: list[int] | None = []
+        self._opened = datetime.now(UTC)
+        #: What this onex did, for the lines after it was quit (AC221).
+        self.tasks_done: list[DoneTask] = []
         #: Whether the last /config save set up every choice.
         self.setup_ok = False
         self.setup_passed = False
@@ -525,18 +561,8 @@ class OnexApp(ToastApp):
     async def _read_usage(self) -> None:
         try:
             self.usage = await self._load_usage()
-            self.usage_was_read = True
-        except Exception as error:  # a page then says "Not measured"
+        except Exception as error:  # the pages keep what was read before
             _LOG.warning("usage could not be read: %r", error)
-            self.usage = self.usage.model_copy(
-                update={
-                    "days": (),
-                    "handled_today": None,
-                    "kept_today": None,
-                    "failed_today": None,
-                    "unreadable": True,
-                }
-            )
         for screen in self.screen_stack:
             read = getattr(screen, "usage_read", None)
             if callable(read):
@@ -558,8 +584,8 @@ class OnexApp(ToastApp):
 
     def summary_parts(self) -> tuple[str, list[tuple[str, str]]]:
         """The setup in a few words for every page's title row (2026-12-05):
-        providers, the models' state, delegation and tasks today, as last read;
-        a part not read yet is left out. The dot is the worst state shown."""
+        providers, the models' state and delegation, as last read; a part not
+        read yet is left out. The dot is the worst state shown."""
         parts: list[tuple[str, str]] = []
         states = self.section_states()
         # A model problem is said before the providers' count, so it does not
@@ -577,12 +603,6 @@ class OnexApp(ToastApp):
                     "success" if on else "muted",
                 )
             )
-        tasks = self.usage.tasks_today
-        if self.usage_was_read and tasks is not None:
-            failed = self.usage.failed_today or 0
-            parts.append((shell_say("strip_tasks_today", count=tasks), "muted"))
-            if failed:  # OMN-26620 AC143: the failures are told apart, in amber
-                parts.append((shell_say("strip_tasks_failed", count=failed), "warning"))
         roles = {role for _, role in parts}
         tone = next((r for r in ("error", "warning") if r in roles), "success")
         return tone, parts
@@ -619,6 +639,32 @@ class OnexApp(ToastApp):
                 and not palette_open
                 and self._home_plan().guide is not None
             )
+        if example := self._offered_example():
+            main.query_one(
+                "#prompt", Input
+            ).placeholder = tui_design().prompt_example.format(example=example)
+
+    #: A task for the project onex was started in, once its files are known (AC217).
+    _example = ""
+
+    async def _find_example(self) -> None:
+        """Look for a file to explain; in a large project that takes a while."""
+        files = tui_design().files
+        names = await on_daemon_thread(partial(names_here, files.most))
+        name = await on_daemon_thread(partial(file_to_explain, names))
+        if name:
+            self._taken_files.add(name)
+        self._example = (
+            files.example.format(file=name) if name else files.example_without_file
+        )
+        if self.is_running:
+            self._render_next_step()
+
+    def _offered_example(self) -> str:
+        """The task the empty prompt offers: until the first one, with a model for it."""
+        status = self._status
+        no_model = not status.models or status.runnable_models == 0
+        return "" if self._started or no_model else self._example
 
     def section_states(self) -> dict[str, SectionState]:
         """Each sidebar section's state word, from what was last read."""
@@ -701,7 +747,7 @@ class OnexApp(ToastApp):
             self.run_worker(go(), group="sections")
 
     async def on_event(self, event: events.Event) -> None:
-        if not isinstance(event, events.Key):
+        if not isinstance(event, _Typed):
             await super().on_event(event)
             return
         if event.is_forwarded:
@@ -713,8 +759,12 @@ class OnexApp(ToastApp):
         elif self._held_keys is not None or not self._may_go(event):
             self._hold(event)
             return
-        if event.key == "escape" and self._toasts.dismiss_errors():
-            pass  # an error stays until Esc, and that Esc only clears it
+        if (
+            _key_of(event) == "escape"
+            and self._toasts.dismiss_errors()
+            and not self._esc_cancels()
+        ):
+            pass  # an error stays until Esc, and that Esc closes no page or menu
         elif self._page_drawn():
             await self._send_key(event)
         else:
@@ -722,7 +772,7 @@ class OnexApp(ToastApp):
             return
         self._release_next()
 
-    async def _send_key(self, event: events.Key) -> None:
+    async def _send_key(self, event: _Typed) -> None:
         """Hand ``event`` to the page on top. It is at work until it is back."""
         main = self._main()
         if self.screen is main and main.focused is None:
@@ -737,25 +787,25 @@ class OnexApp(ToastApp):
         # chose, and the next key was lost on that screen (F1).
         self._go_behind(event, self._at_part, again=True)
 
-    def _may_go(self, event: events.Key) -> bool:
+    def _may_go(self, event: _Typed) -> bool:
         """Whether what the keys before ``event`` did is on screen, so that it can be
         sent on: any key acts on what was there when it was typed (K1, K2, K7)."""
+        key = _key_of(event)
         if self._page_read():
             # A page is on its way, and the key is for that one. One more Tab goes on
             # from there, and Ctrl+C needs no page.
-            onward = self.tab_pending is not None and event.key in ("tab", "shift+tab")
-            return onward or event.key == "ctrl+c"
+            onward = self.tab_pending is not None and key in ("tab", "shift+tab")
+            return onward or key == "ctrl+c"
         last, part = self._at_work, self.focused or self.screen
         if last is None:
             return True
         if part is not self._at_part:
             return False
-        if last.is_printable and event.is_printable and isinstance(part, Input):
-            # One more letter of the same line. "?" on an empty one opens the keys.
-            return "question_mark" not in (last.key, event.key)
-        return event.key == last.key and event.key in _HELD_DOWN
+        if _writes(last) and _writes(event) and isinstance(part, Input):
+            return True  # one more letter of the same line
+        return key == _key_of(last) and key in _HELD_DOWN
 
-    def _go_behind(self, key: events.Key, part: DOMNode | None, *, again: bool) -> None:
+    def _go_behind(self, key: _Typed, part: DOMNode | None, *, again: bool) -> None:
         """Follow ``key`` from the part it was sent to, part by part, up to the app, and
         ``again`` behind what it sent from there, such as the line that Enter submits.
         Whoever comes after both finds their work done (K7)."""
@@ -764,7 +814,7 @@ class OnexApp(ToastApp):
         elif not part.call_later(self._go_behind, key, part.parent, again=again):
             self.call_later(self._came_behind, key, again=again)  # the page has gone
 
-    def _came_behind(self, key: events.Key, *, again: bool) -> None:
+    def _came_behind(self, key: _Typed, *, again: bool) -> None:
         if key is not self._at_work:
             return
         if again:
@@ -773,7 +823,7 @@ class OnexApp(ToastApp):
         self._at_work = None
         self._release_next()
 
-    async def _key_back(self, event: events.Key) -> None:
+    async def _key_back(self, event: _Typed) -> None:
         """A key its page had no use for: onex looks for it among the keys of the page
         on top. When that is another one by now, the key was not typed for it (K5)."""
         page = self._sent_to.pop(event, None)
@@ -789,13 +839,13 @@ class OnexApp(ToastApp):
         ended onex: Tab writes to a line that is not there yet (OMN-26620 K3)."""
         return all(page.is_mounted for page in self.screen_stack[-1:])
 
-    def _hold(self, event: events.Key, *, first: bool = False) -> None:
+    def _hold(self, event: _Typed, *, first: bool = False) -> None:
         """Keep ``event`` until it may go, behind those typed before it (K3)."""
         if self._held_keys is None:
             self._held_keys = []
             self._hold_until = time.monotonic() + _HOLD_SECONDS
-        if event.key == "ctrl+c" and not any(
-            k.key == "ctrl+c" for k in self._held_keys
+        if _key_of(event) == "ctrl+c" and not any(
+            _key_of(k) == "ctrl+c" for k in self._held_keys
         ):
             self._stop_by = time.monotonic() + _HOLD_SECONDS
         self._held_keys.insert(0 if first else len(self._held_keys), event)
@@ -815,7 +865,7 @@ class OnexApp(ToastApp):
             return
         now = time.monotonic()
         stop = next(
-            (n for n, k in enumerate(self._held_keys) if k.key == "ctrl+c"), None
+            (n for n, k in enumerate(self._held_keys) if _key_of(k) == "ctrl+c"), None
         )
         if stop is not None and (self._page_read() or now >= self._stop_by):
             # Ctrl+C is for onex, so no page keeps it, and it waits one second in all.
@@ -827,11 +877,15 @@ class OnexApp(ToastApp):
             return
         self._hold_until = now + _HOLD_SECONDS
         held = self._held_keys.pop(0)
-        if held.key == "ctrl+c":
+        if _key_of(held) == "ctrl+c":
             self._stop_by = self._hold_until  # the next Ctrl+C waits for this one
-        key = events.Key(held.key, held.character)
-        self._replays.append(key)
-        self.post_message(key)
+        again = (
+            events.Key(held.key, held.character)
+            if isinstance(held, events.Key)
+            else events.Paste(held.text)
+        )
+        self._replays.append(again)
+        self.post_message(again)
 
     def _main(self) -> Screen[object]:
         """The main screen: its log and status bar, even while a tab is open."""
@@ -966,6 +1020,8 @@ class OnexApp(ToastApp):
     def _write(self, text: str | Text, kind: str = "") -> Text | str:
         """Write one line to the main log, and return it so a tab can show it too."""
         self._main().query_one("#output", OutputPane).write(text, kind=kind)
+        if not self._started:  # the start screen makes room for it
+            self.call_after_refresh(self._layout)
         return text
 
     #: A task typed before ctrl+p, given back when esc closes the menu.
@@ -1078,6 +1134,30 @@ class OnexApp(ToastApp):
     def action_block_down(self) -> None:
         self._block_step(1)
 
+    def copy_to_clipboard(self, text: str) -> None:
+        """Copy ``text``, and say so. Textual asks the terminal, which the Terminal of
+        macOS ignores, so a program of the system gets it too (OMN-26620 AC219)."""
+        self._copy(text, "copied")
+
+    def action_copy_answer(self) -> None:
+        """ctrl+y: the newest answer, as the model wrote it (OMN-26620 AC219)."""
+        answer = self._main().query_one("#output", OutputPane).newest_answer()
+        if answer:
+            self._copy(answer, "copied_answer")
+        else:
+            self.toast(_say("copy_nothing"), "info")
+
+    def _copy(self, text: str, said: str) -> None:
+        super().copy_to_clipboard(text)
+
+        async def by_a_program() -> None:
+            if await on_daemon_thread(partial(copy_text, text)):
+                self.toast(_say(said), "success")
+            else:  # whether the terminal did it cannot be known
+                self.toast(_say("copied_perhaps"), "info")
+
+        _: Worker[None] = self.run_worker(by_a_program, group="copy")
+
     def action_toggle_debug(self) -> None:
         """F2 or /debug: show or hide the drawer of the running task's log."""
         drawer = self._main().query_one("#drawer", Static)
@@ -1138,14 +1218,34 @@ class OnexApp(ToastApp):
             else "100%"
         )
 
-    def _home_plan(self) -> HomePlan:
-        """Which guide and flow the home has room for (operator design 2026-12-06)."""
+    def _roomy(self) -> bool:
         welcome = tui_design().welcome
-        roomy = (
+        return (
             self.size.width >= welcome.min_width
             and self.size.height >= welcome.min_height
         )
-        return home_plan(self._status, self.size.width, self.size.height, roomy=roomy)
+
+    def _logo_until_a_task(self) -> bool:
+        """Whether the big logo stands in a window that has no rows for it once there is
+        a conversation (AC217)."""
+        welcome = tui_design().welcome
+        return (
+            not self._started
+            and not self._roomy()
+            and self.size.width >= welcome.logo_min_width
+            and self.size.height >= welcome.start_logo_min_height
+        )
+
+    def _home_plan(self) -> HomePlan:
+        """Which guide and flow the home has room for (operator design 2026-12-06)."""
+        return home_plan(
+            self._status,
+            self.size.width,
+            self.size.height,
+            roomy=self._roomy(),
+            logo=self._logo_until_a_task(),
+            printed=self._main().query_one("#output").virtual_size.height,
+        )
 
     def _render_guide(self) -> None:
         """Draw the Setup guide with each step's state, and How it works (A23
@@ -1244,6 +1344,13 @@ class OnexApp(ToastApp):
     def busy(self) -> bool:
         return self._active_task is not None
 
+    def _esc_cancels(self) -> bool:
+        """Whether Esc is for the task that runs, with no page or menu to close first."""
+        main = self._main()
+        return (
+            self.screen is main and not main.query_one("#palette", _CommandMenu).display
+        )
+
     def cancel_task(self, task: Worker[None] | None = None) -> None:
         """Cancel the running task, or only ``task``. One that has not taken its first
         step is cancelled right after it: before that it ends without a word, and onex
@@ -1275,23 +1382,28 @@ class OnexApp(ToastApp):
         if self._started:
             return
         self._started = True
+        self._main().query_one(
+            "#prompt", Input
+        ).placeholder = tui_design().prompt_placeholder
         self._layout()
 
     def _layout(self) -> None:
         """A roomy terminal gets the rounded prompt and, until the reader submits
-        something, the welcome; a small one keeps the compact header."""
+        something, the welcome; a small one gets the big logo until then, and the
+        compact header after it."""
         welcome = tui_design().welcome
-        roomy = (
-            self.size.width >= welcome.min_width
-            and self.size.height >= welcome.min_height
-        )
+        roomy, logo = self._roomy(), self._logo_until_a_task()
         main = self._main()
         if not main.query("#welcome"):  # a resize while the app closes
             return
         main.set_class(roomy, "-roomy")
         main.query_one("#output", OutputPane).fit(small=not roomy)
-        main.query_one("#welcome").display = roomy
+        main.query_one("#welcome").display = roomy or logo
         palette_open = main.query_one("#palette", OptionList).display
+        # At the lowest height the open menu needs the one row that Textual leaves the
+        # empty conversation where none is left.
+        lowest = self.size.height == welcome.start_logo_min_height
+        main.query_one("#conversation").display = not (logo and palette_open and lowest)
         # The open command menu needs the rows: the diagram gives them up.
         diagram = roomy and not self._started and not palette_open
         # Operator design 2026-12-06: the richest guide and flow that fit.
@@ -1312,9 +1424,9 @@ class OnexApp(ToastApp):
         )
         self._render_guide()
         self._render_next_step()
-        main.query_one("#header").display = not roomy
+        main.query_one("#header").display = not (roomy or logo)
         # The strip repeats the status bar once the page has output (R1-07).
-        main.query_one("#summary").display = not roomy and not self._started
+        main.query_one("#summary").display = not (roomy or logo or self._started)
         self.welcome_motion.sync()
 
     def _step_line(self, frame: str, now: RunProgress, seconds: int) -> Text:
@@ -1378,15 +1490,41 @@ class OnexApp(ToastApp):
         self._layout()
 
     def _recall_entry(self, step: int) -> None:
-        """Arrow keys walk earlier entries; past the newest is an empty line."""
-        if not self._history:
+        """Arrow keys walk earlier entries. Past the newest is what was typed, and past
+        that, with nothing typed, the task that is offered."""
+        prompt = self._main().query_one("#prompt", Input)
+        if self._recall_steps is not None and (self._recall_steps or step < 0):
+            if not self._recall_steps:
+                read = partial(self._read_earlier, prompt.value)
+                _: Worker[None] = self.run_worker(read)
+            self._recall_steps.append(step)
             return
-        self._recall = max(0, min(len(self._history), self._recall + step))
-        prompt = self.query_one("#prompt", Input)
-        prompt.value = (
-            self._history[self._recall] if self._recall < len(self._history) else ""
-        )
-        prompt.cursor_position = len(prompt.value)
+        if prompt.value != self._recalled:  # typed since the last of these keys
+            self._typed = self._recalled = prompt.value
+            self._recall = min(self._recall, len(self._history))
+        entries = [*self._history, self._typed]
+        if not self._typed:
+            entries += filter(None, [self._offered_example()])
+        at = max(0, min(len(entries) - 1, self._recall + step))
+        if at != self._recall:
+            self._recall = at
+            prompt.value = self._recalled = entries[at]
+            prompt.cursor_position = len(prompt.value)
+
+    async def _read_earlier(self, typed: str) -> None:
+        """Put the tasks of earlier days before the entries of today, then do what the
+        arrow keys asked for meanwhile, unless something else was typed since."""
+        earlier: list[str] = []
+        try:
+            earlier = await on_daemon_thread(partial(earlier_tasks, self._opened))
+        except HistoryUnreadableError as error:  # /resume says it
+            _LOG.warning("the task history could not be read: %r", error)
+        self._history[:0] = earlier
+        self._recall += len(earlier)
+        steps, self._recall_steps = self._recall_steps or [], None
+        if self._main().query_one("#prompt", Input).value == typed:
+            for step in steps:
+                self._recall_entry(step)
 
     def _cloud_where(self) -> str:
         """DEV or STAGING off prod; OmniNode on prod."""
@@ -1399,6 +1537,24 @@ class OnexApp(ToastApp):
         if why == CLOUD_SIGN_IN_FIRST and sign_in_ended():
             why = "cloud_sign_in_ended"  # OMN-27629 AC15
         return None if why is None else _say(why, where=self._cloud_where())
+
+    def cloud_in_use(self) -> str:
+        """OmniNode Cloud by its name while a task can go there, typed here or asked in
+        Claude Code; "" otherwise (OMN-26620 AC220)."""
+        if not (self._cloud or cloud_saved()) or cloud_blocker() is not None:
+            return ""
+        badge = badge_for(self._environment[0])
+        where = _say("mode_cloud_where", badge=badge) if badge else ""
+        return _say("privacy_cloud", where=where)
+
+    def leave_cloud(self) -> None:
+        """The next task stays off OmniNode Cloud, typed here or asked in Claude Code."""
+        self._cloud = False
+        # A choice that cannot be saved does no harm: what closed the cloud holds.
+        with contextlib.suppress(OSError):
+            if cloud_saved():
+                save_cloud(False)
+        self.refresh_status_soon()
 
     def _mode_segment(self) -> tuple[str, str] | None:
         """Where the next task runs, first on the status bar: Local or Cloud."""
@@ -1795,9 +1951,10 @@ class OnexApp(ToastApp):
 
     async def _goes_along(self, typed: str, *, cloud: bool) -> Sending | None:
         """The task in ``typed`` with what the model gets beside it: the files it
-        names, and for a follow-up the answers before it (AC201, AC202). None when
-        there is nothing to follow or a file cannot go along: then it is said why,
-        and what was typed is given back to change it."""
+        names, the texts pasted into it, and for a follow-up the answers before it
+        (AC201, AC202, AC207). None when there is nothing to follow, or a file or a
+        text cannot go along: then it is said why, and what was typed is given back to
+        change it."""
         sizes = tui_design().goes_along
         if cloud and self._cloud_person != (person := signed_in_account()):
             self._cloud_person = person
@@ -1812,17 +1969,26 @@ class OnexApp(ToastApp):
         files, refused = await on_daemon_thread(
             partial(files_of, task, self._taken_files)
         )
-        whole = TaskContext(files=files)
+        texts = self.pasted.named_in(task)
+        whole = TaskContext(files=files, texts=texts)
         if follows:
             whole = dataclasses.replace(
                 whole, earlier=talk.answers, answered_at=talk.answered_at
             )
         context = fitting(whole, task, sizes.most, sizes.earlier)
         refused |= {file.path: "large" for file in files if file not in context.files}
-        for name, reason in refused.items():
-            said = _say(f"file_{reason}", file=_printable(name))
+        why_not = [
+            _say(f"file_{reason}", file=_printable(name))
+            for name, reason in refused.items()
+        ]
+        why_not += [
+            _say("pasted_large", mark=text.mark)
+            for text in texts
+            if text not in context.texts
+        ]
+        for said in why_not:
             self._write(Text(said, style=_style("warning")))
-        if refused:
+        if why_not:
             self._give_back(typed)
             return None
         if files:
@@ -1855,6 +2021,67 @@ class OnexApp(ToastApp):
                 "#prompt", Input
             ).placeholder = tui_design().prompt_follow_up
 
+    def session_to_keep(self, kept: ModelKeptSession) -> ModelKeptSession:
+        """``kept`` with what goes on after a restart besides the output (AC233)."""
+        prompt = self._main().query_one("#prompt", Input)
+        # ctrl+p put its own "/" over what was typed: that is given back.
+        typed = self._before_menu or prompt.value
+        cursor = len(typed) if self._before_menu else prompt.cursor_position
+        said = (typed, *self._history, self.kept_task or "")
+        written = (*said, *(block.plain for block in kept.blocks))
+        pasted = {
+            one.mark: one.text
+            for words in written
+            for one in self.pasted.named_in(words)
+        }
+        return kept.model_copy(
+            update={
+                "typed": typed,
+                "cursor": cursor,
+                "history": tuple(self._history),
+                "earlier_read": self._recall_steps is None,
+                "talk": self._talk,
+                "cloud_person": self._cloud_person,
+                "pasted": tuple(pasted.items()),
+                "taken_files": tuple(
+                    name
+                    for name in sorted(self._taken_files)
+                    if any(name in words for words in said)
+                ),
+                "opened": self._opened,
+                "done": tuple(self.tasks_done),
+                "kept_task": self.kept_task,
+                "started": self._started,
+                "offer_copy": bool(self._last_run),
+            }
+        )
+
+    def take_back(self, kept: ModelKeptSession) -> None:
+        """Go on with what ``session_to_keep`` kept; the output is shown already."""
+        for mark, text in kept.pasted:
+            self.pasted.keep(mark, text)
+        self._taken_files.update(kept.taken_files)
+        self._history[:0] = kept.history
+        self._recall = len(self._history)
+        if kept.earlier_read:  # once is enough
+            self._recall_steps = None
+        self._talk, self._cloud_person = kept.talk, kept.cloud_person
+        self._opened = kept.opened or self._opened
+        self.tasks_done[:0] = kept.done
+        self.kept_task = kept.kept_task
+        if kept.started:
+            self._finish_welcome()
+        prompt = self._main().query_one("#prompt", Input)
+        if self._talk.answers:
+            prompt.placeholder = tui_design().prompt_follow_up
+        if not prompt.value:
+            prompt.value = kept.typed
+            # Once the prompt has its focus, which puts the cursor at the end.
+            self.call_after_refresh(setattr, prompt, "cursor_position", kept.cursor)
+        if kept.offer_copy:
+            self._offer_to_copy(kept.last_run)
+        self.call_after_refresh(self._layout)
+
     # What only the whole onex TUI can do, for it knows the pages.
 
     @abstractmethod
@@ -1868,6 +2095,14 @@ class OnexApp(ToastApp):
     @abstractmethod
     def run_sign_in(self, screen: ProtocolSignIn, argv: tuple[str, ...]) -> None:
         """Run a sign-in command for the sign-in screen."""
+
+    @abstractmethod
+    def updates_chosen(self, choice: Choice) -> None:
+        """The person chose in the settings what onex does about new versions (AC234)."""
+
+    @abstractmethod
+    def _offer_to_copy(self, run: str) -> None:
+        """The bottom line after a task: the key that copies its answer."""
 
     @abstractmethod
     def sync_gate(self) -> None:
@@ -1886,10 +2121,16 @@ class OnexApp(ToastApp):
         """/logout, as Settings' Sign out button runs it (A23 item 38)."""
 
     def change_page(self, go: Callable[[], Coroutine[None, None, None]]) -> None:
-        """Run ``go``, which opens a page; a newer change calls it off. It is the
+        """Run ``go``, which opens a page; a newer change calls it off, also one that
+        comes at the same moment: four quick Tabs open the fourth page (K7). It is the
         function, not its coroutine: one called off before it has begun leaves "was
-        never awaited" on the terminal (K7)."""
-        _: Worker[None] = self.run_worker(go, exclusive=True, group="tabs")
+        never awaited" on the terminal."""
+
+        async def in_a_moment() -> None:
+            await asyncio.sleep(0)  # onex begins a task at once, before the next key
+            await go()
+
+        _: Worker[None] = self.run_worker(in_a_moment, exclusive=True, group="tabs")
 
     @abstractmethod
     async def open_add_models(

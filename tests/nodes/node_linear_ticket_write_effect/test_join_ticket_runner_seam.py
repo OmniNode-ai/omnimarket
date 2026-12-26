@@ -85,6 +85,8 @@ REQUEST_KEYS: Final = frozenset(
         "ticket_id",
         "ticket_ids",
         "read_timeout_s",
+        # OMN-27938: defaults to 0 and the CLI sends it only when a caller passes it.
+        "max_age_s",
         "readback_attempts",
         "readback_delay_s",
         "query",
@@ -101,6 +103,8 @@ REQUEST_KEYS: Final = frozenset(
         "pillar",
         "day",
         "from_project",
+        # OMN-28386: list_comments only; the CLI sends it only for that verb.
+        "since",
         "criterion_label",
         "requesting_principal",
         "criterion_line",
@@ -502,7 +506,8 @@ def test_the_pinned_wire_is_what_the_models_declare() -> None:
 
     assert set(ModelTicketWriteRequest.model_fields) == REQUEST_KEYS
     assert set(ModelTicketWriteCompleted.model_fields) == COMPLETED_KEYS
-    assert set(ModelTicketWriteFailed.model_fields) == FAILED_KEYS
+    # OMN-27938: retry_at is on the wire only for a rate-limit refusal that names a time.
+    assert set(ModelTicketWriteFailed.model_fields) == FAILED_KEYS | {"retry_at"}
     assert set(ModelCreateTicketResult.model_fields) >= RESULT_READ_KEYS
 
 

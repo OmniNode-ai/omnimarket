@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
@@ -50,9 +51,11 @@ from omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_d
     HandlerLabAlarmDeliverRoute,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
+    drafts_from_config,
     reader_from_config,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
+    AlreadyMet,
     ModelLaneQueueBounds,
     ModelLaneQueueLaunch,
     ModelLaneQueuePlan,
@@ -60,10 +63,15 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     launch_tick,
     plan_tick,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    pass_umbrella_tickets,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     LaneQueueInputError,
     LedgerRowBatch,
     ModelLaneRows,
+    already_met_reader,
+    empty_endings_reader,
     lane_rows,
     load_queue_config,
     placement_settings,
@@ -94,6 +102,7 @@ from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_waiting_report
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill import (
     ModelFloorBackfillRequest,
+    ModelFloorBackfillResult,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick import (
     EnumLaneFillRefusal,
@@ -115,6 +124,10 @@ from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_ti
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_backfill import (
     Deliver,
     floor_keeper,
+)
+from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_history import (
+    JobHistoryReader,
+    ledger_history_reader,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_process import (
     floor_process_settings,
@@ -144,6 +157,9 @@ from omnimarket.nodes.node_lane_settlement_compute.handlers.handler_lane_settlem
 )
 from omnimarket.nodes.node_queue_backfill_compute.handlers.handler_queue_backfill import (
     HandlerQueueBackfill,
+)
+from omnimarket.nodes.node_unworked_repair_line_compute.handlers.handler_unworked_repair_line import (
+    HandlerUnworkedRepairLine,
 )
 
 if TYPE_CHECKING:
@@ -262,6 +278,19 @@ def placer_factory(
     return make
 
 
+def carry_umbrella_tickets(
+    queue: HandlerFloorFillWorkQueue, keep: ProtocolFloorKeeper
+) -> ProtocolFloorKeeper:
+    """``keep`` with the pass's umbrella ticket set on its reading, so the floor step's process reads none (OMN-28116)."""
+
+    def kept(reading: ModelFloorBackfillRequest, /) -> ModelFloorBackfillResult:
+        return keep(
+            reading.model_copy(update={"umbrella_tickets": queue.umbrella_tickets})
+        )
+
+    return kept
+
+
 def lane_planner(
     config: Mapping[str, Any],
     queue: HandlerFloorFillWorkQueue,
@@ -286,6 +315,7 @@ def lane_planner(
             now=now(),
             bounds=bounds,
             gone_pr=reader_from_config(config["pr_state"]),
+            draft_pr=drafts_from_config(config["pr_state"]),
             on_refused=report.closing(batch.refused()),
             busy_tickets=running_tickets(lanes),
             no_host=lanes.no_host,
@@ -294,6 +324,29 @@ def lane_planner(
         )
 
     return plan
+
+
+def read_first_reader(
+    config: Mapping[str, Any], env: Mapping[str, str], now: Callable[[], datetime]
+) -> AlreadyMet | None:
+    """The queue's read-first reading as this pass takes it (OMN-28209).
+
+    This pass's own config is rooted at its state directory, which holds no clone and no interpreter. The reading alone is
+    rooted at ``OMNI_HOME``, the folder that holds the clones, and runs the lab command under the running interpreter.
+    """
+    registry_root = env.get("OMNI_HOME", "").strip()
+    if not registry_root:
+        sys.stderr.write("lane-queue READ-FIRST-OFF: OMNI_HOME is not set\n")
+        return None
+    declared = load_queue_config(registry_root)["read_first"]
+    _declared_interpreter, *words = shlex.split(str(declared["command"]))
+    command = shlex.join([sys.executable, *words])
+    return already_met_reader(
+        {**config, "read_first": {**declared, "command": command}},
+        env,
+        now,
+        registry_root,
+    )
 
 
 def lane_launcher(
@@ -320,6 +373,10 @@ def lane_launcher(
             on_refused=report.closing(batch.refused()),
             fill=fill,
             limit=limit,
+            already_met=read_first_reader(config, env, now) if plan.take else None,
+            empty_endings=empty_endings_reader(config, env, now, queue)
+            if plan.take
+            else None,
         )
 
     return launch
@@ -400,6 +457,8 @@ def main(
     read_hosts: Callable[[], ModelLaneHosts] | None = None,
     floor_command: Sequence[str] | None = None,
     limits_store: ProtocolOverlayStore | None = None,
+    read_job_history: JobHistoryReader | None = None,
+    read_notices: JobHistoryReader | None = None,
 ) -> int:
     parser = argparse.ArgumentParser(
         prog="node_lane_fill_tick_effect", description=__doc__
@@ -511,7 +570,8 @@ def main(
 
     config = load_queue_config(str(state_dir))
     hosts = read_hosts or (lambda: lane_hosts(env))
-    deliver = deliver_alarm or HandlerLabAlarmDeliverRoute().handle
+    # The pod declares no state root, so the delivery keeps its state under the pass's own directory (OMN-28116).
+    deliver = deliver_alarm or HandlerLabAlarmDeliverRoute(state_root=state_dir).handle
     placer_id = f"fill-tick-{clock():%Y-%m-%dT%H:%M:%SZ}"
     report: WaitingReport | None = None
 
@@ -530,8 +590,15 @@ def main(
             backfill=HandlerQueueBackfill(),
             ends=until,
             open_changes_step=open_change_step(
-                queue, env, clock, snapshot_dirs, HandlerOpenChangeBackfill()
+                queue,
+                env,
+                clock,
+                snapshot_dirs,
+                HandlerOpenChangeBackfill(),
+                HandlerUnworkedRepairLine(),
+                read_notices or ledger_history_reader(config, env, kinds=("MSG",)),
             ),
+            job_history=read_job_history or ledger_history_reader(config, env),
         )
 
     if args.floor_reading is not None:
@@ -547,6 +614,7 @@ def main(
         reading = ModelFloorBackfillRequest.model_validate_json(
             args.floor_reading.read_text(encoding="utf-8")
         )
+        queue.umbrella_tickets = reading.umbrella_tickets
         kept = keeper(queue, datetime.fromtimestamp(args.floor_ends, UTC))(reading)
         args.floor_result.write_text(kept.model_dump_json(), encoding="utf-8")
         return 0
@@ -588,6 +656,8 @@ def main(
             ),
             decision=HandlerWaitingReport(),
         )
+        # Read once, before a line is leased; a later read the store does not answer cannot end the pass (OMN-28116).
+        queue.umbrella_tickets = pass_umbrella_tickets()
         handler = HandlerLaneFillTick(
             read_settings=lambda: placement_settings(queue),
             read_lanes=read_lanes or lane_reader(config, queue, env),
@@ -621,23 +691,26 @@ def main(
             ).claim_lookback_seconds,
             clock=clock,
             last_start=last_start,
-            keep_floor=host_watch(
-                keeper(queue, ends)
-                if floor_command is None
-                else isolated_floor_keeper(
-                    floor_command,
-                    floor_process_settings(),
-                    state_dir,
-                    env,
+            keep_floor=carry_umbrella_tickets(
+                queue,
+                host_watch(
+                    keeper(queue, ends)
+                    if floor_command is None
+                    else isolated_floor_keeper(
+                        floor_command,
+                        floor_process_settings(),
+                        state_dir,
+                        env,
+                        clock,
+                        ends,
+                        fallback=keeper(queue, ends),
+                    ),
+                    hosts,
                     clock,
-                    ends,
-                    fallback=keeper(queue, ends),
+                    state_dir,
+                    deliver,
+                    decision=HandlerHostIdle(),
                 ),
-                hosts,
-                clock,
-                state_dir,
-                deliver,
-                decision=HandlerHostIdle(),
             ),
             wave_size=int(config["bounds"]["max_parallel"]),
             placement_seconds=budget.placement_s,
@@ -647,6 +720,16 @@ def main(
             keep_previous=lambda mark: keep_pass(queue, mark),
             stage=stage_writer(memory, clock),
             runner_fit=lambda: runners_that_fit(memory),
+            stored_min_lanes=config["lane_bounds"]["min_lanes"],
+            stored_max_lanes=config["lane_bounds"]["max_lanes"],
+            not_workers=tuple(
+                cast(
+                    "Mapping[str, Sequence[str]]",
+                    load_packaged_contract_section(
+                        "node_lane_fill_tick_effect", "floor_count"
+                    ),
+                )["not_workers"]
+            ),
         )
         try:
             result = handler.handle(request)

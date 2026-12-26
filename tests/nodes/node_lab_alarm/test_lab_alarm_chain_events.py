@@ -326,10 +326,13 @@ def test_the_example_overlay_loads_and_a_missing_or_extra_key_is_refused() -> No
                 "container_restarts",
                 "failed_jobs",
                 "k3s_datastore",
+                "node_unreachable",
+                "host_down",
                 "house_route_drift",
                 "idle_runner_waiting_job",
                 "handoff_refusal_unanswered",
                 "hygiene_last_run_stale",
+                "delegation_queue_wait",
                 "verdict_record",
                 "condition_schedules",
             )

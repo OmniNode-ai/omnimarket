@@ -123,5 +123,6 @@ def test_twin_labels_match_registry_units() -> None:
         u["label"]
         for u in load_units().values()
         if u.get("exec_condition_active_unit") == SERVE_UNIT
+        or u.get("exec_condition_state_writer")
     }
     assert serve_labels == set(TWIN_LABELS)

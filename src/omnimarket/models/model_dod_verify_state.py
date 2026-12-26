@@ -211,6 +211,9 @@ class EnumEvidenceUnverifiableCause(StrEnum):
     # The gateway returned no usable check-run listing for the deciding head.
     # Set from the read result, never from a check's output. Still blocks Done.
     CHECK_RUN_READ_FAILED = "check_run_read_failed"
+    #: OMN-28325. The durable gate's read of the ticket failed, so nothing was
+    #: learned about the ticket's requirements. Not a finding against the work.
+    TICKET_UNAVAILABLE = "ticket_unavailable"
 
 
 class EnumProductCloneFreshness(StrEnum):

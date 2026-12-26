@@ -4,13 +4,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.models.lane_settlement import ModelOpenClaim
-from omnimarket.models.queue_backfill import ModelQueueBackfillRequest
+from omnimarket.models.queue_backfill import (
+    ModelEndedJob,
+    ModelQueueBackfillRequest,
+)
 
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
 
@@ -47,6 +50,12 @@ class ModelFloorBackfillSettings(BaseModel):
     derive_min_s: int = Field(ge=1)
     #: Seconds before the pass's end at which a derivation stops, left for storing lines and the alarm.
     store_reserve_s: int = Field(ge=0)
+    #: How far back the ledger's ended jobs are read (OMN-28285).
+    history_lookback_s: int = Field(ge=1)
+    #: TERMINAL rows of one lane no further apart than this are one job's.
+    history_one_job_s: int = Field(ge=0)
+    #: The most seconds of a pass the whole history read may take.
+    history_read_max_s: int = Field(ge=1)
 
 
 class ModelSiteCommit(BaseModel):
@@ -91,6 +100,8 @@ class ModelFloorBackfillRequest(BaseModel):
     #: The newest CLAIM of each remote lane, and those whose lane still runs, for the host alarm (OMN-28116 AC15).
     remote_claims: tuple[ModelOpenClaim, ...] = ()
     running_claims: tuple[ModelOpenClaim, ...] = ()
+    #: The umbrella ticket set the pass read, which the floor step's own process uses (OMN-28116).
+    umbrella_tickets: tuple[str, ...] | None = None
 
 
 class ModelFloorSnapshot(BaseModel):
@@ -122,6 +133,8 @@ class ModelFloorPlanRequest(BaseModel):
     unread: tuple[str, ...] = ()
     #: The repositories a site is derived in; empty when no line is to be derived.
     repos: tuple[ModelSiteRepo, ...] = ()
+    #: Each ticket's ended jobs, handed to the backfill with its fact (OMN-28285).
+    ended_jobs: Mapping[str, tuple[ModelEndedJob, ...]] = Field(default_factory=dict)
     #: Asked before each ticket, and True ends the reading; None reads them all.
     out_of_time: Callable[[], bool] | None = None
 
@@ -162,6 +175,8 @@ class ModelFloorBackfillResult(BaseModel):
     deadline: str = ""
     #: ``<host>: <text>`` for each host alarm this pass raised or ended.
     host_alarms: tuple[str, ...] = ()
+    #: One ``ticket=<id> reason=<reason>`` for each line the backfill left out by name (OMN-28285).
+    skipped_lines: tuple[str, ...] = ()
 
     def lines(self) -> list[str]:
         """The lines the pass prints after its FILL line."""
@@ -173,6 +188,7 @@ class ModelFloorBackfillResult(BaseModel):
         if self.skipped:
             counted = " ".join(f"{k}={v}" for k, v in sorted(self.skipped.items()))
             out.append(f"BACKFILL-SKIPPED {counted}")
+        out.extend(f"BACKFILL-SKIP {each}" for each in self.skipped_lines)
         if self.deadline:
             out.append(f"BACKFILL-DEADLINE {self.deadline}")
         out.extend(f"UNREAD {source}" for source in self.unread)
