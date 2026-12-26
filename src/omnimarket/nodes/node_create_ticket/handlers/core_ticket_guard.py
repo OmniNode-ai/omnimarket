@@ -8,10 +8,15 @@ This guard calls ``omnibase_core.validation.checker_ticket_creation`` directly w
 rule rows of the core contract, so the gate no longer depends on a plugin being installed
 on the host. The refusal keeps the guard's shape: one ``* [<code>] <field>: <reason>`` line
 per finding, in order, so ``guard_finding_codes`` reads the codes back from the reason.
+
+The guard adds one finding of its own (OMN-27922): a lane create that carries a
+``Diagnosis:`` line also carries a ``Fix-site:`` line, or the queue line written for the
+ticket later names no file and is dropped.
 """
 
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -42,6 +47,7 @@ __all__ = [
 CORE_GUARD_ID = "omnibase_core.validation.checker_ticket_creation"
 
 _CONTRACT_FILE = "ticket_creation.validation.yaml"
+_FIX_SITE_LINE = re.compile(r"(?im)^[ \t]*Fix-site:[ \t]*\S")
 
 
 @lru_cache(maxsize=1)
@@ -62,6 +68,21 @@ def core_lane_intake_policy() -> ModelLaneIntakePolicy:
     )
 
 
+def _lacks_fix_site(
+    tool_input: dict[str, object], contract: ModelValidatorSubcontract
+) -> bool:
+    """A create whose description has a ``Diagnosis:`` line and no ``Fix-site:`` line."""
+    rows = rows_of(contract)
+    fields = rows["payload_fields"]
+    if rule_string(fields, "id_field") in tool_input:
+        return False
+    description = tool_input.get(rule_string(fields, "description_field"))
+    if not isinstance(description, str) or _FIX_SITE_LINE.search(description):
+        return False
+    diagnosis_line = rule_string(rows["missing_diagnosis"], "line_pattern")
+    return re.search(diagnosis_line, description) is not None
+
+
 class CoreTicketGuard:
     """Judges a ``save_issue`` payload with the omnibase_core ticket-creation checker."""
 
@@ -79,14 +100,25 @@ class CoreTicketGuard:
             lane=self.lane,
             ledger_line_exists=ledger_line_lookup(self.ledger_path),
         )
-        if not result.findings:
+        findings = [(f.code, f.field, f.reason, f.fix) for f in result.findings]
+        if self.lane is not None and _lacks_fix_site(tool_input, contract):
+            findings.append(
+                (
+                    "fix_site_missing",
+                    "description",
+                    "the create carries a Diagnosis: line and no Fix-site: line",
+                    "add a line of its own naming the file the fix changes: "
+                    "`Fix-site: <repo>@<base>:<path>`",
+                )
+            )
+        if not findings:
             return ModelTicketGuardDecision(admitted=True, guard_path=CORE_GUARD_ID)
         reason = "\n".join(
-            f"  * [{f.code}] {f.field}: {f.reason} ({f.fix})" for f in result.findings
+            f"  * [{code}] {field}: {why} ({fix})" for code, field, why, fix in findings
         )
         return ModelTicketGuardDecision(
             admitted=False,
             reason=reason,
             guard_path=CORE_GUARD_ID,
-            finding_codes=[f.code for f in result.findings],
+            finding_codes=[code for code, *_ in findings],
         )

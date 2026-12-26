@@ -19,6 +19,7 @@ from omnimarket.nodes.node_baseline_cluster_ticket_effect.handlers.cluster_signa
     signature_line,
 )
 from omnimarket.nodes.node_baseline_cluster_ticket_effect.handlers.cluster_text import (
+    fix_site_line,
     occurrence_comment,
     ticket_description,
 )
@@ -323,3 +324,15 @@ def test_the_store_a_comment_on_a_ticket_it_does_not_hold_fails() -> None:
     )
     assert result.state == "failed"
     assert result.cause is not None
+
+
+@pytest.mark.parametrize(
+    ("cluster", "path"),
+    [("tests.unit.test_foo", "tests/unit/test_foo.py"), ("tests.unit", "tests/unit")],
+)
+def test_the_fix_site_is_the_test_module_or_its_directory(
+    cluster: str, path: str
+) -> None:
+    assert fix_site_line("omnibase_infra", cluster) == (
+        f"Fix-site: omnibase_infra@dev:{path}"
+    )
