@@ -119,12 +119,6 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC13
-  ac_bindings:
-  - label: AC13
-    criterion_hash: 93332846517b41d7017651495b70862c28182860153b2a62c840ac1d5b36d639
-    proposed_by: lane=q-control24650-0545
-    accepted_by: lane=q-accept9165control-1142
-    accepted_at: '2026-12-26T12:28:41Z'
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k merge_base_control --no-cov --refuse-skips
