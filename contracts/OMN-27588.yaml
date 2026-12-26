@@ -8,7 +8,7 @@ summary: >-
   to a second host, restored on a scratch database there and compared table by table
   with a manifest read in the dump's own database snapshot. A difference raises the alert. No database password exists for
   the unit. The unit is declared in the host installer registry.
-delivers: ["AC1", "AC2", "AC3", "AC4", "AC6"]
+delivers: ["AC11"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -27,6 +27,8 @@ requirements:
         statement: "AC4: the settings store and both key stores of the lab are dumped daily to a lab host other than the one that holds them, by the same declared unit or one beside it, and each copy is restored and compared without printing a value; an unread or failed store raises a mismatch alert -- falsifier: uv run pytest tests -q -k settings_and_key_store_snapshot fails at the merge base and passes on the change, and fails when one store's restored copy differs from its manifest"
       - id: "AC6"
         statement: "AC6: the hourly freshness run judges every store of the daily snapshot as well as the ledger: a store with no verified copy younger than the bound, or a setting that declares no stores, raises the alert -- falsifier: uv run pytest tests/unit/nodes/node_work_ledger_copy_effect/test_daily_freshness_and_replica.py -q -k store_without_verified_copy, failing at the merge base"
+      - id: "AC11"
+        statement: "AC11: isolated: with a backup recipient certificate declared, each daily store copy is encrypted in the stream to that public certificate, no open dump file is written on any host, the copy counts as verified only after a restore proof of the same data, and a declared certificate that cannot be read fails that store by name -- falsifier: uv run pytest tests/unit/nodes/node_work_ledger_copy_effect/test_store_copy_encrypted_omn27588.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -161,4 +163,15 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_work_ledger_copy_effect/test_settings_and_key_store_snapshot.py -q --no-cov -p no:randomly -k named_tables"
+        cwd: "."
+  - id: "dod-omn27588-store-copy-encrypted"
+    description: >-
+      With a recipient certificate declared, each store copy is stored encrypted with no open dump file, its manifest
+      holds the stored file's digest, the restore is made from the dump stream, and an unreadable certificate fails each
+      store. A throwaway key pair is made by the test. The setting does not exist at the merge base, so the tests fail there.
+    source: "manual"
+    binds_ac: ["AC11"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_copy_effect/test_store_copy_encrypted_omn27588.py -q --no-cov -p no:randomly"
         cwd: "."
