@@ -6,6 +6,16 @@ is_seam_ticket: false
 interface_change: true
 interfaces_touched:
 - public_api
+delivers:
+- AC8
+context:
+  ac_binding_provenance:
+    dod-omn21895-ac8:
+    - label: AC8
+      criterion_hash: "6547d267ee403d8f0cc9162856af95b9a1d53d866446f69439b476b666912f96"
+      proposed_by: "lane=q-o2105-pintrain"
+      accepted_by: "lane=q-bind9018overdue-1126"
+      accepted_at: "2026-12-26T11:46:09Z"
 requirements:
 - id: req-omn21895
   statement: The nightly sibling-pin train chooses a co-resolving tag set and resolves it before any branch is pushed or PR opened.
@@ -22,6 +32,11 @@ requirements:
     statement: 'AC5: no required context, ratchet baseline, allowlist or gate condition is widened or removed: the new workflow mints no pull_request context and the changed file list holds none -- falsifier: uv run pytest tests/nodes/node_dev_tag_pin_mover_compute/test_pin_train_omn21895.py -q -k gates_unchanged'
   - id: AC6
     statement: 'AC6: the sibling pins sit at or past the train''s rolled tags, uv.lock resolves them, and the work-contract corpus pins the refreshed uv.lock -- falsifier: uv run pytest tests/nodes/test_sibling_pin_train_floor.py tests/nodes/test_model_work_contract.py -q --no-cov'
+- id: req-omn21895-overdue-alarm
+  statement: The failure alarm router raises one alarm for a listed workflow that has not run within its declared age.
+  acceptance:
+  - id: AC8
+    statement: 'AC8: isolated: the failure alarm router raises one workflow-overdue alarm when the newest run of a listed workflow is older than the declared age, none again on the next fire, and writes a resolved row when a newer run appears -- falsifier: uv run pytest tests/nodes/node_failure_alarm_router_effect -q -k workflow_overdue fails at the merge base and passes on the change'
 evidence_requirements:
 - kind: tests
   description: The cited tests pass at the PR head.
@@ -105,3 +120,12 @@ dod_evidence:
     cwd: .
   binds_ac:
   - AC6
+- id: dod-omn21895-ac8
+  description: AC8 test passes at the PR head; at the merge base the same selection runs no passing test.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_failure_alarm_router_effect -q -k workflow_overdue
+    cwd: ${OMNI_HOME}/omnimarket
+  binds_ac:
+  - AC8
