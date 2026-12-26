@@ -29,6 +29,14 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_landing_ready_limit_effect -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27100-waiting-label-settable"
+    description: "Binds AC3: the write node's allowed label set can be set in the settings store, which the limit's first write needs; the row is absent at the merge base."
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_pr_label_allowed_setting_omn27100.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn27100-integration-proof-lab"
     description: "Runs the ready limit tests and the workflow step test at the pushed head on a lab host through the lab work runner. Hosted CI cannot reach the lab runner, so only the local Done gate runs this unbound item."
     source: "manual"

@@ -764,6 +764,11 @@ settable_settings:
     key: repo_variables
     path: repo_variables
     document_model: "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteSettableOverlay"
+  # OMN-27100: the labels a pr_label write may add or remove; the ready limit's waiting label must be one of them.
+  - overlay_id: node_github_repo_write_effect
+    key: pr_label.allowed_labels
+    path: pr_label/allowed_labels
+    document_model: "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteSettableOverlay"
   # OMN-27927: logins whose comments count as the pull request's own; operational, so a new login is set here, never added to the overlay file.
   - overlay_id: node_github_repo_write_effect
     key: comment_author_logins
