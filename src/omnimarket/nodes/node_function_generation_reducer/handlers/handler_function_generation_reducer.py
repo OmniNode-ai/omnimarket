@@ -81,6 +81,10 @@ from omnimarket.nodes.node_function_generation_reducer.handlers.decisions import
     keeps_answer,
     overdue_calls,
 )
+from omnimarket.nodes.node_function_generation_reducer.handlers.look_first import (
+    look_first_refusal,
+    wired_body,
+)
 
 from ..state_codec import stage_row
 
@@ -267,6 +271,13 @@ class _Run:
                 spec.done,
                 stand_ins=True,
             )
+            if use := self.contract.wired().get(spec.name):
+                # A present function does it: straight to the tests, no model call.
+                self.candidates[spec.name] = wired_body(
+                    use, tuple(p.name for p in spec.parameters)
+                )
+                self.test_function(spec.name, "")
+                continue
             self.send_delegation(
                 spec.name,
                 render.task_prompt(
@@ -351,6 +362,10 @@ class _Run:
     def ask_again(
         self, gate: ModelGateState, function: str, check: ModelDoneCheck
     ) -> None:
+        if function in self.contract.wired():
+            # No model is asked to repair a present function: the decision was wrong.
+            self.stuck(gate, function, check.id)
+            return
         self.put_gate(gate.model_copy(update={"status": EnumGateStatus.OPEN}))
         self.send_delegation(
             function,
@@ -390,7 +405,11 @@ class _Run:
             check.function,
             *(c for c in self.specs[check.function].calls if c in self.specs),
         ]
-        function = min(suspects, key=lambda name: gate.asked.get(f"fn:{name}", 0))
+        # A present function is not repaired while a written one can be.
+        written = [s for s in suspects if s not in self.contract.wired()]
+        function = min(
+            written or suspects, key=lambda name: gate.asked.get(f"fn:{name}", 0)
+        )
         if gate.tries >= self.base.limits.max_tries_without_progress:
             self.stuck(gate, function, test)
             return
@@ -781,7 +800,14 @@ class HandlerFunctionGenerationReducer:
                 limits=limits,
             )
         )
-        if gap := message.contract.call_without_value():
+        if refusal := look_first_refusal(message.contract):
+            run.close(
+                EnumRunOutcome.REFUSED,
+                level=EnumGenerationLevel.PART,
+                item=refusal[0],
+                error=refusal[1],
+            )
+        elif gap := message.contract.call_without_value():
             run.close(
                 EnumRunOutcome.REFUSED,
                 level=EnumGenerationLevel.FUNCTION,
@@ -789,7 +815,7 @@ class HandlerFunctionGenerationReducer:
                 function=gap[0],
                 error=gap[1],
             )
-        elif message.contract.imports:
+        elif message.contract.imports or message.contract.named_uses():
             run.check_imports()
         else:
             run.start_part()

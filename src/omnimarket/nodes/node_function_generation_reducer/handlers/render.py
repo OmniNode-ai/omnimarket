@@ -105,6 +105,12 @@ def import_checks(contract: ModelGenerationContract) -> dict[str, tuple[str, str
             f"{line!r} does not import",
             f"def test_import_{index}() -> None:\n    exec({line!r}, {{}})\n",
         )
+    for name, use in contract.named_uses().items():
+        line = use.import_line()
+        checks[f"use_{name}"] = (
+            f"{line!r} does not import",
+            f"def test_use_{name}() -> None:\n    exec({line!r}, {{}})\n",
+        )
     before = [*contract.imports, _ADAPTER]
     body = "".join(f"    {line}\n" for line in before)
     for index, name in enumerate(contract.record_types()):

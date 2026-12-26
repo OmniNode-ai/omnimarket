@@ -556,6 +556,7 @@ def _record_data(
         "parts": [
             {
                 "name": "one",
+                "look_first": {"decision": "new", "found": []},
                 "functions": [
                     {
                         "name": "priced",

@@ -32,6 +32,11 @@ from pydantic import (
     model_validator,
 )
 
+from omnimarket.models.function_generation.model_look_first import (
+    EnumPartDecision,
+    ModelPartDecision,
+    ModelUse,
+)
 from omnimarket.models.model_code_job import (
     EnumCodeNodeKind,
     ModelCodeInterface,
@@ -276,6 +281,10 @@ class ModelPartSpec(BaseModel):
     name: str = Field(pattern=_NAME)
     functions: tuple[ModelFunctionSpec, ...] = Field(min_length=1)
     level: ModelLevelSpec
+    look_first: ModelPartDecision | None = Field(
+        default=None,
+        description="Reuse, compose, extend or new; a run without one is refused.",
+    )
 
 
 class ModelGenerationContract(BaseModel):
@@ -417,6 +426,26 @@ class ModelGenerationContract(BaseModel):
                             f"for which the checks of {call.function} hold no value"
                         )
         return None
+
+    def named_uses(self) -> dict[str, ModelUse]:
+        """Every present function a decision names, by the function of the contract."""
+        return {
+            use.function: use
+            for part in self.parts
+            if part.look_first is not None
+            for use in part.look_first.uses
+        }
+
+    def wired(self) -> dict[str, ModelUse]:
+        """The functions reused or composed: no model is asked for these."""
+        kept = (EnumPartDecision.REUSE, EnumPartDecision.COMPOSE)
+        names = {
+            f.name
+            for part in self.parts
+            if part.look_first is not None and part.look_first.decision in kept
+            for f in part.functions
+        }
+        return {k: v for k, v in self.named_uses().items() if k in names}
 
     def functions(self) -> dict[str, ModelFunctionSpec]:
         return {f.name: f for part in self.parts for f in part.functions}

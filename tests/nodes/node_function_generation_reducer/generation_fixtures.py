@@ -242,11 +242,13 @@ def contract_data() -> dict[str, object]:
         "parts": [
             {
                 "name": "pricing",
+                "look_first": {"decision": "new", "found": []},
                 "functions": [line_total, discounted, cart_total],
                 "level": part_level,
             },
             {
                 "name": "printing",
+                "look_first": {"decision": "new", "found": []},
                 "functions": [receipt],
                 "level": {
                     "requirements": [
