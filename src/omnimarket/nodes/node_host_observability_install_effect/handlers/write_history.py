@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Keep a history of who writes to a lab host's disks (OMN-28167).
+"""Keep a history of who reads and writes a lab host's disks (OMN-28167).
 
 Two readings, neither needing a new package. The kernel's cgroup ``io.stat`` holds the bytes each service, scope and
-pod has written to each disk; it is readable by any user. A ``bpftrace`` probe on ``fsync`` and ``fdatasync`` names
+pod has read from and written to each disk; it is readable by any user. A ``bpftrace`` probe on ``fsync`` and ``fdatasync`` names
 the process that waited longer than the settings store's limit for one; it needs ``sudo -n``. Both are written as a
 file the host exporter's textfile collector reads, so the existing Prometheus keeps them for its retention time.
 
@@ -43,12 +43,14 @@ _SLOW = re.compile(
 
 @dataclass(frozen=True)
 class UnitWrite:
-    """The bytes and requests one cgroup has written to one disk since it was created."""
+    """The bytes and requests one cgroup has written to and read from one disk since it was created."""
 
     unit: str
     device: str
     bytes_written: int
     writes: int
+    bytes_read: int = 0
+    reads: int = 0
 
 
 @dataclass(frozen=True)
@@ -112,7 +114,7 @@ def unit_name(relative: str, containers: Mapping[str, str]) -> str:
 def collect_unit_writes(
     cgroup_root: Path, devices: Mapping[str, str], containers: Mapping[str, str]
 ) -> list[UnitWrite]:
-    """Every cgroup below the root that has written to a disk. A parent's figure includes its children's."""
+    """Every cgroup below the root that has read or written a disk. A parent's figure includes its children's."""
     found: list[UnitWrite] = []
     for directory, _, files in os.walk(cgroup_root):
         if "io.stat" not in files or Path(directory) == cgroup_root:
@@ -126,13 +128,16 @@ def collect_unit_writes(
             device, *pairs = line.split()
             values = dict(pair.split("=", 1) for pair in pairs)
             written = int(values.get("wbytes", 0))
-            if written:
+            read = int(values.get("rbytes", 0))
+            if written or read:
                 found.append(
                     UnitWrite(
                         unit,
                         devices.get(device, device),
                         written,
                         int(values.get("wios", 0)),
+                        read,
+                        int(values.get("rios", 0)),
                     )
                 )
     return found
@@ -181,16 +186,18 @@ def render_textfile(
     probe_running: bool,
 ) -> str:
     """The exporter textfile: cumulative bytes and requests per unit, and the slow synced writes seen so far."""
-    lines = ["# TYPE onex_unit_written_bytes_total counter"]
-    lines += [
-        f'onex_unit_written_bytes_total{{unit="{_label(w.unit)}",device="{w.device}"}} {w.bytes_written}'
-        for w in writes
-    ]
-    lines.append("# TYPE onex_unit_writes_total counter")
-    lines += [
-        f'onex_unit_writes_total{{unit="{_label(w.unit)}",device="{w.device}"}} {w.writes}'
-        for w in writes
-    ]
+    lines: list[str] = []
+    for metric, field in (
+        ("onex_unit_written_bytes_total", "bytes_written"),
+        ("onex_unit_writes_total", "writes"),
+        ("onex_unit_read_bytes_total", "bytes_read"),
+        ("onex_unit_reads_total", "reads"),
+    ):
+        lines.append(f"# TYPE {metric} counter")
+        lines += [
+            f'{metric}{{unit="{_label(w.unit)}",device="{w.device}"}} {getattr(w, field)}'
+            for w in writes
+        ]
     lines.append("# TYPE onex_slow_sync_total counter")
     lines += [
         f'onex_slow_sync_total{{unit="{_label(unit)}",comm="{_label(comm)}"}} {count}'

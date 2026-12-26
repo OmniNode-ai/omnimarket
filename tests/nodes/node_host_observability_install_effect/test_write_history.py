@@ -35,7 +35,8 @@ def test_units_are_read_with_disk_and_container_names(tmp_path: Path) -> None:
     (logs / f"web-1_ns_app-{CONTAINER}.log").touch()
     _cgroup(root, ".", "8:0 wbytes=999 wios=9\n")
     _cgroup(root, "system.slice/a.service", "8:0 rbytes=1 wbytes=4096 wios=2\n")
-    _cgroup(root, "system.slice/idle.service", "8:0 rbytes=1 wbytes=0 wios=0\n")
+    _cgroup(root, "system.slice/idle.service", "8:0 rbytes=0 wbytes=0 wios=0\n")
+    _cgroup(root, "system.slice/reader.service", "8:0 rbytes=512 wbytes=0 rios=3\n")
     _cgroup(
         root,
         f"kubepods.slice/cri-containerd-{CONTAINER}.scope",
@@ -45,9 +46,11 @@ def test_units_are_read_with_disk_and_container_names(tmp_path: Path) -> None:
 
     found = collect_unit_writes(root, devices, container_names(logs))
 
+    assert {w.unit: w.bytes_read for w in found}["system.slice/reader.service"] == 512
     assert {(w.unit, w.device, w.bytes_written, w.writes) for w in found} == {
         ("system.slice/a.service", "sda", 4096, 2),
         ("pod/ns/web-1/app", "sda", 10, 1),
+        ("system.slice/reader.service", "sda", 0, 0),
     }
 
 

@@ -18,7 +18,7 @@ description: >-
   host_io_stall_alarm limit and hold time and hands the lab alarm delivery one episode per host, with one recovery message;
   a setting that cannot be read raises its own alarm.
   The record mode (OMN-28167) runs on a lab host and writes, for the exporter's textfile collector, the bytes each cgroup
-  has written to each disk and the synced writes slower than the settings store's host_write_history limit; the reading
+  has read from and written to each disk and the synced writes slower than the settings store's host_write_history limit; the reading
   interval is that setting's too. record-unit prints its systemd user unit. The probe needs sudo -n bpftrace.
 input_model:
   name: ModelObservabilityInstallRequest
