@@ -61,7 +61,15 @@ GOOD_BAD = (
 )
 
 POLICY = load_policy()
+
+
+def _with_result(line: str) -> str:
+    """A recorded bare ``Lab: head=<sha>`` line, with the pass OMN-26736 requires of a counted line."""
+    return re.sub(r"^(Lab: head=[0-9a-f]{9,40})$", r"\1 exit 0", line, flags=re.M)
+
+
 REAL = json.loads((FIX / "omnimarket_6765_text.json").read_text())
+REAL["comments"] = [_with_result(c) for c in REAL["comments"]]
 
 
 class Proof:
@@ -394,7 +402,7 @@ def _first_reason(out: dict[str, object]) -> dict[str, object]:
 def test_the_command_prints_proven_as_typed_output(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    pr = _pr_text(tmp_path, [f"Lab: head={LAB_HEAD}"])
+    pr = _pr_text(tmp_path, [f"Lab: head={LAB_HEAD} exit 0"])
     ledger = _ledger(tmp_path, "2026-11-24T10:00:00Z | STATUS | lane=x | nothing")
     code, out = _run_cli(
         capsys, "--repo", "omnimarket", "--number", "6765", "--base", "dev",
@@ -406,7 +414,7 @@ def test_the_command_prints_proven_as_typed_output(
 def test_the_command_prints_draft_with_the_reason_named(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    pr = _pr_text(tmp_path, [f"Lab: head={LAB_HEAD}"])
+    pr = _pr_text(tmp_path, [f"Lab: head={LAB_HEAD} exit 0"])
     ledger = _ledger(tmp_path, _msg())
     code, out = _run_cli(
         capsys, "--repo", "omnimarket", "--number", "6765", "--base", "dev",
@@ -433,7 +441,7 @@ def test_the_command_with_no_pr_text_is_draft_proof_unreadable(
 def test_the_command_without_the_ledger_says_so(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    pr = _pr_text(tmp_path, [f"Lab: head={LAB_HEAD}"])
+    pr = _pr_text(tmp_path, [f"Lab: head={LAB_HEAD} exit 0"])
     code, out = _run_cli(
         capsys, "--repo", "omnimarket", "--number", "6765", "--base", "dev",
         "--head", LAB_HEAD, "--pr-text-file", str(pr), "--no-ledger",
@@ -459,7 +467,7 @@ def test_the_file_reader_reads_body_comments_and_files(tmp_path: Path) -> None:
 
 
 def test_the_command_runs_as_a_module(tmp_path: Path) -> None:
-    pr = _pr_text(tmp_path, [f"Lab: head={LAB_HEAD}"])
+    pr = _pr_text(tmp_path, [f"Lab: head={LAB_HEAD} exit 0"])
     done = subprocess.run(
         [sys.executable, "-m", NODE, "--repo", "omnimarket", "--number", "1",
          "--base", "dev", "--head", LAB_HEAD, "--pr-text-file", str(pr), "--no-ledger"],
@@ -473,7 +481,9 @@ def test_the_command_runs_as_a_module(tmp_path: Path) -> None:
 def _replay() -> list[dict[str, object]]:
     rows = json.loads((FIX / "replay_last20.json").read_text())
     assert isinstance(rows, list)
-    return rows
+    return [
+        {**r, "text_lines": [_with_result(x) for x in r["text_lines"]]} for r in rows
+    ]
 
 
 def _replay_one(row: dict[str, object]) -> ModelProofGateResult:
@@ -584,5 +594,41 @@ def test_control_real_good_lines_from_merged_pull_requests_are_proven(
     line = case["line"]
     r = gate(text_of(comments=(GOOD_BAD, line), body="x")).handle(
         request(head=_head_of(line))
+    )
+    assert r.answer is EnumProofAnswer.PROVEN
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "exit 0, observed=not yet green",
+        "exit 0, observed=3 failed",
+        "exit 0, observed=pending",
+        "observed=the tick ran",
+    ],
+)
+def test_ac7_a_lab_line_with_no_pass_or_an_unfinished_word_is_not_proof(
+    tail: str,
+) -> None:
+    line = f"Lab: head={LAB_HEAD} host h1 {tail}"
+    r = gate(text_of(comments=(GOOD_BAD, line), body="x")).handle(
+        request(head=LAB_HEAD)
+    )
+    assert r.answer is EnumProofAnswer.DRAFT
+    assert EnumProofCode.LAB_RUN_FAILED in codes(r)
+
+
+def test_ac7_control_a_passing_lab_line_is_proof() -> None:
+    line = f"Lab: head={LAB_HEAD} host h1 command `pytest -k failed`, exit 0"
+    r = gate(text_of(comments=(GOOD_BAD, line), body="x")).handle(
+        request(head=LAB_HEAD)
+    )
+    assert r.answer is EnumProofAnswer.PROVEN
+
+
+def test_ac7_a_result_written_under_the_lab_line_counts() -> None:
+    record = f"Lab: head={LAB_HEAD}\nhost h1, 12 passed, exit 0"
+    r = gate(text_of(comments=(GOOD_BAD, record), body="x")).handle(
+        request(head=LAB_HEAD)
     )
     assert r.answer is EnumProofAnswer.PROVEN
