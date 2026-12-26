@@ -1,8 +1,8 @@
 schema_version: "1.0.0"
 ticket_id: "OMN-28298"
 title: "A slow claim store does not stop the delegation runtime: claims run off the event loop"
-summary: "Delivers AC1 and AC2: the delegate-skill handler, the reaper and the late-result recovery handler run claim-store calls on a worker thread, one at a time, and one command or one reused correlation still dispatches once. AC3 (one hour of lab runtime log) is not claimed here."
-delivers: ["AC1", "AC2"]
+summary: "Delivers AC1 (AC2 stays bound below): the delegate-skill handler, the reaper and the late-result recovery handler run claim-store calls on a worker thread, one at a time, and one command or one reused correlation still dispatches once. AC3 (one hour of lab runtime log) is not claimed here."
+delivers: ["AC1"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -24,7 +24,7 @@ emergency_bypass:
   follow_up_ticket_id: ""
 dod_evidence:
   - id: "dod-omn28298-claim-off-loop"
-    description: "Binds AC1: a store whose calls block for two seconds leaves the loop running, in the handler, the reaper and the recovery handler."
+    description: "Binds AC1: a store whose calls are held until the loop releases them leaves the loop running, in the handler, the reaper and the recovery handler."
     source: "manual"
     binds_ac: ["AC1"]
     checks:
