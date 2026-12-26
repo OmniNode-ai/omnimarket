@@ -1657,6 +1657,16 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      # OMN-19998: the review request check and its known-bad / known-good samples. SYNC with the
+      # ci.yml lint-group-6 step "Review request check".
+      - id: review-request-check
+        name: Review request check (OMN-19998)
+        language: system
+        entry: uv run --frozen python -m omnimarket.nodes.node_review_request_effect.handlers.review_request_check && uv run --frozen pytest tests/nodes/node_review_request_effect/test_review_request_effect.py tests/ci/test_review_request_wired_omn19998.py -q --no-cov -n 0 -p no:randomly
+        files: ^(src/omnimarket/nodes/node_review_request_effect/.*\.py|tests/nodes/node_review_request_effect/test_review_request_effect\.py|tests/ci/test_review_request_wired_omn19998\.py)$
+        pass_filenames: false
+        stages: [pre-commit]
+
       # OMN-26999: the daily report check's known-bad and known-good samples, so the check that refuses a report
       # carrying the beta board count as readiness is installed and acting. SYNC with the ci.yml lint-group-6 step
       # "Daily report check".

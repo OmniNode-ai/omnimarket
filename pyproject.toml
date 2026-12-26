@@ -1582,6 +1582,7 @@ node_review_prompt_builder_compute = "omnimarket.nodes.node_review_prompt_builde
 node_review_quota_reducer = "omnimarket.nodes.node_review_quota_reducer"
 node_review_record_compute = "omnimarket.nodes.node_review_record_compute"
 node_review_replay_set_effect = "omnimarket.nodes.node_review_replay_set_effect"
+node_review_request_effect = "omnimarket.nodes.node_review_request_effect"
 node_review_response_parser_compute = "omnimarket.nodes.node_review_response_parser_compute"
 node_review_thread_reconciler = "omnimarket.nodes.node_review_thread_reconciler"
 node_reviewer_eval_effect = "omnimarket.nodes.node_reviewer_eval_effect"
