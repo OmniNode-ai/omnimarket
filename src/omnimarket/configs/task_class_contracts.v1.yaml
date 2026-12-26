@@ -703,6 +703,15 @@ quality_rules:
       - '\breasons?\b'
       - '\bwent wrong\b'
       - '\bwhat (?:led to|happened)\b'
+    # OMN-19432: asking why is not enough. The rule judges a cause against
+    # evidence the request hands over; a one-line question hands over none, and
+    # telling the model to say "unknown" left it unanswered. Material is a
+    # second non-blank line (a log, a diff, a report) or a fenced block, or
+    # files and text attached beside the prompt. Evidence typed on the same line
+    # as the question is not read as material.
+    waived_unless_material_matches:
+      - '\S[^\n]*\n\s*\S'
+      - '```'
     rationale: >-
       Reject-only grounding. A cause the input does not hold is a fabricated
       explanation that no score can make usable; it can fail a response and

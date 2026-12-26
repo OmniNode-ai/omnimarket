@@ -13,6 +13,10 @@ delegated answer as a blocked-prompt warning.
 The run's own prompt and answer are not on the lab host; the fixtures are
 rebuilt from the ticket's description of that run. The question class the hook
 sends is ``research`` (``TASK_CLASS_BY_INTENT["research"]``).
+
+OMN-19432: the rule now applies only where the request hands over material, so
+the refusal cases ask the question with some attached. Asked bare, it is not
+judged (``test_the_bare_question_is_not_judged``).
 """
 
 from __future__ import annotations
@@ -62,7 +66,8 @@ def _gate(content: str, source: str):
 
 def test_recorded_question_and_invented_cause_do_not_pass() -> None:
     result = _gate(
-        _read("yellow_invented_response.txt"), _read("yellow_question_only_source.txt")
+        _read("yellow_invented_response.txt"),
+        _read("yellow_question_with_material_source.txt"),
     )
 
     assert result.passed is False
@@ -77,7 +82,8 @@ def test_recorded_question_and_invented_cause_do_not_pass() -> None:
 
 def test_an_answer_that_says_the_cause_is_unknown_passes() -> None:
     result = _gate(
-        _read("yellow_unknown_response.txt"), _read("yellow_question_only_source.txt")
+        _read("yellow_unknown_response.txt"),
+        _read("yellow_question_with_material_source.txt"),
     )
 
     assert result.passed is True, result.failure_reasons
@@ -118,9 +124,17 @@ def test_without_a_source_the_check_is_skipped_and_recorded_never_passed() -> No
     assert "causes_grounded" in result.skipped_checks
 
 
+def test_the_bare_question_is_not_judged() -> None:
+    result = _gate(
+        _read("yellow_invented_response.txt"), _read("yellow_question_only_source.txt")
+    )
+
+    assert all(row.rule != "causes_grounded" for row in result.rule_evaluations)
+
+
 def test_the_research_class_binds_the_check_in_its_contract() -> None:
     _, heuristic = resolve_task_class_dod_checks(
-        _TASK_CLASS, _read("yellow_question_only_source.txt")
+        _TASK_CLASS, _read("yellow_question_with_material_source.txt")
     )
 
     assert resolve_cause_grounding_policy().check_name in heuristic

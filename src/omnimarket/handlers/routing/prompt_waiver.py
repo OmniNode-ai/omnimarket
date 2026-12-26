@@ -7,7 +7,18 @@ from __future__ import annotations
 
 import re
 
-__all__ = ["prompt_waived_rules"]
+from omnimarket.handlers import task_context
+
+__all__ = ["carries_material", "prompt_waived_rules"]
+
+
+def carries_material(patterns: tuple[str, ...] | list[object], text: str) -> bool:
+    """Whether ``text`` holds material a declared pattern recognises (OMN-19432)."""
+    return any(
+        isinstance(pattern, str)
+        and re.search(pattern, text.strip(), re.IGNORECASE | re.MULTILINE)
+        for pattern in patterns
+    )
 
 
 def prompt_waived_rules(
@@ -39,6 +50,18 @@ def prompt_waived_rules(
         if isinstance(patterns, list) and any(
             isinstance(pattern, str) and re.search(pattern, prompt, re.IGNORECASE)
             for pattern in patterns
+        ):
+            waived.append(name)
+            continue
+        # OMN-19432: the evidence the rule judges against. A malformed
+        # declaration leaves the rule in force.
+        material = rule.get("waived_unless_material_matches")
+        if (
+            isinstance(material, list)
+            and any(isinstance(pattern, str) for pattern in material)
+            and not carries_material(material, prompt)
+            # Files, earlier answers or piped text given beside the task.
+            and not task_context.given()
         ):
             waived.append(name)
             continue
