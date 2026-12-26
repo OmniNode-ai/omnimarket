@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28293"
+title: "A code answer with no named test is stored as undetermined, never as passed"
+summary: >-
+  The gate records an untested code answer, but the delegate-skill terminal dropped that record and the stored row read
+  passed with score 1.000. The terminal now carries the rule evaluations and the projection stores such a row with no
+  pass flag, no score and an undetermined content verdict. The answer stays accepted.
+delivers: ["AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28293-untested-undetermined"
+    statement: >-
+      A code answer nobody tested is stored as undetermined.
+    acceptance:
+      - id: "AC3"
+        statement: >-
+          AC3: a code answer with no named test, replayed from the recorded run f774a692, is stored as undetermined -- falsifier: uv run pytest tests/unit/delegation/test_omn28293_code_without_test_undetermined.py -q fails at the merge base
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28293-replay-undetermined"
+    description: >-
+      The recorded prompt and answer, through the real gates, terminal builder and projection, leave a row with no pass
+      flag and no score; a later terminal keeps it so, and a passed named test still reads passed.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_omn28293_code_without_test_undetermined.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28293-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the replay runs through the lab work unit. It binds no acceptance criterion; the
+      Lab line carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28293 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation/test_omn28293_code_without_test_undetermined.py -q --no-cov -p no:randomly"
+        cwd: "."

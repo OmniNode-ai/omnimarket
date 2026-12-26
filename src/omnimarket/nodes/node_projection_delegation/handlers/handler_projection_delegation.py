@@ -80,6 +80,7 @@ from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection 
 from omnimarket.models.delegation.wire.model_quality_gate import (
     ModelQualityGateResult,
 )
+from omnimarket.models.delegation.wire.model_tests_outcome import ran_untested
 from omnimarket.models.model_tenant_routing_overlay_backend import (
     TENANT_OVERLAY_TIER_NAME,
 )
@@ -134,6 +135,7 @@ from omnimarket.nodes.node_projection_delegation.models.model_terminal_precedenc
     fold_terminal_ownership,
     is_derived_attempt_history,
     is_failure_terminal,
+    keep_undetermined_verdict,
     names_no_model,
     rung_verdict_fill,
     supersedes_handler_failure,
@@ -1235,9 +1237,7 @@ class HandlerProjectionDelegation:
                 lineage.lineage_refusal,
             )
         row.update(lineage.row_columns())
-        if not reduction.terminal_ok:
-            # A ladder-proven failure must not project as a passing delegation.
-            row["quality_gate_passed"] = False
+        _stamp_gate_verdict(row, reduction.terminal_ok, event)
         # Same declared-tenant boundary as the canonical terminal path.
         require_tenant_id(row_model.tenant_id, table=TABLE)
         resolved_tenant_uuid = resolve_registry_tenant_uuid_or_none(
@@ -1819,7 +1819,12 @@ def _canonical_result_to_task_delegated_payload(
         "model_name": payload.get("model_used") or "",
         "quality_gate_passed": quality_passed,
         "operational_outcome": payload.get("operational_outcome"),
-        "content_verdict": payload.get("content_verdict"),
+        # OMN-28293: an accepted answer nobody tested is not a usable verdict.
+        "content_verdict": (
+            "undetermined"
+            if quality_passed and ran_untested(payload.get("rule_evaluations"))
+            else payload.get("content_verdict")
+        ),
         # OMN-19448: the terminal's own cause; the converter used to drop it.
         "terminal_failure_cause": payload.get("terminal_failure_cause"),
         # A canonical-only failure must participate in failed-row readbacks,
@@ -2234,7 +2239,7 @@ def _preserve_existing_evidence(
         filters["tenant_id"] = row["tenant_id"]
     existing_rows = db.query(TABLE, filters)
     if not existing_rows:
-        apply_terminal_precedence({}, row)
+        _settle_first_write(row)
         return False
     existing = existing_rows[0]
     # First, while the row holds only this event's own evidence: the merges
@@ -2312,9 +2317,7 @@ def _preserve_existing_evidence(
     ):
         row["compliance_attempts"] = existing["compliance_attempts"]
     _preserve_terminal_failure(existing, row)
-    # OMN-19448: after precedence, so a model inherited from the stored row
-    # never makes an unevidenced handler failure read as evidenced.
-    _preserve_run_attribution(existing, row)
+    _settle_stored_write(existing, row)
     return stored_ran_inference
 
 
@@ -2325,6 +2328,36 @@ def _is_unnamed_model(value: object) -> bool:
         or str(value).strip().lower() in _UNNAMED_MODELS
         or names_no_model(value)
     )
+
+
+def _stamp_gate_verdict(
+    row: dict[str, object],
+    terminal_ok: bool,
+    event: ModelDelegateSkillTerminalProjection,
+) -> None:
+    """Stamp what the attempt ladder and the named tests say about the gate."""
+    if not terminal_ok:
+        # A ladder-proven failure must not project as a passing delegation.
+        row["quality_gate_passed"] = False
+    elif event.quality_gate_passed and ran_untested(event.rule_evaluations):
+        # OMN-28293: the preserve step stores this as undetermined.
+        row["content_verdict"] = "undetermined"
+
+
+def _settle_first_write(row: dict[str, object]) -> None:
+    """Reconcile a row that has no stored predecessor (OMN-19448, OMN-28293)."""
+    apply_terminal_precedence({}, row)
+    keep_undetermined_verdict({}, row)
+
+
+def _settle_stored_write(
+    existing: Mapping[str, object], row: dict[str, object]
+) -> None:
+    """The last merge steps over a stored row; run after every other merge."""
+    # OMN-19448: after precedence, so a model inherited from the stored row
+    # never makes an unevidenced handler failure read as evidenced.
+    _preserve_run_attribution(existing, row)
+    keep_undetermined_verdict(existing, row)
 
 
 def _preserve_run_attribution(
