@@ -18,6 +18,7 @@ from omnimarket.models.model_host_disk_reading import (
     ModelDiskClassReading,
     ModelHostDiskRead,
 )
+from omnimarket.nodes.node_lab_disk_watermark_effect import runtime_lab_disk_watermark
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_lab_disk_watermark import (
     HandlerLabDiskWatermark,
     Usage,
@@ -117,3 +118,21 @@ def test_one_slow_entry_does_not_make_the_scan_run_past_its_share(
     assert classes["lab_run"].unread_reason.startswith(
         "scan budget spent after 0 of 1 entries"
     )
+
+
+def test_the_unit_run_gives_the_scan_its_share_of_the_start_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The handler stops at the budget it is sent; the unit's run is what sends the contract's share."""
+    sent: list[float | None] = []
+
+    def capture(request: ModelLabDiskWatermarkRequest) -> None:
+        sent.append(request.budget_seconds)
+        raise ValueError("request captured")
+
+    monkeypatch.setattr(runtime_lab_disk_watermark, "_read", capture)
+
+    runtime_lab_disk_watermark.main(["run", "--host", "pool-a"])
+
+    schedule = runtime_lab_disk_watermark.load_schedule()
+    assert sent == [schedule.scan_budget_percent / 100 * schedule.timeout_start_seconds]
