@@ -18,12 +18,14 @@ therefore must not gate attachment on that secret.
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
+from pydantic import SecretStr
 
 from omnimarket.models.enum_consumer_flow_state import EnumConsumerFlowState
 from omnimarket.nodes.node_consumer_flow_stall_alert_effect.handlers import (
@@ -133,3 +135,143 @@ def test_no_channel_records_the_alert_undelivered_by_name(
     error = evaluation.deliveries[0].error
     assert error is not None
     assert "SLACK_CHANNEL_ID" in error
+
+
+def _stalled_history(
+    start: datetime, count: int
+) -> tuple[ModelFlowWindowObservation, ...]:
+    return tuple(
+        ModelFlowWindowObservation(
+            window_start=start + i * _WINDOW,
+            window_end=start + (i + 1) * _WINDOW,
+            flow_state=EnumConsumerFlowState.STALLED,
+            messages_in=397,
+            messages_out=0,
+            messages_dlq=16,
+            handler_errors=0,
+        )
+        for i in range(count)
+    )
+
+
+@pytest.mark.unit
+def test_a_failed_publish_logs_once_per_key_and_once_when_it_clears(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """OMN-28167: a lane with no channel wrote one ERROR per key per window."""
+    channel: list[SecretStr | None] = [None]
+    monkeypatch.setattr(
+        HANDLER_MODULE + ".resolve_api_key_loop_safe",
+        lambda *_a, **_kw: channel[0],
+    )
+    policy = load_stall_alert_policy(CONTRACT_PATH)
+    reader = _Reader(_stalled_history(_EPOCH, policy.confirm_windows))
+    published: list[tuple[str, bytes]] = []
+    handler = HandlerConsumerFlowStallAlert(
+        event_publisher=lambda topic, payload: published.append((topic, payload)),
+        window_reader=reader,
+    )
+    trigger = ModelConsumerFlowStallAlertTrigger.model_validate(
+        {
+            "rows_upserted": 1,
+            "flow_rows": [
+                {
+                    "consumer_group": "group",
+                    "topic": "topic",
+                    "window_start": _EPOCH.isoformat(),
+                    "window_end": (_EPOCH + _WINDOW).isoformat(),
+                    "flow_state": "STALLED",
+                    "messages_in": 397,
+                    "messages_out": 0,
+                    "messages_dlq": 16,
+                    "handler_errors": 0,
+                }
+            ],
+            "projected": True,
+        }
+    )
+    caplog.set_level(logging.INFO, logger=HANDLER_MODULE)
+
+    def lines(mark: str) -> list[str]:
+        return [
+            r.getMessage()
+            for r in caplog.records
+            if r.name == HANDLER_MODULE and mark in r.getMessage()
+        ]
+
+    for _ in range(3):
+        assert handler.handle(trigger).alerts_undelivered == 1
+    assert len(lines("NOT published")) == 1
+
+    # The next renotify bucket is a new idempotency key, so it is said once more.
+    later = _EPOCH + timedelta(seconds=policy.renotify_after_seconds)
+    reader._history = _stalled_history(later, policy.confirm_windows)
+    for _ in range(3):
+        assert handler.handle(trigger).alerts_undelivered == 1
+    assert len(lines("NOT published")) == 2
+    assert lines("publishing again") == []
+
+    channel[0] = SecretStr("C-test")
+    for _ in range(3):
+        assert handler.handle(trigger).alerts_undelivered == 0
+    assert len(published) == 3
+    assert len(lines("publishing again")) == 1
+    assert len(lines("NOT published")) == 2
+
+
+def _stalled_trigger(topic: str) -> ModelConsumerFlowStallAlertTrigger:
+    return ModelConsumerFlowStallAlertTrigger.model_validate(
+        {
+            "rows_upserted": 1,
+            "flow_rows": [
+                {
+                    "consumer_group": "group",
+                    "topic": topic,
+                    "window_start": _EPOCH.isoformat(),
+                    "window_end": (_EPOCH + _WINDOW).isoformat(),
+                    "flow_state": "STALLED",
+                    "messages_in": 397,
+                    "messages_out": 0,
+                    "messages_dlq": 16,
+                    "handler_errors": 0,
+                }
+            ],
+            "projected": True,
+        }
+    )
+
+
+@pytest.mark.unit
+def test_a_failed_publish_logs_once_per_key_and_another_topic_leaves_it_standing(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """OMN-28167: success on a second topic does not clear the first one's failure."""
+    channel: list[SecretStr | None] = [None]
+    monkeypatch.setattr(
+        HANDLER_MODULE + ".resolve_api_key_loop_safe",
+        lambda *_a, **_kw: channel[0],
+    )
+    policy = load_stall_alert_policy(CONTRACT_PATH)
+    handler = HandlerConsumerFlowStallAlert(
+        event_publisher=lambda _topic, _payload: None,
+        window_reader=_Reader(_stalled_history(_EPOCH, policy.confirm_windows)),
+    )
+    caplog.set_level(logging.INFO, logger=HANDLER_MODULE)
+
+    def recovery_lines() -> list[str]:
+        return [
+            r.getMessage()
+            for r in caplog.records
+            if r.name == HANDLER_MODULE and "publishing again" in r.getMessage()
+        ]
+
+    assert handler.handle(_stalled_trigger("first")).alerts_undelivered == 1
+
+    channel[0] = SecretStr("C-test")
+    assert handler.handle(_stalled_trigger("second")).alerts_undelivered == 0
+    assert recovery_lines() == []
+
+    for _ in range(2):
+        assert handler.handle(_stalled_trigger("first")).alerts_undelivered == 0
+    assert len(recovery_lines()) == 1
+    assert "consumer_group=group topic=first " in recovery_lines()[0]
