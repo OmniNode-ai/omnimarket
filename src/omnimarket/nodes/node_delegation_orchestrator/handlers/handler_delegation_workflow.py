@@ -147,6 +147,9 @@ from omnimarket.handlers.delegation_thinking_control import (
     with_thinking_off,
 )
 from omnimarket.handlers.hosted_model_retry import next_customer_retry
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    NodeOverlayStoreUnansweredError,
+)
 from omnimarket.handlers.routing.backend_placement import (
     load_bound_bifrost_placements,
     placement_digest,
@@ -225,6 +228,9 @@ from omnimarket.models.delegation.model_transition_decision import (
 )
 from omnimarket.models.delegation.quality_bar_evidence import (
     format_quality_bar_labels,
+)
+from omnimarket.models.delegation.wire.model_delegate_skill_response import (
+    names_unanswered_settings_store,
 )
 from omnimarket.models.delegation.wire.model_named_test_run_request import (
     EnumNamedTestRunStatus,
@@ -2511,6 +2517,7 @@ def _v2_quality_bar_evaluation(
 def _inference_failure_cause(
     workflow: DelegationWorkflowState,
     failure_class: EnumDelegationFailureClass | None,
+    error_message: str,
 ) -> EnumDelegationTerminalFailureCause | None:
     """The cause of a run whose LAST rung's inference call failed.
 
@@ -2541,6 +2548,9 @@ def _inference_failure_cause(
         return EnumDelegationTerminalFailureCause.QUALITY_GATE_REFUSED
     if workflow.escalation_history and workflow.escalation_history[-1].truncated:
         return EnumDelegationTerminalFailureCause.QUALITY_GATE_REFUSED
+    # OMN-21370: the effect could not read its settings; no provider failed.
+    if names_unanswered_settings_store(error_message):
+        return EnumDelegationTerminalFailureCause.SETTINGS_STORE_UNAVAILABLE
     if failure_class is EnumDelegationFailureClass.RATE_LIMITED:
         return EnumDelegationTerminalFailureCause.PROVIDER_QUOTA_EXHAUSTED
     if failure_class is EnumDelegationFailureClass.PROVIDER_AUTH_FAILED:
@@ -2553,6 +2563,21 @@ def _inference_failure_cause(
         for marker in _EMPTY_INFERENCE_RESPONSE_MARKERS
     ):
         return EnumDelegationTerminalFailureCause.PROVIDER_ERROR
+    return None
+
+
+def _boundary_failure_cause(
+    terminal: ModelBoundaryFailureTerminal,
+) -> EnumDelegationTerminalFailureCause | None:
+    """The cause a leg's boundary failure states, or ``None`` (OMN-21370).
+
+    The boundary names the raised class; a wrapped raise keeps only the words.
+    """
+    if (
+        terminal.failure_class == NodeOverlayStoreUnansweredError.__name__
+        or names_unanswered_settings_store(terminal.failure_reason)
+    ):
+        return EnumDelegationTerminalFailureCause.SETTINGS_STORE_UNAVAILABLE
     return None
 
 
@@ -4146,6 +4171,7 @@ class HandlerDelegationWorkflow:
             # a RE-ROUTE still has to carry.
             escalation_history=history_dicts,
             terminal_failure_reason=terminal_failure_reason,
+            terminal_failure_cause=_boundary_failure_cause(terminal),
             routing_tiers_hash=None,
             escalation_config_hash=None,
             attempts_count=workflow.compliance_attempts or 1,
@@ -4693,7 +4719,10 @@ class HandlerDelegationWorkflow:
                 # response to grade. The failure class says why, operationally.
                 quality_score=None,
                 operational_outcome=_operational_outcome_for_inference_failure(
-                    failure_class, _inference_failure_cause(workflow, failure_class)
+                    failure_class,
+                    _inference_failure_cause(
+                        workflow, failure_class, response.error_message
+                    ),
                 ),
                 content_verdict=EnumDelegationContentVerdict.NOT_APPLICABLE,
                 latency_ms=elapsed_ms,
@@ -4714,7 +4743,7 @@ class HandlerDelegationWorkflow:
                 escalation_history=history_dicts,
                 terminal_failure_reason=terminal_failure_reason,
                 terminal_failure_cause=_inference_failure_cause(
-                    workflow, failure_class
+                    workflow, failure_class, response.error_message
                 ),
                 routing_tiers_hash=self._routing_tiers_hash(),
                 escalation_config_hash=None,
