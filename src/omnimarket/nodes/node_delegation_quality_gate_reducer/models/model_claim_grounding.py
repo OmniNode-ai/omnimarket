@@ -32,6 +32,14 @@ class ModelClaimGroundingPolicy(BaseModel):
 
     policy_version: str = Field(..., min_length=1)
     check_name: str = Field(..., min_length=1)
+    given_facts_output_kinds: tuple[str, ...] = Field(
+        ...,
+        min_length=1,
+        description=(
+            "Output kinds of the task classes this check also runs on when a run "
+            "is given its facts beside the task (OMN-21367)."
+        ),
+    )
     anchor_patterns: tuple[str, ...] = Field(
         ...,
         min_length=1,

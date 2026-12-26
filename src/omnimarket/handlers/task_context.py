@@ -32,13 +32,17 @@ __all__ = [
     "ChosenFile",
     "Exchange",
     "Passage",
+    "StatedPrompt",
     "TaskContext",
     "add",
+    "checks_for_run",
+    "claim_checks",
     "connect",
     "fitting",
     "given",
     "say_too_long",
     "server_in",
+    "state_claim_source",
     "was_too_long",
     "with_context",
     "with_texts",
@@ -197,6 +201,73 @@ def with_context(task: str, context: TaskContext) -> str:
     ]
     parts += map(_said, context.texts)
     return "\n\n".join([*parts, f"The task now:\n{task}"]) if parts else task
+
+
+def state_claim_source(context: TaskContext) -> str | None:
+    """The text alone that may support a state claim: every chosen file's text,
+    then every passage's text, with one blank line between them, or None
+    when there is neither."""
+    if not context.files and not context.texts:
+        return None
+    return "\n\n".join(
+        [file.text for file in context.files]
+        + [passage.text for passage in context.texts]
+    )
+
+
+class StatedPrompt(str):
+    """The words stated to the model, which also carry the facts given beside the task
+    (``state_claim_source``), so that only the claim check reads those (OMN-21367)."""
+
+    state_claim_source: str | None
+
+    def __new__(cls, words: str, context: TaskContext) -> StatedPrompt:
+        stated = super().__new__(cls, words)
+        stated.state_claim_source = state_claim_source(context)
+        return stated
+
+
+def claim_checks(
+    asked: tuple[str, ...],
+    declared: tuple[str, ...],
+    output_kind: str | None,
+    facts_given: bool,
+    *,
+    check_name: str,
+    output_kinds: tuple[str, ...],
+) -> tuple[str, ...]:
+    """The checks that run, given whether facts came beside the task."""
+    if not facts_given:
+        return asked
+    if check_name in asked:
+        return asked
+    if output_kind in output_kinds or check_name in declared:
+        return (*asked, check_name)
+    return asked
+
+
+def checks_for_run(
+    asked: tuple[str, ...], declared: tuple[str, ...], task_class: str
+) -> tuple[str, ...]:
+    """``claim_checks`` for this run: the given facts, the class's declared output
+    kind and the gate contract's ``claim_grounding`` rule."""
+    # Imported here: onex starts without loading the grounding rules.
+    from omnimarket.delegation.content_grounding import resolve_claim_grounding_policy
+    from omnimarket.inference.task_class_authority import (
+        _delegation_task_class_authority,
+    )
+
+    policy = resolve_claim_grounding_policy()
+    entry = _delegation_task_class_authority().task_classes.get(task_class)
+    features = None if entry is None else entry.complexity_contract
+    return claim_checks(
+        asked,
+        declared,
+        None if features is None else features.output_kind,
+        state_claim_source(given()) is not None,
+        check_name=policy.check_name,
+        output_kinds=policy.given_facts_output_kinds,
+    )
 
 
 def _bytes(text: str) -> int:

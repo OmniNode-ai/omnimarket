@@ -389,6 +389,11 @@ numeric_grounding:
 claim_grounding:
   policy_version: "claim-grounding.v1"
   check_name: "claims_grounded"
+  # OMN-21367. Given facts beside the task, the check also runs on every task class
+  # whose complexity_contract declares one of these output kinds. A class that
+  # declares the check itself keeps it whatever its kind. With no given facts the
+  # class's own checks run, unchanged.
+  given_facts_output_kinds: [prose]
   anchor_patterns:
     # A ticket id that is a path segment or a file stem (contracts/OMN-17427.yaml)
     # names a file, not the ticket's state (OMN-20492).
@@ -443,8 +448,15 @@ claim_grounding:
   # word later in the subject or in the body.
   imperative_subject_patterns:
     - '^[ \t]*[a-z]+(?:\([^)\n]*\))?!?:[ \t]+(?P<verb>(?![a-z]*(?:ed|ing)\b)[a-z]+)\b'
+    # OMN-21367. Two more readings of the answer that assert nothing, in the
+    # group `verb` like the one above. "Merge origin/<branch>" opening a line or
+    # following a colon or full stop is the instruction, and "add ... block" or
+    # "add refusal" names a thing added. Only these base forms: "merged",
+    # "blocked", "refused" and the bare nouns elsewhere still assert.
+    - '(?:^[ \t]*(?:[-#>]+[ \t]+)?|[:.][ \t]+)(?P<verb>merge)(?=[ \t]+origin/)'
+    - '(?:^[ \t]*(?:[-#>]+[ \t]+)?|[:.][ \t]+|(?<![a-z])and[ \t]+)add[ \t]+(?:[a-z0-9.-]+[ \t]+)?(?P<verb>block|refusal)(?![a-z])'
   state_groups:
-    completed: [complet, done, finish, merg, resolv, shipp, landed, succe, passed, green]
+    completed: [complet, done, finish, merg, resolv, shipp, landed, succe, passed, "last pass$", green]
     in_progress: [in progress, ongoing, underway, active, claim, resum, started, working, wip, taken over]
     blocked: [block, stuck, stall, waiting, halted, on hold]
     deprioritized: [deprioriti, demot, shelv, backlog, postpon, defer, paus, sidelin, low priority, lower priority]

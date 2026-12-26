@@ -62,8 +62,7 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_required
 )
 
 _CONTRACT_PATH_CONFIG_KEY = "QUALITY_GATE_CONTRACT_PATH"
-# Same file identifier grounding reads, resolved the same way and for the same
-# reason: reading a file is I/O, which the node-purity gate keeps out of nodes.
+# Resolved as identifier grounding's is: a node may not read files itself.
 _DEFAULT_CONTRACT_PATH = (
     Path(__file__).parent.parent
     / "nodes"
@@ -418,21 +417,18 @@ def evaluate_claim_grounding(
     content: str,
     grounding_source: str | None,
     policy: ModelClaimGroundingPolicy,
+    state_claim_source: str | None = None,
 ) -> ModelClaimGroundingVerdict:
     """Check every state the answer asserts about a thing against the source.
 
-    OMN-19199. Identifier grounding proves a cited identifier exists in the
-    input; it cannot see what the answer says ABOUT it. A clause that uses a
-    word of a declared state group asserts that state, and when it cites an
-    identifier of the source, the state must occur, in any wording of its group,
-    in the source units that hold that identifier. A unit is a row, or a whole
-    report where the contract declares its boundary. A source with no report
-    header that names one ticket id is that ticket's source as a whole
-    (OMN-20492). A clause with no such identifier is not checked, and a state the
-    response marks unverified is disclosed and not held against it.
+    OMN-19199. A clause that uses a state group's word about an identifier of
+    the source needs a word of that group in the source units that hold it: a
+    row, a declared report, or everything for a sole ticket (OMN-20492). A
+    clause with no such identifier, or a state marked unverified, is not held
+    against the answer. ``state_claim_source`` is the facts given beside the
+    task (OMN-21367): when set, only its units can hold a state.
 
-    ``None`` -- a gate input with no source -- yields an unevaluated verdict,
-    recorded by the caller as skipped, never as a pass.
+    No source yields an unevaluated verdict, recorded as skipped, not passed.
     """
     if grounding_source is None:
         return ModelClaimGroundingVerdict(evaluated=False)
@@ -441,7 +437,8 @@ def evaluate_claim_grounding(
         resolve_identifier_grounding_policy().answer_segment.stray_trace_terminator
     )
     answer = answer_segment(content, terminator=terminator)
-    source_units = policy.source_units(grounding_source)
+    facts = grounding_source if state_claim_source is None else state_claim_source
+    source_units = policy.source_units(facts)
     sole_ticket = policy.sole_ticket_id(grounding_source)
     checked = 0
     seen: set[tuple[str, str | None]] = set()
@@ -459,13 +456,13 @@ def evaluate_claim_grounding(
         if not anchors:
             continue
         held = [u for u in source_units if any(a in u for a in anchors)]
-        scope = grounding_source if sole_ticket in anchors else "\n".join(held)
+        scope = facts if sole_ticket in anchors else "\n".join(held)
         for group, terms in policy.state_groups.items():
             used = _asserts(clause, terms)
             if used is None:
                 continue
             checked += 1
-            below = policy.fact_rows(grounding_source, anchors, group)
+            below = policy.fact_rows(facts, anchors, group)
             if _asserts(f"{scope}\n{below}", terms) is not None:
                 continue
             after = clause[clause.lower().find(used.lower()) + len(used) :]
