@@ -35,6 +35,10 @@ class ModelCodeName(BaseModel):
     calls: tuple[str, ...] = Field(
         default=(), description="Other declared names this one calls."
     )
+    new_constants: tuple[str, ...] = Field(
+        default=(),
+        description="Module constants this name's requirement asks for; written by the same part.",
+    )
 
 
 class ModelCodeInterface(BaseModel):
@@ -57,6 +61,14 @@ class ModelCodeInterface(BaseModel):
         short = [name.rpartition(".")[2] for name in declared]
         if len(set(short)) != len(short):
             raise ValueError("declared names must be unique by their last part")
+        constants = [c for item in self.names for c in item.new_constants]
+        for constant in constants:
+            if not constant.isidentifier():
+                raise ValueError(f"new constant is not a Python identifier: {constant}")
+        if len(set(constants)) != len(constants) or set(constants) & set(short):
+            raise ValueError(
+                "new constants must be unique and distinct from declared names"
+            )
         for item in self.names:
             unknown = sorted(set(item.calls) - set(declared))
             if unknown:

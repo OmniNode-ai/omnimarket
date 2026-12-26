@@ -30,6 +30,9 @@ from omnimarket.models.delegation.wire.model_bifrost_delegation_config import (
     EnumDelegationHarness,
     ModelDelegationBackendConfig,
 )
+from omnimarket.models.overlay_documents.model_claude_api_credits_overlay import (
+    is_house_claude_ref,
+)
 from omnimarket.models.secret_store.model_secret_resolution_error import (
     SecretStoreRefusedError,
 )
@@ -353,6 +356,14 @@ class HandlerHarnessProcessRunner:
                 "ref_undeclared",
             )
         for key, ref in secrets.items():
+            if is_house_claude_ref(ref):
+                # OMN-27099: a harness process makes calls whose cost nothing can state before
+                # they are made, so it never holds a key whose credit has a daily limit.
+                return (
+                    None,
+                    f"{key} names a Claude API key whose spend is limited per day",
+                    "ref_undeclared",
+                )
             secret = await resolve_api_key_async(ref, required=True)
             if secret is None:
                 return (

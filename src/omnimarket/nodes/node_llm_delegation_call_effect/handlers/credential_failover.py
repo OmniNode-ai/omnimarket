@@ -98,7 +98,11 @@ def run_across_credentials(
             result = call_once(slot_request)
             last = result
             if result.success:
-                tried.append(ModelCredentialSlotAttempt(slot=slot, outcome="answered"))
+                tried.append(
+                    ModelCredentialSlotAttempt(
+                        slot=slot, outcome="answered", key_ref=ref
+                    )
+                )
                 return result.model_copy(
                     update={
                         "credential_slot": slot,
@@ -108,25 +112,33 @@ def run_across_credentials(
             if _is_throttle(result):
                 tried.append(
                     ModelCredentialSlotAttempt(
-                        slot=slot, outcome="rate_limited", http_status=429
+                        slot=slot, outcome="rate_limited", http_status=429, key_ref=ref
                     )
                 )
                 if attempt == 1:
                     continue  # the same key, once more
                 break
             if _is_absent(result):
-                tried.append(ModelCredentialSlotAttempt(slot=slot, outcome="absent"))
+                tried.append(
+                    ModelCredentialSlotAttempt(slot=slot, outcome="absent", key_ref=ref)
+                )
                 break
             if _is_credential_refusal(result):
                 tried.append(
                     ModelCredentialSlotAttempt(
-                        slot=slot, outcome="refused", http_status=result.http_status
+                        slot=slot,
+                        outcome="refused",
+                        http_status=result.http_status,
+                        key_ref=ref,
                     )
                 )
                 break
             tried.append(
                 ModelCredentialSlotAttempt(
-                    slot=slot, outcome="failed", http_status=result.http_status
+                    slot=slot,
+                    outcome="failed",
+                    http_status=result.http_status,
+                    key_ref=ref,
                 )
             )
             return result.model_copy(update={"credential_slots_tried": tuple(tried)})
@@ -140,13 +152,19 @@ def run_across_credentials(
             "error_message": (
                 f"credentials_exhausted: every credential of {request.provider} "
                 f"was refused or absent ({summary}); add credit or a key, then "
-                "run again"
+                f"run again{_last_reason(last)}"
             ),
             "credential_refusal": None,
             "credential_slot": None,
             "credential_slots_tried": tuple(tried),
         }
     )
+
+
+def _last_reason(last: ModelLlmDelegationCallResult | None) -> str:
+    """The last slot's own refusal, when the spend limit refused it (OMN-27099)."""
+    message = (last.error_message if last is not None else None) or ""
+    return f"; {message}" if message.startswith("claude_credit_") else ""
 
 
 def _empty(request: ModelLlmDelegationCallRequest) -> ModelLlmDelegationCallResult:
@@ -184,12 +202,16 @@ def slot_receipt_fields(
     """The receipt's key-slot record: slot numbers and key NAMES, never a value.
 
     Empty for a call that ran on a single key. ``credential_slot_ref`` is the name of
-    the slot that answered; ``credential_slots_tried`` names every slot in order.
+    the slot that answered; ``credential_slots_tried`` names every slot in order. The name
+    is the key that was tried, which the Claude credit setting may have chosen (OMN-27099).
     """
     if not result.credential_slots_tried:
         return {}
+    ran = {a.slot: a.key_ref for a in result.credential_slots_tried if a.key_ref}
 
     def name(slot: int) -> str | None:
+        if slot in ran:
+            return ran[slot]
         return credential_refs[slot - 1] if 0 < slot <= len(credential_refs) else None
 
     return {

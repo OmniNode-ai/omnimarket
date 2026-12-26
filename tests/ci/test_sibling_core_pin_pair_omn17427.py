@@ -106,6 +106,8 @@ INFRA_CORE_TAGS: tuple[tuple[str, str], ...] = (
     # f9ad345e92bd: omnibase_infra dev 20261224212633 (OMN-26056) vendors usage_by_model_day 0006; core pin unchanged.
     ("f9ad345e92bd", "dev-20261221092308-c0b38edbe005"),
     ("e46fce70489f", "dev-20261225082526-7225d4e68f40"),
+    # 3fa514d844e8: omnibase_infra dev 20261226090758 (OMN-27099) vendors the Claude budget counter migrations; core is unchanged.
+    ("3fa514d844e8", "dev-20261225082526-7225d4e68f40"),
     # dae0c131db9f: omnibase_infra dev 20261226165203 (OMN-28369) vendors the required_contexts create migration; core is unchanged.
     ("dae0c131db9f", "dev-20261225082526-7225d4e68f40"),
 )
