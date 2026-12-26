@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
+import sys
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -20,6 +22,7 @@ from omnimarket.nodes.node_work_ledger_copy_effect.adapters.adapters_daily impor
 )
 from omnimarket.nodes.node_work_ledger_copy_effect.container.container_work_ledger_copy_effect import (
     create_handler_work_ledger_daily_freshness,
+    create_handler_work_ledger_store_snapshot,
 )
 from omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_daily import (
     HandlerWorkLedgerDaily,
@@ -42,8 +45,12 @@ from omnimarket.nodes.node_work_ledger_copy_effect.models import (
 from omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_store_snapshot import (
     LAB_STORES,
     ModelSqliteStore,
+    ModelStoreSnapshotResult,
 )
 from omnimarket.nodes.node_work_ledger_copy_effect.protocols import CopyStepError
+from tests.unit.nodes.node_work_ledger_copy_effect.test_settings_and_key_store_snapshot import (
+    _Lab,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -96,6 +103,7 @@ def _fresh(
 ) -> tuple[ModelFreshnessResult, FakeFreshnessReporter]:
     reporter = FakeFreshnessReporter()
     handler = HandlerWorkLedgerDailyFreshness(
+        lanes=None,
         store=FakeVerifiedStore(newest, fail=fail),
         stores=FakeStoreMarkers(),
         reporter=reporter,
@@ -461,3 +469,236 @@ def test_the_dump_keeps_the_grants_and_the_schema_is_recreated_for_the_restore()
     assert " -x " not in script
     assert "--no-privileges" not in script
     assert "trigger_functions.sql" in script
+
+
+# --- lane databases (OMN-18944 AC12) -------------------------------------------------------------------------------
+
+_DOCKER = r"""
+import json, os, sys
+state = json.load(open(os.environ["FAKE_STATE"]))
+argv = sys.argv[1:]
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write(json.dumps(["docker", *argv]) + "\n")
+if argv[0] == "exec":
+    rest = argv[2:] if argv[1] == "-i" else argv[1:]
+    name, command = rest[0], rest[1:]
+    if command[0] == "pg_restore":
+        data = sys.stdin.read()
+        if not data.startswith("dump of ") or name in state["restore_fails"]:
+            sys.exit(1)
+    elif command[0] == "psql":
+        for table, count in state["restored"].get(name, state["tables"]).items():
+            print(f"T|{table}|{count}")
+"""
+
+
+@pytest.fixture
+def lane_lab(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Lab:
+    lab = _Lab(tmp_path, monkeypatch)
+    docker = tmp_path / "bin" / "fake-docker"
+    docker.write_text(f"#!{sys.executable}\n{_DOCKER}")
+    docker.chmod(0o755)
+    lab.state["databases"] = {"lane-pg-0": ["main_db", "analytics_db", "scratch_db"]}
+    return lab
+
+
+def _lanes(lab: _Lab, **more: object) -> dict[str, object]:
+    return {
+        "period_hours": 24,
+        "age_bound_hours": 48,
+        "keep": 3,
+        "min_free_bytes": 1,
+        "ssh_target": "second-host",
+        "directory": str(lab.directory / "lanes"),
+        "drill_engine_argv": ["fake-docker"],
+        "drill_image": "postgres:16-alpine",
+        "drill_memory_limit": "2Gi",
+        "timeout_seconds": 30,
+        "lanes": [
+            {
+                "lane": "dev",
+                "namespace": "lane-ns",
+                "pod": "lane-pg-0",
+                "copy_databases": ["main_db", "analytics_db"],
+                "throwaway_databases": ["scratch_db"],
+            }
+        ],
+        **more,
+    }
+
+
+def _snapshot(lab: _Lab, run_id: str = "20261214T210000Z") -> ModelStoreSnapshotResult:
+    lab.state_file.write_text(json.dumps(lab.state))
+    overlay = _overlay().model_copy(
+        update={"stores": lab.settings(lane_databases=_lanes(lab))}
+    )
+    handler = create_handler_work_ledger_store_snapshot(overlay)
+    handler._reporter = FakeStoreReporter()
+    return handler.handle(ModelDailyRequest(run_id=run_id, started_at=NOW))
+
+
+class FakeStoreReporter:
+    def report_stores(self, result: ModelStoreSnapshotResult) -> None:
+        return None
+
+
+def _judge(lab: _Lab, now: datetime) -> ModelFreshnessResult:
+    lab.state_file.write_text(json.dumps(lab.state))
+    overlay = _overlay().model_copy(
+        update={"stores": lab.settings(lane_databases=_lanes(lab))}
+    )
+    handler = create_handler_work_ledger_daily_freshness(overlay)
+    handler._store = FakeVerifiedStore(now.strftime("%Y%m%dT%H%M%SZ"))
+    handler._reporter = FakeFreshnessReporter()
+    return handler.handle(ModelFreshnessRequest(now=now))
+
+
+def _by_store(result: ModelStoreSnapshotResult) -> dict[str, str]:
+    return {s.store: s.outcome.value for s in result.stores}
+
+
+def test_every_listed_lane_database_is_copied_restored_and_counted(
+    lane_lab: _Lab,
+) -> None:
+    result = _snapshot(lane_lab)
+    got = _by_store(result)
+    assert got["dev.main_db"] == got["dev.analytics_db"] == "store-verified"
+    assert "dev.scratch_db" not in got
+    assert not result.alert
+    run_dir = lane_lab.directory / "lanes" / "dev.main_db" / "20261214T210000Z"
+    assert (run_dir / "VERIFIED").exists()
+    calls = [json.loads(x) for x in lane_lab.log.read_text().splitlines()]
+    assert any(c[:2] == ["docker", "run"] for c in calls)
+    assert any(c[:3] == ["docker", "rm", "-f"] for c in calls)
+    assert not list((lane_lab.directory / "lanes").glob(".drill.*"))
+
+
+def test_a_lane_database_restored_with_a_row_missing_raises_the_alert(
+    lane_lab: _Lab,
+) -> None:
+    drill = "store-drill-dev-main-db-20261214t210000z"
+    lane_lab.state["restored"] = {drill: {"public.a": 2, "public.b": 0}}
+    result = _snapshot(lane_lab)
+    assert _by_store(result)["dev.main_db"] == "store-restore-mismatch"
+    assert _by_store(result)["dev.analytics_db"] == "store-verified"
+    assert result.alert
+
+
+def test_a_lane_database_in_neither_list_raises_the_alert(lane_lab: _Lab) -> None:
+    lane_lab.state["databases"] = {
+        "lane-pg-0": ["main_db", "analytics_db", "scratch_db", "new_db"]
+    }
+    result = _snapshot(lane_lab)
+    assert _by_store(result)["dev.new_db"] == "store-unlisted"
+    assert result.alert
+    judged = _judge(lane_lab, datetime.now(UTC))
+    assert {s.store: s.outcome.value for s in judged.stores}["dev.new_db"] == (
+        "store-unlisted"
+    )
+    assert judged.alert
+
+
+def test_a_lane_database_listing_that_cannot_be_read_raises_the_alert(
+    lane_lab: _Lab,
+) -> None:
+    lane_lab.state["databases"] = {}
+    result = _snapshot(lane_lab)
+    assert _by_store(result)["dev.*"] == "store-unread"
+    assert result.alert
+
+
+def test_stopping_one_lane_database_copy_raises_the_alarm_after_the_age_bound(
+    lane_lab: _Lab,
+) -> None:
+    """The AC11 falsifier: every other copy stays current and one stops."""
+    start = datetime(2026, 12, 14, 21, 0, tzinfo=UTC)
+    _snapshot(lane_lab)
+    fresh = _judge(lane_lab, start + timedelta(hours=48))
+    lane = {s.store: s.outcome for s in fresh.stores if s.store.startswith("dev.")}
+    assert lane == dict.fromkeys(
+        ("dev.main_db", "dev.analytics_db"), EnumFreshnessOutcome.FRESH
+    )
+    lane_lab.state["restore_fails"] = ["store-drill-dev-main-db-20261216t200000z"]
+    _snapshot(lane_lab, "20261216T200000Z")
+    late = _judge(lane_lab, start + timedelta(hours=49))
+    lane = {s.store: s.outcome for s in late.stores if s.store.startswith("dev.")}
+    assert lane["dev.main_db"] is EnumFreshnessOutcome.STALE
+    assert lane["dev.analytics_db"] is EnumFreshnessOutcome.FRESH
+    assert late.alert
+
+
+def test_a_lane_database_age_bound_over_twice_the_period_is_refused(
+    lane_lab: _Lab,
+) -> None:
+    with pytest.raises(ValueError, match="twice"):
+        lane_lab.settings(lane_databases=_lanes(lane_lab, age_bound_hours=49))
+
+
+def test_a_lane_database_in_both_lists_is_refused(lane_lab: _Lab) -> None:
+    lane = {
+        "lane": "dev",
+        "namespace": "lane-ns",
+        "pod": "lane-pg-0",
+        "copy_databases": ["main_db"],
+        "throwaway_databases": ["main_db"],
+    }
+    lanes = _lanes(lane_lab, lanes=[lane])
+    with pytest.raises(ValueError, match="both"):
+        lane_lab.settings(lane_databases=lanes)
+
+
+def _deployment_lane() -> dict[str, object]:
+    return {
+        "lane": "dev",
+        "namespace": "lane-ns",
+        "pod": "deployment/lane-pg",
+        "copy_databases": ["main_db"],
+        "throwaway_databases": [],
+    }
+
+
+@pytest.mark.parametrize("pod", ["lane-pg-6d9f7c8b5-abcde", "lane-pg-77c4b9f6d-zz9qk"])
+def test_a_lane_database_on_a_deployment_is_copied_from_whichever_pod_runs(
+    lane_lab: _Lab, pod: str
+) -> None:
+    lane_lab.state["pods"] = ["other-pg-0", "lane-pg-exporter-5b7d8-qqqqq", pod]
+    lane_lab.state["databases"] = {pod: ["main_db"]}
+    lanes = _lanes(lane_lab, lanes=[_deployment_lane()])
+    lane_lab.state_file.write_text(json.dumps(lane_lab.state))
+    overlay = _overlay().model_copy(
+        update={"stores": lane_lab.settings(lane_databases=lanes)}
+    )
+    handler = create_handler_work_ledger_store_snapshot(overlay)
+    handler._reporter = FakeStoreReporter()
+    result = handler.handle(
+        ModelDailyRequest(run_id="20261214T210000Z", started_at=NOW)
+    )
+    assert _by_store(result)["dev.main_db"] == "store-verified"
+    assert "dev.*" not in _by_store(result)
+    run_dir = lane_lab.directory / "lanes" / "dev.main_db" / "20261214T210000Z"
+    assert (run_dir / "store.dump").read_text().startswith(f"dump of {pod}: ")
+
+
+@pytest.mark.parametrize(
+    "pods",
+    [[], ["lane-pg-6d9f7c8b5-abcde", "lane-pg-77c4b9f6d-zz9qk"]],
+    ids=["no-running-pod", "two-running-pods"],
+)
+def test_a_lane_database_deployment_without_exactly_one_pod_raises_the_alert(
+    lane_lab: _Lab, pods: list[str]
+) -> None:
+    lane_lab.state["pods"] = pods
+    lane_lab.state["databases"] = {p: ["main_db"] for p in pods}
+    lanes = _lanes(lane_lab, lanes=[_deployment_lane()])
+    lane_lab.state_file.write_text(json.dumps(lane_lab.state))
+    overlay = _overlay().model_copy(
+        update={"stores": lane_lab.settings(lane_databases=lanes)}
+    )
+    handler = create_handler_work_ledger_store_snapshot(overlay)
+    handler._reporter = FakeStoreReporter()
+    result = handler.handle(
+        ModelDailyRequest(run_id="20261214T210000Z", started_at=NOW)
+    )
+    got = _by_store(result)
+    assert got["dev.main_db"] == got["dev.*"] == "store-unread"
+    assert result.alert

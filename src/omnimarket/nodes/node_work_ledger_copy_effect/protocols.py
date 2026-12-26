@@ -24,6 +24,7 @@ from omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_dail
     ModelTableFacts,
 )
 from omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_store_snapshot import (
+    ModelLaneListing,
     ModelStoreManifest,
     ModelStoreSnapshotResult,
     ModelStoreTableCount,
@@ -59,6 +60,12 @@ class ProtocolStoreDumps(Protocol):
     def mark_verified(self, manifest: ModelStoreManifest) -> None: ...
 
     def prune(self, store: str) -> int: ...
+
+
+class ProtocolLaneStoreDumps(ProtocolStoreDumps, Protocol):
+    """The lane databases: the same seams, plus what each pod holds beyond the two lists."""
+
+    def unlisted_databases(self) -> ModelLaneListing: ...
 
 
 class ProtocolStoreSnapshotReporter(Protocol):
@@ -181,6 +188,10 @@ class ProtocolStoreVerifiedMarkers(Protocol):
 
     def newest_verified(self, store: str) -> str | None:
         """The run id of the newest verified copy of one store, or None; ``CopyStepError`` if unreadable."""
+
+
+class ProtocolLaneVerifiedMarkers(ProtocolStoreVerifiedMarkers, Protocol):
+    def unlisted_databases(self) -> ModelLaneListing: ...
 
 
 class ProtocolDailyFreshnessReporter(Protocol):

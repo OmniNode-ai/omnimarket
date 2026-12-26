@@ -28,7 +28,11 @@ from omnimarket.nodes.node_work_ledger_copy_effect.adapters.adapters_real import
 from omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_store_snapshot import (
     SQLITE_STORE,
     ModelDailyStoreDumps,
+    ModelLane,
+    ModelLaneDatabases,
+    ModelLaneListing,
     ModelSqliteStore,
+    ModelStoreDatabase,
     ModelStoreManifest,
     ModelStoreTableCount,
 )
@@ -116,17 +120,139 @@ with tempfile.TemporaryDirectory(dir=dump.parent) as work:
 )
 
 
+_DEPLOYMENT = "deployment/"
+
+_DATABASES_SQL = "select datname from pg_database where not datistemplate order by 1"
+
+#: Runs on the second host: a throwaway server in its container engine, restored from the dump and counted. Its data
+#: directory sits beside the copies, on the same volume, and goes with the container whatever happens.
+_DRILL = """set -eu
+W="$(mktemp -d {directory}/.drill.XXXXXX)"
+trap '{engine} rm -f {name} >/dev/null 2>&1 || true; rm -rf "$W"' EXIT
+{engine} run -d --name {name} --user "$(id -u):$(id -g)" -v "$W":/scratch -e PGDATA=/scratch/data \
+  -e POSTGRES_HOST_AUTH_METHOD=trust --memory {memory} {image} -c listen_addresses=127.0.0.1 >/dev/null
+i=0
+until {engine} exec {name} pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1; do
+  i=$((i+1)); [ "$i" -lt {wait} ] || exit 4; sleep 1
+done
+{engine} exec {name} createdb -U postgres scratch >&2
+{engine} exec -i {name} pg_restore -U postgres -d scratch --no-owner --no-privileges --exit-on-error < {dump} >&2
+{engine} exec {name} psql -U postgres -d scratch -X -q -At -v ON_ERROR_STOP=1 -c {count}
+"""
+
+
 class KubeStoreDumps:
     """Dump, restore and compare reads for the stores the overlay names."""
 
     def __init__(
-        self, settings: ModelDailyStoreDumps, run: Runner = run_command
+        self,
+        settings: ModelDailyStoreDumps,
+        run: Runner = run_command,
+        *,
+        lanes: ModelLaneDatabases | None = None,
     ) -> None:
-        self._s = settings
+        # given ``lanes``, the stores are the lane databases and their copies go where the lane settings say
+        self._lanes = lanes
+        self._s = (
+            settings
+            if lanes is None
+            else settings.model_copy(
+                update={
+                    name: getattr(lanes, name)
+                    for name in (
+                        "ssh_target",
+                        "directory",
+                        "keep",
+                        "min_free_bytes",
+                        "drill_image",
+                        "drill_memory_limit",
+                        "timeout_seconds",
+                    )
+                }
+            )
+        )
         self._run = run
 
     def declared_stores(self) -> tuple[str, ...]:
-        return self._s.declared_stores()
+        return self._lanes.stores() if self._lanes else self._s.declared_stores()
+
+    def _database(self, store: str) -> ModelStoreDatabase:
+        if self._lanes is None:
+            return self._s.database(store)
+        lane, database = self._lanes.lane_of(store)
+        return ModelStoreDatabase(
+            pod=lane.pod.removeprefix(_DEPLOYMENT), database=database
+        )
+
+    def _pod(self, store: str) -> str:
+        """The name of the pod that holds one store."""
+        if self._lanes is None:
+            return self._s.database(store).pod
+        return self._lane_pod(self._lanes.lane_of(store)[0])
+
+    def _lane_pod(self, lane: ModelLane) -> str:
+        """The lane's pod; for a deployment, the one running pod it owns now. ``CopyStepError`` otherwise."""
+        name = lane.pod.removeprefix(_DEPLOYMENT)
+        if name == lane.pod:
+            return name
+        done = self._shell(
+            "lane-pod",
+            self._kube(
+                "get",
+                "pods",
+                "--field-selector=status.phase=Running",
+                "-o",
+                "name",
+                namespace=lane.namespace,
+            ),
+        )
+        # a deployment's pod is <name>-<replica set hash>-<five characters>
+        owned = re.compile(rf"pod/({re.escape(name)}-[a-z0-9]+-[a-z0-9]{{5}})")
+        pods = [
+            found[1]
+            for line in done.stdout.splitlines()
+            if (found := owned.fullmatch(line.strip()))
+        ]
+        if len(pods) != 1:
+            raise CopyStepError(
+                "lane-pod", f"the lane deployment has {len(pods)} running pods"
+            )
+        return pods[0]
+
+    def _namespace(self, store: str) -> str:
+        if self._lanes is None:
+            return self._s.namespace
+        return self._lanes.lane_of(store)[0].namespace
+
+    def unlisted_databases(self) -> ModelLaneListing:
+        """Ask every lane pod which databases it holds; name those in neither list and the pods not answering."""
+        unlisted: list[str] = []
+        unread: list[str] = []
+        for lane in self._lanes.lanes if self._lanes else ():
+            script = (
+                'U="${POSTGRES_USER:-postgres}"; exec psql -U "$U" -d "${POSTGRES_DB:-$U}" -X -q -At '
+                f"-v ON_ERROR_STOP=1 -c {shlex.quote(_DATABASES_SQL)}"
+            )
+            try:
+                done = self._shell(
+                    "list",
+                    self._inside(
+                        self._lane_pod(lane),
+                        script,
+                        stdin=False,
+                        namespace=lane.namespace,
+                    ),
+                )
+            except CopyStepError:
+                unread.append(lane.lane)
+                continue
+            held = [n.strip() for n in done.stdout.splitlines() if n.strip()]
+            if not held:
+                unread.append(lane.lane)
+                continue
+            known = {*lane.copy_databases, *lane.throwaway_databases}
+            unlisted += [f"{lane.lane}.{n}" for n in held if n not in known]
+        return ModelLaneListing(unlisted=tuple(unlisted), unread=tuple(unread))
 
     def _sqlite(self, store: str) -> ModelSqliteStore | None:
         return self._s.temporal_store if store == SQLITE_STORE else None
@@ -140,13 +266,22 @@ class KubeStoreDumps:
             return local
         return shlex.join([*_SSH, s.kubectl_ssh_target, local])
 
-    def _inside(self, pod: str, script: str, *, stdin: bool = True) -> str:
+    def _inside(
+        self,
+        pod: str,
+        script: str,
+        *,
+        stdin: bool = True,
+        namespace: str | None = None,
+    ) -> str:
         flag = ["-i"] if stdin else []
-        return self._kube("exec", *flag, pod, "--", "sh", "-c", script)
+        return self._kube(
+            "exec", *flag, pod, "--", "sh", "-c", script, namespace=namespace
+        )
 
     def _login(self, store: str) -> str:
         """Shell that names the database user and database from the pod's own environment."""
-        name = self._s.database(store).database
+        name = self._database(store).database
         database = shlex.quote(name) if name else '"${POSTGRES_DB:-$U}"'
         return f'U="${{POSTGRES_USER:-postgres}}"; D={database}; '
 
@@ -172,7 +307,7 @@ class KubeStoreDumps:
     # -- reads ------------------------------------------------------------
     def holder_node(self, store: str) -> str:
         sqlite = self._sqlite(store)
-        pod = sqlite.pod if sqlite else self._s.database(store).pod
+        pod = sqlite.pod if sqlite else self._pod(store)
         done = self._shell(
             "holder",
             self._kube(
@@ -181,7 +316,7 @@ class KubeStoreDumps:
                 pod,
                 "-o",
                 "jsonpath={.spec.nodeName}",
-                namespace=sqlite.namespace if sqlite else None,
+                namespace=sqlite.namespace if sqlite else self._namespace(store),
             ),
         )
         name = done.stdout.strip()
@@ -297,14 +432,17 @@ class KubeStoreDumps:
         sqlite = self._sqlite(store)
         if sqlite:
             return self._dump_sqlite(sqlite, store, run_id)
-        pod = self._s.database(store).pod
+        pod = self._pod(store)
+        namespace = self._namespace(store)
         run_dir = self._run_dir(store, run_id)
         login = self._login(store)
         psql = self._inside(
-            pod, login + 'exec psql -U "$U" -d "$D" -X -q -At -v ON_ERROR_STOP=1'
+            pod,
+            login + 'exec psql -U "$U" -d "$D" -X -q -At -v ON_ERROR_STOP=1',
+            namespace=namespace,
         )
         # the snapshot id arrives on stdin, so it is never spliced into a command line
-        tables = self._s.database(store).tables
+        tables = self._database(store).tables
         # ``--strict-names``: a named table that is not there fails the dump
         only = "".join(f" -t {name}" for name in tables)
         only = f" --strict-names{only}" if tables else ""
@@ -313,6 +451,7 @@ class KubeStoreDumps:
             login
             + 'read -r S; exec pg_dump -U "$U" -d "$D" -Fc -Z 6 --snapshot="$S"'
             + only,
+            namespace=namespace,
         )
         send = self._receive(run_dir)
         script = "\n".join(
@@ -375,6 +514,8 @@ class KubeStoreDumps:
     def restore(self, store: str, run_id: str) -> tuple[ModelStoreTableCount, ...]:
         if self._sqlite(store):
             return self._restore_sqlite(store, run_id)
+        if self._lanes:
+            return self._restore_on_target(self._lanes, store, run_id)
         s = self._s
         path = shlex.quote(f"{self._run_dir(store, run_id)}/{_DUMP}")
         name = f"store-drill-{store.replace('_', '-')}-{run_id.lower()}"
@@ -457,6 +598,31 @@ class KubeStoreDumps:
                 "delete", "pod", name, "--ignore-not-found", "--wait=false"
             )
             self._run(["sh", "-c", remove], None, s.timeout_seconds)
+
+    def _restore_on_target(
+        self, lanes: ModelLaneDatabases, store: str, run_id: str
+    ) -> tuple[ModelStoreTableCount, ...]:
+        path = f"{self._run_dir(store, run_id)}/{_DUMP}"
+        name = f"store-drill-{re.sub(r'[^a-z0-9]', '-', store)}-{run_id.lower()}"
+        # the engine writes ``2g`` where the cluster writes ``2Gi``
+        memory = lanes.drill_memory_limit[:-1].lower()
+        script = _DRILL.format(
+            directory=shlex.quote(self._s.directory),
+            engine=shlex.join(lanes.drill_engine_argv),
+            name=shlex.quote(name),
+            memory=memory,
+            image=shlex.quote(self._s.drill_image),
+            wait=self._s.timeout_seconds,
+            dump=shlex.quote(path),
+            count=shlex.quote(_count_sql(())),
+        )
+        out = self._on_target("restore", script)
+        try:
+            return _parse_counts(out)
+        except ValueError as exc:
+            raise CopyStepError(
+                "restore-count", "a restored count could not be read"
+            ) from exc
 
     # -- keep -------------------------------------------------------------
     def mark_verified(self, manifest: ModelStoreManifest) -> None:
