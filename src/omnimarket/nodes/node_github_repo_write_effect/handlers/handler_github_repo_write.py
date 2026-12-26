@@ -1296,6 +1296,9 @@ async def _pr_create(run: _Run) -> ModelRepoWriteCompleted:
             html_url=_str_at(pr, "html_url"),
             head_sha=_str_at(pr, "head", "sha"),
         )
+    held = await _open_pr_at_pushed_head(run, head, base)
+    if held is not None:
+        return held
     notes: tuple[str, ...] = ()
     if await _repo_runs_hosted_gate(run, base):
         notes = await _pr_create_contract_precondition(run)
@@ -1327,6 +1330,54 @@ async def _pr_create(run: _Run) -> ModelRepoWriteCompleted:
         head_sha=_str_at(created, "head", "sha"),
         notes=notes,
     )
+
+
+def pulls_for_commit_request(repository: str, sha: str) -> ModelGithubHttpRequest:
+    """GET the pull requests that contain commit ``sha``, at any head."""
+    return ModelGithubHttpRequest(
+        method="GET", path=f"/repos/{repository}/commits/{sha}/pulls?per_page=100"
+    )
+
+
+async def _open_pr_at_pushed_head(
+    run: _Run, head: str, base: str
+) -> ModelRepoWriteCompleted | None:
+    """The open pull request against ``base`` that already has ``head``'s tip.
+
+    One commit pushed under a second branch name is the same change. A pull request
+    that only contains the tip below its own head is a different one and is passed
+    over.
+    """
+    c = run.command
+    tip = c.expected_head_sha  # the branch tip was already held to it
+    if tip is None:
+        # A head with no ref here is left for the create call to refuse.
+        ref = await run.send(git_ref_request(c.repo, head), allow_not_found=True)
+        tip = _str_at(ref.body, "object", "sha")
+    if tip is None:
+        return None
+    listed = (await run.send(pulls_for_commit_request(c.repo, tip))).body or {}
+    prs = listed.get("value")
+    for pr in prs if isinstance(prs, list) else []:
+        if (
+            isinstance(pr, dict)
+            and _str_at(pr, "state") == "open"
+            and _str_at(pr, "head", "sha") == tip
+            and _str_at(pr, "base", "ref") == base
+        ):
+            number = _int_at(pr, "number")
+            return run.completed(
+                pr_number=number,
+                replayed=True,
+                html_url=_str_at(pr, "html_url"),
+                head_sha=tip,
+                notes=(
+                    f"no pull request opened for {head}: open {c.repo}#{number} "
+                    f"(branch {_str_at(pr, 'head', 'ref')}) against {base} already "
+                    f"has head {tip}",
+                ),
+            )
+    return None
 
 
 async def _repo_runs_hosted_gate(run: _Run, base: str) -> bool:
@@ -2232,6 +2283,8 @@ def planned_requests(
         return (
             *tip,
             open_pulls_for_head_request(c.repo, c.head or ""),
+            *(() if tip else (git_ref_request(c.repo, c.head or ""),)),
+            pulls_for_commit_request(c.repo, c.expected_head_sha or "{head_sha}"),
             create_pull_request_request(
                 c.repo,
                 title=c.title or "",

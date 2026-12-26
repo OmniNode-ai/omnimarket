@@ -50,6 +50,7 @@ from omnimarket.nodes.node_git_query_mirror_effect.git_mirror import REGISTRY_RE
 from omnimarket.nodes.node_github_repo_write_effect.handlers.handler_github_repo_write import (
     HandlerGithubRepoWriteEffect,
     idempotency_marker,
+    pulls_for_commit_request,
 )
 from omnimarket.nodes.node_github_repo_write_effect.handlers.handler_pr_claim_lookup import (
     HandlerPrClaimLookup,
@@ -212,6 +213,8 @@ async def test_pr_create_posts_when_no_open_pr_exists_for_the_head() -> None:
     transport = _Recorded(
         [
             (open_pulls_for_head_request(_REPO, "omn-20912-scratch"), _ok([])),
+            _tip("omn-20912-scratch"),
+            (pulls_for_commit_request(_REPO, _HEAD), _ok([])),
             (_caller_file_request(), _not_found()),
             (create, _ok(_pr(draft=True), status=201)),
         ]
@@ -255,6 +258,71 @@ async def test_pr_create_returns_the_open_pr_for_the_head_without_creating() -> 
     assert all(r.method == "GET" for r in transport.sent)
 
 
+def _tip(
+    branch: str, sha: str = _HEAD
+) -> tuple[ModelGithubHttpRequest, ModelGithubHttpResponse]:
+    return git_ref_request(_REPO, branch), _ok({"object": {"sha": sha}})
+
+
+async def _create_over(
+    listed: list[object], *, expected_head_sha: str | None = None
+) -> tuple[ModelRepoWriteCompleted, _Recorded]:
+    """pr-create for a new branch whose tip ``_HEAD`` GitHub lists under ``listed``."""
+    create = create_pull_request_request(
+        _REPO, title="t", head="second-name", base="dev", body="", draft=False
+    )
+    tip = _tip("second-name")
+    lookup = (open_pulls_for_head_request(_REPO, "second-name"), _ok([]))
+    exchanges = [tip, lookup] if expected_head_sha else [lookup, tip]
+    exchanges += [
+        (pulls_for_commit_request(_REPO, _HEAD), _ok(listed)),
+        (_caller_file_request(), _not_found()),
+        (create, _ok({**_pr(), "number": 4001}, status=201)),
+    ]
+    transport = _Recorded(exchanges)
+    result = await _handler(transport).handle(
+        _req(
+            EnumRepoWriteOperation.PR_CREATE,
+            title="t",
+            head="second-name",
+            base="dev",
+            expected_head_sha=expected_head_sha,
+        )
+    )
+    assert isinstance(result, ModelRepoWriteCompleted)
+    return result, transport
+
+
+@pytest.mark.parametrize("expected_head_sha", [None, _HEAD])
+async def test_pr_create_opens_none_when_an_open_pr_has_the_pushed_head(
+    expected_head_sha: str | None,
+) -> None:
+    result, transport = await _create_over([_pr()], expected_head_sha=expected_head_sha)
+    assert (result.pr_number, result.replayed, result.head_sha) == (4000, True, _HEAD)
+    assert result.html_url == f"https://github.com/{_REPO}/pull/4000"
+    assert all(r.method == "GET" for r in transport.sent)
+    (note,) = result.notes
+    assert f"{_REPO}#4000" in note
+    assert "omn-20912-scratch" in note
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        pytest.param(_pr(head=_MOVED), id="other-head"),
+        pytest.param(_pr(state="closed"), id="closed"),
+        pytest.param({**_pr(), "base": {"ref": "main"}}, id="other-base"),
+    ],
+)
+async def test_pr_create_still_opens_beside_a_pr_that_is_not_this_change(
+    other: dict[str, object],
+) -> None:
+    result, transport = await _create_over([other])
+    assert (result.pr_number, result.replayed) == (4001, False)
+    assert not any("no pull request opened" in n for n in result.notes)
+    assert transport.drained()
+
+
 async def test_same_idempotency_key_twice_sends_nothing_the_second_time() -> None:
     create = create_pull_request_request(
         _REPO, title="t", head="h1", base="dev", body="", draft=False
@@ -262,6 +330,8 @@ async def test_same_idempotency_key_twice_sends_nothing_the_second_time() -> Non
     transport = _Recorded(
         [
             (open_pulls_for_head_request(_REPO, "h1"), _ok([])),
+            _tip("h1"),
+            (pulls_for_commit_request(_REPO, _HEAD), _ok([])),
             (_caller_file_request(), _not_found()),
             (create, _ok(_pr(), status=201)),
         ]
@@ -274,7 +344,7 @@ async def test_same_idempotency_key_twice_sends_nothing_the_second_time() -> Non
     assert isinstance(second, ModelRepoWriteCompleted)
     assert (first.replayed, second.replayed) == (False, True)
     assert second.pr_number == first.pr_number
-    assert len(transport.sent) == 3
+    assert len(transport.sent) == 5
 
 
 async def test_pr_create_refuses_a_moved_branch_tip() -> None:
@@ -301,6 +371,8 @@ async def test_pr_create_github_refusal_is_typed() -> None:
     transport = _Recorded(
         [
             (open_pulls_for_head_request(_REPO, "h2"), _ok([])),
+            _tip("h2"),
+            (pulls_for_commit_request(_REPO, _HEAD), _ok([])),
             (_caller_file_request(), _not_found()),
             (create, _ok({"message": "Validation Failed"}, status=422)),
         ]

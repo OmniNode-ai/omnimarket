@@ -30,6 +30,7 @@ from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
 )
 from omnimarket.nodes.node_github_repo_write_effect.handlers.handler_github_repo_write import (
     HandlerGithubRepoWriteEffect,
+    pulls_for_commit_request,
 )
 from omnimarket.nodes.node_github_repo_write_effect.models import (
     EnumRepoWriteMode,
@@ -140,6 +141,8 @@ class _Github:
         path = f"/repos/{self.repo}/contents/contracts/{TICKET}.yaml"
         contracts = {f"{path}?ref={SHA}": self.head, f"{path}?ref=dev": AT_BASE}
         if request == open_pulls_for_head_request(self.repo, "lane"):
+            return _ok({"value": []})
+        if request == pulls_for_commit_request(self.repo, SHA):
             return _ok({"value": []})
         if request == git_ref_request(self.repo, "lane"):
             return _ok({"object": {"sha": SHA}})
