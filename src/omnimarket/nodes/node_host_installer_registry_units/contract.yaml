@@ -11,7 +11,7 @@ description: >-
   `uv run --frozen --project <project> python -m <module>`. The project is the canonical registry clone unless the
   unit declares a project path override and the request names a checkout: then the rendered unit runs that checkout,
   which must be a clean git checkout carrying the unit's entry file (and, when the request names an expected
-  revision, be at it). A request that names a pushed branch instead (--branch) makes the installer itself create a standalone clone of that commit under <registry root>/.onex_state/branch-installs/<unit>/<revision>/ from the canonical clone's origin/<branch> ref, one directory per revision, and install from it; the record names the branch and a 72 h expiry the host reconcile honours. A path under omni_worktrees or a linked worktree stays refused. The revision the unit runs is read from the checkout and written to the unit's install record
+  revision, be at it). A request that names a pushed branch instead (--branch) makes the installer itself create a standalone clone of that commit under <registry root>/.onex_state/branch-installs/<unit>/<revision>/ from the canonical clone's origin/<branch> ref, one directory per revision, and install from it; the record names the branch and a 72 h expiry the host reconcile honours. After a successful install the unit's revision folders that no install record, rendered unit file, kept previous copy or live process names are removed, keeping branch_installs.extra_revisions_kept of them; nothing is removed when a record cannot be read. A path under omni_worktrees or a linked worktree stays refused. The revision the unit runs is read from the checkout and written to the unit's install record
   beside its state directory, so the installed unit records the revision it runs. A unit may also declare
   environment variables whose value is a path the request may override (the installed overlay tree, for the factory
   floor publisher); an override of any other variable is refused. Declared environment inputs are persisted in
@@ -118,6 +118,10 @@ command_line:
     watcher_serve_host: ONEX_PR_WATCHER_SERVE_HOST
     snapshot_store_folder: ONEX_LINEAR_SNAPSHOT_STORE_FOLDER
   defaults: {}
+# After a successful install, the unit's branch-install revision folders that no install record, rendered unit file,
+# kept previous copy or live process names are removed; this many of the newest of them are kept besides (OMN-26097).
+branch_installs:
+  extra_revisions_kept: 0
 # The registry_module_tick units this node renders. Placeholders in `environment` values: {home}, {registry_root},
 # {workspace_config_root}, {plans_path}, {marketplace_root} (request inputs, refused when named and not given), and
 # {overlays_root}: the overlays directory of the clone the lab_hosts overlay declares for the host the request names
@@ -4218,7 +4222,11 @@ units:
     state_directory: .onex_state/pr-watcher-state-sync
   review-gate-context-probe-systemd:
     platform: systemd
-    exec_condition_active_unit: onex-pr-watcher-serve.service
+    # The probe runs on the host that writes the PR state. That host's tick record has a last row without read_only
+    # younger than the bar the state's readers use; a host that only copies the state adds no row.
+    exec_condition_state_writer:
+      ticks_path: .claude_scratch/pr-watcher/ticks.jsonl
+      max_age_s: 480
     kind: registry_module_tick
     label: onex-review-gate-context-probe
     template: templates/onex-registry-module-tick.service.tmpl

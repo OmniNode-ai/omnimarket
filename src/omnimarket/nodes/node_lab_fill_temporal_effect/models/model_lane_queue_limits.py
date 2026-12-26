@@ -14,6 +14,9 @@ class ModelLaneQueueLimits(BaseModel):
 
     #: Placements a pass runs side by side, a count of lines.
     max_parallel: int = Field(ge=1)
+    #: The fill-tick's floor and ceiling on running lanes. With none held, that pass uses its command-line value.
+    min_lanes: int | None = Field(default=None, ge=0)
+    max_lanes: int | None = Field(ge=0, default=None)
 
 
 __all__ = ["ModelLaneQueueLimits"]
