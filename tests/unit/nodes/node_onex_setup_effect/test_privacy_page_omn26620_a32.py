@@ -28,13 +28,14 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
+import threading
 from pathlib import Path
 
 import pytest
 import yaml
 from omnibase_infra.cli.receipt_mode import resolve_state_root
 from textual.pilot import Pilot
-from textual.widgets import Button, Input
+from textual.widgets import Button, Input, Static
 
 from omnimarket.handlers.cli_failure import shown_path
 from omnimarket.handlers.delegation_model_scope import (
@@ -44,7 +45,7 @@ from omnimarket.handlers.delegation_model_scope import (
 )
 from omnimarket.inference import local_byok_credential_adapter
 from omnimarket.nodes.node_event_emit_effect.handlers import handler_event_emit_effect
-from omnimarket.nodes.node_onex_setup_effect import tui_base
+from omnimarket.nodes.node_onex_setup_effect import tui_base, tui_privacy
 from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
     cloud_saved,
     save_cloud,
@@ -394,6 +395,33 @@ async def test_ac220_one_press_keeps_every_task_on_own_models_and_one_more_ends_
         assert await until(pilot, lambda: _state(made) == MAY)
         assert read_model_scope() is None
         assert _row(made, "tasks") == "Tasks Can go to OpenRouter"
+
+
+async def test_ac220_the_new_words_of_the_button_are_drawn_in_full(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Y3: on a busy machine the page is laid out while the rule is being kept, after the
+    button stopped showing that it was pressed. The longer words still get their room."""
+    keep = tui_privacy._keep_to_own_models
+    go_on = threading.Event()
+
+    def held(on_: bool) -> str | None:
+        go_on.wait(30)
+        return keep(on_)
+
+    monkeypatch.setattr(tui_privacy, "_keep_to_own_models", held)
+    made = _with(HERE, ROUTER)
+    async with made.run_test(size=LARGE) as pilot:
+        await _open(pilot, made)
+        button = made.screen.query_one("#privacy-only", Button)
+        await _press(pilot, made)
+        assert await until(pilot, lambda: not button.has_class("-active"))
+        made.screen.query_one("#pstate", Static).refresh(layout=True)
+        await settle(pilot, 2)
+        go_on.set()
+        assert await until(pilot, lambda: ONLY in _state(made))
+        await settle(pilot, 2)
+        assert "Allow cloud models again" in screen_text(made)
 
 
 async def test_ac220_the_switch_is_as_it_was_left() -> None:

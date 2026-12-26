@@ -180,9 +180,11 @@ class PrivacyScreen(ModalScreen[None]):
         if only_own and read and not any(server.own for server in self._servers or ()):
             state = "privacy_only_none"
         self.query_one("#pstate", Static).update(Text(_say(state)))
-        self.query_one("#privacy-only", Button).label = _say(
-            "privacy_turn_off" if only_own else "privacy_turn_on"
-        )
+        button = self.query_one("#privacy-only", Button)
+        button.label = _say("privacy_turn_off" if only_own else "privacy_turn_on")
+        # A new label repaints only: without a layout the button can keep the width of
+        # the old words and cut the longer ones.
+        button.refresh(layout=True)
 
     @on(Button.Pressed, "#privacy-only")
     def _pressed(self, event: Button.Pressed) -> None:
