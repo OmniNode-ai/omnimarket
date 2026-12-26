@@ -116,6 +116,27 @@ def test_bare_question_is_not_told_the_rule(prompt: str) -> None:
     assert _DIRECTIVE not in _stated(prompt)
 
 
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        *_BARE,
+        "How come the sky is blue?",
+        "Why did OMN-123 fail on run_id?",
+        "Why is the sky blue?\n",
+    ],
+)
+def test_one_line_why_nothing_given_is_not_told_to_say_unknown(prompt: str) -> None:
+    """Prompt half only: what the model is told, not which replies are accepted."""
+    told_to_say = "cause is unknown"
+    assert told_to_say in _stated(_WITH_MATERIAL[0])
+
+    _, heuristic = resolve_task_class_dod_checks("research", prompt=prompt)
+    told = state_prompt_for_task_class(prompt=prompt, task_class="research")
+
+    assert _RULE not in heuristic
+    assert told_to_say not in _stated(prompt) + told
+
+
 @pytest.mark.parametrize("prompt", _BARE)
 def test_bare_question_is_not_judged_by_the_rule(prompt: str) -> None:
     result = _gate(_ANSWER, prompt)

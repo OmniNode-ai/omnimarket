@@ -3,7 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-19432"
 title: "The delegate states a task's computed facts before the task for the classes measured to need it"
 summary: "Adds node_facts_first_prompt_compute, which computes constraints, limits, counts, identifiers, numbered code and diff lines and cut marks from a prompt and states them ahead of the unchanged task, for the task classes the task-class contract declares facts_first. Tests: tests/unit/nodes/node_facts_first_prompt_compute/test_facts_first_prompt_omn19432.py, tests/unit/nodes/node_delegate_skill_orchestrator/test_facts_first_reaches_the_model_omn19432.py and tests/test_golden_chain_node_facts_first_prompt_compute.py."
-delivers: ["AC9"]
+delivers: ["AC10"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -51,6 +51,11 @@ requirements:
           such a question is not accepted -- falsifier: the new test under uv run pytest
           tests -k causes_grounded_no_material fails at the merge base and passes on the
           change
+      - id: "AC10"
+        statement: >-
+          AC10: isolated: a one-line why question with nothing given beside it is not told to
+          say the cause is unknown -- falsifier: uv run pytest tests -k
+          one_line_why_nothing_given fails at the merge base and passes on the change
 evidence_requirements:
   - kind: "tests"
     description: "The composer, delegation wiring and golden replay agree on the prompt text. The single-word field regression fails on the earlier renderer."
@@ -153,6 +158,25 @@ dod_evidence:
           tests/unit/delegation/test_omn19432_causes_grounded_no_material.py
           tests/unit/nodes/node_delegate_skill_orchestrator/test_omn19432_causes_grounded_no_material_port.py
           -q --no-cov --refuse-skips
+        cwd: "."
+  - id: "dod-why-one-line-ac10"
+    description: >-
+      The prompt half only: a one-line why question with nothing given beside it is sent no
+      cause rule and no instruction to say the cause is unknown. It claims nothing about
+      which replies are accepted.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC10"]
+    ac_bindings:
+      - label: "AC10"
+        criterion_hash: "13d81e5c9d186c7eddf8fb3b191afdff6c37acf9f3a79486d595ff8bb79da873"
+        proposed_by: "q-narrow9222-1950"
+    checks:
+      - check_type: "test_passes"
+        check_value: >-
+          uv run --frozen pytest
+          tests/unit/delegation/test_omn19432_causes_grounded_no_material.py
+          -k one_line_why_nothing_given -q --no-cov --refuse-skips
         cwd: "."
   - id: "dod-why-no-material-integration-proof"
     description: >-
