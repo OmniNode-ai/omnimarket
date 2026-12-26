@@ -17,11 +17,28 @@ from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection 
     ModelDelegateSkillTerminalProjection,
 )
 from omnimarket.models.model_harness_backend_call import (
+    HarnessExitCause,
     ModelHarnessAttemptRecord,
     ModelHarnessBackendCallResult,
+    ModelHarnessRunReceipt,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_harness_delegation_dispatch import (
     terminal_from_result,
+)
+from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
+    handler_delegation_routing as routing,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
+    handler_harness_process_runner as runner_module,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_backend_call import (
+    HandlerHarnessBackendCall,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_process_runner import (
+    HandlerHarnessProcessRunner,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_lab_agent_local_rung import (
+    HandlerLabAgentLocalRung,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation import (
     HandlerProjectionDelegation,
@@ -29,6 +46,13 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_del
     _canonical_result_to_task_delegated_payload,
 )
 from omnimarket.projection.protocol_database import InmemoryDatabaseAdapter
+from tests.unit.delegation.harness_support_omn26219 import (
+    AcceptAllGate,
+    ListCostSink,
+    ScriptedRunner,
+    call_request,
+    load_overlay,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -149,3 +173,113 @@ def test_canonical_failed_terminal_with_no_model_says_it_was_not_routed() -> Non
     row = _canonical_row(quality_passed=False, failure_reason="refused")
     assert _named(row) == ("not routed", "not routed", _LANE)
     assert str(row["model_name"]).startswith("not routed (")
+
+
+class _NoEnvironment:
+    def environment(self) -> dict[str, str]:
+        return {}
+
+
+async def _harness_row(receipt: ModelHarnessRunReceipt) -> dict[str, Any]:
+    """The row of one harness call, through the handler and the runtime port."""
+    handler = HandlerHarnessBackendCall(
+        runner=ScriptedRunner([receipt] * 8),
+        gate=AcceptAllGate(),
+        cost_sink=ListCostSink(),
+        overlay=load_overlay(),
+    )
+    result = await handler.handle(call_request())
+    assert result.attempts, result.detail
+    terminal = terminal_from_result(result)
+    return _skill_row(status=terminal["status"], attempts=terminal["attempts"])
+
+
+@pytest.mark.parametrize(
+    "exit_cause", ["completed", "turn_failed", "timeout", "process_failed"]
+)
+async def test_harness_call_that_reached_a_model_names_its_host(
+    exit_cause: HarnessExitCause,
+) -> None:
+    receipt = ModelHarnessRunReceipt(
+        answer="ready" if exit_cause == "completed" else "",
+        wall_seconds=1.0,
+        exit_cause=exit_cause,
+        host="model-endpoint.example",
+    )
+    row = await _harness_row(receipt)
+    assert row["host"] == "model-endpoint.example"
+    assert row["backend_id"].startswith("harness-")
+    assert row["caller_lane"] == _LANE
+
+
+async def test_harness_call_refused_before_a_model_drops_the_route_host() -> None:
+    receipt = ModelHarnessRunReceipt(
+        wall_seconds=1.0, exit_cause="not_logged_in", host="model-endpoint.example"
+    )
+    row = await _harness_row(receipt)
+    assert row["host"] == "no model reached (not_logged_in)"
+
+
+class _Process:
+    returncode = 0
+    pid = 1
+
+    async def communicate(self, data: bytes) -> tuple[bytes, None]:
+        return b"", None
+
+
+@pytest.mark.parametrize(
+    ("base_url", "expected"),
+    [
+        ("https://Model-Endpoint.example/api", "model-endpoint.example"),
+        (None, "harness on runner-box"),
+    ],
+)
+async def test_claude_receipt_names_the_endpoint_or_the_machine_that_ran_it(
+    monkeypatch: pytest.MonkeyPatch, base_url: str | None, expected: str
+) -> None:
+    async def spawn(*argv: str, **kwargs: object) -> _Process:
+        return _Process()
+
+    monkeypatch.setattr(runner_module.asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(runner_module, "this_host_short_name", lambda: "runner-box")
+    runner = HandlerHarnessProcessRunner(environment=_NoEnvironment(), agents={})
+    env = {} if base_url is None else {"ANTHROPIC_BASE_URL": base_url}
+    receipt = await runner._launch_claude(env, ["claude"], "say ready", 5.0)
+    assert receipt.host == expected
+
+
+async def test_lab_agent_receipt_names_the_host_its_rung_called(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        routing, "backend_id_for_tier", lambda *_args, **_kwargs: "local-coder"
+    )
+
+    class _Port:
+        async def dispatch(self, **kwargs: object) -> dict[str, object]:
+            attempt = ModelHarnessAttemptRecord(
+                request_id=uuid4(),
+                attempt=1,
+                harness="lab_agent",
+                backend_id="local-coder",
+                tier="local",
+                host="lab-host",
+                accepted=True,
+                exit_cause="completed",
+                wall_seconds=1.0,
+            )
+            return terminal_from_result(
+                ModelHarnessBackendCallResult(
+                    request_id=attempt.request_id,
+                    ok=True,
+                    status="completed",
+                    content="ready",
+                    attempts=(attempt,),
+                )
+            )
+
+    receipt = await HandlerLabAgentLocalRung(_Port()).dispatch(
+        prompt="say ready", task_type="document", timeout_seconds=30.0
+    )
+    assert receipt.host == "lab-host"

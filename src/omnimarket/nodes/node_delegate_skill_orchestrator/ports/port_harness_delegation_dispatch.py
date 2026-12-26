@@ -128,6 +128,7 @@ def _attempt_row(attempt: ModelHarnessAttemptRecord) -> dict[str, object]:
     """One attempt in the terminal's attempt shape; ``failure_class`` is its typed ``exit_cause``."""
     failed = attempt.exit_cause != "completed"
     return {
+        **({} if attempt.host is None else {"host": attempt.host}),
         "tier": attempt.tier,
         "backend_id": attempt.backend_id,
         "model_id": attempt.model_name or "",

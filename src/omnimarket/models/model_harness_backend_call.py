@@ -81,6 +81,8 @@ class ModelHarnessRunReceipt(BaseModel):
     exit_code: int | None = None
     # The model the harness reports it ran, when it reports one; None is unknown, never the requested name.
     model: str | None = None
+    # OMN-23381: the endpoint the call went to, or ``harness on <machine>`` when the route declares none.
+    host: str | None = None
     # A refusal names the offending variable (never its value); empty otherwise.
     detail: str = ""
     # OMN-22350: which credential legs gave no login, when the run ends not_logged_in.
@@ -112,6 +114,8 @@ class ModelHarnessAttemptRecord(BaseModel):
     backend_id: str = Field(min_length=1)
     harness: str = Field(min_length=1)
     model_name: str | None = None
+    # OMN-23381: who answered; absent when the attempt ended before any model did.
+    host: str | None = Field(default=None, exclude_if=lambda value: value is None)
     tokens_in: int | None = Field(default=None, ge=0)
     tokens_out: int | None = Field(default=None, ge=0)
     cost_usd: Decimal | None = Field(default=None, ge=0)
