@@ -8,7 +8,7 @@ summary: "node_pr_landing_orchestrator builds PrLandingOrchestratorConfig from t
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-delivers: ["AC5"]
+delivers: ["AC2"]
 requirements:
   - id: "req-ac1"
     statement: "The handler builds PrLandingOrchestratorConfig from contract.yaml, and a test refuses a handler that ignores the declared mode."
@@ -224,3 +224,12 @@ dod_evidence:
         check_value: "uv run pytest tests/unit/nodes/node_pr_landing_github_effect/test_mutation_gate.py tests/unit/nodes/node_pr_landing_github_effect/test_pending_command_omn_20866.py tests/unit/nodes/node_pr_landing_orchestrator/test_action_gate_withheld.py -q"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC5"]
+  - id: "dod-omn20866-ac2-lab-runtime-replay"
+    description: "AC2: the recorded check runs and lab proof times of a merged green omnimarket pull request reach READY then ARMED in enforce through the real handler and projection reader; a HOLD row, no lab proof, a proof of an older head or no goal judgment stops the arm and is named. The test file is added by this change; on the merge base it does not exist."
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/chains/test_pr_landing_lab_runtime_replay.py -q -k enforce"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC2"]
