@@ -40,9 +40,11 @@ with workflow.unsafe.imports_passed_through():
         ModelCloserRunVerdictRequest,
         ModelCloserRunVerdictResult,
     )
+    from omnimarket.models.readings_owed import ModelReadingsOwedList
     from omnimarket.models.temporal_run_bounds import ACTIVITY_SCHEDULE_TO_START
     from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
         ProtocolSprintCloserSources,
+        readings_owed_publication_error,
     )
     from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
         EnumCloserAction,
@@ -61,6 +63,9 @@ TICKET_ACTIVITY = "sprint_closer_ticket"
 RUN_VERDICT_ACTIVITY = "sprint_closer_run_verdict"
 # Marks in a run's history that it asks for the run verdict; a run recorded without it replays as it ran.
 RUN_VERDICT_PATCH = "sprint-closer-run-verdict"
+PUBLISH_OWED_ACTIVITY = "sprint_closer_publish_readings_owed"
+# Marks in a run's history that it publishes its list of owed readings.
+PUBLISH_OWED_PATCH = "sprint-closer-publish-readings-owed"
 # Marks a run that reads in places; a run recorded without it goes on in batches, as it started.
 TICKET_SLOTS_PATCH = "sprint-closer-ticket-slots"
 # The server's name for a start-to-close time-out in a retry policy: a heartbeat time-out stays retried.
@@ -106,7 +111,7 @@ def _beating(ticket_id: str, interval: float, limit: float) -> Iterator[None]:
 
 
 class SprintCloserActivities:
-    """The three activities, bound to the sources they read and write through and to the run verdict node."""
+    """The four activities, bound to the sources they read and write through and to the run verdict node."""
 
     def __init__(
         self,
@@ -121,6 +126,11 @@ class SprintCloserActivities:
         request = ModelCloserRunVerdictRequest.model_validate_json(request_json)
         return self._verdict_node.handle(request).model_dump_json()
 
+    @activity.defn(name=PUBLISH_OWED_ACTIVITY)
+    def publish_readings_owed(self, list_json: str) -> str:
+        owed = ModelReadingsOwedList.model_validate_json(list_json)
+        return readings_owed_publication_error(self._sources, owed) or ""
+
     @activity.defn(name=LIST_ACTIVITY)
     def list_tickets(self, plan_json: str) -> str:
         # Read before the list, so a value that is not stored refuses before any ticket is read.
@@ -132,6 +142,7 @@ class SprintCloserActivities:
             ticket_ids=tuple(ids),
             batch_width=self._sources.batch_width,
             run_budget_seconds=self._sources.run_budget_seconds,
+            publish_max_attempts=self._sources.publish_max_attempts,
             heartbeat_timeout_seconds=limits.activity_heartbeat_timeout_seconds,
             heartbeat_interval_seconds=limits.activity_heartbeat_interval_seconds,
         ).model_dump_json()
@@ -274,13 +285,43 @@ class SprintCloserWorkflow:
                 result_type=str,
             )
             verdict = ModelCloserRunVerdictResult.model_validate_json(answered)
+        owed = readings_owed_of(outcomes)
+        publish_error: str | None = None
+        attempts = listed.publish_max_attempts
+        if workflow.patched(PUBLISH_OWED_PATCH):
+            listing = ModelReadingsOwedList(
+                run_id=workflow.info().workflow_id,
+                finished_at=workflow.now(),
+                trigger=plan.trigger,
+                readings_owed=owed,
+            )
+            if attempts is None:
+                publish_error = (
+                    "the run's ticket list was recorded with no publish limit"
+                )
+            else:
+                try:
+                    publish_error = (
+                        await workflow.execute_activity(
+                            PUBLISH_OWED_ACTIVITY,
+                            args=[listing.model_dump_json()],
+                            start_to_close_timeout=timeout,
+                            schedule_to_start_timeout=ACTIVITY_SCHEDULE_TO_START,
+                            retry_policy=RetryPolicy(maximum_attempts=attempts),
+                            result_type=str,
+                        )
+                        or None
+                    )
+                except ActivityError as exc:
+                    publish_error = str(exc.cause or exc)[:500]
         result = ModelSprintCloserRunResult(
             workflow_id=workflow.info().workflow_id,
             trigger=plan.trigger,
             seen_running_marks=tuple(self._marks),
             outcomes=tuple(outcomes),
             not_reached=tuple(not_reached),
-            readings_owed=readings_owed_of(outcomes),
+            readings_owed=owed,
+            readings_owed_publish_error=publish_error,
             run_verdict=verdict,
         )
         if verdict is not None and verdict.verdict == "failed":
