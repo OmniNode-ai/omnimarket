@@ -250,6 +250,12 @@ class ModelDodCloseoutZeroFlipReading(BaseModel):
     deferred_count: int = Field(ge=0)
     reason_counts: dict[str, int]
     top_reason: str
+    unmet_count: int = Field(default=0, ge=0, description="Criteria judged unmet.")
+    not_run_count: int = Field(default=0, ge=0, description="Criteria never judged.")
+    one_short: list[str] = Field(
+        default_factory=list,
+        description="Open tickets that one criterion alone keeps open, by id.",
+    )
 
 
 class ModelSprintProject(BaseModel):
