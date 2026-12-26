@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from datetime import datetime
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from omnimarket.models.closer_guard_facts import ModelCloserVerdictCounts
 from omnimarket.models.closer_run_verdict import (
@@ -376,6 +376,14 @@ class ModelSprintCloserPlan(BaseModel):
     activity_timeout_seconds: int = 1200
     activity_max_attempts: int = 3
     retry_initial_seconds: int = 10
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_retired_project_id(cls, data: object) -> object:
+        """A run recorded while the plan named a project still replays; the key decides nothing now."""
+        if isinstance(data, dict):
+            return {k: v for k, v in data.items() if k != "project_id"}
+        return data
 
 
 class ModelSprintCloserTicketList(ModelTicketSelection):

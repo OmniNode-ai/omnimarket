@@ -40,6 +40,7 @@ from tests.nodes.node_sprint_closer_effect.test_sprint_closer_batches import (
     FakeDod,
     FakeLinear,
     _plan,
+    listed,
 )
 
 pytestmark = pytest.mark.unit
@@ -59,9 +60,6 @@ class Listing(FakeLinear):
     def __init__(self, ids: list[str], unanswered: set[str] | None = None) -> None:
         self.ids = ids
         self.unanswered = unanswered or set()
-
-    def open_issue_ids(self, project_id: str) -> list[str]:
-        return list(self.ids)
 
     def read_issue(self, ticket_id: str) -> Any:
         if ticket_id in self.unanswered:
@@ -91,6 +89,7 @@ async def closer_worker(
         linear=cast(Any, linear),
         dod=cast(Any, dod),
         read_order=TicketReadOrder(tmp_path),
+        read_list=listed(linear.ids),
         batch_width=2,
         run_budget_seconds=budget,
     )

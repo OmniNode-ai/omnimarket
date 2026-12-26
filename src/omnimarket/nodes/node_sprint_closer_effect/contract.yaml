@@ -15,7 +15,9 @@ description: >-
   check that ran the tests the falsifier names; a draft binding binds nothing. A criterion whose falsifier the checks cannot be told to answer stays
   open. A ticket that passes this rule is set Done only when node_dod_closeout_sweep_compute, asked with facts read
   live (ticket children, attachments and history, pull request state, merges, runtime receipts, the exclusion list and
-  the verdict a reopened Done rested on), answers that it may close; a refusal, an error, no answer or an unread fact
+  the verdict a reopened Done rested on). The runtime receipts are the dev lane's lab-pass receipts and, for omnimarket only, one
+  deploy_agent_instance receipt when the one ready runtime pod's image tag names a commit the clone holds and the
+  newest roll row says that tag rolled, answers that it may close; a refusal, an error, no answer or an unread fact
   holds the ticket and names itself. A merged pull request naming the ticket finds it and proves no criterion, so it never closes one. A ticket of a collaborator, or one whose assignee was not read, gets an evidence comment and keeps its state.
   The state changes first and the Done comment follows only when the ticket reads back Done; a ticket left gets one
   comment naming what is missing, written again only when that changes. The rule lives
@@ -56,6 +58,9 @@ dependencies:
   - name: omnimarket.nodes.node_closer_run_verdict_compute
     dependency_type: internal
     description: "the run's end answer: completed, degraded or failed, from the listed, errored and unreached tickets."
+  - name: omnimarket.nodes.node_ledger_rows_loader_effect
+    dependency_type: internal
+    description: "the lab rollout node's roll rows, read over the bus-fed rows loader."
     required: true
   - name: temporalio
     dependency_type: library
@@ -109,6 +114,17 @@ sprint_closer:
   # Where the host keeps its copies of the settings store's records; the exclusion list is read from its copy there when
   # the process declares no store. How old a copy may be is its stale_after_s in the host's keep list record.
   store_snapshot_root: ~/.local/state/onex/overlay-store
+  # The running dev build as a source of runtime proof, beside the lab-pass receipts. The settings are the deploy_agent
+  # block of the settings store record named here (kubectl_command: argv of a read-only reader; namespace; deployment;
+  # timeout_seconds: seconds one command may take), from the declared store, else the host's fresh copy of it.
+  running_build:
+    settings_overlay_id: node_dev_deploy_reading_effect
+    # The reader name the rows loader is asked under; the work ledger reader overlay's moved_readers must list it.
+    ledger_reader: sprint-closer
+    # The ledger lane the lab rollout node writes one row per roll to.
+    rows_lane: lab-rollout
+    # The one repository the running build is read for.
+    repository: omnimarket
 # The closer reads SEEN RUNNING from the floor_integration_rows snapshot topic on the bus (no ledger file, no host-declared reader).
 env_dependencies:
   ONEX_PR_WATCHER_STATE:
