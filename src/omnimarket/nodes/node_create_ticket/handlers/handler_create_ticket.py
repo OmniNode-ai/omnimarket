@@ -562,9 +562,8 @@ def search_filter(
 class TicketCommentListerProtocol(Protocol):
     """Lists the comments created after an instant."""
 
-    def comments_since(
-        self, since: str
-    ) -> tuple[list[ModelTicketCommentEntry], bool]: ...
+    def comments_since(self, since: str) -> tuple[list[ModelTicketCommentEntry], bool]:
+        """Return the comments and whether every page was read."""
 
 
 class TicketHistoryReaderProtocol(Protocol):

@@ -23,6 +23,7 @@ SINCE = datetime(2026, 12, 25, 10, 0, tzinfo=UTC)
 
 class _Gateway(LinearTicketHttpGateway):
     def __init__(self, pages: list[dict[str, Any]]) -> None:
+        super().__init__("unused-test-key")
         self.pages = pages
         self.calls: list[dict[str, object]] = []
 
