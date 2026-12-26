@@ -113,6 +113,12 @@ class _ScopedConnectionAdapter:
     def __init__(self, conn: asyncpg.Connection) -> None:
         self._conn = conn
 
+    async def execute_in_transaction(
+        self, queries: list[tuple[str, tuple[Any, ...]]], *, tenant: str | None = None
+    ) -> None:
+        for query, params in queries:
+            await self.execute(query, *params, tenant=tenant)
+
     async def execute(
         self, query: str, *params: Any, tenant: str | None = None
     ) -> list[dict[str, Any]]:
@@ -683,6 +689,12 @@ async def test_a_priced_customer_key_run_is_stored_as_measured_with_spend() -> N
 class _DevRlsConnectionAdapter(_ScopedConnectionAdapter):
     """Cloud dev's row-level security on a real connection: a read with no tenant runs
     under the lane's own tenant, which the policy casts to a uuid (OMN-27474)."""
+
+    async def execute_in_transaction(
+        self, queries: list[tuple[str, tuple[Any, ...]]], *, tenant: str | None = None
+    ) -> None:
+        for query, params in queries:
+            await self.execute(query, *params, tenant=tenant)
 
     async def execute(
         self, query: str, *params: Any, tenant: str | None = None

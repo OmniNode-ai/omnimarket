@@ -95,7 +95,7 @@ class TestGoldenChainCapsuleStore:
         HANDLER.project(event, db)
         rows = db.query("capsule_store")
         assert len(rows) == 1
-        assert int(rows[0]["hit_count"]) == 2
+        assert int(rows[0]["hit_count"]) == 1
 
     def test_changed_exemplar_creates_distinct_capsule(self) -> None:
         db = InmemoryDatabaseAdapter()

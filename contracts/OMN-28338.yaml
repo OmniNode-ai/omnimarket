@@ -1,0 +1,77 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28338
+title: "Three more reducers keep the right numbers when a record arrives twice or a write stops half way"
+summary: >-
+  The runtime-error fingerprint writer keeps the topic places it has counted, the capsule store writes nothing for a
+  score no later than the row's last score, and the metering writer stores a tenant's rows in one transaction. The lab
+  reading with the image and the migration (AC4) is not proven by any check here.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28338-second-delivery
+    statement: A record delivered twice, or a store that stops part way, leaves the numbers one delivery leaves.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a runtime-error record given to `node_projection_runtime_error_fingerprints` again from the same topic place, after another record of the same fingerprint, adds nothing to `occurrence_count`, while every different record is still counted, also after the places of a topic start again, and the contract says `descriptor.idempotent: true` -- falsifier: `uv run pytest tests/test_second_delivery_fingerprint_real_postgres.py -q -k second_delivery_fingerprint` fails at the merge base"
+      - id: AC2
+        statement: "AC2: the same score record given twice to `node_projection_capsule_store`, also after a later score of that capsule, leaves the row as one delivery leaves it, while a later score is counted, and the contract says `descriptor.idempotent: true` -- falsifier: `uv run pytest tests/nodes/node_projection_capsule_store/test_second_delivery_capsule.py -q -k second_delivery_capsule` fails at the merge base"
+      - id: AC3
+        statement: "AC3: a metering refresh that fails while it stores a tenant's rows stores none of them, the next delivery leaves the rows a full rebuild writes, and the contract says `descriptor.idempotent: true` -- falsifier: `uv run pytest tests/nodes/node_projection_metering_summary/test_second_delivery_metering.py -q -k second_delivery_metering` fails at the merge base"
+evidence_requirements:
+  - kind: tests
+    description: Run the second delivery tests of the three reducers.
+    command: uv run --frozen pytest tests/test_second_delivery_fingerprint_real_postgres.py tests/nodes/node_projection_capsule_store/test_second_delivery_capsule.py tests/nodes/node_projection_metering_summary/test_second_delivery_metering.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28338-ac1-second-delivery
+    description: A record re-read from its topic place adds nothing, against real Postgres.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_second_delivery_fingerprint_real_postgres.py -q --no-cov -n 0 -p no:randomly -k second_delivery_fingerprint
+        cwd: .
+  - id: dod-omn28338-ac2-second-delivery
+    description: A repeated score leaves the capsule row as it was; a later score counts.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_projection_capsule_store/test_second_delivery_capsule.py -q --no-cov -n 0 -p no:randomly -k second_delivery_capsule
+        cwd: .
+  - id: dod-omn28338-ac3-second-delivery
+    description: A refresh stopped part way stores none of a tenant's rows, against real Postgres.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_projection_metering_summary/test_second_delivery_metering.py -q --no-cov -n 0 -p no:randomly -k second_delivery_metering
+        cwd: .
+  - id: dod-omn28338-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      migration the fingerprint writer needs.
+    source: manual
+    binds_ac: []
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_projection_runtime_error_fingerprints/migrations/0003_add_applied_places.sql?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'ADD COLUMN IF NOT EXISTS applied_places' > /dev/null"
+        cwd: .
+  - id: dod-omn28338-integration-proof
+    description: Run the second delivery tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28338 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_second_delivery_fingerprint_real_postgres.py tests/nodes/node_projection_capsule_store/test_second_delivery_capsule.py tests/nodes/node_projection_metering_summary/test_second_delivery_metering.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .

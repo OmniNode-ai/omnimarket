@@ -3,13 +3,13 @@
 """TDD test 5 (OMN-12842): idempotent upsert / replay safety.
 
 Replaying the same scored event twice yields one row (no duplicate identity
-row, because the unique key is ``capsule_hash``), with ``hit_count``
-incremented deterministically.
+row, because the unique key is ``capsule_hash``) and leaves ``hit_count`` as one
+delivery does; only a later score raises it (OMN-28338).
 """
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from omnibase_core.enums.enum_context_factor import EnumContextFactor
 
@@ -50,7 +50,7 @@ class TestIdempotentUpsert:
         rows = db.query("capsule_store")
         assert len(rows) == 1
 
-    def test_replay_increments_hit_count_deterministically(self) -> None:
+    def test_replay_counts_once_and_later_scores_count(self) -> None:
         db = InmemoryDatabaseAdapter()
         event = _scored_event()
         HANDLER.project(event, db)
@@ -59,11 +59,14 @@ class TestIdempotentUpsert:
 
         HANDLER.project(event, db)
         second = db.query("capsule_store")[0]
-        assert int(second["hit_count"]) == 2
+        assert int(second["hit_count"]) == 1
 
-        HANDLER.project(event, db)
+        later = event.model_copy(
+            update={"event_timestamp": _EVENT_TS + timedelta(hours=1)}
+        )
+        HANDLER.project(later, db)
         third = db.query("capsule_store")[0]
-        assert int(third["hit_count"]) == 3
+        assert int(third["hit_count"]) == 2
 
     def test_changed_commit_adds_distinct_row(self) -> None:
         db = InmemoryDatabaseAdapter()

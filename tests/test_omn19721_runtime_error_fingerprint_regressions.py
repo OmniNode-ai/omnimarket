@@ -93,7 +93,8 @@ class _IdempotentRecordingAdapter:
 
         assert "ON CONFLICT (fingerprint)" in query
         assert "last_applied_event_id" in query
-        assert "IS DISTINCT FROM EXCLUDED.last_applied_event_id" in query
+        assert ".last_applied_event_id = EXCLUDED.last_applied_event_id" in query
+        assert "applied_places" in query
         self.upserts.append(params)
 
         incoming = {
