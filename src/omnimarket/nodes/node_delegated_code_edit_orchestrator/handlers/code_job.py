@@ -126,7 +126,7 @@ def plan_code_job(
             node_kind=unit.node_kind,
             path=unit.path,
             owned_names=unit.owned_names,
-            expected_answer_tokens=sum(sizes[name] for name in unit.owned_names),
+            expected_answer_tokens=sum(sizes.get(name, 0) for name in unit.owned_names),
         )
         for unit in split.units
     ]
@@ -377,6 +377,8 @@ def run_code_parts(
         for _ in range(2):
             turn, at_ms, reply = ask(prompt)
             parts[unit.unit_id].turn = turn
+            if parts[unit.unit_id].first_called_at_ms is None:
+                parts[unit.unit_id].first_called_at_ms = at_ms
             parts[unit.unit_id].called_at_ms = at_ms
             if reply.ok or reply.raw_text:
                 return ModelDelegationUnitAnswer(

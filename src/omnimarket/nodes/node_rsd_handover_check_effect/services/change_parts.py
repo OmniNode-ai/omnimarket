@@ -26,6 +26,7 @@ import yaml
 from omnimarket.delegated_test_loop.must_fail_control import (
     ModelMustFailRunRequest,
     ModelMustFailRunResult,
+    declared_impossible,
     evaluate_must_fail_control,
     is_test_side_path,
 )
@@ -50,7 +51,19 @@ _TEST_CHECK = "test_passes"
 _NOT_STARTED = (126, 127)
 # A command holding one of these is a shell script, not one pytest run to repeat elsewhere.
 _SHELL_SYNTAX = re.compile(r"[$`;&|<>\n]")
+# ``uv run`` flags that only describe the job's own environment: behind them the
+# job interpreter still runs pytest, as it does with no ``uv run`` at all.
 _UV_RUN_FLAGS = ("--frozen", "--offline", "--no-sync", "--locked")
+# ``uv run`` flags that set the run's environment up, with no value ...
+_UV_RUN_ENVIRONMENT_FLAGS = ("--no-project", "--isolated", "--all-extras")
+# ... and with one value each, as ``--flag value`` or ``--flag=value``.
+_UV_RUN_VALUED_FLAGS = (
+    "--with",
+    "--with-requirements",
+    "--python",
+    "--extra",
+    "--group",
+)
 # The control takes a list of changed test files. The item's own pytest arguments, which may select
 # by ``-k`` or name a directory or an unchanged file, stand behind this one name instead.
 _SELECTION = "tests/evidence_selection.py"
@@ -58,21 +71,62 @@ _SELECTION = "tests/evidence_selection.py"
 _STATUS = {"A": "added", "M": "modified", "T": "changed"}
 
 
-def pytest_arguments(command: str) -> list[str] | None:
-    """What follows ``pytest`` in one ``[uv run] [python -m] pytest ...`` command, else None."""
+class PytestRun(NamedTuple):
+    """The one pytest run a command holds: its own launcher, and its arguments."""
+
+    launcher: tuple[str, ...] | None
+    arguments: list[str]
+
+
+def pytest_run(command: str) -> PytestRun | None:
+    """The pytest run a command holds, else None: not one pytest run to repeat.
+
+    ``launcher`` is None when the job interpreter runs pytest itself (a bare
+    ``pytest``, ``python [-B] -m pytest``, or ``uv run`` with none of the
+    environment flags); with ``uv run`` environment flags it is the command's
+    own tokens up to and including ``pytest``.
+    """
     if _SHELL_SYNTAX.search(command):
         return None
     try:
         tokens = shlex.split(command)
     except ValueError:
         return None
+    launcher: tuple[str, ...] | None = None
     if tokens[:2] == ["uv", "run"]:
-        tokens = tokens[2:]
-        while tokens and tokens[0] in _UV_RUN_FLAGS:
+        cut, environment = 2, False
+        while cut < len(tokens):
+            flag = tokens[cut]
+            if flag in _UV_RUN_FLAGS:
+                cut += 1
+            elif flag in _UV_RUN_ENVIRONMENT_FLAGS:
+                environment, cut = True, cut + 1
+            elif flag.split("=", 1)[0] in _UV_RUN_VALUED_FLAGS:
+                environment, cut = True, cut + (1 if "=" in flag else 2)
+            else:
+                break
+        if cut >= len(tokens) or tokens[cut].startswith("-"):
+            return None
+        if environment:
+            launcher = tuple(tokens[:cut])
+        tokens = tokens[cut:]
+    interpreter: list[str] = []
+    if tokens and Path(tokens[0]).name.startswith("python"):
+        interpreter = [tokens[0]]
+        tokens = tokens[1:]
+        if tokens[:1] == ["-B"]:
+            interpreter.append("-B")
             tokens = tokens[1:]
-    if len(tokens) > 2 and Path(tokens[0]).name.startswith("python"):
-        tokens = tokens[2:] if tokens[1] == "-m" else tokens
-    return tokens[1:] if tokens and tokens[0] == "pytest" else None
+        if tokens[:1] != ["-m"]:
+            return None
+        interpreter.append("-m")
+        tokens = tokens[1:]
+    if not tokens or tokens[0] != "pytest":
+        return None
+    return PytestRun(
+        None if launcher is None else (*launcher, *interpreter, "pytest"),
+        tokens[1:],
+    )
 
 
 class Red(NamedTuple):
@@ -332,9 +386,20 @@ class ChangeParts:
 
     def _must_fail_at_base(self, item: str, value: str) -> list[Red]:
         """The must-fail control of one evidence command that passed at the head."""
-        arguments = pytest_arguments(value)
-        if arguments is None:
-            self.notes.append(f"{item}: not one pytest run, no control on the base")
+        run = pytest_run(value)
+        if run is None:
+            declared = declared_impossible(
+                str(self._items[item].get("description") or "")
+            )
+            if declared is None:
+                raise CannotCheckError(
+                    f"no control on the base for {item}: not one pytest run "
+                    "that can be repeated there"
+                )
+            kind, reason = declared
+            self.notes.append(
+                f"{item}: not one pytest run; control impossible ({kind}): {reason}"
+            )
             return []
         with self._lock:
             tree, facts = self._control_tree, self._diff_facts
@@ -349,7 +414,7 @@ class ChangeParts:
                     )
                 }
             ),
-            runner=_ControlRun(partial(self.control_run, arguments)),
+            runner=_ControlRun(partial(self.control_run, run)),
             repo_dir=tree,
             timeout_seconds=max(1, int(self.runner.budget.remaining_s())),
         )
@@ -369,18 +434,16 @@ class ChangeParts:
         return []
 
     def control_run(
-        self, arguments: Sequence[str], request: ModelMustFailRunRequest
+        self, run: PytestRun, request: ModelMustFailRunRequest
     ) -> ModelMustFailRunResult:
-        """The item's own pytest run in the control tree."""
+        """The item's own pytest run in the control tree, by its own launcher."""
         if self._shadow is not None:
             return ModelMustFailRunResult(detail=self._shadow[:300])
         report = self._scratch / f"control-{uuid4().hex}.xml"
         code, _ = self.runner.run(
             [
-                self.python,
-                "-m",
-                "pytest",
-                *arguments,
+                *(run.launcher or (self.python, "-m", "pytest")),
+                *run.arguments,
                 "-p",
                 "no:cacheprovider",
                 f"--junitxml={report}",

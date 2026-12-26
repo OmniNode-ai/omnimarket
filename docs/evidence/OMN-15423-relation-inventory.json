@@ -153,7 +153,7 @@
     "extension": 1,
     "function": 16,
     "sequence": 45,
-    "table": 172,
+    "table": 173,
     "view": 13
   },
   "relations": [
@@ -3113,6 +3113,7 @@
       "producer": "node_projection_agent_message",
       "readers": [
         "node_concord_bridge_effect",
+        "node_concord_row_publish_effect",
         "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "public",
@@ -4351,6 +4352,58 @@
       "target_schema": "omninode_internal",
       "writers": [
         "node_projection_claude_hook_events",
+        "service:omnimarket_projection_migration_runner"
+      ]
+    },
+    {
+      "accessor_nodes": [
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "authoritative_sources": [
+        "src/omnimarket/nodes/node_claude_review_budget_admission_effect/migrations/0000_create_claude_review_budget_authority.sql"
+      ],
+      "blocked_reasons": [],
+      "classification_evidence": "contract.yaml -> db_io.db_tables schema",
+      "classification_status": "classified",
+      "constraints": [],
+      "contract_sources": [
+        "scripts/application-relation-ownership.yaml"
+      ],
+      "current_schema": [
+        "omninode_internal"
+      ],
+      "dependencies": [],
+      "dependent_objects": [],
+      "domain": "OMNINODE_INTERNAL",
+      "dsn_consumers": [
+        "OMNIDASH_ANALYTICS_DB_URL"
+      ],
+      "foreign_keys": [],
+      "grants": [
+        "SELECT, INSERT, UPDATE TO omninode_runtime"
+      ],
+      "indexes": [],
+      "internal_tenant_column_transform": {
+        "key_fk_index_partition_dependencies": [],
+        "runtime_collision_scan": "not_applicable",
+        "source_occurrences": [],
+        "status": "not_applicable_no_source_tenant_id"
+      },
+      "keys": [
+        "PRIMARY KEY (singleton)"
+      ],
+      "kind": "table",
+      "migration_root": "src/omnimarket/nodes",
+      "migration_stream": "node:node_claude_review_budget_admission_effect",
+      "name": "claude_review_budget_authority",
+      "owner_declaration": "node_claude_review_budget_admission_effect",
+      "partitioning": [],
+      "producer": "node_claude_review_budget_admission_effect",
+      "readers": [
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "target_schema": "omninode_internal",
+      "writers": [
         "service:omnimarket_projection_migration_runner"
       ]
     },
@@ -9592,6 +9645,7 @@
         "node_code_finding_round_effect",
         "node_commitment_check_scheduled_effect",
         "node_concord_bridge_effect",
+        "node_concord_row_publish_effect",
         "node_convergence_orchestrator",
         "node_daily_line_scheduled_effect",
         "node_delegate_skill_orchestrator",
@@ -13746,8 +13800,8 @@
     "parity_status": "blocked",
     "physical_database": "omnidash_analytics",
     "reason": "the retained census contains counts but not a complete object-name export; repository migrations therefore cannot prove name-for-name live parity without a fresh authorized catalog read",
-    "source_created_tables": 155,
-    "source_declared_tables": 172
+    "source_created_tables": 156,
+    "source_declared_tables": 173
   },
   "runtime_evidence": {
     "dsn_key_provenance": {
@@ -13763,7 +13817,7 @@
       "status": "blocked"
     },
     "live_catalog_parity": {
-      "reason": "repository sources contain 155 CREATE TABLE objects while the retained live census reports 86 base tables; exact overlap and the at-least-0-table gap require an authorized catalog read",
+      "reason": "repository sources contain 156 CREATE TABLE objects while the retained live census reports 86 base tables; exact overlap and the at-least-0-table gap require an authorized catalog read",
       "status": "blocked"
     }
   },

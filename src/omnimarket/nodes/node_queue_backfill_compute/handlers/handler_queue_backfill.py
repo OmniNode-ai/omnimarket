@@ -7,7 +7,9 @@ Pure: the effect reads the sources and hands the facts over. Order: beta readine
 exception classes seen twice with no mechanize lane. A Done or Canceled ticket, a
 collaborator's ticket, an umbrella and any ticket a live CLAIM holds are skipped. So is a
 line whose newest two ended jobs changed nothing on the same criterion text, and a line
-that would quote no criterion (OMN-28285). An unread source prints a typed unread line and
+that would quote no criterion (OMN-28285). A code line from any source is written only with a
+declared fix site and a provable label, else it is skipped as NEEDS-SITE or needs-proves, because
+the queue door refuses it (OMN-27720). An unread source prints a typed unread line and
 never QUEUE-EMPTY.
 """
 
@@ -78,16 +80,6 @@ def _quotes(fact: ModelTicketFact) -> bool:
     return any(_clean(c) for c in fact.criteria)
 
 
-def _criteria_brief(
-    request: ModelQueueBackfillRequest, text: str, fact: ModelTicketFact
-) -> list[str]:
-    return [
-        *_brief(request, text),
-        f"ticket-criteria: {fact.id}",
-        *(f"> {_clean(c)}" for c in fact.criteria if _clean(c)),
-    ]
-
-
 def _site_brief(
     request: ModelQueueBackfillRequest, text: str, fact: ModelTicketFact
 ) -> list[str]:
@@ -153,6 +145,26 @@ class HandlerQueueBackfill:
             seen.add(fact.id)
             return True
 
+        def add(fact: ModelTicketFact, source: str, text: str) -> None:
+            """Append the code line of ``fact``, or name why the door would refuse it (OMN-27720)."""
+            if not proves_line(fact.criteria, fact.unprovable):
+                reason = "needs-proves"
+            elif not fact.fix_site.strip():
+                reason = "NEEDS-SITE"
+            else:
+                lines.append(
+                    ModelQueueLine(
+                        lane=_lane(source, fact.id),
+                        source=source,
+                        ticket=fact.id,
+                        text=text,
+                        repo=fact.repo.strip() or "-",
+                        brief=_site_brief(request, text, fact),
+                    )
+                )
+                return
+            skipped.append(ModelSkipped(ticket=fact.id, reason=reason))
+
         for red in sorted(
             request.readiness_reds,
             key=lambda r: (r.goal_rank, r.criterion, r.environment),
@@ -170,15 +182,7 @@ class HandlerQueueBackfill:
                 text = _clean(
                     f"{where}: turn it green under {red.ticket.id} {red.ticket.title}"
                 )
-                lines.append(
-                    ModelQueueLine(
-                        lane=_lane("readiness", red.ticket.id),
-                        source="readiness",
-                        ticket=red.ticket.id,
-                        text=text,
-                        brief=_criteria_brief(request, text, red.ticket),
-                    )
-                )
+                add(red.ticket, "readiness", text)
 
         printed: list[str] = []
         printed_rows: set[str] = set()
@@ -273,23 +277,7 @@ class HandlerQueueBackfill:
 
         for t in request.sprint_tickets:
             if admit(t, _lane("sprint", t.id)):
-                text = _clean(f"open sprint ticket {t.id}: {t.title}")
-                # A ticket that declares its site and an unmet criterion gives a line the runner takes (OMN-28003).
-                declared = bool(
-                    t.fix_site.strip() and proves_line(t.criteria, t.unprovable)
-                )
-                lines.append(
-                    ModelQueueLine(
-                        lane=_lane("sprint", t.id),
-                        source="sprint",
-                        ticket=t.id,
-                        text=text,
-                        repo=(t.repo.strip() or "-") if declared else "-",
-                        brief=_site_brief(request, text, t)
-                        if declared
-                        else _criteria_brief(request, text, t),
-                    )
-                )
+                add(t, "sprint", _clean(f"open sprint ticket {t.id}: {t.title}"))
 
         for r in request.rulings:
             if r.pending_ticket is None:
@@ -307,15 +295,7 @@ class HandlerQueueBackfill:
             text = _clean(
                 f"unmechanized ruling {r.ts} under {r.pending_ticket.id}: {what}"
             )
-            lines.append(
-                ModelQueueLine(
-                    lane=_lane("ruling", r.pending_ticket.id),
-                    source="ruling",
-                    ticket=r.pending_ticket.id,
-                    text=text,
-                    brief=_criteria_brief(request, text, r.pending_ticket),
-                )
-            )
+            add(r.pending_ticket, "ruling", text)
 
         for c in request.exception_classes:
             # A class has no ticket, so a line for it could quote no criterion.
