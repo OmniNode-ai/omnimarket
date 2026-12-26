@@ -1,0 +1,152 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# The stored state of the function generation loop (OMN-28423): one row per run, keyed by the run, and one row
+# listing the open runs. It returns the state event the orchestrator sends commands from, and sends nothing
+# itself. The rule of a run is in the same handler. Exemplar: node_lab_fill_unit_reducer.
+name: "node_function_generation_reducer"
+contract_name: "node_function_generation_reducer"
+node_name: "node_function_generation_reducer"
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: "REDUCER_GENERIC"
+lifecycle: experimental
+description: >
+  Reducer of a function generation run, keeping its stored row: one delegation command per function, each judged alone by its own
+  checks, joined only when it passed, then the part and the workflow are tested; progress is kept, a run without
+  progress closes as stuck, an unanswered call closes as unserved.
+# The table is an omnibase_infra migration. The key is derived from the run id, or from a call id of the run.
+state_io:
+  database: "omnibase_infra"
+  table: "function_generation_workflow_state"
+  key: "job_key"
+  codec:
+    module: "omnimarket.nodes.node_function_generation_reducer.state_codec"
+    name: "StateIoCodec"
+runtime_profiles:
+  - main
+event_bus:
+  version: {major: 1, minor: 0, patch: 0}
+  subscribe_topics:
+    - onex.evt.omnimarket.function-generation-admitted.v1
+    - onex.evt.omnibase-infra.delegation-completed.v1
+    - onex.evt.omnibase-infra.delegation-failed.v1
+    - onex.evt.omnimarket.function-generation-test-run-completed.v1
+    - onex.intent.platform.runtime-tick.v1
+    - onex.evt.omnimarket.function-generation-check-due.v1
+    - onex.evt.omnimarket.function-generation-state-reduced.v1
+  publish_topics:
+    - onex.evt.omnimarket.function-generation-state-reduced.v1
+    - onex.evt.omnimarket.function-generation-check-due.v1
+terminal_event: onex.evt.omnimarket.function-generation-state-reduced.v1
+published_events:
+  - event_type: "GenerationStateReduced"
+    topic: onex.evt.omnimarket.function-generation-state-reduced.v1
+    description: "A run's row changed: what to send, and whether the run is open."
+  - event_type: "GenerationCheckDue"
+    topic: onex.evt.omnimarket.function-generation-check-due.v1
+    description: "A tick's time for one open run."
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-admitted.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-admitted.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.delegation-completed.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.delegation-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.delegation-failed.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.delegation-failed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-test-run-completed.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-test-run-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-check-due.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-check-due.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-state-reduced.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-state-reduced.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-check-due.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-check-due.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-state-reduced.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-state-reduced.v1, operation: DESCRIBE}
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: "function_generation.admitted"
+      message_category: event
+      topic: onex.evt.omnimarket.function-generation-admitted.v1
+      handler:
+        name: "HandlerFunctionGenerationReducer"
+        module: "omnimarket.nodes.node_function_generation_reducer.handlers.handler_function_generation_reducer"
+      event_model:
+        name: "ModelGenerationRunAdmitted"
+        module: "omnimarket.models.function_generation"
+      description: "A run with its stored limits: the first row and tasks."
+    - operation: "function_generation.answered"
+      message_category: event
+      topic: onex.evt.omnibase-infra.delegation-completed.v1
+      handler:
+        name: "HandlerFunctionGenerationReducer"
+        module: "omnimarket.nodes.node_function_generation_reducer.handlers.handler_function_generation_reducer"
+      event_model:
+        name: "ModelGenerationAnswered"
+        module: "omnimarket.models.function_generation"
+      description: "A model's answer to one task."
+    - operation: "function_generation.unanswered"
+      message_category: event
+      topic: onex.evt.omnibase-infra.delegation-failed.v1
+      handler:
+        name: "HandlerFunctionGenerationReducer"
+        module: "omnimarket.nodes.node_function_generation_reducer.handlers.handler_function_generation_reducer"
+      event_model:
+        name: "ModelGenerationUnanswered"
+        module: "omnimarket.models.function_generation"
+      description: "A call that ended without an answer."
+    - operation: "function_generation.judged"
+      message_category: event
+      topic: onex.evt.omnimarket.function-generation-test-run-completed.v1
+      handler:
+        name: "HandlerFunctionGenerationReducer"
+        module: "omnimarket.nodes.node_function_generation_reducer.handlers.handler_function_generation_reducer"
+      event_model:
+        name: "ModelTestRunCompleted"
+        module: "omnimarket.models.function_generation"
+      description: "A test verdict."
+    - operation: "function_generation.tick"
+      topic: onex.intent.platform.runtime-tick.v1
+      handler:
+        name: "HandlerFunctionGenerationReducer"
+        module: "omnimarket.nodes.node_function_generation_reducer.handlers.handler_function_generation_reducer"
+      event_model:
+        name: "ModelGenerationTick"
+        module: "omnimarket.models.function_generation"
+      description: "The time: one check-due event per open run."
+    - operation: "function_generation.check_due"
+      message_category: event
+      topic: onex.evt.omnimarket.function-generation-check-due.v1
+      handler:
+        name: "HandlerFunctionGenerationReducer"
+        module: "omnimarket.nodes.node_function_generation_reducer.handlers.handler_function_generation_reducer"
+      event_model:
+        name: "ModelGenerationCheckDue"
+        module: "omnimarket.models.function_generation"
+      description: "The time, for one run: ends the wait of a call nobody answered."
+    - operation: "function_generation.listed"
+      message_category: event
+      topic: onex.evt.omnimarket.function-generation-state-reduced.v1
+      handler:
+        name: "HandlerFunctionGenerationReducer"
+        module: "omnimarket.nodes.node_function_generation_reducer.handlers.handler_function_generation_reducer"
+      event_model:
+        name: "ModelGenerationStateReduced"
+        module: "omnimarket.models.function_generation"
+      description: "Keeps the row that lists the open runs."
+metadata:
+  description: "Pure transition function of a function generation run."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-26"
+  tags:
+    - reducer
+    - code-generation
+    - pure
+  related_tickets:
+    - "OMN-28423"

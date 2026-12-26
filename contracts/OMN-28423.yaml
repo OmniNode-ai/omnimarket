@@ -1,0 +1,288 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28423
+title: "A workflow writes a part one function at a time and repeats until its tests pass"
+summary: >-
+  A new orchestrator and reducer pair. One typed contract holds every function, its rule and its definition of done.
+  A model writes one function body per task through delegation; each is judged alone, then joined and tested as a
+  part and as a workflow. A test effect node serves the test run command. The reducer
+  keeps the run in a table row, so a restart does not lose it. The integrated runtime proof (AC5) is not
+  bound here: it is a lab run read back from a bus that no hosted check can reach.
+context:
+  ac_binding_provenance:
+    dod-omn28423-one-task:
+      - label: AC1
+        criterion_hash: "944aa019b868c698d8dc030a1b5d24e2a742e133f000de86ab5e042718ff9d03"
+        proposed_by: "lane=q-rsd-funcloop-0225"
+        accepted_by: "lane=q-rsd-loopreader-1615"
+        accepted_at: "2026-12-26T17:42:00Z"
+    dod-omn28423-progress:
+      - label: AC2
+        criterion_hash: "5ad8e15cbbe474730774f8231dcea25f2a9aeec0d99fa3fd48598df5fc38db44"
+        proposed_by: "lane=q-rsd-funcloop-0225"
+        accepted_by: "lane=q-rsd-loopreader-1615"
+        accepted_at: "2026-12-26T17:42:00Z"
+    dod-omn28423-stuck:
+      - label: AC3
+        criterion_hash: "5074d440414ca610195a595390a85adb6545bc5856c62d3f93a4ce96e4d46f3a"
+        proposed_by: "lane=q-rsd-funcloop-0225"
+        accepted_by: "lane=q-rsd-loopreader-1615"
+        accepted_at: "2026-12-26T17:42:00Z"
+    dod-omn28423-flow:
+      - label: AC4
+        criterion_hash: "1cd862b482e056631449b73c04c13fe2b4b8036af1dbfa0a196d32e22105e2e3"
+        proposed_by: "lane=q-rsd-funcloop-0225"
+        accepted_by: "lane=q-rsd-loopreader-1615"
+        accepted_at: "2026-12-26T17:42:00Z"
+    dod-omn28423-levels:
+      - label: AC6
+        criterion_hash: "93b2f98dd24d811733b9e9c431484998f582b80a7f19829f5d8de2a4042b51f5"
+        proposed_by: "lane=q-rsd-funcloop-0225"
+        accepted_by: "lane=q-rsd-loopreader-1615"
+        accepted_at: "2026-12-26T17:42:00Z"
+    dod-omn28423-contract:
+      - label: AC7
+        criterion_hash: "71b815fa95e378688005c04f8e06ccbc1f29e4a921ec92572c72f96559500ca4"
+        proposed_by: "lane=q-rsd-funcloop-0225"
+        accepted_by: "lane=q-rsd-loopreader-1615"
+        accepted_at: "2026-12-26T17:42:00Z"
+    dod-omn28423-stated-calls:
+      - label: AC8
+        criterion_hash: "869c63b67ae0efdd62d03161e208a865eb3b59bb87a417d9834b66e568175069"
+        proposed_by: "lane=q-sprint-omn-28423"
+        accepted_by: "lane=q-rsd-loopreader-1615"
+        accepted_at: "2026-12-26T17:42:00Z"
+    dod-omn28423-record-types:
+      - label: AC9
+        criterion_hash: "aa58d040dad493ae57b17f57819185f7e8f96d95761743402cf6a3bf52ea5221"
+        proposed_by: "lane=q-sprint-omn-28423"
+        accepted_by: "lane=q-rsd-loopreader-1615"
+        accepted_at: "2026-12-26T17:42:00Z"
+    dod-omn28423-proof:
+      - label: AC10
+        criterion_hash: "83c55eac4d2f49db28fc87a7e6022535a97b4c93b780f3fdc817ca2e030a1b73"
+        proposed_by: "lane=q-rsd-looprepair-1505"
+        accepted_by: "lane=q-rsd-loopreader-1615"
+        accepted_at: "2026-12-26T17:42:00Z"
+    dod-omn28423-calls-happen:
+      - label: AC11
+        criterion_hash: "4349ebdf1863d3ce369349a68d1079b7dde64e0391a461ae7bda30350244abc7"
+        proposed_by: "lane=q-rsd-looprepair-1505"
+        accepted_by: "lane=q-rsd-loopreader2-1755"
+        accepted_at: "2026-12-26T18:27:41Z"
+    dod-omn28423-level-check-calls:
+      - label: AC11
+        criterion_hash: "4349ebdf1863d3ce369349a68d1079b7dde64e0391a461ae7bda30350244abc7"
+        proposed_by: "lane=q-rsd-loopreader-1615"
+        accepted_by: "lane=q-rsd-loopreader2-1755"
+        accepted_at: "2026-12-26T18:27:41Z"
+    dod-omn28423-dependants:
+      - label: AC12
+        criterion_hash: "49f5aa40a9c41e80007acf0a0efa2f6ee319c78010f9e62c03cf46b29df3ca2f"
+        proposed_by: "lane=q-rsd-looprepair-1505"
+        accepted_by: "lane=q-rsd-loopreader-1615"
+        accepted_at: "2026-12-26T17:42:00Z"
+    dod-omn28423-runtime-proof:
+      - label: AC13
+        criterion_hash: "b9aa7eadd3556adf9c23edf5fede32e891e57bbd532bee0e167d39ec50b3d09f"
+        proposed_by: "lane=q-rsd-looprepair-1505"
+        accepted_by: "lane=q-rsd-loopreader-1615"
+        accepted_at: "2026-12-26T17:42:00Z"
+delivers: [AC1, AC2, AC3, AC4, AC6, AC7, AC8, AC9, AC10, AC11, AC12, AC13, AC14]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: []
+requirements:
+  - id: req-omn28423-function-loop
+    statement: A part is written one function at a time and repeated until its tests pass.
+    acceptance:
+      - id: AC1
+        statement: "AC1: one delegation command per function, and an answer that arrives twice or late changes nothing"
+      - id: AC2
+        statement: >-
+          AC2: after each test verdict the reducer keeps an answer only when more required tests pass than before, or when as many pass, the test it was asked to repair is among them and this set of passing tests was not seen before in the run, asks again for one function with the failing test and its error, and closes the run as tests_passed only when every required test passes -- falsifier: `uv run pytest tests/nodes/node_function_generation_reducer/test_function_loop.py -q -k keeps_only_progress` fails at the merge base
+      - id: AC3
+        statement: "AC3: the try limit is read from the settings store, an unread value refuses the run, and a stuck run names the function and the test"
+      - id: AC4
+        statement: "AC4: the orchestrator only passes events to the reducer and sends its commands, one event per task, verdict and end"
+      - id: AC6
+        statement: "AC6: nothing moves up a level before its own tests pass"
+      - id: AC7
+        statement: "AC7: the whole job is one typed contract that every step reads, and a gap in it refuses the run"
+      - id: AC8
+        statement: "AC8: each check states the calls a right body makes, a stated call without a value refuses the run before any model call, and an unstated call is a wrong try that names it"
+      - id: AC9
+        statement: "AC9: a parameter, result or value may be an imported record type, checked by that type before any model call, and a result of another type fails"
+      - id: AC10
+        statement: >-
+          AC10: a check counts as proven only when a correct body passes it and a wrong body fails at the assertion of that same check, or with the declared error it expects; a crash, a missing name or a timeout proves nothing, and a run with an unproven check never ends as tests_passed
+      - id: AC11
+        statement: >-
+          AC11: the generated test asserts that each stated call was made exactly the stated number of times with the stated arguments, and a body that leaves one out, makes it twice or calls the wrong function fails even when its result is right, unless the contract names the alternative
+      - id: AC12
+        statement: >-
+          AC12: after a repair every part whose stated calls reach the repaired function is tested again before the workflow
+      - id: AC13
+        statement: >-
+          AC13: a run whose tests pass closes once as tests_passed, and it reads as works only when a separate runtime verdict matches its run id, artifact digest, contract digest, check revision and child obligations; a late verdict for an older digest promotes nothing
+      - id: AC14
+        statement: >-
+          AC14: after a failed run the loop repairs a failing helper first and tests the assembled job again before its caller is touched, blames a caller only on a failed obligation of that caller or a replay of the exact inputs at the boundary, leaves any other failure unassigned, and when the same frozen checks fail as A, then B, then A again asks once for the whole part, once per run also across a restart, inside the stored limits
+evidence_requirements:
+  - kind: tests
+    description: Run the function generation tests.
+    command: uv run --frozen pytest tests/nodes/node_function_generation_reducer tests/nodes/node_function_generation_orchestrator tests/nodes/node_function_generation_test_effect -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28423-repair-order
+    description: A failing helper is repaired before its caller; what cannot be judged is unassigned; one whole attempt.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC14]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_function_loop.py -q --no-cov -n 0 -p no:randomly -k repair_order
+        cwd: .
+  - id: dod-omn28423-one-task
+    description: One command per function; a second or late answer changes nothing.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_function_loop.py -q --no-cov -n 0 -p no:randomly -k one_task_per_function
+        cwd: .
+  - id: dod-omn28423-progress
+    description: Only progress is kept, and the run works only when every test passes.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_function_loop.py -q --no-cov -n 0 -p no:randomly -k keeps_only_progress
+        cwd: .
+  - id: dod-omn28423-stuck
+    description: The stored limit closes the run as stuck and an unread one refuses it.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_function_loop.py -q --no-cov -n 0 -p no:randomly -k stuck_is_named
+        cwd: .
+  - id: dod-omn28423-flow
+    description: The next part starts after the one before it ended.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_orchestrator/test_function_loop_flow.py -q --no-cov -n 0 -p no:randomly -k next_part_starts
+        cwd: .
+  - id: dod-omn28423-levels
+    description: Each level is tested before the next, and a fault goes down with a new test.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_function_loop.py -q --no-cov -n 0 -p no:randomly -k no_level_is_skipped
+        cwd: .
+  - id: dod-omn28423-contract
+    description: A contract with a gap is refused before any model call.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_function_loop.py -q --no-cov -n 0 -p no:randomly -k contract_without_done_is_refused
+        cwd: .
+  - id: dod-omn28423-stated-calls
+    description: Stated calls are checked before any model call, and an unstated call is a wrong try.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC8]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_function_loop.py -q --no-cov -n 0 -p no:randomly -k stated_calls
+        cwd: .
+  - id: dod-omn28423-record-types
+    description: Record values are checked by their type, and a result of another type fails.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC9]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_function_loop.py -q --no-cov -n 0 -p no:randomly -k record_types
+        cwd: .
+  - id: dod-omn28423-proof
+    description: >-
+      A check counts as proven only when a correct body passes it and a wrong body fails at the assertion of that same check.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC10]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_function_loop.py -q --no-cov -n 0 -p no:randomly -k only_its_own_failure_proves
+        cwd: .
+  - id: dod-omn28423-calls-happen
+    description: >-
+      The generated test asserts that each stated call was made exactly the stated number of times with the stated arguments.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC11]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_function_loop.py -q --no-cov -n 0 -p no:randomly -k stated_calls_must_happen
+        cwd: .
+  - id: dod-omn28423-level-check-calls
+    description: >-
+      A part, workflow or runtime check that states calls refuses the contract, since no test there can assert them.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC11]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_function_loop.py -q --no-cov -n 0 -p no:randomly -k states_none
+        cwd: .
+  - id: dod-omn28423-dependants
+    description: >-
+      After a repair every part whose stated calls reach the repaired function is tested again before the workflow.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC12]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_function_loop.py -q --no-cov -n 0 -p no:randomly -k dependants_are_tested_again
+        cwd: .
+  - id: dod-omn28423-runtime-proof
+    description: >-
+      A run whose tests pass closes once as tests_passed.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC13]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_function_loop.py -q --no-cov -n 0 -p no:randomly -k works_needs_runtime_proof
+        cwd: .
+  - id: dod-omn28423-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      orchestrator's test run command.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_function_generation_orchestrator/contract.yaml?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'function-generation-test-run-requested' > /dev/null"
+        cwd: .
+  - id: dod-omn28423-integration-proof
+    description: Run the function generation tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28423 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_function_generation_reducer tests/nodes/node_function_generation_orchestrator tests/nodes/node_function_generation_test_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .

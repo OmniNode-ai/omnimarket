@@ -1,0 +1,512 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""Commands, events and the stored state of one generation run (OMN-28423).
+
+A verdict is "wrong" when tests judged an answer and "unserved" when a call ended without one; the two are never
+merged. Every event names the contract by its hash, so an answer to an older contract is dropped.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import datetime
+from enum import StrEnum
+from uuid import UUID, uuid5
+
+from omnibase_core.models.delegation.wire.model_delegation_completed import (
+    ModelDelegationCompleted,
+)
+from omnibase_core.models.delegation.wire.model_delegation_failed import (
+    ModelDelegationFailed,
+)
+from omnibase_core.models.delegation.wire.model_delegation_result import (
+    ModelDelegationResult,
+)
+from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from omnimarket.models.delegation.wire.model_delegation_request import (
+    ModelDelegationRequest,
+)
+from omnimarket.models.function_generation.model_contract import (
+    ModelDoneCheck,
+    ModelGenerationContract,
+)
+from omnimarket.models.overlay_documents.model_function_generation_overlay import (
+    ModelFunctionGenerationOverlay,
+)
+
+_FROZEN = ConfigDict(frozen=True, extra="forbid")
+
+
+#: The hex digits of a run id that key its row. Every call id of the run starts with them,
+#: so a model's reply, which carries only its own call id, names the row of its run.
+_KEY_DIGITS = 24
+
+
+def job_key_of(identifier: UUID) -> str:
+    """The row key of the run a run id or a call id belongs to."""
+    return identifier.hex[:_KEY_DIGITS]
+
+
+def call_id(run_id: UUID, seed: str) -> UUID:
+    """A call id of the run: the run's key digits, then a part that differs per call."""
+    return UUID(hex=job_key_of(run_id) + uuid5(run_id, seed).hex[_KEY_DIGITS:])
+
+
+class EnumGenerationLevel(StrEnum):
+    FUNCTION = "function"
+    PART = "part"
+    WORKFLOW = "workflow"
+
+
+class EnumRunOutcome(StrEnum):
+    TESTS_PASSED = "tests_passed"
+    STUCK = "stuck"
+    UNASSIGNED = "unassigned"
+    UNSERVED = "unserved"
+    REFUSED = "refused"
+
+
+class EnumWholeAttempt(StrEnum):
+    """The one attempt at a whole part: whether it was used, and whether it changed the run."""
+
+    NOT_USED = "not_used"
+    PENDING = "pending"
+    CHANGED = "changed"
+    REJECTED = "rejected"
+
+
+class EnumGateStatus(StrEnum):
+    OPEN = "open"
+    PASSED = "passed"
+
+
+class ModelGenerationRunRequest(BaseModel):
+    """The run command."""
+
+    model_config = _FROZEN
+
+    correlation_id: UUID
+    emitted_at: datetime
+    contract: ModelGenerationContract
+
+
+class EnumCheckFailure(StrEnum):
+    """How a check did not pass. Only a failed assertion of that check proves it."""
+
+    NONE = ""
+    ASSERTION = "assertion"
+    ERROR = "error"
+    TIMEOUT = "timeout"
+    NOT_RUN = "not_run"
+
+
+def check_mark(check_id: str) -> str:
+    """What the assertions the program writes for one check say, and nothing else does."""
+    return f"[check {check_id}]"
+
+
+def failure_of(message: str, check_id: str) -> EnumCheckFailure:
+    """The kind of a failed case: its own assertion, or anything else."""
+    if check_mark(check_id) in message:
+        return EnumCheckFailure.ASSERTION
+    return EnumCheckFailure.ERROR
+
+
+class ModelCheckResult(BaseModel):
+    model_config = _FROZEN
+
+    check_id: str
+    passed: bool
+    error: str = ""
+    failure: EnumCheckFailure = EnumCheckFailure.NONE
+    detail: str = Field(
+        default="",
+        description="What a passing test reported, such as a record's fields.",
+    )
+
+
+class ModelTestRunRequest(BaseModel):
+    """Run one level's test file against one module."""
+
+    model_config = _FROZEN
+
+    correlation_id: UUID
+    run_id: UUID
+    contract_hash: str
+    level: EnumGenerationLevel
+    item: str
+    module_source: str
+    test_source: str
+    check_ids: tuple[str, ...]
+    joined_source: str = Field(
+        default="",
+        description="The joined present code, for tests sent down from a higher level.",
+    )
+
+
+class ModelTestRunCompleted(BaseModel):
+    """The runner's verdict; ``unrun`` says the tests never ran."""
+
+    model_config = _FROZEN
+
+    correlation_id: UUID
+    run_id: UUID
+    contract_hash: str
+    results: tuple[ModelCheckResult, ...] = ()
+    unrun: str = ""
+
+    @property
+    def job_key(self) -> str:
+        return job_key_of(self.run_id)
+
+
+class ModelGenerationTaskRequested(BaseModel):
+    """Event: one function was asked of a model."""
+
+    model_config = _FROZEN
+
+    run_id: UUID
+    contract_hash: str
+    part: str
+    function: str
+    task_correlation_id: UUID
+    failing_check: str = ""
+
+
+class ModelGenerationVerdict(BaseModel):
+    """Event: one test verdict, or one call that ended without an answer."""
+
+    model_config = _FROZEN
+
+    run_id: UUID
+    contract_hash: str
+    level: EnumGenerationLevel
+    item: str
+    passed: tuple[str, ...] = ()
+    failed: tuple[str, ...] = ()
+    kept: bool = False
+    tries: int = 0
+    unserved: str = ""
+
+
+class ModelGenerationEnded(BaseModel):
+    """Event: the run closed."""
+
+    model_config = _FROZEN
+
+    run_id: UUID
+    contract_hash: str
+    outcome: EnumRunOutcome
+    level: EnumGenerationLevel | None = None
+    item: str = ""
+    function: str = ""
+    test: str = ""
+    error: str = ""
+    module_source: str = ""
+    artifact_digest: str = ""
+    check_revision: str = ""
+    child_obligations: tuple[str, ...] = ()
+    tries: int = Field(default=0, description="Model answers received in the run.")
+    tokens_in: int = 0
+    tokens_out: int = 0
+    whole_attempt: EnumWholeAttempt = EnumWholeAttempt.NOT_USED
+
+
+class ModelRuntimeVerdict(BaseModel):
+    """What a runtime found when it ran one artifact: a record of its own, never part of the run's end."""
+
+    model_config = _FROZEN
+
+    run_id: UUID
+    artifact_digest: str
+    contract_digest: str
+    check_revision: str
+    child_obligations: tuple[str, ...]
+    passed: bool
+
+
+def run_reading(
+    ended: ModelGenerationEnded, verdicts: Iterable[ModelRuntimeVerdict]
+) -> str:
+    """What an ended run reads as. "works" is only ever this join; no record stores it."""
+    if ended.outcome is EnumRunOutcome.TESTS_PASSED:
+        for verdict in verdicts:
+            if (
+                verdict.passed
+                and verdict.run_id == ended.run_id
+                and verdict.artifact_digest == ended.artifact_digest
+                and verdict.contract_digest == ended.contract_hash
+                and verdict.check_revision == ended.check_revision
+                and set(verdict.child_obligations) == set(ended.child_obligations)
+            ):
+                return "works"
+    return ended.outcome.value
+
+
+class ModelFailedAnswer(BaseModel):
+    """An answer that did not help, with the error it led to."""
+
+    model_config = _FROZEN
+
+    body: str
+    error: str
+    check_id: str = Field(default="", description="The check the error is of.")
+
+
+class ModelGateState(BaseModel):
+    """The progress of one judged item: a function, a part or the workflow."""
+
+    model_config = _FROZEN
+
+    level: EnumGenerationLevel
+    item: str
+    status: EnumGateStatus = EnumGateStatus.OPEN
+    passing: frozenset[str] = frozenset()
+    seen: frozenset[frozenset[str]] = frozenset()
+    tries: int = 0
+    asked: dict[str, int] = Field(default_factory=dict)
+    failed_answers: tuple[ModelFailedAnswer, ...] = ()
+    errors: dict[str, str] = Field(default_factory=dict)
+    history: tuple[str, ...] = Field(
+        default=(), description="The checks asked and failed, one entry per verdict."
+    )
+    blames: dict[str, str] = Field(
+        default_factory=dict, description="What each failed level check recorded."
+    )
+
+
+class ModelPendingCall(BaseModel):
+    """A command sent and not yet answered."""
+
+    model_config = _FROZEN
+
+    function: str = ""
+    gate: str
+    asked_check: str = ""
+    delegation: ModelDelegationRequest | None = None
+    test_run: ModelTestRunRequest | None = None
+    unserved_calls: int = 0
+    proof: bool = False
+    confirm: bool = Field(
+        default=False,
+        description="The wrong body run beside a passing answer, to prove its checks.",
+    )
+    baseline: bool = False
+    imports: bool = False
+    whole: bool = Field(default=False, description="Part of the whole attempt.")
+    waiting_since: datetime | None = Field(
+        default=None, description="The time of the first tick that saw the call."
+    )
+
+
+class ModelRepairOrigin(BaseModel):
+    """A fault found above the function level: the new lower test, and the gate that found it."""
+
+    model_config = _FROZEN
+
+    gate: str
+    check: ModelDoneCheck
+    previous_body: str
+
+
+class ModelGenerationState(BaseModel):
+    """The whole stored state of one run."""
+
+    model_config = _FROZEN
+
+    run_id: UUID
+    contract: ModelGenerationContract
+    contract_hash: str
+    emitted_at: datetime = Field(
+        description="The latest time seen: of the run command, then of each runtime tick."
+    )
+    limits: ModelFunctionGenerationOverlay
+    part_index: int = 0
+    sent: int = 0
+    records: tuple[str, ...] = Field(
+        default=(), description="The fields of each record, read from its type."
+    )
+    bodies: dict[str, str] = Field(default_factory=dict)
+    candidates: dict[str, str] = Field(default_factory=dict)
+    ready: frozenset[str] = frozenset()
+    proven: frozenset[str] = Field(
+        default=frozenset(), description="The ids of the proven checks."
+    )
+    added_checks: dict[str, tuple[ModelDoneCheck, ...]] = Field(default_factory=dict)
+    origins: dict[str, ModelRepairOrigin] = Field(default_factory=dict)
+    gates: dict[str, ModelGateState] = Field(default_factory=dict)
+    pending: dict[str, ModelPendingCall] = Field(default_factory=dict)
+    outcome: EnumRunOutcome | None = None
+    tries: int = 0
+    tokens_in: int = 0
+    tokens_out: int = 0
+    whole_attempt: EnumWholeAttempt = EnumWholeAttempt.NOT_USED
+    whole_gate: str = ""
+    whole_bodies: dict[str, str] = Field(default_factory=dict)
+    whole_failed: bool = False
+
+    @field_validator("outcome", mode="before")
+    @classmethod
+    def _old_rows(cls, value: object) -> object:
+        # A row stored before "works" needed a runtime verdict closed on tests alone.
+        return EnumRunOutcome.TESTS_PASSED if value == "works" else value
+
+
+#: The key of the one row that lists the open runs, for the runtime tick to reach them.
+OPEN_RUNS_KEY = "open-runs"
+
+
+class ModelGenerationRunAdmitted(BaseModel):
+    """Event: a run command with the stored limits read for it (None when unread)."""
+
+    model_config = _FROZEN
+
+    request: ModelGenerationRunRequest
+    limits: ModelFunctionGenerationOverlay | None = None
+
+    @property
+    def job_key(self) -> str:
+        return job_key_of(self.request.correlation_id)
+
+
+class ModelGenerationAnswered(ModelDelegationCompleted):
+    """A completed delegation, keyed to the run that asked it."""
+
+    @property
+    def job_key(self) -> str:
+        return job_key_of(self.correlation_id)
+
+
+class ModelGenerationUnanswered(ModelDelegationFailed):
+    """A failed delegation, keyed to the run that asked it."""
+
+    @property
+    def job_key(self) -> str:
+        return job_key_of(self.correlation_id)
+
+
+class ModelGenerationTick(ModelRuntimeTick):
+    """The runtime tick, folded into the row that lists the open runs."""
+
+    @property
+    def job_key(self) -> str:
+        return OPEN_RUNS_KEY
+
+
+class ModelGenerationCheckDue(BaseModel):
+    """Event: a tick's time, for one open run."""
+
+    model_config = _FROZEN
+
+    run_id: UUID
+    now: datetime
+
+    @property
+    def job_key(self) -> str:
+        return job_key_of(self.run_id)
+
+
+class ModelGenerationReduceInput(BaseModel):
+    """The stored state (None before the run request) and one message."""
+
+    model_config = _FROZEN
+
+    state: ModelGenerationState | None
+    message: (
+        ModelGenerationRunRequest
+        | ModelDelegationResult
+        | ModelTestRunCompleted
+        | ModelRuntimeTick
+        | ModelGenerationCheckDue
+    )
+    limits: ModelFunctionGenerationOverlay | None = None
+
+
+class ModelGenerationReduceOutput(BaseModel):
+    """The next state, the commands and events to send, and why a message was dropped."""
+
+    model_config = _FROZEN
+
+    state: ModelGenerationState | None
+    emissions: tuple[
+        ModelDelegationRequest
+        | ModelTestRunRequest
+        | ModelGenerationTaskRequested
+        | ModelGenerationVerdict
+        | ModelGenerationEnded,
+        ...,
+    ] = ()
+    dropped: str = ""
+
+
+class ModelGenerationStateReduced(BaseModel):
+    """Event: a run's row changed; what to send, and whether the run is still open."""
+
+    model_config = _FROZEN
+
+    run_id: UUID
+    open: bool
+    emissions: tuple[
+        ModelDelegationRequest
+        | ModelTestRunRequest
+        | ModelGenerationTaskRequested
+        | ModelGenerationVerdict
+        | ModelGenerationEnded,
+        ...,
+    ] = ()
+
+    @property
+    def job_key(self) -> str:
+        return OPEN_RUNS_KEY
+
+
+class ModelGenerationRow(BaseModel):
+    """One stored row. ``tenant_id``, ``state`` and ``in_flight`` are the runtime's columns."""
+
+    model_config = _FROZEN
+
+    job_key: str
+    tenant_id: str = ""
+    state: str
+    in_flight: bool = False
+    run: ModelGenerationState | None = None
+    open_runs: tuple[UUID, ...] = ()
+
+
+__all__ = [
+    "OPEN_RUNS_KEY",
+    "EnumCheckFailure",
+    "EnumGateStatus",
+    "EnumGenerationLevel",
+    "EnumRunOutcome",
+    "EnumWholeAttempt",
+    "ModelCheckResult",
+    "ModelFailedAnswer",
+    "ModelGateState",
+    "ModelGenerationAnswered",
+    "ModelGenerationCheckDue",
+    "ModelGenerationEnded",
+    "ModelGenerationReduceInput",
+    "ModelGenerationReduceOutput",
+    "ModelGenerationRow",
+    "ModelGenerationRunAdmitted",
+    "ModelGenerationRunRequest",
+    "ModelGenerationState",
+    "ModelGenerationStateReduced",
+    "ModelGenerationTaskRequested",
+    "ModelGenerationTick",
+    "ModelGenerationUnanswered",
+    "ModelGenerationVerdict",
+    "ModelPendingCall",
+    "ModelRepairOrigin",
+    "ModelRuntimeVerdict",
+    "ModelTestRunCompleted",
+    "ModelTestRunRequest",
+    "call_id",
+    "check_mark",
+    "failure_of",
+    "job_key_of",
+    "run_reading",
+]
