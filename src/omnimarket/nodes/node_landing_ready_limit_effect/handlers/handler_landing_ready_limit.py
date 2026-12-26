@@ -136,8 +136,8 @@ class HandlerLandingReadyLimit:
         """
         wanted: dict[str, set[int]] = {}
         for name in named:
-            repository, _, number = name.partition("#")
-            wanted.setdefault(repository, set()).add(int(number))
+            repository, _, text = name.partition("#")
+            wanted.setdefault(repository, set()).add(int(text))
         if unknown := sorted(set(wanted) - set(settings.repositories)):
             raise ReadyLimitReadError(
                 f"named drafts: the settings record declares no repository {', '.join(unknown)}"
