@@ -36,6 +36,16 @@ class ModelAgentTurnUnit(BaseModel):
     ] = Field(min_length=1)
     # The turn command's arguments: `-- <command> {prompt}` or `--chat-url <url> --chat-model <name>`.
     turn: _Line
+    # The addresses a turn may connect to beyond the loopback the installer's contract declares, a model server for
+    # one; every other address is denied. A host name, `any` and a /0 prefix are refused.
+    network_allow: list[
+        Annotated[
+            str,
+            StringConstraints(
+                pattern=r"^([0-9]{1,3}(\.[0-9]{1,3}){3}(/([1-9]|[12][0-9]|3[0-2]))?|[0-9a-f]*:[0-9a-f:]+(/[1-9][0-9]{0,2})?)$"
+            ),
+        ]
+    ] = Field(default_factory=list)
 
 
 class ModelAgentWakeHost(BaseModel):

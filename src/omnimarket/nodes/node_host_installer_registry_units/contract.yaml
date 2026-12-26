@@ -4005,6 +4005,8 @@ units:
     smoke_import: omnimarket.nodes.node_agent_message_client_effect.runtime_agent_wake
     unit_directory: /etc/systemd/system
     wake_directory: /opt/onex-agent/wake
+    # The one address range every turn unit may connect to; a turn's own network_allow adds to it.
+    turn_loopback: localhost
     settle_seconds: 10
     ssh_options: ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
     staging_directory: .onex-agent-wake-staging

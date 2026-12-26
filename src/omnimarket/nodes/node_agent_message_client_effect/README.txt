@@ -204,6 +204,10 @@ The turn is behind a socket (`runtime_agent_turn_command`, which builds `Handler
 never holds the agent's own account. A chat turn is a model call and goes through the delegation call effect. The host
 that serves a turn socket needs this package installed. The unit files are in `agent_wake_units/`.
 
+A turn unit may write only its own home, gains no privilege, cannot open the account's `.ssh`, runs in a private user
+namespace and connects only to loopback and the addresses in the turn's `network_allow`, so a turn that calls a model
+on another machine names that address. `--mode rollback` puts the earlier unit back.
+
 ## Verified senders
 
 A message carries a proof of its sender: an Ed25519 signature over every typed field, made with the

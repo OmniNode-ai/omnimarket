@@ -81,6 +81,9 @@ from omnimarket.nodes.node_host_installer_registry_units.handlers.handler_regist
     HandlerRegistryUnits,
     load_units,
 )
+from omnimarket.nodes.node_host_installer_registry_units.models.model_agent_wake_install import (
+    ModelAgentTurnUnit,
+)
 from omnimarket.nodes.node_host_installer_registry_units.models.model_registry_units import (
     ModelRegistryUnitsRequest,
 )
@@ -660,3 +663,51 @@ def test_the_apply_script_keeps_the_old_version_and_rollback_restores_it(
     assert (wake / "hermes.yaml").read_text(encoding="utf-8") == "old settings\n"
     assert (wake / "venv" / "marker").read_text(encoding="utf-8") == "old"
     assert not (units / "onex-hermes-turn.socket").exists()
+
+
+def test_the_turn_unit_is_bounded_and_reaches_loopback_alone_by_default(
+    tmp_path: Path,
+) -> None:
+    host = load_host(str(_hosts_file(tmp_path)), "a1")
+    files = render_files(host, _REPO / str(_WAKE_UNIT["source_directory"]), _WAKE_UNIT)
+    lines = files["/etc/systemd/system/onex-hermes-turn@.service"].splitlines()
+    for bound in (
+        "NoNewPrivileges=yes",
+        "PrivateTmp=yes",
+        "PrivateUsers=yes",
+        "ProtectSystem=strict",
+        "ReadWritePaths=/srv/turn-user",
+        "InaccessiblePaths=-/srv/turn-user/.ssh",
+        "IPAddressDeny=any",
+        "IPAddressAllow=localhost",
+    ):
+        assert bound in lines
+
+
+@pytest.mark.parametrize(
+    "address", ["any", "0.0.0.0/0", "::/0", "model.invalid", "192.0.2.7\nUser=root"]
+)
+def test_a_turn_cannot_be_declared_open_to_every_address(address: str) -> None:
+    with pytest.raises(ValidationError):
+        ModelAgentTurnUnit(
+            user="turn-user",
+            home="/srv/turn-user",
+            listen="/run/turn.sock",
+            access=["SocketMode=0600"],
+            turn="-- /usr/bin/hermes -z {prompt}",
+            network_allow=[address],
+        )
+
+
+def test_a_declared_model_address_is_added_to_the_turn_unit(tmp_path: Path) -> None:
+    host = load_host(str(_hosts_file(tmp_path)), "a1")
+    turn = host.turns["hermes"].model_copy(update={"network_allow": ["192.0.2.7/32"]})
+    files = render_files(
+        host.model_copy(update={"turns": {"hermes": turn}}),
+        _REPO / str(_WAKE_UNIT["source_directory"]),
+        _WAKE_UNIT,
+    )
+    assert (
+        "IPAddressAllow=localhost 192.0.2.7/32"
+        in files["/etc/systemd/system/onex-hermes-turn@.service"].splitlines()
+    )
