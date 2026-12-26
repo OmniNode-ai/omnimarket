@@ -12,16 +12,30 @@ A record whose tenant the registry still cannot resolve is skipped and left on
 the dead-letter topic, so a later run picks it up once the tenant is
 registered. A dead letter with no source coordinates (written before they were
 recorded) is skipped with its own reason, never guessed at.
+
+A ``from_quarantine`` request replays the quarantine topic instead (OMN-28425,
+``_quarantine_replay``).
 """
 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 
 import yaml
 
 from omnimarket.models.model_message_meta import MessageMeta
+from omnimarket.nodes.node_projection_dlq_redrive_effect.handlers._kafka_readers import (
+    LazyKafkaDeadLetterReader,
+)
+from omnimarket.nodes.node_projection_dlq_redrive_effect.handlers._quarantine_boundary import (
+    ContractProjection,
+)
+from omnimarket.nodes.node_projection_dlq_redrive_effect.handlers._quarantine_replay import (
+    QuarantineReplay,
+)
 from omnimarket.nodes.node_projection_dlq_redrive_effect.models import (
     EnumRedriveOutcome,
     EnumRedriveVerdict,
@@ -32,6 +46,8 @@ from omnimarket.nodes.node_projection_dlq_redrive_effect.models import (
 )
 from omnimarket.nodes.node_projection_dlq_redrive_effect.protocols import (
     ProtocolDeadLetterReader,
+    ProtocolQuarantineProjection,
+    ProtocolQuarantineReader,
     ProtocolRecordProjector,
     ProtocolSourceRecordReader,
     ProtocolTenantRegistry,
@@ -48,9 +64,14 @@ _SKIPS = {
 }
 
 
-def contract_dlq_topic() -> str:
+def _contract_config() -> dict[str, Any]:
     data = yaml.safe_load(_CONTRACT.read_text(encoding="utf-8"))
-    topic: str = data["config"]["projection_dlq_redrive"]["dlq_topic"]
+    config: dict[str, Any] = data["config"]["projection_dlq_redrive"]
+    return config
+
+
+def contract_dlq_topic() -> str:
+    topic: str = _contract_config()["dlq_topic"]
     return topic
 
 
@@ -62,7 +83,15 @@ class HandlerProjectionDlqRedrive:
         source: ProtocolSourceRecordReader | None = None,
         tenants: ProtocolTenantRegistry | None = None,
         projector: ProtocolRecordProjector | None = None,
+        quarantine_reader: Callable[
+            [], ProtocolQuarantineReader
+        ] = LazyKafkaDeadLetterReader,
+        projection_loader: Callable[
+            [Mapping[str, Any]], ProtocolQuarantineProjection
+        ] = ContractProjection,
     ) -> None:
+        self._quarantine_reader = quarantine_reader
+        self._projection_loader = projection_loader
         if dead_letters is None or source is None:
             from omnimarket.nodes.node_projection_dlq_redrive_effect.handlers._kafka_readers import (
                 LazyKafkaDeadLetterReader,
@@ -87,6 +116,8 @@ class HandlerProjectionDlqRedrive:
     async def handle(
         self, request: ModelProjectionDlqRedriveRequest
     ) -> ModelProjectionDlqRedriveResult:
+        if request.from_quarantine:
+            return await self._replay_quarantine(request)
         dlq_topic = request.dlq_topic or contract_dlq_topic()
         raw_envelopes = await self._dead_letters.read_dead_letters(
             dlq_topic, frozenset(request.correlation_ids)
@@ -107,6 +138,48 @@ class HandlerProjectionDlqRedrive:
             failed=failed,
             verdict=_verdict(request.dry_run, results, skipped, failed),
             records=results,
+        )
+
+    async def _replay_quarantine(
+        self, request: ModelProjectionDlqRedriveRequest
+    ) -> ModelProjectionDlqRedriveResult:
+        config = _contract_config()
+        topic = request.dlq_topic or str(config["quarantine_topic"])
+        writers: dict[str, dict[str, Any]] = config["quarantine_writers"]
+        report = await QuarantineReplay(
+            reader=self._quarantine_reader(),
+            projections={
+                spec["node"]: self._projection_loader(spec) for spec in writers.values()
+            },
+            writers={name: spec["node"] for name, spec in writers.items()},
+            batch_size=int(config["quarantine_batch_size"]),
+            named_limit=int(config["quarantine_named_limit"]),
+            reason_limit=int(config["quarantine_reason_limit"]),
+            write=request.write,
+        ).run(topic)
+        replayed = sum(c.replayed for c in report.projections)
+        failed = sum(c.failed for c in report.projections)
+        skipped = report.records_read - replayed - failed
+        unreplayed = report.unreadable + sum(report.no_writer_by_topic.values())
+        if not report.records_read and report.scan_complete:
+            verdict = EnumRedriveVerdict.NOTHING_TO_REDRIVE
+        elif not report.scan_complete:
+            verdict = EnumRedriveVerdict.PARTIAL
+        elif not request.write:
+            verdict = EnumRedriveVerdict.DRY_RUN
+        elif failed or unreplayed:
+            verdict = EnumRedriveVerdict.PARTIAL
+        else:
+            verdict = EnumRedriveVerdict.REDRIVEN
+        return ModelProjectionDlqRedriveResult(
+            dlq_topic=topic,
+            dead_letters_read=report.records_read,
+            reprojected=replayed,
+            skipped=skipped,
+            failed=failed,
+            verdict=verdict,
+            records=[],
+            quarantine=report,
         )
 
     async def _redrive_one(
