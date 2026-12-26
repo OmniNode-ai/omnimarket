@@ -19,6 +19,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
+from omnimarket.handlers.overlay_store import gpu_power_limits
 from omnimarket.lab_work.bus import load_lab_work_topics
 from omnimarket.models.model_lab_work_unit import (
     EnumLabWorkUnitStatus,
@@ -36,7 +37,7 @@ from omnimarket.nodes.node_gpu_power_caps_effect.handlers import (
 )
 from omnimarket.nodes.node_gpu_power_caps_effect.handlers.handler_gpu_power_caps import (
     HandlerGpuPowerCaps,
-    caps_of_unit,
+    card_names_of_unit,
 )
 from omnimarket.nodes.node_gpu_power_caps_effect.models.model_gpu_power_caps import (
     RESULT_LINE_PREFIX,
@@ -57,6 +58,7 @@ from tests.unit.nodes.node_gpu_power_caps_effect.fixtures import (
     fake_smi,
     in_memory_overlay,
     state_limits,
+    stored_limits,
     subprocess_overlay,
     unit_entry,
 )
@@ -103,16 +105,16 @@ def prefixes() -> tuple[str, str]:
     return overlay.name_value_prefix, overlay.watts_value_prefix
 
 
-def read_caps(doc: dict[str, Any], unit: str) -> dict[str, int]:
+def read_caps(doc: dict[str, Any], unit: str) -> tuple[str, ...]:
     declared = ModelNetUnitsOverlay.model_validate(doc).units[unit]
-    name_prefix, watts_prefix = prefixes()
-    return {c.name: c.watts for c in caps_of_unit(declared, name_prefix, watts_prefix)}
+    return card_names_of_unit(declared, *prefixes())
 
 
-def test_seam_settings_shape_the_node_reads_the_caps_the_settings_declare() -> None:
+def test_seam_settings_shape_the_node_reads_the_cards_the_settings_declare() -> None:
     doc = settings_document()
-    assert read_caps(doc, "gpu-power-caps-h201") == {BIG_CARD: 450, SMALL_CARD: 300}
-    assert read_caps(doc, "gpu-power-caps-h202") == {SMALL_CARD: 300}
+    two_cards, one_card = doc["units"]
+    assert read_caps(doc, two_cards) == (BIG_CARD, SMALL_CARD)
+    assert read_caps(doc, one_card) == (SMALL_CARD,)
 
 
 @pytest.mark.parametrize("which", ["name", "watts"])
@@ -125,7 +127,7 @@ def test_seam_settings_shape_a_renamed_key_breaks_the_reading_visibly(
     values[old.replace("_0", "__0")] = values.pop(old)
     declared = ModelNetUnitsOverlay.model_validate(doc).units["gpu-power-caps-h201"]
     with pytest.raises(ValueError, match="no matching"):
-        caps_of_unit(declared, *prefixes())
+        card_names_of_unit(declared, *prefixes())
 
 
 def test_seam_settings_shape_a_key_the_installer_model_does_not_know_is_refused() -> (
@@ -180,7 +182,7 @@ def test_seam_unit_declaration_type_is_the_installers() -> None:
     declared = ModelNetUnitDeclaration.model_validate(
         unit_entry("h", {"GPU_NAME_0": "A", "WATTS_0": "1"})
     )
-    assert caps_of_unit(declared, *prefixes())[0].watts == 1
+    assert card_names_of_unit(declared, *prefixes()) == ("A",)
 
 
 def test_seam_lab_work_unit_the_nodes_unit_is_the_lab_work_request_shape() -> None:
@@ -263,6 +265,11 @@ def test_seam_lab_work_topics_a_renamed_topic_breaks_the_grant_reading() -> None
     assert (renamed, "WRITE") not in granted
 
 
+class Store:
+    async def read_current(self, overlay_id: str) -> dict[str, Any]:
+        return {"document": stored_limits()}
+
+
 def run_host_command(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -275,6 +282,9 @@ def run_host_command(
     local.update(backend="lab_work", lab_work=doc["lab_work"], hosts=doc["hosts"])
     overlay = ModelGpuPowerCapsOverlay.model_validate(local)
     caps = ModelNetUnitsOverlay.model_validate(caps_document())
+    monkeypatch.setattr(
+        gpu_power_limits, "declared_store_from_inputs", lambda _overlay_id: Store()
+    )
     monkeypatch.setattr(
         runtime_gpu_power_caps,
         "load_structured_overlay",
