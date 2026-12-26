@@ -4,29 +4,46 @@
 
 from __future__ import annotations
 
+import functools
 import os
 import subprocess
+import sys
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 from pydantic import ValidationError
 
+from omnimarket.enums.enum_dod_verify_execution_audience import (
+    EnumDodVerifyExecutionAudience,
+)
 from omnimarket.models.criterion_reading.model_recorded_check_run import (
     EnumRecordedRunReason,
     ModelRecordedCheckRun,
     ModelRecordedRunSettings,
 )
 from omnimarket.models.model_dod_verify_state import EnumEvidenceCheckStatus
+from omnimarket.nodes.node_dod_verify import __main__ as dod_cli
+from omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify import (
+    HandlerDodVerify,
+)
+from omnimarket.nodes.node_dod_verify.models.model_dod_verify_start_command import (
+    ModelDodVerifyStartCommand,
+)
 from omnimarket.nodes.node_dod_verify.services.evidence_collector import (
     EvidenceCollector,
 )
+from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
 from omnimarket.nodes.node_sprint_closer_effect.handlers import (
     sprint_closer_recorded_run as recorded,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers import (
+    sprint_closer_sources as sources,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_sprint_closer_eligibility import (
     decide_eligibility,
@@ -597,3 +614,297 @@ def test_run_answers_or_names_why_not_when_every_binding_is_retired(
     assert not any("dod-proof" in m for m in eligibility.missing)
     (other,) = _answers((_record(label=label, evidence_id="dod-other"),), check=check)
     assert other.reason == EnumRecordedRunReason.NO_RECORDED_RESULT
+
+
+@pytest.mark.parametrize("revision", ["a" * 39, "a" * 41, "A" * 40])
+def test_record_names_every_field_with_a_full_revision(revision: str) -> None:
+    with pytest.raises(ValidationError, match="revision"):
+        _record(revision=revision)
+
+
+def test_record_names_every_field_with_an_end_after_its_start() -> None:
+    with pytest.raises(ValidationError, match="ended_at"):
+        _record(started_at=NOW, ended_at=NOW - timedelta(seconds=1))
+
+
+@pytest.mark.parametrize("lane", ["writer", "writer-lane-2", "a-writer-lane"])
+def test_run_answers_or_names_why_not_for_a_lane_named_like_a_writer(
+    lane: str,
+) -> None:
+    (answer,) = _answers((_record(producer_lane=lane),))
+    assert answer.reason == EnumRecordedRunReason.ANSWERED
+
+
+def test_run_answers_or_names_why_not_by_the_containment_of_its_own_revision() -> None:
+    (answer,) = recorded.recorded_run_answers(
+        ticket_id=TICKET,
+        checks=(CHECK,),
+        runs=(_record(),),
+        records_error=None,
+        changes=(CHANGE,),
+        containments=tuple(
+            ModelChangeContainment(
+                repository="omnimarket",
+                commit=MERGE,
+                revision=revision,
+                contained=contained,
+            )
+            for revision, contained in ((REVISION, False), ("d" * 40, True))
+        ),
+        settings=SETTINGS,
+        limit_error=None,
+        writer_lanes=("writer-lane",),
+        now=NOW,
+    )
+    assert answer.reason == EnumRecordedRunReason.REVISION_LACKS_CHANGE
+
+
+@pytest.mark.parametrize("live", [True, False])
+def test_run_answers_or_names_why_not_and_proves_only_a_live_label(
+    live: bool,
+) -> None:
+    """A check with no live label takes any label's record, and that proves no criterion."""
+    check = CHECK.model_copy(update={"binds": ("AC1",) if live else ()})
+    (answer,) = _answers((_record(label="AC1"),), check=check)
+    assert answer.reason == EnumRecordedRunReason.ANSWERED
+    eligibility = decide_eligibility(
+        ModelTicketEvidence(
+            ticket_id=TICKET,
+            criteria=("AC1",),
+            falsifiers=(
+                ModelCriterionFalsifier(
+                    label="AC1",
+                    kind=EnumFalsifierKind.TEST_RUN,
+                    targets=(ModelTestTarget(path="tests/x.py"),),
+                ),
+            ),
+            checks=(
+                check.model_copy(
+                    update={"proof_class": "behavior", "repositories": ("omnimarket",)}
+                ),
+            ),
+            recorded_runs=(answer,),
+        )
+    )
+    # A check with no live label never leaves the ticket proposed Done for AC1.
+    if not live:
+        assert eligibility.verdict is EnumCloserVerdict.LEAVE
+    assert ("AC1 is bound by no dod_verify check" in str(eligibility.missing)) is (
+        not live
+    )
+
+
+def test_absent_record_is_not_a_failure_and_the_check_reads_unrun() -> None:
+    from omnimarket.nodes.node_sprint_closer_effect.handlers import (
+        handler_sprint_closer_eligibility as eligibility_rules,
+    )
+
+    evidence = ModelTicketEvidence(
+        ticket_id=TICKET, checks=(CHECK,), recorded_runs=_answers(())
+    )
+    (check,) = eligibility_rules._with_recorded_runs(evidence).checks
+    assert check.status is EnumCheckStatus.NOT_RUN
+
+
+def test_absent_record_is_not_a_failure_for_a_lab_check_listed_second(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(EvidenceCollector, "lab_checks_by_record", True)
+    item = {
+        "id": "mixed",
+        "checks": [{"check_value": "true"}, {"check_value": COMMAND}],
+    }
+    result = EvidenceCollector()._left_to_recorded_run(item, 0)
+    assert result is not None
+    assert result.status is EnumEvidenceCheckStatus.SKIPPED
+
+
+def test_absent_record_is_not_a_failure_because_the_closer_starts_no_lab_check(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The closer as it runs asks its verifier process to start no lab check."""
+    monkeypatch.setenv("ONEX_SPRINT_CLOSER_STATE_DIR", str(tmp_path))
+    dod = sources.live_sources_from_env(tmp_path).dod
+    started: list[list[str]] = []
+
+    def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        started.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "{}", "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    dod._run(TICKET, tmp_path)
+    assert "--lab-checks-by-record" in started[0]
+
+
+class _Collector:
+    """Stands for the evidence collector; keeps what it was told."""
+
+    contract_subject = None
+    acceptance_summary = None
+    lookup_failure_cause = None
+    lookup_failure_code = None
+    lab_checks_by_record = False
+
+    def collect(self, **kwargs: object) -> list[object]:
+        return []
+
+
+def test_absent_record_is_not_a_failure_when_the_verifier_is_asked_by_record() -> None:
+    collector = _Collector()
+
+    class _Handler(HandlerDodVerify):
+        def _make_collector(self) -> Any:
+            return collector
+
+    _Handler()._handle_typed(
+        ModelDodVerifyStartCommand(
+            ticket_id=TICKET,
+            correlation_id=uuid4(),
+            execution_audience=EnumDodVerifyExecutionAudience.LOCAL_DONE_GATE,
+            dry_run=True,
+            lab_checks_by_record=True,
+        )
+    )
+    assert collector.lab_checks_by_record is True
+
+
+class _StopError(Exception):
+    pass
+
+
+def test_absent_record_is_not_a_failure_from_the_verifier_command_line(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[ModelDodVerifyStartCommand] = []
+
+    def capture(**kwargs: Any) -> None:
+        asked.append(ModelDodVerifyStartCommand(**kwargs))
+        raise _StopError
+
+    monkeypatch.setattr(dod_cli, "ModelDodVerifyStartCommand", capture)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "dod_verify",
+            "--ticket-id",
+            TICKET,
+            "--lab-checks-by-record",
+            "--dry-run",
+            "--execution-audience",
+            "local_done_gate",
+        ],
+    )
+    with pytest.raises(_StopError):
+        dod_cli.main()
+    assert asked[0].lab_checks_by_record is True
+
+
+def _returns(value: Any) -> Callable[..., Any]:
+    def stand_in(*args: object) -> Any:
+        return value
+
+    return stand_in
+
+
+def test_age_limit_is_a_setting_the_closer_reads(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The closer's own reading of a ticket holds a record older than the stored limit."""
+    monkeypatch.setattr(recorded, "load_store_setting", _stored)
+    contained = ModelChangeContainment(
+        repository="omnimarket", commit=MERGE, revision=REVISION, contained=True
+    )
+    monkeypatch.setattr(sources, "merged_changes_of", _returns((CHANGE,)))
+    monkeypatch.setattr(sources, "containments_of", _returns((contained,)))
+    monkeypatch.setenv("ONEX_SPRINT_CLOSER_STATE_DIR", str(tmp_path))
+    live = sources.live_sources_from_env(tmp_path)
+    old = datetime.now(UTC) - timedelta(seconds=SETTINGS.recorded_run_max_age_s + 60)
+    run = _record(started_at=old, ended_at=old)
+    live.recorded_runs = lambda: [run.model_dump_json().encode()]
+    live.claim_rows = _returns(
+        ("2026-01-01T00:00:00Z | CLAIM | lane=writer-lane | ticket=OMN-1 | x",)
+    )
+    (answer,) = live._recorded_facts(TICKET, (CHECK,), ("omnimarket#1",))
+    assert answer.reason == EnumRecordedRunReason.TOO_OLD
+
+
+def test_recorder_publishes_what_ran_at_the_named_revision(tmp_path: Path) -> None:
+    repo, first = _repository(tmp_path)
+    subprocess.run(
+        [
+            *("git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"),
+            *("commit", "-q", "--allow-empty", "-m", "later"),
+        ],
+        check=True,
+        env=scrub_git_location_env(os.environ),
+    )
+    command = f'test "$(git rev-parse HEAD)" = {first}; exit $((5 + $?))'
+    assert (
+        recorded.run_in_checkout(command, repo, first, {"PATH": "/usr/bin:/bin"}) == 5
+    )
+
+
+def test_recorder_publishes_what_ran_under_every_label(tmp_path: Path) -> None:
+    repo, _ = _repository(tmp_path)
+    contract = {
+        "dod_evidence": [
+            {
+                "id": "dod-proof",
+                "binds_ac": ["AC1", "AC2"],
+                "checks": [{"check_value": COMMAND}],
+            }
+        ]
+    }
+    (repo / "contracts" / f"{TICKET}.yaml").write_text(yaml.safe_dump(contract))
+    for args in (
+        ("add", "."),
+        ("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "two"),
+    ):
+        subprocess.run(
+            ["git", "-C", str(repo), *args],
+            check=True,
+            env=scrub_git_location_env(os.environ),
+        )
+    head = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=scrub_git_location_env(os.environ),
+    ).stdout.strip()
+    published: list[ModelRecordedCheckRun] = []
+    recorded.record_run(
+        ticket_id=TICKET,
+        repo_dir=repo,
+        revision=head,
+        evidence_id=None,
+        environ={"ONEX_LANE": "recorder-lane"},
+        publish=published.append,
+        execute=_exits(0),
+    )
+    assert [run.label for run in published] == ["AC1", "AC2"]
+
+
+def test_recorder_publishes_what_ran_from_the_command_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, head = _repository(tmp_path)
+    monkeypatch.setenv("ONEX_LANE", "recorder-lane")
+    monkeypatch.setattr(
+        recorded,
+        "record_run",
+        functools.partial(recorded.record_run, execute=_exits(7), host="a-lab-host"),
+    )
+    published: list[ModelRecordedCheckRun] = []
+
+    def publish(run: ModelRecordedCheckRun, **target: object) -> None:
+        published.append(run)
+
+    monkeypatch.setattr(recorded, "publish_recorded_run", publish)
+    result = runtime_sprint_closer.main(
+        ["record-run", "--ticket", "OMN-1", "--repo-dir", str(repo), "--revision", head]
+    )
+
+    assert result == 7
+    assert [(run.exit_code, run.revision) for run in published] == [(7, head)]

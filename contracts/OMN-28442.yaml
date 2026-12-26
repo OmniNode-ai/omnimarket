@@ -98,6 +98,19 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_recorded_lab_run.py -q --no-cov
       -n 0 -p no:randomly -k recorder_publishes_what_ran
     cwd: .
+- id: dod-omn28442-real-callers
+  description: The closer's own verifier call asks for no lab check to be started, and the recorder's command publishes
+    what ran and exits with its code. No second worker has checked this item.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC3
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_recorded_lab_run.py -q --no-cov
+      -n 0 -p no:randomly -k "starts_no_lab_check or from_the_command_line"
+    cwd: .
 - id: dod-omn28442-deploy-head-content
   description: 'Deploy-gate evidence, read from the pushed head on GitHub: the head carries the recorded-run decision.'
   source: manual
