@@ -44,6 +44,8 @@ runtime_dispatch:
   invocation_mode: local
   reason: Called in process by the Claude token pool rotation tick; no bus topic reaches it.
   external_trigger: node_claude_token_pool_effect rotation tick (in-process call)
+  callers:
+    - path: src/omnimarket/nodes/node_claude_token_pool_effect/handlers/handler_claude_token_rotation_tick.py
 # The node publishes nothing: the pool tick calls it in process.
 event_bus:
   subscribe_topics: []
