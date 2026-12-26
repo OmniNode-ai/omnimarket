@@ -27,6 +27,10 @@ class ModelSuppliedPiece(ModelPieceSource):
 
     factor: EnumContextFactor
     content: str = Field(min_length=1)
+    piece_id: str = Field(
+        default="",
+        description="A rule's id where it has one; else its content hash names it.",
+    )
 
 
 class ModelContextPiece(BaseModel):

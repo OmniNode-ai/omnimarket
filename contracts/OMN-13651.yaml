@@ -56,6 +56,15 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_function_generation_orchestrator/test_context_pieces.py -q --no-cov -n 0 -p no:randomly -k unhelpful_piece_is_left_out
         cwd: .
+  - id: dod-omn13651-score-key
+    description: A stored score counts for one piece, content revision, job kind and model, and only on enough agreeing studies.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_orchestrator/test_context_pieces.py -q --no-cov -n 0 -p no:randomly -k 'by_its_own_score or same_key or agreeing_evidence or state_of_the_studies or three_different'
+        cwd: .
   - id: dod-omn13651-integration-proof
     description: Run the loop and policy tests at the pushed revision on a lab worker. It binds no criterion.
     source: manual

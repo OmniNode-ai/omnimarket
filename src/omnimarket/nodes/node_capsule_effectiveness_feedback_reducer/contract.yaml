@@ -14,7 +14,9 @@ description: >
   row republishes a context-roi-score-completed.v1 effectiveness CLAIM (folded
   onto capsule_store via the M2 projection, the sole capsule_store writer); an
   observational row republishes ONLY a capsule-effectiveness-hypothesis.v1 and is
-  never written as a measured score.
+  never written as a measured score. A row that carries its paired evidence is
+  stored under one piece, job kind, model and study, so two pieces of one file
+  never share a score (OMN-13651).
 
 handler:
   module: omnimarket.nodes.node_capsule_effectiveness_feedback_reducer.handlers.handler_capsule_effectiveness_feedback

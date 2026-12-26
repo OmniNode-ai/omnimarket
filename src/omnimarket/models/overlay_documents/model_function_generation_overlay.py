@@ -17,6 +17,14 @@ class ModelFunctionGenerationOverlay(BaseModel):
     max_call_wait_seconds: int = Field(
         ge=1, description="Time a sent command may stay unanswered before it counts."
     )
+    min_paired_cases: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Paired tasks a study needs before its score counts. Unread, no piece "
+            "is left out by a score."
+        ),
+    )
 
 
 __all__ = ["ModelFunctionGenerationOverlay"]

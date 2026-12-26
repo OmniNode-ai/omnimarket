@@ -129,3 +129,7 @@ class TestGoldenChainCapsuleStore:
         assert effective_fresh > effective_stale
         assert fresh.factor == EnumContextFactor.EXEMPLAR
         assert fresh.schema_version == EnumCapsuleSchemaVersion.V1
+
+
+def test_the_store_publishes_its_applied_topic() -> None:
+    assert HANDLER.applied_topic == "onex.evt.omnimarket.capsule-store-applied.v1"

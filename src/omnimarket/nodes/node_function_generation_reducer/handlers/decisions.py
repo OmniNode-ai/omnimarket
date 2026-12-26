@@ -52,9 +52,29 @@ def judge_trial(pairs: Sequence[tuple[bool, str, bool, str]]) -> tuple[float, bo
     return (score, len(models) == 1 and next(iter(models)) != "")
 
 
+def measured_state(
+    studies: Sequence[tuple[float, int]], min_cases: int | None
+) -> tuple[str, float | None]:
+    """What the studies of one piece say: helps, no_help, unclear or unmeasured.
+
+    Each study is its paired score and its number of paired cases. An unread ``min_cases`` leaves every
+    measured piece unclear. Only studies with enough cases count, and they must all say the same.
+    """
+    if not studies:
+        return ("unmeasured", None)
+    if min_cases is None:
+        return ("unclear", None)
+    scores = [score for score, cases in studies if cases >= min_cases]
+    if len({score > 0.5 for score in scores}) != 1:
+        return ("unclear", None)
+    mean = sum(scores) / len(scores)
+    return ("helps" if mean > 0.5 else "no_help", mean)
+
+
 __all__ = [
     "choose_failing_test",
     "judge_trial",
     "keeps_answer",
+    "measured_state",
     "overdue_calls",
 ]

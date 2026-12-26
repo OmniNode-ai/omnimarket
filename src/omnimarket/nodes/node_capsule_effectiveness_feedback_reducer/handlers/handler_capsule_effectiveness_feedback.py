@@ -154,6 +154,7 @@ class HandlerCapsuleEffectivenessFeedback:
             first_pass_rate=row.first_pass_rate,
             cost_per_success_usd=row.cost_per_success_usd,
             event_timestamp=row.event_timestamp,
+            evidence=row.evidence,
         )
 
     def write_effectiveness_claim(

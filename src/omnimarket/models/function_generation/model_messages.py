@@ -72,10 +72,17 @@ class ModelGenerationRunRequest(BaseModel):
     )
     optional_pieces: tuple[ModelSuppliedPiece, ...] = ()
     stored_scores: tuple[ModelStoredPieceScore, ...] = ()
+    model: str = Field(
+        default="",
+        description=(
+            "The model the run's stored scores must have been measured on. Empty, "
+            "no stored score applies and every piece is sent."
+        ),
+    )
     trial_piece: str = Field(
         default="",
         description=(
-            "Content hash of one optional piece. Set, the run is a paired trial: each "
+            "Id or content hash of one optional piece. Set, the run is a paired trial: each "
             "task is asked with and without it, once, and judged by the contract's checks."
         ),
     )
@@ -259,6 +266,7 @@ class ModelGenerationState(BaseModel):
     source: ModelPieceSource | None = None
     optional_pieces: tuple[ModelSuppliedPiece, ...] = ()
     stored_scores: tuple[ModelStoredPieceScore, ...] = ()
+    model: str = ""
     trial_piece: str = ""
     packages: dict[str, tuple[ModelContextPiece, ...]] = Field(
         default_factory=dict,

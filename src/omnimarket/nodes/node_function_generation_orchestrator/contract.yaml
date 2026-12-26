@@ -45,6 +45,10 @@ settings:
       type: int
       unit: seconds
       description: "Time a sent command may stay unanswered, counted from the first tick that saw it."
+    - name: min_paired_cases
+      type: int
+      unit: tasks
+      description: "Tasks judged with and without a piece that a study needs before its score counts. Unread, no piece is left out by a score."
 event_bus:
   version: {major: 1, minor: 0, patch: 0}
   subscribe_topics:

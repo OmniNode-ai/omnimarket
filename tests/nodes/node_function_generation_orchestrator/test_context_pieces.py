@@ -7,8 +7,11 @@ Every expected value here is worked by hand from the ticket's criteria, never ta
 
 from __future__ import annotations
 
+import hashlib
+import json
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 import yaml
@@ -40,6 +43,9 @@ from omnimarket.nodes.node_function_generation_orchestrator.handlers import (
     handler_function_generation_orchestrator,
 )
 from omnimarket.nodes.node_function_generation_reducer.handlers import pieces, render
+from omnimarket.nodes.node_function_generation_reducer.handlers.decisions import (
+    measured_state,
+)
 from omnimarket.projection.protocol_database import DatabaseAdapter
 from tests.nodes.node_function_generation_reducer.generation_fixtures import (
     RIGHT,
@@ -64,12 +70,12 @@ def _no_runs_from_another_test() -> None:
     handler_function_generation_orchestrator.RUNS.clear()
 
 
-def _node() -> HandlerFunctionGenerationOrchestrator:
+def _node(min_paired_cases: int | None = 4) -> HandlerFunctionGenerationOrchestrator:
     limits = ModelFunctionGenerationOverlay(
         max_tries_without_progress=3,
         max_unserved_calls=1,
         max_call_wait_seconds=60,
-    )
+    ).model_copy(update={"min_paired_cases": min_paired_cases})
     return HandlerFunctionGenerationOrchestrator(limits=lambda: limits)
 
 
@@ -80,9 +86,12 @@ def _drive(
     hurt_by_hint: tuple[str, ...] = (),
     other_model_without: bool = False,
     unserved: str = "",
+    model: str = "recorded",
+    wrong: tuple[str, ...] = (),
 ) -> list[Any]:
     """Run to the end. A function in ``needs_hint`` is answered right only when asked with the hint."""
     node = _node()
+    helper = (request.optional_pieces or (_HINT,))[0].content
     queue: list[Any] = node.handle(request)
     sent: list[Any] = []
     tasks: dict[Any, ModelGenerationTaskRequested] = {}
@@ -97,13 +106,17 @@ def _drive(
                 and e.task_correlation_id == message.correlation_id
             )
             tasks[message.correlation_id] = task
-            hinted = _HINT.content in message.prompt
+            hinted = helper in message.prompt
             body = RIGHT[task.function]
             if (task.function in needs_hint and not hinted) or (
                 task.function in hurt_by_hint and hinted
             ):
                 body = "return None"
-            result = answer(message.correlation_id, body)
+            if task.function in wrong:
+                body = "return None"
+            result = answer(message.correlation_id, body).model_copy(
+                update={"model_used": model}
+            )
             if other_model_without and not hinted:
                 result = result.model_copy(update={"model_used": "another"})
             if task.function == unserved and not hinted:
@@ -288,9 +301,16 @@ def _score(
     )
 
 
-def _first_prompt(*scores: ModelStoredPieceScore) -> tuple[str, list[str]]:
-    node = _node()
-    sent = node.handle(_request(optional_pieces=(_HINT,), stored_scores=tuple(scores)))
+def _first_prompt(
+    *scores: ModelStoredPieceScore,
+    offered: tuple[ModelSuppliedPiece, ...] = (_HINT,),
+    model: str = "recorded",
+    min_paired_cases: int | None = 4,
+) -> tuple[str, list[str]]:
+    node = _node(min_paired_cases)
+    sent = node.handle(
+        _request(optional_pieces=offered, stored_scores=tuple(scores), model=model)
+    )
     queue = list(sent)
     while not _of(queue, ModelDelegationRequest):
         queue.extend(node.handle(run_tests(queue.pop(0))))
@@ -300,8 +320,41 @@ def _first_prompt(*scores: ModelStoredPieceScore) -> tuple[str, list[str]]:
     ]
 
 
-def _hint_score(rate: float, scope: str = "paired:x") -> ModelStoredPieceScore:
-    return _score(_HINT.factor, _HINT.source_artifact, _HINT.source_commit, rate, scope)
+def _keyed_scope(piece: ModelSuppliedPiece, **other: Any) -> str:
+    """The stored scope of one study, written out by hand."""
+    key = {
+        "piece_id": getattr(piece, "piece_id", "")
+        or pieces.content_hash(piece.content),
+        "content_revision": pieces.content_hash(piece.content),
+        "job_kind": "function_generation",
+        "model": "recorded",
+        "study": "study-1",
+        "paired_cases": 4,
+        **other,
+    }
+    return f"paired:{key['job_kind']}#{json.dumps(key)}"
+
+
+def _study(
+    rate: float, piece: ModelSuppliedPiece = _HINT, **other: Any
+) -> ModelStoredPieceScore:
+    return _score(
+        piece.factor,
+        piece.source_artifact,
+        piece.source_commit,
+        rate,
+        _keyed_scope(piece, **other),
+    )
+
+
+def _hint_score(rate: float, scope: str = "") -> ModelStoredPieceScore:
+    return _score(
+        _HINT.factor,
+        _HINT.source_artifact,
+        _HINT.source_commit,
+        rate,
+        scope or _keyed_scope(_HINT),
+    )
 
 
 @pytest.mark.parametrize(
@@ -334,3 +387,233 @@ def test_unhelpful_piece_is_left_out_but_never_a_required_one() -> None:
     assert "numbered requirements" in prompt
     assert factors.count("invariants") == 3
     assert "repo_state" in factors
+
+
+def _rule(rule_id: str, content: str) -> ModelSuppliedPiece:
+    return _HINT.model_copy(update={"content": content, "piece_id": rule_id})
+
+
+_RULE_A = _rule("rule-a", "Rule A: round halves to the even number.")
+_RULE_B = _rule("rule-b", "Rule B: never round an amount.")
+
+
+def test_unhelpful_piece_is_left_out_by_its_own_score_not_a_neighbours() -> None:
+    """Two rules of one file at one commit with opposite scores."""
+    offered = (_RULE_A, _RULE_B)
+    for scores in (
+        (_study(1.0, _RULE_A), _study(0.0, _RULE_B)),
+        (_study(0.0, _RULE_B), _study(1.0, _RULE_A)),
+    ):
+        handler_function_generation_orchestrator.RUNS.clear()
+        prompt, _ = _first_prompt(*scores, offered=offered)
+        assert (_RULE_A.content in prompt, _RULE_B.content in prompt) == (True, False)
+
+
+@pytest.mark.parametrize(
+    "score",
+    [
+        # The same rule at an older content.
+        _study(0.0, content_revision=pieces.content_hash("the older text")),
+        _study(0.0, job_kind="code_review"),
+        _study(0.0, model="another-model"),
+        _study(0.0, piece_id="another-rule"),
+        # A row written before the key had these parts.
+        _hint_score(0.0, "paired:function_generation"),
+    ],
+    ids=["older-content", "job-kind", "model", "piece-id", "old-row"],
+)
+def test_unhelpful_piece_is_left_out_only_by_a_score_of_the_same_key(
+    score: ModelStoredPieceScore,
+) -> None:
+    prompt, _ = _first_prompt(score)
+    assert _HINT.content in prompt
+
+
+def test_unhelpful_piece_is_left_out_of_no_run_that_names_no_model() -> None:
+    prompt, _ = _first_prompt(_study(0.0), model="")
+    assert _HINT.content in prompt
+
+
+@pytest.mark.parametrize(
+    ("scores", "min_cases", "sent"),
+    [
+        # Two studies that disagree, in both orders: unclear, not the first row.
+        ((_study(1.0), _study(0.25, study="study-2")), 4, True),
+        ((_study(0.25), _study(1.0, study="study-2")), 4, True),
+        ((_study(0.5), _study(0.25, study="study-2")), 4, False),
+        # One pair of runs is too few cases to tell.
+        ((_study(0.0, paired_cases=1),), 2, True),
+        ((_study(0.0, paired_cases=2),), 2, False),
+        # The amount of evidence that is enough is unread: nothing is left out.
+        ((_study(0.0, paired_cases=400),), None, True),
+        # A study with too few cases does not overrule one with enough.
+        ((_study(1.0, paired_cases=1), _study(0.0, study="study-2")), 2, False),
+    ],
+)
+def test_unhelpful_piece_is_left_out_only_on_enough_agreeing_evidence(
+    scores: tuple[ModelStoredPieceScore, ...], min_cases: int | None, sent: bool
+) -> None:
+    prompt, _ = _first_prompt(*scores, min_paired_cases=min_cases)
+    assert (_HINT.content in prompt) is sent
+
+
+def test_unhelpful_piece_is_left_out_as_one_of_three_different_states() -> None:
+    def state(*scores: ModelStoredPieceScore) -> tuple[float | None, str]:
+        rows = pieces.candidates(
+            SOURCE, (_HINT,), scores, model="recorded", min_paired_cases=4
+        )
+        (row,) = [r for r in rows if r.source == _HINT_HASH]
+        rule = row.scope_rule_ref.rule_id if row.scope_rule_ref else ""
+        return row.measured_lift, rule
+
+    assert state() == (None, "unmeasured_is_sent")
+    assert state(_study(0.0, paired_cases=1)) == (None, "unclear_is_sent")
+    assert state(_study(0.25)) == (-0.5, "")
+
+
+def test_unhelpful_piece_is_left_out_and_its_checks_are_still_run() -> None:
+    """A rule left out of the question is still checked: the contract's checks judge the answer."""
+
+    def run(*scores: ModelStoredPieceScore) -> tuple[list[Any], list[Any]]:
+        handler_function_generation_orchestrator.RUNS.clear()
+        sent = _drive(
+            _request(
+                optional_pieces=(_RULE_A,), stored_scores=scores, model="recorded"
+            ),
+            wrong=("line_total",),
+        )
+        checks = [
+            (m.item, m.check_ids, m.test_source) for m in _of(sent, ModelTestRunRequest)
+        ]
+        return sent, checks
+
+    with_rule, checked = run()
+    assert any(
+        _RULE_A.content in r.prompt for r in _of(with_rule, ModelDelegationRequest)
+    )
+    sent, checked_without_rule = run(_study(0.0, _RULE_A))
+    assert not any(
+        _RULE_A.content in r.prompt for r in _of(sent, ModelDelegationRequest)
+    )
+    assert checked_without_rule == checked
+    (end,) = _of(sent, ModelGenerationEnded)
+    assert end.outcome is EnumRunOutcome.STUCK
+
+
+def _trial_row(
+    piece: ModelSuppliedPiece, *, run: int = 1, model: str = "recorded", **how: Any
+) -> dict[str, object]:
+    handler_function_generation_orchestrator.RUNS.clear()
+    request = _request(
+        correlation_id=UUID(int=run),
+        optional_pieces=(piece,),
+        trial_piece=pieces.content_hash(piece.content),
+    )
+    (row,) = _of(_drive(request, model=model, **how), ModelScoredRuntimeRow)
+    (stored,) = _stored([row])
+    return stored
+
+
+def _read(stored: dict[str, object]) -> ModelStoredPieceScore:
+    return ModelStoredPieceScore.model_validate(
+        {name: stored[name] for name in ModelStoredPieceScore.model_fields}
+    )
+
+
+def test_only_a_paired_trial_claims_one_row_for_each_key() -> None:
+    """Another rule, another study and another model are each another row; a replay is the same one."""
+    twin = _rule("rule-twin", _RULE_A.content)
+    base = _trial_row(_RULE_A)["capsule_hash"]
+    assert _trial_row(_RULE_A)["capsule_hash"] == base
+    others = [
+        _trial_row(twin)["capsule_hash"],
+        _trial_row(_RULE_A, run=2)["capsule_hash"],
+        _trial_row(_RULE_A, model="another-model")["capsule_hash"],
+    ]
+    assert len({base, *others}) == 4
+
+
+@pytest.mark.parametrize(
+    ("needs", "model", "sent"),
+    [
+        ((), "recorded", False),
+        (("line_total",), "recorded", True),
+        ((), "another-model", True),
+    ],
+)
+def test_unhelpful_piece_is_left_out_after_the_stored_trial_is_read_back(
+    needs: tuple[str, ...], model: str, sent: bool
+) -> None:
+    stored = _trial_row(_RULE_A, needs_hint=needs)
+    handler_function_generation_orchestrator.RUNS.clear()
+    prompt, _ = _first_prompt(_read(stored), offered=(_RULE_A,), model=model)
+    assert (_RULE_A.content in prompt) is sent
+
+
+def test_only_a_paired_trial_claims_an_old_row_keeps_its_capsule_key() -> None:
+    row = ModelScoredRuntimeRow.model_validate(
+        {
+            "factor": "adrs",
+            "content": "text",
+            "source_artifact": "docs/hint.md",
+            "source_commit": "c1",
+            "validity_scope": "paired:function_generation",
+            "final_success_rate": 1.0,
+            "first_pass_rate": 1.0,
+            "cost_per_success_usd": 0.0,
+            "proof_class": "runtime-observed-only",
+            "attribution_class": "controlled_intervention",
+            "routing_source": "delegation:m",
+            "event_timestamp": "2026-01-01T00:00:00+00:00",
+        }
+    )
+    old_key = (
+        '{"content":"text","factor":"adrs","schema_version":"v1",'
+        '"source_artifact":"docs/hint.md","source_commit":"c1"}'
+    )
+    (stored,) = _stored([row])
+    assert stored["capsule_hash"] == hashlib.sha256(old_key.encode()).hexdigest()
+    assert stored["validity_scope"] == "paired:function_generation"
+
+
+@pytest.mark.parametrize(
+    ("studies", "min_cases", "expected"),
+    [
+        ([], 4, ("unmeasured", None)),
+        ([], None, ("unmeasured", None)),
+        ([(0.0, 400)], None, ("unclear", None)),
+        ([(1.0, 4)], 4, ("helps", 1.0)),
+        ([(0.5, 4)], 4, ("no_help", 0.5)),
+        ([(0.25, 5)], 4, ("no_help", 0.25)),
+        ([(0.0, 3)], 4, ("unclear", None)),
+        ([(1.0, 4), (0.75, 4)], 4, ("helps", 0.875)),
+        ([(0.5, 4), (0.25, 4)], 4, ("no_help", 0.375)),
+        ([(1.0, 4), (0.25, 4)], 4, ("unclear", None)),
+        ([(0.25, 4), (1.0, 4)], 4, ("unclear", None)),
+        ([(1.0, 1), (0.0, 4)], 4, ("no_help", 0.0)),
+        # A small spread across the line between help and no help is a disagreement.
+        ([(0.75, 4), (0.5, 4)], 4, ("unclear", None)),
+        # The mean is of the studies, however many cases each holds.
+        ([(1.0, 4), (0.75, 12)], 4, ("helps", 0.875)),
+    ],
+)
+def test_unhelpful_piece_is_left_out_by_the_state_of_the_studies(
+    studies: list[tuple[float, int]],
+    min_cases: int | None,
+    expected: tuple[str, float | None],
+) -> None:
+    assert measured_state(studies, min_cases) == expected
+
+
+def test_unhelpful_piece_is_left_out_of_one_arm_of_a_trial_named_by_rule_id() -> None:
+    sent = _drive(_request(optional_pieces=(_RULE_A,), trial_piece="rule-a"))
+    asked = [_RULE_A.content in r.prompt for r in _of(sent, ModelDelegationRequest)]
+    assert (asked.count(True), asked.count(False)) == (_FUNCTIONS, _FUNCTIONS)
+    (row,) = _of(sent, ModelScoredRuntimeRow)
+    assert row.evidence is not None
+    assert (row.evidence.piece_id, row.evidence.paired_cases) == ("rule-a", 4)
+    assert row.evidence.content_revision == pieces.content_hash(_RULE_A.content)
+    assert (row.evidence.job_kind, row.evidence.model) == (
+        "function_generation",
+        "recorded",
+    )

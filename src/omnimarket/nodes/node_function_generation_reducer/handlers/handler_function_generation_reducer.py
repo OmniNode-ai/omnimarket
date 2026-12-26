@@ -40,6 +40,7 @@ from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 from omnimarket.enums.enum_proof_class import EnumProofClass
 from omnimarket.events.capsule_feedback import (
     EnumRowAttributionClass,
+    ModelPairedEvidence,
     ModelScoredRuntimeRow,
 )
 from omnimarket.models.context_selection.model_selection_request import (
@@ -90,7 +91,6 @@ _WORKFLOW = "workflow"
 _IMPORTS = "imports"
 _WITH = "with"
 _WITHOUT = "without"
-_ROW_SCOPE = "function_generation"
 
 
 class ProtocolSelectionPolicy(Protocol):
@@ -173,14 +173,20 @@ class _Run:
         """The pieces of the next question: the policy's answer, then the trial's arm."""
         assert self.base.source is not None
         offered = pieces.candidates(
-            self.base.source, self.base.optional_pieces, self.base.stored_scores
+            self.base.source,
+            self.base.optional_pieces,
+            self.base.stored_scores,
+            model=self.base.model,
+            min_paired_cases=self.base.limits.min_paired_cases,
         )
         answer = self.policy.handle(ModelContextSelectionRequest(candidates=offered))
         kept = {row.source for row in getattr(answer, "selections", ())}
-        if arm == _WITH:
-            kept.add(self.base.trial_piece)
-        elif arm == _WITHOUT:
-            kept.discard(self.base.trial_piece)
+        trial = pieces.on_trial(self.base.optional_pieces, self.base.trial_piece)
+        if arm and trial is not None:
+            if arm == _WITH:
+                kept.add(pieces.stable_id(trial))
+            elif arm == _WITHOUT:
+                kept.discard(pieces.stable_id(trial))
         return frozenset(kept)
 
     def ask(
@@ -436,6 +442,7 @@ class _Run:
         paired: bool,
         model: str,
         cost_per_success: float = 0.0,
+        evidence: ModelPairedEvidence | None = None,
     ) -> None:
         """A row of one optional piece; only a paired one claims."""
         self.emissions.append(
@@ -444,7 +451,8 @@ class _Run:
                 content=piece.content,
                 source_artifact=piece.source_artifact,
                 source_commit=piece.source_commit,
-                validity_scope=(PAIRED_SCOPE_PREFIX if paired else "run:") + _ROW_SCOPE,
+                validity_scope=(PAIRED_SCOPE_PREFIX if paired else "run:")
+                + pieces.JOB_KIND,
                 final_success_rate=rate,
                 first_pass_rate=rate,
                 cost_per_success_usd=cost_per_success,
@@ -456,6 +464,7 @@ class _Run:
                 ),
                 routing_source=f"delegation:{model}",
                 event_timestamp=self.now,
+                evidence=evidence,
             )
         )
 
@@ -477,16 +486,25 @@ class _Run:
         score, controlled = judge_trial(
             [(a.passed, a.model, b.passed, b.model) for a, b in pairs]
         )
-        piece = next(
-            p
-            for p in pieces.offered(self.base.optional_pieces)
-            if pieces.content_hash(p.content) == self.base.trial_piece
-        )
+        piece = pieces.on_trial(self.base.optional_pieces, self.base.trial_piece)
+        assert piece is not None  # the run was refused at its start otherwise
         passed = sum(a.passed for a, _ in pairs)
         self.scored(
             piece,
             score,
             paired=controlled,
+            evidence=(
+                ModelPairedEvidence(
+                    piece_id=pieces.stable_id(piece),
+                    content_revision=pieces.content_hash(piece.content),
+                    job_kind=pieces.JOB_KIND,
+                    model=pairs[0][0].model,
+                    study=str(self.base.run_id),
+                    paired_cases=len(pairs),
+                )
+                if controlled
+                else None
+            ),
             model=pairs[0][0].model or "unrecorded",
             cost_per_success=(
                 sum(a.cost_usd for a, _ in pairs) / passed if passed else 0.0
@@ -915,6 +933,7 @@ class HandlerFunctionGenerationReducer:
                 source=message.source,
                 optional_pieces=message.optional_pieces,
                 stored_scores=message.stored_scores,
+                model=message.model,
                 trial_piece=message.trial_piece,
                 run_id=message.correlation_id,
                 contract=message.contract,
@@ -925,11 +944,8 @@ class HandlerFunctionGenerationReducer:
             policy,
         )
         refusal = pieces.without_source(message.source, message.optional_pieces)
-        offered = {
-            pieces.content_hash(p.content)
-            for p in pieces.offered(message.optional_pieces)
-        }
-        if not refusal and message.trial_piece and message.trial_piece not in offered:
+        trial = pieces.on_trial(message.optional_pieces, message.trial_piece)
+        if not refusal and message.trial_piece and trial is None:
             refusal = "the piece on trial is no optional piece of the run"
         if refusal:
             run.close(

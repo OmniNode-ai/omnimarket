@@ -10,6 +10,7 @@ from collections.abc import Sequence
 
 from omnibase_core.enums.enum_context_factor import EnumContextFactor
 
+from omnimarket.events.capsule_feedback import ModelPairedEvidence
 from omnimarket.models.context_selection.model_selection_request import (
     ModelContextCandidate,
 )
@@ -24,6 +25,12 @@ from omnimarket.models.function_generation import (
     ModelSuppliedPiece,
 )
 from omnimarket.nodes.node_function_generation_reducer.handlers import render
+from omnimarket.nodes.node_function_generation_reducer.handlers.decisions import (
+    measured_state,
+)
+
+# The kind of job this loop is; a score of another kind says nothing here.
+JOB_KIND = "function_generation"
 
 # The kinds a question cannot do without: requirements, types, present code and failing tests.
 REQUIRED_FACTORS = (
@@ -32,9 +39,8 @@ REQUIRED_FACTORS = (
     EnumContextFactor.REPO_STATE,
     EnumContextFactor.LOCAL_FAILURES,
 )
-_UNMEASURED = ModelSelectionRuleRef(
-    profile_id="function_generation", rule_id="unmeasured_is_sent"
-)
+_UNMEASURED = ModelSelectionRuleRef(profile_id=JOB_KIND, rule_id="unmeasured_is_sent")
+_UNCLEAR = ModelSelectionRuleRef(profile_id=JOB_KIND, rule_id="unclear_is_sent")
 
 
 def content_hash(content: str) -> str:
@@ -75,49 +81,68 @@ def without_source(
     return ""
 
 
-def _paired_score(
-    scores: Sequence[ModelStoredPieceScore],
-    factor: EnumContextFactor,
-    source: ModelPieceSource,
-) -> float | None:
-    """The stored paired score of a piece. A plain success rate is no measure of help."""
+def stable_id(piece: ModelSuppliedPiece) -> str:
+    return piece.piece_id or content_hash(piece.content)
+
+
+def on_trial(
+    supplied: Sequence[ModelSuppliedPiece], trial_piece: str
+) -> ModelSuppliedPiece | None:
+    """The optional piece a trial names, by its id first and else by its content hash."""
+    rows = offered(supplied)
+    named = [p for p in rows if stable_id(p) == trial_piece]
+    named += [p for p in rows if content_hash(p.content) == trial_piece]
+    return named[0] if named else None
+
+
+def _studies(
+    scores: Sequence[ModelStoredPieceScore], piece: ModelSuppliedPiece, model: str
+) -> list[tuple[float, int]]:
+    """The stored studies of this piece at this content, on this kind of job and model."""
+    wanted = (stable_id(piece), content_hash(piece.content), JOB_KIND, model)
+    found: list[tuple[float, int]] = []
     for row in scores:
-        if (row.factor, row.source_artifact, row.source_commit) == (
-            factor,
-            source.source_artifact,
-            source.source_commit,
-        ) and row.validity_scope.startswith(PAIRED_SCOPE_PREFIX):
-            return row.success_rate
-    return None
+        evidence = ModelPairedEvidence.from_stored_scope(row.validity_scope)
+        # A plain success rate, or a row without the parts of the key, scores nothing.
+        if evidence is None or not row.validity_scope.startswith(PAIRED_SCOPE_PREFIX):
+            continue
+        key = (
+            evidence.piece_id,
+            evidence.content_revision,
+            evidence.job_kind,
+            evidence.model,
+        )
+        if row.factor == piece.factor and key == wanted:
+            found.append((row.success_rate, evidence.paired_cases))
+    return found
 
 
 def candidates(
     source: ModelPieceSource,
     supplied: Sequence[ModelSuppliedPiece],
     scores: Sequence[ModelStoredPieceScore],
+    *,
+    model: str,
+    min_paired_cases: int | None,
 ) -> tuple[ModelContextCandidate, ...]:
-    rows: list[ModelContextCandidate] = []
-    for factor in REQUIRED_FACTORS:
-        score = _paired_score(scores, factor, source)
-        rows.append(
-            ModelContextCandidate(
-                factor=factor,
-                source=required_id(factor),
-                is_required=True,
-                effectiveness_score=score,
-                measured_lift=None if score is None else 2 * score - 1,
-            )
+    """What the policy is offered. Only a piece measured as no help carries a lift that leaves it out."""
+    rows: list[ModelContextCandidate] = [
+        ModelContextCandidate(
+            factor=factor, source=required_id(factor), is_required=True
         )
+        for factor in REQUIRED_FACTORS
+    ]
     for piece in offered(supplied):
-        score = _paired_score(scores, piece.factor, piece)
+        state, score = measured_state(_studies(scores, piece, model), min_paired_cases)
+        rule = {"unmeasured": _UNMEASURED, "unclear": _UNCLEAR}.get(state)
         rows.append(
             ModelContextCandidate(
                 factor=piece.factor,
-                source=content_hash(piece.content),
+                source=stable_id(piece),
                 is_required=False,
                 effectiveness_score=score,
                 measured_lift=None if score is None else 2 * score - 1,
-                scope_rule_ref=_UNMEASURED if score is None else None,
+                scope_rule_ref=rule,
             )
         )
     return tuple(rows)
@@ -133,7 +158,7 @@ def question(
     texts: list[str] = []
     named: list[ModelContextPiece] = []
     rows: list[tuple[EnumContextFactor, str, ModelPieceSource, str]] = [
-        (p.factor, p.content, p, content_hash(p.content)) for p in offered(supplied)
+        (p.factor, p.content, p, stable_id(p)) for p in offered(supplied)
     ]
     rows += [(f, text, source, required_id(f)) for f, text in fixed]
     for factor, text, origin, selection_id in rows:
@@ -152,12 +177,15 @@ def question(
 
 
 __all__ = [
+    "JOB_KIND",
     "REQUIRED_FACTORS",
     "candidates",
     "content_hash",
     "offered",
+    "on_trial",
     "package_hash",
     "question",
     "required_id",
+    "stable_id",
     "without_source",
 ]
