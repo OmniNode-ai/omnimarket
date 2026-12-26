@@ -3,6 +3,9 @@ ticket_id: OMN-24420
 title: Read every merged change against the running build in one reusable check
 summary: 'node_merged_change_reading_effect takes a list of merged pull requests and answers per change: in the running build or not, node loaded, last run time, last result and the one missing step, read from the runtime host''s build provenance, introspection manifest and container log and from each host unit''s last run. node_merged_change_reading_compute is the pure rule table; the change to node map is the merged_change_runners overlay. A source it cannot read reads UNREAD and never NOT_RUNNING.'
 is_seam_ticket: false
+delivers:
+- AC1
+- AC3
 interface_change: false
 interfaces_touched: []
 requirements:
