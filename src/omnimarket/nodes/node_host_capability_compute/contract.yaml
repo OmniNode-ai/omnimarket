@@ -66,6 +66,10 @@ settings:
       type: float
       unit: percent, I/O pressure some avg60
       meaning: a host over it takes no unit
+    admit.max_io_full_psi:
+      type: float
+      unit: percent, I/O pressure full avg60
+      meaning: a host over it takes no unit; optional, and with no value the full figure is not judged
     admit.max_swap_out_kb_s:
       type: float
       unit: KB per second swapped out

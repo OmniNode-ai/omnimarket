@@ -23,7 +23,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
 from omnimarket.models.model_environment_layout import ModelEnvironmentLayout
 
@@ -50,6 +50,8 @@ LANE_GUARD_TOOL_PREFIX = "lane-guard:"
 #: caller on an older omnimarket still parses the advertisement. A host with no sensor (a Mac, a VM) advertises none
 #: and is never judged on temperature. Pool placement reads it against the host row's ``max_cpu_c`` bar.
 CPU_TEMP_TOOL_PREFIX = "cpu-temp-c:"
+#: The pseudo-tool carrying the I/O ``full`` avg60 percent: the share of time every task waited on a disk.
+IO_FULL_PSI_TOOL_PREFIX = "io-full-psi:"
 #: A pseudo-tool ``disk-watermark:page`` that a host advertises while its watermark reading file reads ``page`` (OMN-23390):
 #: a volume is past its high-water mark, which sits above the admission floor, so pool placement refuses new units there
 #: before the floor does. A host below the page mark advertises none. It rides ``tools`` for the same reason the lane guard does.
@@ -87,6 +89,27 @@ _CPU_LABELS = ("Tctl", "Package id")
 _GUARD_DIR = Path(".local") / "share" / "onex-lane-guard" / "sha256"
 _GUARD_FILE = "lane_guard_host.py"
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def io_full_psi_tools(root: Path = Path("/proc/pressure")) -> tuple[str, ...]:
+    """The ``io-full-psi:`` pseudo-tool of this host's I/O ``full`` avg60; nothing where it is unread.
+
+    A pseudo-tool, not an advertisement field: the advertisement refuses an unknown field, so a reader on an
+    earlier revision would drop the whole host.
+    """
+    value = read_psi_avg60("io", root, line="full")
+    return () if value is None else (f"{IO_FULL_PSI_TOOL_PREFIX}{value:.2f}",)
+
+
+def io_full_psi_from_tools(tools: Iterable[str]) -> float | None:
+    """The I/O ``full`` avg60 an advertisement's ``io-full-psi:`` pseudo-tool carries, or None when it carries none."""
+    for tool in tools:
+        if tool.startswith(IO_FULL_PSI_TOOL_PREFIX):
+            try:
+                return float(tool[len(IO_FULL_PSI_TOOL_PREFIX) :])
+            except ValueError:
+                return None
+    return None
 
 
 def cpu_temp_from_tools(tools: Iterable[str]) -> float | None:
@@ -349,13 +372,17 @@ def _linux_swap_pages() -> tuple[int, int] | None:
     return found["pswpin"], found["pswpout"]
 
 
-def read_psi_avg60(resource: str, root: Path = Path("/proc/pressure")) -> float | None:
-    """The ``some`` avg60 percent of ``<root>/<resource>``; None when the file is absent or unparseable (never zero)."""
+def read_psi_avg60(
+    resource: str,
+    root: Path = Path("/proc/pressure"),
+    line: Literal["some", "full"] = "some",
+) -> float | None:
+    """The ``line`` avg60 percent of ``<root>/<resource>``; None when the file is absent or unparseable (never zero)."""
     try:
         text = (root / resource).read_text(encoding="utf-8")
     except OSError:
         return None
-    match = re.search(r"^some\b.*?\bavg60=(\d+(?:\.\d+)?)", text, re.MULTILINE)
+    match = re.search(rf"^{line}\b.*?\bavg60=(\d+(?:\.\d+)?)", text, re.MULTILINE)
     return float(match.group(1)) if match else None
 
 
@@ -503,11 +530,12 @@ class LocalHostReader:
         )
         temp = linux_cpu_temp_c(self._hwmon_root) if system == "Linux" else None
         heat = () if temp is None else (f"{CPU_TEMP_TOOL_PREFIX}{temp:.1f}",)
+        stall = io_full_psi_tools() if system == "Linux" else ()
         return HostReading(
             cores=cores,
             load1=load1,
             mem_available_bytes=mem,
-            tools=tuple(sorted({*found, *guards, *heat})),
+            tools=tuple(sorted({*found, *guards, *heat, *stall})),
             mem_total_bytes=mem_total,
             swap_in_kb_s=swap_in,
             swap_out_kb_s=swap_out,
@@ -540,6 +568,7 @@ __all__ = [
     "DISK_WATERMARK_PAGE_TOOL",
     "DISK_WATERMARK_VOLUME_TOOL_PREFIX",
     "GH_LOGIN_TOOL",
+    "IO_FULL_PSI_TOOL_PREFIX",
     "LANE_GUARD_TOOL_PREFIX",
     "RUN_ROOT_WRITABLE_TOOL_PREFIX",
     "HostCapacityUnreadableError",
@@ -554,6 +583,8 @@ __all__ = [
     "disk_watermark_reason",
     "draining_until_from_tools",
     "installed_lane_guards",
+    "io_full_psi_from_tools",
+    "io_full_psi_tools",
     "linux_cpu_temp_c",
     "read_clone_tools",
     "read_run_root_writable",

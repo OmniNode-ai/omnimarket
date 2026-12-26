@@ -12,10 +12,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class ModelAdmitBars(BaseModel):
-    """The limits in force. Every one is required; the stored document may also carry other readers' bars.
+    """The limits in force. Every one but ``max_io_full_psi`` is required; the stored document may also carry
+    other readers' bars.
 
     ``max_load_per_core`` judges a reading that lacks a CPU or an I/O pressure; a reading with both is judged by
     ``max_cpu_psi`` and ``max_io_psi``. A host keeps one lane's memory cap plus ``headroom_gb`` free.
+    ``max_io_full_psi`` judges the I/O ``full`` figure; a store that declares none leaves that figure unjudged.
     """
 
     model_config = ConfigDict(frozen=True, extra="ignore")
@@ -23,6 +25,7 @@ class ModelAdmitBars(BaseModel):
     max_load_per_core: float = Field(gt=0)
     max_cpu_psi: float = Field(gt=0, le=100)
     max_io_psi: float = Field(gt=0, le=100)
+    max_io_full_psi: float | None = Field(default=None, gt=0, le=100)
     max_swap_out_kb_s: float = Field(gt=0)
     headroom_gb: float = Field(gt=0)
 
