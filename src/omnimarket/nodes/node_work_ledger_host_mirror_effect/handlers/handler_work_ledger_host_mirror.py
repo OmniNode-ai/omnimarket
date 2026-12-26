@@ -10,7 +10,12 @@ and cannot carry rows that never reach git.
 
 One tick reads the rows the host has not seen from the work ledger read node over the bus, oldest
 first, and appends them to the host's mirror file; the host timer runs it every 120 s. A tick resumes
-from a watermark, re-reads ``overlap_seconds`` behind it, and drops a row it already holds by row id.
+on the order rows reached the record, not on their stamps (OMN-28310): it asks for the rows that arrived since
+its last complete read began, less ``overlap_seconds``, and drops a row it already holds by row id. A row that
+arrives hours after its stamp is therefore still read. Where an arrival read fails, the next tick reads by row
+stamp, which leaves the arrival mark where it was, so a read node without the arrival filter is still mirrored
+and nothing that arrived meanwhile is skipped. A state written before the arrival mark reads the window again
+and appends what the mirror lacks.
 The mirror's byte length is recorded in the state after each append, so a tick that died between the
 append and the state write truncates back to what the state recorded and never leaves a duplicate.
 A failed read keeps the pages already recorded and appends nothing more.
@@ -28,8 +33,10 @@ import json
 import os
 import re
 import time
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from omnimarket.nodes.node_work_ledger_host_mirror_effect.handlers.adapter_bus_read import (
     row_digest,
@@ -72,26 +79,79 @@ def _atomic_write(path: Path, text: str) -> None:
     held.replace(path)
 
 
+@dataclass
+class _MirrorState:
+    """What the mirror holds and where its next read starts."""
+
+    watermark: datetime | None = None
+    # Row id to (row stamp, the tick that appended it).
+    seen: dict[str, tuple[datetime, datetime]] = field(default_factory=dict)
+    mirror_bytes: int = 0
+    # The start of the last complete read: rows that arrived before it, less the overlap, are held.
+    arrived: datetime | None = None
+    # A read the page bound or a failure cut short: the stamp it reached and when it started.
+    pass_since: datetime | None = None
+    pass_started: datetime | None = None
+    # Written before the arrival mark existed.
+    legacy: bool = False
+
+
+def _retry_by_stamp_marker(state_path: Path) -> Path:
+    return state_path.with_suffix(".stamp-next")
+
+
+def _held_digests(mirror: Path, now: datetime) -> dict[str, tuple[datetime, datetime]]:
+    """The identity of every row already on the mirror, whole and by its first line."""
+    rows: list[list[bytes]] = []
+    with mirror.open("rb") as held:
+        for line in held:
+            if _STAMP_BYTES.match(line):
+                rows.append([line])
+            elif rows:
+                rows[-1].append(line)
+    digests: dict[str, tuple[datetime, datetime]] = {}
+    for lines in rows:
+        stamp = datetime.strptime(lines[0][:20].decode("ascii"), _STAMP).replace(
+            tzinfo=UTC
+        )
+        for text in (b"".join(lines), lines[0]):
+            digests[row_digest(text.decode("utf-8", errors="replace"))] = (stamp, now)
+    return digests
+
+
 class HandlerWorkLedgerHostMirror:
     def __init__(self, reader: ProtocolLedgerRowsReader) -> None:
         self._reader = reader
 
     def handle(self, request: ModelHostMirrorRequest) -> ModelHostMirrorResult:
         now = request.now or datetime.now(UTC)
-        watermark, seen, recorded_bytes = self._load_state(request.state_path)
+        state = self._load_state(request.state_path)
         reset = False
         mirror = request.mirror_path
         size = mirror.stat().st_size if mirror.exists() else 0
-        if watermark is not None and size < recorded_bytes:
+        if state.watermark is not None and size < state.mirror_bytes:
             # The mirror lost bytes the state counted: start over from the window rather than trust it.
-            watermark, seen, reset = None, {}, True
-        if watermark is None:
-            recorded_bytes = 0
-        since = (
-            now - timedelta(seconds=request.window_seconds)
-            if watermark is None
-            else watermark - timedelta(seconds=request.overlap_seconds)
-        )
+            state, reset = _MirrorState(), True
+        if state.watermark is None:
+            state.mirror_bytes = 0
+        elif state.legacy and mirror.exists():
+            state.seen.update(_held_digests(mirror, now))
+        overlap = timedelta(seconds=request.overlap_seconds)
+        marker = _retry_by_stamp_marker(request.state_path)
+        by_stamp = state.arrived is not None and marker.exists()
+        arrived_since: datetime | None = None
+        since = now - timedelta(seconds=request.window_seconds)
+        if state.watermark is not None:
+            since = min(since, state.watermark - overlap)
+        if by_stamp:
+            assert state.watermark is not None
+            since = state.watermark - overlap
+        else:
+            if state.arrived is not None:
+                arrived_since = state.arrived - overlap
+            since = state.pass_since or since
+            state.pass_started = state.pass_started or now
+        watermark = state.watermark
 
         appended = 0
         cursor: str | None = None
@@ -115,9 +175,15 @@ class HandlerWorkLedgerHostMirror:
             started = time.monotonic()
             page_reads += 1
             try:
+                optional: dict[str, Any] = (
+                    {} if arrived_since is None else {"arrived_since": arrived_since}
+                )
                 if bound is None:
                     page = self._reader.read_rows(
-                        since=since, cursor=cursor, page_size=request.page_size
+                        since=since,
+                        cursor=cursor,
+                        page_size=request.page_size,
+                        **optional,
                     )
                 else:
                     left, bound = bound, None
@@ -126,6 +192,7 @@ class HandlerWorkLedgerHostMirror:
                         cursor=cursor,
                         page_size=request.page_size,
                         timeout_seconds=left,
+                        **optional,
                     )
             except LedgerReadError as exc:
                 slowest = max(slowest, time.monotonic() - started)
@@ -156,25 +223,37 @@ class HandlerWorkLedgerHostMirror:
                     row
                     for row in page.rows
                     # A row the snapshot read took as a line alone is held by its digest.
-                    if row.row_id not in seen and row_digest(row.raw_row) not in seen
+                    if row.row_id not in state.seen
+                    and row_digest(row.raw_row) not in state.seen
+                    and row_digest(row.raw_row.split("\n", 1)[0]) not in state.seen
                 ),
                 key=lambda row: row.row_ts,
             )
             # Each page is appended and recorded before the next is read, so a tick the run limit ends
             # keeps the pages it finished and the next one resumes from them.
-            recorded_bytes = self._append(mirror, fresh, recorded_bytes)
+            state.mirror_bytes = self._append(mirror, fresh, state.mirror_bytes)
             appended += len(fresh)
+            state.seen.update({row.row_id: (row.row_ts, now) for row in fresh})
             if fresh:
                 watermark = max(watermark or fresh[-1].row_ts, fresh[-1].row_ts)
-                floor = watermark - timedelta(seconds=request.overlap_seconds)
-                seen = {rid: ts for rid, ts in seen.items() if ts >= floor}
-                seen.update(
-                    {row.row_id: row.row_ts for row in fresh if row.row_ts >= floor}
-                )
-                self._store_state(request.state_path, watermark, seen, recorded_bytes)
+                state.watermark = watermark
             cursor = page.next_cursor
+            if not by_stamp:
+                if cursor is None:
+                    # Complete: every row that had arrived when this read began is held.
+                    state.arrived = state.pass_started
+                    state.pass_since = state.pass_started = None
+                elif page.rows:
+                    state.pass_since = max(row.row_ts for row in page.rows)
+            self._store_state(request.state_path, state, request.overlap_seconds)
             if cursor is None:
                 break
+
+        if failed and arrived_since is not None:
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.touch()
+        elif not failed:
+            marker.unlink(missing_ok=True)
 
         lag = (
             int((record_newest - watermark).total_seconds())
@@ -194,6 +273,8 @@ class HandlerWorkLedgerHostMirror:
                     f"a timed-out read was asked again {reread} time(s); {read_note}"
                 )
             detail = f"{detail}; {read_note}" if detail else read_note
+        if by_stamp:
+            detail = f"{detail}; read by row stamp because the last arrival read failed"
         return ModelHostMirrorResult(
             status=status,
             rows_appended=appended,
@@ -220,33 +301,69 @@ class HandlerWorkLedgerHostMirror:
             return held.tell()
 
     @staticmethod
-    def _load_state(path: Path) -> tuple[datetime | None, dict[str, datetime], int]:
-        try:
-            state = json.loads(path.read_text(encoding="utf-8"))
-            return (
-                datetime.fromisoformat(state["watermark"]),
-                {rid: datetime.fromisoformat(ts) for rid, ts in state["seen"].items()},
-                int(state["mirror_bytes"]),
-            )
-        except (OSError, ValueError, KeyError, TypeError):
-            return None, {}, 0
+    def reads_a_window(state_path: Path) -> bool:
+        """True when the next tick has no arrival mark, so it reads the window and writes only lines."""
+        return HandlerWorkLedgerHostMirror._load_state(state_path).arrived is None
 
     @staticmethod
-    def _store_state(
-        path: Path,
-        watermark: datetime | None,
-        seen: dict[str, datetime],
-        mirror_bytes: int,
-    ) -> None:
-        if watermark is None:
+    def _load_state(path: Path) -> _MirrorState:
+        def stamp(value: str | None) -> datetime | None:
+            return None if value is None else datetime.fromisoformat(value)
+
+        try:
+            held = json.loads(path.read_text(encoding="utf-8"))
+            legacy = "arrived" not in held
+            watermark = datetime.fromisoformat(held["watermark"])
+            seen: dict[str, tuple[datetime, datetime]] = {}
+            for rid, value in held["seen"].items():
+                row_ts, appended = (value, held["watermark"]) if legacy else value
+                seen[rid] = (
+                    datetime.fromisoformat(row_ts),
+                    datetime.fromisoformat(appended),
+                )
+            return _MirrorState(
+                watermark=watermark,
+                seen=seen,
+                mirror_bytes=int(held["mirror_bytes"]),
+                arrived=stamp(held.get("arrived")),
+                pass_since=stamp(held.get("pass_since")),
+                pass_started=stamp(held.get("pass_started")),
+                legacy=legacy,
+            )
+        except (OSError, ValueError, KeyError, TypeError):
+            return _MirrorState()
+
+    @staticmethod
+    def _store_state(path: Path, state: _MirrorState, overlap_seconds: int) -> None:
+        if state.watermark is None:
             return
+        if state.arrived is not None:
+            # A row can be read again while it is inside the overlap: by its stamp, or because it arrived
+            # inside the arrival overlap, which it did if it was appended within twice that of the mark.
+            stamp_floor = state.watermark - timedelta(seconds=overlap_seconds)
+            arrival_floor = state.arrived - timedelta(seconds=2 * overlap_seconds)
+            state.seen = {
+                rid: (row_ts, appended)
+                for rid, (row_ts, appended) in state.seen.items()
+                if row_ts >= stamp_floor or appended >= arrival_floor
+            }
+
+        def text(value: datetime | None) -> str | None:
+            return None if value is None else value.isoformat()
+
         _atomic_write(
             path,
             json.dumps(
                 {
-                    "watermark": watermark.isoformat(),
-                    "seen": {rid: ts.isoformat() for rid, ts in seen.items()},
-                    "mirror_bytes": mirror_bytes,
+                    "watermark": state.watermark.isoformat(),
+                    "seen": {
+                        rid: [row_ts.isoformat(), appended.isoformat()]
+                        for rid, (row_ts, appended) in state.seen.items()
+                    },
+                    "mirror_bytes": state.mirror_bytes,
+                    "arrived": text(state.arrived),
+                    "pass_since": text(state.pass_since),
+                    "pass_started": text(state.pass_started),
                 }
             ),
         )

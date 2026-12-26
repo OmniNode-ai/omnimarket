@@ -66,6 +66,7 @@ class TimedReader:
         cursor: str | None,
         page_size: int,
         timeout_seconds: float | None = None,
+        arrived_since: datetime | None = None,
     ) -> ModelLedgerRowsPage:
         seconds, row = self.script.pop(0)
         self.bounds.append(timeout_seconds)

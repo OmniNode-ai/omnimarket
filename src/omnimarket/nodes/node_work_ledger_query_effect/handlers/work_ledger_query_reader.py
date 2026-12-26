@@ -187,6 +187,27 @@ class ProtocolWorkLedgerAppendedRowReader(Protocol):
 
 
 @runtime_checkable
+class ProtocolWorkLedgerArrivalRowReader(Protocol):
+    """Read only the rows of a window that reached the database at or after ``arrived_since`` (OMN-28310).
+
+    The same narrowing and row order as ``read_rows_matching``. A row's arrival is the database's own
+    insertion time, which a later replay of the row does not move; a row stored before that time was
+    kept has none and is never returned.
+    """
+
+    def read_rows_arrived_since(
+        self,
+        *,
+        arrived_since: datetime,
+        since: datetime | None,
+        until: datetime,
+        kinds: tuple[str, ...],
+        contains: str | None,
+        term: str | None = None,
+    ) -> tuple[ModelWorkLedgerRowRecord, ...]: ...
+
+
+@runtime_checkable
 class ProtocolWorkLedgerNewestRowReader(Protocol):
     """Read only the newest ``limit`` rows of a window, in the window's row order (OMN-27234).
 
@@ -736,10 +757,32 @@ class PostgresWorkLedgerQueryReader:
             term=term,
         )
 
+    def read_rows_arrived_since(
+        self,
+        *,
+        arrived_since: datetime,
+        since: datetime | None,
+        until: datetime,
+        kinds: tuple[str, ...],
+        contains: str | None,
+        term: str | None = None,
+    ) -> tuple[ModelWorkLedgerRowRecord, ...]:
+        """The narrowed window's rows inserted at or after ``arrived_since``."""
+        return self._read_narrowed(
+            after=None,
+            arrived_since=arrived_since,
+            since=since,
+            until=until,
+            kinds=kinds,
+            contains=contains,
+            term=term,
+        )
+
     def _read_narrowed(
         self,
         *,
         after: datetime | None,
+        arrived_since: datetime | None = None,
         since: datetime | None,
         until: datetime,
         kinds: tuple[str, ...],
@@ -754,6 +797,9 @@ class PostgresWorkLedgerQueryReader:
         if after is not None:
             clauses.append("projected_at >= %s")
             params.append(after)
+        if arrived_since is not None:
+            clauses.append("ingested_at >= %s")
+            params.append(arrived_since)
         if kinds:
             clauses.append("row_type = ANY(%s)")
             params.append(list(kinds))

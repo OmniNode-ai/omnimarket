@@ -42,7 +42,9 @@ class ProtocolLedgerRowsReader(Protocol):
         cursor: str | None,
         page_size: int,
         timeout_seconds: float | None = None,
+        arrived_since: datetime | None = None,
     ) -> ModelLedgerRowsPage:
-        """One page of rows from ``since``, oldest first; raises LedgerReadError on any failure,
-        LedgerReadTimeoutError when the read was not answered in time."""
+        """One page of rows stamped from ``since``, oldest first; with ``arrived_since``, only the rows that reached
+        the record at or after it. Raises LedgerReadError on any failure, LedgerReadTimeoutError when the read was
+        not answered in time."""
         ...

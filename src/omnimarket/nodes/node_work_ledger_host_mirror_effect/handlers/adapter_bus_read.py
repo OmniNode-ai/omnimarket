@@ -68,6 +68,7 @@ class BusLedgerRowsReader:
         cursor: str | None,
         page_size: int,
         timeout_seconds: float | None = None,
+        arrived_since: datetime | None = None,
     ) -> ModelLedgerRowsPage:
         if self._snapshot_page_size is not None:
             try:
@@ -76,6 +77,7 @@ class BusLedgerRowsReader:
                     cursor=cursor,
                     page_size=self._snapshot_page_size,
                     timeout_seconds=timeout_seconds,
+                    arrived_since=arrived_since,
                     lines_only=True,
                 )
             except _LinesUnusableError:
@@ -86,6 +88,7 @@ class BusLedgerRowsReader:
             cursor=cursor,
             page_size=page_size,
             timeout_seconds=timeout_seconds,
+            arrived_since=arrived_since,
             lines_only=False,
         )
 
@@ -96,6 +99,7 @@ class BusLedgerRowsReader:
         cursor: str | None,
         page_size: int,
         timeout_seconds: float | None,
+        arrived_since: datetime | None,
         lines_only: bool,
     ) -> ModelLedgerRowsPage:
         request: dict[str, object] = {
@@ -104,6 +108,9 @@ class BusLedgerRowsReader:
             "since": since.astimezone(UTC).strftime(_STAMP),
             "page_size": page_size,
         }
+        if arrived_since is not None:
+            # The full stamp: the read node compares it with the database's own insertion time.
+            request["arrived_since"] = arrived_since.astimezone(UTC).isoformat()
         if lines_only:
             request["lines_only"] = True
         if self._kinds:

@@ -195,7 +195,12 @@ class FakeReader:
         self.fail = False
 
     def read_rows(
-        self, *, since: datetime, cursor: str | None, page_size: int
+        self,
+        *,
+        since: datetime,
+        cursor: str | None,
+        page_size: int,
+        arrived_since: datetime | None = None,
     ) -> ModelLedgerRowsPage:
         self.calls.append((since, cursor))
         if self.fail:
@@ -326,7 +331,12 @@ def test_error_a_read_that_fails_after_a_page_keeps_that_page_and_resumes(
 ) -> None:
     class FailsOnSecondPage(FakeReader):
         def read_rows(
-            self, *, since: datetime, cursor: str | None, page_size: int
+            self,
+            *,
+            since: datetime,
+            cursor: str | None,
+            page_size: int,
+            arrived_since: datetime | None = None,
         ) -> ModelLedgerRowsPage:
             if cursor is not None:
                 raise LedgerReadError("run limit ended the second read")

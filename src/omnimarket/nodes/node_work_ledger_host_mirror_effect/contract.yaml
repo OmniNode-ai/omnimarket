@@ -29,7 +29,8 @@ contract_version: {major: 0, minor: 1, patch: 0}
 node_version: "0.1.0"
 description: >
   Appends the rows of the ledger of record that a lab host has not seen to the host's ledger mirror file, read
-  over the bus from the work ledger read node, resuming from a watermark and dropping a row by row id. A tick
+  over the bus from the work ledger read node, resuming on the order rows reached the record (not on their
+  stamps) and dropping a row by row id. A tick
   with no watermark asks a timed-out read again, a bounded number of times. A failed
   read changes nothing; a tick that died between the append and the state write is cut back to the recorded
   length. The receipt carries the mirror's lag behind the record.
