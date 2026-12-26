@@ -67,6 +67,9 @@ event_bus:
   # One recorded run of one lab check, published by the record-run verb on a lab host and read by the closer.
   publish_topics:
     - onex.evt.omnimarket.lab-check-run-recorded.v1
+# The closer reads this topic itself when it runs as a command, so no contract subscribes to it.
+externally_consumed_topics:
+  - onex.evt.omnimarket.lab-check-run-recorded.v1
 # The node subscribes to no topic: the closer and its record-run verb are run as commands.
 lab_proof_surface:
   runs_by: command
