@@ -3940,6 +3940,9 @@ units:
     tick_no_sync: true
     # The landing controller tick and every fix worker it starts run inside this unit's cgroup and must outlive a restart
     # of the unit: with the default KillMode=control-group systemd SIGTERMs every process left in the cgroup (OMN-24448).
+    # The hand-written start guard ran uv sync into the live environment before each start. The worker now builds the
+    # environment of the present lock itself, and on a read-only environment that sync would stop the unit (OMN-28506).
+    retired_drop_ins: [one-sync-before-start.conf]
     kill_mode: process
     interpreter_candidates:
       - /usr/bin/python3.12

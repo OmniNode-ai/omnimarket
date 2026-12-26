@@ -6,7 +6,8 @@ One persistent unit serves every task queue the ``worker`` block of this node's 
 primary, ``worker.module``) and each ``worker.also_serves`` entry (the reader, the closer and the prune workflow). Each is
 started as a child, ``python -m <module> <args>`` run with the interpreter at the real path of the environment of the
 checkout the unit names in ``$<worker.project_environment>`` (``<checkout>/.venv``, resolved once at start, never
-``uv run``), so a switch of ``.venv`` while the worker runs changes nothing for its children; against the address in the contract
+``uv run``), after building and switching to the environment of the present lock (the former one is kept when that
+build fails), so a switch of ``.venv`` while the worker runs changes nothing for its children; against the address in the contract
 (``ONEX_TEMPORAL_ADDRESS`` and ``ONEX_TEMPORAL_NAMESPACE`` override it). When any child ends, the others are ended and
 this process exits non-zero, so the unit's ``Restart=on-failure`` starts every queue again; a worker that cannot reach the
 server ends the same way. One exit is not a failure of the unit: a child that ends with ``EXIT_UNCONFIGURED`` (78, its
@@ -122,6 +123,7 @@ def worker_settings() -> dict[str, Any]:
         "unconfigured_served_after_s",
         "revision_poll_s",
         "revision_git_timeout_s",
+        "environment_build_timeout_s",
     ):
         if not str(settings.get(key, "")).strip():
             raise ValueError(f"the worker block of {CONTRACT.name} lacks {key}")
@@ -164,6 +166,37 @@ def environment_root(project: Path) -> Path:
     if not (root / "bin" / "python").exists():
         raise ValueError(f"{project} has no environment: {root}/bin/python is missing")
     return root
+
+
+BUILDER = "omnimarket.nodes.node_host_installer_registry_units.runtime_environment_before_start"
+
+
+def environment_before_start(project: Path, timeout_s: float) -> None:
+    """Build and switch to the environment of the present lock; on any failure the former one stays and is named.
+
+    The builder runs as its own process, so this node imports nothing of the installer's. A project with no lock has
+    nothing to build.
+    """
+    if not (project / "uv.lock").is_file():
+        return
+    command = [
+        sys.executable,
+        "-m",
+        BUILDER,
+        "--project",
+        str(project),
+        "--python",
+        str(getattr(sys, "_base_executable", sys.executable)),
+    ]
+    try:
+        done = subprocess.run(
+            command, capture_output=True, text=True, check=False, timeout=timeout_s
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        _say({"environment_kept": f"{type(error).__name__}: {error}"})
+        return
+    if done.returncode:
+        _say({"environment_kept": (done.stdout + done.stderr).strip()[-3000:]})
 
 
 def child_environment(environment: Path, environ: dict[str, str]) -> dict[str, str]:
@@ -321,7 +354,8 @@ def revision_watch(
         request.model_copy(
             update={
                 "loaded_revision": start.revision,
-                "loaded_files": start.loaded_files,
+                # A move of the lock alone imports no changed file; the restart is what builds its environment.
+                "loaded_files": start.loaded_files | {"uv.lock", "pyproject.toml"},
             }
         ),
         poll_s,
@@ -473,9 +507,13 @@ def main(argv: list[str] | None = None) -> int:
             )
             return EXIT_UNKNOWN_QUEUE
     project = worker_project(settings)
-    environment = (
-        (project / ".venv").resolve() if args.probe else environment_root(project)
-    )
+    if args.probe:
+        environment = (project / ".venv").resolve()
+    else:
+        environment_before_start(
+            project, float(settings["environment_build_timeout_s"])
+        )
+        environment = environment_root(project)
     commands, skipped = worker_commands(
         settings, project, environment, args.registry_root, selected
     )

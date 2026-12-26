@@ -1897,16 +1897,31 @@ class HandlerRegistryUnits:
             path: (path.read_bytes() if path.exists() else None)
             for path in (service_path, timer_path)
         }
+        drop_ins = {
+            f"drop_in_{name}": unit_dir / f"{label}.service.d" / name
+            for name in unit.get("retired_drop_ins") or []
+        }
+        for path in drop_ins.values():
+            if path.is_file():
+                previous[path] = path.read_bytes()
         changed = (
             previous[service_path] != service.encode()
             or previous[timer_path] != timer.encode()
+            or any(path.is_file() for path in drop_ins.values())
         )
         if changed:
             keep_previous(
                 state,
                 request.unit,
-                {"service": service_path, "timer": timer_path, "record": record},
+                {
+                    "service": service_path,
+                    "timer": timer_path,
+                    "record": record,
+                    **drop_ins,
+                },
             )
+        for path in drop_ins.values():
+            path.unlink(missing_ok=True)
         for path, body in ((service_path, service), (timer_path, timer)):
             staged = path.with_name(f".{path.name}.staged")
             staged.write_text(body, encoding="utf-8")
