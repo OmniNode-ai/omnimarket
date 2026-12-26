@@ -3,7 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-19513"
 title: "Hook capture crosses the emit seam raw: no redaction and no hashing for hook.event and content.captured"
 summary: "Operator RULING 2026-10-15T04:24:42Z: captured content goes on the bus raw. The emit registry routes hook.event and content.captured with passthrough instead of redact_capture, and the claude_hook_events projection's wire model accepts a content reference that carries the raw value (field, value, length, content_record_id) and refuses the former digest shape. The projection's table schema is unchanged; storing text columns is a follow-up."
-delivers: ["AC17"]
+delivers: ["AC17", "AC99"]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched:
@@ -89,6 +89,8 @@ requirements:
     acceptance:
       - id: "AC17"
         statement: "AC17: the silent-failure alarm attributes a lab host's hook events by a declared machine name, so a host reached by address alone reads quiet only when it is silent -- falsifier: a focused test with an address-only host declaration and fresh rows from that machine still raises a quiet-host episode"
+      - id: "AC99"
+        statement: "AC99: isolated: the silent-failure alarm reads a host declared by address alone as quiet only when it is silent, using the declared machine name -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_host_names_from_settings_store_omn19513.py -q fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: "tests"
     description: "AC1 and AC2: registry passthrough and the raw-value wire model, plus the projection and emit-effect suites over the converted fixtures."
@@ -311,7 +313,15 @@ dod_evidence:
           print("OMN19513-HOSTNAMES-SETTING-OK")
           PROBE
         cwd: "${OMNI_HOME}/omnimarket"
-    binds_ac: ["AC17"]
+    binds_ac: ["AC17", "AC99"]
     ac_bindings:
       - label: "AC17"
         criterion_hash: "94831fc706faf422b3d8dcae4bb5716f02e2377eaec8b9ac626c693e7e4f1169"
+        proposed_by: "lane=writer-of-commit-9950077c4c"
+        accepted_by: "lane=q-accept9133names-1118"
+        accepted_at: "2026-12-26T12:56:24Z"
+      - label: "AC99"
+        criterion_hash: "3ee64fe4538ab623a06567089f73f082f59d707416816dd98deaccc0dafbbebf"
+        proposed_by: "lane=writer-of-commit-9950077c4c"
+        accepted_by: "lane=q-accept9133names-1118"
+        accepted_at: "2026-12-26T12:56:24Z"
