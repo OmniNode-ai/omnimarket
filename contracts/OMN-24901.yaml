@@ -14,6 +14,14 @@ delivers:
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn24901-ac12-slow-closing-process:
+    - label: AC12
+      criterion_hash: "f650e6dca7bbdbba0aaf715ca115bef84bd5eeee77d9299e6326bfdebefa167b"
+      proposed_by: "lane=q-budgetclock24901-1840"
+      accepted_by: "lane=accept4-2005"
+      accepted_at: "2026-12-26T21:41:16Z"
 requirements:
 - id: req-omn24901-skip-gone-env
   statement: A transient failed unit with a gone environment file is a typed skip the tick's report carries, and every other missing required environment file still fails the snapshot.
