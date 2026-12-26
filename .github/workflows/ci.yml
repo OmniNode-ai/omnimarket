@@ -788,6 +788,9 @@ jobs:
       # frozen under a sha256 hash. SYNC with pre-commit hook 'delegation-routing-overlay-bars'.
       - name: Routing overlay bars gate (OMN-22976)
         run: uv run pytest src/omnimarket/nodes/node_delegation_routing_overlay_check_compute -q -n 0 -p no:randomly --no-cov
+      # OMN-27996: the friction rollup tick's paged ledger read, over the recorded answer under the node's own tests.
+      - name: Friction rollup ledger read paging (OMN-27996)
+        run: uv run pytest src/omnimarket/nodes/node_friction_rollup_tick_effect -q -n 0 -p no:randomly --no-cov
       # OMN-24005: a topic use this change adds to a node contract needs a declared broker grant. SYNC with pre-commit hook
       # 'broker-acl-coverage-gate'. The tests that hold the check (the added use refuses, the unchanged tree passes) run here first.
       - name: Broker permission coverage gate (OMN-24005)

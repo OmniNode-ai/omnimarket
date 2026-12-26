@@ -66,7 +66,6 @@ def _settings(**changes: object) -> ModelFrictionRollupTickSettings:
     return load_settings(DEFAULT_OVERLAY).model_copy(
         update={
             "ledger_reads": load_settings(DEFAULT_OVERLAY).ledger_reads[:1],
-            "ledger_max_pages": 200,
             **changes,
         }
     )
