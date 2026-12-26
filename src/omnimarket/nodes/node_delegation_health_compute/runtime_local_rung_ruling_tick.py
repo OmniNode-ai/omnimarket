@@ -8,7 +8,8 @@ rungs; this tick is what runs it. It reads the routing overlay's local endpoints
 when the first ordinary local rung names another model, appends one STATUS row whose ``actor=`` is the tick's own unit.
 
 Exit codes: 0 the local rung names the ruled model; 1 it does not (the row is appended and the unit shows failed);
-2 the routing overlay names no local rung or the ruled model is empty, so nothing can be judged (never read as OK).
+2 the routing overlay names no local rung or the ruled model is empty, so nothing can be judged (never read as OK);
+stderr, which the unit appends to its error log, names the unread input, and the store read's exception when it raised.
 The evidence file ``<state-dir>/last-run.json`` is written for every code.
 """
 
@@ -61,14 +62,28 @@ ACTOR = "timer:onex-local-rung-ruling"
 ROW_TICKET = "OMN-26905"
 CELL_SEPARATOR = " | "
 LANE = "local-rung-ruling-tick"
+#: The two inputs the tick judges, as its stderr and evidence name them when one cannot be read.
+RULED_MODEL_INPUT = (
+    f"ruled local model (settings store overlay {RULED_MODEL_OVERLAY_ID}, "
+    "key required_local_model)"
+)
+ROUTING_INPUT = "local rung (delegation routing overlay, local_endpoints backends)"
 ROW_NAMESPACE = uuid.UUID("6f1c1e0e-5b3a-5d0e-9d6a-26905a0c1e01")
+
+
+def _say_unread(detail: str) -> None:
+    """One line on stderr naming the input the tick could not read."""
+    sys.stderr.write(
+        f"local rung ruling tick: unread input: {' '.join(detail.split())}\n"
+    )
 
 
 def read_ruled_model() -> str:
     """The ruled local model the settings store's document names; empty when the store holds none (read as UNREADABLE)."""
     try:
         document = read_overlay(RULED_MODEL_OVERLAY_ID).document
-    except Exception:
+    except Exception as exc:
+        _say_unread(f"{RULED_MODEL_INPUT}: {type(exc).__name__}: {exc}")
         return ""
     return str(document.get("required_local_model") or "")
 
@@ -154,10 +169,10 @@ def run_tick(
     row: str | None = None
     if not ruled_model.strip():
         code, reading["verdict"] = EXIT_UNREADABLE, "UNREADABLE"
-        reading["reason"] = "the settings store names no ruled local model"
+        reading["reason"] = f"no value read for the {RULED_MODEL_INPUT}"
     elif not local_rungs(overlay):
         code, reading["verdict"] = EXIT_UNREADABLE, "UNREADABLE"
-        reading["reason"] = "the routing overlay declares no local rung"
+        reading["reason"] = f"no value read for the {ROUTING_INPUT}"
     else:
         verdict = judge(overlay, ruled_model, now)
         reading["verdict"] = verdict.verdict.value
@@ -169,6 +184,8 @@ def run_tick(
             else EXIT_WRONG_MODEL
         )
     reading["exit_code"] = code
+    if code == EXIT_UNREADABLE:
+        _say_unread(str(reading["reason"]))
     if row is not None:
         append(row)
         reading["row"] = row
