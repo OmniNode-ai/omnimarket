@@ -167,6 +167,7 @@ def test_a_finished_pushed_run_keeps_its_results_and_drops_copy_and_snapshot(
         "run.rc",
         "trimmed.json",
     ]
+    assert (ctx / "trimmed.json").stat().st_mode & 0o077 == 0
     record = json.loads((ctx / "trimmed.json").read_text())
     assert record["head"] == head
     assert record["consent"] == CONSENT

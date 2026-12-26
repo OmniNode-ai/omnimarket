@@ -11,7 +11,7 @@ import re
 import stat
 import subprocess
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -201,7 +201,7 @@ def _copy_guard(copy: Path, seconds: float) -> tuple[str | None, dict[str, str]]
 def _write_record(path: Path, text: str) -> None:
     """Write the trim record, refusing (OSError) a symbolic or hard link, so nothing outside the run is written."""
     flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW
-    with os.fdopen(os.open(path, flags, 0o644), "w", encoding="utf-8") as record:
+    with os.fdopen(os.open(path, flags, 0o600), "w", encoding="utf-8") as record:
         # Truncate only after the check: another name of the same file may be outside the run.
         if os.fstat(record.fileno()).st_nlink > 1:
             raise OSError(errno.EMLINK, "trim record has another name", str(path))
@@ -258,31 +258,32 @@ def _judge(
 _HELD_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
-def _open_chain(folder: Path) -> list[int]:
+@contextmanager
+def _open_chain(folder: Path) -> Iterator[list[int]]:
     """A handle on every folder from the filesystem root down to ``folder``, none opened through a link (OSError)."""
-    held = [os.open(folder.anchor, _HELD_FLAGS)]
-    try:
-        for part in folder.parts[1:]:
-            held.append(os.open(part, _HELD_FLAGS, dir_fd=held[-1]))
-    except OSError:
-        for fd in held:
+    if folder.parent == folder:
+        fd = os.open(folder, _HELD_FLAGS)
+        try:
+            yield [fd]
+        finally:
             os.close(fd)
-        raise
-    return held
+        return
+    with _open_chain(folder.parent) as above:
+        fd = os.open(folder.name, _HELD_FLAGS, dir_fd=above[-1])
+        try:
+            yield [*above, fd]
+        finally:
+            os.close(fd)
 
 
 @contextmanager
 def _pinned(folders: list[Path]) -> Iterator[dict[Path, list[int]]]:
     """Hold the whole path of each folder; a later swap of any name on it cannot move what the handles reach."""
-    chains: dict[Path, list[int]] = {}
-    try:
-        for folder in folders:
-            chains[folder] = _open_chain(folder.absolute())
-        yield chains
-    finally:
-        for chain in chains.values():
-            for fd in chain:
-                os.close(fd)
+    with ExitStack() as opened:
+        yield {
+            folder: opened.enter_context(_open_chain(folder.absolute()))
+            for folder in folders
+        }
 
 
 def _held(chain: list[int]) -> Path:
