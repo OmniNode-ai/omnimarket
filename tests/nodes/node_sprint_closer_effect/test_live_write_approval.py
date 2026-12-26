@@ -139,6 +139,7 @@ def test_live_write_needs_named_approval_and_writes_for_the_named_ticket(
         (approving("OMN-2"), TICKET, "approval_names_another_ticket"),
         (approving("OMN-1234"), "OMN-123", "approval_only_contains_the_number"),
         (approving("OMN-123"), "OMN-1234", "approval_names_another_ticket"),
+        (approving("OMN-1234"), "OMN-12345", "approval_names_another_ticket"),
         (approving("123"), TICKET, "approval_only_contains_the_number"),
         (approving("omn-123"), TICKET, "approval_only_contains_the_number"),
         (
@@ -153,6 +154,7 @@ def test_live_write_needs_named_approval_and_writes_for_the_named_ticket(
         "another-ticket",
         "longer-number",
         "shorter-number",
+        "five-digits-beside-four",
         "bare-number",
         "other-letter-case",
         "inside-text",
@@ -224,6 +226,26 @@ def test_approval_is_read_at_the_write_and_one_withdrawn_while_judging_stops_it(
     outcome = run(tracker, tmp_path, closeout=JudgedThen(store.withdraw))
     assert_untouched(tracker, outcome, "no_approval")
     assert store.reads == [RECORD]
+
+
+def test_approval_is_read_at_the_write_and_a_refused_done_keeps_the_stored_verdict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = approving(TICKET)
+    declare(monkeypatch, store)
+    stored: dict[str, object] = {TICKET: "the earlier verdict"}
+
+    class Stored(JudgedThen):
+        def record(self, ticket_id: str, verdict: object) -> Any:
+            previous = stored[ticket_id]
+            stored[ticket_id] = verdict
+            return previous
+
+    tracker = Linear(one_criterion())
+    outcome = run(tracker, tmp_path, closeout=Stored(store.withdraw))
+    assert_untouched(tracker, outcome, "no_approval")
+    # No Done was sent, so no new verdict may stand behind one.
+    assert stored == {TICKET: "the earlier verdict"}
 
 
 def test_approval_is_read_at_the_write_and_again_before_the_comment(
