@@ -101,6 +101,18 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_recorded_lab_run.py -q --no-cov
       -n 0 -p no:randomly -k "starts_no_lab_check"
     cwd: .
+- id: dod-omn28442-second-reader-cases
+  description: The newest end decides, another repository's files do not count as merged, and one answered label does
+    not verify the check. No second worker has checked this item.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_recorded_lab_run.py -q --no-cov
+      -n 0 -p no:randomly -k "by_the_run_that_ended_last or by_no_other_repositorys_files or unless_every_label"
+    cwd: .
 - id: dod-omn28442-deploy-head-content
   description: 'Deploy-gate evidence, read from the pushed head on GitHub: the head carries the recorded-run decision.'
   source: manual

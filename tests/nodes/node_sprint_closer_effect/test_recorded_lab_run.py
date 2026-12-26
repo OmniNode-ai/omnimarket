@@ -1101,3 +1101,98 @@ def test_run_answers_or_names_why_not_by_the_merge_its_files_equal(
         now=NOW,
     )
     assert answer.reason == ("answered" if contained else "revision_lacks_change")
+
+
+def test_run_answers_or_names_why_not_by_the_run_that_ended_last() -> None:
+    failed = ModelRecordedCheckRun.model_validate(
+        _fields(
+            started_at=NOW - timedelta(seconds=100),
+            ended_at=NOW - timedelta(seconds=10),
+            exit_code=1,
+        )
+    )
+    passed = ModelRecordedCheckRun.model_validate(
+        _fields(
+            started_at=NOW - timedelta(seconds=60),
+            ended_at=NOW - timedelta(seconds=30),
+            exit_code=0,
+        )
+    )
+    answers = _answers((failed, passed))
+    assert len(answers) == 1
+    assert answers[0].reason is EnumRecordedRunReason.NONZERO_EXIT
+
+
+def test_run_answers_or_names_why_not_by_no_other_repositorys_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _git(tmp_path, "init", "-b", "dev")
+    _git(tmp_path, "config", "user.email", "test@example.com")
+    _git(tmp_path, "config", "user.name", "Test")
+    _commit(tmp_path, "1", "base")
+    _git(tmp_path, "checkout", "-b", "change")
+    change_head = _commit(tmp_path, "2", "change")
+    _git(tmp_path, "checkout", "dev")
+    merge = _commit(tmp_path, "2", "squash merge")
+    _git(tmp_path, "update-ref", "refs/remotes/origin/dev", merge)
+    monkeypatch.setattr(lab_reading, "clone_path", _returns(tmp_path))
+    overlay = SimpleNamespace(
+        pr_repositories=(SimpleNamespace(name="omnimarket", default_branch="dev"),)
+    )
+    states = lab_reading.merged_states_of(
+        [("omnimarket", change_head)],
+        (CHANGE.model_copy(update={"repository": "omnibase_infra", "commit": merge}),),
+        tmp_path,
+        overlay,
+    )
+    assert len(states) == 1
+    assert states[0].merged is False
+
+
+def test_run_answers_or_names_why_not_in_the_counts_unless_every_label_is_answered() -> (
+    None
+):
+    state = {
+        "checks": [{"evidence_id": "dod-proof", "status": "skipped"}],
+        "verified_count": 0,
+        "skipped_count": 1,
+        "total_checks": 1,
+        "status": "failed",
+    }
+    answers = (
+        SimpleNamespace(
+            evidence_id="dod-proof", reason=EnumRecordedRunReason.ANSWERED, detail="d"
+        ),
+        SimpleNamespace(
+            evidence_id="dod-proof",
+            reason=EnumRecordedRunReason.NONZERO_EXIT,
+            detail="d",
+        ),
+    )
+    result = recorded.count_answered(state, answers)
+    assert result["checks"][0]["status"] == "skipped"
+    assert result["verified_count"] == 0
+
+
+def test_absent_record_is_not_a_failure_and_an_unread_topic_is_named(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken() -> None:
+        raise TimeoutError("bus")
+
+    fake = SimpleNamespace(recorded_runs=broken, closeout=None, overlay=None)
+    monkeypatch.setattr(
+        sources, "read_recorded_run_settings", _returns((SETTINGS, None))
+    )
+    answers = sources.LiveSprintCloserSources._recorded_facts(
+        fake, TICKET, (CHECK,), None
+    )
+    assert len(answers) >= 1
+    assert all(
+        answer.reason is EnumRecordedRunReason.RECORDS_UNREAD for answer in answers
+    )
+
+
+def test_age_limit_is_a_setting_with_no_value_of_its_own() -> None:
+    with pytest.raises(ValidationError, match="recorded_run_max_age_s"):
+        ModelRecordedRunSettings.model_validate({})
