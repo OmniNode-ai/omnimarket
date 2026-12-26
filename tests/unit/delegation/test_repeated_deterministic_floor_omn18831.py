@@ -17,6 +17,13 @@ from omnimarket.handlers.routing.delegation_backend_resolution import (
     ModelResolvedDelegationBackend,
 )
 from omnimarket.inference.task_class_authority import load_task_class_authority
+from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection import (
+    ModelDelegateSkillTerminalProjection,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_delegate_skill import (
+    ModelDelegateSkillRequest,
+    _response_from_result,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
     port_local_delegation_dispatch as port_mod,
 )
@@ -53,6 +60,9 @@ from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decis
 from omnimarket.nodes.node_llm_delegation_call_effect import (
     ModelLlmDelegationCallRequest,
     ModelLlmDelegationCallResult,
+)
+from omnimarket.nodes.node_work_ledger_delegation_mirror import (
+    HandlerWorkLedgerDelegationMirror,
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("stub_provider_quota_reader")]
@@ -93,6 +103,7 @@ def _answer(
     cid: UUID,
     *,
     failed_rule: str | None = "compiles_without_errors",
+    also_failed: str | None = None,
     error: str = "MALFORMED: response does not compile as Python: invalid decimal literal",
     finish_reason: EnumProviderFinishReason = EnumProviderFinishReason.STOP,
     passed: bool = False,
@@ -128,14 +139,12 @@ def _answer(
         )
     )
     assert handler.workflows[cid].state is EnumDelegationState.INFERENCE_COMPLETED
-    evaluations = (
-        (
-            ModelQualityRuleEvaluation(
-                rule=failed_rule, enforcement="blocking", passed=False, detail=error
-            ),
+    evaluations = tuple(
+        ModelQualityRuleEvaluation(
+            rule=rule, enforcement="blocking", passed=False, detail=error
         )
-        if failed_rule is not None and not passed
-        else ()
+        for rule in (failed_rule, also_failed)
+        if rule is not None and not passed
     )
     if real_gate:
         result = delta(
@@ -200,6 +209,52 @@ def test_second_identical_floor_stops_and_names_class_after_state_roundtrip(
     assert len(attempts) == 2
     assert attempts[-1].acceptance_decision == "terminate"
     assert attempts[-1].acceptance_reason == "deterministic_floor_failed"
+
+
+def test_mirror_names_failed_checks_of_the_floor_the_service_gives_back(
+    ladder: tuple[hw.HandlerDelegationWorkflow, UUID],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The service's own terminal, as the delegate skill reads it, names its rules in the record row (OMN-18925)."""
+    handler, cid = ladder
+    monkeypatch.setattr(
+        hw, "next_eligible_tier", lambda *_args, **_kwargs: "cheap_cloud"
+    )
+    first = _answer(handler, cid, also_failed="response_non_empty")
+    route = next(event for event in first if isinstance(event, ModelRoutingIntent))
+    second = _answer(
+        handler,
+        cid,
+        also_failed="response_non_empty",
+        tier=route.min_tier_name or "local",
+        model="other-model",
+    )
+    failed = next(event for event in second if isinstance(event, ModelDelegationFailed))
+
+    response = _response_from_result(
+        ModelDelegateSkillRequest(
+            prompt=_OPENING,
+            task_type="code_generation",
+            source="claude-code",
+            correlation_id=cid,
+        ),
+        {**failed.model_dump(mode="json"), "status": "failed"},
+        tenant_id=None,
+        queue_wait_ms=None,
+        execution_duration_ms=10,
+        budget_evidence=None,
+    )
+    terminal = ModelDelegateSkillTerminalProjection.from_payload(
+        {
+            "correlation_id": cid,
+            "task_type": "code_generation",
+            "status": "failed",
+            "quality_gates_failed": response.quality_gates_failed,
+        }
+    )
+    row = HandlerWorkLedgerDelegationMirror().handle(terminal).rows.split(" | ")
+
+    assert "failed_checks=compiles_without_errors,response_non_empty" in row
 
 
 @pytest.mark.parametrize(
