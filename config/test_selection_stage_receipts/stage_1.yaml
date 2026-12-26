@@ -26,3 +26,16 @@ measured:
   merge_narrowed_share: 0.166667
   test_seconds_per_merge: 9582.577092
   ci_minutes_per_pr: 36.548039
+# What the live pull request runs of seven days measured, narrowed against full (operation report_time_saved;
+# sample, run ids and window in the report). tests/ci/test_selection_time_saved_report.py holds each figure to it.
+# Test seconds are the selector's estimate from the durations file; CI minutes are a run's creation to last update.
+pull_request_runs:
+  report_path: config/test_selection_time_saved_report.json
+  narrowed_share: 0.207792
+  runs_sample_size: 154
+  narrowed_sample_size: 32
+  full_sample_size: 122
+  narrowed_test_seconds_per_run: 712.147338
+  full_test_seconds_per_run: 32735.931802
+  narrowed_ci_minutes_per_pr: 38.592708
+  full_ci_minutes_per_pr: 57.380328

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """In-memory twin of the repository gateway node, for the reads of the stage-savings report.
 
-Serves ``pr_heads``, ``workflow_runs`` and ``artifacts`` (list and bounded archive fetch) from what it holds;
+Serves ``pr_heads``, ``pr_text``, ``workflow_runs`` and ``artifacts`` (list and bounded archive fetch) from what it holds;
 any other operation is refused. ``unreachable`` stands for a gateway that gives no answer for everything, and
 ``unreachable_heads`` for one that gives none for the reads about those head commits.
 """
@@ -23,6 +23,7 @@ from omnimarket.models.model_github_gateway_io import (
     ModelGithubGatewayRequest,
     ModelPrHead,
     ModelPrHeadsResult,
+    ModelPrTextResult,
     ModelWorkflowRunsResult,
     ModelWorkflowRunSummary,
 )
@@ -79,6 +80,8 @@ class GatewayPrRecordsInMemory:
                 truncated=self.heads_truncated,
                 prs=sorted(self._prs, key=lambda pr: -pr.number),
             )
+        if request.operation is _Op.PR_TEXT:
+            return self._pr_text(request)
         if request.operation is _Op.WORKFLOW_RUNS:
             if request.head_sha in self.unreachable_heads:
                 raise GatewayReadError("no answer for this head commit")
@@ -93,6 +96,27 @@ class GatewayPrRecordsInMemory:
                 raise GatewayReadError("no answer for this run")
             return self._artifacts_of(request, request.run_id)
         raise GatewayReadError(f"operation {request.operation.value} not served")
+
+    def _pr_text(self, request: ModelGithubGatewayRequest) -> ModelPrTextResult:
+        found = next((pr for pr in self._prs if pr.number == request.pr_number), None)
+        if found is None or found.head_oid in self.unreachable_heads:
+            raise GatewayReadError("no answer for this pull request")
+        return ModelPrTextResult(
+            repo=request.repo,
+            pr_number=found.number,
+            title="t",
+            body="",
+            body_truncated=False,
+            state="closed",
+            is_draft=False,
+            merged=found.state == "MERGED",
+            author="a",
+            head_ref=found.head_ref or "branch",
+            head_sha=found.head_oid,
+            base_ref=found.base_ref or "dev",
+            total_count=0,
+            truncated=False,
+        )
 
     def _artifacts_of(
         self, request: ModelGithubGatewayRequest, run_id: int

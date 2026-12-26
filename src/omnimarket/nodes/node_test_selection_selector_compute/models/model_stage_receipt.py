@@ -38,6 +38,25 @@ class ModelMeasuredTargets(BaseModel):
     ci_minutes_per_pr: float | None = Field(default=None, ge=0)
 
 
+class ModelReceiptPullRequestRuns(BaseModel):
+    """What the committed narrowed-against-full report measured over live pull request runs, next to the stage.
+
+    Every field is required. tests/ci/test_selection_time_saved_report.py holds each one to the report.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    report_path: str = Field(min_length=1)
+    narrowed_share: float = Field(ge=0, le=1)
+    runs_sample_size: int = Field(ge=1)
+    narrowed_sample_size: int = Field(ge=1)
+    full_sample_size: int = Field(ge=1)
+    narrowed_test_seconds_per_run: float = Field(ge=0)
+    full_test_seconds_per_run: float = Field(ge=0)
+    narrowed_ci_minutes_per_pr: float = Field(ge=0)
+    full_ci_minutes_per_pr: float = Field(ge=0)
+
+
 class ModelReceiptComparison(BaseModel):
     """The comparison stage 1 was entered on: its recorded inputs by digest and its figures.
 
@@ -84,6 +103,7 @@ class ModelStageReceipt(BaseModel):
     #: clean_nights over the nights named, 0..1.
     clean_night_share: float = Field(default=0.0, ge=0, le=1)
     measured: ModelMeasuredTargets | None = None
+    pull_request_runs: ModelReceiptPullRequestRuns | None = None
 
     @model_validator(mode="after")
     def _baseline_carries_no_evidence(self) -> ModelStageReceipt:
@@ -92,6 +112,7 @@ class ModelStageReceipt(BaseModel):
             or self.comparison
             or self.entered_from_stage is not None
             or self.measured
+            or self.pull_request_runs
         ):
             raise ValueError(
                 "the stage 0 receipt is the baseline and holds no evidence"
