@@ -1154,6 +1154,11 @@ class HandlerRegistryUnits:
                 f"{unit['label']} declares kill_mode {unit['kill_mode']!r}; "
                 "launchd units do not support a kill mode, keep every process in the job's own care"
             )
+        if "planned_restart_exit_status" in unit:
+            raise ValueError(
+                f"{unit['label']} declares planned_restart_exit_status {unit['planned_restart_exit_status']!r}; "
+                "launchd units do not support planned_restart_exit_status, declare it on a systemd unit"
+            )
         if unit.get("exec_condition_active_unit"):
             raise ValueError(
                 f"{unit['label']} declares exec_condition_active_unit {unit['exec_condition_active_unit']!r}; "
@@ -1566,6 +1571,27 @@ class HandlerRegistryUnits:
         return f"\nCPUQuota={declared}%"
 
     @staticmethod
+    def planned_restart_exit_status(unit: dict[str, Any]) -> str:
+        """The SuccessExitStatus/RestartForceExitStatus lines for a ``simple`` unit declaring ``planned_restart_exit_status``, else nothing.
+
+        The declared exit code is a planned reload, not a failure: systemd treats it as success and restarts the unit.
+        0 is success already and 1 is the ordinary crash code, so only a plain int in 2..255 is accepted.
+        """
+        declared = unit.get("planned_restart_exit_status")
+        if declared is None:
+            return ""
+        if (
+            isinstance(declared, bool)
+            or not isinstance(declared, int)
+            or not 2 <= declared <= 255
+        ):
+            raise ValueError(
+                f"{unit['label']} declares planned_restart_exit_status {declared!r}; "
+                "planned_restart_exit_status must be a plain integer between 2 and 255"
+            )
+        return f"\nSuccessExitStatus={declared}\nRestartForceExitStatus={declared}"
+
+    @staticmethod
     def service_type(unit: dict[str, Any]) -> str:
         """The service type a systemd unit declares: ``oneshot`` (a timer-fired tick, the default) or ``simple``."""
         declared = str(unit.get("service_type") or "oneshot")
@@ -1583,12 +1609,18 @@ class HandlerRegistryUnits:
         units use between a timer start and the next. The timer stays: it starts the unit at load and after a clean exit.
         """
         declared = self.service_type(unit)
+        if "planned_restart_exit_status" in unit and declared != "simple":
+            raise ValueError(
+                f"{unit['label']} declares planned_restart_exit_status {unit['planned_restart_exit_status']!r}; "
+                "planned_restart_exit_status requires service_type simple"
+            )
         if declared == "oneshot":
             return "Type=oneshot"
         delay = int(unit["schedule"]["start_interval"])
         return (
             "# A long-running service: Type=simple, started again on failure; the timer starts it at load.\n"
             f"Type=simple\nRestart=on-failure\nRestartSec={delay}"
+            + self.planned_restart_exit_status(unit)
         )
 
     @staticmethod
