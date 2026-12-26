@@ -39,6 +39,9 @@ from omnimarket.nodes.node_dod_verify.services.dispatch_budget import (
     DispatchBudget,
     dispatch_budget,
 )
+from omnimarket.nodes.node_rsd_handover_check_effect.models.model_clause_faults import (
+    ModelClauseFaultRequest,
+)
 from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check import (
     EnumHandoverVerdict,
     ModelRsdHandoverCheckRequest,
@@ -52,6 +55,9 @@ from omnimarket.nodes.node_rsd_handover_check_effect.services.bounded_commands i
 from omnimarket.nodes.node_rsd_handover_check_effect.services.change_parts import (
     ChangeParts,
     Red,
+)
+from omnimarket.nodes.node_rsd_handover_check_effect.services.clause_faults import (
+    ClauseFaultReading,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.services.criteria_at_head import (
     check_criteria_at_head,
@@ -82,6 +88,7 @@ class HandlerRsdHandoverCheck:
         except Exception as exc:  # a checker that raised reached no verdict
             verdict = EnumHandoverVerdict.CANNOT_CHECK
             why = f"a checker raised {type(exc).__name__}: {exc}"
+        seconds = time.monotonic() - started
         return ModelRsdHandoverCheckResult(
             correlation_id=request.correlation_id,
             verdict=verdict,
@@ -89,7 +96,8 @@ class HandlerRsdHandoverCheck:
             why=" ".join(why.split()),
             tail=tail,
             notes=tuple(notes),
-            seconds=round(time.monotonic() - started),
+            seconds=round(seconds),
+            clause_report=_clause_report(request, seconds),
         )
 
     def _check(
@@ -140,7 +148,15 @@ class HandlerRsdHandoverCheck:
                 runner, base, request.checks, Path(scratch).resolve(), notes
             )
             settings = request.model_dump_json(
-                exclude={"correlation_id", "time_limit_s", "workers"}
+                exclude={
+                    "correlation_id",
+                    "time_limit_s",
+                    "workers",
+                    # The clause report comes after the verdict and passes no part.
+                    "arm",
+                    "clause_fault_time_limit_s",
+                    "clause_faults_per_criterion_max",
+                }
             )
             passed = _PassedParts(runner, base, settings)
             try:
@@ -288,6 +304,37 @@ class HandlerRsdHandoverCheck:
         raise CannotCheckError(
             f"the evidence-binds check exited {code}: {runner.tail(output)}"
         )
+
+
+def _clause_report(
+    request: ModelRsdHandoverCheckRequest, spent_s: float
+) -> tuple[str, ...]:
+    """The clause-fault lines, within what the check's time limit has left.
+
+    It runs after the verdict and returns lines only, so it can change none.
+    """
+    try:
+        reader = BusTicketReader(
+            bus_lane=request.ticket_bus_lane,
+            timeout_seconds=request.ticket_read_timeout_s,
+        )
+        return (
+            ClauseFaultReading(reader)
+            .report(
+                ModelClauseFaultRequest(
+                    correlation_id=request.correlation_id,
+                    ticket=request.ticket,
+                    worktree=request.worktree,
+                    arm=request.arm,
+                    fault_time_limit_s=request.clause_fault_time_limit_s,
+                    faults_per_criterion_max=request.clause_faults_per_criterion_max,
+                    budget_s=max(0.0, request.time_limit_s - spent_s),
+                )
+            )
+            .lines
+        )
+    except Exception as exc:  # a report that raised is no reading and no verdict
+        return (f"clause-faults: not judged: the report raised {type(exc).__name__}",)
 
 
 def _timed(part: Part) -> tuple[list[Red], float]:

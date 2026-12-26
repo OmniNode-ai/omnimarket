@@ -189,7 +189,7 @@ class ChangeParts:
         if overlay:
             head = self.runner.git("rev-parse", "HEAD")
             self.runner.git("checkout", "-q", head, "--", *overlay, cwd=path)
-        self._shadow = self._shadowed_in(path)
+        self._shadow = self.shadowed_in(path)
         return path
 
     @cached_property
@@ -217,13 +217,13 @@ class ChangeParts:
         url = self.runner.git("remote", "get-url", "origin")
         return url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
 
-    def _control_env(self, tree: Path) -> dict[str, str]:
+    def control_env(self, tree: Path) -> dict[str, str]:
         """The control's import path: the earlier tree before the job's editable install."""
         src = tree / "src"
         roots = [src, tree] if src.is_dir() else [tree]
         return {**self._env, "PYTHONPATH": os.pathsep.join(map(str, roots))}
 
-    def _shadowed_in(self, tree: Path) -> str | None:
+    def shadowed_in(self, tree: Path) -> str | None:
         """Why the control tree's package would not be the one imported, else None."""
         src = tree / "src"
         packages = sorted(
@@ -238,7 +238,7 @@ class ChangeParts:
             [self.python, "-c", probe, packages[0]],
             "base control import probe",
             cwd=tree,
-            env=self._control_env(tree),
+            env=self.control_env(tree),
         )
         lines = output.strip().splitlines()
         if code == 0 and lines and Path(lines[-1]).resolve().is_relative_to(tree):
@@ -452,7 +452,7 @@ class ChangeParts:
             cwd=request.repo_dir,
             env={
                 **self._env,
-                "PYTHONPATH": self._control_env(request.repo_dir)["PYTHONPATH"],
+                "PYTHONPATH": self.control_env(request.repo_dir)["PYTHONPATH"],
             },
         )
         xml = report.read_text(encoding="utf-8") if report.is_file() else ""

@@ -55,6 +55,11 @@ class ModelRsdHandoverCheckRequest(BaseModel):
     ticket_bus_lane: str = Field(min_length=1)
     ticket_read_timeout_s: float = Field(gt=0)
     checks: ModelRsdRepositoryChecks = ModelRsdRepositoryChecks()
+    arm: str = Field(
+        default="", description="The job's arm cell; only `none` gets a clause report."
+    )
+    clause_fault_time_limit_s: float | None = Field(default=None, gt=0)
+    clause_faults_per_criterion_max: int | None = Field(default=None, gt=0)
 
 
 class ModelRsdHandoverCheckResult(BaseModel):
@@ -69,6 +74,9 @@ class ModelRsdHandoverCheckResult(BaseModel):
     tail: str = ""
     notes: tuple[str, ...] = ()
     seconds: int = 0
+    clause_report: tuple[str, ...] = Field(
+        default=(), description="The clause-fault lines; they carry no verdict."
+    )
 
     @property
     def line(self) -> str:
@@ -94,6 +102,9 @@ class ModelRsdHandoverCheckPolicy(BaseModel):
     ticket_bus_lane: str = Field(min_length=1)
     ticket_read_timeout_s: float = Field(gt=0)
     repositories: dict[str, ModelRsdRepositoryChecks] = Field(default_factory=dict)
+    # Held by the settings store only; the contract names them and gives no value.
+    clause_fault_time_limit_s: float | None = Field(default=None, gt=0)
+    clause_faults_per_criterion_max: int | None = Field(default=None, gt=0)
 
 
 class ModelRsdHandoverCheckOverlay(BaseModel):
@@ -107,3 +118,5 @@ class ModelRsdHandoverCheckOverlay(BaseModel):
     direct_test_seconds: float | None = Field(default=None, ge=0)
     heavy_test_seconds: float | None = Field(default=None, gt=0)
     repositories: dict[str, ModelRsdRepositoryChecks] = Field(default_factory=dict)
+    clause_fault_time_limit_s: float | None = Field(default=None, gt=0)
+    clause_faults_per_criterion_max: int | None = Field(default=None, gt=0)

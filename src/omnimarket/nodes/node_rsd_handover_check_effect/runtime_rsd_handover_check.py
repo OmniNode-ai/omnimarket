@@ -70,6 +70,8 @@ def resolve_policy(
             "workers",
             "direct_test_seconds",
             "heavy_test_seconds",
+            "clause_fault_time_limit_s",
+            "clause_faults_per_criterion_max",
         )
         if (value := getattr(overlay, name)) is not None
     }
@@ -94,6 +96,7 @@ def build_request(
     base: str,
     policy: ModelRsdHandoverCheckPolicy | None = None,
     store: ProtocolOverlayStore | None = None,
+    arm: str = "",
 ) -> ModelRsdHandoverCheckRequest:
     """The command's request, with the settings resolved from the store and the contract."""
     settings = resolve_policy(policy or load_policy(), store)
@@ -112,6 +115,9 @@ def build_request(
         checks=settings.repositories.get(
             repository_of(root), ModelRsdRepositoryChecks()
         ),
+        arm=arm,
+        clause_fault_time_limit_s=settings.clause_fault_time_limit_s,
+        clause_faults_per_criterion_max=settings.clause_faults_per_criterion_max,
     )
 
 
@@ -139,6 +145,8 @@ async def _run(request: ModelRsdHandoverCheckRequest, timeout_s: int) -> int:
             return _cannot_check(f"the node runtime failed: {runtime.last_error}")
         for note in result.notes:
             sys.stdout.write(f"note: {note}\n")
+        for line in result.clause_report:
+            sys.stdout.write(f"{line}\n")
         if result.tail:
             sys.stdout.write(f"{result.tail}\n")
         sys.stdout.write(f"note: the check took {result.seconds}s\n")
@@ -157,9 +165,14 @@ def main(argv: list[str] | None = None) -> int:
         help="Replaces the time limit. The version 2 steps, a setting, carry it to a lab host, "
         "whose jobs declare no settings store.",
     )
+    parser.add_argument(
+        "--arm",
+        default="",
+        help="The job's arm cell. The clause-fault report is taken for `none` only.",
+    )
     args = parser.parse_args(argv)
     try:
-        request = build_request(args.ticket, args.worktree, args.base)
+        request = build_request(args.ticket, args.worktree, args.base, arm=args.arm)
         if args.time_limit_s is not None:
             request = ModelRsdHandoverCheckRequest.model_validate(
                 {**request.model_dump(), "time_limit_s": args.time_limit_s}

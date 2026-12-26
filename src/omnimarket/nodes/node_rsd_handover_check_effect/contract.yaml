@@ -14,6 +14,8 @@ description: >
   name a changed file. CI runs the rest of its selection. A red the base shows too is not counted.
   An added evidence item whose pytest run also passes on the merge base with the change's test files
   is NOT-READY.
+  A contract that names a file of clauses and planted faults also gets a clause-fault report, which
+  changes no verdict: in a throwaway copy of the head each bound test runs clean and once per fault.
   A missing contract, a refused command and the time limit are CANNOT-CHECK, never READY.
 input_model:
   name: ModelRsdHandoverCheckRequest
@@ -53,6 +55,19 @@ runtime_dispatch:
     owner: OmniNode Platform Team
 metadata:
   transport_type: local
+# The limits of the clause-fault report, held by the settings store only, in the record of this
+# node's overlay. No value stands here or in code; while either is unread the report is not judged.
+clause_fault_limits:
+  overlay_id: node_rsd_handover_check_effect
+  keys:
+    clause_fault_time_limit_s:
+      type: float
+      unit: seconds
+      meaning: The longest one run of a bound item may take, clean or with a fault.
+    clause_faults_per_criterion_max:
+      type: int
+      unit: faults
+      meaning: The most planted faults run for one criterion; the rest print unproven.
 # The settings of the check. A settings-store row of this node's overlay, read from the process's
 # declared settings store, replaces any of them (a repository named there is replaced whole).
 #
