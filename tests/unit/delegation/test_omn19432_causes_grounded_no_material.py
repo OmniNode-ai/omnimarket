@@ -320,3 +320,52 @@ def test_the_facts_block_marker_is_the_one_the_composer_writes() -> None:
 
     assert marker is not None
     assert stated.endswith(marker + "Why did OMN-123 fail on run_id?")
+
+
+# The second reader's inputs on head 3f802634 (2026-12-26T17:16:14Z).
+_NO_MATERIAL_ATTACHED = (
+    *(
+        f"Why is the sky blue?\n{line}"
+        for line in (
+            "Plain words only.",
+            "Two or three sentences.",
+            "No lists, please.",
+            "ELI5",
+            "For a ten year old.",
+            "Not too long.",
+            "Concise, please.",
+            "Help me understand.",
+            "My daughter asked me this at breakfast.",
+        )
+    ),
+    "Hi there!\nWhy is the sky blue?",
+)
+
+
+@pytest.mark.parametrize("prompt", _NO_MATERIAL_ATTACHED)
+def test_reader_prompts_with_no_material_are_answered(prompt: str) -> None:
+    result = _gate(_ANSWER, prompt)
+
+    assert _DIRECTIVE not in _stated(prompt)
+    assert result.passed is True, result.failure_reasons
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "## Analysis\n- The answer is unknown.\n- Why it happens is a mystery.\n"
+        "## Conclusion\nWe don't know why. Nobody can say for sure, because that "
+        "is not known.",
+        "Nobody can say why.",
+        "We don't know why.",
+        "I am not sure why.",
+        "That is not known.",
+    ],
+)
+def test_reader_unknown_only_replies_are_refused(content: str) -> None:
+    result = _gate(content, "Why is the sky blue?")
+
+    assert result.passed is False
+    assert any(_UNANSWERED in reason for reason in result.failure_reasons), (
+        result.failure_reasons
+    )
