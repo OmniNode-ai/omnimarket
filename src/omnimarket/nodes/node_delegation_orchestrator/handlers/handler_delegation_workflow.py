@@ -1740,6 +1740,30 @@ _TEXT_OUTPUT_SHAPES = frozenset(
 )
 
 
+def _load_reask_directives() -> Mapping[str, str]:
+    """The contract's rule text per blocking rule a re-ask states (OMN-18925)."""
+    with _CONTRACT_PATH.open(encoding="utf-8") as handle:
+        return dict(yaml.safe_load(handle)["reask_directives"])
+
+
+_REASK_DIRECTIVES = _load_reask_directives()
+
+
+def _with_reask_directives(workflow: DelegationWorkflowState, prompt: str) -> str:
+    """Append the text of each rule an earlier attempt of this run failed.
+
+    OMN-18925. Read from the attempt history's rule names, never from the
+    refused answer. A first ask has no history and is returned unchanged.
+    """
+    failed = {
+        rule
+        for attempt in workflow.escalation_history
+        for rule in attempt.deterministic_failure_rules
+    }
+    texts = [text for rule, text in _REASK_DIRECTIVES.items() if rule in failed]
+    return "\n\n".join([prompt, *texts])
+
+
 def _outbound_user_prompt(
     workflow: DelegationWorkflowState,
     decision: ModelRoutingDecision,
@@ -1784,7 +1808,7 @@ def _outbound_user_prompt(
         and decision.requested_shape is not EnumRequestedResponseShape.CONVERSATIONAL
         else None
     )
-    return compose_user_prompt_with_output_directives(
+    user_prompt = compose_user_prompt_with_output_directives(
         # OMN-19432: a class that declares ``prompt_shape: facts_first`` states
         # the facts computed from the prompt before it; the prompt follows
         # unchanged, and a class that declares nothing gets it byte-identical.
@@ -1799,6 +1823,7 @@ def _outbound_user_prompt(
         acceptance_directives=acceptance,
         text_shape_instruction=text_shape_instruction,
     )
+    return _with_reask_directives(workflow, user_prompt)
 
 
 def _evaluate_compliance(
