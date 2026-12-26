@@ -32,6 +32,13 @@ owner_routes:
     push_category: lab-alarm-owner
     push_template: ":rotating_light: lab alarm {condition} needs an owner - *{subject}*\n{detail}\nevidence: {evidence}"
     text_template: "owner request: lab alarm {condition} on {subject}: {detail}; evidence: {evidence}"
+# Optional. The second path of an alarm whose post the channel did not take (no destination, or a refusal): one MSG
+# row on the ledger to this lane, once per episode under the ledger's dedupe window. The run still fails. Synthetic
+# values. Absent (as here) means a failed post has no second path, and the failure says so.
+# fallback_route:
+#   lane: <lane>
+#   ticket: <ticket>
+#   text_template: "lab alarm {condition} on {subject} did NOT reach its channel ({failure}): {detail}"
 # Optional. An episode still in ALARM this long after its last post is posted and routed again, naming how long
 # it has been open. Absent (as here) means no repeat. The deployment's value is held in its settings store.
 # repeat_interval_minutes: <minutes>

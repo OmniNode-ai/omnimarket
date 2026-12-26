@@ -275,7 +275,7 @@ jobs:
   # This job carries exactly one bit — "zone-filter classified every changed
   # path as DOCS" — into a place the `ci-summary` poller can actually see it.
   #
-  # Why it has to exist at all: `ci-summary` is a NO-`needs` poller by design
+  # Why it has to exist at all: `ci-summary` reads its verdict from the jobs list by design
   # (OMN-14127 — a `needs`-gated job gets no check-run until its needs
   # terminalize, which is exactly how the old gate went ABSENT under fleet
   # saturation and wedged PRs BLOCKED with 0 failing / 0 pending). It reads
@@ -673,13 +673,18 @@ jobs:
       # not touch are not scanned, so the findings that predate the gate stay
       # visible in a full scan without blocking unrelated PRs.
       # SYNC with pre-commit hook 'contract-overlay-boundary'.
+      # OMN-28399: this step and the contract lab surface, broker permission and seam field diff steps below compare with the
+      # commit the checked-out merge was made on (the common commit of the base branch and HEAD), never with the branch's
+      # newest commit, which may have moved since.
       - name: Contract overlay boundary gate (changed contracts)
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
           if [ -n "$BASE_REF" ]; then
-            git fetch origin "$BASE_REF" --no-tags
-            REF="origin/$BASE_REF"
+            if ! git fetch origin "$BASE_REF" --no-tags || ! REF="$(git merge-base "origin/$BASE_REF" HEAD)"; then
+              echo "::error::git gave no common commit of origin/$BASE_REF and the checked-out tree, so there is no base to compare with"
+              exit 1
+            fi
           else
             REF="HEAD~1"
           fi
@@ -691,8 +696,10 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           if [ -n "$BASE_REF" ]; then
-            git fetch origin "$BASE_REF" --no-tags
-            REF="origin/$BASE_REF"
+            if ! git fetch origin "$BASE_REF" --no-tags || ! REF="$(git merge-base "origin/$BASE_REF" HEAD)"; then
+              echo "::error::git gave no common commit of origin/$BASE_REF and the checked-out tree, so there is no base to compare with"
+              exit 1
+            fi
           else
             REF="HEAD~1"
           fi
@@ -789,8 +796,10 @@ jobs:
         run: |
           uv run pytest tests/nodes/node_broker_acl_overlay_render_compute/test_coverage_gate.py -q -n 0 -p no:randomly --no-cov
           if [ -n "$BASE_REF" ]; then
-            git fetch origin "$BASE_REF" --no-tags
-            REF="origin/$BASE_REF"
+            if ! git fetch origin "$BASE_REF" --no-tags || ! REF="$(git merge-base "origin/$BASE_REF" HEAD)"; then
+              echo "::error::git gave no common commit of origin/$BASE_REF and the checked-out tree, so there is no base to compare with"
+              exit 1
+            fi
           else
             REF="HEAD~1"
           fi
@@ -803,8 +812,10 @@ jobs:
         run: |
           uv run pytest tests/nodes/node_seam_field_diff_compute tests/nodes/node_seam_field_diff_check_effect -q -n 0 -p no:randomly --no-cov
           if [ -n "$BASE_REF" ]; then
-            git fetch origin "$BASE_REF" --no-tags
-            REF="origin/$BASE_REF"
+            if ! git fetch origin "$BASE_REF" --no-tags || ! REF="$(git merge-base "origin/$BASE_REF" HEAD)"; then
+              echo "::error::git gave no common commit of origin/$BASE_REF and the checked-out tree, so there is no base to compare with"
+              exit 1
+            fi
           else
             REF="HEAD~1"
           fi
@@ -3161,8 +3172,11 @@ jobs:
           git fetch --quiet --tags origin || true
           pins="$(mktemp -d)"
           consumer_dev=https://raw.githubusercontent.com/OmniNode-ai/omniclaude/dev
-          curl -fsSL --retry 3 -o "${pins}/omniclaude.pyproject.toml" "${consumer_dev}/pyproject.toml"
-          curl -fsSL --retry 3 -o "${pins}/omniclaude.uv.lock" "${consumer_dev}/uv.lock"
+          # 2026-12-25 18:21Z and 18:28Z: the raw file host answered 503 to all
+          # of four tries, which curl spends in 7 seconds. Eight retries back
+          # off over about four minutes; a read that still fails refuses.
+          curl -fsSL --retry 8 --retry-max-time 300 -o "${pins}/omniclaude.pyproject.toml" "${consumer_dev}/pyproject.toml"
+          curl -fsSL --retry 8 --retry-max-time 300 -o "${pins}/omniclaude.uv.lock" "${consumer_dev}/uv.lock"
           uv run python scripts/ci/check_wire_compatibility.py \
             --base "origin/${BASE}" \
             --consumer-pyproject "omniclaude=${pins}/omniclaude.pyproject.toml" \
@@ -5817,17 +5831,20 @@ jobs:
 
   ci-summary:
     name: CI Summary
-    # OMN-14127 fan-out: REQUIRED branch-protection context, implemented as a
-    # NO-`needs`, GitHub-hosted, FAIL-CLOSED poller (ported from omnibase_core
-    # #1397 / omnibase_infra #2230 / omniclaude #1870 — omnimarket was the last
-    # `needs`-gated ci-summary on the fleet). A `needs`-gated job gets no
-    # check-run until its `needs` terminalize, so under self-hosted fleet
-    # saturation the old needs-based CI Summary (needs: [<preflight job>,
-    # zone-filter, lint, ...28 upstream jobs]) was ABSENT forever and the PR
-    # wedged BLOCKED with no auto-recovery. With NO `needs` this job's check-run
-    # instantiates immediately (the required context can never be absent); it
-    # polls the current run's job conclusions and posts a terminal
-    # success/failure within a bounded deadline. DEFAULT-DENY: green ONLY when
+    # REQUIRED branch-protection context: a GitHub-hosted, FAIL-CLOSED poller.
+    # OMN-27865: `needs` lists every other job of this file, so the job takes a
+    # machine only after they have ended. Without it the job took one at the
+    # start and held it for the whole run: a median of 59 minutes in 12 full runs
+    # of 2026-12-25, about 8% of a run's machine minutes, against the plan's limit
+    # of jobs at once. `needs` only orders the start. It decides nothing: `always()`
+    # keeps the job running whatever the others concluded, and the verdict is still
+    # read from the jobs list below. A job added to this file and left out of the
+    # list fails tests/ci/test_ci_summary_needs_omn27865.py.
+    # OMN-14127 had removed `needs` because a job that waits has no check-run yet,
+    # and jobs queued for a full self-hosted fleet never ended. Every job here now
+    # runs on GitHub-hosted machines and ends by its own time limit or by GitHub's
+    # six hour limit, so the check always reports. Until then a required check with
+    # no check-run blocks the merge; it never passes it. DEFAULT-DENY: green ONLY when
     # every strict/skippable gate is present+good, the dynamic test matrix ran
     # to completion, AND no non-allowlisted job failed — see
     # scripts/ci/ci_summary_gate.py for the auditable gating set + strict/
@@ -5848,6 +5865,82 @@ jobs:
     # never-required-anywhere) contexts newly enforced through this one
     # required umbrella, without any branch-protection edit.
     runs-on: ubuntu-latest
+    needs:
+      - route
+      - repo-evidence-preflight
+      - zone-filter
+      - docs-only-marker
+      - dev-full-suite-reuse
+      - dev-tree-pass-probe
+      - dev-suite-reuse-verdict
+      - lint-group-1
+      - lint-group-2
+      - lint-group-3
+      - lint-group-4
+      - lint-group-5
+      - lint-group-6
+      - lint
+      - typecheck
+      - detect-changes
+      - collection-gate
+      - test
+      - merge-test-durations
+      - skip-count-ratchet
+      - integration-guard
+      - release-proof
+      - tui-pilot
+      - topic-naming-lint
+      - topic-enum-drift
+      - topic-drift-check
+      - merge-reason-code-gate
+      - shape-gate-independence
+      - direct-model-call-gate
+      - effect-bypass-ratchet
+      - overlay-root-read-ratchet
+      - local-file-bus-read-scan
+      - release-identity-gate
+      - wire-compatibility-gate
+      - lab-rollout-samples
+      - event-registry-drift
+      - runtime-sweep
+      - compliance-sweep
+      - core-only-install
+      - latest-core-smoke
+      - installed-wheel-imports
+      - customer-clean-install
+      - sibling-release-compat
+      - e2e-workflow-runner
+      - golden-chains
+      - event-chain-generation
+      - sea-e2e-chains
+      - generated-node-golden-chain
+      - uv-lock-pin-reachability
+      - dep-health
+      - dep-health-findings-baseline-oneway
+      - dep-health-allowlist-oneway
+      - state-coverage-baseline-oneway
+      - contract-compliance
+      - contract-sweep-gate
+      - aislop-sweep
+      - coverage-sweep-gate
+      - workflow-module-refs
+      - sprint-closer-temporal-wired
+      - no-noncanonical-lifecycle-classes
+      - event-chain-gate
+      - customer-path-boundary
+      - js-toolchain-hermetic
+      - contract-topic-graph
+      - pr-hold-check
+      - merge-hold-gate
+      - hardcoded-model-config
+      - canonical-file-shape
+      - overlay-main-load
+      - undeclared-read-check
+      - public-runner-placement
+      - internal-release-path-guard
+      - byok-customer-chooses-model
+      - bus-model-seam-gate
+      - release-staleness
     if: always()
     permissions:
       actions: read
