@@ -313,19 +313,21 @@ def test_prompt_required_the_production_dispatch_path_carries_the_prompt() -> No
 
 
 def test_resolved_backend_max_tokens_moves_the_bound() -> None:
-    # A peer resolved with a larger output reserve takes a smaller input.
+    # A peer resolved with a larger output reserve takes a smaller input. The reserve
+    # is half of what the window holds: a larger one is not one it can keep (OMN-23885).
+    bound = 32256
     peer = routing.BifrostBackendRef(
         endpoint_url=PEER_ENDPOINT,
         model_name="served",
         timeout_ms=1000,
-        max_tokens=32768,
+        max_tokens=bound,
     )
     members = (Member(PEER["backend_id"]),)
     backends = {PEER["backend_id"]: peer}
-    over = "ab " * (31744 // 2 + 1)
+    over = "ab " * (bound // 2 + 1)
     assert input_bound_members("local", members, over, backends) == ()
     assert offered((PEER["backend_id"],), over) == [PEER["backend_id"]]
-    at = "ab " * (31744 // 2)
+    at = "ab " * (bound // 2)
     assert input_bound_members("local", members, at, backends) == members
 
 
