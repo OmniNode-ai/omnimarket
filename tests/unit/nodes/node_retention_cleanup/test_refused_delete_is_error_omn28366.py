@@ -4,17 +4,21 @@
 
 The recorded failure: a declared 7 day rule stood on a table that kept 96.8
 million rows. A refused DELETE was written into the table's own result and the
-run still answered ``ok``, so nothing raised an alarm.
+run still answered ``ok``, so nothing raised an alarm. Under it, the runtime that
+was to run the rule held no database variable and skipped every tick in silence.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import importlib
 import logging
 from types import TracebackType
 from typing import Any
+from uuid import uuid4
 
 import pytest
+from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.nodes.node_retention_cleanup.handlers import (
     handler_retention_cleanup as mod,
@@ -90,3 +94,28 @@ def test_a_refused_delete_is_an_error_that_names_the_table(
     assert mod.failed_entries(result) == [{"name": _TABLE, "status": "error"}]
     assert _TABLE in caplog.text
     assert _REFUSAL in caplog.text
+
+
+def test_a_tick_with_no_database_says_so_in_the_log(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    name = mod.contract_schedule().database_url_env
+    monkeypatch.delenv(name, raising=False)
+    now = dt.datetime(2026, 12, 26, tzinfo=dt.UTC)
+
+    with caplog.at_level(logging.WARNING):
+        result = mod.NodeRetentionCleanup().handle(
+            ModelRuntimeTick(
+                now=now,
+                tick_id=uuid4(),
+                sequence_number=1,
+                scheduled_at=now,
+                correlation_id=uuid4(),
+                scheduler_id="test",
+                tick_interval_ms=1000,
+            )
+        )
+
+    assert result is not None
+    assert result.status == mod.EnumCleanupStatus.NO_DB
+    assert f"{name} is not set" in caplog.text

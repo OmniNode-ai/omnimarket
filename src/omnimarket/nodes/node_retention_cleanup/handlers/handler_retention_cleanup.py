@@ -444,6 +444,11 @@ class NodeRetentionCleanup:
             if gated is None:
                 return None
             request = gated
+            if not gated.db_url:
+                _log.warning(
+                    "retention_cleanup: %s is not set in this runtime; no table is pruned",
+                    contract_schedule().database_url_env,
+                )
         result = self._run(request)
         if scheduled:
             self._backlog_pending = result.backlog_remaining
