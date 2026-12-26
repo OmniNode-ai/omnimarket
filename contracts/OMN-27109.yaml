@@ -1,12 +1,13 @@
 ---
 schema_version: "1.0.0"
-title: "The settings store can hold how long a runtime stop waits for runs in flight"
+title: "The dev redeploy recreates the runtime once per batch of merges and lets runs in flight finish"
 ticket_id: OMN-27109
 summary: >
-  The omnimarket half of AC3. omnibase_infra makes a runtime stop wait for runs in flight up to the record
-  runtime_shutdown_drain, and no declared command could store that record. This change declares it, so
-  onex settings set can store it. No value is shipped. AC1, AC2 and AC4 are not delivered here.
-delivers: ["AC3"]
+  AC3, the omnimarket half (merged): the settings store can hold the record runtime_shutdown_drain.
+  AC1: lab dev is recreated by the lab Kubernetes build and rollout; one firing of the build schedule builds
+  the newest dev head and one rollout tick rolls straight to the newest tag. This change adds only the named
+  test of that. AC2 and AC4 are not delivered by this change.
+delivers: ["AC1"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -16,6 +17,11 @@ requirements:
     acceptance:
       - id: "AC3"
         statement: "AC3: a stop waits for the delegation runs in flight up to the bound the settings store holds, takes no new command meanwhile, and ends a run still running at the bound with its typed shutdown record -- falsifier: `uv run pytest tests/unit/event_bus -q -k shutdown_drain_reads_settings` in omnibase_infra fails at the merge base and passes on the change"
+  - id: req-merges-coalesce
+    statement: "Merges inside one window give one dev runtime recreate."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: merges that land within one coalescing window produce one dev runtime recreate, not one per merge -- falsifier: uv run pytest tests -q -k dev_redeploy_coalesces fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: tests
     description: "The setter stores the record the runtime reads and refuses what its reader refuses."
@@ -41,3 +47,11 @@ dod_evidence:
       - check_type: command
         check_value: "onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27109 --kind test -- uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_shutdown_drain_omn27109.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: dod-omn27109-ac1-coalesces
+    description: "Merges before the dev build schedule fires give one build of the newest head and one roll to it; builds waiting for one rollout tick give one roll to the newest tag."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/nodes/node_lab_rollout_decision_compute -q -k dev_redeploy_coalesces --no-cov -p no:randomly"
+        cwd: "."
+    binds_ac: ["AC1"]
