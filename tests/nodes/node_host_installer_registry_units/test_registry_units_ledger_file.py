@@ -40,7 +40,6 @@ PATH_NEEDERS = {
     "factory-floor-publish": "node_work_ledger_append_effect.runtime_join_j5 reads the file (join_j5 step)",
     "floor-alarm": "the merge-drain floor_alarm.py takes --ledger and reads the file",
     "host-drift-owner-dispatch-systemd": "the drift dispatch adapter passes the path to lane-brief",
-    "work-ledger-parity-receipt": "node_work_ledger_parity_receipt_effect compares the file with the store",
 }
 
 

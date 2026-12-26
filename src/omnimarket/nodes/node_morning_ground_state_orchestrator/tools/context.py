@@ -17,6 +17,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
+from pydantic.json_schema import SkipJsonSchema
 
 from omnimarket.handlers.ledger_rows_via_node import (
     read_ledger_rows_range_via_node,
@@ -89,7 +90,7 @@ class ModelMorningToolContext(BaseModel):
     root: Path
     ledger_path: Path
     #: the work-ledger reader the row tools ask (OMN-28261).
-    rows_reader: Callable[..., tuple[str, ...]] = Field(
+    rows_reader: SkipJsonSchema[Callable[..., tuple[str, ...]]] = Field(
         default=read_ledger_rows_range_via_node, exclude=True
     )
     kb_clone: Path
