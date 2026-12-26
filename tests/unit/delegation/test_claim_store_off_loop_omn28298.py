@@ -6,6 +6,9 @@ The claim port writes its store synchronously. Called on the event loop, a slow
 disk stopped every other run, the heartbeat and command intake. These drive the
 real handlers with a store whose calls block, and pin that the loop keeps
 running and that one command, or one reused correlation, still dispatches once.
+
+"The loop keeps running" is proved by order of events, not by the clock: each
+store call is held on an event that only a coroutine on the loop releases.
 """
 
 from __future__ import annotations
@@ -62,8 +65,45 @@ class _RecordingPort:
         raise RuntimeError("recorded; no provider in this test")
 
 
+class _HeldCalls:
+    """Holds each store call until a coroutine on the loop releases it."""
+
+    def __init__(self) -> None:
+        self._loop = asyncio.get_running_loop()
+        self._loop_thread = threading.get_ident()
+        self._entered: asyncio.Queue[tuple[str, threading.Event]] = asyncio.Queue()
+        self.ran_on_loop: list[str] = []
+
+    def hold(self, name: str) -> None:
+        if threading.get_ident() == self._loop_thread:
+            # Waiting here would hang the test: the releaser needs this thread.
+            self.ran_on_loop.append(name)
+            return
+        release = threading.Event()
+        self._loop.call_soon_threadsafe(self._entered.put_nowait, (name, release))
+        release.wait()
+
+    async def release_while_running(
+        self, work: Coroutine[Any, Any, object]
+    ) -> list[str]:
+        """Run ``work``; return the calls a second coroutine released, in order."""
+        task = asyncio.ensure_future(work)
+        released: list[str] = []
+        while True:
+            entered = asyncio.ensure_future(self._entered.get())
+            await asyncio.wait({task, entered}, return_when=asyncio.FIRST_COMPLETED)
+            if not entered.done():
+                entered.cancel()
+                break
+            name, release = entered.result()
+            released.append(name)
+            release.set()
+        await task
+        return released
+
+
 class _SlowClaimPort(DelegationClaimPort):
-    """Subclass that injects time.sleep into the three store calls."""
+    """Subclass that delays or holds the three store calls."""
 
     def __init__(
         self,
@@ -71,8 +111,10 @@ class _SlowClaimPort(DelegationClaimPort):
         *,
         sleep_duration: float = 0.0,
         sleep_after_super: bool = False,
+        held: _HeldCalls | None = None,
     ) -> None:
         super().__init__(database=database)
+        self._held = held
         self._sleep_duration = sleep_duration
         self._sleep_after_super = sleep_after_super
         self.claims_won = 0
@@ -83,8 +125,13 @@ class _SlowClaimPort(DelegationClaimPort):
             "record_terminal": 0,
         }
 
+    def _hold(self, name: str) -> None:
+        if self._held is not None:
+            self._held.hold(name)
+
     def conflicting_delivery(self, *args: Any, **kwargs: Any) -> Any:
         self.call_counts["conflicting_delivery"] += 1
+        self._hold("conflicting_delivery")
         if not self._sleep_after_super:
             time.sleep(self._sleep_duration)
         result = super().conflicting_delivery(*args, **kwargs)
@@ -95,6 +142,7 @@ class _SlowClaimPort(DelegationClaimPort):
     def claim(self, *args: Any, **kwargs: Any) -> Any:
         self.call_counts["claim"] += 1
         self.claim_threads.add(threading.get_ident())
+        self._hold("claim")
         time.sleep(self._sleep_duration)
         outcome = super().claim(*args, **kwargs)
         self.claims_won += int(outcome.won)
@@ -102,21 +150,9 @@ class _SlowClaimPort(DelegationClaimPort):
 
     def record_terminal(self, *args: Any, **kwargs: Any) -> Any:
         self.call_counts["record_terminal"] += 1
+        self._hold("record_terminal")
         time.sleep(self._sleep_duration)
         return super().record_terminal(*args, **kwargs)
-
-
-async def _largest_loop_gap(work: Coroutine[Any, Any, object]) -> float:
-    """The longest the loop went without running a second coroutine."""
-    loop = asyncio.get_running_loop()
-    task = asyncio.ensure_future(work)
-    largest, last = 0.0, loop.time()
-    while not task.done():
-        await asyncio.sleep(0.05)
-        now = loop.time()
-        largest, last = max(largest, now - last), now
-    await task
-    return largest
 
 
 def _delivery(
@@ -151,9 +187,10 @@ def _as_port(port: _RecordingPort) -> ProtocolDelegationDispatchPort:
 
 
 async def test_claim_store_does_not_block_the_loop(tmp_path: Any) -> None:
-    """Each of the three store calls sleeps 2.0 s; the event loop must stay responsive."""
+    """Each of the three store calls is held until a second coroutine releases it."""
     database = SqliteDatabaseAdapter(tmp_path / "claims.sqlite")
-    slow_port = _SlowClaimPort(database, sleep_duration=2.0)
+    held = _HeldCalls()
+    slow_port = _SlowClaimPort(database, held=held)
     dispatch_port = _RecordingPort()
 
     handler = HandlerDelegateSkill(
@@ -170,14 +207,10 @@ async def test_claim_store_does_not_block_the_loop(tmp_path: Any) -> None:
         with bind_dispatch_envelope(delivery):
             await handler.handle(request)
 
-    largest_gap = await _largest_loop_gap(run_handler())
+    released = await held.release_while_running(run_handler())
 
-    assert largest_gap < 1.0, (
-        f"Event loop was blocked for {largest_gap:.2f}s; expected < 1.0s"
-    )
-    assert slow_port.call_counts["conflicting_delivery"] >= 1
-    assert slow_port.call_counts["claim"] >= 1
-    assert slow_port.call_counts["record_terminal"] >= 1
+    assert held.ran_on_loop == []
+    assert released == ["conflicting_delivery", "claim", "record_terminal"]
 
 
 async def test_claim_off_loop_stays_single(tmp_path: Any) -> None:
@@ -255,12 +288,13 @@ async def test_claim_off_loop_stays_single_for_a_reused_correlation(
 class _SlowSweepPort:
     """A reaper and recovery store whose every read blocks its caller."""
 
-    def __init__(self) -> None:
+    def __init__(self, held: _HeldCalls) -> None:
+        self._held = held
         self.calls: list[str] = []
 
     def _block(self, name: str) -> None:
         self.calls.append(name)
-        time.sleep(2.0)
+        self._held.hold(name)
 
     def stalled_claims(self, **_kwargs: Any) -> list[Any]:
         self._block("stalled_claims")
@@ -275,7 +309,8 @@ class _SlowSweepPort:
 
 
 async def test_claim_store_does_not_block_the_loop_of_the_reaper_tick() -> None:
-    port = _SlowSweepPort()
+    held = _HeldCalls()
+    port = _SlowSweepPort(held)
     now = datetime.now(UTC)
     tick = ModelRuntimeTick(
         now=now,
@@ -288,12 +323,15 @@ async def test_claim_store_does_not_block_the_loop_of_the_reaper_tick() -> None:
     )
     reaper = HandlerDelegationReaper(port=cast(ProtocolDelegationReaperPort, port))
 
-    assert await _largest_loop_gap(reaper.handle(tick)) < 1.0
-    assert port.calls == ["stalled_claims"]
+    released = await held.release_while_running(reaper.handle(tick))
+
+    assert held.ran_on_loop == []
+    assert released == port.calls == ["stalled_claims"]
 
 
 async def test_claim_store_does_not_block_the_loop_of_late_result_recovery() -> None:
-    port = _SlowSweepPort()
+    held = _HeldCalls()
+    port = _SlowSweepPort(held)
     recovery = HandlerDelegationRecovery(
         port=cast(ProtocolDelegationRecoveryPort, port)
     )
@@ -308,8 +346,10 @@ async def test_claim_store_does_not_block_the_loop_of_late_result_recovery() -> 
         fallback_to_claude=False,
     )
 
-    assert await _largest_loop_gap(recovery.handle(result)) < 1.0
-    assert port.calls == ["pending_claims", "closed_run"]
+    released = await held.release_while_running(recovery.handle(result))
+
+    assert held.ran_on_loop == []
+    assert released == port.calls == ["pending_claims", "closed_run"]
 
 
 async def test_cancel_during_the_claim_still_answers_with_a_shutdown_terminal(
