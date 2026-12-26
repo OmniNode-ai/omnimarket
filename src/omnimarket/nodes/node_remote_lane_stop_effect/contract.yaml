@@ -86,3 +86,11 @@ metadata:
     - "OMN-22098"
   related_tickets:
     - "OMN-22098"
+
+# OMN-28118: where the lab sees this node run.
+lab_proof_surface:
+  runs_by: command
+  reason: "A person or a lane runs the node's command line to stop one lane by name; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host: the stop reads the lane rows from the reader and refuses when it does not answer"
+    host_classes: [lab]

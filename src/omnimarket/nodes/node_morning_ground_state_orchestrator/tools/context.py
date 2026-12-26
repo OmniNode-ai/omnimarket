@@ -13,9 +13,14 @@ from __future__ import annotations
 import os
 import re
 import shlex
+from collections.abc import Callable
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from omnimarket.handlers.ledger_rows_via_node import (
+    read_ledger_rows_range_via_node,
+)
 
 #: artifact key -> the overlay value naming its knowledge-base path.
 ARTIFACT_VALUES: dict[str, str] = {
@@ -83,6 +88,10 @@ class ModelMorningToolContext(BaseModel):
     publish: bool
     root: Path
     ledger_path: Path
+    #: the work-ledger reader the row tools ask (OMN-28261).
+    rows_reader: Callable[..., tuple[str, ...]] = Field(
+        default=read_ledger_rows_range_via_node, exclude=True
+    )
     kb_clone: Path
     kb_worktree: Path
     kb_branch: str
