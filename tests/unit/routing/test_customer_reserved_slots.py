@@ -6,15 +6,16 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 import httpx
 import pytest
 from omnibase_core.models.delegation.wire import ModelInferenceIntent
 
+from omnimarket.handlers.overlay_store import customer_path_settings, declared_source
 from omnimarket.models.provider_payload_digest import provider_payload_sha256
 from omnimarket.nodes.node_llm_delegation_call_effect import (
     customer_reserved_slots as reserve,
@@ -83,7 +84,41 @@ def _store_reserve(monkeypatch: pytest.MonkeyPatch, value: int) -> None:
     monkeypatch.setattr(
         reserve,
         "load_own_machine_settings",
-        lambda _path: ModelOwnMachineSettings(customer_reserved_slots=value),
+        lambda _path, **_read: ModelOwnMachineSettings(customer_reserved_slots=value),
+    )
+
+
+class _SnapshotStore:
+    """A lane's snapshot store holding one record of the node's settings, none, or a read that gets no answer."""
+
+    def __init__(self, reserved: int | None, *, answers: bool = True) -> None:
+        self.reserved = reserved
+        self.answers = answers
+
+    async def read_current(self, overlay_id: str) -> dict[str, Any] | None:
+        if not self.answers:
+            raise ConnectionError("no broker")
+        if self.reserved is None:
+            return None
+        return {"document": {"customer_reserved_slots": self.reserved}}
+
+
+def _process_without_a_declared_store(
+    monkeypatch: pytest.MonkeyPatch, resolve_lane: Callable[..., object]
+) -> None:
+    """A delegation run in its caller's own process: no store inputs, only what names the lane's store."""
+    monkeypatch.setattr(
+        customer_path_settings, "declared_store_from_inputs", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(declared_source, "resolve_lane_overlay_store", resolve_lane)
+
+
+def _lane_of(monkeypatch: pytest.MonkeyPatch, store: _SnapshotStore) -> None:
+    _process_without_a_declared_store(
+        monkeypatch,
+        lambda *_a, **_k: declared_source.LaneStore(
+            store=cast("declared_source.BusSnapshotOverlayStore", store), name="lane"
+        ),
     )
 
 
@@ -207,6 +242,7 @@ def test_with_no_store_the_body_is_unchanged(
 ) -> None:
     for name in [n for n in os.environ if "SETTINGS_STORE" in n]:
         monkeypatch.delenv(name)
+    _process_without_a_declared_store(monkeypatch, lambda *_a, **_k: None)
     assert "id_slot" not in _intent_body(monkeypatch, HOUSE_TENANT_SLUG)
     assert "id_slot" not in _call_body(monkeypatch)
     assert server.reads == []
@@ -250,3 +286,44 @@ def test_the_slot_count_is_cached_and_idle_slots_read_once_per_request(
     _call_body(monkeypatch)
     _call_body(monkeypatch)
     assert server.reads == ["props", "slots", "slots"]
+
+
+def test_a_run_in_its_callers_process_reads_the_reserve_from_the_lane_store(
+    monkeypatch: pytest.MonkeyPatch, server: _Server
+) -> None:
+    _lane_of(monkeypatch, _SnapshotStore(1))
+    assert _call_body(monkeypatch)["id_slot"] == 1
+    assert _intent_body(monkeypatch, HOUSE_TENANT_SLUG)["id_slot"] == 1
+    assert reserve.house_places(_URL) == 1
+
+
+def test_a_reserve_the_store_does_not_answer_for_keeps_a_slot(
+    monkeypatch: pytest.MonkeyPatch,
+    server: _Server,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    _lane_of(monkeypatch, _SnapshotStore(1, answers=False))
+    with caplog.at_level(logging.WARNING, logger=reserve.__name__):
+        assert _call_body(monkeypatch)["id_slot"] == 1
+    assert any("could not be read" in r.getMessage() for r in caplog.records)
+
+
+def test_a_lane_store_that_cannot_be_named_keeps_a_slot(
+    monkeypatch: pytest.MonkeyPatch, server: _Server
+) -> None:
+    def resolve(*_a: object, **_k: object) -> None:
+        raise ValueError("the loader overlay is invalid")
+
+    _process_without_a_declared_store(monkeypatch, resolve)
+    assert _call_body(monkeypatch)["id_slot"] == 1
+
+
+def test_a_lane_store_with_no_record_reserves_nothing_and_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+    server: _Server,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    _lane_of(monkeypatch, _SnapshotStore(None))
+    with caplog.at_level(logging.WARNING, logger=reserve.__name__):
+        assert "id_slot" not in _call_body(monkeypatch)
+    assert any("names no reserved slot" in r.getMessage() for r in caplog.records)
