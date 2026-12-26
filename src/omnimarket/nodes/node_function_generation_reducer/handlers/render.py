@@ -276,7 +276,7 @@ def task_prompt(
     for body, led_to in failed_answers:
         lines.append(f"An answer that did not help:\n{body}\nIt led to: {led_to}")
     lines.append(
-        f"Write the body of `{specs[function].signature()}` only. Reply with one python code block and nothing else."
+        f"Write the whole function `{specs[function].signature()}`, its def line at the left margin. Reply with one python code block and nothing else."
     )
     return "\n".join(lines)
 

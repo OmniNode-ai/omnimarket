@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 """HandlerFunctionGenerationReducer: the pure rule of one generation run (OMN-28423).
 
-Definition-B: ``handle(ModelGenerationReduceInput) -> ModelGenerationReduceOutput``. No clock, file or network.
+Definition-B: ``handle`` takes a state and message, or a bus message whose row the runtime bound. No clock,
+file or network.
 Exemplar: ``node_code_eval_trial_reducer`` (stored state and one message give the next state and the emissions).
 
 The same rule serves every level (the level is a field of a gate):
@@ -18,36 +19,53 @@ The same rule serves every level (the level is a field of a gate):
    stored limit of such calls, then the run closes as unserved;
 8. time comes from the runtime tick alone: a call still unanswered the stored time after a tick first saw it
    counts as a call that ended without an answer.
+
+The reducer keeps one stored row per run: a bus message is applied to it by the rule above, the next
+row is staged, and the returned state event names what to send; the runtime writes both together, so a
+restart loses neither. A second row lists the open runs: a runtime tick names no run, so it is folded
+into that row, which answers with one check-due event per open run.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
-from uuid import UUID, uuid5
+from uuid import UUID
 
 from omnibase_core.models.delegation.wire.model_delegation_result import (
     ModelDelegationResult,
 )
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
+from omnibase_infra.runtime.state_io.state_store_adapter import (
+    CONTEXTVAR_STATE_IO_ROWS,
+)
 
 from omnimarket.models.delegation.wire.model_delegation_request import (
     ModelDelegationRequest,
 )
 from omnimarket.models.function_generation import (
+    OPEN_RUNS_KEY,
     EnumGateStatus,
     EnumGenerationLevel,
     EnumRunOutcome,
     ModelDoneCheck,
     ModelGateState,
+    ModelGenerationAnswered,
+    ModelGenerationCheckDue,
     ModelGenerationEnded,
     ModelGenerationReduceInput,
     ModelGenerationReduceOutput,
+    ModelGenerationRow,
+    ModelGenerationRunAdmitted,
     ModelGenerationRunRequest,
     ModelGenerationState,
+    ModelGenerationStateReduced,
     ModelGenerationTaskRequested,
+    ModelGenerationTick,
+    ModelGenerationUnanswered,
     ModelGenerationVerdict,
     ModelTestRunCompleted,
     ModelTestRunRequest,
+    call_id,
 )
 from omnimarket.models.function_generation.model_messages import (
     ModelFailedAnswer,
@@ -63,6 +81,8 @@ from omnimarket.nodes.node_function_generation_reducer.handlers.decisions import
     keeps_answer,
     overdue_calls,
 )
+
+from ..state_codec import stage_row
 
 _WORKFLOW = "workflow"
 _IMPORTS = "imports"
@@ -123,7 +143,7 @@ class _Run:
 
     def _next_id(self) -> UUID:
         self.sent += 1
-        return uuid5(self.base.run_id, f"{self.base.contract_hash}:{self.sent}")
+        return call_id(self.base.run_id, f"{self.base.contract_hash}:{self.sent}")
 
     def gate(self, level: EnumGenerationLevel, item: str) -> ModelGateState:
         key = _gate_key(level, item)
@@ -654,10 +674,40 @@ class _Run:
         self.repair_from_above(above)
 
 
-class HandlerFunctionGenerationReducer:
-    """The pure transition function of one generation run."""
+_OPEN = "OPEN"
+#: The runtime's sweeps leave a row in this state alone.
+_CLOSED = "COMPLETED"
 
-    def handle(
+_Message = (
+    ModelGenerationRunAdmitted
+    | ModelGenerationAnswered
+    | ModelGenerationUnanswered
+    | ModelTestRunCompleted
+    | ModelGenerationCheckDue
+    | ModelGenerationTick
+    | ModelGenerationStateReduced
+)
+
+
+def _stored(key: str) -> ModelGenerationRow | None:
+    rows = CONTEXTVAR_STATE_IO_ROWS.get()
+    if rows is None:
+        raise RuntimeError("state_io rows are not bound for this dispatch")
+    payload = rows.get(key, (None, 0))[0]
+    return None if payload is None else ModelGenerationRow.model_validate_json(payload)
+
+
+def _changed(before: ModelGenerationState | None, after: ModelGenerationState) -> bool:
+    """A tick that stamps and ends nothing moves only the time seen, and is not stored."""
+    return before is None or after != before.model_copy(
+        update={"emitted_at": after.emitted_at}
+    )
+
+
+class HandlerFunctionGenerationReducer:
+    """The reducer of one generation run: the pure rule, and its fold over the stored row."""
+
+    def _transition(
         self, request: ModelGenerationReduceInput
     ) -> ModelGenerationReduceOutput:
         state, message = request.state, request.message
@@ -665,7 +715,14 @@ class HandlerFunctionGenerationReducer:
             return self._start(state, message, request.limits)
         if state is None or state.outcome is not None:
             return ModelGenerationReduceOutput(state=state, dropped="no open run")
-        if isinstance(message, ModelRuntimeTick):
+        if isinstance(message, ModelRuntimeTick | ModelGenerationCheckDue):
+            if message.now < state.emitted_at:
+                return ModelGenerationReduceOutput(state=state, dropped="an old tick")
+            if (
+                isinstance(message, ModelGenerationCheckDue)
+                and message.run_id != state.run_id
+            ):
+                return ModelGenerationReduceOutput(state=state, dropped="another run")
             waiting = _Run(state)
             waiting.on_tick(message.now)
             return ModelGenerationReduceOutput(
@@ -738,6 +795,94 @@ class HandlerFunctionGenerationReducer:
             run.start_part()
         return ModelGenerationReduceOutput(
             state=run.state(), emissions=tuple(run.emissions)
+        )
+
+    def handle(
+        self, request: ModelGenerationReduceInput | _Message
+    ) -> (
+        ModelGenerationReduceOutput
+        | ModelGenerationStateReduced
+        | list[ModelGenerationCheckDue]
+        | None
+    ):
+        """A state and message give the rule's output; a bus message is applied to its stored row."""
+        if isinstance(request, ModelGenerationReduceInput):
+            return self._transition(request)
+        row = _stored(request.job_key)
+        if isinstance(request, ModelGenerationTick):
+            return [
+                ModelGenerationCheckDue(run_id=run_id, now=request.now)
+                for run_id in (row.open_runs if row else ())
+            ] or None
+        if isinstance(request, ModelGenerationStateReduced):
+            self._list_run(row, request.run_id, request.open)
+            return None
+        return self._fold(row, request)
+
+    def _list_run(
+        self, row: ModelGenerationRow | None, run_id: UUID, is_open: bool
+    ) -> None:
+        listed = set(row.open_runs) if row else set()
+        wanted = listed | {run_id} if is_open else listed - {run_id}
+        if wanted != listed:
+            stage_row(
+                ModelGenerationRow(
+                    job_key=OPEN_RUNS_KEY,
+                    state=_CLOSED,
+                    open_runs=tuple(sorted(wanted)),
+                )
+            )
+
+    def _fold(
+        self,
+        row: ModelGenerationRow | None,
+        request: ModelGenerationRunAdmitted
+        | ModelGenerationAnswered
+        | ModelGenerationUnanswered
+        | ModelTestRunCompleted
+        | ModelGenerationCheckDue,
+    ) -> ModelGenerationStateReduced | None:
+        before = row.run if row else None
+        out = self._transition(
+            ModelGenerationReduceInput(
+                state=before,
+                message=request.request
+                if isinstance(request, ModelGenerationRunAdmitted)
+                else request,
+                limits=request.limits
+                if isinstance(request, ModelGenerationRunAdmitted)
+                else None,
+            )
+        )
+        after = out.state
+        if (
+            isinstance(request, ModelGenerationCheckDue)
+            and out.dropped
+            and (before is None or before.outcome is not None)
+        ):
+            # The list still names a run that has ended: take it off.
+            return ModelGenerationStateReduced(run_id=request.run_id, open=False)
+        if after is not None and not out.dropped and _changed(before, after):
+            stage_row(
+                ModelGenerationRow(
+                    job_key=request.job_key,
+                    state=_OPEN if after.outcome is None else _CLOSED,
+                    run=after,
+                )
+            )
+        if not out.emissions:
+            return None
+        # Without a state the run was refused before it began, on the run command itself.
+        if after is not None:
+            run_id = after.run_id
+        elif isinstance(request, ModelGenerationRunAdmitted):
+            run_id = request.request.correlation_id
+        else:
+            return None
+        return ModelGenerationStateReduced(
+            run_id=run_id,
+            open=after is not None and after.outcome is None,
+            emissions=out.emissions,
         )
 
 

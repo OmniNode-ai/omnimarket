@@ -10,8 +10,14 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
-from uuid import UUID
+from uuid import UUID, uuid5
 
+from omnibase_core.models.delegation.wire.model_delegation_completed import (
+    ModelDelegationCompleted,
+)
+from omnibase_core.models.delegation.wire.model_delegation_failed import (
+    ModelDelegationFailed,
+)
 from omnibase_core.models.delegation.wire.model_delegation_result import (
     ModelDelegationResult,
 )
@@ -30,6 +36,21 @@ from omnimarket.models.overlay_documents.model_function_generation_overlay impor
 )
 
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
+
+
+#: The hex digits of a run id that key its row. Every call id of the run starts with them,
+#: so a model's reply, which carries only its own call id, names the row of its run.
+_KEY_DIGITS = 24
+
+
+def job_key_of(identifier: UUID) -> str:
+    """The row key of the run a run id or a call id belongs to."""
+    return identifier.hex[:_KEY_DIGITS]
+
+
+def call_id(run_id: UUID, seed: str) -> UUID:
+    """A call id of the run: the run's key digits, then a part that differs per call."""
+    return UUID(hex=job_key_of(run_id) + uuid5(run_id, seed).hex[_KEY_DIGITS:])
 
 
 class EnumGenerationLevel(StrEnum):
@@ -101,6 +122,10 @@ class ModelTestRunCompleted(BaseModel):
     contract_hash: str
     results: tuple[ModelCheckResult, ...] = ()
     unrun: str = ""
+
+    @property
+    def job_key(self) -> str:
+        return job_key_of(self.run_id)
 
 
 class ModelGenerationTaskRequested(BaseModel):
@@ -230,6 +255,60 @@ class ModelGenerationState(BaseModel):
     outcome: EnumRunOutcome | None = None
 
 
+#: The key of the one row that lists the open runs, for the runtime tick to reach them.
+OPEN_RUNS_KEY = "open-runs"
+
+
+class ModelGenerationRunAdmitted(BaseModel):
+    """Event: a run command with the stored limits read for it (None when unread)."""
+
+    model_config = _FROZEN
+
+    request: ModelGenerationRunRequest
+    limits: ModelFunctionGenerationOverlay | None = None
+
+    @property
+    def job_key(self) -> str:
+        return job_key_of(self.request.correlation_id)
+
+
+class ModelGenerationAnswered(ModelDelegationCompleted):
+    """A completed delegation, keyed to the run that asked it."""
+
+    @property
+    def job_key(self) -> str:
+        return job_key_of(self.correlation_id)
+
+
+class ModelGenerationUnanswered(ModelDelegationFailed):
+    """A failed delegation, keyed to the run that asked it."""
+
+    @property
+    def job_key(self) -> str:
+        return job_key_of(self.correlation_id)
+
+
+class ModelGenerationTick(ModelRuntimeTick):
+    """The runtime tick, folded into the row that lists the open runs."""
+
+    @property
+    def job_key(self) -> str:
+        return OPEN_RUNS_KEY
+
+
+class ModelGenerationCheckDue(BaseModel):
+    """Event: a tick's time, for one open run."""
+
+    model_config = _FROZEN
+
+    run_id: UUID
+    now: datetime
+
+    @property
+    def job_key(self) -> str:
+        return job_key_of(self.run_id)
+
+
 class ModelGenerationReduceInput(BaseModel):
     """The stored state (None before the run request) and one message."""
 
@@ -241,6 +320,7 @@ class ModelGenerationReduceInput(BaseModel):
         | ModelDelegationResult
         | ModelTestRunCompleted
         | ModelRuntimeTick
+        | ModelGenerationCheckDue
     )
     limits: ModelFunctionGenerationOverlay | None = None
 
@@ -262,22 +342,66 @@ class ModelGenerationReduceOutput(BaseModel):
     dropped: str = ""
 
 
+class ModelGenerationStateReduced(BaseModel):
+    """Event: a run's row changed; what to send, and whether the run is still open."""
+
+    model_config = _FROZEN
+
+    run_id: UUID
+    open: bool
+    emissions: tuple[
+        ModelDelegationRequest
+        | ModelTestRunRequest
+        | ModelGenerationTaskRequested
+        | ModelGenerationVerdict
+        | ModelGenerationEnded,
+        ...,
+    ] = ()
+
+    @property
+    def job_key(self) -> str:
+        return OPEN_RUNS_KEY
+
+
+class ModelGenerationRow(BaseModel):
+    """One stored row. ``tenant_id``, ``state`` and ``in_flight`` are the runtime's columns."""
+
+    model_config = _FROZEN
+
+    job_key: str
+    tenant_id: str = ""
+    state: str
+    in_flight: bool = False
+    run: ModelGenerationState | None = None
+    open_runs: tuple[UUID, ...] = ()
+
+
 __all__ = [
+    "OPEN_RUNS_KEY",
     "EnumGateStatus",
     "EnumGenerationLevel",
     "EnumRunOutcome",
     "ModelCheckResult",
     "ModelFailedAnswer",
     "ModelGateState",
+    "ModelGenerationAnswered",
+    "ModelGenerationCheckDue",
     "ModelGenerationEnded",
     "ModelGenerationReduceInput",
     "ModelGenerationReduceOutput",
+    "ModelGenerationRow",
+    "ModelGenerationRunAdmitted",
     "ModelGenerationRunRequest",
     "ModelGenerationState",
+    "ModelGenerationStateReduced",
     "ModelGenerationTaskRequested",
+    "ModelGenerationTick",
+    "ModelGenerationUnanswered",
     "ModelGenerationVerdict",
     "ModelPendingCall",
     "ModelRepairOrigin",
     "ModelTestRunCompleted",
     "ModelTestRunRequest",
+    "call_id",
+    "job_key_of",
 ]
