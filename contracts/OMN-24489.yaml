@@ -90,6 +90,15 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24489 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_host_drain_effect tests/unit/nodes/node_remote_lane_compute tests/unit/nodes/node_lab_fill_effect/test_fallback_host_draining.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn24489-two-services-one-mark
+  description: "A host that runs two lab work services, only one of which hears the drain command, reads draining in the drain verb, pool placement, the pool snapshot and the lab-work hosts command while any of its advertisements of the last two beats carries the mark; no mark, an expired one, one older than two beats or another host's reads not draining. Each named test fails on the merge base."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_host_drain_effect/test_drain_two_services_one_host.py::test_the_drain_store_reads_the_host_draining tests/unit/nodes/node_host_drain_effect/test_drain_two_services_one_host.py::test_pool_placement_refuses_the_host_as_draining tests/unit/nodes/node_host_drain_effect/test_drain_two_services_one_host.py::test_the_pool_snapshot_refuses_the_host_as_draining tests/unit/nodes/node_host_drain_effect/test_drain_two_services_one_host.py::test_the_hosts_command_carries_the_mark_to_the_pool_snapshot tests/unit/nodes/node_host_drain_effect/test_seam_verb_to_host_advertisement.py::test_a_host_with_a_second_service_that_never_hears_the_drain_reads_draining -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn24489-hostcap-settable
   description: "A lab host's lane cap is a declared setting of the lab_hosts overlay (hosts.{name}.cap): set on that host's row only, refused with nothing written outside 0 to the host's cores or for a host the table does not hold."
   source: manual
