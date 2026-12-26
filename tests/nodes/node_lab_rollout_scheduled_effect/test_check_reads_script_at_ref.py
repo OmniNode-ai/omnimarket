@@ -98,6 +98,37 @@ def test_local_changes_in_the_clone_change_nothing(
     assert (clone / SCRIPT).read_text() == "exit 7\n"
 
 
+def test_the_files_the_script_calls_come_with_it(
+    clone: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The script calls a program beside it that reads a config file elsewhere in the tree (OMN-27589)."""
+    here = '$(dirname "${BASH_SOURCE[0]}")'
+    calls_guard = f'bash "{here}/guard.sh" || exit 1\n{GOOD}'
+    _git(clone, "checkout", "-q", "fixed")
+    (clone / "config").mkdir()
+    (clone / "config/cluster.txt").write_text("the lab\n")
+    (clone / "lab/guard.sh").write_text(
+        f'grep -q "the lab" "{here}/../config/cluster.txt"\n'
+    )
+    (clone / SCRIPT).write_text(calls_guard)
+    _git(clone, "add", ".")
+    _git(clone, "commit", "-q", "-m", "the script asks a guard first")
+    _git(clone, "update-ref", "refs/remotes/origin/dev", "fixed")
+    _git(clone, "checkout", "-q", "dev")
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.chdir(empty)
+    at_ref = ("--overlay-clone", str(clone), "--ref", "refs/remotes/origin/dev")
+    assert _check(capsys, *at_ref, "--smoke-script", SCRIPT) == (True, True, "")
+    # Positive control: the same script alone in the empty folder, which is how the check used to run it.
+    alone = empty / "smoke.sh"
+    alone.write_text(calls_guard)
+    assert _check(capsys, "--smoke-script", str(alone))[:2] == (False, False)
+
+
 def test_a_script_that_cannot_be_read_passes_nothing(
     clone: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
