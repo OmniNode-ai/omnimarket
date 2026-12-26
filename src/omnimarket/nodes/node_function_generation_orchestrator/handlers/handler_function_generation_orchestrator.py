@@ -4,7 +4,8 @@
 
 Exemplar: ``node_code_eval_trial_orchestrator``. It holds no rule: it finds the run a message belongs to, calls
 the pure reducer and returns its emissions. It waits for nothing and reads no clock. The run state is held in
-memory by correlation id; a delegation reply names only its own call's id, so the run is found from the calls
+memory by correlation id, in one store of the process: the runtime constructs one instance per handler entry of
+the contract, so a store per instance would never see an answer to the run another instance started. A delegation reply names only its own call's id, so the run is found from the calls
 the stored states wait for. A durable row needs a table and a lookup by call id, which this node does not have.
 """
 
@@ -35,6 +36,9 @@ from omnimarket.nodes.node_function_generation_reducer.handlers import (
     HandlerFunctionGenerationReducer,
 )
 
+# The runs of this process. A restart loses them.
+RUNS: dict[UUID, ModelGenerationState] = {}
+
 
 class HandlerFunctionGenerationOrchestrator:
     """One reducer transition per consumed message."""
@@ -47,7 +51,7 @@ class HandlerFunctionGenerationOrchestrator:
     ) -> None:
         self._reducer = reducer
         self._limits = limits
-        self._states: dict[UUID, ModelGenerationState] = {}
+        self._states = RUNS
 
     @property
     def handler_type(self) -> str:

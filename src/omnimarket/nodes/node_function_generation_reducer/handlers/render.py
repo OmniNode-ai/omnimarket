@@ -15,6 +15,8 @@ from omnimarket.models.function_generation import (
 )
 
 _HEADER = "from __future__ import annotations\n\n"
+# A stand-in raises this for an input no check of the called function holds: a gap of the contract, not of the code.
+STAND_IN_MISSING = "no stand-in value for "
 _UNPARSED = 'raise NotImplementedError("the answer did not parse")'
 
 _EXEMPLAR = """Example of a correct answer for another function:
@@ -50,6 +52,20 @@ def extract_body(answer: str, name: str) -> str:
     return body or _UNPARSED
 
 
+def header(contract: ModelGenerationContract) -> str:
+    """What every module of the run starts with: the contract's own import lines."""
+    lines = "".join(f"{line}\n" for line in contract.imports)
+    return _HEADER + (f"{lines}\n\n" if lines else "")
+
+
+def import_test_source(lines: Sequence[str]) -> str:
+    """One test per import line, so a line that does not import is named before any model call."""
+    return "\n\n".join(
+        f"def test_import_{index}() -> None:\n    exec({line!r}, {{}})\n"
+        for index, line in enumerate(lines)
+    )
+
+
 def stand_in(spec: ModelFunctionSpec) -> str:
     """A collaborator made from its signature and its own definition of done: a table, no model."""
     rows: list[str] = []
@@ -67,7 +83,7 @@ def stand_in(spec: ModelFunctionSpec) -> str:
         [
             f"    _args = repr([{names}])",
             *rows,
-            f"    raise LookupError('no stand-in value for {spec.name}' + _args)",
+            f"    raise LookupError('{STAND_IN_MISSING}{spec.name}' + _args)",
         ]
     )
     return f"{spec.signature()}\n{body}\n"
@@ -77,7 +93,7 @@ def module_source(
     contract: ModelGenerationContract, bodies: Mapping[str, str], names: Sequence[str]
 ) -> str:
     specs = contract.functions()
-    return _HEADER + "\n\n".join(
+    return header(contract) + "\n\n".join(
         function_source(specs[n], bodies[n]) for n in names if n in bodies
     )
 
@@ -88,7 +104,9 @@ def lone_module_source(
     """One function with the functions it calls replaced by stand-ins."""
     specs = contract.functions()
     others = [stand_in(specs[c]) for c in specs[function].calls if c in specs]
-    return _HEADER + "\n\n".join([*others, function_source(specs[function], body)])
+    return header(contract) + "\n\n".join(
+        [*others, function_source(specs[function], body)]
+    )
 
 
 def one_test(check: ModelDoneCheck, module: str) -> str:
@@ -131,6 +149,7 @@ def task_prompt(
     lines = [
         _EXEMPLAR,
         f"\nTask: {contract.task}",
+        *(["The module starts with:", *contract.imports] if contract.imports else []),
         "All functions of the module (signature, then numbered requirements):",
         *(f"{s.signature()}\n{s.rule()}" for s in specs.values()),
         "Present code of the module:",
@@ -151,8 +170,11 @@ def task_prompt(
 
 
 __all__ = [
+    "STAND_IN_MISSING",
     "extract_body",
     "function_source",
+    "header",
+    "import_test_source",
     "level_test_source",
     "lone_module_source",
     "module_source",

@@ -181,6 +181,7 @@ class ModelPendingCall(BaseModel):
     unserved_calls: int = 0
     proof: bool = False
     baseline: bool = False
+    imports: bool = False
 
 
 class ModelRepairOrigin(BaseModel):

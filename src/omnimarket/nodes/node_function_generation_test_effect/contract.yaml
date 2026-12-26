@@ -1,0 +1,80 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# The test runner of the function generation loop (OMN-28423). Exemplar: node_codegen_handler_test_effect.
+name: "node_function_generation_test_effect"
+contract_name: "node_function_generation_test_effect"
+node_name: "node_function_generation_test_effect"
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: "EFFECT_GENERIC"
+lifecycle: experimental
+description: >
+  Runs one level's test file against one module in a scratch folder and a separate process with an empty environment,
+  and answers one result per check id.
+input_model:
+  name: "ModelTestRunRequest"
+  module: "omnimarket.models.function_generation"
+output_model:
+  name: "ModelTestRunCompleted"
+  module: "omnimarket.models.function_generation"
+terminal_event: "onex.evt.omnimarket.function-generation-test-run-completed.v1"
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  runtime_profiles:
+    - effects
+runtime_profiles:
+  - effects
+runtime_dispatch:
+  command_topic: "onex.cmd.omnimarket.function-generation-test-run-requested.v1"
+  # The orchestrator publishes this command.
+  callers:
+    - path: src/omnimarket/nodes/node_function_generation_orchestrator/contract.yaml
+settings:
+  record: node_function_generation_test_effect
+  keys:
+    - name: test_timeout_seconds
+      type: int
+      unit: seconds
+      description: "Time one test run may take before its process group is killed and every check fails."
+event_bus:
+  version: {major: 1, minor: 0, patch: 0}
+  subscribe_topics:
+    - onex.cmd.omnimarket.function-generation-test-run-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.function-generation-test-run-completed.v1
+published_events:
+  - event_type: "TestRunCompleted"
+    topic: onex.evt.omnimarket.function-generation-test-run-completed.v1
+    description: "One result per check, or why the tests never ran."
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.function-generation-test-run-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.function-generation-test-run-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-test-run-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-test-run-completed.v1, operation: DESCRIBE}
+handler_routing:
+  routing_strategy: "payload_type_match"
+  handlers:
+    - operation: "function_generation.test_run"
+      message_category: "command"
+      handler:
+        name: "HandlerFunctionGenerationTest"
+        module: "omnimarket.nodes.node_function_generation_test_effect.handlers.handler_function_generation_test"
+      event_model:
+        name: "ModelTestRunRequest"
+        module: "omnimarket.models.function_generation"
+      topic: onex.cmd.omnimarket.function-generation-test-run-requested.v1
+metadata:
+  description: "Function generation test runner."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-26"
+  tags:
+    - effect
+    - code-generation
+  related_tickets:
+    - "OMN-28423"

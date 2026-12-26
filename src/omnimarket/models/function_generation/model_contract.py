@@ -15,6 +15,7 @@ neither carries a per-function definition of done.
 
 from __future__ import annotations
 
+import ast
 import builtins
 import hashlib
 from enum import StrEnum
@@ -158,6 +159,18 @@ def _refuse_gaps(item: str, spec: ModelLevelSpec) -> None:
         raise ValueError(f"{item}: a check names an unknown requirement {unknown}")
 
 
+def _refuse_non_import(line: str) -> None:
+    try:
+        body = ast.parse(line).body
+    except SyntaxError:
+        body = []
+    one = len(body) == 1 and "\n" not in line
+    if not one or not isinstance(body[0], ast.Import | ast.ImportFrom):
+        raise ValueError(f"not one import statement: {line!r}")
+    if isinstance(body[0], ast.ImportFrom) and body[0].module == "__future__":
+        raise ValueError(f"a future import is written by the program: {line!r}")
+
+
 class ModelFunctionSpec(ModelLevelSpec):
     name: str = Field(pattern=_NAME)
     parameters: tuple[ModelParameter, ...]
@@ -194,12 +207,18 @@ class ModelGenerationContract(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     task: str = Field(min_length=1)
+    imports: tuple[str, ...] = Field(
+        default=(),
+        description="One import statement each, for every name from outside the module that a body may use.",
+    )
     parts: tuple[ModelPartSpec, ...] = Field(min_length=1)
     workflow: ModelLevelSpec
     runtime: ModelLevelSpec
 
     @model_validator(mode="after")
     def _complete(self) -> ModelGenerationContract:
+        for line in self.imports:
+            _refuse_non_import(line)
         functions = [f for part in self.parts for f in part.functions]
         names = [f.name for f in functions]
         if len(set(names)) != len(names):

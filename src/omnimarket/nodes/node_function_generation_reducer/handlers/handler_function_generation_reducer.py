@@ -59,6 +59,7 @@ from omnimarket.nodes.node_function_generation_reducer.handlers.decisions import
 )
 
 _WORKFLOW = "workflow"
+_IMPORTS = "imports"
 
 
 def _gate_key(level: EnumGenerationLevel, item: str) -> str:
@@ -184,6 +185,41 @@ class _Run:
         if function in self.candidates:
             bodies[function] = self.candidates[function]
         return bodies
+
+    def check_imports(self) -> None:
+        """The contract's import lines are run by the test effect before the first task."""
+        lines = self.contract.imports
+        correlation_id = self._next_id()
+        request = ModelTestRunRequest(
+            correlation_id=correlation_id,
+            run_id=self.base.run_id,
+            contract_hash=self.base.contract_hash,
+            level=EnumGenerationLevel.FUNCTION,
+            item=_IMPORTS,
+            module_source="",
+            test_source=render.import_test_source(lines),
+            check_ids=tuple(f"import_{index}" for index in range(len(lines))),
+        )
+        self.pending[str(correlation_id)] = ModelPendingCall(
+            gate=_gate_key(EnumGenerationLevel.FUNCTION, _IMPORTS),
+            imports=True,
+            test_run=request,
+        )
+        self.emissions.append(request)
+
+    def on_imports(self, results: ModelTestRunCompleted) -> None:
+        for result in results.results:
+            if not result.passed:
+                line = self.contract.imports[int(result.check_id.rsplit("_", 1)[1])]
+                self.close(
+                    EnumRunOutcome.REFUSED,
+                    level=EnumGenerationLevel.FUNCTION,
+                    item=_IMPORTS,
+                    test=result.check_id,
+                    error=f"{line!r} does not import: {result.error}",
+                )
+                return
+        self.start_part()
 
     def start_part(self) -> None:
         for spec in self.contract.parts[self.part_index].functions:
@@ -530,7 +566,33 @@ class _Run:
             )
         )
 
+    def refuse_missing_stand_in(
+        self, call: ModelPendingCall, results: ModelTestRunCompleted
+    ) -> bool:
+        """A stand-in without a value is a gap of the contract: the run is refused and no try is counted."""
+        if not call.gate.startswith(f"{EnumGenerationLevel.FUNCTION.value}:"):
+            return False
+        for result in results.results:
+            at = result.error.find(render.STAND_IN_MISSING)
+            if at >= 0:
+                self.close(
+                    EnumRunOutcome.REFUSED,
+                    level=EnumGenerationLevel.FUNCTION,
+                    item=call.function,
+                    function=call.function,
+                    test=result.check_id,
+                    error=result.error[at:].splitlines()[0],
+                )
+                return True
+        return False
+
     def on_tests(self, call: ModelPendingCall, results: ModelTestRunCompleted) -> None:
+        if not results.unrun:
+            if call.imports:
+                self.on_imports(results)
+                return
+            if self.refuse_missing_stand_in(call, results):
+                return
         if not results.unrun and (call.proof or call.baseline):
             self.report(call, results)
         if results.unrun:
@@ -640,7 +702,10 @@ class HandlerFunctionGenerationReducer:
                 limits=limits,
             )
         )
-        run.start_part()
+        if message.contract.imports:
+            run.check_imports()
+        else:
+            run.start_part()
         return ModelGenerationReduceOutput(
             state=run.state(), emissions=tuple(run.emissions)
         )

@@ -3,7 +3,7 @@
 #
 # The orchestrator of the function generation loop (OMN-28423). Exemplar: node_code_eval_trial_orchestrator.
 # It folds each message through node_function_generation_reducer and sends what that returns. The test run
-# command has no node that serves it in this repository yet; that node is owed with the runtime proof (AC5).
+# command is served by node_function_generation_test_effect.
 name: "node_function_generation_orchestrator"
 contract_name: "node_function_generation_orchestrator"
 node_name: "node_function_generation_orchestrator"
@@ -71,7 +71,6 @@ published_events:
     topic: onex.evt.omnimarket.function-generation-ended.v1
     description: "The end of a run."
 externally_consumed_topics:
-  - onex.cmd.omnimarket.function-generation-test-run-requested.v1
   - onex.evt.omnimarket.function-generation-task-requested.v1
   - onex.evt.omnimarket.function-generation-verdict.v1
   - onex.evt.omnimarket.function-generation-ended.v1

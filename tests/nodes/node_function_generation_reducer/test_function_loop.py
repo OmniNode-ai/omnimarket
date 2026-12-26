@@ -16,6 +16,7 @@ from omnimarket.models.delegation.wire.model_delegation_request import (
 from omnimarket.models.function_generation import (
     EnumGenerationLevel,
     EnumRunOutcome,
+    ModelCheckResult,
     ModelGenerationContract,
     ModelGenerationEnded,
     ModelGenerationReduceInput,
@@ -325,3 +326,83 @@ def test_stuck_is_named_apart_from_a_vetoed_answer_which_is_neither_try_nor_kept
     assert not run.tests(out)
     assert run.state is not None
     assert "line_total" not in run.state.bodies
+
+
+def _limits_for_run() -> ModelFunctionGenerationOverlay:
+    return ModelFunctionGenerationOverlay(
+        max_tries_without_progress=3, max_unserved_calls=2
+    )
+
+
+def _start(data: dict[str, Any]) -> ModelGenerationReduceOutput:
+    request = run_request().model_copy(
+        update={"contract": ModelGenerationContract.model_validate(data)}
+    )
+    return HandlerFunctionGenerationReducer().handle(
+        ModelGenerationReduceInput(
+            state=None, message=request, limits=_limits_for_run()
+        )
+    )
+
+
+def _feed(
+    out: ModelGenerationReduceOutput, message: Any
+) -> ModelGenerationReduceOutput:
+    return HandlerFunctionGenerationReducer().handle(
+        ModelGenerationReduceInput(state=out.state, message=message)
+    )
+
+
+def test_a_stand_in_without_a_value_refuses_the_run_and_costs_no_try() -> None:
+    started = _start(contract_data())
+    task = next(e for e in started.emissions if isinstance(e, ModelDelegationRequest))
+    judged = _feed(started, answer(task.correlation_id, "return 0"))
+    (run,) = [e for e in judged.emissions if isinstance(e, ModelTestRunRequest)]
+    missing = "LookupError: no stand-in value for line_total[7, 7]"
+    reply = run_tests(run).model_copy(
+        update={
+            "results": tuple(
+                ModelCheckResult(check_id=c, passed=False, error=missing)
+                for c in run.check_ids
+            )
+        }
+    )
+    ended = _feed(judged, reply)
+    (end,) = [e for e in ended.emissions if isinstance(e, ModelGenerationEnded)]
+    assert end.outcome is EnumRunOutcome.REFUSED
+    assert end.error == "no stand-in value for line_total[7, 7]"
+    assert not any(isinstance(e, ModelGenerationVerdict) for e in ended.emissions)
+    assert not any(isinstance(e, ModelDelegationRequest) for e in ended.emissions)
+
+
+def test_an_import_line_that_does_not_import_refuses_before_any_model_call() -> None:
+    line = "from no_such_module_here import Thing"
+    started = _start({**contract_data(), "imports": [line]})
+    assert not any(isinstance(e, ModelDelegationRequest) for e in started.emissions)
+    (run,) = [e for e in started.emissions if isinstance(e, ModelTestRunRequest)]
+    ended = _feed(started, run_tests(run))
+    (end,) = ended.emissions
+    assert isinstance(end, ModelGenerationEnded)
+    assert end.outcome is EnumRunOutcome.REFUSED
+    assert line in end.error
+
+
+def test_import_lines_that_import_are_written_into_every_module() -> None:
+    line = "from math import floor"
+    started = _start({**contract_data(), "imports": [line]})
+    (run,) = [e for e in started.emissions if isinstance(e, ModelTestRunRequest)]
+    going = _feed(started, run_tests(run))
+    modules = [
+        e.module_source for e in going.emissions if isinstance(e, ModelTestRunRequest)
+    ]
+    assert modules
+    assert all(line in m for m in modules)
+    assert any(isinstance(e, ModelDelegationRequest) for e in going.emissions)
+
+
+@pytest.mark.parametrize(
+    "line", ["import os; os.remove('x')", "x = 1", "from __future__ import braces"]
+)
+def test_a_line_that_is_not_one_import_is_refused(line: str) -> None:
+    with pytest.raises(ValidationError):
+        ModelGenerationContract.model_validate({**contract_data(), "imports": [line]})

@@ -7,6 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 from omnimarket.models.delegation.wire.model_delegation_request import (
@@ -25,6 +26,7 @@ from omnimarket.models.overlay_documents.model_function_generation_overlay impor
 from omnimarket.nodes.node_function_generation_orchestrator import overlay
 from omnimarket.nodes.node_function_generation_orchestrator.handlers import (
     HandlerFunctionGenerationOrchestrator,
+    handler_function_generation_orchestrator,
 )
 from tests.nodes.node_function_generation_reducer.generation_fixtures import (
     RIGHT,
@@ -36,6 +38,11 @@ from tests.nodes.node_function_generation_reducer.generation_fixtures import (
 _CONTRACT = yaml.safe_load(
     (Path(overlay.__file__).parent / "contract.yaml").read_text(encoding="utf-8")
 )
+
+
+@pytest.fixture(autouse=True)
+def _no_runs_from_another_test() -> None:
+    handler_function_generation_orchestrator.RUNS.clear()
 
 
 def _limits() -> ModelFunctionGenerationOverlay:
@@ -115,3 +122,13 @@ def test_next_part_starts_nothing_for_a_message_of_no_run() -> None:
 
 def test_an_unset_stored_limit_reads_as_none() -> None:
     assert overlay.load_limits(environ={}) is None
+
+
+def test_an_answer_finds_its_run_through_another_instance() -> None:
+    # The runtime constructs one instance per handler entry of the contract.
+    first = HandlerFunctionGenerationOrchestrator(limits=_limits)
+    second = HandlerFunctionGenerationOrchestrator(limits=_limits)
+    sent = first.handle(run_request())
+    task = next(e for e in sent if isinstance(e, ModelDelegationRequest))
+    out = second.handle(answer(task.correlation_id, "return 1"))
+    assert any(isinstance(e, ModelTestRunRequest) for e in out)

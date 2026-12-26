@@ -84,6 +84,14 @@ settable_settings:
     document_model: "omnimarket.models.overlay_documents.model_function_generation_overlay:ModelFunctionGenerationOverlay"
     first_document: {}
     whole_document: true
+  # OMN-28423: the time one test run of the function generation loop may take.
+  - overlay_id: node_function_generation_test_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.overlay_documents.model_function_generation_test_overlay:ModelFunctionGenerationTestOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-28167: the power limit of each GPU of a lab host, by host and card name. The net unit installer writes it into the
   # boot unit that applies the limits; no file of record holds it.
   - overlay_id: gpu_power_limits
