@@ -11,8 +11,10 @@ behaviour and not on an import.
 
 from __future__ import annotations
 
+import importlib
 import importlib.util
 import json
+import sqlite3
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -36,6 +38,7 @@ from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     only_request,
     pr_fact,
     prompt,
+    reconcile,
     requests_in,
 )
 
@@ -72,6 +75,8 @@ class _Lander:
         )
         self.clock = FIRST
         self.reads = 0
+        # What GitHub answers a PR read with; None is "not modified".
+        self.snapshot = None
 
     async def _rows(self) -> list[dict[str, object]]:
         from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.row_store import (
@@ -118,7 +123,12 @@ class _Lander:
             request = pending.pop(0)
             self.reads += request.operation.value == "read_pr_state"
             if request.operation.value == "read_pr_state":
-                more = await self.handler.handle(answer(request, not_modified=True))
+                reply = (
+                    answer(request, not_modified=True)
+                    if self.snapshot is None
+                    else answer(request, pr_state=self.snapshot)
+                )
+                more = await self.handler.handle(reply)
             elif request.operation.value == "read_head_checks":
                 more = await self.handler.handle(answer(request))
             else:
@@ -172,6 +182,127 @@ def _hold() -> FixedGateFacts:
     return FixedGateFacts(
         holds=(hold(f"omnimarket#{PR}", repo="omnimarket"),), pass_every_head=True
     )
+
+
+def _stored_row(payload: dict, number: int, state: str) -> tuple[str, str, bool, str]:
+    """One row as the state seam writes it: the state columns beside the payload."""
+    key = f"{REPO}#{number}"
+    payload = payload | {"pr_number": number, "landing_key": key, "state": state}
+    payload["landing"] = payload["landing"] | {"state": state}
+    return key, state, bool(payload["in_flight"]), json.dumps(payload)
+
+
+async def test_released_hold_is_read_again_from_the_stored_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No injected row reader: the node's own query runs against a stored table."""
+    import asyncpg
+
+    from omnimarket.nodes.node_pr_landing_reread_effect.handlers.handler_pr_landing_reread import (
+        HandlerPrLandingReread,
+    )
+
+    waiting = _Lander(_hold())
+    await waiting.observe()
+    parked = _Lander(_hold())
+    await parked.observe(pr_fact(draft=True))
+    ((waiting_row,), (parked_row,)) = (await waiting._rows(), await parked._rows())
+    held = json.loads(str(waiting_row["payload_json"]))
+    drafted = json.loads(str(parked_row["payload_json"]))
+
+    table = sqlite3.connect(":memory:")
+    table.row_factory = sqlite3.Row
+    table.execute(
+        "CREATE TABLE pr_landing_workflow_state "
+        "(landing_key TEXT PRIMARY KEY, state TEXT, in_flight BOOLEAN, payload TEXT)"
+    )
+    table.executemany(
+        "INSERT INTO pr_landing_workflow_state VALUES (?, ?, ?, ?)",
+        [
+            _stored_row(held, 1, "CHECKS_PENDING"),
+            _stored_row(drafted, 2, "PARKED"),
+            _stored_row(held, 3, "MERGED"),
+            _stored_row(held, 4, "CLOSED"),
+        ],
+    )
+
+    class _Connection:
+        async def fetch(self, sql: str) -> list[sqlite3.Row]:
+            # The one cast the table of this test has no word for.
+            return table.execute(sql.replace("payload::text", "payload")).fetchall()
+
+        async def close(self) -> None:
+            return None
+
+    async def connect(dsn: str) -> _Connection:
+        return _Connection()
+
+    monkeypatch.setattr(asyncpg, "connect", connect)
+    monkeypatch.setenv("OMNIBASE_INFRA_DB_URL", "postgresql://stored-rows.invalid/db")
+    node = HandlerPrLandingReread(
+        reading_interval=lambda: INTERVAL, clock=lambda: FIRST
+    )
+    commands = await waiting.tick(node, FIRST + SECOND / 5)
+    assert [command.pr_number for command in commands] == [1, 2]
+
+
+def _imported(declared: dict[str, str], key: str = "name") -> type:
+    return getattr(importlib.import_module(declared["module"]), declared[key])
+
+
+async def test_released_hold_is_read_again_over_the_declared_route() -> None:
+    """A tick and its command travel as the two contracts declare them."""
+    effect = yaml.safe_load(
+        (ROOT / "node_pr_landing_reread_effect/contract.yaml").read_text()
+    )
+    orchestrator = yaml.safe_load(
+        (ROOT / "node_pr_landing_orchestrator/contract.yaml").read_text()
+    )
+    tick_topic = "onex.intent.platform.runtime-tick.v1"
+    assert effect["event_bus"]["subscribe_topics"] == [tick_topic]
+    assert [sub["topic"] for sub in effect["input_subscriptions"]] == [tick_topic]
+    (tick_route,) = effect["handler_routing"]["handlers"]
+    model = effect["input_model"]
+    declared = f"{model['module']}.{model['name']}"
+    assert tick_route["event_model"] == declared
+    assert effect["handler"]["input_model"] == declared
+    (published,) = effect["published_events"]
+    assert effect["event_bus"]["publish_topics"] == [published["topic"]]
+    assert published["event_type"] == effect["output_model"]["name"].removeprefix(
+        "Model"
+    )
+    (route,) = [
+        entry
+        for entry in orchestrator["handler_routing"]["handlers"]
+        if entry["topic"] == published["topic"]
+    ]
+    assert route["operation"] == "pr_landing.orchestrate.reconcile"
+    assert published["topic"] in orchestrator["event_bus"]["subscribe_topics"]
+    command_model = _imported(route["event_model"])
+    assert command_model is _imported(effect["output_model"])
+
+    lander = _Lander(_hold())
+    await lander.observe()
+    assert isinstance(lander.handler, _imported(route["handler"]))
+    node = _imported(effect["handler"], "class")(
+        rows=lander._rows,
+        reading_interval=lambda: INTERVAL,
+        clock=lambda: FIRST,
+    )
+    (command,) = await lander.tick(node, FIRST + SECOND / 5)
+    delivered = command_model.model_validate_json(command.model_dump_json())
+    emitted = await lander.handler.handle(delivered)
+    assert only_request(emitted).operation.value == "read_pr_state"
+
+
+async def test_released_hold_is_read_again_for_a_parked_row() -> None:
+    lander = _Lander(FixedGateFacts(pass_every_head=True))
+    await lander.observe(pr_fact(draft=True))
+    assert await lander.state() is EnumPrLandingState.PARKED
+    # The draft mark is taken off and no event says so.
+    lander.snapshot = pr_fact()
+    await lander.run([lander.copy()], 0, 2)
+    assert await lander.state() is EnumPrLandingState.READY
 
 
 @pytest.mark.parametrize("released", [True, False])
@@ -361,6 +492,49 @@ async def test_interval_is_a_setting_unread_asks_nothing() -> None:
     assert await lander.run([node], 0, 2) == []
 
 
+async def test_interval_is_a_setting_missing_refuses_the_reconcile_by_name(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from omnimarket.handlers.pr_landing_reading_setting import load_reading_interval
+    from omnimarket.handlers.scheduled_overlay_refusal import (
+        ScheduledOverlayRefusalLatch,
+    )
+    from omnimarket.nodes.node_pr_landing_orchestrator.orchestration import (
+        reading_interval,
+    )
+
+    stored, unset = _Lander(_hold()), _Lander(_hold())
+    await stored.observe()
+    await unset.observe()
+    # With the setting, this command asks for a reading.
+    asked = await stored.handler.handle(reconcile(FIRST + 5 * INTERVAL))
+    assert only_request(asked).operation.value == "read_pr_state"
+
+    monkeypatch.setattr(
+        reading_interval, "load_reading_interval", lambda: load_reading_interval({})
+    )
+    monkeypatch.setattr(
+        reading_interval,
+        "_REFUSALS",
+        ScheduledOverlayRefusalLatch("node_pr_landing_orchestrator"),
+    )
+    emitted = await unset.handler.handle(reconcile(FIRST + 5 * INTERVAL))
+    assert requests_in(emitted) == []
+    assert "pr_landing_reading.reading_interval_seconds" in caplog.text
+
+
+def test_interval_is_a_setting_no_config_holds_a_value() -> None:
+    from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.contract_config import (
+        load_contract_config,
+    )
+    from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.core import (
+        PrLandingOrchestratorConfig,
+    )
+
+    assert PrLandingOrchestratorConfig().head_checks_poll_interval is None
+    assert load_contract_config().head_checks_poll_interval is None
+
+
 def test_the_reconcile_topic_is_published_and_subscribed() -> None:
     effect = yaml.safe_load(
         (ROOT / "node_pr_landing_reread_effect/contract.yaml").read_text()
@@ -392,3 +566,15 @@ async def test_parked_names_its_reason(snapshot: dict, code: str) -> None:
     assert await lander.state() is EnumPrLandingState.PARKED
     assert parked
     assert all(e.withheld_reason.startswith(f"{code}: ") for e in parked)
+
+
+async def test_parked_names_its_reason_after_it_was_ready() -> None:
+    lander = _Lander(FixedGateFacts(pass_every_head=True))
+    await lander.observe()
+    assert await lander.state() is EnumPrLandingState.READY
+    read = only_request(await lander.handler.handle(prompt(FIRST + INTERVAL)))
+    emitted = await lander.handler.handle(answer(read, pr_state=pr_fact(draft=True)))
+    parked = [e for e in emitted if getattr(e, "to_state", None) == "PARKED"]
+    assert await lander.state() is EnumPrLandingState.PARKED
+    assert parked
+    assert all(e.withheld_reason.startswith("draft: ") for e in parked)
