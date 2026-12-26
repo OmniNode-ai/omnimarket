@@ -52,7 +52,7 @@ dod_evidence:
         check_value: "uv run --frozen pytest tests/unit/contracts/test_landing_act_inventory.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn27690-sweep-shadow"
-    description: "Binds AC5: the landing workflow runs the sweep node as a shadow activity and records each row's kind and outcome for the tick. The sweep shadow test file is absent at the merge base, so the first check fails there; the second runs the directory the criterion's falsifier names."
+    description: "Binds AC5: the landing workflow runs the sweep node as a shadow activity and records each row's kind and outcome for the tick. The sweep shadow test file is absent at the merge base, so both checks fail there; the second runs the directory the criterion's falsifier names and requires that file."
     source: "manual"
     binds_ac: ["AC5"]
     checks:
@@ -60,14 +60,14 @@ dod_evidence:
         check_value: "uv run --frozen pytest tests/nodes/node_landing_temporal_workflow/test_landing_sweep_shadow.py -q --no-cov -p no:randomly"
         cwd: "."
       - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/nodes/node_landing_temporal_workflow -q --no-cov -p no:randomly"
+        check_value: "uv run --frozen pytest tests/nodes/node_landing_temporal_workflow tests/nodes/node_landing_temporal_workflow/test_landing_sweep_shadow.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn27690-deploy-probe"
-    description: "Deploy evidence, bound to no criterion: the landing workflow contract read from the pushed branch on GitHub names the sweep shadow step; it fails at the merge base, where the step is absent."
+    description: "Deploy evidence, bound to no criterion: the landing workflow contract in the tree and the one read from the pushed branch on GitHub name the sweep shadow step; it fails at the merge base, where the step is absent."
     source: "manual"
     checks:
       - check_type: "command"
-        check_value: "gh api 'repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_landing_temporal_workflow/contract.yaml?ref=omn-27690-sweep-shadow-step' --jq .content | base64 -d | grep -c 'sweep_shadow' > /dev/null"
+        check_value: "grep -q 'sweep_shadow' src/omnimarket/nodes/node_landing_temporal_workflow/contract.yaml && gh api 'repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_landing_temporal_workflow/contract.yaml?ref=omn-27690-sweep-shadow-step' --jq .content | base64 -d | grep -c 'sweep_shadow' > /dev/null"
         cwd: "."
   - id: "dod-omn27690-integration-proof-lab"
     description: "Runs the sweep node's tests, the sweep shadow test and the workflow step test at the pushed head on a lab host through the lab work runner. Hosted CI cannot reach the lab runner, so only the local Done gate runs this unbound item."
