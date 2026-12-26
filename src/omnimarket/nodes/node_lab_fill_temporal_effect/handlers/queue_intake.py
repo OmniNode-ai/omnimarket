@@ -13,6 +13,7 @@ import hashlib
 import json
 import re
 import subprocess
+import sys
 from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from fnmatch import fnmatchcase
@@ -739,11 +740,13 @@ def delivers_line(brief: str) -> str:
     return f"proves: {', '.join(wanted)}"
 
 
-#: The labels the pull request's head declares, written into a stored brief by the load and by nothing else: it keeps
-#: them out of the one-lane refusal when the plan step parses the line again (OMN-26961).
+#: The exempt part of a continued line's list, the head's labels that stayed on it or ``none``, written by the two doors
+#: and by nothing else: it keeps them out of the one-lane refusal when the plan step parses the line again (OMN-26961).
 _HEAD_DELIVERS_LINE = re.compile(r"(?m)^head-delivers:[ \t]*(.*)$")
-#: Any line a submitted brief writes under that key; the load drops each, so a line cannot exempt itself.
-_HEAD_DELIVERS_WRITTEN = re.compile(r"(?m)^[ \t]*head-delivers:.*(?:\n|$)")
+#: Any line a submitted brief writes under a key the doors write; each is dropped, so a line cannot exempt itself.
+_HEAD_DELIVERS_WRITTEN = re.compile(
+    r"(?m)^[ \t]*(?:head-delivers|delivers-corrected|scope-unresolved):.*(?:\n|$)"
+)
 #: The two ways a brief says its pr cell is not continued.
 _NOT_CONTINUED = re.compile(r"(?:cites|supersedes)-pr=([\w.-]+#\d+)")
 
@@ -856,13 +859,121 @@ def appended_labels(brief: str) -> tuple[str, ...]:
     )
 
 
-def with_head_delivers(
-    brief: str, labels: Sequence[str], head: Sequence[str] = ()
+class ClaimedScope(NamedTuple):
+    """What a claimed job holds: its list and the exempt part of it, as stored."""
+
+    labels: tuple[str, ...]
+    exempt: tuple[str, ...]
+
+
+class CorrectedScope(NamedTuple):
+    """The brief a door stores for a continued line, or why the job is refused."""
+
+    brief: str
+    notes: tuple[str, ...] = ()
+    unresolved: str = ""
+    refusals: tuple[str, ...] = ()
+
+
+def _with_scope(
+    brief: str,
+    labels: Sequence[str],
+    exempt: Sequence[str],
+    notes: Sequence[str] = (),
+    unresolved: str = "",
 ) -> str:
-    """The brief with its ``proves:`` lines replaced by ``labels``. ``head`` is the part the pull request's head
-    declares, all of ``labels`` when empty; only that part is exempt from the one-lane refusal."""
-    kept = _PROVES_LINE.sub("", brief).rstrip("\n")
-    return f"{kept}\nproves: {', '.join(labels)}\nhead-delivers: {', '.join(head or labels)}"
+    """The brief with ``labels`` as its one ``proves:`` line and ``exempt`` stored as its own value."""
+    out = [_PROVES_LINE.sub("", brief).rstrip("\n")]
+    if labels:
+        out.append(f"proves: {', '.join(labels)}")
+    out.append(f"head-delivers: {', '.join(exempt) or 'none'}")
+    if notes:
+        out.append(f"delivers-corrected: {'; '.join(notes)}")
+    if unresolved:
+        out.append(f"scope-unresolved: {unresolved}")
+    return "\n".join(out)
+
+
+def _ticket_lines(description: str) -> dict[str, list[str]]:
+    """Each label's lines on the ticket: its checkbox lines, or with none of those every line that carries it."""
+    boxed: dict[str, list[str]] = {}
+    bare: dict[str, list[str]] = {}
+    for raw in description.splitlines():
+        line = raw.strip()
+        if label := canonical_ac_label(item_text(line)):
+            (boxed if _BOXED.match(line) else bare).setdefault(label, []).append(line)
+    return {**bare, **boxed}
+
+
+def correct_delivers(
+    ticket: str,
+    brief: str,
+    found: HeadDelivers,
+    read_criteria: Callable[[], Collection[str] | None],
+    claimed: ClaimedScope | None = None,
+) -> CorrectedScope:
+    """The one rule of both doors for the list of a continued line (OMN-28196 AC4).
+
+    A claimed job gets back what it claimed. Otherwise the list is the head's open labels, the author's open labels and
+    every appended label that is not closed; only head labels on it are exempt from the one-lane refusal. A label with
+    two lines on the ticket refuses the job, and a difference between the lists never does.
+    """
+    brief = without_head_delivers(brief)
+    if claimed is not None:
+        return CorrectedScope(_with_scope(brief, claimed.labels, claimed.exempt))
+    typed, appended, head = delivers_of(brief), appended_labels(brief), found.labels
+    candidates = tuple(dict.fromkeys((*typed, *appended, *head)))
+    criteria = read_criteria()
+    description = "\n".join(criteria or ())
+    lines = _ticket_lines(description)
+    judged = not is_read_only(brief)
+    if judged and (twice := [c for c in candidates if len(lines.get(c, ())) > 1]):
+        doubled = doubled_labels(description)
+        return CorrectedScope(
+            brief,
+            refusals=tuple(
+                f"DOUBLED-LABEL {ticket} {label}: two lines; "
+                + (
+                    _repair(ticket, label, description)
+                    if label in doubled
+                    else f"fix: edit {ticket} by hand so that one line carries {label}"
+                )
+                for label in twice
+            ),
+        )
+    labels: list[str] = []
+    notes: list[str] = []
+    for label in candidates:
+        line = lines.get(label, [""])[0]
+        if _TICKED.match(line):
+            notes.append(f"{label} is closed on the ticket")
+        elif lines and not line and label not in appended:
+            notes.append(f"{label} is not a criterion of the ticket")
+        else:
+            labels.append(label)
+            if lines and not line:
+                notes.append(f"{label} is pending: the ticket does not show it yet")
+    ordered = (
+        typed
+        if set(labels) == set(typed)
+        else tuple(sorted(labels, key=lambda label: int(label[2:])))
+    )
+    exempt = tuple(c for c in ordered if c in head and (not lines or c in lines))
+    unread = [found.unread] if found.unread else []
+    if not lines:
+        unread.append(
+            f"the ticket {ticket} cannot be read"
+            if criteria is None
+            else f"the ticket {ticket} shows no labelled criteria"
+        )
+    unresolved = "; ".join(unread)
+    stored = _with_scope(brief, ordered, exempt, notes, unresolved)
+    written = {
+        label: f"{label}: {_LABEL_PREFIX.sub('', item_text(said[0]), count=1)}"
+        for label, said in lines.items()
+    }
+    refusals = _unprovable_refusals(ticket, stored, written) if judged else []
+    return CorrectedScope(stored, tuple(notes), unresolved, tuple(refusals))
 
 
 def _patch_delivers(patch: str, contract: str) -> tuple[str, ...]:
@@ -963,22 +1074,28 @@ def _outruns_lane(criterion: str) -> bool:
 outruns_lane = _outruns_lane
 
 
-def _unprovable_refusals(ticket: str, brief: str) -> list[str]:
-    """A code line may not claim to prove a criterion its one lane cannot show."""
+def _unprovable_refusals(
+    ticket: str, brief: str, ticket_lines: Mapping[str, str] | None = None
+) -> list[str]:
+    """A code line may not claim to prove a criterion its one lane cannot show.
+
+    A label is judged by the ticket's own line when the caller read it, else by the line the brief quotes.
+    """
     if not _KIND_CODE.search(_own_lines(brief)):
         return []
     quoted = {
-        found[1]: item[found.end() :].strip()
+        found[1]: item
         for item in _quoted(ticket, brief)
         if (found := _QUOTE_LABEL.match(item))
     }
+    written = {**quoted, **(ticket_lines or {})}
     named = delivers_of(brief)
     claimed = head_delivers_of(brief)
-    stuck = [
-        label
-        for label in named
-        if label not in claimed and _outruns_lane(quoted.get(label, ""))
-    ]
+    stuck = list(
+        labels_one_lane_cannot_show(
+            {c: written.get(c, "") for c in named if c not in claimed}
+        )
+    )
     if not stuck:
         return []
     fix = (
@@ -1063,9 +1180,10 @@ def _fit_refusals(ticket: str, brief: str) -> list[str]:
         return []
     quote = [m[1] for q in _quoted(ticket, brief) if (m := _QUOTE_LABEL.match(q))]
     named = _proved(brief)
-    # A head-joined line carries its appended labels in ``proves:``; they are not in the quote yet.
+    # A line a door corrected carries its appended labels in ``proves:``; they are not in the quote yet.
     claimed = head_delivers_of(brief)
-    known = {*quote, *claimed, *(appended_labels(brief) if claimed else ())}
+    corrected = _HEAD_DELIVERS_LINE.search(brief)
+    known = {*quote, *claimed, *(appended_labels(brief) if corrected else ())}
     if not named:
         why = "it carries no `proves:` line and no `appends-criterion:` line with the verb named"
     elif stray := [label for label in dict.fromkeys(named) if label not in known]:
@@ -1426,6 +1544,7 @@ PARK_REASON_DELIVERS_NONE = "contract-delivers-none"
 SCOPE_UNDECLARED = "SCOPE-UNDECLARED"
 _CLOSED_STATES = frozenset({"done", "duplicate"})
 _TICKED = re.compile(r"^[-*][ \t]*\[[xX]\]")
+_BOXED = re.compile(r"^[-*][ \t]*\[.\]")
 
 
 class ProvesDecision(NamedTuple):
@@ -1542,6 +1661,9 @@ ROW_PARK = "park"
 ROW_PARKED = "parked"
 ROW_REFUSED = "refused"
 
+#: The reason of a row whose ticket was not read: its criteria are unknown, which is not the same as none.
+TICKET_UNREAD = "ticket-unread"
+
 
 class ProducerRow(NamedTuple):
     """What a producer does with one row: write ``brief``, record a park once, skip a parked row, or drop a refused one."""
@@ -1568,7 +1690,7 @@ def build_producer_row(
     ticket_title: str,
     ticket_text: str,
     ticket_state: str,
-    live_criteria: Collection[str],
+    live_criteria: Collection[str] | None,
     pr_files: Sequence[PrFile] | None,
     pr_title: str,
     contract: Mapping[str, Any] | None,
@@ -1583,9 +1705,11 @@ def build_producer_row(
     last_partial_at: PartialAt | None = None,
     latest_roll_at: RollAt | None = None,
     base: str = SITE_BASE,
+    head_delivers: HeadDeliversReader | None = None,
 ) -> ProducerRow:
     """The one call a fill producer makes per row: declare the site, quote the live criteria, name what it proves, ask the door.
 
+    ``live_criteria`` is None when the ticket was not read; a code row is then refused and never parked.
     A row whose site or criteria cannot be declared is parked once (``park``, then ``parked`` for 24 hours) and a row the
     door still refuses is ``refused`` with every reason; only ``write`` rows go to the queue.
     """
@@ -1602,19 +1726,48 @@ def build_producer_row(
     if line is None:
         status = ROW_PARK if key else ROW_PARKED
         return ProducerRow(status, "", (), key, site.reason)
+    if live_criteria is None and site.kind != "analysis":
+        why = (
+            f"TICKET-UNREAD {pr} on {ticket}: the ticket was not read, so its criteria are unknown; "
+            "no line is written or parked until it is read"
+        )
+        return ProducerRow(ROW_REFUSED, "", (why,), reason=TICKET_UNREAD)
+    live_criteria = live_criteria or ()
     parts = [line]
+    read_head, unnamed = None, ""
     if site.kind != "analysis":
+        if head_delivers is not None and continues_change(pr, body):
+            read_head = head_delivers
         proves = declare_row_proves(
             pr, ticket, ticket_title, ticket_state, live_criteria, pr_title, contract
         )
         if proves.kind == "refuse":
-            return ProducerRow(ROW_REFUSED, "", (proves.reason,))
-        pline, pkey = declare_or_park(ticket, pr, body, proves, parked=parked, now=now)
-        if pline is None:
-            status = ROW_PARK if pkey else ROW_PARKED
-            return ProducerRow(status, "", (), pkey, proves.reason)
-        parts += [_quote_block(ticket, live_criteria), pline]
+            # A continued row may still get its list from the head and its own lines.
+            if read_head is None:
+                return ProducerRow(ROW_REFUSED, "", (proves.reason,))
+            unnamed = proves.reason
+            parts.append(_quote_block(ticket, live_criteria))
+        else:
+            pline, pkey = declare_or_park(
+                ticket, pr, body, proves, parked=parked, now=now
+            )
+            if pline is None:
+                status = ROW_PARK if pkey else ROW_PARKED
+                return ProducerRow(status, "", (), pkey, proves.reason)
+            parts += [_quote_block(ticket, live_criteria), pline]
     brief = "\n".join([*parts, body])
+    if read_head is not None:
+        scope = correct_delivers(
+            ticket, brief, read_head(pr, ticket), lambda: live_criteria
+        )
+        if scope.refusals:
+            return ProducerRow(ROW_REFUSED, "", scope.refusals)
+        if unnamed and not delivers_of(scope.brief):
+            return ProducerRow(ROW_REFUSED, "", (unnamed,))
+        brief = scope.brief
+        for said in (*scope.notes, scope.unresolved):
+            if said:
+                sys.stderr.write(f"lane-queue DELIVERS {pr} on {ticket}: {said}\n")
     refusals = row_verdict(
         ticket,
         repo,

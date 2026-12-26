@@ -234,6 +234,21 @@ class HandlerFloorFillWorkQueue:
                 self._gate(item, gate)
         return self.enqueue(documents)
 
+    def insert_documents(self, documents: Mapping[str, str]) -> tuple[str, ...]:
+        """Load keys with their work, never over work already stored; answers the keys this call wrote.
+
+        Each document is one insert-if-absent write, so a line another writer stored, and a placer claimed, since the
+        caller chose its keys keeps its text. Every key is listed, so a load that stopped half way is still completed."""
+        written = tuple(
+            item
+            for item, text in documents.items()
+            if self._store.compare_and_set(
+                DOCUMENT_PREFIX + item, 0, 1, json.dumps(text)
+            )
+        )
+        self.enqueue(documents)
+        return written
+
     @staticmethod
     def hold_row(
         held: bool, reason: str, until: datetime | None

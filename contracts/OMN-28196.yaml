@@ -5,7 +5,7 @@ summary: >-
   declare_row_proves takes a job's criteria from the contract's delivers labels or the labels the pull request title names. With
   neither it refuses the row and gives the proves cell to add, so no job starts with a list its author has to change after the claim.
   AC3 is read on the lab placer's image after the merge.
-delivers: ["AC1", "AC2"]
+delivers: ["AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -17,6 +17,11 @@ requirements:
         statement: "AC1: declare_row_proves refuses a continued pull request on an open ticket when neither its contract nor its title names an open criterion one lane can show, the refusal gives the `proves:` cell to add with the open labels, and no answer tells the author to change `delivers:` or choose a criterion after the claim -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_proves_declare.py -q -k scope_refused in omnimarket, which fails at the merge base"
       - id: "AC2"
         statement: "AC2: build_producer_row answers such a row as refused with that reason and writes no brief, and a row whose contract or title names a label is written with exactly those labels -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_producer_row.py -q -k scope in omnimarket, which fails at the merge base"
+  - id: "req-omn28196-delivers-corrected"
+    statement: "a continued pull request keeps the right list of criteria at both doors of the queue"
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: a line that continues a pull request is stored at both doors of the queue with the open labels its contract names at its head, every open label the author typed and every appended label that is not closed; an appended label that the ticket does not show yet is printed as pending and is never exempt from the one-lane refusal; only labels the head declares are exempt; two ticket lines with one label refuse the job; an unread head or ticket keeps the labels and says scope unresolved; a claimed job keeps the list and the exempt part it claimed; no line is refused because the two lists differ -- falsifier: `uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_proves_declare.py -q -k delivers_corrected` fails at the merge base"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -45,6 +50,33 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_producer_row.py -q --no-cov -p no:randomly -k scope"
         cwd: "."
+  - id: "dod-omn28196-delivers-corrected"
+    description: >-
+      The hand-worked cases of the list rule, run through queue-load and through the producer's one call, and the open-change backfill
+      storing the head's labels. The queue-load and producer cases fail on the code at the merge base. No second worker has checked
+      the criterion yet.
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_proves_declare.py -q --no-cov -p no:randomly -k delivers_corrected"
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_open_change_delivers_corrected_omn28196.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28196-claim-at-enqueue"
+    description: >-
+      The open-change backfill, run over a real selector and queue with a barrier at the line's write, keeps the list and exempt
+      part of a line claimed after the choice, and counts an unread ticket apart from a ticket without criteria. No second worker
+      has checked the criterion yet.
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_proves_declare.py -q --no-cov -p no:randomly -k delivers_corrected_backfill"
+        cwd: "."
   - id: "dod-omn28196-integration-proof"
     description: >-
       On a lab host, at the pushed sha, the queue intake tests pass. It binds no acceptance criterion; AC3 is read on the placer's image
@@ -53,5 +85,5 @@ dod_evidence:
     execution_scope: "local_done_gate"
     checks:
       - check_type: "command"
-        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28196 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect -q --no-cov -p no:randomly"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28196 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect tests/nodes/node_lane_fill_tick_effect -q --no-cov -p no:randomly"
         cwd: "."
