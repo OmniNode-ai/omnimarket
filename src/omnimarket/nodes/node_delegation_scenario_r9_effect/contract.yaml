@@ -98,6 +98,9 @@ runtime:
   home_env: OMNI_HOME
   ledger_append_command_env: ONEX_LEDGER_BUS_APPEND_COMMAND
   ledger_append_timeout_seconds: 60
+  # The append command's own receipt wait, below the limit above: the command takes about 10 seconds to start on a
+  # loaded lab host, and with its 60 second default it was killed before it could answer (OMN-27963).
+  ledger_append_receipt_wait_seconds: 40
   host_env: ONEX_HOST_NAME
   bus_emit_command_env: ONEX_BUS_EMIT_COMMAND
   # Every event is journalled here; when the deployment names a bus produce command in bus_emit_command_env it also gets the event.
