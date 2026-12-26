@@ -366,7 +366,9 @@ def test_an_import_line_that_does_not_import_refuses_before_any_model_call() -> 
     assert not any(isinstance(e, ModelDelegationRequest) for e in started.emissions)
     (run,) = [e for e in started.emissions if isinstance(e, ModelTestRunRequest)]
     ended = _feed(started, run_tests(run))
-    (end,) = ended.emissions
+    said, end = ended.emissions
+    assert isinstance(said, ModelGenerationVerdict)
+    assert said.failed
     assert isinstance(end, ModelGenerationEnded)
     assert end.outcome is EnumRunOutcome.REFUSED
     assert line in end.error
@@ -648,3 +650,31 @@ def test_record_types_an_expected_value_of_another_type_is_refused() -> None:
     data["parts"][0]["functions"][0]["result"] = "int"
     with pytest.raises(ValidationError):
         ModelGenerationContract.model_validate(data)
+
+
+@pytest.mark.parametrize("kept", [0, 1], ids=["empty", "partial"])
+def test_keeps_only_progress_a_verdict_missing_a_required_test_is_no_verdict(
+    kept: int,
+) -> None:
+    run, tasks = start()
+    (test_run,) = run.tests(run.answer(tasks["line_total"], RIGHT["line_total"]))
+    full = verdict(test_run)
+    out = run.feed(full.model_copy(update={"results": full.results[:kept]}))
+    assert run.state is not None
+    assert "line_total" not in run.state.ready
+    (again,) = run.tests(out)
+    assert again.check_ids == test_run.check_ids
+    assert again.correlation_id != test_run.correlation_id
+    run.feed(run_tests(again))
+    assert run.state is not None
+    assert "line_total" in run.state.ready
+
+
+def test_an_import_test_that_passes_has_its_verdict_event() -> None:
+    data = contract_data()
+    data["imports"] = ["import math"]
+    started = _start(data)
+    (imports,) = [e for e in started.emissions if isinstance(e, ModelTestRunRequest)]
+    out = _feed(started, run_tests(imports))
+    said = [e for e in out.emissions if isinstance(e, ModelGenerationVerdict)]
+    assert [(v.item, v.failed) for v in said] == [("imports", ())]

@@ -8,7 +8,8 @@ capabilities:
   standalone: true
   full_runtime: false
   requires_network: false
-dependencies: []
+dependencies:
+  - "omnibase_infra"
 authors: ["OmniNode Platform Team"]
 license: "MIT"
 tags: ["code-generation", "reducer"]

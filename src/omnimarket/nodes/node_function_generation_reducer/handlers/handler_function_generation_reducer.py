@@ -586,13 +586,13 @@ class _Run:
         self.test_function(call.function, call.asked_check)
 
     def report(self, call: ModelPendingCall, results: ModelTestRunCompleted) -> None:
-        """The event of a verdict that judges no answer: a planted body or a new lower test."""
+        """The event of a verdict that judges no answer: imports, planted body or new lower test."""
         self.emissions.append(
             ModelGenerationVerdict(
                 run_id=self.base.run_id,
                 contract_hash=self.base.contract_hash,
                 level=EnumGenerationLevel.FUNCTION,
-                item=call.function,
+                item=_IMPORTS if call.imports else call.function,
                 passed=tuple(sorted(r.check_id for r in results.results if r.passed)),
                 failed=tuple(
                     sorted(r.check_id for r in results.results if not r.passed)
@@ -601,13 +601,18 @@ class _Run:
         )
 
     def on_tests(self, call: ModelPendingCall, results: ModelTestRunCompleted) -> None:
-        if not results.unrun and call.imports:
-            self.on_imports(results)
+        unrun = results.unrun
+        asked = set(call.test_run.check_ids) if call.test_run else set()
+        if not unrun and {r.check_id for r in results.results} != asked:
+            # A test left out of a verdict has not passed: the run of it is asked again.
+            unrun = "the verdict does not cover exactly the tests asked for"
+        if unrun:
+            self.unserved(call, unrun)
             return
-        if not results.unrun and (call.proof or call.baseline):
+        if call.imports or call.proof or call.baseline:
             self.report(call, results)
-        if results.unrun:
-            self.unserved(call, results.unrun)
+        if call.imports:
+            self.on_imports(results)
         elif call.proof:
             if all(r.passed for r in results.results):
                 self.close(
