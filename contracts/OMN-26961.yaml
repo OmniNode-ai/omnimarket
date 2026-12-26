@@ -8,7 +8,7 @@ summary: >-
   the job's delivers list in place of the line's proves; a head it cannot read leaves the line as written, and the load
   answer says so. Earlier changes of this ticket in this repository moved the omnibase-core pin to the first tag that
   carries delivers and queued the criteria a merged change left out.
-delivers: ["AC5"]
+delivers: ["AC8"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -29,6 +29,12 @@ requirements:
     acceptance:
       - id: "AC5"
         statement: "AC5: a continuation line whose pull request head contract declares delivers stores that list as the job's delivers list whatever the line's proves says, and a line whose head cannot be read is loaded as today -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect -q -k continuation_delivers"
+  - id: "req-omn26961-selector-shard-bound-test-budget"
+    statement: >-
+      The CI test split keeps its worker while the selector shard bound test runs.
+    acceptance:
+      - id: "AC8"
+        statement: "AC8: isolated: the selector shard bound test carries its own 900 s per-test limit, so the CI test split does not lose its worker at the suite's 300 s limit -- falsifier: grep -A1 -F '@pytest.mark.timeout(900)' tests/unit/scripts/test_detect_test_paths.py | grep -F 'def test_split_count_by_duration_no_narrowed_shard_past_target'"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -103,4 +109,14 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26961 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/ci/test_sibling_core_pin_pair_omn17427.py tests/ci/test_ticket_contracts_schema_omn17427.py -q --no-cov -m "not kafka"'
+        cwd: "."
+  - id: "dod-omn26961-selector-shard-bound-test-budget"
+    description: >-
+      The selector shard bound test carries its own 900 s per-test limit, so the CI split no longer loses its worker at
+      300 s. The check fails when the mark is missing from that test.
+    source: "manual"
+    binds_ac: ["AC8"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/scripts/test_detect_test_paths.py -q -k carries_its_own_time_limit --no-cov"
         cwd: "."

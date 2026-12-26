@@ -60,6 +60,8 @@ class ModelPassBudget(BaseModel):
     #: The longest one placement was measured to take with a full wave of them running.
     placement_s: int = Field(ge=1)
     margin_s: int = Field(ge=0)
+    #: Kept back from the floor step for the FILL line, the alarms and the waiting report that follow it.
+    closing_s: int = Field(ge=0)
     #: Lines leased for each lane of room, since a refused line places nothing.
     lease_factor: int = Field(ge=1)
 

@@ -35,6 +35,7 @@ TWIN_LABELS = (
     "onex-job-log-filler",
     "onex-review-gate-context-probe",
     "onex-landing-join-j8",
+    "onex-landing-ready-limit",
 )
 TWIN_UNITS = tuple(
     unit for label in TWIN_LABELS for unit in (f"{label}.service", f"{label}.timer")
@@ -89,7 +90,7 @@ def check(
     )
 
 
-def test_serve_profile_derives_the_three_reader_twins() -> None:
+def test_serve_profile_derives_the_reader_twins() -> None:
     profile = load_host("host-a").model_copy(update={"systemd_units": (SERVE_UNIT,)})
     derived = derive(profile)
     for unit in TWIN_UNITS:

@@ -124,12 +124,15 @@ from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_ti
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_backfill import (
     Deliver,
     floor_keeper,
+    log_step,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_history import (
     JobHistoryReader,
     ledger_history_reader,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_process import (
+    STEP_FILE,
+    FloorStepClock,
     floor_process_settings,
     isolated_floor_keeper,
 )
@@ -563,6 +566,8 @@ def main(
     last_start = started + timedelta(seconds=budget.last_start_s)
     # The pass's work ends here, the margin before the job's deadline.
     ends = started + timedelta(seconds=budget.deadline_s - budget.margin_s)
+    # The floor step ends earlier still: the closing lines, alarms and report follow it.
+    floor_ends = ends - timedelta(seconds=budget.closing_s)
     if args.wait_until_file is not None:
         # A runner follows its lane until the lane ends, far past this job: the pod waits for them only this long, so the
         # job ends complete instead of being killed at its deadline.
@@ -576,7 +581,9 @@ def main(
     report: WaitingReport | None = None
 
     def keeper(
-        queue: HandlerFloorFillWorkQueue, until: datetime
+        queue: HandlerFloorFillWorkQueue,
+        until: datetime,
+        step: Callable[[str], None] = log_step,
     ) -> ProtocolFloorKeeper:
         snapshot_dirs = tuple(args.snapshot_dir) or (Path(args.plans_today_dir),)
         return floor_keeper(
@@ -589,6 +596,7 @@ def main(
             decision=HandlerFloorBackfill(),
             backfill=HandlerQueueBackfill(),
             ends=until,
+            step=step,
             open_changes_step=open_change_step(
                 queue,
                 env,
@@ -615,7 +623,11 @@ def main(
             args.floor_reading.read_text(encoding="utf-8")
         )
         queue.umbrella_tickets = reading.umbrella_tickets
-        kept = keeper(queue, datetime.fromtimestamp(args.floor_ends, UTC))(reading)
+        steps = FloorStepClock(args.floor_result.with_name(STEP_FILE), clock)
+        kept = keeper(queue, datetime.fromtimestamp(args.floor_ends, UTC), steps)(
+            reading
+        )
+        steps.close()
         args.floor_result.write_text(kept.model_dump_json(), encoding="utf-8")
         return 0
     # With a store of its own the pass runs the floor step as a child process; an injected store cannot cross one.
@@ -694,7 +706,7 @@ def main(
             keep_floor=carry_umbrella_tickets(
                 queue,
                 host_watch(
-                    keeper(queue, ends)
+                    keeper(queue, floor_ends)
                     if floor_command is None
                     else isolated_floor_keeper(
                         floor_command,
@@ -702,8 +714,8 @@ def main(
                         state_dir,
                         env,
                         clock,
-                        ends,
-                        fallback=keeper(queue, ends),
+                        floor_ends,
+                        fallback=keeper(queue, floor_ends),
                     ),
                     hosts,
                     clock,

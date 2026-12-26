@@ -8,7 +8,7 @@ summary: >-
   and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
   stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
   submit-command criteria are the manifest change's, not this one's.
-delivers: ["AC27"]
+delivers: ["AC22"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -76,6 +76,11 @@ requirements:
     acceptance:
       - id: "AC20"
         statement: "AC20: one placement that finds no host or a host fault does not stop the fill pass: the pass goes on to its next lines and stops only after three such answers in a row -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_no_host_run_omn28116.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac22"
+    statement: "the floor step leaves the pass time to print its FILL line and end before the job's deadline"
+    acceptance:
+      - id: "AC22"
+        statement: "AC22: the fill pass gives the floor step only the time the job has left: the derivation stops inside it, stores what it derived, and the pass prints its FILL line and ends before the job's deadline -- falsifier: uv run pytest tests/nodes/node_lane_fill_tick_effect/test_floor_step_deadline_omn28116.py -q fails at the merge base and passes on the change"
   - id: "req-omn28116-ac23"
     statement: "the fill pass's ledger snapshot read reads only the lines the snapshot writes"
     acceptance:
@@ -313,4 +318,24 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac27 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_umbrella_read_once_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac22-floor-step-closing"
+    description: >-
+      The floor step ends the closing seconds of pass_budget before the pass does; a step killed for time names the part
+      it was in and the parts not reached. Four of the five cases fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC22"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_floor_step_deadline_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac22-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the floor-step deadline test file runs through the lab work unit.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac22 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_floor_step_deadline_omn28116.py -q --no-cov -p no:randomly"
         cwd: "."

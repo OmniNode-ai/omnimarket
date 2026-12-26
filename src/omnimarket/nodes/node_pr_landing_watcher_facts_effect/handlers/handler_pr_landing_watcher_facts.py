@@ -155,6 +155,20 @@ def _base_tip(branches: Mapping[str, object], repo: object, base: str) -> str | 
     return sha if isinstance(sha, str) and _FULL_SHA.match(sha) else None
 
 
+def _base_has_merge_queue(
+    settings: Mapping[str, object], repo: object, base: str
+) -> bool:
+    """Whether the base's branch rules, as the watcher read them, hold a merge queue (OMN-20497).
+
+    Unread is False: the base is then judged by whether the PR sits in a queue now.
+    """
+    row = settings.get(str(repo))
+    branches = row.get("branches") if isinstance(row, dict) else None
+    branch = branches.get(base) if isinstance(branches, dict) else None
+    rules = branch.get("rule_types") if isinstance(branch, dict) else None
+    return isinstance(rules, list) and "merge_queue" in rules
+
+
 def _pr_key(facts: Mapping[str, object], overlay: ModelWatcherFactsOverlay) -> str:
     return f"{overlay.owner}/{facts.get('repo')}#{facts.get('number')}"
 
@@ -249,6 +263,7 @@ def _pr_facts(
     required: Mapping[str, Sequence[str]] | None = None,
     lab_comments: Mapping[str, Sequence[str]] | None = None,
     branches: Mapping[str, object] | None = None,
+    settings: Mapping[str, object] | None = None,
 ) -> ModelLandingPrFacts | None:
     facts = entry.get("facts")
     if not isinstance(facts, dict):
@@ -298,7 +313,8 @@ def _pr_facts(
         passed_checks=_passed_checks(ci),
         merge_state=merge_state,
         suspensions=suspensions,
-        merge_queue=bool(entry.get("queued")),
+        merge_queue=bool(entry.get("queued"))
+        or _base_has_merge_queue(settings or {}, repo, base_ref or ""),
         created_at=_stamp(facts.get("created_at")),
         pr_node_id=str(node_id) if node_id else None,
         failed_run_ids=tuple(runs),
@@ -323,11 +339,15 @@ def map_watcher_state(
     at, table = _table(state)
     raw = state.get("branches") if isinstance(state, dict) else None
     branches = raw if isinstance(raw, dict) else {}
+    raw_settings = state.get("settings") if isinstance(state, dict) else None
+    settings = raw_settings if isinstance(raw_settings, dict) else {}
     prs = [
         pr
         for entry in table.values()
         if isinstance(entry, dict)
-        and (pr := _pr_facts(entry, overlay, required, lab_comments, branches))
+        and (
+            pr := _pr_facts(entry, overlay, required, lab_comments, branches, settings)
+        )
         is not None
         and pr.pr not in (held or {})
     ]
