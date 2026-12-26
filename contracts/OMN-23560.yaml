@@ -7,6 +7,14 @@ delivers:
 - AC6
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn23560-ac6-caller-policy:
+      - label: AC6
+        criterion_hash: "72b0285b80333c3fed7660230a12cb772a06c72da0813191e83430e7892c7858"
+        proposed_by: "lane=q-durationrefresh23560-1935"
+        accepted_by: "lane=accept5-2050"
+        accepted_at: "2026-12-26T21:28:19Z"
 requirements:
 - id: req-omn23560-record-check
   statement: A pull request that adds a test file is refused unless the same change records the file's time in the committed duration record, and the refusal prints the command that records it.
