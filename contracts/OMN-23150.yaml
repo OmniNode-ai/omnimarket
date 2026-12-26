@@ -11,6 +11,14 @@ delivers: [AC4]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn23150-declared-producer-tests:
+      - label: AC4
+        criterion_hash: fc8dbaa78bcedbefba3a4de96d9d116f01f62a27e409639fe84d9e7f62e28f78
+        proposed_by: lane=q-fw2923150-1611
+        accepted_by: lane=q-fwread9286-2230
+        accepted_at: '2026-12-26T22:57:41Z'
 requirements:
   - id: req-omn23150-consumer-join
     statement: Each overlay value is compared with the value its declared consumer depends on, and a park list held outside an overlay is reported.
