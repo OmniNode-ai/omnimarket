@@ -31,6 +31,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_bus_call import (
     TicketBusCallError,
 )
+from tests.nodes.node_sprint_closer_effect.closer_seam import approval_of
 
 pytestmark = pytest.mark.unit
 
@@ -155,7 +156,7 @@ def test_a_failed_terminal_raises_with_the_nodes_reason_and_codes() -> None:
         )
     )
     with pytest.raises(RuntimeError, match=r"guard_refused.*\['x'\]"):
-        BusTicketCall(call=fake)(
+        BusTicketCall(call=fake, approval=approval_of("OMN-7"))(
             {
                 "operation": "transition",
                 "ticket_id": "OMN-7",

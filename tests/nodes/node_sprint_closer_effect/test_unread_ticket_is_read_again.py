@@ -112,7 +112,7 @@ def _write_node_admits_owner(monkeypatch: pytest.MonkeyPatch) -> None:
 def _sources(
     tracker: _Tickets, dod: _CountedDod, state_dir: Path
 ) -> LiveSprintCloserSources:
-    linear = linear_client(tracker, state_dir)
+    linear = linear_client(tracker, state_dir, approved=tuple(IDS))
     # the fake tracker lists nothing, so the listing is given here
     linear.open_issue_ids = lambda _project: list(IDS)
     return LiveSprintCloserSources(
