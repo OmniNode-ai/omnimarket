@@ -2196,6 +2196,17 @@ repos:
         require_serial: true
         stages: [pre-commit]
 
+      # OMN-28359: the CI test that alone refused a listed criterion with no
+      # evidence, run before the commit. The same test, so the same words.
+      # before-writing: every acceptance criterion a contract lists is bound by a dod_evidence item through binds_ac
+      - id: repo-contracts-bind-every-criterion
+        name: Every repo contract binds every criterion (OMN-28359)
+        language: system
+        entry: uv run pytest tests/ci/test_repo_evidence_caller_workflow.py::test_every_repo_contract_binds_every_criterion -q -n 0 -p no:randomly --no-cov
+        files: ^contracts/[^/]+\.yaml$
+        pass_filenames: false
+        stages: [pre-commit]
+
       # OMN-17427: the repo-evidence caller pins the receipt-gate reusable that
       # refuses a verifier below 0.4.303, so a partly bound contract is refused here
       # as in every repository (ruling 2026-10-10T11:04:11Z). Check-only. SYNC with
