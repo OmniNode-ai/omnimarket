@@ -1,0 +1,88 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-27922
+title: A lane's fix ticket names its fix site at creation, so the queue line the door reads has one
+summary: A lane create with a Diagnosis line and no Fix-site line is refused with fix_site_missing. The baseline cluster filer
+  writes the line so it keeps filing. AC1 is delivered; AC2, AC3 and AC4 stay open.
+delivers:
+- AC1
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27922-fix-site-missing:
+    - label: AC1
+      criterion_hash: f3e63f532450ef4edd3dd05f317f9573047e6aae85e6bbfbfe7d6fae261b5044
+      proposed_by: lane=q-fw2327922-1611
+requirements:
+- id: req-omn27922-ac1
+  statement: a diagnosed lane create with no fix site is refused, and admitted with one
+  acceptance:
+  - id: AC1
+    statement: 'AC1: a lane create whose description carries a `Diagnosis:` line and no `Fix-site:` line is refused with the
+      finding code fix_site_missing whose fix text names the line to add (`Fix-site: <repo>@<base>:<path>`), and the same
+      create with that line is admitted -- falsifier: uv run pytest tests/nodes/node_create_ticket/test_fix_site_finding.py
+      -q -k missing_then_present fails at the merge base, where both creates are admitted'
+- id: req-omn27922-ac2
+  statement: a malformed fix site is refused and an undiagnosed create is never asked
+  acceptance:
+  - id: AC2
+    statement: 'AC2: a `Fix-site:` line that is not of the form `<repo>@<base>:<path>` is refused with fix_site_malformed,
+      and a create with no `Diagnosis:` line (a planning or epic ticket) is never asked for a site -- falsifier: uv run pytest
+      tests/nodes/node_create_ticket/test_fix_site_finding.py -q -k malformed_and_exempt fails at the merge base, where the
+      malformed line is admitted'
+- id: req-omn27922-ac3
+  statement: the three recorded descriptions are refused and then admitted
+  acceptance:
+  - id: AC3
+    statement: 'AC3: the stored descriptions of OMN-27912, OMN-27913 and OMN-27914 (fixture tests/nodes/node_create_ticket/fixtures/fix_site_recorded_2026_12_18.json)
+      each get fix_site_missing, and each is admitted once a `Fix-site:` line naming the file the fix changes is added --
+      falsifier: uv run pytest tests/nodes/node_create_ticket/test_fix_site_finding.py -q -k recorded_2026_12_18 fails at
+      the merge base'
+- id: req-omn27922-ac4
+  statement: the dev lane dry run answers with the finding
+  acceptance:
+  - id: AC4
+    statement: 'AC4: integrated: on the running dev lane after the change is installed, `onex ticket create --dry-run` with
+      a fix-shaped description that has no `Fix-site:` line answers with fix_site_missing among its finding codes, and the
+      same description with the line answers status dry_run -- falsifier: run both dry-runs through onex ticket create --dry-run
+      on the dev lane and read the two answers; the first lacking fix_site_missing, or the second refused, is a failure'
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27922-fix-site-missing
+  description: The diagnosed create without the line is refused and the same create with it is admitted, through the handler
+    and the real core rules. Red at the merge base.
+  source: manual
+  binds_ac:
+  - AC1
+  execution_scope: hosted_and_local
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_create_ticket/test_fix_site_finding.py -q -k missing_then_present
+      --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn27922-deploy-head-content
+  description: 'Deploy-gate evidence: the ticket node''s guard gains one finding; no topic, migration or image is added. Reads
+    the checked-out head.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: grep -F '"fix_site_missing",' src/omnimarket/nodes/node_create_ticket/handlers/core_ticket_guard.py
+    cwd: .
+- id: dod-omn27922-integration-proof
+  description: On a lab host, at the pushed sha, the change's test file runs through the lab work unit. It binds no acceptance
+    criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git
+      rev-parse HEAD)" --lane dod-integration-proof-27922 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest
+      tests/nodes/node_create_ticket/test_fix_site_finding.py -q --no-cov -p no:randomly
+    cwd: .
