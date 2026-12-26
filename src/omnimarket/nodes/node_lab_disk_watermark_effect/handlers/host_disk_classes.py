@@ -32,6 +32,8 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_water
 )
 from omnimarket.nodes.node_temp_retention_effect.handlers.handler_temp_retention import (
     ProcessReferences,
+    ScanBudgetSpentError,
+    _check_deadline,
     _held_names,
     read_process_references,
 )
@@ -45,11 +47,12 @@ class _Walk(NamedTuple):
     newest: float
 
 
-def walk_entry(path: Path) -> _Walk:
+def walk_entry(path: Path, spent: Callable[[], bool] | None = None) -> _Walk:
     """Allocated bytes (each inode once, symlinks not followed, as ``du -s``) and the newest change under ``path``, in one walk.
 
     node_temp_retention_effect takes the two in two walks (``tree_bytes`` and ``_scan``); a reading walks a cache of
     thousands of entries, so one walk halves the stat calls. An entry or child that cannot be read counts as just touched.
+    ``spent`` is asked before each path; true raises ``ScanBudgetSpentError``, so one large entry cannot outlast the scan.
     """
     size = 0
     newest = 0.0
@@ -57,6 +60,7 @@ def walk_entry(path: Path) -> _Walk:
     stack = [str(path)]
     while stack:
         current = stack.pop()
+        _check_deadline(spent, current)
         try:
             info = os.lstat(current)
         except OSError:
@@ -249,6 +253,9 @@ class HostDiskClassReader:
         """The entries the last reading listed and then could not read (gone before the scan reached them), per class."""
         return tuple(sorted(self._skipped.items()))
 
+    def _budget_spent(self) -> bool:
+        return self._deadline is not None and self.monotonic() >= self._deadline
+
     def _docker_text(self, command: Sequence[str], timeout: int) -> str:
         """One docker command is run once per reading, however many classes read its output, and so is its failure.
 
@@ -352,7 +359,9 @@ class HostDiskClassReader:
                 size, newest, key = hit.size, hit.newest, (hit.package, hit.revision)
                 kept_cache[child.name] = hit
             else:
-                if self._deadline is not None and self.monotonic() >= self._deadline:
+                try:
+                    walked = walk_entry(child, self._budget_spent)
+                except ScanBudgetSpentError:
                     # The walks this run did not reach stay kept: the next run takes them instead of walking again.
                     unreached = {entry.name for entry in entries[index:]}
                     self._save_entry_cache(
@@ -372,7 +381,6 @@ class HostDiskClassReader:
                             )
                         ),
                     )
-                walked = walk_entry(child)
                 if walked.newest == float("inf") and not os.path.lexists(child):
                     self._skipped[name] = self._skipped.get(name, 0) + 1
                     continue

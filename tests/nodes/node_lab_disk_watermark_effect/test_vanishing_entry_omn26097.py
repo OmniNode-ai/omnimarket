@@ -8,11 +8,10 @@ the cache is rewritten by other lanes while the scan walks it, and the owner rea
 
 from __future__ import annotations
 
-import itertools
 import json
 import shutil
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
@@ -60,10 +59,12 @@ def _vanish_after_listing(
     """Remove each named entry the moment the scan first walks it: listed by ``iterdir``, gone before it is read."""
     real_walk = host_disk_classes.walk_entry
 
-    def walk(path: Path) -> host_disk_classes._Walk:
+    def walk(
+        path: Path, spent: Callable[[], bool] | None = None
+    ) -> host_disk_classes._Walk:
         if path.name in victims and path.exists():
             shutil.rmtree(path)
-        return real_walk(path)
+        return real_walk(path, spent)
 
     monkeypatch.setattr(host_disk_classes, "walk_entry", walk)
 
@@ -146,21 +147,26 @@ def test_the_unit_exits_zero_when_an_entry_vanishes_mid_scan(
 
 @pytest.fixture
 def walks(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The names of the entries the scan walks, in order."""
+    """The names of the entries the scan walked to their end, in order."""
     seen: list[str] = []
     real_walk = host_disk_classes.walk_entry
 
-    def counting_walk(path: Path) -> host_disk_classes._Walk:
+    def counting_walk(
+        path: Path, spent: Callable[[], bool] | None = None
+    ) -> host_disk_classes._Walk:
+        walked = real_walk(path, spent)
         seen.append(path.name)
-        return real_walk(path)
+        return walked
 
     monkeypatch.setattr(host_disk_classes, "walk_entry", counting_walk)
     return seen
 
 
-def _budgeted_handler(tmp_path: Path, *, tick: float = 1.0) -> HandlerLabDiskWatermark:
-    """A handler whose scan clock moves ``tick`` seconds per reading of it."""
-    clock = itertools.count()
+def _budgeted_handler(
+    tmp_path: Path, walks: list[str], *, tick: float = 1.2
+) -> HandlerLabDiskWatermark:
+    """A handler whose scan clock moves ``tick`` seconds per entry walked."""
+    before = len(walks)
     refs = ProcessReferences(directories=[], blobs=[], commands=[])
     return HandlerLabDiskWatermark(
         usage=lambda _path: Usage(100 * GIB, 50 * GIB, 50 * GIB),
@@ -170,7 +176,7 @@ def _budgeted_handler(tmp_path: Path, *, tick: float = 1.0) -> HandlerLabDiskWat
             now=NOW.timestamp,
             process_references=lambda: refs,
             run_docker=fake_docker,
-            monotonic=lambda: next(clock) * tick,
+            monotonic=lambda: (len(walks) - before) * tick,
         ),
         publisher=InMemoryHostDiskPublisher(),
         new_id=lambda: "corr-1",
@@ -193,7 +199,7 @@ def test_a_scan_that_spends_its_budget_stops_reads_unread_and_the_next_run_finis
 ) -> None:
     paths = make_host(tmp_path)
     overlay = write_overlay(tmp_path, overlay_document(paths))
-    first = _budgeted_handler(tmp_path).handle(_request(overlay, 3.5))
+    first = _budgeted_handler(tmp_path, walks).handle(_request(overlay, 3.5))
     assert isinstance(first.host_disk, ModelHostDiskRead)
     cache = next(c for c in first.host_disk.classes if c.class_name == "uv_cache")
     assert cache.status == "unread"
@@ -205,7 +211,7 @@ def test_a_scan_that_spends_its_budget_stops_reads_unread_and_the_next_run_finis
     assert len(kept) == 3
 
     walks.clear()
-    second = _budgeted_handler(tmp_path).handle(_request(overlay, 1000.0))
+    second = _budgeted_handler(tmp_path, walks).handle(_request(overlay, 1000.0))
     assert isinstance(second.host_disk, ModelHostDiskRead)
     cache = next(c for c in second.host_disk.classes if c.class_name == "uv_cache")
     assert cache.status == "read"
@@ -221,7 +227,7 @@ def test_an_unchanged_uv_entry_is_not_walked_again_and_a_changed_one_is(
 ) -> None:
     paths = make_host(tmp_path)
     overlay = write_overlay(tmp_path, overlay_document(paths))
-    _budgeted_handler(tmp_path).handle(_request(overlay, 1000.0))
+    _budgeted_handler(tmp_path, walks).handle(_request(overlay, 1000.0))
     assert sorted(n for n in walks if n.startswith("h")) == [
         "h10",
         "h11",
@@ -232,7 +238,7 @@ def test_an_unchanged_uv_entry_is_not_walked_again_and_a_changed_one_is(
 
     (paths["uv"] / "archive-v0" / "h2" / "new-file").write_bytes(b"n")
     walks.clear()
-    again = _budgeted_handler(tmp_path).handle(_request(overlay, 1000.0))
+    again = _budgeted_handler(tmp_path, walks).handle(_request(overlay, 1000.0))
     assert [n for n in walks if n.startswith("h")] == ["h2"]
     assert isinstance(again.host_disk, ModelHostDiskRead)
     cache = next(c for c in again.host_disk.classes if c.class_name == "uv_cache")
@@ -244,7 +250,7 @@ def test_a_dry_run_reads_the_kept_walks_and_writes_none(
 ) -> None:
     paths = make_host(tmp_path)
     overlay = write_overlay(tmp_path, overlay_document(paths))
-    _budgeted_handler(tmp_path).handle(_request(overlay, 1000.0, dry_run=True))
+    _budgeted_handler(tmp_path, walks).handle(_request(overlay, 1000.0, dry_run=True))
     assert not (tmp_path / "state" / "pool-a.json.uv-entries.json").exists()
 
 
@@ -255,7 +261,7 @@ def test_a_malformed_kept_walks_file_is_an_empty_one(
     overlay = write_overlay(tmp_path, overlay_document(paths))
     (tmp_path / "state").mkdir()
     (tmp_path / "state" / "pool-a.json.uv-entries.json").write_text("{not json")
-    result = _budgeted_handler(tmp_path).handle(_request(overlay, 1000.0))
+    result = _budgeted_handler(tmp_path, walks).handle(_request(overlay, 1000.0))
     assert isinstance(result.host_disk, ModelHostDiskRead)
     assert len([n for n in walks if n.startswith("h")]) == 5
 
