@@ -9,6 +9,18 @@ interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn18925-every-ending-reason:
+      - label: AC19
+        criterion_hash: "b2a843e1278f067aa8c9e4a4a825ef0b3fd3eb378876a3ddbcc9bb9b578972eb"
+        proposed_by: "lane=clearreasons0707"
+        accepted_by: "lane=bringin-1445"
+        accepted_at: "2026-12-26T17:11:26Z"
+    dod-omn18925-unclear-failures-day-count:
+      - label: AC20
+        criterion_hash: "5f7cf54dce24b8f012bd3b2d47fbde363aa5842aa962afd8da189320ee11a038"
+        proposed_by: "lane=clearreasons0707"
+        accepted_by: "lane=bringin-1445"
+        accepted_at: "2026-12-26T17:11:26Z"
     dod-omn18925-zero-attempt-terminal:
       - label: AC18
         criterion_hash: "631d459f488868613d1a033ec7d2e3bc53f53f346fbb6f1c6505920d219692d8"
@@ -442,6 +454,15 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-row-limit-omn18925 --kind test -- uv run --frozen pytest tests/unit/nodes/node_work_ledger_bus_mirror/test_delegation_failed_check_names.py -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn18925-ac19-ac20-criterion-pin"
+    description: "A second lane's acceptance of the AC19 and AC20 bindings is recorded at the live criterion text. It proves the record only; the behaviour is proven by the items the records name."
+    source: "manual"
+    binds_ac: ["AC19", "AC20"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/ci/test_omn18925_ac19_ac20_acceptance.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
   - id: "dod-omn18925-every-ending-reason"
     description: "Every silent, refused and raising path of the delegate skill handler ends with a typed cause and text, claimed and direct."
     source: "manual"

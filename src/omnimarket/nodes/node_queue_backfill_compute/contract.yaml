@@ -22,7 +22,8 @@ description: >-
   open sprint tickets, unmechanized process rulings with a pending ticket (a merged PR
   turns the line into the link or wiring fix), and exception classes seen twice with no
   mechanize lane. Skips a Done or Canceled ticket, a collaborator's ticket, an umbrella
-  and any ticket a live CLAIM holds. A source that could not be read prints
+  and any ticket a live CLAIM holds. A code line with no declared fix site or no provable
+  label is not written and is named as a NEEDS-SITE or needs-proves skip. A source that could not be read prints
   TICKET-FEED-UNREAD (the ticket feed) or SOURCE-UNREAD (any other) and never
   QUEUE-EMPTY; QUEUE-EMPTY prints only when every source was read and nothing qualified.
 input_model:

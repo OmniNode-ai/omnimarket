@@ -64,6 +64,9 @@ description: >
   --evidence-stdin reads the failing engine's closing output on stdin and asks node_claude_pool_revoke_cause_compute
   whether a runner-written revoke is a 403 challenge page, recorded challenged (out of rotation like a revoke until the
   recheck clears it) instead of revoked.
+  A revoke a host saw itself (revoked_here) is not cleared by a newer source snapshot: the sync keeps it until the source
+  holds its own revoke of it or a later probe or limit of the same token, and that host's tick re-tests it under the
+  revoke_recheck block, so a host that does not hold the marks probes only those labels.
   After its pass the tick also says which pool label this host's login is, on a login board of one small record per host
   beside the marks source's mirror (a host name and a label, never a token or a fingerprint), then reads every label fresh
   and rewrites the host's labels mirror: one line naming each label with its limit state, the reset it reads and the hosts

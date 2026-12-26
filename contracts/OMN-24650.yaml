@@ -6,6 +6,7 @@ delivers:
 - AC5
 - AC7
 - AC11
+- AC13
 is_seam_ticket: false
 interface_change: false
 requirements:
@@ -24,6 +25,11 @@ requirements:
   acceptance:
   - id: AC11
     statement: "AC11: the lane brief of a code lane states each contract hook rule before the first commit, read from the hook declarations -- falsifier: a brief test fails when a declared contract hook rule is absent from the text"
+- id: req-omn24650-merge-base-control
+  statement: The hand-over check runs each bound test check against the merge base, whatever launcher the command uses, and never passes one it cannot run there.
+  acceptance:
+  - id: AC13
+    statement: "AC13: the hand-over check runs each test check that a new or changed evidence item binds against the merge base and refuses one that passes there, so the refusal is known before the pull request is marked ready -- falsifier: uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k merge_base_control fails at the merge base"
 evidence_requirements:
 - kind: tests
   description: The queue-load test over a throwaway clone that holds this repository's own pre-commit config.
@@ -108,3 +114,19 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24650-ac11 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_repo_checks.py -q --no-cov -p no:randomly
     cwd: .
+- id: dod-omn24650-ac13-merge-base-control
+  description: A pytest command behind uv's own environment flags that passes at the merge base is refused, and a command that cannot be repeated there is could-not-check. Fails at the merge base, where such a command gets no control and reads READY.
+  source: manual
+  binds_ac:
+  - AC13
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k merge_base_control --no-cov --refuse-skips
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn24650-deploy-merge-base-control
+  description: 'Hosted deploy check with no lab route, broker or database. The installed hand-over check reads the launcher of a test command; at the merge base it does not.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: 'uv run --locked python -c "from omnimarket.nodes.node_rsd_handover_check_effect.services.change_parts import pytest_run; assert pytest_run(''uv run --no-project python -m pytest t.py'').launcher"'
+    cwd: ${OMNI_HOME}/omnimarket
