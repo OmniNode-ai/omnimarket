@@ -159,6 +159,7 @@ def test_the_full_suite_step_splits_its_files_by_who_reads_a_clock(
         "test_quick.py": "def test_a() -> None: ...\n",
         "test_limit.py": "start = time.perf_counter()\n",
         "test_wait.py": "deadline = time.monotonic() + 1\n",
+        "test_meet.py": "barrier = threading.Barrier(4)\n",
     }
     for name, text in files.items():
         (tmp_path / name).write_text(text, encoding="utf-8")
@@ -178,4 +179,7 @@ def test_the_full_suite_step_splits_its_files_by_who_reads_a_clock(
         check=True,
         timeout=30,
     )
-    assert done.stdout.splitlines() == ["test_limit.py test_wait.py", "test_quick.py"]
+    assert done.stdout.splitlines() == [
+        "test_limit.py test_wait.py test_meet.py",
+        "test_quick.py",
+    ]
