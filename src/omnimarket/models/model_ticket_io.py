@@ -437,6 +437,15 @@ class ModelCreateTicketResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     status: str = Field(default="created")
+    copy_answered: int | None = Field(
+        default=None,
+        ge=0,
+        exclude=True,
+        description=(
+            "read and read_batch: tickets answered with no Linear request. For the node's "
+            "request log line only; never serialized (OMN-27938)."
+        ),
+    )
     operation: EnumTicketOperation = Field(default=EnumTicketOperation.CREATE)
     route: Literal["draft", "free_text"] | None = None
     contract: ModelTicketContract | None = None

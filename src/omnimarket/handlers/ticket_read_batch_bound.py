@@ -8,6 +8,7 @@ read may be answered with (else none).
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import yaml
@@ -20,6 +21,7 @@ from omnimarket.models.overlay_documents.model_ticket_read_batch_overlay import 
 )
 
 NODE_NAME = "node_create_ticket"
+_LOG = logging.getLogger(__name__)
 
 
 def read_batch_concurrency(
@@ -54,3 +56,18 @@ def read_copy_max_age_ceiling(*, store: ProtocolOverlayStore | None = None) -> i
         default=ModelTicketReadBatchOverlay(),
     )
     return overlay.read_copy_max_age_ceiling_s or 0
+
+
+def read_copy_reader_max_age_s(*, store: ProtocolOverlayStore | None = None) -> int:
+    """The max_age_s a reader that reads a ticket again within minutes passes (OMN-27938).
+
+    It is the settings store's ceiling on a copy's age. 0, a live read, with no record or
+    with a store that does not answer: an unread setting never fails the ticket read.
+    """
+    try:
+        return read_copy_max_age_ceiling(store=store)
+    except Exception as exc:
+        _LOG.warning(
+            "ticket read: copy age unread (%s), reading live", type(exc).__name__
+        )
+        return 0
