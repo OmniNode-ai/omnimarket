@@ -23,7 +23,9 @@ description: >
   configuration per model, backend, class and band is a deterministic read of
   MET cells; the offline grid (at most eight configurations) runs only from the
   lab command, never on a live request. Routing reads this table (RS.6);
-  no dashboard widget is in scope.
+  no dashboard widget is in scope. OMN-28279: each ended code job is also one
+  row keyed by its correlation id, counted passed, failed or cut off per served
+  model and size band; a second reading of one event changes no count.
 handler:
   module: omnimarket.nodes.node_projection_delegation_capability_map.handlers.handler_projection_delegation_capability_map
   class: HandlerProjectionDelegationCapabilityMap
@@ -43,6 +45,8 @@ golden_path:
   - "Upsert each cell under the run's tenant only when its observed_at is newer"
   - "Count persisted and refused rows as handled"
 dod_evidence:
+  - test: tests/nodes/node_projection_delegation_capability_map/test_code_job_size_band.py::test_code_job_size_band_counts_each_end_per_model_and_band
+    description: "Ended code jobs are counted per served model and size band"
   - test: tests/test_golden_chain_projection_delegation_capability_map.py::test_the_writer_declares_in_process_dispatch
     description: "The runtime dispatches the effect writer"
   - test: tests/test_golden_chain_projection_delegation_capability_map.py::test_a_map_run_writes_one_row_per_cell
@@ -57,11 +61,18 @@ db_io:
       migration: "0000_create_delegation_capability_cells.sql"
       access: read_write
       role: delegation_capability_cells
+    - name: delegation_capability_code_jobs
+      database_ref: application
+      schema: public
+      migration: "0003_create_delegation_capability_code_jobs.sql"
+      access: read_write
+      role: delegation_capability_code_jobs
   dedupe_key: [tenant_id, map_run_id, model_key, backend_id, configuration_id, task_class, size_band]
   ordering_key: observed_at
 event_bus:
   subscribe_topics:
     - onex.evt.omnimarket.delegation-capability-map-run-recorded.v1
+    - onex.evt.omnimarket.code-job-ended.v1
   publish_topics:
     - onex.evt.omnimarket.projection-delegation-capability-map-applied.v1
   dlq_topics:
@@ -71,5 +82,11 @@ externally_produced_topics:
     producer: "the offline map runs, python -m omnimarket.nodes.node_projection_delegation_capability_map.lab_run and .lab_grid_run, not a node contract"
 externally_consumed_topics:
   - onex.evt.omnimarket.projection-delegation-capability-map-applied.v1
+# OMN-28279: the writer reads the ended code job events.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.code-job-ended.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.code-job-ended.v1, operation: DESCRIBE}
 metadata:
   transport_type: kafka

@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: MIT
 """Rule-7a effect writer of the delegation capability map (OMN-20169).
 
+An ended code job (OMN-28279) is one row under the house tenant, keyed by its
+correlation id, and the writer answers with the counts of its model and band.
+
 A map-run event is folded in process by the pure capability map compute and
 each cell is upserted into ``delegation_capability_cells`` under the run's
 tenant, keyed by map run, model, backend, configuration, class and band. A
@@ -15,19 +18,31 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import yaml
 
 from omnimarket.models.delegation_capability_map.model_capability_map_run_recorded import (
     ModelCapabilityMapRunRecorded,
 )
+from omnimarket.models.model_code_job_event import ModelCodeJobEnded
 from omnimarket.models.model_projection_request import ModelProjectionRequest
+from omnimarket.nodes.contract_topics import code_job_topic
+from omnimarket.nodes.node_projection_delegation_capability_map.handlers.code_job_count import (
+    COUNT_CODE_JOBS,
+    INSERT_CODE_JOB,
+    code_job_size_band,
+    served_model,
+)
 from omnimarket.nodes.node_projection_delegation_capability_map.handlers.handler_projection_delegation_capability_map import (
     HandlerProjectionDelegationCapabilityMap,
 )
 from omnimarket.projection.runner import (
     BaseProjectionRunner,
     MessageMeta,
+)
+from omnimarket.projection.tenant_registry_resolution import (
+    async_house_tenant_write_uuid,
 )
 
 _UPSERT_CELL = """
@@ -103,7 +118,8 @@ class HandlerDelegationCapabilityMapWriter(BaseProjectionRunner):
     async def _project_event(
         self, data: dict[str, Any], meta: MessageMeta
     ) -> dict[str, Any]:
-        del meta
+        if meta.topic == code_job_topic("ended"):
+            return await self._count_code_job(data)
         run = ModelCapabilityMapRunRecorded.model_validate(data)
         result = self._derive.handle(run)
         upserted = refused = 0
@@ -143,4 +159,38 @@ class HandlerDelegationCapabilityMapWriter(BaseProjectionRunner):
             "inadmissible": {
                 entry.reason.value: entry.count for entry in result.inadmissible
             },
+        }
+
+    async def _count_code_job(self, data: dict[str, Any]) -> dict[str, Any]:
+        event = ModelCodeJobEnded.model_validate(data)
+        tenant = await async_house_tenant_write_uuid(
+            self.db, table="delegation_capability_code_jobs"
+        )
+        model_key = served_model(event)
+        band = code_job_size_band(event.size_of_work)
+        inserted = await self.db.execute(
+            INSERT_CODE_JOB,
+            UUID(tenant),
+            event.correlation_id,
+            model_key,
+            event.backend_id,
+            band,
+            event.end.value,
+            event.status.value,
+            event.size_of_work,
+            None if event.limit_used == "unknown" else event.limit_used,
+            event.number_of_parts,
+            event.observed_at,
+            tenant=tenant,
+        )
+        (counts,) = await self.db.execute(
+            COUNT_CODE_JOBS, UUID(tenant), model_key, band, tenant=tenant
+        )
+        return {
+            "rows_handled": 1,
+            "rows_upserted": int(bool(inserted)),
+            "rows_refused_by_ordering_guard": int(not inserted),
+            "model_key": model_key,
+            "size_band": band,
+            "counts": dict(counts),
         }

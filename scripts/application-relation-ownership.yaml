@@ -298,6 +298,13 @@ db_io:
       migration: src/omnimarket/nodes/node_projection_delegation_capability_map/migrations/0000_create_delegation_capability_cells.sql
       access: read_write
       role: delegation_capability_cells
+    # OMN-28279: tenant-scoped ended code jobs, counted per model and size band.
+    - name: delegation_capability_code_jobs
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_delegation_capability_map/migrations/0003_create_delegation_capability_code_jobs.sql
+      access: read_write
+      role: delegation_capability_code_jobs
     # OMN-20242: tenant-scoped current dispositions.
     - name: delegation_dispositions
       database_ref: application
