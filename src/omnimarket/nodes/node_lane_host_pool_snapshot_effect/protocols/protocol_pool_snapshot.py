@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from omnibase_spi.contracts.services import ModelLaneHostPoolSnapshot
 from pydantic import BaseModel
@@ -70,11 +70,21 @@ class ProtocolPoolSnapshotPublisher(Protocol):
     def publish(self, topic: str, event: BaseModel) -> None: ...
 
 
+@runtime_checkable
+class ProtocolPreloadablePublisher(Protocol):
+    """A publisher whose client is loaded on first use and can be loaded ahead of the publish (OMN-28047)."""
+
+    def preload(self) -> None:
+        """Load the client the first publish would otherwise load; contacts no broker."""
+        ...
+
+
 __all__: list[str] = [
     "ProtocolHostAccountsSource",
     "ProtocolHostAdvertisementSource",
     "ProtocolHostTableSource",
     "ProtocolPoolSnapshotPublisher",
     "ProtocolPoolSnapshotStore",
+    "ProtocolPreloadablePublisher",
     "ProtocolRunningLanesSource",
 ]

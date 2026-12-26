@@ -80,8 +80,43 @@ def test_at_least_one_pr_has_populated_rollup(
     if not prs:
         pytest.skip("no open PRs")
 
-    total_contexts = sum(len(pr.get("statusCheckRollup", [])) for pr in prs)
-    assert total_contexts > 0, (
-        "Live fetch returned zero total statusCheckRollup contexts across all "
-        "open PRs — regression: query succeeded but returned no check data."
+    offending: list[int] = []
+    for pr in prs:
+        result = github_client._rest_get(
+            f"/repos/OmniNode-ai/omnibase_core/commits/{pr['headRefOid']}/check-runs?per_page=1"
+        )
+        if result is None:
+            pytest.fail(f"REST check-runs lookup for PR #{pr['number']} returned None")
+        if result["total_count"] > 0 and not pr.get("statusCheckRollup", []):
+            offending.append(pr["number"])
+
+    assert offending == [], (
+        f"Open PRs with check runs but empty statusCheckRollup: {offending}"
     )
+
+
+class _RecordedClient:
+    """Answers the two reads the rollup sanity check makes, with no network."""
+
+    def __init__(self, rollup: list[dict[str, str]], check_runs: int) -> None:
+        self._rollup = rollup
+        self._check_runs = check_runs
+
+    def fetch_open_prs(self, repo: str) -> list[dict[str, object]]:
+        return [
+            {"number": 1, "headRefOid": "a" * 40, "statusCheckRollup": self._rollup}
+        ]
+
+    def _rest_get(self, path: str) -> dict[str, object]:
+        return {"total_count": self._check_runs}
+
+
+def test_rollup_check_accepts_an_open_head_with_no_check_runs() -> None:
+    """An open set whose heads ran no checks holds no rollup to read."""
+    test_at_least_one_pr_has_populated_rollup(_RecordedClient([], check_runs=0))
+
+
+def test_rollup_check_refuses_a_lost_rollup() -> None:
+    """A head with check runs and an empty rollup is a query regression."""
+    with pytest.raises(AssertionError):
+        test_at_least_one_pr_has_populated_rollup(_RecordedClient([], check_runs=3))
