@@ -114,29 +114,28 @@ def _queue_empty(store: _CountingStore) -> HandlerFloorFillWorkQueue:
     )
 
 
-class _CountingLab(_Lab):
+def _counting_lab(tmp_path: Path, closed: int) -> tuple[_Lab, _BulkStore]:
     """A lab whose whole floor step runs over a counting bulk store holding ``closed`` done lines."""
-
-    def __init__(self, tmp_path: Path, closed: int) -> None:
-        super().__init__(tmp_path, [_issue(9001), _issue(9002)])
-        settings = self.queue.document(SETTINGS_KEY) or ""
-        store = _BulkStore()
-        self.store = store
-        self.queue = HandlerFloorFillWorkQueue(
-            store=store, now=lambda: T0, lease_ttl_seconds=600
-        )
-        self.queue.put_document(SETTINGS_KEY, settings)
-        self.queue.enqueue_documents(
-            {f"d-{n}": f"d-{n}\tOMN-{1000 + n}\trepo" for n in range(closed)}
-        )
-        # Placed a day before the pass: a line placed just now is still in flight, and its document is read for that.
-        past = HandlerFloorFillWorkQueue(
-            store=store, now=lambda: T0 - timedelta(days=1), lease_ttl_seconds=600
-        )
-        for n in range(closed):
-            past.lease(f"d-{n}", "run-1")
-            past.complete(f"d-{n}", "run-1")
-        store.reads = 0
+    lab = _Lab(tmp_path, [_issue(9001), _issue(9002)])
+    settings = lab.queue.document(SETTINGS_KEY) or ""
+    store = _BulkStore()
+    lab.store = store
+    lab.queue = HandlerFloorFillWorkQueue(
+        store=store, now=lambda: T0, lease_ttl_seconds=600
+    )
+    lab.queue.put_document(SETTINGS_KEY, settings)
+    lab.queue.enqueue_documents(
+        {f"d-{n}": f"d-{n}\tOMN-{1000 + n}\trepo" for n in range(closed)}
+    )
+    # Placed a day before the pass: a line placed just now is still in flight, and its document is read for that.
+    past = HandlerFloorFillWorkQueue(
+        store=store, now=lambda: T0 - timedelta(days=1), lease_ttl_seconds=600
+    )
+    for n in range(closed):
+        past.lease(f"d-{n}", "run-1")
+        past.complete(f"d-{n}", "run-1")
+    store.reads = 0
+    return lab, store
 
 
 def test_the_whole_floor_step_reads_no_more_with_more_closed_lines(
@@ -146,8 +145,8 @@ def test_the_whole_floor_step_reads_no_more_with_more_closed_lines(
     for closed in (3, 300):
         path = tmp_path / str(closed)
         path.mkdir()
-        lab = _CountingLab(path, closed)
+        lab, store = _counting_lab(path, closed)
         assert lab.run() == 0
         assert lab.lanes()[closed:] == ["q-sprint-omn-9001", "q-sprint-omn-9002"]
-        counts.append(lab.store.reads)
+        counts.append(store.reads)
     assert counts[0] == counts[1]
