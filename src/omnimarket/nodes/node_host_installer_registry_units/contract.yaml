@@ -1566,6 +1566,45 @@ units:
       ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
     evidence_file: .local/state/omni/lab-stability-rollout/last-run.json
     state_directory: .onex_state/lab-stability-rollout
+  # The lab-checks apply (OMN-28166): the tracked lab-checks manifests, a CronJob the cluster lacks included, on the images
+  # the namespace runs, with the checks-deploy login, whose rights end at that namespace. It applies from the overlay clone
+  # and ref lab-rollout's apply command names. A run names every object it could not apply and exits 1.
+  lab-checks-rollout:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-k8s-lab-checks-rollout
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 600
+      run_timeout_s: 540
+      run_at_load: true
+      description: every 600 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_lab_rollout_scheduled_effect.runtime_lab_checks_rollout
+    entry_file: src/omnimarket/nodes/node_lab_rollout_scheduled_effect/runtime_lab_checks_rollout.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    store_environment:
+      reader: "{registry_root}/omnibase_infra/src/omnibase_infra/nodes/node_setup_local_provision_effect/runtime_host_store_env.py"
+      interpreter: /usr/bin/python3
+      identity_file: .omnibase/.env
+      folder: /shared/env
+      timeout_s: 10
+      names:
+        LAB_CHECKS_K3S_DEPLOY_KUBECONFIG_B64: LAB_CHECKS_K3S_DEPLOY_KUBECONFIG_B64
+        LAB_ROLLOUT_APPLY_COMMAND: LAB_ROLLOUT_APPLY_COMMAND
+    environment:
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    evidence_file: .local/state/omni/lab-checks-rollout/last-run.json
+    state_directory: .onex_state/lab-checks-rollout
   # The C32 local auth-boundary probe (node_c32_auth_boundary_probe_effect, OMN-23213, MVP launch plan task M17), once a day on
   # a Linux lab host: a systemd user service and timer. One run starts the real `onex dashboard` in a scratch HOME, grades the
   # five auth cases and the planted-credential search, and publishes the run on the node's result topic, where the launch

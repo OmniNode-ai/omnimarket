@@ -1,0 +1,142 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""One apply of the tracked lab-checks manifests, the unit the host installer renders (OMN-28166).
+
+``... runtime_lab_checks_rollout --omni-home PATH --state-dir PATH``, started through the host store reader, which puts
+the checks-deploy login and the lab rollout's apply command in this process's environment. It writes ``last-run.json``
+under ``--state-dir`` and exits 0 when everything was applied, 1 when an object was not (each is named) and 3 when
+nothing could be read. ``--probe`` reads the settings and runs nothing.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shlex
+import sys
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from importlib import resources
+from pathlib import Path
+from typing import Any
+
+import yaml
+from omnibase_core.container import ModelONEXContainer
+from omnibase_core.utils.util_run_coro_sync import run_coro_sync
+
+from omnimarket.handlers.host_store_environment import host_store_environment
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
+    LabRolloutCommandError,
+    LabRolloutConfigError,
+    LabRolloutContext,
+    ProtocolCommandRunner,
+)
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_checks_rollout import (
+    HandlerLabChecksRollout,
+)
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_checks_rollout import (
+    ModelLabChecksRolloutRequest,
+)
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.runtime_lab_rollout_tick import (
+    EXIT_COMPLETED,
+    EXIT_FAILED,
+    EXIT_UNREADABLE,
+    StoreSettingsReader,
+    SubprocessCommandPort,
+)
+
+
+def _container(ctx: LabRolloutContext) -> ModelONEXContainer:
+    """A container with the run's context bound, which the handler resolves it from."""
+    container = ModelONEXContainer()
+    run_coro_sync(
+        container.service_registry.register_instance(
+            interface=LabRolloutContext, instance=ctx
+        )
+    )
+    return container
+
+
+def _declared() -> dict[str, Any]:
+    contract = yaml.safe_load(
+        resources.files("omnimarket.nodes.node_lab_rollout_scheduled_effect")
+        .joinpath("contract.yaml")
+        .read_text()
+    )
+    block: dict[str, Any] = contract["config"]["lab_checks_rollout"]
+    return block
+
+
+def _flag(command: str, flag: str) -> str:
+    words = shlex.split(command)
+    if flag in words[:-1]:
+        return words[words.index(flag) + 1]
+    raise LabRolloutCommandError(f"the apply command names no {flag}")
+
+
+def main(
+    argv: list[str] | None = None,
+    *,
+    environ: Mapping[str, str] | None = None,
+    runner: ProtocolCommandRunner | None = None,
+) -> int:
+    parser = argparse.ArgumentParser(
+        prog="omnimarket.nodes.node_lab_rollout_scheduled_effect.runtime_lab_checks_rollout",
+        description=__doc__,
+    )
+    parser.add_argument("--omni-home", dest="registry_root", type=Path)
+    parser.add_argument("--state-dir", type=Path)
+    parser.add_argument("--command-timeout-seconds", type=int, default=300)
+    parser.add_argument("--probe", action="store_true")
+    args = parser.parse_args(argv)
+    declared = _declared()
+    keys: dict[str, str] = declared["settings_store"]
+    environ = host_store_environment() if environ is None else environ
+    unset = sorted(k for k in keys.values() if not environ.get(k, "").strip())
+    if args.probe:
+        sys.stdout.write(f"PROBE unset_keys={','.join(unset) or 'none'}\n")
+        return EXIT_COMPLETED
+    if args.state_dir is None:
+        sys.stderr.write("--state-dir is required for a run\n")
+        return EXIT_UNREADABLE
+    runner = runner or SubprocessCommandPort(
+        args.command_timeout_seconds,
+        {k: v for k, v in environ.items() if k not in set(keys.values())},
+    )
+    ctx = LabRolloutContext(StoreSettingsReader(environ), keys, runner)
+    reading: dict[str, object] = {"ran_at": datetime.now(UTC).isoformat()}
+    try:
+        command = ctx.value("apply_command")
+        # The manifests sit beside the apply script the lab rollout runs, in a directory named after their namespace.
+        overlay = Path(_flag(command, "--script")).parent
+        handler = HandlerLabChecksRollout(_container(ctx))
+        receipt = handler.handle(
+            ModelLabChecksRolloutRequest(
+                overlay_clone=Path(_flag(command, "--overlay-clone")),
+                ref=_flag(command, "--ref"),
+                directory=str(overlay / declared["namespace"]),
+                namespace=declared["namespace"],
+            )
+        )
+    except LabRolloutConfigError as exc:
+        code = EXIT_UNREADABLE
+        reading["detail"] = f"a setting is not bound: {exc}"
+    except LabRolloutCommandError as exc:
+        code = EXIT_UNREADABLE
+        reading["detail"] = str(exc)
+    else:
+        code = EXIT_FAILED if receipt.not_applied else EXIT_COMPLETED
+        reading.update(receipt.model_dump(mode="json"))
+        for item in receipt.not_applied:
+            sys.stderr.write(f"NOT APPLIED {item.name}: {item.reason}\n")
+    reading["exit_code"] = code
+    args.state_dir.mkdir(parents=True, exist_ok=True)
+    held = args.state_dir / "last-run.json.tmp"
+    held.write_text(json.dumps(reading), encoding="utf-8")
+    held.replace(args.state_dir / "last-run.json")
+    sys.stdout.write(json.dumps(reading) + "\n")
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

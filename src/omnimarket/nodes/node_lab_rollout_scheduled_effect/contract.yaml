@@ -54,6 +54,16 @@ in_process_handlers:
     output_model: omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_build.ModelLabBuildReceipt
     description: Build and verify a pinned private artifact under the roll lock without applying it.
 
+  # The lab-checks apply (OMN-28166): the host installer's lab-checks-rollout unit is its one caller.
+  lab_checks_rollout:
+    operation: lab_rollout.apply_checks
+    handler:
+      module: omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_checks_rollout
+      class: HandlerLabChecksRollout
+    input_model: omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_checks_rollout.ModelLabChecksRolloutRequest
+    output_model: omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_checks_rollout.ModelLabChecksRolloutReceipt
+    description: Apply the tracked lab-checks manifests with the lab-checks deploy login and name what could not be applied.
+
 input_model:
   name: ModelRuntimeTick
   module: omnibase_infra.runtime.models.model_runtime_tick
@@ -70,6 +80,7 @@ descriptor:
   timeout_ms: 30000
   side_effects:
     - applies one roll to the lab namespace, rolls it back on a failed check, writes one STATUS row
+    - "lab_rollout.apply_checks: applies the tracked lab-checks CronJobs and volume claims, new ones included"
     - "a failed or rolled-back roll posts one alarm per cause to the shared alert channel; the next rolled run writes one alarm_resolved STATUS row"
     - "kubectl set image on a runtime-image workload that the apply left behind and rollout-exceptions does not name"
     - "runtime_lab_branch_deploy: builds and pushes one branch image, pins the namespace to it, applies, checks, rolls back on failure"
@@ -116,6 +127,13 @@ config:
     runtime_merged_not_running_max_age_hours: 1
     runtime_deployment: omninode-runtime
     runtime_paths: [src, pyproject.toml, Dockerfile.runtime, config/ci_bus_lanes.yaml, config/onex]
+  # The lab-checks apply (OMN-28166). The clone, the ref and the manifest directory (the namespace's name, beside the apply
+  # script) come from the lab rollout's apply command; settings_store names that key and the checks-deploy login.
+  lab_checks_rollout:
+    namespace: lab-checks
+    settings_store:
+      deploy_kubeconfig: LAB_CHECKS_K3S_DEPLOY_KUBECONFIG_B64
+      apply_command: LAB_ROLLOUT_APPLY_COMMAND
   # Where merged history is read: the registry clone under the run's --omni-home and its dev ref (OMN-28116).
   lab_merged_lag:
     clone_name: omnimarket
