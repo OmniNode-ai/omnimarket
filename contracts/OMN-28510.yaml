@@ -7,7 +7,7 @@ summary: >-
   The sprint closer workflow reads tickets in places that each take the next ticket when free. A ticket read sends a
   heartbeat, so a read cut by an ended worker starts again, and a read past its own time limit is not read again in
   that run. The scheduled runs named by the fourth criterion are not read here.
-delivers: [AC1, AC2, AC3, AC4]
+delivers: [AC1, AC2, AC3, AC5]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -47,8 +47,8 @@ requirements:
         statement: "AC2: a ticket read that is cut because its worker ended is started again within two minutes, while a read that itself needs longer than its time limit is not read again in the same run, is named in the run's result with that cause and is not counted as read -- falsifier: `uv run pytest tests/nodes/node_sprint_closer_effect/test_ticket_slots.py -q -k cut_read_starts_again` fails at the merge base"
       - id: AC3
         statement: "AC3: a run in progress when the worker changes to this version ends well, and a ticket that was not reached is still read first by the next run -- falsifier: `uv run pytest tests/nodes/node_sprint_closer_effect/test_ticket_slots.py -q -k running_workflow_survives_the_change` fails at the merge base"
-      - id: AC4
-        statement: "AC4: isolated: a sleep of another live thread is not read as the closer's wait in its clock test -- falsifier: `uv run pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_unrun_retry.py -q -k another_threads_sleep` fails with the stand-in clock given to the whole process"
+      - id: AC5
+        statement: "AC5: isolated: a sleep of another live thread is not read as the closer's wait in its clock test -- falsifier: `uv run pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_unrun_retry.py -q -k another_threads_sleep` fails with the stand-in clock given to the whole process"
 evidence_requirements:
   - kind: tests
     description: Run the closer's place and heartbeat tests.
@@ -115,7 +115,13 @@ dod_evidence:
     description: The closer's clock test gives its stand-in clock to the closer's module only.
     source: manual
     execution_scope: hosted_and_local
-    binds_ac: [AC4]
+    binds_ac: [AC5]
+    ac_bindings:
+      - label: "AC5"
+        criterion_hash: "46ab6dd9b428bba2650b8c6263c61ee64221e5c2faac246c349fcdd80bb56a00"
+        proposed_by: "lane=bringin2-2015"
+        accepted_by: "lane=accept7-2245"
+        accepted_at: "2026-12-26T22:55:00Z"
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_unrun_retry.py -q --no-cov -n 0 -p no:randomly -k another_threads_sleep
