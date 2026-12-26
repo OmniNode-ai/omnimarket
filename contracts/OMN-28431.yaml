@@ -7,10 +7,10 @@ summary: >-
   The lab-fill orchestrator turns a decided plan into one planned-unit event for each item that declares a work unit,
   and one refused event with its reason for each item it cannot start. The unit reducer keeps one stored row per plan,
   ticket, host and revision, stored with its pending state event; the orchestrator sends the command when the reducer
-  says sent, which it says once per row, also after a restart. The serve process says when it takes a unit, and each
-  runtime tick asks about waiting units, so a unit nobody takes within the stored limit is recorded as not taken.
-  The units a tick asks about are held in process memory, so a unit sent before an orchestrator restart stays sent; the not-taken criterion is therefore not claimed here.
-delivers: [AC1, AC2]
+  says sent, which it says once per row, also after a restart. The serve process says when it takes a unit. On each runtime tick a small effect reads the rows still sent that stood
+  when the tick was stamped and asks the unit reducer about each, so a unit nobody takes within the stored limit is
+  recorded as not taken, also when the orchestrator was restarted while the unit waited.
+delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -25,6 +25,11 @@ requirements:
     acceptance:
       - id: AC2
         statement: "AC2: a planned item that names no work, or that cannot be started, is recorded as refused with its reason and is never skipped without a record"
+  - id: req-omn28431-not-taken
+    statement: A sent command that no worker takes within the stored time is recorded as not taken.
+    acceptance:
+      - id: AC3
+        statement: "AC3: a sent command that no worker takes within the declared time is recorded as not taken, and it is never shown as started"
 evidence_requirements:
   - kind: tests
     description: Run the plan start chain test.
@@ -53,6 +58,17 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/chains/test_lab_fill_plan_starts_one_unit.py -q -k refused_is_recorded
+        cwd: .
+  - id: dod-omn28431-not-taken-is-named
+    description: >-
+      A unit nobody takes is recorded as not taken once, counted from the stored start of its wait, also by a reader of a
+      process that began later; a late result is written beside that state and does not change it.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/chains/test_lab_fill_plan_starts_one_unit.py -q -k not_taken_is_named
         cwd: .
   - id: dod-omn28431-deploy-head-content
     description: >-

@@ -22,9 +22,9 @@ from omnibase_infra.runtime.state_io.state_store_adapter import (
 )
 
 from omnimarket.models.model_lab_fill_fire_headroom import ModelLabFillDecidedRecord
-from omnimarket.models.model_lab_fill_work_unit import ModelLabFillUnitState
-from omnimarket.nodes.node_lab_fill_orchestrator.handlers import (
-    handler_lab_fill_unit_start as unit_start,
+from omnimarket.models.model_lab_fill_work_unit import (
+    ModelLabFillUnitCheckDue,
+    ModelLabFillUnitState,
 )
 from omnimarket.nodes.node_lab_fill_orchestrator.handlers.handler_lab_fill_fire_headroom import (
     HandlerLabFillFireHeadroom,
@@ -41,10 +41,23 @@ from omnimarket.nodes.node_lab_fill_unit_reducer.state_codec import (
     StateIoCodec,
     stage_row,
 )
+from omnimarket.nodes.node_lab_fill_waiting_effect.handlers import (
+    handler_lab_fill_waiting_units as waiting,
+)
+from omnimarket.nodes.node_lab_fill_waiting_effect.handlers.handler_lab_fill_waiting_units import (
+    HandlerLabFillWaitingUnits,
+)
+from omnimarket.nodes.node_lab_fill_waiting_effect.handlers.waiting_unit_reader import (
+    PostgresWaitingUnitReader,
+)
 from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit import (
     ModelLabWorkUnitTaken,
 )
 
+# A limit for these cases only; the running value is read from the settings store.
+_LIMIT = 300
+# The second at which every row of these cases is inserted.
+_ROW_AT = 100
 _NODES = Path(__file__).parents[2] / "src" / "omnimarket" / "nodes"
 _SHA = "1" * 40
 _ITEM: dict[str, object] = {
@@ -103,6 +116,17 @@ class _Table:
 
     def __init__(self) -> None:
         self.rows: dict[str, tuple[str, int]] = {}
+        #: Each row's insert time, the table's ``created_at`` column.
+        self.created: dict[str, datetime] = {}
+
+    def waiting(self, created_by: datetime) -> tuple[str, ...]:
+        """The reader's answer: rows in state ``sent`` that stood at ``created_by``."""
+        return tuple(
+            key
+            for key, (payload, _) in sorted(self.rows.items())
+            if StateIoCodec().decode(payload).state == "sent"
+            and self.created[key] <= created_by
+        )
 
     def run(self, event: ModelLabFillUnitEvent) -> tuple[int, object]:
         """One dispatch: the version it read, and what the handler returned."""
@@ -122,6 +146,7 @@ class _Table:
         if staged is None or (current[1] if current else -1) != read_version:
             return False
         self.rows[key] = (staged, read_version + 1)
+        self.created.setdefault(key, datetime.fromtimestamp(_ROW_AT, tz=UTC))
         return True
 
 
@@ -263,10 +288,6 @@ def test_a_sent_unit_is_not_shown_as_started_and_its_end_is_stored() -> None:
     assert row.state == "refused"
 
 
-# A limit for these cases only; the running value is read from the settings store.
-_LIMIT = 300
-
-
 def _tick(seconds: int) -> ModelRuntimeTick:
     at = datetime.fromtimestamp(seconds, tz=UTC)
     return ModelRuntimeTick(
@@ -289,42 +310,46 @@ def _fold(table: _Table, payload: object) -> ModelLabFillUnitState | None:
     return state
 
 
-def _orchestrator(
-    monkeypatch: pytest.MonkeyPatch, limit: int | None = _LIMIT
-) -> HandlerLabFillUnitStart:
-    """One process with its own registry; units are remembered at second 100."""
-    monkeypatch.setattr(unit_start, "_WAITING", {})
-    monkeypatch.setattr(
-        unit_start, "_utc_now", lambda: datetime.fromtimestamp(100, tz=UTC)
-    )
+def _reader(
+    table: _Table, monkeypatch: pytest.MonkeyPatch, limit: int | None = _LIMIT
+) -> HandlerLabFillWaitingUnits:
+    """A reader of a new process over the stored rows. It is given no state event."""
     if limit is not None:
-        monkeypatch.setattr(unit_start, "load_not_taken_limit", lambda: limit)
-    return HandlerLabFillUnitStart()
+        monkeypatch.setattr(waiting, "load_not_taken_limit", lambda: limit)
+    monkeypatch.setattr(waiting, "_READER", table)
+    return HandlerLabFillWaitingUnits()
+
+
+def _check_due_topic() -> str:
+    bus = _contract("node_lab_fill_waiting_effect")["event_bus"]
+    assert isinstance(bus, dict)
+    topics = _need(bus, "publish_topics")
+    assert isinstance(topics, list)
+    return str(topics[0])
 
 
 def _sent_unit(
     monkeypatch: pytest.MonkeyPatch,
-) -> tuple[_Table, HandlerLabFillUnitStart, str]:
-    """A unit whose command went out, and the orchestrator that remembers it."""
+) -> tuple[_Table, HandlerLabFillWaitingUnits, str]:
+    """A unit whose command went out, and a reader that never heard of it."""
     table = _Table()
-    orchestrator = _orchestrator(monkeypatch)
     state = _fold(table, _planned({**_ITEM, "workUnit": _UNIT}))
     assert state is not None
-    orchestrator.handle(state)
-    return table, orchestrator, state.work_unit_id
+    assert HandlerLabFillUnitStart().handle(state).events
+    return table, _reader(table, monkeypatch), state.work_unit_id
 
 
 def _ticked(
-    table: _Table, orchestrator: HandlerLabFillUnitStart, seconds: int
+    table: _Table, reader: HandlerLabFillWaitingUnits, seconds: int
 ) -> list[str]:
-    """One tick through both nodes: the states it made the reducer say."""
+    """One tick through the reader and the reducer: the states the reducer said."""
     said: list[str] = []
-    for envelope in orchestrator.handle(_tick(seconds)).events:
-        assert envelope.event_type == _topic("check_due_topic")
-        state = _fold(table, envelope.payload)
+    for check in reader.handle(_tick(seconds)).events:
+        assert isinstance(check, ModelLabFillUnitCheckDue)
+        state = _fold(table, check)
         if state is not None:
             said.append(state.state)
-            assert orchestrator.handle(state).events == ()
+            assert HandlerLabFillUnitStart().handle(state).events == ()
     return said
 
 
@@ -343,64 +368,138 @@ def _receipt(key: str) -> ModelLabFillUnitEvent:
 def test_a_unit_nobody_takes_is_not_taken_is_named_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    table, orchestrator, key = _sent_unit(monkeypatch)
+    table, reader, key = _sent_unit(monkeypatch)
 
-    assert _ticked(table, orchestrator, 1000) == []  # the wait starts
-    assert _ticked(table, orchestrator, 1000 + _LIMIT - 1) == []
+    assert _ticked(table, reader, 1000) == []  # the wait starts
+    assert _ticked(table, reader, 1000 + _LIMIT - 1) == []
     assert _stored(table, key) == "sent"
-    assert _ticked(table, orchestrator, 1000 + _LIMIT) == ["not_taken"]
-    assert _ticked(table, orchestrator, 1000 + 2 * _LIMIT) == []
+    assert _ticked(table, reader, 1000 + _LIMIT) == ["not_taken"]
+    assert _ticked(table, reader, 1000 + 2 * _LIMIT) == []
     assert _stored(table, key) == "not_taken"
 
 
-def test_a_unit_taken_in_time_is_not_taken_is_named_never(
+def test_a_unit_sent_before_a_restart_is_not_taken_is_named_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    table, orchestrator, key = _sent_unit(monkeypatch)
-    assert _ticked(table, orchestrator, 1000) == []
-    state = _fold(table, _taken(key))
-    assert state is not None
-    orchestrator.handle(state)
+    """The wait counts from the stored start, also in a process that began later."""
+    table, reader, key = _sent_unit(monkeypatch)
+    _ticked(table, reader, 1000)
 
-    assert _ticked(table, orchestrator, 1000 + 10 * _LIMIT) == []
+    restarted = _reader(table, monkeypatch)
+    assert _ticked(table, restarted, 1000 + _LIMIT - 1) == []
+    again = _reader(table, monkeypatch)
+    assert _ticked(table, again, 1000 + _LIMIT) == ["not_taken"]
+    assert _ticked(table, again, 1000 + _LIMIT + 1) == []
+    assert StateIoCodec().decode(table.rows[key][0]).waiting_since == 1000
+
+
+def test_a_stop_longer_than_the_limit_is_not_taken_is_named_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With a stored start the first tick after the stop ends the wait; with none it starts it."""
+    table, reader, key = _sent_unit(monkeypatch)
+    _ticked(table, reader, 1000)
+    assert _ticked(table, _reader(table, monkeypatch), 1000 + 9 * _LIMIT) == [
+        "not_taken"
+    ]
+
+    unstarted, _, other = _sent_unit(monkeypatch)
+    assert _ticked(unstarted, _reader(unstarted, monkeypatch), 9000) == []
+    row = StateIoCodec().decode(unstarted.rows[other][0])
+    assert (row.state, row.waiting_since) == ("sent", 9000)
+    assert _stored(table, key) == "not_taken"
+
+
+@pytest.mark.parametrize("after_restart", [False, True], ids=["same", "restart"])
+def test_a_unit_taken_in_time_is_not_taken_is_named_never(
+    after_restart: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    table, reader, key = _sent_unit(monkeypatch)
+    assert _ticked(table, reader, 1000) == []
+    if after_restart:
+        reader = _reader(table, monkeypatch)
+    assert _fold(table, _taken(key)) is not None
+
+    assert _ticked(table, reader, 1000 + 10 * _LIMIT) == []
     assert _stored(table, key) == "taken"
     ended = _fold(table, _receipt(key))
     assert ended is not None
     assert ended.state == "finished"
+    assert reader.handle(_tick(1000 + 20 * _LIMIT)).events == ()
 
 
-@pytest.mark.parametrize("late", [_taken, _receipt], ids=["taken", "receipt"])
-def test_a_late_answer_leaves_not_taken_is_named_and_not_started(
-    late: object, monkeypatch: pytest.MonkeyPatch
+def test_two_readers_of_one_tick_make_one_not_taken_is_named(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    table, orchestrator, key = _sent_unit(monkeypatch)
-    _ticked(table, orchestrator, 1000)
-    _ticked(table, orchestrator, 1000 + _LIMIT)
-    assert callable(late)
+    table, first, _ = _sent_unit(monkeypatch)
+    second = _reader(table, monkeypatch)
+    _ticked(table, first, 1000)
 
-    assert _fold(table, late(key)) is None
+    tick = _tick(1000 + _LIMIT)
+    checks = [*first.handle(tick).events, *second.handle(tick).events]
+    said = [_fold(table, check) for check in checks]
+
+    assert len(checks) == 2
+    assert [state.state for state in said if state is not None] == ["not_taken"]
+
+
+@pytest.mark.parametrize("late", ["taken", "receipt"])
+def test_a_late_answer_leaves_not_taken_is_named_and_not_started(
+    late: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    table, reader, key = _sent_unit(monkeypatch)
+    _ticked(table, reader, 1000)
+    _ticked(table, reader, 1000 + _LIMIT)
+
+    event = _taken(key) if late == "taken" else _receipt(key)
+    assert _fold(table, event) is None
     assert _stored(table, key) == "not_taken"
 
 
-def test_an_old_tick_does_not_start_the_wait_is_not_taken_is_named_early(
+@pytest.mark.parametrize(
+    ("fields", "noted"),
+    [
+        pytest.param(
+            {"status": "completed", "exit_code": 0},
+            "a result arrived after not_taken: finished, exit code 0",
+            id="finished",
+        ),
+        pytest.param(
+            {"error_message": "boom"},
+            "a result arrived after not_taken: failed: boom",
+            id="failed",
+        ),
+        pytest.param(
+            {"status": "refused"},
+            "a result arrived after not_taken: refused",
+            id="refused",
+        ),
+    ],
+)
+def test_a_late_result_is_written_beside_not_taken_is_named(
+    fields: dict[str, object], noted: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    table, reader, key = _sent_unit(monkeypatch)
+    _ticked(table, reader, 1000)
+    _ticked(table, reader, 1000 + _LIMIT)
+    late = ModelLabFillUnitEvent.model_validate({"work_unit_id": key, **fields})
+
+    assert _fold(table, late) is None
+    row, version = StateIoCodec().decode(table.rows[key][0]), table.rows[key][1]
+    assert (row.state, row.detail, row.exit_code) == ("not_taken", noted, None)
+    assert _fold(table, late) is None
+    assert table.rows[key][1] == version
+
+
+def test_a_tick_older_than_the_row_asks_nothing_so_not_taken_is_named_never_early(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    table, orchestrator, key = _sent_unit(monkeypatch)
+    table, reader, key = _sent_unit(monkeypatch)
 
-    assert _ticked(table, orchestrator, 50) == []
+    assert reader.handle(_tick(_ROW_AT - 1)).events == ()
     row = StateIoCodec().decode(table.rows[key][0])
     assert (row.state, row.waiting_since) == ("sent", -1)
-
-
-def test_the_wait_is_stored_so_not_taken_is_named_by_another_reducer(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The reducer is built anew for each message; the wait's start is in the row."""
-    table, orchestrator, key = _sent_unit(monkeypatch)
-    _ticked(table, orchestrator, 1000)
-
-    row = StateIoCodec().decode(table.rows[key][0])
-    assert (row.state, row.waiting_since) == ("sent", 1000)
+    assert len(reader.handle(_tick(_ROW_AT)).events) == 1
 
 
 def test_without_the_stored_limit_not_taken_is_named_as_refused(
@@ -409,22 +508,71 @@ def test_without_the_stored_limit_not_taken_is_named_as_refused(
     for name in ("KIND", "ADDRESS", "PORT", "DATABASE", "KEY_PREFIX", "LOGIN"):
         monkeypatch.delenv(f"ONEX_SETTINGS_STORE_{name}", raising=False)
     table = _Table()
-    orchestrator = _orchestrator(monkeypatch, limit=None)
-    state = _fold(table, _planned({**_ITEM, "workUnit": _UNIT}))
-    assert state is not None
-    orchestrator.handle(state)
+    assert _fold(table, _planned({**_ITEM, "workUnit": _UNIT})) is not None
+    reader = _reader(table, monkeypatch, limit=None)
 
     with pytest.raises(ValueError, match=r"not_taken_after_seconds"):
-        orchestrator.handle(_tick(1000))
+        reader.handle(_tick(1000))
+
+
+class _Cursor:
+    def __init__(self, seen: list[tuple[str, tuple[object, ...]]]) -> None:
+        self._seen = seen
+
+    def __enter__(self) -> _Cursor:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        return None
+
+    def execute(self, sql: str, params: tuple[object, ...]) -> None:
+        self._seen.append((sql, params))
+
+    def fetchall(self) -> list[tuple[str]]:
+        return [("lf-1",)]
+
+
+class _Connection:
+    closed = 0
+
+    def __init__(self) -> None:
+        self.seen: list[tuple[str, tuple[object, ...]]] = []
+
+    def cursor(self) -> _Cursor:
+        return _Cursor(self.seen)
+
+
+def test_the_reader_asks_for_sent_rows_not_newer_than_the_tick_not_taken_is_named() -> (
+    None
+):
+    connection = _Connection()
+    reader = PostgresWaitingUnitReader(connect=lambda: connection)
+    at = datetime.fromtimestamp(1000, tz=UTC)
+
+    assert reader.waiting(at) == ("lf-1",)
+    assert connection.seen == [
+        (
+            "SELECT plan_unit_key FROM lab_fill_workflow_state "
+            "WHERE state = %s AND created_at <= %s ORDER BY plan_unit_key",
+            ("sent", at),
+        )
+    ]
 
 
 def test_the_declared_topics_carry_the_not_taken_is_named_route() -> None:
     effect = _contract("node_lab_work_unit_effect")
     reducer = _contract("node_lab_fill_unit_reducer")["event_bus"]
     orchestrator = _contract("node_lab_fill_orchestrator")["event_bus"]
+    reading = _contract("node_lab_fill_waiting_effect")["event_bus"]
     assert isinstance(reducer, dict)
     assert isinstance(orchestrator, dict)
+    assert isinstance(reading, dict)
 
     assert _need(effect, "unit_taken_topic") in reducer["subscribe_topics"]
-    assert _topic("check_due_topic") in reducer["subscribe_topics"]
-    assert _topic("check_due_topic") in orchestrator["publish_topics"]
+    assert _check_due_topic() in reducer["subscribe_topics"]
+    assert reading["subscribe_topics"] == ["onex.intent.platform.runtime-tick.v1"]
+    assert (
+        "onex.intent.platform.runtime-tick.v1" not in orchestrator["subscribe_topics"]
+    )
+    assert _check_due_topic() not in orchestrator["publish_topics"]
+    assert _check_due_topic() == "onex.evt.omnimarket.lab-fill-unit-check-due.v1"

@@ -9,7 +9,8 @@ A planned unit that has a row returns nothing, in this process or the next. A re
 writes ``refused``; a taken event makes a ``sent`` row ``taken``; a receipt or failure
 ends a ``sent`` or ``taken`` row as ``finished``, ``failed`` or ``refused``. A check-due
 event starts the wait on its first tick and ends it ``not_taken`` once the limit has
-passed; ``not_taken`` is never changed, also not by a late receipt. Units other callers place on the same work unit topics have
+passed; the state ``not_taken`` is never changed, and a late receipt or failure is named
+in the row's detail. Units other callers place on the same work unit topics have
 no row here and change nothing.
 """
 
@@ -92,6 +93,16 @@ def _ended_state(event: ModelLabFillUnitEvent) -> UnitState:
     return "failed"
 
 
+def _late_result_note(event: ModelLabFillUnitEvent) -> str:
+    """What a not_taken row says about a result that came after all: a worker ran it."""
+    note = f"a result arrived after not_taken: {_ended_state(event)}"
+    if event.exit_code is not None:
+        note += f", exit code {event.exit_code}"
+    if event.error_message:
+        note += f": {event.error_message}"
+    return note
+
+
 def next_row(
     row: ModelLabFillUnitRow | None, event: ModelLabFillUnitEvent
 ) -> ModelLabFillUnitRow | None:
@@ -131,6 +142,11 @@ def next_row(
         if state == row.state:
             return None
         return row.model_copy(update={"state": state})
+    if row.state == "not_taken":
+        note = _late_result_note(event)
+        if note == row.detail:
+            return None
+        return row.model_copy(update={"detail": note})
     state = state_after_result(row.state, _ended_state(event))
     if state == row.state:
         return None
