@@ -5,7 +5,7 @@ summary: >-
   The closeout decision takes the facts behind the carried refusals as typed fields and holds on any it did not get;
   the ticket read supplies children, attachments, history actors and the writer; a Done write is read back and
   restored once when it cannot be confirmed. The replay over real tickets is run on a lab host.
-delivers: ["AC1", "AC2", "AC3", "AC4", "AC5", "AC6", "AC7"]
+delivers: ["AC1", "AC2", "AC3", "AC4", "AC5", "AC6", "AC7", "AC8", "AC9"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -45,6 +45,16 @@ requirements:
     acceptance:
       - id: "AC7"
         statement: "AC7: integrated: at the pushed revision a lab host replays at least 30 real tickets through the kept path with every write recorded and not sent, including one case per rule above, and no ticket is proposed Done that the older closer's rules would hold -- falsifier: the replay result file of that lab run, read back, lists such a ticket"
+  - id: "req-omn28270-scheduled-allows"
+    statement: "The scheduled closer sets Done for a candidate with no failed fact."
+    acceptance:
+      - id: "AC8"
+        statement: "AC8: the scheduled closer fills guard_facts for each candidate it reads and holds one only for a named failed fact -- falsifier: uv run pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_asks_decision_node.py -k sets_done_when_it_allows -v in omnimarket, failing when a candidate with no failed fact is not set Done"
+  - id: "req-omn28270-scheduled-holds"
+    statement: "The scheduled closer holds a refused candidate and names the reason."
+    acceptance:
+      - id: "AC9"
+        statement: "AC9: isolated: the scheduled closer fills guard_facts for each candidate it reads and holds one only for a named failed fact -- falsifier: uv run pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_asks_decision_node.py -v in omnimarket, failing when an allowed candidate is held, or a refused one is set Done or held without its reason named"
 evidence_requirements:
   - kind: tests
     description: "The tests of this change."
@@ -133,4 +143,22 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28270 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/chains/closer_carried_rules -q --no-cov"
+        cwd: "."
+  - id: "dod-omn28270-scheduled-allows"
+    description: "The scheduled closer fills the guard facts and sets Done for a candidate with no failed fact."
+    source: "manual"
+    binds_ac: ["AC8"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_asks_decision_node.py -k sets_done_when_it_allows -q --no-cov"
+        cwd: "."
+  - id: "dod-omn28270-scheduled-holds"
+    description: "The scheduled closer holds a refused candidate with its reason named and does not set it Done."
+    source: "manual"
+    binds_ac: ["AC9"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_asks_decision_node.py -q --no-cov"
         cwd: "."

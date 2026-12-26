@@ -703,27 +703,30 @@ class HandlerClaudeTokenRotation(HandlerClaudeTokenRotationBase):
     ]:
         """Re-test every revoked label that is due, and have the pool execute the compute's typed commands.
 
-        Marks live on the one marks-source host and sync out from it, so only that host probes; without the
-        overlay's ``revoke_recheck`` block (or on another host, or with no probe to probe with) nothing is
-        asked and nothing changes. The probe is the limit recheck's. The compute decides twice per label:
+        Marks live on the one marks-source host and sync out from it, so that host probes every revoked
+        label; another host probes only the labels it saw refused itself (``revoked_here``), which no other
+        host will re-test. Without the overlay's ``revoke_recheck`` block (or with no probe to probe with, or
+        on another host with no such label) nothing is asked and nothing changes. The probe is the limit recheck's. The compute decides twice per label:
         whether a probe is due, then what the answer means — an ok or limited answer clears the mark (the
         token answers, so the revocation is not real), a refused answer keeps a real revoke and confirms a
         challenged one, and an error answer proves nothing, so no probe time is recorded. A dry run decides
         what is due and runs no probe.
         """
         settings = self._overlay.revoke_recheck
-        if (
-            settings is None
-            or self._limit_probe is None
-            or self._overlay.marks_source.host != request.host
-        ):
+        holds_marks = self._overlay.marks_source.host == request.host
+        mine = [
+            e
+            for e in pooled.tokens
+            if e.revoked
+            and e.revoked_at is not None
+            and (holds_marks or e.revoked_here)
+        ]
+        if settings is None or self._limit_probe is None or not (holds_marks or mine):
             return "not_configured", (), (), (), (), None
         decider = HandlerRevokeRecheck()
         commands: list[ModelRevokeRecheckCommand] = []
         outcomes: list[ModelRevokeRecheckOutcome] = []
-        for entry in pooled.tokens:
-            if not entry.revoked or entry.revoked_at is None:
-                continue
+        for entry in mine:
             common = {
                 "label": entry.label,
                 "fingerprint": entry.fingerprint,

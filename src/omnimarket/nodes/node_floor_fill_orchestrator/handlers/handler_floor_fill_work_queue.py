@@ -126,15 +126,26 @@ class HandlerFloorFillWorkQueue:
     def rows(self) -> dict[str, dict[str, Any]]:
         """Every queued key with its row, in queue order (an empty row for a key nothing happened to yet)."""
         held, _ = self._index()
-        if not isinstance(self._store, ProtocolFloorStateBulkReader):
-            return {item: self.row(item) or {} for item in held}
-        read = self._store.load_many([LEASE_PREFIX + item for item in held])
-        found = {key: found.payload for key, found in read.items() if found.payload}
+        found = self._payloads(LEASE_PREFIX, held)
+        return {item: json.loads(found[item]) if item in found else {} for item in held}
+
+    def documents(self) -> dict[str, str]:
+        """The work of every queued key that carries a document, in any state and in queue order, read at once."""
+        held, _ = self._index()
+        found = self._payloads(DOCUMENT_PREFIX, held)
+        return {item: str(json.loads(found[item])) for item in held if item in found}
+
+    def _payloads(self, prefix: str, items: Sequence[str]) -> dict[str, str]:
+        """The stored payload of each item's ``prefix`` row; an item with none is left out. One read on a bulk store."""
+        keys = {item: prefix + item for item in items}
+        if isinstance(self._store, ProtocolFloorStateBulkReader):
+            read = self._store.load_many(list(keys.values()))
+        else:
+            read = {key: self._store.load(key) for key in keys.values()}
         return {
-            item: json.loads(found[LEASE_PREFIX + item])
-            if LEASE_PREFIX + item in found
-            else {}
-            for item in held
+            item: payload
+            for item, key in keys.items()
+            if key in read and (payload := read[key].payload)
         }
 
     def counts(self) -> dict[str, int]:
