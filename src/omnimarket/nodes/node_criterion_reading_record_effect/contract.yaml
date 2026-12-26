@@ -1,0 +1,102 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# The way a second worker's lab reading gets in: a request over the bus, one event back (OMN-28329).
+name: node_criterion_reading_record_effect
+contract_name: node_criterion_reading_record_effect
+node_name: node_criterion_reading_record_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  Takes one lab reading of one ticket requirement, reads from the work record when the reader's job started and which
+  lanes wrote the change, and answers with the recorded reading or a typed refusal that names the field. The record's
+  own rules judge it.
+
+handler:
+  module: omnimarket.nodes.node_criterion_reading_record_effect.handlers.handler_criterion_reading_record
+  class: HandlerCriterionReadingRecord
+  input_model: omnimarket.models.criterion_reading.ModelCriterionReadingRecordCommand
+
+handler_routing:
+  routing_strategy: payload_type_match
+  handlers:
+    - operation: criterion_reading.record
+      message_category: command
+      handler:
+        name: HandlerCriterionReadingRecord
+        module: omnimarket.nodes.node_criterion_reading_record_effect.handlers.handler_criterion_reading_record
+      event_model:
+        name: ModelCriterionReadingRecordCommand
+        module: omnimarket.models.criterion_reading
+      topic: onex.cmd.omnimarket.criterion-reading-record-requested.v1
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 300000
+  runtime_profiles: [effects]
+  side_effects:
+    - reads rows of the work record
+    - publishes one reading or one refusal
+
+input_model:
+  name: ModelCriterionReadingRecordCommand
+  module: omnimarket.models.criterion_reading
+  description: One reading to record, as its reader states it.
+output_model:
+  name: ModelCriterionReadingRecorded
+  module: omnimarket.models.criterion_reading
+  description: The event that carries one accepted reading; a refusal is ModelCriterionReadingRefused.
+
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.criterion-reading-record-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.criterion-reading-recorded.v1
+    - onex.evt.omnimarket.criterion-reading-refused.v1
+published_events:
+  - event_type: CriterionReadingRecorded
+    topic: onex.evt.omnimarket.criterion-reading-recorded.v1
+    description: A whole reading of a second worker, with every field.
+  - event_type: CriterionReadingRefused
+    topic: onex.evt.omnimarket.criterion-reading-refused.v1
+    description: The typed refusal, naming the field.
+terminal_event: onex.evt.omnimarket.criterion-reading-recorded.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.criterion-reading-record-requested.v1
+  terminal_events:
+    success: onex.evt.omnimarket.criterion-reading-recorded.v1
+    failure: onex.evt.omnimarket.criterion-reading-refused.v1
+  external_trigger: "A second worker runs onex ticket record-reading with one reading file."
+  on_demand:
+    command: onex node node_criterion_reading_record_effect --input <command.json> --output receipt
+    owner: OmniNode Platform Team
+externally_consumed_topics:
+  - onex.evt.omnimarket.criterion-reading-refused.v1
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.criterion-reading-record-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.criterion-reading-record-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.criterion-reading-recorded.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.criterion-reading-recorded.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.criterion-reading-refused.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.criterion-reading-refused.v1, operation: DESCRIBE}
+
+runtime:
+  # The reader name the ledger reader overlay lists in moved_readers, and how far back each read goes: the reader lane's
+  # own rows, and the rows of the ticket that name who wrote the change.
+  ledger_reader: criterion-reading-lane-start
+  ledger_window_hours: 72
+  author_window_hours: 720
+  # How long the command waits for the answer: the node reads the work record twice, each read bounded at 120 s.
+  reply_wait_seconds: 270
+
+metadata:
+  transport_type: kafka
+  ticket: OMN-28329

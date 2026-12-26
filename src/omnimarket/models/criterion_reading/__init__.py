@@ -8,6 +8,7 @@ from omnimarket.models.criterion_reading.model_criterion_reading import (
     ModelCriterionReading,
     ModelReadingExpectation,
     ModelReadingRevision,
+    ReadingShapeError,
 )
 from omnimarket.models.criterion_reading.model_criterion_reading_publish import (
     ModelCriterionReadingPublishCommand,
@@ -15,15 +16,26 @@ from omnimarket.models.criterion_reading.model_criterion_reading_publish import 
     ModelCriterionReadingRecorded,
     ModelCriterionReadingRequest,
 )
+from omnimarket.models.criterion_reading.model_criterion_reading_record import (
+    EnumReadingRefusal,
+    ModelCriterionReadingAdmission,
+    ModelCriterionReadingRecordCommand,
+    ModelCriterionReadingRefused,
+)
 
 __all__ = [
     "EnumReadingComparison",
+    "EnumReadingRefusal",
     "EnumReadingVerdict",
     "ModelCriterionReading",
+    "ModelCriterionReadingAdmission",
     "ModelCriterionReadingPublishCommand",
     "ModelCriterionReadingPublishResult",
+    "ModelCriterionReadingRecordCommand",
     "ModelCriterionReadingRecorded",
+    "ModelCriterionReadingRefused",
     "ModelCriterionReadingRequest",
     "ModelReadingExpectation",
     "ModelReadingRevision",
+    "ReadingShapeError",
 ]

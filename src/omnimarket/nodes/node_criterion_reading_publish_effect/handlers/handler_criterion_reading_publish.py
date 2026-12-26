@@ -4,34 +4,14 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from pydantic import ValidationError
 
+from omnimarket.handlers.criterion_reading_work_record import lane_started_at
 from omnimarket.models.criterion_reading import (
     ModelCriterionReading,
     ModelCriterionReadingPublishCommand,
     ModelCriterionReadingRecorded,
 )
-
-
-def lane_started_at(rows: tuple[str, ...], lane: str) -> datetime | None:
-    """The time of the lane's first row. None when the rows hold no CLAIM of it, so its first row was not read."""
-    stamps: list[datetime] = []
-    claimed = False
-    for row in rows:
-        cells = [cell.strip() for cell in row.split("\n", 1)[0].split("|")]
-        if len(cells) < 3 or not {f"lane={lane}", f"from={lane}"} & set(cells[2:]):
-            continue
-        try:
-            stamp = datetime.fromisoformat(cells[0])
-        except ValueError:
-            continue
-        if stamp.tzinfo is None:
-            continue
-        stamps.append(stamp)
-        claimed = claimed or cells[1] == "CLAIM"
-    return min(stamps) if claimed else None
 
 
 class CriterionReadingRefusedError(ValueError):

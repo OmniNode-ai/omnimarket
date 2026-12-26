@@ -28,6 +28,7 @@ from omnimarket.delegated_test_loop.lane_bus import LabRunBusError
 from omnimarket.handlers.scm.handler_scm_dispatch import ScmBusCaller
 from omnimarket.handlers.scm.scm_cli import _open_bus
 from omnimarket.lab_work.cli import _with_bus_options
+from omnimarket.models.criterion_reading import ModelCriterionReadingRecordCommand
 from omnimarket.models.model_ticket_io import (
     DEFAULT_SEARCH_LIMIT,
     MAX_SEARCH_LIMIT,
@@ -36,11 +37,14 @@ from omnimarket.models.scm import ModelScmTerminal, ModelScmTopics
 from omnimarket.models.ticket_write_io import (
     ModelTicketWriteRequest,
 )
+from omnimarket.occ_contract_pin import contract_pin_hashes
 
 
-def load_ticket_topics() -> ModelScmTopics:
+def load_ticket_topics(
+    node: str = "node_linear_ticket_write_effect",
+) -> ModelScmTopics:
     contract = yaml.safe_load(
-        resources.files("omnimarket.nodes.node_linear_ticket_write_effect")
+        resources.files(f"omnimarket.nodes.{node}")
         .joinpath("contract.yaml")
         .read_text()
     )
@@ -350,6 +354,117 @@ def _command(operation: str) -> click.Command:
     return click.command(operation.replace("_", "-"), help=_HELP[operation])(decorated)
 
 
+_RECORD_NODE = "node_criterion_reading_record_effect"
+
+
+def _record_wait_seconds() -> float:
+    """How long to wait for the record node's answer, as its contract declares."""
+    contract = yaml.safe_load(
+        resources.files(f"omnimarket.nodes.{_RECORD_NODE}")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    return float(contract["runtime"]["reply_wait_seconds"])
+
+
+def _reading_file(path: Path) -> dict[str, object]:
+    """The reading as written, with the ticket, label and reader the command itself needs."""
+    try:
+        loaded = load_yaml_mapping_no_duplicates(
+            path.read_text(encoding="utf-8"), source=str(path)
+        )
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        raise click.UsageError(f"invalid reading file: {exc}") from exc
+    reading = {str(key): value for key, value in loaded.items()}
+    if "criterion_hash" in reading:
+        raise click.UsageError(
+            "leave criterion_hash out: the command takes it from a live read of the ticket"
+        )
+    for name in ("ticket_id", "label", "reader_lane"):
+        if not isinstance(reading.get(name), str) or not reading[name]:
+            raise click.UsageError(f"the reading file names no {name}")
+    return reading
+
+
+@click.command(
+    "record-reading",
+    help="Record one lab reading of one ticket requirement from a YAML or JSON file.",
+)
+@click.argument("reading_file", type=click.Path(exists=True, dir_okay=False))
+@click.option("--timeout-s", default=None, type=click.FloatRange(min=0.1))
+@_with_bus_options
+def record_reading(
+    reading_file: str, timeout_s: float | None, **bus_opts: object
+) -> None:
+    reading = _reading_file(Path(reading_file))
+    ticket_id, label = str(reading["ticket_id"]), str(reading["label"])
+    read_id = uuid4()
+    try:
+        read = ModelTicketWriteRequest.model_validate(
+            {
+                "operation": "read",
+                "ticket_id": ticket_id,
+                "requested_by_lane": reading["reader_lane"],
+                "idempotency_key": str(read_id),
+                "correlation_id": read_id,
+            }
+        )
+    except ValidationError as exc:
+        raise click.UsageError(str(exc)) from exc
+    sent = read_id
+
+    def refuse(reason: str, field: str, code: int = 1) -> NoReturn:
+        click.echo(json.dumps({"reason": reason, "field": field}))
+        sys.exit(code)
+
+    async def call() -> ModelScmTerminal:
+        nonlocal sent
+        async with _open_bus(bus_opts) as opened:
+            caller = ScmBusCaller(opened)
+            ticket = await caller.call_topics(
+                topics=load_ticket_topics(),
+                request=read,
+                correlation_id=read_id,
+                timeout_s=timeout_s or _DEFAULT_WAIT_S["read"],
+                exclude_unset=True,
+            )
+            if ticket.failed:
+                return ticket
+            result = ticket.payload.get("result")
+            body = result.get("description_body") if isinstance(result, dict) else None
+            digest = contract_pin_hashes(str(body or "")).get(label)
+            if digest is None:
+                refuse("criterion_not_on_ticket", "label")
+            # The same reading sent twice keeps one key, so it is stored once.
+            content = {**reading, "criterion_hash": digest}
+            sent = uuid5(
+                NAMESPACE_URL, json.dumps(content, sort_keys=True, default=str)
+            )
+            command = ModelCriterionReadingRecordCommand.model_validate(
+                {
+                    "correlation_id": sent,
+                    "reading": json.loads(json.dumps(content, default=str)),
+                }
+            )
+            return await caller.call_topics(
+                topics=load_ticket_topics(_RECORD_NODE),
+                request=command,
+                correlation_id=sent,
+                timeout_s=timeout_s or _record_wait_seconds(),
+            )
+
+    try:
+        terminal = asyncio.run(call())
+    except TimeoutError:
+        click.echo(json.dumps({"status": "no_terminal", "correlation_id": str(sent)}))
+        sys.exit(75)
+    except (LabRunBusError, InfraConnectionError) as exc:
+        click.echo(json.dumps(_bus_unavailable_answer(sent, exc), sort_keys=False))
+        sys.exit(69)
+    click.echo(terminal.model_dump_json())
+    sys.exit(1 if terminal.failed else 0)
+
+
 _HELP: dict[str, str] = {
     "create": "Create a ticket.",
     "read": "Read one ticket.",
@@ -376,6 +491,7 @@ for _operation in (
     "list_comments",
 ):
     ticket_group.add_command(_command(_operation))
+ticket_group.add_command(record_reading)
 
 
 if __name__ == "__main__":

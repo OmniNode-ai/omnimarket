@@ -25,6 +25,15 @@ _RUNNING_CELLS_REQUIRED = (
 )
 
 
+class ReadingShapeError(ValueError):
+    """A reading that breaks its own rules; ``field`` names where, ``incomplete`` whether something is missing."""
+
+    def __init__(self, field: str, message: str, *, incomplete: bool = False) -> None:
+        super().__init__(message)
+        self.field = field
+        self.incomplete = incomplete
+
+
 class EnumReadingVerdict(StrEnum):
     """What the reader concluded about the requirement."""
 
@@ -69,7 +78,11 @@ class ModelReadingExpectation(_Frozen):
     @model_validator(mode="after")
     def _value_names_a_thing(self) -> ModelReadingExpectation:
         if not self.value.strip():
-            raise ValueError("value names what the line shows; it is not blank")
+            raise ReadingShapeError(
+                "expected.value",
+                "value names what the line shows; it is not blank",
+                incomplete=True,
+            )
         return self
 
 
@@ -114,17 +127,25 @@ class ModelCriterionReading(_Frozen):
             ("reader_started_at", self.reader_started_at),
         ):
             if value.tzinfo is None:
-                raise ValueError(
-                    f"{name} carries its time zone; a bare time cannot be aged"
+                raise ReadingShapeError(
+                    name, f"{name} carries its time zone; a bare time cannot be aged"
                 )
         if self.reader_started_at > self.read_at:
-            raise ValueError("the reader started no later than it read")
+            raise ReadingShapeError(
+                "read_at", "the reader started no later than it read"
+            )
         for name in ("command", "reader_lane", "reader_run"):
             if not getattr(self, name).strip():
-                raise ValueError(f"{name} is not blank; it names a concrete thing")
+                raise ReadingShapeError(
+                    name,
+                    f"{name} is not blank; it names a concrete thing",
+                    incomplete=True,
+                )
         repositories = [revision.repository for revision in self.revisions]
         if len(set(repositories)) != len(repositories):
-            raise ValueError("one revision per repository; a repository is named once")
+            raise ReadingShapeError(
+                "revisions", "one revision per repository; a repository is named once"
+            )
         if self.verdict is EnumReadingVerdict.MET:
             running_path = self.running_path.strip()
             running_line = self.running_line.strip()
@@ -133,17 +154,22 @@ class ModelCriterionReading(_Frozen):
                 or len(running_path.split()) != 1
                 or running_path.lower() in _RUNNING_CELL_FILLERS
             ):
-                raise ValueError(_RUNNING_CELLS_REQUIRED)
+                raise ReadingShapeError(
+                    "running_path", _RUNNING_CELLS_REQUIRED, incomplete=True
+                )
             if (
                 not running_line
                 or running_line.lower() in _RUNNING_CELL_FILLERS
                 or running_line.lower() == running_path.lower()
             ):
-                raise ValueError(_RUNNING_CELLS_REQUIRED)
+                raise ReadingShapeError(
+                    "running_line", _RUNNING_CELLS_REQUIRED, incomplete=True
+                )
             if not self.expected.satisfied_by(self.running_line):
-                raise ValueError(
+                raise ReadingShapeError(
+                    "running_line",
                     "a met reading's running_line satisfies expected "
-                    f"({self.expected.comparison.value} {self.expected.value.strip()!r})"
+                    f"({self.expected.comparison.value} {self.expected.value.strip()!r})",
                 )
         return self
 
@@ -154,4 +180,5 @@ __all__ = [
     "ModelCriterionReading",
     "ModelReadingExpectation",
     "ModelReadingRevision",
+    "ReadingShapeError",
 ]
