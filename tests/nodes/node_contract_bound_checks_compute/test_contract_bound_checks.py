@@ -22,20 +22,19 @@ from typing import Any
 
 import pytest
 import yaml
+from pydantic import ValidationError
 
-from omnimarket.nodes.node_contract_bound_checks_compute.handlers.handler_contract_bound_checks import (
-    ContractBoundChecks,
-    _item_counts,
-    _new_checks,
+from omnimarket.nodes.node_contract_bound_checks_compute.handlers.handler_contract_bound_checks_compute import (
+    HandlerContractBoundChecksCompute,
 )
-from omnimarket.nodes.node_contract_bound_checks_compute.models.model_contract_bound_checks import (
-    ModelContractBoundChecksInput,
+from omnimarket.nodes.node_contract_bound_checks_compute.models.model_contract_bound_checks_compute import (
+    ModelContractBoundChecksComputeRequest,
 )
 
 pytestmark = pytest.mark.unit
 
 _FIXTURES = Path(__file__).parent / "fixtures"
-_HANDLER_MODULE_FILE = inspect.getfile(ContractBoundChecks)
+_HANDLER_MODULE_FILE = inspect.getfile(HandlerContractBoundChecksCompute)
 _ID_LINE = re.compile(
     r"""^(?P<head>\s*(?:-\s+)?id:\s*)(?P<quote>["']?)(?P<id>dod-[\w-]+)(?P=quote)[ \t]*$""",
     re.MULTILINE,
@@ -61,9 +60,35 @@ _RECORDED: list[tuple[str, str, Answer]] = [
 ]
 
 
+_ITEM_KEYS = ("id", "binds_ac", "execution_scope", "checks")
+_CHECK_KEYS = ("check_type", "check_value")
+
+
+def _selected(row: Any, keys: tuple[str, ...]) -> Any:
+    """What a caller hands the part: the declared keys a row has, values untouched."""
+    if not isinstance(row, dict):
+        return row
+    return {key: row[key] for key in keys if key in row}
+
+
+def _selected_item(item: Any) -> Any:
+    row = _selected(item, _ITEM_KEYS)
+    if isinstance(row, dict) and isinstance(row.get("checks"), list):
+        row["checks"] = [_selected(check, _CHECK_KEYS) for check in row["checks"]]
+    return row
+
+
+def _parsed_items(text: str) -> list[dict[str, object]]:
+    """The dod_evidence list of a contract text, parsed and selected by the caller."""
+    loaded = yaml.safe_load(text) if text.strip() else None
+    return [_selected_item(i) for i in (loaded or {}).get("dod_evidence") or []]
+
+
 def _decide(before_text: str, after_text: str) -> Answer:
-    result = ContractBoundChecks().handle(
-        ModelContractBoundChecksInput(before_text=before_text, after_text=after_text)
+    result = HandlerContractBoundChecksCompute().handle(
+        ModelContractBoundChecksComputeRequest(
+            before=_parsed_items(before_text), after=_parsed_items(after_text)
+        )
     )
     return result.bound_checks, result.items
 
@@ -275,58 +300,41 @@ def test_planted_wrong_decision_is_refused(planted: Decide, refused_by: str) -> 
     assert refused_by in _refusing_cases(planted)
 
 
-# Rule 1, one item at a time.
-_ITEM_CASES: list[tuple[str, dict[str, Any], bool]] = [
-    ("binds_one", _item("a", "x", binds=["AC1"]), True),
-    ("binds_missing", _item("a", "x"), False),
-    ("binds_empty", _item("a", "x", binds=[]), False),
-    ("binds_null", {"id": "a", "binds_ac": None, "checks": []}, False),
-    ("gate_scope", _item("a", "x", binds=["AC1"], scope="local_done_gate"), False),
-    ("other_scope", _item("a", "x", binds=["AC1"], scope="hosted_and_local"), True),
-]
-
-
-@pytest.mark.parametrize(
-    ("item", "expected"),
-    [(item, expected) for _, item, expected in _ITEM_CASES],
-    ids=[name for name, _, _ in _ITEM_CASES],
-)
-def test_part_item_counts(item: dict[str, Any], expected: bool) -> None:
-    assert _item_counts(item) is expected
-
-
-def _check(value: str, check_type: str = "command", **extra: str) -> dict[str, Any]:
-    return {"check_type": check_type, "check_value": value, **extra}
-
-
-# The checks of one id before and now, and how many of those now are new.
-_CHECK_CASES: list[tuple[str, list[dict[str, Any]], list[dict[str, Any]], int]] = [
-    ("nothing", [], [], 0),
-    ("both_new_and_equal", [], [_check("x"), _check("x")], 2),
-    ("unchanged", [_check("x")], [_check("x")], 0),
-    ("earlier_not_used_up", [_check("x")], [_check("x"), _check("x")], 0),
-    ("changed_value", [_check("x")], [_check("y")], 1),
-    ("changed_type", [_check("x")], [_check("x", "test_passes")], 1),
-    ("one_added", [_check("x")], [_check("x"), _check("y")], 1),
-    ("one_removed", [_check("x"), _check("y")], [_check("x")], 0),
-    ("other_key_ignored", [_check("x", cwd=".")], [_check("x", cwd="src")], 0),
-]
-
-
-@pytest.mark.parametrize(
-    ("earlier", "now", "expected"),
-    [(earlier, now, expected) for _, earlier, now, expected in _CHECK_CASES],
-    ids=[name for name, _, _, _ in _CHECK_CASES],
-)
-def test_part_new_checks(
-    earlier: list[dict[str, Any]], now: list[dict[str, Any]], expected: int
-) -> None:
-    assert _new_checks(earlier, now) == expected
-
-
 def test_contract_names_the_terminal_topic() -> None:
     path = Path(_HANDLER_MODULE_FILE).parents[1] / "contract.yaml"
     contract = yaml.safe_load(path.read_text(encoding="utf-8"))
     topic = "onex.evt.omnimarket.contract-bound-checks-counted.v1"
     assert contract["event_bus"]["publish_topics"] == [topic]
     assert contract["terminal_event"] == topic
+
+
+_GOOD_CHECK = {"check_type": "command", "check_value": "x"}
+_GOOD = {"id": "a", "binds_ac": ["AC1"], "checks": [_GOOD_CHECK]}
+_MALFORMED: list[tuple[str, Any]] = [
+    ("checks_is_text", {**_GOOD, "checks": "x"}),
+    ("checks_is_missing", {"id": "a", "binds_ac": ["AC1"]}),
+    ("binds_ac_is_text", {**_GOOD, "binds_ac": "AC1"}),
+    ("checks_is_null", {**_GOOD, "checks": None}),
+    ("check_is_text", {**_GOOD, "checks": ["x"]}),
+    ("check_value_is_missing", {**_GOOD, "checks": [{"check_type": "command"}]}),
+    (
+        "check_value_is_a_number",
+        {**_GOOD, "checks": [{**_GOOD_CHECK, "check_value": 1}]},
+    ),
+    ("id_is_missing", {"binds_ac": ["AC1"], "checks": [_GOOD_CHECK]}),
+    ("item_is_text", "a"),
+]
+
+
+@pytest.mark.parametrize("side", ["before", "after"])
+@pytest.mark.parametrize(
+    "item",
+    [item for _, item in _MALFORMED],
+    ids=[name for name, _ in _MALFORMED],
+)
+def test_malformed_row_is_refused_and_never_counted(item: Any, side: str) -> None:
+    texts = {"before": "", "after": ""}
+    texts[side] = _contract(item)
+
+    with pytest.raises(ValidationError):
+        _decide(texts["before"], texts["after"])
