@@ -131,3 +131,41 @@ def test_a_missing_row_refuses() -> None:
         connection.close()
     with pytest.raises(RuntimeError, match="the migration did not run"):
         _reserve()
+
+
+def test_the_runtime_role_cannot_add_a_second_row_or_remove_the_counter() -> None:
+    import psycopg2.errors
+
+    connection = _connect()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT privilege_type FROM information_schema.role_table_grants "
+                "WHERE grantee = 'omninode_runtime' "
+                "AND table_schema = 'omninode_internal' "
+                "AND table_name = 'claude_review_budget_authority'"
+            )
+            assert {row[0] for row in cursor.fetchall()} == {
+                "SELECT",
+                "INSERT",
+                "UPDATE",
+            }
+            cursor.execute("SET ROLE omninode_runtime")
+            for statement, refusal in (
+                (
+                    f"INSERT INTO {TABLE} (singleton) VALUES (TRUE)",
+                    psycopg2.errors.UniqueViolation,
+                ),
+                (
+                    f"INSERT INTO {TABLE} (singleton) VALUES (FALSE)",
+                    psycopg2.errors.CheckViolation,
+                ),
+                (f"DELETE FROM {TABLE}", psycopg2.errors.InsufficientPrivilege),
+            ):
+                cursor.execute("SAVEPOINT attempt")
+                with pytest.raises(refusal):
+                    cursor.execute(statement)
+                cursor.execute("ROLLBACK TO SAVEPOINT attempt")
+    finally:
+        connection.rollback()
+        connection.close()

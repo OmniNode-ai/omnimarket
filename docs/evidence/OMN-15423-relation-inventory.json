@@ -4360,7 +4360,7 @@
       ],
       "foreign_keys": [],
       "grants": [
-        "SELECT, UPDATE TO omninode_runtime"
+        "SELECT, INSERT, UPDATE TO omninode_runtime"
       ],
       "indexes": [],
       "internal_tenant_column_transform": {
