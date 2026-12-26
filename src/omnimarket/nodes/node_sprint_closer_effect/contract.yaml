@@ -17,7 +17,7 @@ description: >-
   The state changes first and the Done comment follows only when the ticket reads back Done; a ticket left gets one
   comment naming what is missing, written again only when that changes. The rule lives
   once, in handler_sprint_closer_eligibility.decide_eligibility. On Temporal the run is one workflow: one activity
-  lists the tickets, then one activity per ticket, read in batches within a run budget; a schedule starts it every 2 hours and a SEEN RUNNING mark starts
+  lists the tickets, then one activity per ticket, read in places that each take the next ticket when free, within a run budget; a schedule starts it every 2 hours and a SEEN RUNNING mark starts
   one run per change. At its end the run asks node_closer_run_verdict_compute whether it is completed, degraded or
   failed, carries the answer in its result, and ends the workflow as failed when the answer is failed.
 input_model:
@@ -65,6 +65,12 @@ handler_routing:
 event_bus:
   subscribe_topics: []
   publish_topics: []
+lab_proof_surface:
+  runs_by: command
+  reason: "The Temporal worker, the schedule or a lab host runs this node's verbs; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, and one closer run in a lab namespace pod"
+    host_classes: [lab]
 runtime_dispatch:
   external_trigger: >-
     python -m omnimarket.nodes.node_sprint_closer_effect worker runs the worker on the task queue below against the
@@ -98,9 +104,39 @@ sprint_closer:
   actor: "sprint-closer-workflow (no model)"
   activity_timeout_seconds: 1200
   activity_max_attempts: 3
+  # Time limits of a ticket read, held only in the settings store: this names the record, the keys, their types and
+  # units. A value that is not stored refuses the run and names the key.
+  stored_limits:
+    overlay_id: node_sprint_closer_effect
+    keys:
+      activity_heartbeat_timeout_seconds:
+        type: integer
+        unit: seconds
+        meaning: A ticket read silent this long is taken as cut by an ended worker and is started again.
+      activity_heartbeat_interval_seconds:
+        type: number
+        unit: seconds
+        meaning: How often a running ticket read sends its heartbeat; under the timeout.
   # Where the host keeps its copies of the settings store's records; the exclusion list is read from its copy there when
   # the process declares no store. How old a copy may be is its stale_after_s in the host's keep list record.
   store_snapshot_root: ~/.local/state/onex/overlay-store
+  # The receipt of each unit a lab host ran, and the request that holds its command words; one run by the unit's id. The
+  # closer answers a lab check from the newest run whose repository and command words are the check's own.
+  recorded_runs_topic: onex.evt.omnimarket.lab-work-unit-completed.v1
+  recorded_run_requests_topic: onex.cmd.omnimarket.lab-work-unit-requested.v1
+  # Where the proof that a repository's merge runs is read, for an entry of the closeout scope overlay that sets no
+  # running_receipt of its own. A repository named neither here nor on its entry holds its ticket; only the entry's
+  # stored running_receipt "excused" asks for no receipt (OMN-28339).
+  running_receipts:
+    omnimarket: {running_receipt: lab_pass}
+    omnibase_infra: {running_receipt: runtime_base_label}
+    omnibase_core: {running_receipt: lock_pin}
+    omnibase_spi: {running_receipt: lock_pin}
+    omniclaude: {running_receipt: installed_plugin, plugin_id: onex@omninode-tools}
+  # The runtime whose ready pods name the running image; its labels record what runs (OMN-28339).
+  running_image:
+    deployment: omninode-runtime
+    timeout_seconds: 30
 # The closer reads SEEN RUNNING from the floor_integration_rows snapshot topic on the bus (no ledger file, no host-declared reader).
 env_dependencies:
   ONEX_PR_WATCHER_STATE:
@@ -115,9 +151,11 @@ env_dependencies:
     description: >-
       Names the settings store, with that kind's own inputs. The exclusion list is the store's
       sprint_closer_exclusions record (excluded_ticket_ids, required, may be empty). A declared store is read directly,
-      and no record or no answer is unread. With none declared, the host's copy of the record under
+      and no record or no answer is unread. The greatest age of a recorded run of a lab check (recorded_run_max_age_s,
+      whole seconds) is the store's sprint_closer_recorded_run record; unread, every lab check is held. With none declared, the host's copy of the record under
       sprint_closer.store_snapshot_root is read; no copy, a damaged copy, a copy the host's keep list gives no bound, or
-      one last refreshed longer ago than that bound is unread. An unread list holds every Done.
+      one last refreshed longer ago than that bound is unread. An unread list holds every Done. The stored_limits
+      record is read the same way, and unread it refuses the run.
   DOD_VERIFY_CHECK_TIMEOUT_S:
     required: false
     default: "240"
@@ -126,6 +164,24 @@ env_dependencies:
     required: false
     default: onex.snapshot.projection.floor-integration-rows.v1  # onex-topic-allow: the projection's snapshot topic
     description: "Snapshot topic of the floor_integration_rows projection the eligibility step reads."
+  ONEX_SPRINT_CLOSER_KUBECTL:
+    required: false
+    default: kubectl
+    description: "The command that reads the pods of the running runtime, words split as a shell would."
+  ONEX_SPRINT_CLOSER_RUNTIME_NAMESPACE:
+    required: false
+    default: ""
+    description: "Namespace of the running runtime's pods; unset means the running image's labels are unread."
+  ONEX_SPRINT_CLOSER_REGISTRY_URL:
+    required: false
+    default: ""
+    description: >-
+      Base address of the registry that holds the running image's labels. Unset means the labels are unread, which
+      holds every ticket with a merge that only they can prove running.
+  ONEX_SPRINT_CLOSER_PLUGIN_RECORD:
+    required: false
+    default: "~/.claude/plugins/installed_plugins.json"
+    description: "The plugin installation record of the lab host the closer runs on."
   ONEX_SPRINT_CLOSER_BUS_LANE:
     required: false
     default: dev
@@ -166,5 +222,14 @@ env_dependencies:
     required: false
     default: "4320"
     description: >-
-      Read by the worker. Seconds after which a run starts no new batch: two thirds of the 6480 s execution timeout of the 2-hour
+      Read by the worker. Seconds after which a run starts no new ticket: two thirds of the 6480 s execution timeout of the 2-hour
       schedule. The tickets not reached are named in the result and read in the next run, after any unread ticket.
+
+# The closer reads the requests and the receipts of the lab runs.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-work-unit-completed.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-work-unit-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-work-unit-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-work-unit-requested.v1, operation: DESCRIBE}

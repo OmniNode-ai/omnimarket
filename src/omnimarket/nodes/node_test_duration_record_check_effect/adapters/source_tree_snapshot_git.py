@@ -16,14 +16,27 @@ class SourceTreeSnapshotGit:
     def __init__(self, policy: ModelTestDurationRecordPolicy) -> None:
         self._policy = policy
 
-    def test_tree_files(self, repo_root: str, sha: str) -> tuple[str, ...] | None:
+    def test_tree_files(
+        self,
+        repo_root: str,
+        sha: str,
+        policy: ModelTestDurationRecordPolicy | None = None,
+    ) -> tuple[str, ...] | None:
         """Return every file under the tests directory at ``sha``, or ``None`` when git failed."""
-        return self._ls_tree(repo_root, sha, self._policy.tests_dir)
+        return self._ls_tree(repo_root, sha, (policy or self._policy).tests_dir)
 
-    def record_entries(self, repo_root: str, sha: str) -> dict[str, float] | None:
+    def record_entries(
+        self,
+        repo_root: str,
+        sha: str,
+        policy: ModelTestDurationRecordPolicy | None = None,
+    ) -> dict[str, float] | None:
         """Return the shared list merged with its per-file entries at ``sha``."""
         merged: dict[str, float] = {}
-        sidecars = self._ls_tree(repo_root, sha, self._policy.record_dir)
+        policy = policy or self._policy
+        sidecars: tuple[str, ...] | None = ()
+        if policy.record_dir is not None:
+            sidecars = self._ls_tree(repo_root, sha, policy.record_dir)
         if sidecars is None:
             return None
         for name in sidecars:
@@ -31,7 +44,8 @@ class SourceTreeSnapshotGit:
             if entry is None:
                 return None
             merged.update(entry)
-        shared = self._read_json(repo_root, sha, self._policy.record_path)
+        document = self._read_json(repo_root, sha, policy.record_path)
+        shared = policy.record_entries(document)
         if shared is None:
             return None
         merged.update(shared)

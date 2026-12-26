@@ -67,6 +67,8 @@
 #                           report refuses, rather than truncates, when the first pull request is not inside.
 #   savings_report_artifact_max_bytes
 #                           largest selection record archive the report fetches (a record is under 1 KiB).
+#   time_saved_window_days  the span operation report_time_saved covers, ending at the request's window_end.
+#   time_saved_read_workers pull requests that report reads at once.
 target_shard_seconds: 1952
 max_narrowed_shards: 5
 narrowed_bound_seconds: 1800
@@ -95,3 +97,5 @@ savings_report_first_pr: 6634
 savings_report_workflow: ci.yml
 savings_report_pr_limit: 300
 savings_report_artifact_max_bytes: 65536
+time_saved_window_days: 7
+time_saved_read_workers: 8

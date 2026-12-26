@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from datetime import datetime
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from omnimarket.models.closer_guard_facts import ModelCloserVerdictCounts
 from omnimarket.models.closer_run_verdict import (
@@ -16,6 +16,10 @@ from omnimarket.models.closer_run_verdict import (
     ModelCloserRunVerdictResult,
 )
 from omnimarket.models.criterion_reading import ModelCriterionReading
+from omnimarket.models.criterion_reading.model_recorded_check_run import (
+    UNBOUND_LABEL,
+    ModelRecordedRunAnswer,
+)
 
 
 class EnumCheckStatus(StrEnum):
@@ -104,6 +108,18 @@ class ModelChangeContainment(BaseModel):
     contained: bool | None
 
 
+class ModelMergedState(BaseModel):
+    """Whether one revision is merged: on the base branch, or with the tree of a merged change; None when unread."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    repository: str
+    revision: str
+    merged: bool | None
+    # The commit on the base branch that holds the revision's files: itself, or the merged change with its tree.
+    commit: str | None = None
+
+
 class ModelReadingOwed(BaseModel):
     """One requirement that only a lab reading stands between and its ticket."""
 
@@ -172,6 +188,26 @@ class ModelCheckResult(BaseModel):
     repositories: tuple[str, ...] = Field(
         default=(), description="Repository names the check ran in."
     )
+    contract_revision: tuple[str, str] | None = Field(
+        default=None,
+        description="Repository and full commit the lab commands were read at; None when dod_verify named none.",
+    )
+    lab_commands: tuple[str, ...] = Field(
+        default=(),
+        description="The check's lab commands as the contract states them; dod_verify started none of them.",
+    )
+    record_labels: tuple[str, ...] = Field(
+        default=(),
+        description="The labels the contract's lab check names, drafts included: the labels its recorded runs carry.",
+    )
+
+    @property
+    def lab_labels(self) -> tuple[str, ...]:
+        """The labels a recorded run of this check is looked up under.
+
+        ``binds`` leaves a draft binding out, so it proves no criterion; the recorder still labels its run with it.
+        """
+        return self.record_labels or self.binds or (UNBOUND_LABEL,)
 
 
 class ModelTicketEvidence(BaseModel):
@@ -238,6 +274,10 @@ class ModelTicketEvidence(BaseModel):
         description="The ticket's merged changes; None when they could not be listed.",
     )
     containments: tuple[ModelChangeContainment, ...] = ()
+    recorded_runs: tuple[ModelRecordedRunAnswer, ...] = Field(
+        default=(),
+        description="One answer per lab check and label, from the recorded runs.",
+    )
 
 
 class EnumCloserRefusal(StrEnum):
@@ -270,6 +310,34 @@ class ModelSprintCloserExclusions(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     excluded_ticket_ids: tuple[str, ...]
+
+
+class ModelSprintCloserLimits(BaseModel):
+    """The ``node_sprint_closer_effect`` record of the settings store: the closer's time limits of a ticket read.
+
+    Every key is required and none has a default: a value that is not stored refuses the run.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    activity_heartbeat_timeout_seconds: int = Field(
+        ge=1,
+        description="Silence after which a ticket read is taken as cut by an ended worker.",
+    )
+    activity_heartbeat_interval_seconds: float = Field(
+        gt=0, description="How often a running ticket read says it is alive."
+    )
+
+    @model_validator(mode="after")
+    def _beats_before_the_timeout(self) -> ModelSprintCloserLimits:
+        if (
+            self.activity_heartbeat_interval_seconds
+            >= self.activity_heartbeat_timeout_seconds
+        ):
+            raise ValueError(
+                "activity_heartbeat_interval_seconds must be under activity_heartbeat_timeout_seconds"
+            )
+        return self
 
 
 class ModelCloseoutRuling(BaseModel):
@@ -351,7 +419,17 @@ class ModelSprintCloserTicketList(BaseModel):
     ticket_ids: tuple[str, ...]
     batch_width: int = Field(ge=1, description="Tickets read at once.")
     run_budget_seconds: int = Field(
-        ge=1, description="No batch starts after this long."
+        ge=1, description="No ticket starts after this long."
+    )
+    heartbeat_timeout_seconds: int | None = Field(
+        default=None,
+        ge=1,
+        description="Silence after which a ticket read counts as cut; None in a list recorded before heartbeats.",
+    )
+    heartbeat_interval_seconds: float | None = Field(
+        default=None,
+        gt=0,
+        description="How often each ticket read of this run beats; read together with the silence above.",
     )
 
 
@@ -364,7 +442,7 @@ class ModelSprintCloserRunResult(BaseModel):
     outcomes: tuple[ModelTicketOutcome, ...] = ()
     not_reached: tuple[str, ...] = Field(
         default=(),
-        description="Tickets no batch started before the run budget ran out; the next run reads them after the unread ones.",
+        description="Tickets not started before the run budget ran out; the next run reads them after the unread ones.",
     )
     readings_owed: tuple[ModelReadingOwed, ...] = Field(
         default=(),

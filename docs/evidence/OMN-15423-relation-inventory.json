@@ -152,8 +152,8 @@
   "relation_counts": {
     "extension": 1,
     "function": 16,
-    "sequence": 45,
-    "table": 172,
+    "sequence": 46,
+    "table": 174,
     "view": 13
   },
   "relations": [
@@ -2677,6 +2677,50 @@
     },
     {
       "accessor_nodes": [
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "authoritative_sources": [
+        "src/omnimarket/nodes/node_projection_required_contexts/migrations/0001_required_contexts.sql"
+      ],
+      "blocked_reasons": [],
+      "classification_evidence": "implicit BIGSERIAL sequence for required_contexts",
+      "classification_status": "classified",
+      "constraints": [],
+      "contract_sources": [
+        "scripts/application-relation-ownership.yaml"
+      ],
+      "current_schema": [
+        "omninode_internal"
+      ],
+      "dependencies": [
+        "required_contexts"
+      ],
+      "dependent_objects": [
+        "table:required_contexts"
+      ],
+      "domain": "OMNINODE_INTERNAL",
+      "dsn_consumers": [
+        "OMNIDASH_ANALYTICS_DB_URL"
+      ],
+      "foreign_keys": [],
+      "grants": [],
+      "indexes": [],
+      "keys": [],
+      "kind": "sequence",
+      "migration_root": "src/omnimarket/nodes",
+      "migration_stream": "node:node_projection_required_contexts",
+      "name": "required_contexts_projection_cursor_seq",
+      "owner_declaration": "node_projection_required_contexts",
+      "partitioning": [],
+      "producer": "node_projection_required_contexts",
+      "readers": [],
+      "target_schema": "omninode_internal",
+      "writers": [
+        "service:omnimarket_projection_migration_runner"
+      ]
+    },
+    {
+      "accessor_nodes": [
         "node_projection_run_trace",
         "service:omnimarket_projection_migration_runner"
       ],
@@ -3113,6 +3157,7 @@
       "producer": "node_projection_agent_message",
       "readers": [
         "node_concord_bridge_effect",
+        "node_concord_row_publish_effect",
         "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "public",
@@ -4351,6 +4396,58 @@
       "target_schema": "omninode_internal",
       "writers": [
         "node_projection_claude_hook_events",
+        "service:omnimarket_projection_migration_runner"
+      ]
+    },
+    {
+      "accessor_nodes": [
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "authoritative_sources": [
+        "src/omnimarket/nodes/node_claude_review_budget_admission_effect/migrations/0000_create_claude_review_budget_authority.sql"
+      ],
+      "blocked_reasons": [],
+      "classification_evidence": "contract.yaml -> db_io.db_tables schema",
+      "classification_status": "classified",
+      "constraints": [],
+      "contract_sources": [
+        "scripts/application-relation-ownership.yaml"
+      ],
+      "current_schema": [
+        "omninode_internal"
+      ],
+      "dependencies": [],
+      "dependent_objects": [],
+      "domain": "OMNINODE_INTERNAL",
+      "dsn_consumers": [
+        "OMNIDASH_ANALYTICS_DB_URL"
+      ],
+      "foreign_keys": [],
+      "grants": [
+        "SELECT, INSERT, UPDATE TO omninode_runtime"
+      ],
+      "indexes": [],
+      "internal_tenant_column_transform": {
+        "key_fk_index_partition_dependencies": [],
+        "runtime_collision_scan": "not_applicable",
+        "source_occurrences": [],
+        "status": "not_applicable_no_source_tenant_id"
+      },
+      "keys": [
+        "PRIMARY KEY (singleton)"
+      ],
+      "kind": "table",
+      "migration_root": "src/omnimarket/nodes",
+      "migration_stream": "node:node_claude_review_budget_admission_effect",
+      "name": "claude_review_budget_authority",
+      "owner_declaration": "node_claude_review_budget_admission_effect",
+      "partitioning": [],
+      "producer": "node_claude_review_budget_admission_effect",
+      "readers": [
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "target_schema": "omninode_internal",
+      "writers": [
         "service:omnimarket_projection_migration_runner"
       ]
     },
@@ -9592,6 +9689,7 @@
         "node_code_finding_round_effect",
         "node_commitment_check_scheduled_effect",
         "node_concord_bridge_effect",
+        "node_concord_row_publish_effect",
         "node_convergence_orchestrator",
         "node_daily_line_scheduled_effect",
         "node_delegate_skill_orchestrator",
@@ -9604,6 +9702,7 @@
         "node_delegation_events_defect_scan_scheduled_effect",
         "node_delegation_receipt_verdict_compute",
         "node_delegation_second_arm_scheduled_effect",
+        "node_dev_deploy_reading_effect",
         "node_dev_identity_provision_effect",
         "node_dropped_work_audit_scheduled_effect",
         "node_eval_tracking_schedule_compute",
@@ -11070,6 +11169,74 @@
       "target_schema": "omninode_internal",
       "writers": [
         "node_renderer_capability_projection",
+        "service:omnimarket_projection_migration_runner"
+      ]
+    },
+    {
+      "accessor_nodes": [
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "authoritative_sources": [
+        "src/omnimarket/nodes/node_projection_required_contexts/migrations/0001_required_contexts.sql"
+      ],
+      "blocked_reasons": [],
+      "classification_evidence": "contract.yaml -> db_io.db_tables schema",
+      "classification_status": "classified",
+      "constraints": [
+        "pk_required_contexts"
+      ],
+      "contract_sources": [
+        "scripts/application-relation-ownership.yaml"
+      ],
+      "current_schema": [
+        "omninode_internal"
+      ],
+      "dependencies": [],
+      "dependent_objects": [
+        "sequence:required_contexts_projection_cursor_seq"
+      ],
+      "domain": "OMNINODE_INTERNAL",
+      "dsn_consumers": [
+        "OMNIDASH_ANALYTICS_DB_URL"
+      ],
+      "foreign_keys": [],
+      "grants": [],
+      "indexes": [
+        "idx_required_contexts_projection_cursor"
+      ],
+      "internal_tenant_column_transform": {
+        "key_fk_index_partition_dependencies": [],
+        "runtime_collision_scan": "not_applicable",
+        "source_occurrences": [],
+        "status": "not_applicable_no_source_tenant_id"
+      },
+      "keys": [
+        "PRIMARY KEY (repo, branch)",
+        "UNIQUE INDEX idx_required_contexts_projection_cursor"
+      ],
+      "kind": "table",
+      "migration_root": "src/omnimarket/nodes",
+      "migration_stream": "node:node_projection_required_contexts",
+      "name": "required_contexts",
+      "owner_declaration": "node_projection_required_contexts",
+      "partitioning": [],
+      "producer": "node_projection_required_contexts",
+      "readers": [
+        "node_branch_protection_audit_effect",
+        "node_ci_watch",
+        "node_dev_tag_pin_mover_compute",
+        "node_factory_floor_effect",
+        "node_github_repo_write_effect",
+        "node_pr_landing_decision_compute",
+        "node_pr_landing_github_effect",
+        "node_pr_landing_orchestrator",
+        "node_pr_landing_watcher_facts_effect",
+        "node_required_contexts_read_compute",
+        "node_test_selector_reading_compute",
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "target_schema": "omninode_internal",
+      "writers": [
         "service:omnimarket_projection_migration_runner"
       ]
     },
@@ -13746,8 +13913,8 @@
     "parity_status": "blocked",
     "physical_database": "omnidash_analytics",
     "reason": "the retained census contains counts but not a complete object-name export; repository migrations therefore cannot prove name-for-name live parity without a fresh authorized catalog read",
-    "source_created_tables": 155,
-    "source_declared_tables": 172
+    "source_created_tables": 157,
+    "source_declared_tables": 174
   },
   "runtime_evidence": {
     "dsn_key_provenance": {
@@ -13763,7 +13930,7 @@
       "status": "blocked"
     },
     "live_catalog_parity": {
-      "reason": "repository sources contain 155 CREATE TABLE objects while the retained live census reports 86 base tables; exact overlap and the at-least-0-table gap require an authorized catalog read",
+      "reason": "repository sources contain 157 CREATE TABLE objects while the retained live census reports 86 base tables; exact overlap and the at-least-0-table gap require an authorized catalog read",
       "status": "blocked"
     }
   },

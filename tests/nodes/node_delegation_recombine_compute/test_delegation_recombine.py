@@ -108,6 +108,8 @@ def test_no_model_call(monkeypatch: pytest.MonkeyPatch) -> None:
         "ast",
         "textwrap",
         "pydantic",
+        # The shared pure name analysis the code join reads (OMN-28483 AC1).
+        "omnimarket.handlers.python_names",
         "omnimarket.models.model_delegation_split_recombine",
         "omnimarket.models.model_code_job",
         "omnimarket.nodes.node_delegation_split_compute.handlers",

@@ -36,6 +36,15 @@ def _failure_class(result: dict[str, Any]) -> object:
     return None
 
 
+def _answering_host(result: dict[str, Any]) -> str | None:
+    """The host the last attempt of the terminal called (OMN-23381)."""
+    attempts = result.get("attempts")
+    if isinstance(attempts, list) and attempts and isinstance(attempts[-1], dict):
+        host = attempts[-1].get("host")
+        return str(host) if host else None
+    return None
+
+
 def _count(value: object) -> int | None:
     return (
         value
@@ -114,11 +123,13 @@ class HandlerLabAgentLocalRung:
                 continue
             break
         wall = time.monotonic() - started
+        host = _answering_host(result)
         answer = str(result.get("content") or "")
         if result.get("status") != "completed" or not answer.strip():
             return ModelHarnessRunReceipt(
                 wall_seconds=wall,
                 exit_cause="turn_failed",
+                host=host,
                 detail=str(result.get("error_message") or "")[:300],
             )
         model = result.get("model_name")
@@ -129,6 +140,7 @@ class HandlerLabAgentLocalRung:
             wall_seconds=wall,
             exit_cause="completed",
             model=str(model) if model else None,
+            host=host,
         )
 
 

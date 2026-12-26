@@ -7,6 +7,7 @@ Each source is behind :class:`ProtocolSprintCloserSources` so the workflow test 
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import json
@@ -23,7 +24,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
 
 import yaml
 from pydantic import ValidationError
@@ -31,14 +32,25 @@ from pydantic import ValidationError
 from omnimarket.enums.enum_dod_verify_unresolved_cause import (
     EnumDodVerifyUnresolvedCause,
 )
+from omnimarket.handlers.container.container_bus_record_reader import (
+    bind_bus_record_reader,
+)
 from omnimarket.handlers.floor_projection.integration_rows import (
     newest_pass,
     read_integration_publications,
 )
-from omnimarket.handlers.overlay_store.bus_opener import workspace_root
+from omnimarket.handlers.floor_projection.snapshot_source import (
+    OpenBus,
+    ProtocolTopicEndReader,
+)
+from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspace_root
 from omnimarket.handlers.process_environment import process_environment
 from omnimarket.models.closeout_scope_overlay import ModelCloseoutScopeOverlay
 from omnimarket.models.criterion_reading import ModelCriterionReading
+from omnimarket.models.criterion_reading.model_recorded_check_run import (
+    ModelRecordedCheckRun,
+    ModelRecordedRunAnswer,
+)
 from omnimarket.models.model_dod_verify_state import (
     PHASE_BOUND_MARKER,
     PHASE_TICKET_READ,
@@ -64,6 +76,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_closeout 
     ProtocolCloseoutDecision,
     ProtocolCloseoutNode,
     VerifierReceipt,
+    read_ticket_read_limits,
     write_state,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_decision import (
@@ -74,14 +87,29 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_falsifier
     parse_falsifiers,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_reading import (
+    containments_of,
     lab_reading_labels,
     merged_changes_of,
+    merged_states_of,
     read_containments,
     read_criterion_readings,
     readings_owed,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_recorded_run import (
+    count_answered,
+    read_recorded_run_settings,
+    read_recorded_runs,
+    record_topics,
+    recorded_run_answers,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_requirements import (
     read_requirements,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_image import (
+    RunningImageLabels,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_proof import (
+    with_declared_sources,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumCheckRetryCause,
@@ -92,6 +120,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     ModelCheckResult,
     ModelCloseoutRuling,
     ModelMergedChange,
+    ModelSprintCloserLimits,
     ModelSprintCloserPlan,
     ModelTicketEvidence,
     ModelTicketOutcome,
@@ -160,6 +189,19 @@ def only_retryable_unrun(checks: Sequence[ModelCheckResult]) -> bool:
         and all(c.retry_cause is not None for c in unrun)
         and not any(c.status is EnumCheckStatus.FAIL for c in checks)
     )
+
+
+def _contract_revision(
+    item: Mapping[str, object], state: Mapping[str, object]
+) -> tuple[str, str] | None:
+    """Where the words of a lab check were read; None when the state names no one contract for it."""
+    repository = str(state.get("contract_repository") or "").rpartition("/")[2]
+    commit = str(state.get("contract_commit_sha") or "")
+    # dod_verify names a check "<repo>:<id>" when a ticket's contracts come from several repositories.
+    named, several, _ = str(item.get("evidence_id") or "").partition(":")
+    if not item.get("lab_commands") or not repository or not commit:
+        return None
+    return (repository, commit) if not several or named == repository else None
 
 
 def _check_repositories(
@@ -251,6 +293,11 @@ def map_dod_checks(state: dict[str, object]) -> DodReading:
                 if isinstance(commands, list)
                 else (),
                 repositories=_check_repositories(item, state),
+                lab_commands=tuple(str(c) for c in item.get("lab_commands") or ()),
+                record_labels=tuple(str(b) for b in binds)
+                if item.get("lab_commands") and isinstance(binds, list)
+                else (),
+                contract_revision=_contract_revision(item, state),
             )
         )
     if checks and all(c.evidence_id == "contract" for c in checks):
@@ -299,6 +346,8 @@ def _error_name(exc: BaseException) -> str:
 class ProtocolSprintCloserSources(Protocol):
     batch_width: int
     run_budget_seconds: int
+
+    def ticket_read_limits(self) -> ModelSprintCloserLimits: ...
 
     def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]: ...
 
@@ -569,6 +618,8 @@ class DodVerifyCall:
     timeout_seconds: int = 900
     # Contract-declared settings handed to the dod_verify process over this process's environment.
     child_env: Mapping[str, str] | None = None
+    # A lab check is answered from its recorded run, so the verifier is told to start none.
+    lab_checks_by_record: bool = False
     # time.monotonic() by which every process of this run must have ended; None: only timeout_seconds bounds each.
     deadline: float | None = None
     # The verifier's state document behind the newest reading that had checks, by ticket.
@@ -597,6 +648,7 @@ class DodVerifyCall:
                 "--execution-audience",
                 "local_done_gate",
                 "--dry-run",
+                *(["--lab-checks-by-record"] if self.lab_checks_by_record else []),
             ],
             cwd=cwd,
             env=env,
@@ -657,6 +709,8 @@ class LiveSprintCloserSources:
     dod: DodVerifyCall
     # Reads what the floor_integration_rows snapshot topic holds; None where the host declares no projection read.
     integration_rows: Callable[[], Sequence[bytes]] | None = None
+    # Reads the receipts lab hosts published and the requests they answer; None: no source of records is declared.
+    recorded_runs: Callable[[], tuple[Sequence[bytes], Sequence[bytes]]] | None = None
     # Reads the stored lab readings; None: no source of readings is declared.
     criterion_readings: ProtocolCriterionReadings | None = None
     # The current PR watcher state, None when it cannot be read as current; None reader: the PR facts stay unread.
@@ -666,7 +720,7 @@ class LiveSprintCloserSources:
     read_order: TicketReadOrder | None = None
     # Asked before any Done; None: nothing answers, so no ticket is set Done.
     closeout: ProtocolCloseoutDecision | None = None
-    # Tickets read at once, and the seconds after which a run starts no new batch.
+    # Tickets read at once, and the seconds after which a run starts no new ticket.
     batch_width: int = field(
         default_factory=lambda: int(_contract_default("ONEX_SPRINT_CLOSER_BATCH_WIDTH"))
     )
@@ -675,6 +729,8 @@ class LiveSprintCloserSources:
             _contract_default("ONEX_SPRINT_CLOSER_RUN_BUDGET_S")
         )
     )
+    # The stored time limits of a ticket read, read when asked; a value not stored refuses.
+    ticket_read_limits: Callable[[], ModelSprintCloserLimits] = read_ticket_read_limits
     # A ticket left only by checks that can run later is read again: the wait before each new read, the reads in
     # all, and the seconds of the activity limit no read may use, kept for the ticket's writes.
     unrun_retry_wait_seconds: int = field(
@@ -746,6 +802,61 @@ class LiveSprintCloserSources:
         contains = read_containments(readings or (), changes or (), home, self.overlay)
         return readings, error, changes, contains
 
+    def _recorded_facts(
+        self,
+        ticket_id: str,
+        checks: Sequence[ModelCheckResult],
+        merged_prs: tuple[str, ...] | None,
+    ) -> tuple[ModelRecordedRunAnswer, ...]:
+        """One answer per lab check of the ticket; empty when it has none."""
+        if not any(c.lab_commands for c in checks):
+            return ()
+        runs: tuple[ModelRecordedCheckRun, ...] = ()
+        error: str | None = None
+        if self.recorded_runs is None:
+            error = "no source of records is declared"
+        else:
+            try:
+                runs = read_recorded_runs(ticket_id, checks, *self.recorded_runs())
+            except Exception as exc:
+                logger.warning(
+                    "%s: recorded runs unreadable: %s: %s",
+                    ticket_id,
+                    type(exc).__name__,
+                    exc,
+                )
+                error = _error_name(exc)
+        home = cast("Path | None", getattr(self.closeout, "home_root", None))
+        changes = merged_changes_of(ticket_id, merged_prs, home, self.overlay)
+        states = merged_states_of(
+            [
+                *((r.repository, r.revision) for r in runs),
+                *(c.contract_revision for c in checks if c.contract_revision),
+            ],
+            changes or (),
+            home,
+            self.overlay,
+        )
+        containments = containments_of(
+            [(s.repository, s.commit) for s in states if s.commit],
+            changes or (),
+            home,
+            self.overlay,
+        )
+        settings, limit_error = read_recorded_run_settings()
+        return recorded_run_answers(
+            ticket_id=ticket_id,
+            checks=checks,
+            runs=runs,
+            records_error=error,
+            changes=changes,
+            containments=containments,
+            settings=settings,
+            limit_error=limit_error,
+            merged_states=states,
+            now=datetime.now(UTC),
+        )
+
     def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]:
         if plan.ticket_ids:
             return list(plan.ticket_ids)
@@ -797,6 +908,7 @@ class LiveSprintCloserSources:
         criteria: tuple[str, ...],
         watcher: Mapping[str, object] | None,
         answered: tuple[str, ...],
+        recorded: tuple[ModelRecordedRunAnswer, ...],
     ) -> ModelCloseoutRuling:
         if self.closeout is None:
             return ModelCloseoutRuling(
@@ -809,7 +921,9 @@ class LiveSprintCloserSources:
             read=issue.read,
             criteria=criteria,
             watcher=watcher,
-            dod_state=None if state_of is None else state_of(ticket_id),
+            dod_state=None
+            if (state := None if state_of is None else state_of(ticket_id)) is None
+            else count_answered(state, recorded),
             answered=answered,
         )
 
@@ -920,7 +1034,9 @@ class LiveSprintCloserSources:
             readings, readings_error, changes, containments = self._lab_facts(
                 ticket_id, merged_prs
             )
+        recorded = self._recorded_facts(ticket_id, checks, merged_prs)
         evidence = ModelTicketEvidence(
+            recorded_runs=recorded,
             ticket_id=ticket_id,
             title=issue.title,
             state=issue.state,
@@ -955,6 +1071,7 @@ class LiveSprintCloserSources:
                 criteria,
                 watcher,
                 decision.eligibility.lab_answered,
+                recorded,
             )
             if not ruling.may_close:
                 decision = decide.handle(evidence, closeout_missing=ruling.missing)
@@ -1000,6 +1117,54 @@ def _contract_default(name: str) -> str:
     return str(entry["default"])
 
 
+def _declared_running_receipts() -> dict[str, dict[str, str]]:
+    """The receipt source the node's contract declares for each repository."""
+    text = (
+        resources.files("omnimarket.nodes.node_sprint_closer_effect")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    declared: dict[str, dict[str, str]] = yaml.safe_load(text)["sprint_closer"][
+        "running_receipts"
+    ]
+    return declared
+
+
+def _running_image_declared() -> dict[str, Any]:
+    """The pod the node's contract says runs the runtime, for ``RunningImageLabels``."""
+    text = (
+        resources.files("omnimarket.nodes.node_sprint_closer_effect")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    declared = yaml.safe_load(text)["sprint_closer"]["running_image"]
+    return {
+        "deployment": str(declared["deployment"]),
+        "timeout_seconds": int(declared["timeout_seconds"]),
+    }
+
+
+def read_every_record(
+    open_bus: OpenBus, topics: Sequence[str], timeout_s: float
+) -> tuple[Sequence[bytes], ...]:
+    """Every record each topic keeps, one topic after the other in the order given.
+
+    The snapshot reader keeps one record per key, and a lab work request is keyed by its host: through it all but the
+    newest request of a host would be lost.
+    """
+
+    async def read() -> tuple[Sequence[bytes], ...]:
+        async with open_bus() as bus:
+            reader = cast(ProtocolTopicEndReader, bind_bus_record_reader(bus))
+            kept: list[Sequence[bytes]] = []
+            for topic in topics:
+                records = await reader.read_to_end(topic)
+                kept.append([r.value for r in records if r.value])
+            return tuple(kept)
+
+    return asyncio.run(asyncio.wait_for(read(), timeout_s))
+
+
 def live_sources_from_env(
     home_root: Path,
     *,
@@ -1042,18 +1207,42 @@ def live_sources_from_env(
             node=closeout_node,
             verifier_receipt=verifier_receipt,
             home_root=home_root,
-            overlay=overlay,
+            overlay=with_declared_sources(overlay, _declared_running_receipts()),
             verdicts=DoneVerdictStore(state_dir),
             receipts=build_runtime_receipts(process_environment()),
+            image_labels=RunningImageLabels(
+                kubectl=setting("ONEX_SPRINT_CLOSER_KUBECTL"),
+                registry_url=setting("ONEX_SPRINT_CLOSER_REGISTRY_URL"),
+                namespace=setting("ONEX_SPRINT_CLOSER_RUNTIME_NAMESPACE"),
+                **_running_image_declared(),
+            ),
+            plugin_record=Path(
+                setting("ONEX_SPRINT_CLOSER_PLUGIN_RECORD")
+            ).expanduser(),
         )
 
+    def read_runs() -> tuple[Sequence[bytes], Sequence[bytes]]:
+        receipts, requests = read_every_record(
+            lambda: open_lane_bus(
+                bus="kafka",
+                lane=None if bootstrap else bus_lane,
+                kafka_bootstrap=bootstrap,
+                root=workspace_root(process_environment()),
+            ),
+            record_topics(),
+            window_s,
+        )
+        return receipts, requests
+
     return LiveSprintCloserSources(
+        recorded_runs=read_runs,
         linear=LinearTicketNode(BusTicketCall(), state_dir),
         dod=DodVerifyCall(
             home_root=home_root,
             python=os.environ.get("ONEX_SPRINT_CLOSER_DOD_PYTHON", sys.executable),
             extra_pythonpath=os.environ.get("ONEX_SPRINT_CLOSER_DOD_PYTHONPATH"),
             child_env={name: setting(name) for name in ("DOD_VERIFY_CHECK_TIMEOUT_S",)},
+            lab_checks_by_record=True,
         ),
         integration_rows=read_rows,
         pr_state=read_pr_state,

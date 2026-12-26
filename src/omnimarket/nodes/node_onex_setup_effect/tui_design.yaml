@@ -726,8 +726,15 @@ words:
   update_slow_list: "The package index answers slowly from here."
   update_slow_download: "The download takes a while from here."
   update_keeps_working: "You can stop at any time: onex {now} keeps working until the new one is ready."
-  update_not_a_release: "The version you named is not a release version. Run onex update --to with a version such as 0.0.4, or leave --to out for the latest."
+  update_not_a_release: "The version you named is not a release version. onex {now} still works. Run onex update --to with a version such as 0.0.4, or leave --to out for the latest."
   update_latest_unread: "Could not read the latest onex version from the package index. Check your connection, then try again. onex {now} still works."
+  # Why a page of the package index did not come (OMN-26620 AC236).
+  update_page_offline: "The package index cannot be reached. Is this computer online? A company network may block it. onex {now} still works."
+  update_page_server: "The package index has trouble right now. Try again in a while: onex {now} still works."
+  update_page_proxy: "Your proxy does not let onex reach the package index. Check the proxy settings of this computer. onex {now} still works."
+  update_page_certificate: "Your network uses a certificate that Python does not know. Set SSL_CERT_FILE to the file with your company's certificate, then try again. onex {now} still works."
+  update_page_certificate_file: "The file with certificates that SSL_CERT_FILE names is missing or holds no certificate. Correct SSL_CERT_FILE or remove it, then try again. onex {now} still works."
+  update_page_refused: "The package index refused to answer. A company network may block it. onex {now} still works."
   update_target_unread: "Could not read onex {target} from the package index. Check the version and your connection, then try again. onex {now} still works."
   update_install_failed_kept: "uv could not install onex {target}, and onex {now} is still installed. Check your connection, then run onex update again."
   update_withdrawn: "onex {target} was withdrawn after its release, so onex {now} stays. Update again when a newer version is out."
@@ -750,10 +757,10 @@ words:
   update_uv_missing: "uv was not found. onex {now} still works. Run the installer to update onex: {line}"
   update_sudo: "Update onex without sudo: with it the files of your onex would belong to root. Nothing was changed: onex {now} still works."
   update_other_first: "When you type onex, {path} starts, and not {own}, which this command updates. Remove the first one if you no longer need it."
-  update_not_ours: "This onex was not installed by the onex installer, so onex update leaves it as it is. Update it the way you installed it, or remove it and run: {line}"
+  update_not_ours: "This onex was not installed by the onex installer, so onex update leaves it as it is, and it still works. Update it the way you installed it, or remove it and run: {line}"
   # An onex that something else installed keeps its own way to update (OMN-26620 AC237).
-  update_another_way: "This onex was installed with {tool}, so {tool} has to update it: {line}"
-  update_a_copy: "This onex runs from a copy of its source in {folder}. Update that copy, and onex is up to date."
+  update_another_way: "This onex still works. It was installed with {tool}, so {tool} has to update it: {line}"
+  update_a_copy: "This onex still works. It runs from a copy of its source in {folder}. Update that copy, and onex is up to date."
   # a25 words: stack stop
   stack_stop_failed: "The stack did not stop. Check that Docker is running, then run onex stack stop again."
   # a25 words: end

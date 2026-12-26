@@ -16,6 +16,8 @@ import pytest
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.handler_dod_closeout_sweep import (
     HandlerDodCloseoutSweep,
 )
+from omnimarket.nodes.node_sprint_closer_effect.models import ModelSprintCloserPlan
+from tests.nodes.node_sprint_closer_effect import closer_seam
 from tests.nodes.node_sprint_closer_effect.closeout_seam import (
     DESCRIPTION,
     MERGED_REF,
@@ -131,3 +133,26 @@ def test_asks_decision_node_no_answer_holds(
     monkeypatch.setattr(HandlerDodCloseoutSweep, "handle", silent)
     linear = Linear()
     assert_held(world.run(linear), linear, "closeout decision", "no answer")
+
+
+def test_asks_decision_node_fills_the_facts_again_on_each_read(world: World) -> None:
+    """One closer reads the ticket three times: each answer names that read's failed fact and no earlier one."""
+    world.exclude(TICKET)
+    linear = Linear(children=(("OMN-2", "started"),))
+    closer = world.sources(linear)
+    plan = ModelSprintCloserPlan(
+        project_id="p",
+        owner_assignees=(closer_seam.OWNER,),
+        actor="test (none)",
+        dry_run=False,
+    )
+
+    assert_held(closer.run_ticket(plan, TICKET), linear, "exclusion:listed")
+
+    world.exclude()
+    second = closer.run_ticket(plan, TICKET)
+    assert_held(second, linear, "children:open", "OMN-2")
+    assert "exclusion:listed" not in "\n".join(second.missing)
+
+    linear.children = ()
+    assert_done(closer.run_ticket(plan, TICKET), linear)

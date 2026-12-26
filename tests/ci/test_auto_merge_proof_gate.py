@@ -196,7 +196,7 @@ def test_no_lab_line_does_not_arm(tmp_path: Path) -> None:
 def test_control_a_lab_line_naming_the_head_arms(tmp_path: Path) -> None:
     got = _run_gate(
         tmp_path,
-        comments=[f"Lab: head={HEAD}"],
+        comments=[f"Lab: head={HEAD} exit 0"],
         files=["src/omnimarket/nodes/node_x/handlers/handler_x.py"],
     )
     assert got["proven"] == "true"

@@ -106,15 +106,15 @@ class OnexTerminal:
         except OSError:  # Linux says so when the last program has left
             return b""
 
-    def wait(self, words: str, seconds: float = 90) -> None:
-        """Until ``words`` were drawn since the last call."""
+    def wait(self, words: str, seconds: float = 90) -> str:
+        """Until ``words`` were drawn since the last call. Gives all that was drawn since."""
         until, raw, shown = time.monotonic() + seconds, b"", ""
         while time.monotonic() < until:
             if more := self._more():
                 raw += more
                 shown = _CONTROL.sub("", raw.decode("utf-8", "ignore"))
                 if words in shown:
-                    return
+                    return shown
         raise AssertionError(f"{words!r} was not drawn: {shown[-3000:]!r}")
 
     def press(self, keys: str) -> None:

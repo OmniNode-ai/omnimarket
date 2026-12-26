@@ -136,6 +136,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict i
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     ConfigReader,
     HeadDeliversReader,
+    appended_labels,
     base_config_reader,
     base_file_reader,
     continues_change,
@@ -148,6 +149,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     open_labels,
     pass_umbrella_tickets,
     repo_checks_block,
+    saved_patch_refusals,
     watcher_open_changes_reader,
     with_head_delivers,
     without_head_delivers,
@@ -1724,6 +1726,23 @@ def _refuse_doubled_labels(
     return kept, refused, unread
 
 
+def _refuse_patch_delivers(
+    registry_root: Path, lines: Mapping[str, str]
+) -> tuple[dict[str, str], list[ModelLineRefusal]]:
+    """The lines to keep, and each line refused for a saved patch that delivers other labels than it proves."""
+    kept = dict(lines)
+    refused: list[ModelLineRefusal] = []
+    for lane, raw in lines.items():
+        cells = raw.split("\t")
+        ticket, brief = cells[1], cells[5].replace("\\n", "\n")
+        if reasons := saved_patch_refusals(ticket, brief, registry_root):
+            del kept[lane]
+            refused.append(
+                ModelLineRefusal(lane=lane, ticket=ticket, reason="; ".join(reasons))
+            )
+    return kept, refused
+
+
 def _load_settings(queue: HandlerFloorFillWorkQueue) -> dict[str, Any]:
     """What a load reads from the settings row; nothing when the store holds none, so a load still refuses."""
     try:
@@ -1759,19 +1778,26 @@ def _with_head_delivers(
         brief = without_head_delivers(written)
         if continues_change(pr, brief) and re.fullmatch(r"OMN-\d+", ticket):
             found = read(pr, ticket)
-            labels = found.labels
+            head = found.labels
+            labels = (
+                tuple(dict.fromkeys((*head, *appended_labels(brief)))) if head else ()
+            )
             held = _stored_delivers(queue, lane)
             if (
                 held is not None
                 and held != (labels or delivers_of(brief))
                 and _has_claimed(config, queue, lane, env, now())
             ):
-                labels = held if head_delivers_of(_brief_of(queue, lane)) else ()
-            elif found.unread:
-                unread.append({"lane": lane, "reason": found.unread})
+                head = head_delivers_of(_brief_of(queue, lane))
+                labels = held if head else ()
             if labels:
-                brief = with_head_delivers(brief, labels)
+                brief = with_head_delivers(brief, labels, head)
                 used[lane] = list(labels)
+            else:  # Every continuing line left as typed is printed with why.
+                why = found.unread or (
+                    "the job was claimed before any head was read and keeps that list"
+                )
+                unread.append({"lane": lane, "reason": why})
         if brief != written:
             cells[5] = brief.replace("\n", "\\n")
         out.append("\t".join(cells))
@@ -1803,7 +1829,7 @@ def load_text(
         env,
         now,
         text,
-        head_delivers_reader(env, *at_base),
+        head_delivers_reader(env, *at_base, str(clones["watcher_state"])),
     )
     lines, refused = split_lines(
         text,
@@ -1818,7 +1844,8 @@ def load_text(
     lines, doubled, labels_unread = _refuse_doubled_labels(
         read_ticket or _ticket_reader(config, env), lines
     )
-    refused = (*refused, *doubled)
+    lines, patched = _refuse_patch_delivers(at_base[0], lines)
+    refused = (*refused, *doubled, *patched)
     lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
     lines = _with_repo_checks(lines, base_config_reader(*at_base))
     added = queue.enqueue_documents(
