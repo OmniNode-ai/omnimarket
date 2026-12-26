@@ -20,6 +20,14 @@ requirements:
           AC10: the install canary real-model answer stage passes only when the reply holds the checkable
           answer to a known question, and a non-answer fails the stage with the reason named -- falsifier:
           uv run pytest tests/test_omn19454_install_canary.py -q -k names_why_a_non_answer_failed
+context:
+  ac_binding_provenance:
+    dod-omn23210-ac10-non-answer-fails:
+    - label: AC10
+      criterion_hash: "sha256:a9b70923722b077ebcf07fc0633223170874c0230e37337a15c126176cbc710a"
+      proposed_by: lane=finish-1655
+      accepted_by: lane=accept2-1855
+      accepted_at: "2026-12-26T19:08:00Z"
 evidence_requirements:
   - kind: tests
     description: "AC10: a non-answer fails the answer stage and the failure names why"
