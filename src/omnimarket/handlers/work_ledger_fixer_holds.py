@@ -18,23 +18,17 @@ def _cell(text: str, name: str) -> str:
     return ""
 
 
-def fixer_hold_reasons(
+def _fixer_holds_in_force(
     rows: Iterable[ModelLandingLedgerRow], now: datetime
-) -> dict[str, str]:
-    """Unreleased, unexpired scope=fixer HOLDs, retaining the declaring row.
-
-    RELEASE re= accepts the HOLD's id or timestamp, as in the landing controller.
-    A RELEASE that names a pr= is scoped: it lifts those PRs only (see
-    ``fixer_hold_released_prs``) and leaves the repository HOLD in force.
-    Owner-qualified repository names are normalized to their short name.
-    """
+) -> list[tuple[ModelLandingLedgerRow, tuple[str, ...]]]:
+    """Each unreleased, unexpired scope=fixer HOLD with the repositories its repo= names."""
     rows = [row for row in rows if row.ts <= now.strftime("%Y-%m-%dT%H:%M:%SZ")]
     released = {
         _cell(row.text, "re")
         for row in rows
         if row.rtype == "RELEASE" and not _cell(row.text, "pr")
     } - {""}
-    out: dict[str, str] = {}
+    out: list[tuple[ModelLandingLedgerRow, tuple[str, ...]]] = []
     for row in rows:
         if row.rtype != "HOLD" or _cell(row.text, "scope") != "fixer":
             continue
@@ -49,11 +43,40 @@ def fixer_hold_reasons(
                 expires = None
             if expires is not None and expires <= now:
                 continue
-        for repo in _cell(row.text, "repo").split(","):
-            repo = repo.strip().split("/", 1)[-1]
-            if repo:
-                out[repo] = row.text.split("\n", 1)[0]
+        repos = (
+            repo.strip().split("/", 1)[-1]
+            for repo in _cell(row.text, "repo").split(",")
+        )
+        out.append((row, tuple(repo for repo in repos if repo)))
     return out
+
+
+def fixer_hold_reasons(
+    rows: Iterable[ModelLandingLedgerRow], now: datetime
+) -> dict[str, str]:
+    """Unreleased, unexpired scope=fixer HOLDs, retaining the declaring row.
+
+    RELEASE re= accepts the HOLD's id or timestamp, as in the landing controller.
+    A RELEASE that names a pr= is scoped: it lifts those PRs only (see
+    ``fixer_hold_released_prs``) and leaves the repository HOLD in force.
+    Owner-qualified repository names are normalized to their short name.
+    """
+    return {
+        repo: row.text.split("\n", 1)[0]
+        for row, repos in _fixer_holds_in_force(rows, now)
+        for repo in repos
+    }
+
+
+def fixer_holds_unapplied(
+    rows: Iterable[ModelLandingLedgerRow], now: datetime
+) -> list[tuple[str, str]]:
+    """``(row timestamp, reason)`` of each fixer HOLD in force that holds no repository."""
+    return [
+        (row.ts, "no repo= cell names a repository or all")
+        for row, repos in _fixer_holds_in_force(rows, now)
+        if not repos
+    ]
 
 
 def fixer_hold_released_prs(
