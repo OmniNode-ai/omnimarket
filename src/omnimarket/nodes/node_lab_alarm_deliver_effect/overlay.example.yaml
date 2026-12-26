@@ -34,7 +34,8 @@ owner_routes:
     text_template: "owner request: lab alarm {condition} on {subject}: {detail}; evidence: {evidence}"
 # Optional. The second path of an alarm whose post the channel did not take (no destination, or a refusal): one MSG
 # row on the ledger to this lane, once per episode under the ledger's dedupe window. The run still fails. Synthetic
-# values. Absent (as here) means a failed post has no second path, and the failure says so.
+# values. Absent (as here) means a failed post has no second path, and the failure says so. The settings store holds
+# it on its own (onex settings set node_lab_alarm_deliver_fallback fallback_route '<mapping>'), and wins over this key.
 # fallback_route:
 #   lane: <lane>
 #   ticket: <ticket>

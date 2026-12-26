@@ -22,11 +22,18 @@ from pydantic import (
     model_validator,
 )
 
-from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.handlers.node_overlay_reader import (
+    DECLARED_STORE,
+    NodeOverlayNotFoundError,
+    OverlayStoreChoice,
+    load_structured_overlay,
+)
 from omnimarket.models.alarm_post_policy import ModelAlarmPostPolicy
 from omnimarket.models.lab_alarm_delivery import PLACEMENT_OUTAGE_CONDITION
 
 NODE_NAME = "node_lab_alarm_deliver_effect"
+#: The settings store's record of the fallback route alone, so a set of it needs none of the node's other keys.
+FALLBACK_RECORD = "node_lab_alarm_deliver_fallback"
 
 
 class ModelChannelSettings(BaseModel):
@@ -123,6 +130,14 @@ class ModelFallbackRoute(BaseModel):
             if name not in value:
                 raise ValueError(f"the fallback template names no {name}")
         return value
+
+
+class ModelDeliveryFallbackSettings(BaseModel):
+    """The settings store's record ``node_lab_alarm_deliver_fallback``."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    fallback_route: ModelFallbackRoute | None = None
 
 
 class ModelResponderOwners(BaseModel):
@@ -227,13 +242,34 @@ def load_responder_owners() -> ModelResponderOwners:
     )
 
 
-def load_overlay(environ: Mapping[str, str] | None = None) -> ModelDeliveryOverlay:
-    return load_structured_overlay(NODE_NAME, ModelDeliveryOverlay, environ)
+def load_overlay(
+    environ: Mapping[str, str] | None = None,
+    *,
+    store: OverlayStoreChoice = DECLARED_STORE,
+) -> ModelDeliveryOverlay:
+    """The node's settings, with the fallback route of its own store record laid over them.
+
+    A store that does not answer for either record refuses; a route the record holds wins over the document's.
+    """
+    overlay = load_structured_overlay(
+        NODE_NAME, ModelDeliveryOverlay, environ, store=store
+    )
+    try:
+        fallback = load_structured_overlay(
+            FALLBACK_RECORD, ModelDeliveryFallbackSettings, environ, store=store
+        )
+    except NodeOverlayNotFoundError:
+        return overlay
+    if fallback.fallback_route is None:
+        return overlay
+    return overlay.model_copy(update={"fallback_route": fallback.fallback_route})
 
 
 __all__ = [
+    "FALLBACK_RECORD",
     "NODE_NAME",
     "ModelChannelSettings",
+    "ModelDeliveryFallbackSettings",
     "ModelDeliveryOverlay",
     "ModelDeliveryProbeSettings",
     "ModelFallbackRoute",

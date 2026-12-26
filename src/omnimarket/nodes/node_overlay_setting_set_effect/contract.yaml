@@ -898,6 +898,14 @@ settable_settings:
     key: lab_parity
     path: lab_parity
     document_model: "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteSettableOverlay"
+  # OMN-28167: where the alarm delivery sends an alarm its channel did not take: the lane, its ticket and the row's text.
+  # The record holds that route alone, so the first set needs none of the delivery's other keys. The row holds no secret.
+  - overlay_id: node_lab_alarm_deliver_fallback
+    loader_asserted: false
+    key: fallback_route
+    path: fallback_route
+    document_model: "omnimarket.nodes.node_lab_alarm_deliver_effect.overlay:ModelDeliveryFallbackSettings"
+    first_document: {}
   # OMN-28366: the database standby alarm's login and limits. The record holds the password's secret NAME, never the secret.
   # Its required keys have no default, so the first set writes the whole document; a limit is then set alone by its own key.
   - overlay_id: node_lab_alarm_db_standby
