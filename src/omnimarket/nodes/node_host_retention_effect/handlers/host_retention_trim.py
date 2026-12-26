@@ -10,9 +10,11 @@ import os
 import re
 import stat
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_pass import (
@@ -226,6 +228,51 @@ def _copy_targets(trim: ModelTrimRule, copy: Path) -> list[Path]:
     )
 
 
+def _judge(
+    context: Path,
+    copy: Path,
+    *,
+    cutoff: float,
+    device: int,
+    guard_copy: bool,
+    git_seconds: float,
+) -> tuple[str | None, dict[str, str]]:
+    """Why the run's folders must stay whole now, or None with what the copy was checked out at."""
+    surveys = [_survey(context, device)]
+    if copy.is_dir() and not copy.is_symlink():
+        surveys.append(_survey(copy, device))
+    if any(s.newest >= cutoff for s in surveys):
+        return "too_new", {}
+    if any(s.special for s in surveys):
+        return "special_file", {}
+    if any(s.nested_git for s in surveys):
+        return "nested_git", {}
+    if guard_copy:
+        return _copy_guard(copy, git_seconds)
+    return None, {}
+
+
+@contextmanager
+def _pinned(folders: list[Path]) -> Iterator[dict[Path, Path]]:
+    """Open each folder, never through a link (OSError), and give a path to it that no later swap of its name can move."""
+    opened: dict[Path, int] = {}
+    try:
+        for folder in folders:
+            opened[folder] = os.open(
+                folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+            )
+        yield {folder: Path(f"/proc/self/fd/{fd}") for folder, fd in opened.items()}
+    finally:
+        for fd in opened.values():
+            os.close(fd)
+
+
+def _is_same(folder: Path, pinned: Path) -> bool:
+    """Whether the name still leads, without a link, to the folder that was opened."""
+    now, held = folder.lstat(), pinned.stat()
+    return (now.st_dev, now.st_ino) == (held.st_dev, held.st_ino)
+
+
 def trim_runs(
     age: ModelAgeClass,
     trim: ModelTrimRule,
@@ -234,6 +281,7 @@ def trim_runs(
     uid: int,
     dry_run: bool,
     held: set[str],
+    held_now: Callable[[], set[str] | None],
     live: set[str],
     mounts: set[str],
     states: dict[str, LaneLedgerState],
@@ -305,18 +353,17 @@ def trim_runs(
                 reason = "lane_open"
             elif trimmed >= trim.max_runs_per_pass:
                 reason = "batch_limit"
+        judge = partial(
+            _judge,
+            context,
+            copy,
+            cutoff=cutoff,
+            device=device,
+            guard_copy=bool(emptied),
+            git_seconds=git_seconds,
+        )
         if reason is None:
-            surveys = [_survey(context, device)]
-            if copy.is_dir() and not copy.is_symlink():
-                surveys.append(_survey(copy, device))
-            if any(s.newest >= cutoff for s in surveys):
-                reason = "too_new"
-            elif any(s.special for s in surveys):
-                reason = "special_file"
-            elif any(s.nested_git for s in surveys):
-                reason = "nested_git"
-            elif emptied:
-                reason, record = _copy_guard(copy, git_seconds)
+            reason, record = judge()
         if reason is not None:
             out.keep(age.name, keep_path, reason)
             continue
@@ -332,36 +379,55 @@ def trim_runs(
         sizes = {
             folder: sum(size or 0 for size in found) for folder, found in read.items()
         }
-        trimmed += 1
-        for folder, size in sizes.items():
-            out.propose(
-                ModelRetentionItem(
-                    class_name=age.name,
-                    path=str(folder),
-                    bytes=size,
-                    action="trim",
-                    finished_by="marker",
-                )
+        items = [
+            ModelRetentionItem(
+                class_name=age.name,
+                path=str(folder),
+                bytes=size,
+                action="trim",
+                finished_by="marker",
             )
+            for folder, size in sizes.items()
+        ]
         if dry_run:
+            trimmed += 1
+            for item in items:
+                out.propose(item)
             continue
         try:
-            # The record is written first: it says what the copy was, even if the removal stops half way.
-            _write_record(
-                context / RECORD_NAME,
-                json.dumps(
-                    {
-                        "consent": trim.consent,
-                        "at": datetime.fromtimestamp(now, UTC).isoformat(),
-                        "dropped": [p.name for p in (*dropped, *emptied)],
-                        **record,
-                    },
-                    sort_keys=True,
+            with _pinned([context, *([copy] if emptied else [])]) as pinned:
+                # Judged again: the survey, git and the size read take long enough for the run to change.
+                seen = held_now()
+                if seen is None:
+                    out.errors.append(f"{keep_path}: process table unreadable")
+                if seen is None or run in seen or name in seen:
+                    out.keep(age.name, keep_path, "held_by_process")
+                    continue
+                if judge() != (None, record) or not all(
+                    _is_same(folder, held_folder)
+                    for folder, held_folder in pinned.items()
+                ):
+                    out.keep(age.name, keep_path, "changed_under_pass")
+                    continue
+                trimmed += 1
+                for item in items:
+                    out.propose(item)
+                # The record is written first: it says what the copy was, even if the removal stops half way.
+                _write_record(
+                    pinned[context] / RECORD_NAME,
+                    json.dumps(
+                        {
+                            "consent": trim.consent,
+                            "at": datetime.fromtimestamp(now, UTC).isoformat(),
+                            "dropped": [p.name for p in (*dropped, *emptied)],
+                            **record,
+                        },
+                        sort_keys=True,
+                    )
+                    + "\n",
                 )
-                + "\n",
-            )
-            for path in (*emptied, *dropped):
-                remove(path, uid)
+                for path in (*emptied, *dropped):
+                    remove(pinned[path.parent] / path.name, uid)
         except OSError as exc:
             out.errors.append(f"{keep_path}: {describe_error(exc)}")
             continue

@@ -1278,6 +1278,11 @@ class HandlerHostRetention:
         self.ports = ports
         self.uid = uid if uid is not None else os.getuid()
 
+    def _held_now(self, root: Path) -> set[str] | None:
+        """The names under ``root`` a live process names at this moment, or None when the table is unreadable."""
+        refs = self.references()
+        return None if refs is None else _held_names(root, refs)
+
     def _refused(
         self, request: ModelHostRetentionRequest, *texts: str
     ) -> ModelHostRetentionResult:
@@ -1389,6 +1394,7 @@ class HandlerHostRetention:
                             out.keep(age.name, age.root, "class_held_elsewhere")
                             continue
                         if age.trim is not None:
+                            trim_root = Path(age.root)
                             trim_runs(
                                 age,
                                 age.trim,
@@ -1399,6 +1405,7 @@ class HandlerHostRetention:
                                 | _held_names(
                                     Path(age.root), ProcessReferences(blobs=units)
                                 ),
+                                held_now=partial(self._held_now, trim_root),
                                 live=live,
                                 mounts=mounts,
                                 states=states or {},

@@ -41,7 +41,9 @@ evidence_requirements:
 # OMN-26044: acceptance of the run folder trim bindings by lane q-trimrepair9136-0915, for the checks it did not write:
 # the trim tests of lane runfolders-0730 and those lane q-accept9136trim-0851 added (links out, hidden changes, tag and
 # reflog commits, bare repositories). The two checks this lane added (a clone with linked worktrees, a hard-linked
-# trim record) and their repairs are not accepted and have had no second lane.
+# trim record) and their repairs were accepted by lane q-accept9136links-1033, which did not write them: each of their
+# tests fails with its repair removed. The checks that lane added (a run that changes between the survey and the removal)
+# and their repair are its own, not accepted here, and have had no second lane.
 context:
   ac_binding_provenance:
     dod-omn26044-run-folder-trim:
@@ -56,6 +58,11 @@ context:
       proposed_by: lane=orchestrator-31d9-swarm
       accepted_by: lane=q-trimrepair9136-0915
       accepted_at: '2026-12-26T09:55:37Z'
+    - label: AC16
+      criterion_hash: 6738e3554230e9652bacf581b138d5e0d4ddef5f2d65531a69b2a26f699b1adf
+      proposed_by: lane=q-trimrepair9136-0915
+      accepted_by: lane=q-accept9136links-1033
+      accepted_at: '2026-12-26T11:01:48Z'
 emergency_bypass:
   enabled: false
   justification: ""

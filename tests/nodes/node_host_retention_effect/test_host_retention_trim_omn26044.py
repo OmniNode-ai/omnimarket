@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,9 @@ import pytest
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 from pydantic import ValidationError
 
+from omnimarket.nodes.node_host_retention_effect.handlers import (
+    handler_host_retention,
+)
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports import (
     LaneLedgerState,
     ProcessReferences,
@@ -521,4 +525,111 @@ def test_a_record_name_hard_linked_to_a_file_outside_the_run_is_not_written_thro
 
     assert outside.read_text() == "mine\n"
     assert result.errors
+    assert_whole(root, RUN)
+
+
+def during(
+    monkeypatch: pytest.MonkeyPatch, name: str, change: Callable[[], None]
+) -> None:
+    """Run ``change`` once, at the handler's first call of ``name``: after the survey, before or as the trim removes."""
+    real = getattr(handler_host_retention, name)
+    pending = [change]
+
+    def step(*args: Any, **kwargs: Any) -> Any:
+        if pending:
+            pending.pop()()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(handler_host_retention, name, step)
+
+
+def outside_tree(tmp_path: Path) -> Path:
+    """A folder outside the run holding the names a trim removes."""
+    outside = tmp_path / "outside"
+    (outside / "ledger").mkdir(parents=True)
+    (outside / "ledger" / "mirror.md").write_text("mine\n")
+    (outside / ".gitignore").write_text("mine\n")
+    (outside / "code.py").write_text("mine\n")
+    (outside / "pr-watcher-state.json").write_text("mine\n")
+    return outside
+
+
+def contents(folder: Path) -> list[str]:
+    return sorted(str(p.relative_to(folder)) for p in folder.rglob("*"))
+
+
+# tree_bytes is the size read between the survey and the removal; _remove is the removal itself.
+@pytest.mark.parametrize("step", ["tree_bytes", "_remove"])
+@pytest.mark.parametrize("swapped", [RUN, f"{RUN}.ctx"])
+def test_a_run_folder_swapped_for_a_link_after_the_survey_removes_nothing_outside(
+    tmp_path: Path,
+    clone: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    swapped: str,
+    step: str,
+) -> None:
+    root = tmp_path / "runs"
+    lane_run(root, clone, RUN)
+    outside = outside_tree(tmp_path)
+    before = contents(outside)
+
+    def swap() -> None:
+        (root / swapped).rename(tmp_path / "moved")
+        (root / swapped).symlink_to(outside)
+
+    during(monkeypatch, step, swap)
+
+    pass_over(tmp_path, root)
+
+    assert contents(outside) == before
+
+
+def test_a_file_changed_after_the_survey_keeps_the_whole_run(
+    tmp_path: Path, clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "runs"
+    copy = lane_run(root, clone, RUN)
+
+    def edit() -> None:
+        (copy / "code.py").write_text("x = 8\n")
+        os.utime(copy / "code.py", (NOW, NOW))
+
+    during(monkeypatch, "tree_bytes", edit)
+
+    result = pass_over(tmp_path, root)
+
+    assert reasons(result)[RUN] == "changed_under_pass"
+    assert result.items == ()
+    assert_whole(root, RUN)
+
+
+def test_a_commit_made_after_the_survey_keeps_the_whole_run(
+    tmp_path: Path, clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A commit that edits no file of the copy: only git itself shows it."""
+    root = tmp_path / "runs"
+    copy = lane_run(root, clone, RUN)
+    during(
+        monkeypatch,
+        "tree_bytes",
+        lambda: git(copy, "commit", "--allow-empty", "-m", "late"),
+    )
+
+    result = pass_over(tmp_path, root)
+
+    assert reasons(result)[RUN] == "changed_under_pass"
+    assert_whole(root, RUN)
+
+
+def test_a_process_that_starts_after_the_survey_keeps_the_whole_run(
+    tmp_path: Path, clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "runs"
+    copy = lane_run(root, clone, RUN)
+    refs = ProcessReferences(blobs=[])
+    during(monkeypatch, "tree_bytes", lambda: refs.blobs.append(str(copy)))
+
+    result = pass_over(tmp_path, root, refs=refs)
+
+    assert reasons(result)[RUN] == "held_by_process"
     assert_whole(root, RUN)
