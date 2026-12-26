@@ -65,6 +65,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader impo
     ProtocolHostReader,
     default_registry_root,
     default_run_root,
+    io_full_psi_from_tools,
     read_clone_tools,
     read_environment_tools,
     read_run_root_writable,
@@ -202,6 +203,7 @@ class HandlerHostCapacityAdvertiseEffect:
                     running_lanes=request.running_units,
                     cpu_psi_avg60=reading.cpu_psi_avg60,
                     io_psi_avg60=reading.io_psi_avg60,
+                    io_full_psi_avg60=io_full_psi_from_tools(reading.tools),
                 ),
                 limits=limits,
             )

@@ -107,6 +107,18 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_host_installer_serve_units/test_host_serve_units_idle_restart.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn28225-io-full-pressure-bar"
+    description: >-
+      With the I/O full pressure bar added to the shared rule, the recorded replay still chooses no host over a shared
+      limit; an advertisement over the declared full bar is refused by name, one under it is placed, and a reading without
+      the figure or a store without the bar is judged as before.
+    source: "manual"
+    binds_ac: ["AC3"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/lab_work/test_io_full_pressure_bar_omn28225.py tests/unit/lab_work/test_shared_admission_limits_omn28225.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn28225-integration-proof"
     description: >-
       On a lab host, at the pushed sha, the shared-limit and test environment cases pass, two of them over that host's own

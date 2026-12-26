@@ -119,6 +119,11 @@ settable_settings:
     document_model: "omnimarket.models.model_admit_bars:ModelAdmitBarsDocument"
   - overlay_id: node_host_capability_compute
     loader_asserted: false
+    key: admit.max_io_full_psi
+    path: admit/max_io_full_psi
+    document_model: "omnimarket.models.model_admit_bars:ModelAdmitBarsDocument"
+  - overlay_id: node_host_capability_compute
+    loader_asserted: false
     key: admit.max_swap_out_kb_s
     path: admit/max_swap_out_kb_s
     document_model: "omnimarket.models.model_admit_bars:ModelAdmitBarsDocument"
