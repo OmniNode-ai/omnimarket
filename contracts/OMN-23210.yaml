@@ -1,0 +1,51 @@
+---
+schema_version: "1.0.0"
+ticket_id: OMN-23210
+title: "A weekly and candidate-triggered clean-VM walk runs the native install, onex setup, one delegation and the dashboard's run and cost"
+summary: >-
+  This change delivers AC10 only. The onex install canary node gains a real-model run whose answer stage
+  judges the reply against a known question. AC1 to AC9, the clean-VM walk node, are not delivered here and
+  stay open on the ticket.
+delivers: [AC10]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn23210-real-model-answer-judged
+    statement: >-
+      The install canary's real-model answer stage judges the reply and names why a non-answer failed.
+    acceptance:
+      - id: AC10
+        statement: >-
+          AC10: the install canary real-model answer stage passes only when the reply holds the checkable
+          answer to a known question, and a non-answer fails the stage with the reason named -- falsifier:
+          uv run pytest tests/test_omn19454_install_canary.py -q -k names_why_a_non_answer_failed
+evidence_requirements:
+  - kind: tests
+    description: "AC10: a non-answer fails the answer stage and the failure names why"
+    command: "uv run --frozen pytest tests/test_omn19454_install_canary.py -q --no-cov -k names_why_a_non_answer_failed"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn23210-ac10-non-answer-fails
+    description: >-
+      The answer stage fails a reply that does not hold the known answer and names the expected word and the
+      reply's length. At the merge base the -k selection picks no test, so the check fails there.
+    source: manual
+    binds_ac: [AC10]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/test_omn19454_install_canary.py -k names_why_a_non_answer_failed
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn23210-integration-proof
+    description: >-
+      Run this pull request's own check on a lab host at the pushed head. Hosted CI cannot reach the lab, so
+      only the local Done gate runs this unbound check.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23210 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest -q --no-cov tests/test_omn19454_install_canary.py -k names_why_a_non_answer_failed
+        cwd: ${OMNI_HOME}/omnimarket
