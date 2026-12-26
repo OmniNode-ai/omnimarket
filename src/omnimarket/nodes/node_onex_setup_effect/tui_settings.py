@@ -22,7 +22,9 @@ from textual.widgets import Button, Input, OptionList, Static
 from textual.widgets.option_list import Option, OptionDoesNotExist
 
 from omnimarket.handlers.shown_values import shown_money
+from omnimarket.handlers.update_record import Choice, chosen, keep
 from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import cloud_ready, team_run
+from omnimarket.nodes.node_onex_setup_effect.cli_dashboard import onex_root
 from omnimarket.nodes.node_onex_setup_effect.cli_feedback import NotificationStore
 from omnimarket.nodes.node_onex_setup_effect.cli_history import (
     HistoryUnreadableError,
@@ -41,6 +43,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_shell import (
     FULL_WIDTH,
     Panel,
     SettingRow,
+    set_button_words,
     setting_column,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_state_names import STATE_OFF, STATE_ON
@@ -215,6 +218,45 @@ class CloudSetupScreen(ModalScreen[bool]):
         self._say_here("cloud_setup_failed", "error")
 
 
+class UpdatesSwitch(Vertical):
+    """Settings' Updates row: what onex does about new versions, and the button that goes on
+    to the next of the three (OMN-26620 AC234)."""
+
+    DEFAULT_CSS = """
+    UpdatesSwitch { height: auto; margin-top: 1; }
+    """
+    _NEXT: Mapping[Choice, Choice] = {"tell": "load", "load": "off", "off": "tell"}
+
+    def compose(self) -> ComposeResult:
+        yield SettingRow(id="supdates", classes="srow")
+        yield Button("", id="settings-updates")
+
+    def on_mount(self) -> None:
+        self.show()
+
+    def show(self) -> None:
+        now = chosen(onex_root()) or "tell"
+        state = _say(f"settings_updates_{now}")
+        self.query_one("#supdates", SettingRow).update(
+            _say("settings_updates", state=state)
+        )
+        button = self.query_one("#settings-updates", Button)
+        button.label = _say(f"settings_updates_turn_{self._NEXT[now]}")
+        button.refresh(layout=True)  # it keeps the width of the words before
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        app = cast("OnexApp", self.app)
+        wanted = self._NEXT[chosen(onex_root()) or "tell"]
+        if not keep(onex_root(), updates=wanted):
+            app.toast(_say("settings_updates_unsaved"), "error")
+            return
+        self.show()
+        app.updates_chosen(wanted)
+        if wanted == "off":
+            app.toast(_say("settings_updates_still"), "info")
+
+
 class SettingsScreen(ModalScreen[None]):
     """/settings: the account, the environment with a switch, the dashboard and the
     theme (OMN-25070 AC12). Every value is read by the sign-in node's own
@@ -243,9 +285,11 @@ class SettingsScreen(ModalScreen[None]):
     #saccount { text-style: bold; }
     #sdashboard, #senvironment { margin-top: 1; }
     #snotify { margin-top: 1; }
-    #settings-theme, #settings-notify, #settings-motion, #settings-signout, #senvs Button { width: auto; min-width: 12; height: 3; border: round $border; padding: 0 1; background: transparent; color: $foreground; text-style: none; }
-    #settings-theme:focus, #settings-notify:focus, #settings-motion:focus, #settings-signout:focus, #senvs Button:focus { border: round $primary; color: $primary; text-style: bold; background: transparent; }
-    #settings-theme:hover, #settings-notify:hover, #settings-motion:hover, #settings-signout:hover, #senvs Button:hover { border: round $accent; background: transparent; }
+    #settings-theme, #settings-notify, #settings-motion, #settings-updates, #settings-signout, #senvs Button { width: auto; min-width: 12; height: 3; border: round $border; padding: 0 1; background: transparent; color: $foreground; text-style: none; }
+    #settings-theme:focus, #settings-notify:focus, #settings-motion:focus, #settings-updates:focus, #settings-signout:focus, #senvs Button:focus { border: round $primary; color: $primary; text-style: bold; background: transparent; }
+    #settings-theme:hover, #settings-notify:hover, #settings-motion:hover, #settings-updates:hover, #settings-signout:hover, #senvs Button:hover { border: round $accent; background: transparent; }
+    /* Three rows are left below the account in a low window. */
+    SettingsScreen.-short #settings-updates { border: none; height: 1; padding: 0; min-width: 1; text-style: underline; }
     #snote { height: auto; display: none; margin-bottom: 1; }
     """
     BINDINGS = [
@@ -280,6 +324,7 @@ class SettingsScreen(ModalScreen[None]):
                         )
                         cloud.display = False  # only while cloud is not ready
                         yield cloud
+                    yield UpdatesSwitch()
                 with Panel(_say("settings_look_title"), id="slook"):
                     yield SettingRow(id="stheme", classes="srow")
                     yield Button(_say("settings_theme_button"), id="settings-theme")
@@ -308,8 +353,9 @@ class SettingsScreen(ModalScreen[None]):
         self.query_one("#snotify", SettingRow).update(
             _say("settings_notifications", state=state)
         )
-        self.query_one("#settings-notify", Button).label = _say(
-            f"settings_notifications_turn_{STATE_OFF if on else STATE_ON}"
+        set_button_words(
+            self.query_one("#settings-notify", Button),
+            _say(f"settings_notifications_turn_{STATE_OFF if on else STATE_ON}"),
         )
 
     def shown_text(self) -> str:
@@ -367,8 +413,9 @@ class SettingsScreen(ModalScreen[None]):
         self.query_one("#settings-cloud", Button).display = not ready
         # Signed out, the button signs in; signed in, it signs out.
         self._signed_out = not view.get("account")
-        self.query_one("#settings-signout", Button).label = _say(
-            "settings_sign_in" if self._signed_out else "settings_sign_out"
+        set_button_words(
+            self.query_one("#settings-signout", Button),
+            _say("settings_sign_in" if self._signed_out else "settings_sign_out"),
         )
         self.query_one("#stheme", SettingRow).update(
             _say("settings_theme", theme=theme_label(self.app.theme))

@@ -209,6 +209,8 @@ async def test_a_goal_free_session_takes_the_narrow_path_and_a_binding_re_attach
         await writer._project(writer.db, "topic", redelivered)
         again = await writer._project(writer.db, "topic", redelivered)
         assert again["rows_upserted"] == 0
+        # OMN-18992: the runtime reads the refusal, so it is no lost write.
+        assert again["rows_refused_by_ordering_guard"] == 1
 
         # The binding hook leaves the narrow path and re-attaches every earlier row.
         bound = await writer._project(writer.db, "topic", _hook("lane", 10, goal=GOAL))

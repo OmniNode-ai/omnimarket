@@ -63,6 +63,20 @@ class ModelSweepRequest(BaseModel):
     task_type: str = "document"
 
 
+class ModelNewComments(BaseModel):
+    """What the ticketing node listed after the sweep pointer."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    total: int = Field(ge=0)
+    unattributed: int = Field(ge=0)
+    complete: bool
+
+    @property
+    def nothing_to_act_on(self) -> bool:
+        """An incomplete listing may hide a person's comment, so it is acted on."""
+        return self.complete and self.unattributed == 0
+
+
 class ModelHourlyTickRequest(BaseModel):
     model_config = ConfigDict(frozen=True, populate_by_name=True, extra="forbid")
     operation: Literal["prepare", "record"] = "prepare"
@@ -130,6 +144,7 @@ class ModelHourlyTickResult(BaseModel):
     facts_source: str
     dry_run: bool
     sweep_skipped: bool
+    new_comments: ModelNewComments | None = None
     sweep_request: ModelSweepRequest | None = None
     sweep: ModelSweepResult | None = None
     phase: Literal["prepared", "completed", "degraded"]

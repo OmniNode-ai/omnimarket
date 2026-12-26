@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from functools import partial
 from typing import cast
+from urllib.parse import urlsplit
 
 from rich.text import Text
 from textual import on
@@ -17,7 +18,13 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Static
 from textual.worker import Worker
 
-from omnimarket.nodes.node_onex_setup_effect.cli_shell import SettingRow
+from omnimarket.config.service_endpoints import service_endpoint_url
+from omnimarket.handlers.update_record import chosen
+from omnimarket.nodes.node_onex_setup_effect.cli_dashboard import onex_root
+from omnimarket.nodes.node_onex_setup_effect.cli_shell import (
+    SettingRow,
+    set_button_words,
+)
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command import (
     on_daemon_thread,
 )
@@ -74,6 +81,17 @@ def _history(where: HistoryPlaces, cloud: str) -> str:
     return " ".join(said)
 
 
+def _updates() -> str:
+    """The row that says when onex looks for a new version, and which addresses it asks."""
+    index, files = (
+        urlsplit(service_endpoint_url(f"pypi.{name}")).hostname
+        for name in ("base_url", "files_origin_url")
+    )
+    when = chosen(onex_root()) or "tell"
+    asked = _say(f"privacy_updates_{when}", index=index, files=files)
+    return _say("privacy_updates", asked=asked)
+
+
 class PrivacyScreen(ModalScreen[None]):
     """/privacy: every row is read from the setup when the window opens."""
 
@@ -120,7 +138,7 @@ class PrivacyScreen(ModalScreen[None]):
         self._row("tasks", _say("privacy_tasks_reading"))
         self._row("files", _say("privacy_files"))
         self._row("keys", _say("privacy_keys_kept"))
-        self._row("updates", _say("privacy_updates"))
+        self._row("updates", _updates())
         _: Worker[None] = self.run_worker(self._read, exclusive=True, group="privacy")
 
     def on_resize(self) -> None:
@@ -180,8 +198,9 @@ class PrivacyScreen(ModalScreen[None]):
         if only_own and read and not any(server.own for server in self._servers or ()):
             state = "privacy_only_none"
         self.query_one("#pstate", Static).update(Text(_say(state)))
-        self.query_one("#privacy-only", Button).label = _say(
-            "privacy_turn_off" if only_own else "privacy_turn_on"
+        set_button_words(
+            self.query_one("#privacy-only", Button),
+            _say("privacy_turn_off" if only_own else "privacy_turn_on"),
         )
 
     @on(Button.Pressed, "#privacy-only")

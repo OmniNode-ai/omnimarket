@@ -22,7 +22,7 @@ from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.geometry import Region
 from textual.strip import Strip
-from textual.widgets import Static
+from textual.widgets import Button, Static
 
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import (
     style,
@@ -43,6 +43,16 @@ FULL_WIDTH = 100
 #: Columns the tab row leaves the account before the tabs give up their
 #: second space inside (operator design 2026-12-06).
 ACCOUNT_ROOM = 14
+
+
+def set_button_words(button: Button, words: str) -> None:
+    """Change the words of a button that is as wide as its words.
+
+    Textual's ``Button.label`` asks for a repaint only, not for a new layout. The button
+    then keeps the width of the words before, and longer words are cut off (OMN-19684).
+    """
+    button.label = words
+    button.refresh(layout=True)
 
 
 @dataclass(frozen=True)

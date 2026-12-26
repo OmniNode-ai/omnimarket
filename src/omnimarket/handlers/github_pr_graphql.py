@@ -9,10 +9,11 @@ from __future__ import annotations
 
 from typing import Any
 
+# A page of 100 ends in HTTP 504 on a repository with many open pull requests; the reader walks the pages.
 PR_GRAPHQL_QUERY = """
 query($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
-    pullRequests(states: [OPEN], first: 100, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
+    pullRequests(states: [OPEN], first: 25, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
       pageInfo {
         hasNextPage
         endCursor
