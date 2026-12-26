@@ -10,4 +10,3 @@ from typing import Protocol
 class ProtocolVerdictDispatch(Protocol):
     def request_verdict(self, payload: dict[str, object]) -> dict[str, object] | None:
         """The verdict result for one command payload; None when no answer came."""
-        ...
