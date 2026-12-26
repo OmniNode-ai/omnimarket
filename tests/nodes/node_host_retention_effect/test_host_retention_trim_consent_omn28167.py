@@ -73,3 +73,20 @@ def test_a_class_that_removes_an_entry_is_still_refused_beside_a_trim_class(
     assert len(refusals) == 1
     assert refusals[0].startswith("receipts-a:")
     assert "a plain delete is refused" in refusals[0]
+
+
+def test_the_handler_refuses_the_removing_class_and_removes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = consented_root(tmp_path, monkeypatch)
+    old = entry(root, "lane-omega", days=10)
+
+    result = run(
+        tmp_path,
+        {"age_classes": [trim_class(root), results_class(root, keep_days=7)]},
+        ports=make_ports(closure=FakeClosure({"omega": NOW - 10 * DAY})),
+    )
+
+    refused = [r for r in result.refusals if "a plain delete is refused" in r]
+    assert [r.split(":")[0] for r in refused] == ["receipts-a"]
+    assert old.exists()
