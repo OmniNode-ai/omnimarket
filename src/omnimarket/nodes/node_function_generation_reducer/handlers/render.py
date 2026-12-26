@@ -13,13 +13,14 @@ from omnimarket.models.function_generation import (
     ModelFunctionSpec,
     ModelGenerationContract,
     ModelStatedCall,
+    check_mark,
     record_name,
 )
 
 _HEADER = "from __future__ import annotations\n\n"
 _ADAPTER = "from pydantic import TypeAdapter as _TypeAdapter"
 # What the stand-ins of a lone module share: the calls the running check states and the others seen.
-_CALL_LOG = "_STATED: list = []\n_UNSTATED: list = []\n\n\n"
+_CALL_LOG = "_STATED: list = []\n_MADE: list = []\n_UNSTATED: list = []\n\n\n"
 # Equal is not enough: every value and every value inside it has the expected type.
 _SAME = """def _same(left, right):
     if type(left) is not type(right):
@@ -154,6 +155,7 @@ def stand_in(spec: ModelFunctionSpec) -> str:
             f"    if ({spec.name!r}, _args) not in _STATED:",
             f'        _UNSTATED.append(f"{spec.name}({shown})")',
             "        raise AssertionError(f'unstated call {_UNSTATED[-1]}')",
+            f"    _MADE.append(({spec.name!r}, _args))",
             *rows,
             f"    raise LookupError('no value for {spec.name}' + _args)",
         ]
@@ -202,8 +204,17 @@ def one_test(
     """One check as a test; with ``specs`` the module holds stand-ins and the stated calls are enforced."""
     args = ", ".join(f"{a.name}={a.value.literal()}" for a in check.arguments)
     call = f"{module}.{check.function}({args})"
+    mark = check_mark(check.id)
     if check.expected is None:
-        body = [f"with pytest.raises({check.expected_error}):", f"    {call}"]
+        missed = f"{mark} {check.function} did not raise {check.expected_error}"
+        body = [
+            "try:",
+            f"    {call}",
+            f"except {check.expected_error}:",
+            "    pass",
+            "else:",
+            f"    raise AssertionError({missed!r})",
+        ]
     else:
         want = check.expected.literal()
         shown = want
@@ -212,21 +223,31 @@ def one_test(
         body = [
             f"result = {call}",
             f"assert _same(result, {want}), (",
-            f"    f'{check.function} returned {{result!r}} of type {{type(result).__name__}}, '",
+            f"    f'{mark} {check.function} returned {{result!r}} of type {{type(result).__name__}}, '",
             f"    'expected ' + {shown!r}",
             ")",
         ]
     if specs is not None and check.calls is not None:
-        stated = ", ".join(_stated(specs, c) for c in check.calls)
+        ways = [
+            "[" + ", ".join(_stated(specs, c) for c in way) + "]"
+            for way in check.call_ways()
+        ]
+        union = ", ".join(_stated(specs, c) for c in check.stated_calls())
         body = [
-            f"{module}._STATED = [{stated}]",
+            f"{module}._STATED = [{union}]",
+            f"{module}._MADE = []",
             f"{module}._UNSTATED = []",
             "try:",
             *(f"    {line}" for line in body),
             "finally:",
             f"    assert not {module}._UNSTATED, (",
-            f"        'unstated call ' + ', '.join({module}._UNSTATED)",
+            f"        '{mark} unstated call ' + ', '.join({module}._UNSTATED)",
             "    )",
+            f"ways = [{', '.join(ways)}]",
+            f"assert sorted({module}._MADE) in [sorted(way) for way in ways], (",
+            f"    f'{mark} the calls differ from the stated ones: made {{{module}._MADE}}, '",
+            "    f'stated {ways[0]}'",
+            ")",
         ]
     return f"def test_{check.id}() -> None:\n" + "".join(f"    {x}\n" for x in body)
 

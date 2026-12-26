@@ -34,6 +34,10 @@ from omnimarket.models.overlay_documents.model_function_generation_overlay impor
 from omnimarket.nodes.node_function_generation_reducer.handlers import (
     HandlerFunctionGenerationReducer,
 )
+from omnimarket.nodes.node_function_generation_reducer.handlers.decisions import (
+    proven_by,
+    reaching,
+)
 from tests.nodes.node_function_generation_reducer.generation_fixtures import (
     AT,
     RIGHT,
@@ -101,10 +105,16 @@ class Run:
         return [e for e in self.sent if isinstance(e, ModelGenerationEnded)]
 
 
-def start(max_tries: int | None = 3) -> tuple[Run, dict[str, ModelDelegationRequest]]:
+def start(
+    max_tries: int | None = 3, data: Any = None
+) -> tuple[Run, dict[str, ModelDelegationRequest]]:
     """The run started and every planted wrong body refused by its checks."""
     run = Run(max_tries)
-    out = run.feed(run_request())
+    request = run_request()
+    if data is not None:
+        contract = ModelGenerationContract.model_validate(data)
+        request = request.model_copy(update={"contract": contract})
+    out = run.feed(request)
     for proof in run.tests(out):
         run.feed(run_tests(proof))
     return run, run.tasks(out)
@@ -114,7 +124,26 @@ def judged(
     run: Run, task: ModelDelegationRequest, body: str
 ) -> ModelGenerationReduceOutput:
     (test_run,) = run.tests(run.answer(task, body))
-    return run.feed(run_tests(test_run))
+    return confirmed(run, run.feed(run_tests(test_run)))
+
+
+def confirmed(
+    run: Run, out: ModelGenerationReduceOutput
+) -> ModelGenerationReduceOutput:
+    """Answer every proof of a passed level's checks and return all that followed."""
+    emissions = list(out.emissions)
+    queue = run.tests(out)
+    while queue:
+        test_run = queue.pop(0)
+        assert run.state is not None
+        call = run.state.pending.get(str(test_run.correlation_id))
+        if call is None or not getattr(call, "confirm", False):
+            continue
+        emissions.remove(test_run)
+        after = run.feed(run_tests(test_run))
+        emissions.extend(after.emissions)
+        queue.extend(run.tests(after))
+    return out.model_copy(update={"emissions": tuple(emissions)})
 
 
 def test_one_task_per_function_and_late_or_double_answers_change_nothing() -> None:
@@ -191,7 +220,7 @@ def test_keeps_only_progress_until_every_level_passes_and_then_works() -> None:
     run, tasks = start()
     _complete(run, tasks)
     (end,) = run.ended()
-    assert end.outcome is EnumRunOutcome.WORKS
+    assert end.outcome.value == "tests_passed"
     assert "def receipt" in end.module_source
 
 
@@ -207,8 +236,15 @@ def test_no_level_is_skipped_a_function_joins_only_after_it_passed_alone() -> No
     assert "def test_part_ten" in part.test_source
 
 
+def _in_place(data: Any) -> Any:
+    """The cart's checks allow, by name, a body that computes in place and calls nothing."""
+    for check in data["parts"][0]["functions"][2]["done"]:
+        check["alternatives"] = [{"name": "computed_in_place", "calls": []}]
+    return data
+
+
 def test_no_level_is_skipped_a_part_fault_goes_down_with_a_new_failing_test() -> None:
-    run, tasks = start()
+    run, tasks = start(data=_in_place(_cart_data()))
     judged(run, tasks["line_total"], RIGHT["line_total"])
     judged(run, tasks["discounted"], RIGHT["discounted"])
     body = "return 135 if percent else 150"
@@ -318,12 +354,12 @@ def test_no_level_is_skipped_a_workflow_fault_goes_down_through_its_part() -> No
         pending = run.tests(run.answer(task, body))
         while pending:
             test_run = pending.pop(0)
-            levels.append((test_run.level.value, test_run.item, test_run.check_ids))
+            if not _is_proof(run, test_run):
+                levels.append((test_run.level.value, test_run.item, test_run.check_ids))
             out = run.feed(run_tests(test_run))
             pending.extend(run.tests(out))
             queue.extend(run.tasks(out).items())
-    (end,) = run.ended()
-    assert end.outcome is EnumRunOutcome.WORKS
+    (_end,) = run.ended()
     first_fault = next(i for i, level in enumerate(levels) if level[0] == "workflow")
     after = levels[first_fault + 1 :]
     assert [level[0] for level in after] == ["function", "function", "part", "workflow"]
@@ -676,7 +712,7 @@ def test_keeps_only_progress_a_verdict_missing_a_required_test_is_no_verdict(
     (again,) = run.tests(out)
     assert again.check_ids == test_run.check_ids
     assert again.correlation_id != test_run.correlation_id
-    run.feed(run_tests(again))
+    confirmed(run, run.feed(run_tests(again)))
     assert run.state is not None
     assert "line_total" in run.state.ready
 
@@ -689,3 +725,318 @@ def test_an_import_test_that_passes_has_its_verdict_event() -> None:
     out = _feed(started, run_tests(imports))
     said = [e for e in out.emissions if isinstance(e, ModelGenerationVerdict)]
     assert [(v.item, v.failed) for v in said] == [("imports", ())]
+
+
+def _is_proof(run: Run, test_run: ModelTestRunRequest) -> bool:
+    assert run.state is not None
+    call = run.state.pending.get(str(test_run.correlation_id))
+    return bool(getattr(call, "confirm", False))
+
+
+def _play(
+    run: Run,
+    tasks: dict[str, ModelDelegationRequest],
+    body_of: Any,
+) -> list[tuple[str, str, tuple[str, ...], tuple[str, ...]]]:
+    """Answer every task with ``body_of(name, prompt)``; return each test run and what failed."""
+    queue = list(tasks.items())
+    seen: list[tuple[str, str, tuple[str, ...], tuple[str, ...]]] = []
+    while queue and not run.ended():
+        name, task = queue.pop(0)
+        pending = run.tests(run.answer(task, body_of(name, task.prompt)))
+        while pending and not run.ended():
+            test_run = pending.pop(0)
+            result = run_tests(test_run)
+            failed = tuple(r.check_id for r in result.results if not r.passed)
+            if not _is_proof(run, test_run):
+                seen.append(
+                    (test_run.level.value, test_run.item, test_run.check_ids, failed)
+                )
+            out = run.feed(result)
+            pending.extend(run.tests(out))
+            queue.extend(run.tasks(out).items())
+    return seen
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    ["return missing_name", "raise RuntimeError('boom')"],
+    ids=["missing_name", "crash"],
+)
+def test_only_its_own_failure_proves_a_crash_of_the_wrong_body_is_no_proof(
+    wrong: str,
+) -> None:
+    data = _cart_data()
+    data["parts"][0]["functions"][0]["wrong_body"] = wrong
+    run, tasks = start(data=data)
+    _play(run, tasks, lambda name, _prompt: RIGHT[name])
+    (end,) = run.ended()
+    assert end.outcome is EnumRunOutcome.REFUSED
+    assert end.function == "line_total"
+    assert end.test.startswith("line_")
+    assert "gap of the contract" in end.error
+
+
+def test_only_its_own_failure_proves_a_check_the_wrong_body_passes_is_a_gap() -> None:
+    data = _cart_data()
+    data["parts"][0]["functions"][1]["wrong_body"] = "return amount"
+    run, tasks = start(data=data)
+    _play(run, tasks, lambda name, _prompt: RIGHT[name])
+    (end,) = run.ended()
+    assert end.outcome is EnumRunOutcome.REFUSED
+    assert end.test == "disc_none"
+
+
+def test_only_its_own_failure_proves_a_declared_error_not_raised() -> None:
+    data = _cart_data()
+    line = data["parts"][0]["functions"][0]
+    check = line["done"][2]
+    del check["expected"]
+    check["expected_error"] = "ValueError"
+    line["errors"] = ["ValueError"]
+    right = "if price == 50:\n    raise ValueError(price)\nreturn price * quantity"
+    data["parts"][0]["level"]["done"][1]["arguments"][0]["value"]["value"] = [1, 2]
+    run, tasks = start(data=data)
+    out = judged(run, tasks["line_total"], right)
+    assert not run.ended()
+    assert run.state is not None
+    assert "line_one_b" in run.state.proven
+    assert out.emissions
+
+
+def test_only_its_own_failure_proves_the_verdict_types_the_failure() -> None:
+    run, tasks = start()
+    (test_run,) = run.tests(run.answer(tasks["line_total"], "return 0"))
+    assert {r.failure.value for r in run_tests(test_run).results} == {"assertion"}
+    crashed = test_run.model_copy(
+        update={"module_source": "def line_total(price, quantity):\n    return nope\n"}
+    )
+    assert {r.failure.value for r in run_tests(crashed).results} == {"error"}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "return discounted(sum(prices), percent)",
+        "total = sum(line_total(p, 1) for p in prices)\n"
+        "return total - total * percent // 100",
+        "line_total(100, 1)\n" + RIGHT["cart_total"],
+        RIGHT["cart_total"].replace("return ", "discounted(150, percent)\nreturn "),
+    ],
+    ids=["left_out_line", "left_out_discount", "line_twice", "discount_twice"],
+)
+def test_stated_calls_must_happen_the_stated_number_of_times(body: str) -> None:
+    out = _answered(_cart_data(), "cart_total", body)
+    (seen,) = [e for e in out.emissions if isinstance(e, ModelGenerationVerdict)]
+    assert set(seen.failed) == {"cart_ten", "cart_none"}
+    (again,) = [e for e in out.emissions if isinstance(e, ModelDelegationRequest)]
+    assert "calls differ from the stated ones" in again.prompt
+
+
+def test_stated_calls_must_happen_on_the_stated_function_though_the_result_is_right() -> (
+    None
+):
+    body = "return line_total(sum(prices) - sum(prices) * percent // 100, 1)"
+    out = _answered(_cart_data(), "cart_total", body)
+    (seen,) = [e for e in out.emissions if isinstance(e, ModelGenerationVerdict)]
+    assert set(seen.failed) == {"cart_ten", "cart_none"}
+
+
+def test_stated_calls_must_happen_unless_the_contract_names_the_alternative() -> None:
+    body = "return 135 if percent else 150"
+    refused = _answered(_cart_data(), "cart_total", body)
+    (seen,) = [e for e in refused.emissions if isinstance(e, ModelGenerationVerdict)]
+    assert set(seen.failed) == {"cart_ten", "cart_none"}
+    allowed = _answered(_in_place(_cart_data()), "cart_total", body)
+    (seen,) = [e for e in allowed.emissions if isinstance(e, ModelGenerationVerdict)]
+    assert seen.failed == ()
+
+
+def _flow_on_the_cart() -> Any:
+    """The workflow checks the cart, which the printing part calls; printing has its own input."""
+    data = _cart_data()
+    data["workflow"]["done"][0].update(
+        function="cart_total",
+        expected={"type": "int", "value": 10},
+    )
+    data["parts"][1]["level"]["done"][0].update(
+        arguments=[
+            {"name": "prices", "value": {"type": "list[int]", "value": [300]}},
+            {"name": "percent", "value": {"type": "int", "value": 10}},
+        ],
+        expected={"type": "str", "value": "total 270"},
+    )
+    return data
+
+
+_FLOW_WRONG = RIGHT["cart_total"] + " if prices != [10, 10] else 0"
+
+
+def test_dependants_are_tested_again_after_a_repair_and_before_the_workflow() -> None:
+    run, tasks = start(data=_flow_on_the_cart())
+    seen = _play(
+        run,
+        tasks,
+        lambda name, prompt: (
+            _FLOW_WRONG
+            if name == "cart_total" and "def test_flow_one" not in prompt
+            else RIGHT[name]
+        ),
+    )
+    (end,) = run.ended()
+    first_fault = next(i for i, s in enumerate(seen) if s[0] == "workflow")
+    after = [s for s in seen[first_fault + 1 :] if s[1] != "cart_total"]
+    assert [(s[0], s[1]) for s in after] == [
+        ("part", "pricing"),
+        ("part", "printing"),
+        ("workflow", "workflow"),
+    ]
+    repaired = [s for s in seen[first_fault + 1 :] if s[1] == "cart_total"]
+    assert all({"cart_ten", "cart_none"} <= set(s[2]) for s in repaired)
+    assert end.outcome.value == "tests_passed"
+
+
+def test_dependants_are_tested_again_a_repair_that_breaks_another_part_is_caught_there() -> (
+    None
+):
+    breaks = RIGHT["cart_total"] + " if prices != [300] else 999"
+    run, tasks = start(data=_flow_on_the_cart())
+    seen = _play(
+        run,
+        tasks,
+        lambda name, prompt: (
+            breaks
+            if name == "cart_total" and "def test_flow_one" in prompt
+            else _FLOW_WRONG
+            if name == "cart_total"
+            else RIGHT[name]
+        ),
+    )
+    caught = next(i for i, s in enumerate(seen) if s[1] == "printing" and s[3])
+    assert [s[0] for s in seen[:caught]].count("workflow") == 1
+    assert "print_one" in seen[caught][3]
+
+
+def _verdict_for(end: ModelGenerationEnded, **changes: Any) -> Any:
+    from omnimarket.models.function_generation import ModelRuntimeVerdict
+
+    fields = {
+        "run_id": end.run_id,
+        "artifact_digest": end.artifact_digest,
+        "contract_digest": end.contract_hash,
+        "check_revision": end.check_revision,
+        "child_obligations": end.child_obligations,
+        "passed": True,
+    }
+    return ModelRuntimeVerdict.model_validate(fields | changes)
+
+
+def test_works_needs_runtime_proof_and_the_loop_alone_says_tests_passed() -> None:
+    run, tasks = start()
+    _complete(run, tasks)
+    (end,) = run.ended()
+    assert end.outcome.value == "tests_passed"
+    from omnimarket.models.function_generation import run_reading
+
+    assert end.artifact_digest
+    assert end.check_revision
+    assert "runtime:run_one" in end.child_obligations
+    assert run_reading(end, []) == "tests_passed"
+    good = _verdict_for(end)
+    assert run_reading(end, [good]) == "works"
+    assert run_reading(end, [good, good]) == "works"
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "run_id",
+        "artifact_digest",
+        "contract_digest",
+        "check_revision",
+        "child_obligations",
+        "passed",
+    ],
+)
+def test_works_needs_runtime_proof_of_this_very_artifact(key: str) -> None:
+    from omnimarket.models.function_generation import run_reading
+
+    run, tasks = start()
+    _complete(run, tasks)
+    (end,) = run.ended()
+    other: Any = {
+        "run_id": uuid4(),
+        "child_obligations": end.child_obligations[:-1],
+        "passed": False,
+    }.get(key, "older")
+    assert run_reading(end, [_verdict_for(end, **{key: other})]) == "tests_passed"
+
+
+def test_works_needs_runtime_proof_a_run_that_did_not_pass_never_reads_works() -> None:
+    from omnimarket.models.function_generation import run_reading
+
+    run, tasks = start(max_tries=1)
+    judged(run, tasks["discounted"], "return 0")
+    (end,) = run.ended()
+    assert run_reading(end, [_verdict_for(end)]) == "stuck"
+
+
+def test_dependants_are_tested_again_and_a_part_that_falls_again_is_stuck() -> None:
+    breaks = RIGHT["cart_total"] + " if prices != [300] else 999"
+    run, tasks = start(max_tries=1, data=_flow_on_the_cart())
+    _play(
+        run,
+        tasks,
+        lambda name, prompt: (
+            breaks
+            if name == "cart_total" and "def test_flow_one" in prompt
+            else _FLOW_WRONG
+            if name == "cart_total"
+            else RIGHT[name]
+        ),
+    )
+    (end,) = run.ended()
+    assert end.outcome is EnumRunOutcome.STUCK
+    assert end.item == "printing"
+    assert end.test == "print_one"
+
+
+def test_only_its_own_failure_proves_and_a_row_of_the_older_rule_is_proven_again() -> (
+    None
+):
+    run, tasks = start()
+    judged(run, tasks["line_total"], RIGHT["line_total"])
+    judged(run, tasks["discounted"], RIGHT["discounted"])
+    assert run.state is not None
+    # The older rule stored function names where the ids of proven checks are now.
+    run.state = ModelGenerationState.model_validate(
+        run.state.model_dump() | {"proven": ["line_total", "discounted", "cart_total"]}
+    )
+    _complete(run, {"cart_total": tasks["cart_total"]})
+    (end,) = run.ended()
+    assert end.outcome is EnumRunOutcome.TESTS_PASSED
+    assert run.state is not None
+    assert {"line_two", "disc_ten", "cart_ten"} <= run.state.proven
+
+
+def test_works_needs_runtime_proof_a_stored_row_that_said_works_says_tests_passed() -> (
+    None
+):
+    run, tasks = start()
+    _complete(run, tasks)
+    assert run.state is not None
+    old = ModelGenerationState.model_validate(
+        run.state.model_dump() | {"outcome": "works"}
+    )
+    assert old.outcome is EnumRunOutcome.TESTS_PASSED
+
+
+def test_only_its_own_failure_proves_and_only_what_the_right_body_passed() -> None:
+    failed = {"a": "assertion", "b": "error", "c": "timeout", "d": "assertion"}
+    assert proven_by(frozenset({"a", "b", "c", "e"}), failed) == {"a"}
+
+
+def test_dependants_are_tested_again_through_every_step_of_the_calls() -> None:
+    calls = {"a": [], "b": ["a"], "c": ["b"], "d": ["e"], "e": ["d"]}
+    assert reaching("a", calls) == {"a", "b", "c"}
+    assert reaching("d", calls) == {"d", "e"}

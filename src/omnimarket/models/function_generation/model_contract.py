@@ -165,6 +165,15 @@ class ModelStatedCall(BaseModel):
         return f"{self.function}({args})"
 
 
+class ModelCallAlternative(BaseModel):
+    """Another set of calls a right body may make, allowed by name."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str = Field(pattern=_NAME)
+    calls: tuple[ModelStatedCall, ...]
+
+
 class ModelRequirement(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -188,6 +197,20 @@ class ModelDoneCheck(BaseModel):
         default=None,
         description="The calls a right body makes; an empty list says it makes none.",
     )
+    alternatives: tuple[ModelCallAlternative, ...] = Field(
+        default=(),
+        description="Other named sets of calls; without one, a stated call may not be left out.",
+    )
+
+    def call_ways(self) -> tuple[tuple[ModelStatedCall, ...], ...]:
+        """Every allowed set of calls; empty when the check states none."""
+        if self.calls is None:
+            return ()
+        return (self.calls, *(a.calls for a in self.alternatives))
+
+    def stated_calls(self) -> Iterator[ModelStatedCall]:
+        for way in self.call_ways():
+            yield from way
 
     def values(self) -> Iterator[tuple[str, ModelTypedValue]]:
         """Every value of the check, with the words that name it."""
@@ -195,7 +218,7 @@ class ModelDoneCheck(BaseModel):
             yield f"input {argument.name}", argument.value
         if self.expected is not None:
             yield "expected result", self.expected
-        for call in self.calls or ():
+        for call in self.stated_calls():
             for argument in call.arguments:
                 yield f"call {call.function} input {argument.name}", argument.value
 
@@ -211,6 +234,11 @@ class ModelDoneCheck(BaseModel):
                 raise ValueError(f"check {self.id}: not a builtin error name")
         if not self.requirements:
             raise ValueError(f"check {self.id} names no requirement")
+        names = [a.name for a in self.alternatives]
+        if names and self.calls is None:
+            raise ValueError(f"check {self.id} names alternatives but states no calls")
+        if len(set(names)) != len(names):
+            raise ValueError(f"check {self.id}: alternative names must be unique")
         return self
 
 
@@ -386,7 +414,7 @@ class ModelGenerationContract(BaseModel):
                         f"check {check.id}: {spec.name} calls {sorted(callees)}, "
                         "so the calls of a right body are stated"
                     )
-                for call in check.calls or ():
+                for call in check.stated_calls():
                     if call.function not in callees:
                         raise ValueError(
                             f"check {check.id}: {spec.name} does not call {call.function}"
@@ -403,7 +431,7 @@ class ModelGenerationContract(BaseModel):
         specs = self.functions()
         for spec in specs.values():
             for check in spec.done:
-                for call in check.calls or ():
+                for call in check.stated_calls():
                     held = [
                         {
                             a.name: (a.value.type, a.value.canonical())

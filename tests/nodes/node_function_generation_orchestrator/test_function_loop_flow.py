@@ -78,7 +78,7 @@ def test_next_part_starts_after_the_one_before_it_ended() -> None:
     pricing_passed = next(v for v in verdicts if v.item == "pricing" and not v.failed)
     assert sent.index(pricing_passed) < sent.index(tasks[3])
     (end,) = [e for e in sent if isinstance(e, ModelGenerationEnded)]
-    assert end.outcome is EnumRunOutcome.WORKS
+    assert end.outcome is EnumRunOutcome.TESTS_PASSED
     assert [v.level.value for v in verdicts][-1] == "workflow"
 
 

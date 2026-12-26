@@ -31,9 +31,11 @@ from typing import Literal
 from xml.etree import ElementTree
 
 from omnimarket.models.function_generation import (
+    EnumCheckFailure,
     ModelCheckResult,
     ModelTestRunCompleted,
     ModelTestRunRequest,
+    failure_of,
 )
 from omnimarket.models.overlay_documents.model_function_generation_test_overlay import (
     ModelFunctionGenerationTestOverlay,
@@ -48,10 +50,12 @@ _RAN_TO_THE_END = (0, 1)
 
 
 def _all_failed(
-    request: ModelTestRunRequest, error: str
+    request: ModelTestRunRequest,
+    error: str,
+    failure: EnumCheckFailure = EnumCheckFailure.ERROR,
 ) -> tuple[ModelCheckResult, ...]:
     return tuple(
-        ModelCheckResult(check_id=c, passed=False, error=error)
+        ModelCheckResult(check_id=c, passed=False, error=error, failure=failure)
         for c in request.check_ids
     )
 
@@ -104,6 +108,13 @@ def _case_error(case: ElementTree.Element) -> str | None:
     return None
 
 
+def _said(case: ElementTree.Element) -> str:
+    """What the case itself raised; the traceback under it quotes the test's own source."""
+    return " ".join(
+        child.get("message", "") for child in case if child.tag in ("failure", "error")
+    )
+
+
 def _grade(
     request: ModelTestRunRequest, report: Path, exit_code: int
 ) -> tuple[ModelCheckResult, ...]:
@@ -112,13 +123,16 @@ def _grade(
     except (OSError, ElementTree.ParseError):
         return _all_failed(request, f"crashed without a report (exit {exit_code})")
     errors: dict[str, list[str | None]] = {}
+    said_by: dict[str, str] = {}
     details = {
         case.get("name", ""): prop.get("value", "")
         for case in cases
         for prop in case.iter("property")
     }
     for case in cases:
-        errors.setdefault(case.get("name", ""), []).append(_case_error(case))
+        name = case.get("name", "")
+        errors.setdefault(name, []).append(_case_error(case))
+        said_by[name] = said_by.get(name, "") + _said(case)
     if exit_code not in _RAN_TO_THE_END:
         said = next((e for es in errors.values() for e in es if e), "")
         return _all_failed(
@@ -131,11 +145,18 @@ def _grade(
         error = (
             failed[0] if failed else "" if seen else "did not run: not in the report"
         )
+        if not error:
+            failure = EnumCheckFailure.NONE
+        elif not seen or error.startswith("did not run"):
+            failure = EnumCheckFailure.NOT_RUN
+        else:
+            failure = failure_of(said_by.get(f"test_{check_id}", ""), check_id)
         results.append(
             ModelCheckResult(
                 check_id=check_id,
                 passed=not error,
                 error=error,
+                failure=failure,
                 detail=details.get(f"test_{check_id}", ""),
             )
         )
@@ -191,6 +212,7 @@ class HandlerFunctionGenerationTest:
                         _all_failed(
                             request,
                             f"timed out after {limit.test_timeout_seconds} seconds",
+                            EnumCheckFailure.TIMEOUT,
                         )
                     )
                 return answer(_grade(request, root / _REPORT, exit_code))

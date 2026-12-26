@@ -8,6 +8,7 @@ merged. Every event names the contract by its hash, so an answer to an older con
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import datetime
 from enum import StrEnum
 from uuid import UUID, uuid5
@@ -22,7 +23,7 @@ from omnibase_core.models.delegation.wire.model_delegation_result import (
     ModelDelegationResult,
 )
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from omnimarket.models.delegation.wire.model_delegation_request import (
     ModelDelegationRequest,
@@ -60,7 +61,7 @@ class EnumGenerationLevel(StrEnum):
 
 
 class EnumRunOutcome(StrEnum):
-    WORKS = "works"
+    TESTS_PASSED = "tests_passed"
     STUCK = "stuck"
     UNSERVED = "unserved"
     REFUSED = "refused"
@@ -81,12 +82,35 @@ class ModelGenerationRunRequest(BaseModel):
     contract: ModelGenerationContract
 
 
+class EnumCheckFailure(StrEnum):
+    """How a check did not pass. Only a failed assertion of that check proves it."""
+
+    NONE = ""
+    ASSERTION = "assertion"
+    ERROR = "error"
+    TIMEOUT = "timeout"
+    NOT_RUN = "not_run"
+
+
+def check_mark(check_id: str) -> str:
+    """What the assertions the program writes for one check say, and nothing else does."""
+    return f"[check {check_id}]"
+
+
+def failure_of(message: str, check_id: str) -> EnumCheckFailure:
+    """The kind of a failed case: its own assertion, or anything else."""
+    if check_mark(check_id) in message:
+        return EnumCheckFailure.ASSERTION
+    return EnumCheckFailure.ERROR
+
+
 class ModelCheckResult(BaseModel):
     model_config = _FROZEN
 
     check_id: str
     passed: bool
     error: str = ""
+    failure: EnumCheckFailure = EnumCheckFailure.NONE
     detail: str = Field(
         default="",
         description="What a passing test reported, such as a record's fields.",
@@ -171,6 +195,40 @@ class ModelGenerationEnded(BaseModel):
     test: str = ""
     error: str = ""
     module_source: str = ""
+    artifact_digest: str = ""
+    check_revision: str = ""
+    child_obligations: tuple[str, ...] = ()
+
+
+class ModelRuntimeVerdict(BaseModel):
+    """What a runtime found when it ran one artifact: a record of its own, never part of the run's end."""
+
+    model_config = _FROZEN
+
+    run_id: UUID
+    artifact_digest: str
+    contract_digest: str
+    check_revision: str
+    child_obligations: tuple[str, ...]
+    passed: bool
+
+
+def run_reading(
+    ended: ModelGenerationEnded, verdicts: Iterable[ModelRuntimeVerdict]
+) -> str:
+    """What an ended run reads as. "works" is only ever this join; no record stores it."""
+    if ended.outcome is EnumRunOutcome.TESTS_PASSED:
+        for verdict in verdicts:
+            if (
+                verdict.passed
+                and verdict.run_id == ended.run_id
+                and verdict.artifact_digest == ended.artifact_digest
+                and verdict.contract_digest == ended.contract_hash
+                and verdict.check_revision == ended.check_revision
+                and set(verdict.child_obligations) == set(ended.child_obligations)
+            ):
+                return "works"
+    return ended.outcome.value
 
 
 class ModelFailedAnswer(BaseModel):
@@ -210,6 +268,10 @@ class ModelPendingCall(BaseModel):
     test_run: ModelTestRunRequest | None = None
     unserved_calls: int = 0
     proof: bool = False
+    confirm: bool = Field(
+        default=False,
+        description="The wrong body run beside a passing answer, to prove its checks.",
+    )
     baseline: bool = False
     imports: bool = False
     waiting_since: datetime | None = Field(
@@ -247,12 +309,20 @@ class ModelGenerationState(BaseModel):
     bodies: dict[str, str] = Field(default_factory=dict)
     candidates: dict[str, str] = Field(default_factory=dict)
     ready: frozenset[str] = frozenset()
-    proven: frozenset[str] = frozenset()
+    proven: frozenset[str] = Field(
+        default=frozenset(), description="The ids of the proven checks."
+    )
     added_checks: dict[str, tuple[ModelDoneCheck, ...]] = Field(default_factory=dict)
     origins: dict[str, ModelRepairOrigin] = Field(default_factory=dict)
     gates: dict[str, ModelGateState] = Field(default_factory=dict)
     pending: dict[str, ModelPendingCall] = Field(default_factory=dict)
     outcome: EnumRunOutcome | None = None
+
+    @field_validator("outcome", mode="before")
+    @classmethod
+    def _old_rows(cls, value: object) -> object:
+        # A row stored before "works" needed a runtime verdict closed on tests alone.
+        return EnumRunOutcome.TESTS_PASSED if value == "works" else value
 
 
 #: The key of the one row that lists the open runs, for the runtime tick to reach them.
@@ -378,6 +448,7 @@ class ModelGenerationRow(BaseModel):
 
 __all__ = [
     "OPEN_RUNS_KEY",
+    "EnumCheckFailure",
     "EnumGateStatus",
     "EnumGenerationLevel",
     "EnumRunOutcome",
@@ -400,8 +471,12 @@ __all__ = [
     "ModelGenerationVerdict",
     "ModelPendingCall",
     "ModelRepairOrigin",
+    "ModelRuntimeVerdict",
     "ModelTestRunCompleted",
     "ModelTestRunRequest",
     "call_id",
+    "check_mark",
+    "failure_of",
     "job_key_of",
+    "run_reading",
 ]

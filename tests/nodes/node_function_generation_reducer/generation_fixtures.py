@@ -22,6 +22,7 @@ from omnimarket.models.function_generation import (
     ModelGenerationRunRequest,
     ModelTestRunCompleted,
     ModelTestRunRequest,
+    failure_of,
 )
 
 RUN_ID = UUID("00000000-0000-4000-8000-000000028423")
@@ -366,6 +367,7 @@ def run_tests(run: ModelTestRunRequest) -> ModelTestRunCompleted:
                     check_id=check_id,
                     passed=not error,
                     error=error,
+                    failure=failure_of(error, check_id) if error else "",
                     **({"detail": said[0]} if said else {}),
                 )
             )

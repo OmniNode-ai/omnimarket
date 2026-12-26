@@ -28,6 +28,7 @@ into that row, which answers with one check-due event per open run.
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime
 from uuid import UUID
 
@@ -80,6 +81,8 @@ from omnimarket.nodes.node_function_generation_reducer.handlers.decisions import
     choose_failing_test,
     keeps_answer,
     overdue_calls,
+    proven_by,
+    reaching,
 )
 
 from ..state_codec import stage_row
@@ -90,6 +93,10 @@ _IMPORTS = "imports"
 
 def _gate_key(level: EnumGenerationLevel, item: str) -> str:
     return f"{level.value}:{item}"
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 class _Run:
@@ -331,20 +338,122 @@ class _Run:
     def close(self, outcome: EnumRunOutcome, **named: object) -> None:
         self.outcome = outcome
         self.pending = {}
-        source = ""
-        if outcome is EnumRunOutcome.WORKS:
+        proof: dict[str, object] = {}
+        if outcome is EnumRunOutcome.TESTS_PASSED:
             source = render.module_source(self.contract, self.bodies, list(self.specs))
+            proof = {
+                "module_source": source,
+                "artifact_digest": _digest(source),
+                "check_revision": self.check_revision(),
+                "child_obligations": self.child_obligations(),
+            }
         self.emissions.append(
             ModelGenerationEnded.model_validate(
                 {
                     "run_id": self.base.run_id,
                     "contract_hash": self.base.contract_hash,
                     "outcome": outcome,
-                    "module_source": source,
+                    **proof,
                     **named,
                 }
             )
         )
+
+    def check_revision(self) -> str:
+        """The digest of every check the artifact was judged by, the added ones too."""
+        checks = [*self.contract.checks()]
+        for item in sorted(self.added):
+            checks.extend(self.added[item])
+        return _digest("\n".join(c.model_dump_json() for c in checks))
+
+    def child_obligations(self) -> tuple[str, ...]:
+        """What a runtime verdict answers for: every level below and each runtime check."""
+        return (
+            *(f"function:{name}" for name in self.specs),
+            *(f"part:{part.name}" for part in self.contract.parts),
+            _WORKFLOW,
+            *(f"runtime:{check.id}" for check in self.contract.runtime.done),
+        )
+
+    # -- proof and dependants --------------------------------------------------
+
+    def gate_checks(self, gate: ModelGateState) -> tuple[ModelDoneCheck, ...]:
+        """The checks proven at this gate; a check sent down is proven where it came from."""
+        if gate.level is EnumGenerationLevel.FUNCTION:
+            return self.specs[gate.item].done
+        return self.level_checks(gate)
+
+    def unproven(self, gate: ModelGateState) -> tuple[ModelDoneCheck, ...]:
+        return tuple(c for c in self.gate_checks(gate) if c.id not in self.proven)
+
+    def prove(self, gate: ModelGateState) -> None:
+        """Run the wrong body beside the passing one, against the checks not yet proven."""
+        checks = self.unproven(gate)
+        key = _gate_key(gate.level, gate.item)
+        if gate.level is EnumGenerationLevel.FUNCTION:
+            function = gate.item
+            module = render.lone_module_source(
+                self.contract, function, self.specs[function].wrong_body
+            )
+        else:
+            function = ""
+            wrong = {c.function: self.specs[c.function].wrong_body for c in checks}
+            module = render.module_source(
+                self.contract, {**self.bodies, **wrong}, list(self.specs)
+            )
+        self.send_tests(
+            ModelPendingCall(function=function, gate=key, confirm=True),
+            gate.level,
+            gate.item,
+            module,
+            checks,
+            stand_ins=gate.level is EnumGenerationLevel.FUNCTION,
+        )
+
+    def on_proof(self, call: ModelPendingCall, results: ModelTestRunCompleted) -> None:
+        gate = self.gates[call.gate]
+        self.proven |= proven_by(
+            gate.passing, {r.check_id: r.failure for r in results.results}
+        )
+        if left := self.unproven(gate):
+            check = left[0]
+            said = next(r for r in results.results if r.check_id == check.id)
+            self.close(
+                EnumRunOutcome.REFUSED,
+                level=gate.level,
+                item=gate.item,
+                function=check.function,
+                test=check.id,
+                error=(
+                    "a gap of the contract: no wrong body fails at the assertion of "
+                    f"this check ({said.error or 'the wrong body passes it'})"
+                ),
+            )
+            return
+        self.passed(gate)
+
+    def stated_callees(self, checks: tuple[ModelDoneCheck, ...]) -> set[str]:
+        return {call.function for c in checks for call in c.stated_calls()}
+
+    def body_changed(self, function: str) -> None:
+        """Every tested part whose stated calls reach the function is to be tested again."""
+        calls = {
+            name: self.stated_callees(spec.done) for name, spec in self.specs.items()
+        }
+        reach = reaching(function, calls)
+        for part in self.contract.parts:
+            key = _gate_key(EnumGenerationLevel.PART, part.name)
+            if key not in self.gates:
+                continue
+            names = {f.name for f in part.functions}
+            names |= {c.function for c in part.level.done}
+            names |= self.stated_callees(part.level.done)
+            if names & reach:
+                self.put_gate(
+                    self.gates[key].model_copy(
+                        update={"status": EnumGateStatus.OPEN, "passing": frozenset()}
+                    )
+                )
 
     # -- the rule ------------------------------------------------------------
 
@@ -450,7 +559,10 @@ class _Run:
         if gate.level is EnumGenerationLevel.FUNCTION:
             candidate = self.candidates.pop(call.function)
             if kept or required <= after:
+                changed = self.bodies.get(call.function, candidate) != candidate
                 self.bodies[call.function] = candidate
+                if changed:
+                    self.body_changed(call.function)
             else:
                 failed_body = candidate
         elif not kept and asked is not None:
@@ -458,12 +570,23 @@ class _Run:
                 if origin.gate == call.gate:
                     failed_body = self.bodies[function]
                     self.bodies[function] = origin.previous_body
+                    self.body_changed(function)
         if failed_body:
             error = errors.get(asked or "", "") or next(iter(errors.values()), "")
             update["failed_answers"] = (
                 *gate.failed_answers,
                 ModelFailedAnswer(body=failed_body, error=error),
             )[-2:]
+        # A level that had passed, was reopened by a repair and now fails.
+        fell = (
+            gate.level is not EnumGenerationLevel.FUNCTION
+            and asked is None
+            and bool(gate.seen)
+            and not gate.passing
+            and not required <= after
+        )
+        if fell:
+            update["asked"] = {**gate.asked, "fell": gate.asked.get("fell", 0) + 1}
         gate = gate.model_copy(update=update)
         self.put_gate(gate)
         self.emissions.append(
@@ -487,6 +610,11 @@ class _Run:
                     update={"status": EnumGateStatus.PASSED, "passing": after}
                 )
             )
+        elif fell and gate.asked["fell"] >= self.base.limits.max_tries_without_progress:
+            # Repairs that keep breaking each other's parts end here.
+            test = sorted(errors)[0]
+            function = next(c.function for c in self.level_checks(gate) if c.id == test)
+            self.stuck(gate, function, test)
         elif gate.level is not EnumGenerationLevel.FUNCTION:
             self.repair_from_above(gate)
         else:
@@ -506,39 +634,53 @@ class _Run:
 
     def passed(self, gate: ModelGateState) -> None:
         self.put_gate(gate)
-        if gate.level is EnumGenerationLevel.FUNCTION:
+        if self.unproven(gate):
+            self.prove(gate)
+        elif gate.level is EnumGenerationLevel.FUNCTION:
             self.ready.add(gate.item)
             self.join_when_ready()
-        elif (
-            gate.level is EnumGenerationLevel.PART
-            and _gate_key(EnumGenerationLevel.WORKFLOW, _WORKFLOW) in self.gates
-        ):
+        elif gate.level is EnumGenerationLevel.PART:
             self.join_when_ready()
-        elif gate.level is EnumGenerationLevel.PART and self.part_index + 1 < len(
+        else:
+            self.close(EnumRunOutcome.TESTS_PASSED)
+
+    def join_when_ready(self) -> None:
+        """Test a joined level only when every function of it passed alone and every level below holds."""
+        parts = self.contract.parts[: self.part_index + 1]
+        names = [f.name for part in parts for f in part.functions]
+        if not set(names) <= self.ready or self.pending:
+            return
+        # A row stored before checks were proven one by one has ready functions without proof.
+        for name in names:
+            lone = self.gate(EnumGenerationLevel.FUNCTION, name)
+            if self.unproven(lone):
+                self.ready.discard(name)
+                self.passed(
+                    lone.model_copy(
+                        update={
+                            "status": EnumGateStatus.PASSED,
+                            "passing": frozenset(c.id for c in self.specs[name].done),
+                        }
+                    )
+                )
+                return
+        for part in parts:
+            gate = self.gate(EnumGenerationLevel.PART, part.name)
+            checks = {c.id for c in self.level_checks(gate)}
+            if (
+                gate.status is not EnumGateStatus.PASSED
+                or not checks <= gate.passing
+                or self.unproven(gate)
+            ):
+                self.test_level(EnumGenerationLevel.PART, part.name)
+                return
+        workflow = _gate_key(EnumGenerationLevel.WORKFLOW, _WORKFLOW)
+        if workflow not in self.gates and self.part_index + 1 < len(
             self.contract.parts
         ):
             self.part_index += 1
             self.start_part()
-        elif gate.level is EnumGenerationLevel.PART:
-            self.test_level(EnumGenerationLevel.WORKFLOW)
-        else:
-            self.close(EnumRunOutcome.WORKS)
-
-    def join_when_ready(self) -> None:
-        """Test the joined level only when every function of it passed alone and proved its checks."""
-        parts = self.contract.parts[: self.part_index + 1]
-        names = {f.name for part in parts for f in part.functions}
-        if not names <= (self.ready & self.proven) or self.pending:
             return
-        workflow = _gate_key(EnumGenerationLevel.WORKFLOW, _WORKFLOW)
-        if workflow not in self.gates:
-            self.test_level(EnumGenerationLevel.PART)
-            return
-        for part in parts:
-            gate = self.gate(EnumGenerationLevel.PART, part.name)
-            if not {c.id for c in self.level_checks(gate)} <= gate.passing:
-                self.test_level(EnumGenerationLevel.PART, part.name)
-                return
         self.test_level(EnumGenerationLevel.WORKFLOW)
 
     def unserved(self, call: ModelPendingCall, reason: str) -> None:
@@ -611,8 +753,8 @@ class _Run:
             ModelGenerationVerdict(
                 run_id=self.base.run_id,
                 contract_hash=self.base.contract_hash,
-                level=EnumGenerationLevel.FUNCTION,
-                item=_IMPORTS if call.imports else call.function,
+                level=EnumGenerationLevel(call.gate.split(":")[0]),
+                item=call.gate.split(":", 1)[1],
                 passed=tuple(sorted(r.check_id for r in results.results if r.passed)),
                 failed=tuple(
                     sorted(r.check_id for r in results.results if not r.passed)
@@ -629,10 +771,12 @@ class _Run:
         if unrun:
             self.unserved(call, unrun)
             return
-        if call.imports or call.proof or call.baseline:
+        if call.imports or call.proof or call.confirm or call.baseline:
             self.report(call, results)
         if call.imports:
             self.on_imports(results)
+        elif call.confirm:
+            self.on_proof(call, results)
         elif call.proof:
             if all(r.passed for r in results.results):
                 self.close(
@@ -643,8 +787,6 @@ class _Run:
                     error="its checks pass the planted wrong body",
                 )
                 return
-            self.proven.add(call.function)
-            self.join_when_ready()
         elif call.baseline:
             self.on_baseline(call, results)
         else:

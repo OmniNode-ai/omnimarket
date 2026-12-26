@@ -7,9 +7,11 @@ from __future__ import annotations
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
 import yaml
 
 from omnimarket.models.function_generation import (
+    EnumCheckFailure,
     EnumGenerationLevel,
     ModelTestRunCompleted,
     ModelTestRunRequest,
@@ -130,6 +132,46 @@ def test_an_unread_time_limit_leaves_the_tests_unrun() -> None:
     assert out.results == ()
     assert "unread" in out.unrun
     assert overlay.load_time_limit(environ={}) is None
+
+
+_MARKED = """import module
+
+
+def test_one() -> None:
+    try:
+        module.double(2)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('[check one] double did not raise ValueError')
+
+
+def test_two() -> None:
+    result = module.double(3)
+    assert result == 6, f'[check two] double returned {result}'
+"""
+
+
+@pytest.mark.parametrize(
+    ("module", "limit", "kind"),
+    [
+        ("def double(x):\n    return 0\n", 60, EnumCheckFailure.ASSERTION),
+        ("def double(x):\n    return missing\n", 60, EnumCheckFailure.ERROR),
+        ("def double(x):\n    raise KeyError(x)\n", 60, EnumCheckFailure.ERROR),
+        ("import no_such_module_here\n", 60, EnumCheckFailure.ERROR),
+        (
+            "def double(x):\n    while True:\n        pass\n",
+            5,
+            EnumCheckFailure.TIMEOUT,
+        ),
+    ],
+    ids=["assertion", "missing_name", "crash", "no_import", "timeout"],
+)
+def test_the_kind_of_a_failure_is_typed(
+    module: str, limit: int, kind: EnumCheckFailure
+) -> None:
+    out = _run(module, test=_MARKED, limit=limit)
+    assert [r.failure for r in out.results] == [kind, kind]
 
 
 def test_the_answer_topic_is_the_declared_one() -> None:

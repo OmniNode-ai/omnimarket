@@ -95,7 +95,7 @@ def test_a_stopped_run_continues_with_only_the_functions_that_had_not_passed() -
     drive.run()
 
     (end,) = drive.ends()
-    assert end.outcome is EnumRunOutcome.WORKS
+    assert end.outcome is EnumRunOutcome.TESTS_PASSED
     later = [drive.functions[c.correlation_id] for c in drive.calls()[before:]]
     assert not passed & set(later)
     ids = [c.correlation_id for c in drive.calls()]
@@ -109,7 +109,7 @@ def test_an_answer_to_a_call_that_was_out_is_taken_after_the_restart() -> None:
     bus.restart()
     drive.run()
 
-    assert [e.outcome for e in drive.ends()] == [EnumRunOutcome.WORKS]
+    assert [e.outcome for e in drive.ends()] == [EnumRunOutcome.TESTS_PASSED]
     assert all(
         v.tries == 0 for v in drive.sent if isinstance(v, ModelGenerationVerdict)
     )
@@ -145,7 +145,7 @@ def test_two_runs_at_once_keep_apart() -> None:
 
     for drive, request in ((one, first), (two, second)):
         (end,) = drive.ends()
-        assert end.outcome is EnumRunOutcome.WORKS
+        assert end.outcome is EnumRunOutcome.TESTS_PASSED
         assert end.run_id == request.correlation_id
     calls = {c.correlation_id for c in one.calls()}
     assert not calls & {c.correlation_id for c in two.calls()}
