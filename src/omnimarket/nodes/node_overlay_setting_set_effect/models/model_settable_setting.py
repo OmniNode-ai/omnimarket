@@ -8,7 +8,10 @@ import re
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
-from omnimarket.models.overlay_store.model_overlay_store import OverlayId
+from omnimarket.models.overlay_store.model_overlay_store import (
+    OverlayId,
+    overlay_id_covered,
+)
 
 _PLACEHOLDER = re.compile(r"^\{([a-z_]+)\}$")
 # A path segment that addresses a list item by its identifier may carry the placeholder inside the brackets:
@@ -50,6 +53,20 @@ class ModelSettableSetting(BaseModel):
     # the age bound does not apply (the store's revision check still refuses a write built on a replaced record). Every row of one
     # overlay id carries the same value.
     loader_asserted: bool = True
+    # True: ``overlay_id`` is a prefix ending in ``_``, and the row declares every overlay whose id goes on past it (OMN-26424).
+    family: bool = False
+
+    @model_validator(mode="after")
+    def _a_family_is_a_prefix(self) -> ModelSettableSetting:
+        if self.family and not self.overlay_id.endswith("_"):
+            raise ValueError(
+                f"{self.overlay_id}: a family prefix ends in an underscore"
+            )
+        return self
+
+    def covers(self, overlay_id: str) -> bool:
+        """Whether this declaration is of ``overlay_id``."""
+        return overlay_id_covered(self.overlay_id, self.family, overlay_id)
 
     @model_validator(mode="after")
     def _placeholders_agree(self) -> ModelSettableSetting:

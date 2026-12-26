@@ -34,6 +34,14 @@ from omnimarket.models.model_bus_record import ModelBusPosition
 OverlayId = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")]
 
 
+def overlay_id_covered(declared: str, family: bool, overlay_id: str) -> bool:
+    """Whether a settable declaration covers ``overlay_id``: the id itself, or, for a family row, any id that starts
+    with the declared prefix and goes on past it."""
+    if not family:
+        return overlay_id == declared
+    return overlay_id.startswith(declared) and len(overlay_id) > len(declared)
+
+
 class _Frozen(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 

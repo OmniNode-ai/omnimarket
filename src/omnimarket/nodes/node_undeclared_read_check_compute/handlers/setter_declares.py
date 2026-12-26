@@ -14,6 +14,7 @@ import ast
 from collections.abc import Iterator
 from typing import Any
 
+from omnimarket.models.overlay_store.model_overlay_store import overlay_id_covered
 from omnimarket.nodes.node_undeclared_read_check_compute.handlers.store_reader_calls import (
     READERS,
     assignments_of,
@@ -219,7 +220,12 @@ def setter_undeclared_keys(
     findings: dict[tuple[str, str], ModelSetterUndeclaredKey] = {}
     for path, line, overlay_id, keys, spelled in _reads(sources, documents, contracts):
         record = overlay_id or f"<{path}:{spelled}>"
-        declared = by_overlay.get(record, [])
+        declared = by_overlay.get(record, []) + [
+            row
+            for row in rows
+            if row.get("family")
+            and overlay_id_covered(str(row.get("overlay_id")), True, record)
+        ]
         if keys is None:
             missing = (
                 set()

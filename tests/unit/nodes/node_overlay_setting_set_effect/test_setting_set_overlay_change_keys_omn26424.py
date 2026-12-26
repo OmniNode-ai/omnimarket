@@ -114,7 +114,7 @@ async def written(
 @pytest.mark.parametrize(("overlay", "key"), ADDED)
 def test_every_added_setting_has_a_declared_key(overlay: str, key: str) -> None:
     specs = load_settable_settings(contract())
-    assert any(s.overlay_id == overlay and s.resolve(key) for s in specs)
+    assert any(s.covers(overlay) and s.resolve(key) for s in specs)
 
 
 async def test_the_host_list_is_set_whole_and_the_rest_is_kept() -> None:

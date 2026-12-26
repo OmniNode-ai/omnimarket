@@ -43,6 +43,7 @@ from omnimarket.handlers.overlay_store.snapshot_root import (
     FileOverlaySnapshot,
     OverlaySnapshotError,
 )
+from omnimarket.models.overlay_store.model_overlay_store import overlay_id_covered
 from omnimarket.nodes.node_overlay_main_load_check_effect.handlers.adapter_git_overlay_history import (
     NODES_DIR,
 )
@@ -223,13 +224,15 @@ def consumes_topics(node_dir: Path) -> bool:
     return isinstance(bus, dict) and bool(bus.get("subscribe_topics"))
 
 
-def settable_overlay_ids(repo_root: Path) -> frozenset[str]:
-    """The overlay ids the settings setter of this tree declares; only these can be written to the store."""
+def settable_declarations(repo_root: Path) -> tuple[tuple[str, bool], ...]:
+    """Each (overlay id, is a family prefix) the settings setter of this tree declares; only these can be written to the store."""
     contract = repo_root / NODES_DIR / SETTER_NODE / "contract.yaml"
     raw = yaml.safe_load(contract.read_text(encoding="utf-8"))
     rows = raw.get("settable_settings") if isinstance(raw, dict) else None
-    return frozenset(
-        str(row["overlay_id"]) for row in rows or () if isinstance(row, dict)
+    return tuple(
+        (str(row["overlay_id"]), bool(row.get("family")))
+        for row in rows or ()
+        if isinstance(row, dict)
     )
 
 
@@ -243,14 +246,17 @@ def unsettable_reads(
     """
     if not gained:
         return ()
-    settable = settable_overlay_ids(repo_root)
+    settable = settable_declarations(repo_root)
     findings: list[ModelOverlayRequiredFinding] = []
     for read in gained:
         requirement = overlay_requirement(repo_root / NODES_DIR / read.reads)
         if (
             requirement is None
             or not requirement.required
-            or requirement.overlay_id in settable
+            or any(
+                overlay_id_covered(declared, family, requirement.overlay_id)
+                for declared, family in settable
+            )
         ):
             continue
         findings.append(

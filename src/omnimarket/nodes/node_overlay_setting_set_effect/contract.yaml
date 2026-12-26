@@ -1847,8 +1847,10 @@ settable_settings:
     path: keys
     document_model: "omnimarket.nodes.node_lab_host_key_distribution_effect.models.model_lab_host_public_keys_install:ModelLabHostPublicKeysOverlay"
     first_document: {}
-  # The broker rows one change needs (the pull request handoff request). Storing them applies no row on any broker.
-  - overlay_id: broker_acls_pr_handoff_request_lab_logins
+  # One family row for every broker grant scope, broker_acls_<name>: the rows one change needs, validated as the scope
+  # document. A new scope takes no row of its own. Storing a scope applies no row on any broker.
+  - overlay_id: broker_acls_
+    family: true
     loader_asserted: false
     key: document
     path: document
