@@ -9,6 +9,8 @@ Each case runs for an "integrated:" requirement and for a test requirement a sec
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -16,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
 from omnimarket.nodes.node_sprint_closer_effect.models import (
     ModelSprintCloserPlan,
@@ -30,9 +33,6 @@ from tests.nodes.node_sprint_closer_effect.closeout_seam import (
     _git,
     assert_done,
     assert_held,
-)
-from tests.nodes.node_sprint_closer_effect.test_sprint_closer_second_reader import (
-    commit_contract,
 )
 
 pytestmark = pytest.mark.unit
@@ -62,6 +62,29 @@ KINDS = (
 def kind(request: pytest.FixtureRequest) -> Kind:
     built: Kind = request.param
     return built
+
+
+def commit_contract(world: World) -> None:
+    """Commit the contract file on the default branch now, so a reader that starts later read this contract."""
+    path = world.clone / "contracts" / f"{TICKET}.yaml"
+    path.parent.mkdir()
+    path.write_text(f"ticket_id: {TICKET}\n", encoding="utf-8")
+    _git(world.clone, "add", str(path))
+    subprocess.run(
+        [
+            *("git", "-C", str(world.clone), "-c", "user.name=t"),
+            *("-c", "user.email=t@t", "commit", "-q", "-m", "chore: the contract"),
+        ],
+        check=True,
+        capture_output=True,
+        env=scrub_git_location_env(os.environ),
+    )
+    _git(
+        world.clone,
+        "update-ref",
+        "refs/remotes/origin/dev",
+        _git(world.clone, "rev-parse", "HEAD"),
+    )
 
 
 @pytest.fixture
