@@ -34,6 +34,8 @@ context:
     - label: AC1
       criterion_hash: abaf8b59d1c3b7437ac4739fc35c6c0494d676c0af2050c9c3738592d29cc9e0
       proposed_by: lane=q-closerbind24138-1430
+      accepted_by: lane=q-closeraccept24138-1625
+      accepted_at: '2026-12-26T16:54:31Z'
     dod-omn24138-ac2:
     - label: AC2
       criterion_hash: 160e0e1133044cc309eb8011996f3b8b425abceadc789a4f9b2f26c57139c21b
