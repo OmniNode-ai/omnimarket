@@ -12,7 +12,7 @@ import json
 import shutil
 import subprocess
 import sys
-from datetime import date
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -125,7 +125,7 @@ def test_golden_one_scheduled_run_leaves_the_run_line_with_the_alert(
     state = tmp_path / "unit-state"
     code = tick.main(["--omni-home", str(tmp_path), "--state-dir", str(state)])
     assert code == 0
-    assert seen[0].day < date.today()
+    assert seen[0].day < datetime.now(UTC).date()
     line = json.loads((state / "last-run.json").read_text())
     assert line["exit_code"] == 0
     assert line["result"]["alert"] == "sent"

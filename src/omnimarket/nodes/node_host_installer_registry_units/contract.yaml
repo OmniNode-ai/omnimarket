@@ -721,6 +721,41 @@ units:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
     evidence_file: .local/state/omni/broker-acl-check/last-run.json
     state_directory: .onex_state/broker-acl-check
+  # The read-only form of the check above (OMN-24005 AC6). Every 3600 s and at load one tick reads the broker's rows
+  # over the network with a login that may only describe the cluster, names each missing row and exits 1 when one is
+  # missing or 2 when the broker, the login or the declared logins are unread, so the unit fails. It creates and removes
+  # nothing and needs no shell on the broker. The login is read by name from the env file the node's contract declares;
+  # the unit holds no credential.
+  broker-acl-read-check-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-broker-acl-read-check
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 3600
+      run_timeout_s: 600
+      run_at_load: true
+      description: every 3600 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_broker_acl_reconcile_effect.runtime_broker_acl_read_check_tick
+    entry_file: src/omnimarket/nodes/node_broker_acl_reconcile_effect/runtime_broker_acl_read_check_tick.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+    evidence_file: .local/state/omni/broker-acl-read-check/last-run.json
+    state_directory: .onex_state/broker-acl-read-check
   # The overlay environment probe on a lab host (node_host_installer_overlay_env_probe, OMN-26549): its contract declares direct
   # invocation by the host installer as its only trigger, and until this unit nothing called it. Every 900 s and at load one tick
   # reads the overlays under ONEX_SKILL_OVERLAY_ROOTS for this host (LAB_WORK_HOST_NAME), probes each node that has an overlay,
@@ -4206,6 +4241,49 @@ units:
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     evidence_file: .local/state/omni/review-gate-context-probe/last-run.json
     state_directory: .onex_state/review-gate-context-probe
+  # OMN-27100: one pass of the ready limit every 300 s, on the one host that writes the PR state it decides from. The order,
+  # the limits and the switch are the settings record landing_priority; with no record or act false a pass writes nothing.
+  landing-ready-limit-systemd:
+    platform: systemd
+    exec_condition_state_writer:
+      ticks_path: .claude_scratch/pr-watcher/ticks.jsonl
+      max_age_s: 480
+    kind: registry_module_tick
+    label: onex-landing-ready-limit
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 300
+      run_timeout_s: 280
+      run_at_load: false
+      description: every 300 s
+    registry_project: omnimarket
+    tick_no_sync: true
+    probe_argv: ["--probe"]
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_landing_ready_limit_effect.runtime_ready_limit_tick
+    entry_file: src/omnimarket/nodes/node_landing_ready_limit_effect/runtime_ready_limit_tick.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment_append_roots:
+      ONEX_SKILL_OVERLAY_ROOTS:
+        - "{home}/.local/state/onex/overlay-store"
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      ONEX_PR_WATCHER_STATE: "{registry_root}/.claude_scratch/pr-watcher/state.json"
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
+      ONEX_CLI_SHOW_ALL_COMMANDS: "1"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    evidence_file: .local/state/omni/landing-ready-limit/last-run.json
+    state_directory: .onex_state/landing-ready-limit
   landing-join-j8-systemd:
     platform: systemd
     exec_condition_active_unit: onex-pr-watcher-serve.service

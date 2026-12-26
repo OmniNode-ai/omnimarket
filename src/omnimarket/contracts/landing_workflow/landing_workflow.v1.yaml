@@ -135,6 +135,9 @@ steps:
     node: node_pr_landing_github_effect
     command_topic: onex.cmd.omnimarket.pr-landing-github-requested.v1
     role: replaces the script's post-decision writes (OMN-27675; the script's close_superseded, superseded_close, class_actions, escalation_actions and companion_close writes) - close with its comment, comment, retarget, and the re-run of a cancelled job, of the summary job alone and of a named check-run copy; the class plan's deferred actions and the effect's results fold to the script's decision-log kind and outcome through handlers/ghops_rows.py; observed beside the script, no cutover
+  - id: ready_limit
+    node: node_landing_ready_limit_effect
+    role: keeps the declared number of our pull requests ready in each repository, in the order of the settings record landing_priority; the rest wait as labelled drafts and come back as places free (OMN-27100)
   - id: lab_prover
     node: node_pr_landing_lab_prover_effect
     command_topic: onex.cmd.omnimarket.pr-landing-lab-prover-requested.v1
