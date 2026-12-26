@@ -9,7 +9,7 @@ summary: >-
   ticket, host and revision, stored with its pending state event; the orchestrator sends the command when the reducer
   says sent, which it says once per row, also after a restart. The serve process says when it takes a unit, and each
   runtime tick asks about waiting units, so a unit nobody takes within the stored limit is recorded as not taken.
-  The units a tick asks about are held in process memory, so a unit sent before an orchestrator restart stays sent.
+  The units a tick asks about are held in process memory, so a unit sent before an orchestrator restart stays sent; the not-taken criterion is therefore not claimed here.
 delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
@@ -25,11 +25,6 @@ requirements:
     acceptance:
       - id: AC2
         statement: "AC2: a planned item that names no work, or that cannot be started, is recorded as refused with its reason and is never skipped without a record"
-  - id: req-omn28431-not-taken
-    statement: A sent command nobody takes within the stored limit is recorded as not taken.
-    acceptance:
-      - id: AC3
-        statement: "AC3: a sent command that no worker takes within the declared time is recorded as not taken, and it is never shown as started"
 evidence_requirements:
   - kind: tests
     description: Run the plan start chain test.
