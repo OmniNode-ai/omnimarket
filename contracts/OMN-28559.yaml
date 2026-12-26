@@ -52,6 +52,18 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_clause_faults.py -q --no-cov -n 0 -p no:randomly -k clause_fault_caught_for_the_right_reason
         cwd: .
+  - id: dod-omn28559-assertion-line
+    description: >-
+      A catch is the one assert statement of the test file that carries the marker, reached and found false: a marker
+      only in a source line, an assertion raised by the code under test, an explicit fail and an ambiguous marker
+      are not counted as caught.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_clause_faults.py -q --no-cov -n 0 -p no:randomly -k clause_fault_caught_for_the_right_reason_assertion_line
+        cwd: .
   - id: dod-omn28559-ac3
     description: "Every delivered criterion is counted once, and a clause with no fault or a criterion with no binding is printed as unproven."
     source: manual

@@ -20,6 +20,7 @@ from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_locat
 from omnimarket.nodes.node_dod_verify.models.model_ticket_criteria_read import (
     ModelTicketCriteriaRead,
 )
+from omnimarket.nodes.node_dod_verify.services.dispatch_budget import DispatchBudget
 from omnimarket.nodes.node_rsd_handover_check_effect.handlers import (
     handler_rsd_handover_check as handover_module,
 )
@@ -33,10 +34,18 @@ from omnimarket.nodes.node_rsd_handover_check_effect.models.model_clause_faults 
 from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check import (
     ModelRsdHandoverCheckOverlay,
     ModelRsdHandoverCheckRequest,
+    ModelRsdRepositoryChecks,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.runtime_rsd_handover_check import (
     load_policy,
     resolve_policy,
+)
+from omnimarket.nodes.node_rsd_handover_check_effect.services.bounded_commands import (
+    BoundedCommands,
+)
+from omnimarket.nodes.node_rsd_handover_check_effect.services.change_parts import (
+    ChangeParts,
+    Red,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.services.clause_faults import (
     ClauseFaultReading,
@@ -324,8 +333,8 @@ def test_clause_fault_caught_for_the_right_reason_other_assertion(
 
     report = _report(_repo(tmp_path, edit=edit))
 
-    assert "not tied to the clause" in _line(report, "AC1 [1]")
-    assert "not caught" in _line(report, "AC1 [1]")
+    assert "not judged: no assert statement" in _line(report, "AC1 [1]")
+    assert report.caught == 1
 
 
 def test_clause_fault_caught_for_the_right_reason_does_not_apply(
@@ -522,3 +531,212 @@ def test_clause_limits_come_from_the_store_by_the_declared_names() -> None:
         "clause_fault_time_limit_s",
         "clause_faults_per_criterion_max",
     }
+
+
+RAISES_ITSELF = SOURCE.replace(
+    "    return total",
+    '    assert qty != 2 or total == 10, "unit price"\n    return total',
+)
+UNIT = '    assert price(2) == 10, "unit price"\n'
+FAILS_FIRST = (
+    "    if price(2) != 10:\n"
+    '        pytest.fail("unit price")\n'
+    '    assert price(2) == 10, "unit price"\n'
+)
+
+
+def _with_unit_body(body: str) -> str:
+    return "import pytest\n\n" + TESTS.replace(UNIT, body)
+
+
+@pytest.mark.parametrize(
+    ("source", "tests", "assertion", "word", "reason"),
+    [
+        pytest.param(
+            SOURCE,
+            TESTS.replace(UNIT, '    assert price(2) == 10, "x"; "unit price"\n'),
+            "unit price",
+            "unproven",
+            "not judged: no assert statement",
+            id="marker-only-in-the-source-line",
+        ),
+        pytest.param(
+            RAISES_ITSELF,
+            TESTS,
+            "unit price",
+            "not caught",
+            "raised outside the test file",
+            id="the-code-under-test-raises-the-assertion",
+        ),
+        pytest.param(
+            SOURCE,
+            _with_unit_body(FAILS_FIRST),
+            "unit price",
+            "not caught",
+            "an explicit fail",
+            id="explicit-fail-before-the-comparison",
+        ),
+        pytest.param(
+            SOURCE,
+            TESTS.replace(UNIT, '    assert price(1) == 5, "price of one"\n' + UNIT),
+            "price",
+            "unproven",
+            "not judged: 2 assert statements",
+            id="earlier-assertion-shares-a-word",
+        ),
+        pytest.param(
+            SOURCE,
+            TESTS.replace(UNIT, '    assert price(1) == 5, "price of one"\n' + UNIT),
+            "unit price",
+            "not caught",
+            "not tied to the clause",
+            id="earlier-assertion-fails-first",
+        ),
+        pytest.param(
+            SOURCE,
+            _with_unit_body(
+                '    if price(2) != 10:\n        assert False, "unit price"\n'
+            ),
+            "unit price",
+            "unproven",
+            "not judged: the named assert statement compares nothing",
+            id="an-assert-of-a-constant",
+        ),
+    ],
+)
+def test_clause_fault_caught_for_the_right_reason_assertion_line(
+    tmp_path: Path,
+    source: str,
+    tests: str,
+    assertion: str,
+    word: str,
+    reason: str,
+) -> None:
+    """A catch is the named assert of the test file, reached and found false."""
+
+    def edit(document: dict[str, Any]) -> None:
+        _first(document)["assertion"] = assertion
+
+    report = _report(_repo(tmp_path, source=source, tests=tests, edit=edit))
+
+    line = _line(report, "AC1 [1]")
+    assert line.startswith(f"clause-faults: AC1 [1] {word} ("), line
+    assert reason in line
+
+
+def test_clause_fault_caught_for_the_right_reason_assert_in_a_helper(
+    tmp_path: Path,
+) -> None:
+    """A helper of the test file that states the clause is the test file itself."""
+    tests = TESTS.replace(UNIT, "    check(price(2))\n") + (
+        '\n\ndef check(found):\n    assert found == 10, "unit price"\n'
+    )
+
+    report = _report(_repo(tmp_path, tests=tests))
+
+    assert _line(report, "AC1 [1]").startswith("clause-faults: AC1 [1] caught (")
+
+
+PARAMETRISED = TESTS.replace(
+    "def test_unit_price():\n" + UNIT,
+    '@pytest.mark.parametrize("qty", [1, 2])\n'
+    "def test_unit_price(qty):\n"
+    '    assert price(qty) == 5 * qty, "unit price"\n',
+)
+
+
+@pytest.mark.parametrize(
+    ("case", "word", "reason"),
+    [
+        ("", "unproven", "not judged: the test has 2 parameter cases"),
+        ("[2]", "caught", ""),
+        ("[1]", "not caught", "a sibling test failed"),
+    ],
+)
+def test_clause_fault_caught_for_the_right_reason_parameter_case(
+    tmp_path: Path, case: str, word: str, reason: str
+) -> None:
+    def edit(document: dict[str, Any]) -> None:
+        _first(document)["test"] = f"tests/test_price.py::test_unit_price{case}"
+        _first(document)["fault"]["replace"] = "(6 if qty == 2 else 5) * qty"
+
+    tests = "import pytest\n\n" + PARAMETRISED
+    report = _report(_repo(tmp_path, tests=tests, edit=edit))
+
+    line = _line(report, "AC1 [1]")
+    assert line.startswith(f"clause-faults: AC1 [1] {word} ("), line
+    assert reason in line
+
+
+def _reds(tmp_path: Path, files: dict[str, str]) -> list[Red]:
+    root = tmp_path / "reds"
+    subprocess.run(
+        ["git", "init", "-q", "-b", "dev", str(root)],
+        check=True,
+        env=scrub_git_location_env(os.environ),
+    )
+    _git(root, "config", "user.email", "fixture@example.invalid")
+    _git(root, "config", "user.name", "fixture")
+    _write(root, ".gitignore", "__pycache__/\n")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "base")
+    base = _git(root, "rev-parse", "HEAD")
+    for rel, text in files.items():
+        _write(root, rel, text)
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "change")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    parts = ChangeParts(
+        BoundedCommands(root, DispatchBudget(300), 40),
+        base,
+        ModelRsdHandoverCheckOverlay().repositories.get(
+            "none", ModelRsdRepositoryChecks()
+        ),
+        scratch,
+        [],
+    )
+    try:
+        return parts.tests(sorted(files))
+    finally:
+        parts.close()
+
+
+def test_clause_fault_caught_for_the_right_reason_red_text_is_its_own(
+    tmp_path: Path,
+) -> None:
+    """A marker in the failure of one case never stands beside another."""
+    reds = _reds(
+        tmp_path,
+        {
+            "tests/test_cases.py": (
+                "import pytest\n\n\n"
+                '@pytest.mark.parametrize("word", ["alpha", "omega"])\n'
+                "def test_case(word):\n"
+                '    assert word == "", f"marker-{word}-seen"\n'
+            )
+        },
+    )
+
+    texts = {red.item.rsplit("[", 1)[-1]: red.tail for red in reds}
+    assert "marker-alpha-seen" in texts["alpha]"]
+    assert "marker-omega-seen" not in texts["alpha]"]
+    assert "marker-omega-seen" in texts["omega]"]
+    assert "marker-alpha-seen" not in texts["omega]"]
+
+
+def test_clause_fault_caught_for_the_right_reason_run_error_is_general(
+    tmp_path: Path,
+) -> None:
+    reds = _reds(
+        tmp_path,
+        {
+            "tests/test_broken.py": 'raise RuntimeError("marker-of-the-run")\n',
+            "tests/test_red.py": 'def test_red():\n    assert 1 == 2, "marker-red"\n',
+        },
+    )
+
+    assert reds
+    for red in reds:
+        assert "marker-of-the-run" not in red.tail
+        assert "ended in an error" in red.tail

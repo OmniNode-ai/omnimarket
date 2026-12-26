@@ -33,7 +33,8 @@ class ModelClause(BaseModel):
     item: str = Field(default="", description="The bound evidence item to go red.")
     test: str = Field(default="", description="The intended test's node id.")
     assertion: str = Field(
-        default="", description="Text the failing assertion carries for this clause."
+        default="",
+        description="Text of the one assert statement of the test file that states this clause.",
     )
 
     @model_validator(mode="after")

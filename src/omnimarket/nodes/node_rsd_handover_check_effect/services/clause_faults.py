@@ -10,6 +10,8 @@ clean, then once per fault. The reading is printed; it changes no verdict of the
 from __future__ import annotations
 
 import hashlib
+import json
+import os
 import tempfile
 import time
 import xml.etree.ElementTree as ET
@@ -42,7 +44,15 @@ from omnimarket.nodes.node_rsd_handover_check_effect.services.bounded_commands i
 from omnimarket.nodes.node_rsd_handover_check_effect.services.change_parts import (
     ChangeParts,
     PytestRun,
+    junit_cases,
     pytest_run,
+)
+from omnimarket.nodes.node_rsd_handover_check_effect.services.clause_failure import (
+    FailureFacts,
+    judge_failure,
+)
+from omnimarket.nodes.node_rsd_handover_check_effect.services.failure_facts_plugin import (
+    PROPERTY as _FACTS_PROPERTY,
 )
 from omnimarket.occ_contract_pin import (
     canonical_ac_label,
@@ -74,7 +84,10 @@ _PROTECTED_FOLDERS = (
     "drift/",
     "config/test_file_durations",
     "src/omnimarket/nodes/node_rsd_handover_check_effect/services/clause_faults.py",
+    "src/omnimarket/nodes/node_rsd_handover_check_effect/services/clause_failure.py",
+    "src/omnimarket/nodes/node_rsd_handover_check_effect/services/failure_facts_plugin.py",
 )
+_PLUGIN = "rsd_failure_facts"
 _TAIL_LINES = 5
 
 
@@ -89,10 +102,13 @@ class _NotJudgedError(Exception):
     """No reading was taken; the message says why."""
 
 
-def classify_fault_run(junit_xml: str, test_id: str, assertion: str) -> str:
-    """``caught``, or why the run with the fault does not count as caught.
+def classify_fault_run(
+    junit_xml: str, test_id: str, assertion: str, test_file: Path
+) -> str:
+    """``caught``, ``not judged: <reason>``, or why the fault run does not count as caught.
 
-    Only the intended test failing on an assertion that carries ``assertion`` catches.
+    Only the intended test's own parameter case catches, when the assert statement of the test
+    file that carries ``assertion`` was reached and found false.
     """
     if not junit_xml.strip() or not list(ET.fromstring(junit_xml).iter("testcase")):
         return "the run produced no report"
@@ -104,34 +120,24 @@ def classify_fault_run(junit_xml: str, test_id: str, assertion: str) -> str:
             or not case.get("classname")
         ):
             return "a failed import or collection"
-    intended = _cases(junit_xml, test_id)
+    intended = junit_cases(junit_xml, test_id)
+    if "[" not in test_id:
+        names = {case.get("name") for case in intended}
+        if len(names) > 1:
+            return (
+                f"not judged: the test has {len(names)} parameter cases "
+                "and the clause names none"
+            )
     if any(case.find("error") is not None for case in intended):
         return "the intended test errored at setup"
-    reasons: list[str] = []
-    for case in intended:
-        failure = case.find("failure")
-        if failure is None:
-            continue
-        message = failure.get("message") or ""
-        if not message.startswith(("assert ", "AssertionError", "Failed:")):
-            kind = message.split(":", 1)[0].strip()
-            if kind in ("ImportError", "ModuleNotFoundError"):
-                reasons.append("a failed import")
-            else:
-                reasons.append(f"a runtime exception ({kind})")
-            continue
-        shown = [
-            line
-            for line in (failure.text or "").splitlines()
-            if line.startswith((">", "E "))
-        ]
-        if assertion in "\n".join([message, *shown]):
-            return "caught"
-        reasons.append(
-            "the intended test failed on an assertion not tied to the clause"
-        )
-    if reasons:
-        return reasons[0]
+    test_name = "::".join(test_id.partition("[")[0].split("::")[1:])
+    found = [
+        judge_failure(_facts(case), test_file, test_name, assertion)
+        for case in intended
+        if case.find("failure") is not None
+    ]
+    if found:
+        return next((word for word in found if word != "caught"), "caught")
     if any(
         case.find("failure") is not None or case.find("error") is not None
         for case in everything
@@ -140,6 +146,18 @@ def classify_fault_run(junit_xml: str, test_id: str, assertion: str) -> str:
     if not intended or any(case.find("skipped") is not None for case in intended):
         return "the intended test did not run"
     return "the intended test passed"
+
+
+def _facts(case: ET.Element) -> FailureFacts | None:
+    """What the plugin recorded for one case; the last record is the plugin's own."""
+    values = [
+        prop.get("value") or ""
+        for prop in case.iter("property")
+        if prop.get("name") == _FACTS_PROPERTY
+    ]
+    if not values:
+        return None
+    return FailureFacts(**json.loads(values[-1]))
 
 
 class ClauseFaultReading:
@@ -378,6 +396,10 @@ class _Copy:
         self._scratch = tempfile.TemporaryDirectory(prefix="rsd-faults-")
         self._folder = Path(self._scratch.name).resolve()
         self._tree = self._folder / "copy"
+        self._plugins = self._folder / "plugin"
+        self._plugins.mkdir()
+        plugin = Path(__file__).with_name("failure_facts_plugin.py")
+        (self._plugins / f"{_PLUGIN}.py").write_bytes(plugin.read_bytes())
         self._runner.git("worktree", "add", "-q", "--detach", str(self._tree), "HEAD")
         self._parts = ChangeParts(
             self._runner, "HEAD", ModelRsdRepositoryChecks(), self._folder, []
@@ -418,9 +440,12 @@ class _Copy:
             if self._runner.budget.exhausted():
                 return "unproven", "the check's time limit passed"
             return "not caught", "the run passed the time limit"
-        found = classify_fault_run(xml, clause.test, clause.assertion)
+        test_file = self._tree / clause.test.partition("::")[0]
+        found = classify_fault_run(xml, clause.test, clause.assertion, test_file)
         if found == "caught":
             return "caught", ""
+        if found.startswith("not judged"):
+            return "unproven", found
         return "not caught", found
 
     def _clean_run(
@@ -431,7 +456,7 @@ class _Copy:
         if key not in self._clean:
             self._restore()
             code, xml = self._run(runs, limit_s)
-            cases = _cases(xml, test_id)
+            cases = junit_cases(xml, test_id)
             if code != 0:
                 self._clean[key] = "the clean run did not pass"
             elif not cases or any(_problems(case) for case in cases):
@@ -456,6 +481,7 @@ class _Copy:
             **self._parts.control_env(self._tree),
             "PYTHONDONTWRITEBYTECODE": "1",
         }
+        env["PYTHONPATH"] = os.pathsep.join((str(self._plugins), env["PYTHONPATH"]))
         worst, suites = 0, []
         for run in runs:
             report = self._folder / f"run-{uuid4().hex}.xml"
@@ -465,7 +491,8 @@ class _Copy:
                     *run.arguments,
                     "-p",
                     "no:cacheprovider",
-                    "--tb=long",
+                    "-p",
+                    _PLUGIN,
                     f"--junitxml={report}",
                 ],
                 "fault run",
@@ -489,22 +516,6 @@ def _pytest_runs(item: dict[str, Any]) -> list[PytestRun]:
         if run is not None and check.get("cwd") in (None, "."):
             runs.append(run)
     return runs
-
-
-def _cases(junit_xml: str, test_id: str) -> list[ET.Element]:
-    """The report's cases of one node id, every parameter of it when it names none."""
-    path, *names = test_id.split("::")
-    if not names:
-        return []
-    classname = ".".join([path.removesuffix(".py").replace("/", "."), *names[:-1]])
-    wanted = names[-1]
-    return [
-        case
-        for case in ET.fromstring(junit_xml).iter("testcase")
-        if case.get("classname") == classname
-        and wanted
-        in (case.get("name") or "", (case.get("name") or "").split("[", 1)[0])
-    ]
 
 
 def _problems(case: ET.Element) -> list[ET.Element]:
