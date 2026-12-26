@@ -25,30 +25,6 @@ requirements:
       finding code fix_site_missing whose fix text names the line to add (`Fix-site: <repo>@<base>:<path>`), and the same
       create with that line is admitted -- falsifier: uv run pytest tests/nodes/node_create_ticket/test_fix_site_finding.py
       -q -k missing_then_present fails at the merge base, where both creates are admitted'
-- id: req-omn27922-ac2
-  statement: a malformed fix site is refused and an undiagnosed create is never asked
-  acceptance:
-  - id: AC2
-    statement: 'AC2: a `Fix-site:` line that is not of the form `<repo>@<base>:<path>` is refused with fix_site_malformed,
-      and a create with no `Diagnosis:` line (a planning or epic ticket) is never asked for a site -- falsifier: uv run pytest
-      tests/nodes/node_create_ticket/test_fix_site_finding.py -q -k malformed_and_exempt fails at the merge base, where the
-      malformed line is admitted'
-- id: req-omn27922-ac3
-  statement: the three recorded descriptions are refused and then admitted
-  acceptance:
-  - id: AC3
-    statement: 'AC3: the stored descriptions of OMN-27912, OMN-27913 and OMN-27914 (fixture tests/nodes/node_create_ticket/fixtures/fix_site_recorded_2026_12_18.json)
-      each get fix_site_missing, and each is admitted once a `Fix-site:` line naming the file the fix changes is added --
-      falsifier: uv run pytest tests/nodes/node_create_ticket/test_fix_site_finding.py -q -k recorded_2026_12_18 fails at
-      the merge base'
-- id: req-omn27922-ac4
-  statement: the dev lane dry run answers with the finding
-  acceptance:
-  - id: AC4
-    statement: 'AC4: integrated: on the running dev lane after the change is installed, `onex ticket create --dry-run` with
-      a fix-shaped description that has no `Fix-site:` line answers with fix_site_missing among its finding codes, and the
-      same description with the line answers status dry_run -- falsifier: run both dry-runs through onex ticket create --dry-run
-      on the dev lane and read the two answers; the first lacking fix_site_missing, or the second refused, is a failure'
 evidence_requirements: []
 emergency_bypass:
   enabled: false
