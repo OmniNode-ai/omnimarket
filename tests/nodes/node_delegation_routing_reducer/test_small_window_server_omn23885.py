@@ -54,6 +54,10 @@ NODES = Path(routing.__file__).parents[2]
 SHORT_PROMPT = "Explain what this regex does"
 #: (window the server states, max_tokens of the backend), as measured on 0.4.363.
 MEASURED = ((40960, 65536), (9216, 8192), (9300, 8192))
+#: Those that cannot hold ``max_tokens`` beside any prompt.
+TOO_SMALL = MEASURED[:2]
+#: Windows that hold ``max_tokens``, but not as much prompt again: the largest prompt is the rest.
+HOLDS_WHOLE = ((65536, 32768), (32768, 16384), (9300, 8192), (9217, 8192))
 
 
 def _serve(monkeypatch: pytest.MonkeyPatch, window: int, max_tokens: int) -> None:
@@ -132,7 +136,29 @@ def _set_smallest_answer(monkeypatch: pytest.MonkeyPatch, tokens: int | None) ->
     )
 
 
-@pytest.mark.parametrize(("window", "max_tokens"), MEASURED)
+@pytest.mark.parametrize(("window", "max_tokens"), HOLDS_WHOLE)
+def test_a_window_that_holds_the_whole_answer_is_never_asked_for_a_cut_one(
+    window: int, max_tokens: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The whole reserve is kept: one prompt token more and the server is not offered the prompt."""
+    _serve(monkeypatch, window, max_tokens)
+    largest = window - WRAPPER_MARGIN_TOKENS - max_tokens
+    decision = routing.delta(dense_request("code_generation", _prompt_of(largest)))
+    assert decision.selected_backend_ref == LOCAL_CODER
+    assert decision.max_tokens == max_tokens
+
+    over = _prompt_of(largest + 1)
+    assert routing.backend_id_for_tier("local", "code_generation", prompt=over) is None
+    report = routing.build_routing_exclusion_report(
+        dense_request("brief_drafting", over)
+    )
+    assert (
+        f"leaves {max_tokens - 1} for the answer, fewer than the {max_tokens} it needs"
+        in report.render()
+    )
+
+
+@pytest.mark.parametrize(("window", "max_tokens"), TOO_SMALL)
 def test_the_decision_asks_a_small_server_for_no_more_than_it_holds(
     window: int, max_tokens: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:

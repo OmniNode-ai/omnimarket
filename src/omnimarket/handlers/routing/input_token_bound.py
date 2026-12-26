@@ -25,17 +25,18 @@ The size of prompt a local member may be offered comes from its server and from
 the settings, never from a table of server names (OMN-23885). The server states
 its window per place (``served_window_reader``). A prompt is offered when that window,
 less a wrapper margin and the prompt, leaves the backend's whole ``max_tokens`` for the
-answer. A window that cannot hold ``max_tokens`` and as much prompt again is too small to
-keep that back: it would be skipped for most prompts or for all of them. It is offered
-every prompt that leaves a useful answer, the settings store's shortest one
-(``smallest_answer``), and with no such setting any answer at all. Whoever sends the
-prompt cuts the answer to the room (:func:`clamp_max_tokens`). For a server that states
-no window the bound is the member's ``max_context_tokens``, the settings store's
-declaration, less the margin. A prompt whose upper bound is above that is still offered
-when the server's own token count is within it. :func:`input_bound_members` applies
-this on every selection path: the reducer, the same-tier sibling probe,
-``first_eligible_tier``, ``next_eligible_tier`` and ``backend_id_for_tier``. A
-server that cannot be read is skipped, and the log names the reason.
+answer, so an answer is not cut off where another server could give it whole. Only a
+window that cannot hold ``max_tokens`` beside any prompt is not held to that: it would be
+skipped for every prompt. It is offered every prompt that leaves a useful answer, the
+settings store's shortest one (``smallest_answer``), and with no such setting any answer
+at all. Whoever sends the prompt cuts the answer to the room (:func:`clamp_max_tokens`).
+For a server that states no window the bound is the member's ``max_context_tokens``,
+the settings store's declaration, less the margin. A prompt whose upper bound is above
+that is still offered when the server's own token count is within it.
+:func:`input_bound_members` applies this on every selection path: the reducer, the
+same-tier sibling probe, ``first_eligible_tier``, ``next_eligible_tier`` and
+``backend_id_for_tier``. A server that cannot be read is skipped, and the log names the
+reason.
 """
 
 from __future__ import annotations
@@ -233,7 +234,7 @@ def backend_answer_room(
     if window is None:
         return None
     max_tokens = backend.max_tokens
-    holds_whole = 2 * max_tokens <= window - WRAPPER_MARGIN_TOKENS
+    holds_whole = max_tokens < window - WRAPPER_MARGIN_TOKENS
     needed = max_tokens if holds_whole else _least_answer(window, max_tokens)
     return _answer_room(
         input_token_upper_bound(prompt) if upper_bound is None else upper_bound,
