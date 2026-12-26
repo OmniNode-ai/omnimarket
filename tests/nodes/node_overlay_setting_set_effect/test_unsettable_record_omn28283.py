@@ -20,14 +20,18 @@ import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
 import omnimarket
+from omnimarket.nodes.node_undeclared_read_check_compute.handlers.store_reader_calls import (
+    READERS,
+    assignments_of,
+    calls_of_readers,
+    imports_of,
+)
 from tests.unit.nodes.node_overlay_setting_set.support import contract
 
 pytestmark = pytest.mark.unit
 
 PACKAGE = Path(omnimarket.__file__).parent
 YAML_PATH = Path(__file__).parent / "unsettable_records.yaml"
-
-READERS = frozenset({"load_store_setting", "load_structured_overlay"})
 
 # The fixed words of a `decides` line that needs no sentence: no row has been written; the record is read to reach the
 # settings store itself (a store=None read is no finding at all); only a deploy may change the record.
@@ -38,46 +42,18 @@ MAX_RECORDS = 283
 MAX_UNRESOLVED = 45
 
 
-def _assignments(tree):
-    """Every `name = value` of a module or function, a chained one once per name, and each argument default."""
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                yield target, node.value
-        elif isinstance(node, ast.AnnAssign) and node.value is not None:
-            yield node.target, node.value
-        elif isinstance(node, ast.arguments):
-            positional = [*node.posonlyargs, *node.args]
-            pairs = [
-                *zip(reversed(positional), reversed(node.defaults), strict=False),
-                *zip(node.kwonlyargs, node.kw_defaults, strict=True),
-            ]
-            for arg, value in pairs:
-                if value is not None:
-                    yield ast.Name(id=arg.arg), value
-
-
-def _imports(tree):
-    return {
-        a.asname or a.name: (n.module, a.name)
-        for n in ast.walk(tree)
-        if isinstance(n, ast.ImportFrom) and n.module
-        for a in n.names
-    }
-
-
 def _constant(name, tree, package, seen=frozenset()):
     """The string a name holds: set here, set from another name, or imported from a module of the package."""
     if (id(tree), name) in seen:
         return None
     seen |= {(id(tree), name)}
-    for target, value in _assignments(tree):
+    for target, value in assignments_of(tree):
         if isinstance(target, ast.Name) and target.id == name:
             if isinstance(value, ast.Constant) and isinstance(value.value, str):
                 return value.value
             if isinstance(value, ast.Name):
                 return _constant(value.id, tree, package, seen)
-    module, original = _imports(tree).get(name, (None, None))
+    module, original = imports_of(tree).get(name, (None, None))
     if module:
         base = package.parent / module.replace(".", "/")
         for path in (base.with_suffix(".py"), base / "__init__.py"):
@@ -123,71 +99,6 @@ def _contract_value(expr, file, package):
     return values.pop() if len(values) == 1 else None
 
 
-def _keyword(call, name):
-    return next((k.value for k in call.keywords if k.arg == name), None)
-
-
-def _files_only(call):
-    value = _keyword(call, "store")
-    return isinstance(value, ast.Constant) and value.value is None
-
-
-def _calls_of_readers(tree):
-    """(name expression or None, the call) for each read that asks the store, whatever the reader is called here."""
-    imports = _imports(tree)
-    partials = {"partial", *(k for k, v in imports.items() if v[1] == "partial")}
-    # Another name of a reader -> (files only, the record name is already bound into it).
-    aliases = {k: (False, False) for k, v in imports.items() if v[1] in READERS}
-
-    def reader(expr):
-        if isinstance(expr, ast.Call):
-            called = getattr(expr.func, "id", getattr(expr.func, "attr", None))
-            if called not in partials or not expr.args:
-                return None
-            inner = reader(expr.args[0])
-            if inner is None:
-                return None
-            bound = len(expr.args) > 1 or _keyword(expr, "overlay_id") is not None
-            return inner[0] or _files_only(expr), inner[1] or bound
-        if not isinstance(expr, ast.Name | ast.Attribute):
-            return None
-        text = ast.unparse(expr)
-        if text in aliases:
-            return aliases[text]
-        last = expr.id if isinstance(expr, ast.Name) else expr.attr
-        return (False, False) if last in READERS else None
-
-    assignments = list(_assignments(tree))
-    grew = True
-    while grew:
-        grew = False
-        for target, value in assignments:
-            state = reader(value)
-            key = ast.unparse(target)
-            if state is not None and key not in aliases and key not in READERS:
-                aliases[key] = state
-                grew = True
-
-    used = {id(value) for _, value in assignments}
-    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)]
-    for call in calls:
-        used.add(id(call.func))
-        state = reader(call.func)
-        if state is not None and not state[1] and not (state[0] or _files_only(call)):
-            arg = call.args[0] if call.args else _keyword(call, "overlay_id")
-            yield arg, call
-    for call in calls:
-        state = reader(call)
-        if state is None or state[0]:
-            continue
-        if state[1]:
-            arg = call.args[1] if len(call.args) > 1 else _keyword(call, "overlay_id")
-            if arg is not None:
-                yield arg, call
-        elif id(call) not in used:
-            yield None, call
-
-
 def read_records(package):
     found, unresolved = defaultdict(list), []
     for file in sorted(package.rglob("*.py")):
@@ -197,7 +108,7 @@ def read_records(package):
         if not any(r in text for r in READERS):
             continue
         tree = ast.parse(text)
-        for arg, call in _calls_of_readers(tree):
+        for arg, _model, call in calls_of_readers(tree):
             value = arg
             if isinstance(value, ast.Call) and ast.unparse(value.func) == "str":
                 value = value.args[0]

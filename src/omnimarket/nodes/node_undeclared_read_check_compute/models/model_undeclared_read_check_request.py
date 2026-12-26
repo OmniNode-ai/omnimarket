@@ -22,6 +22,14 @@ class ModelUndeclaredReadCheckRequest(BaseModel):
         default_factory=dict,
         description="Node directory (src/<package>/nodes/<node>) to its parsed contract.yaml; only the reading node's own contract can declare an env read",
     )
+    source_documents: dict[str, str] = Field(
+        default_factory=dict,
+        description="Python source of the package, keyed by path relative to the package directory, judged for overlay keys the settings setter does not declare",
+    )
+    settable_settings: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="The settable_settings rows of the settings setter's contract",
+    )
 
 
 __all__ = ["ModelUndeclaredReadCheckRequest"]

@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28450
+title: "A dead-letter prune deletes only rows of the archived day"
+summary: >-
+  The delete of the dead-letter prune names the archived day beside topic, partition and offset. A broker that restarts
+  with an empty log issues offsets again, so a newer record can hold a position an archived row holds, and no archive has
+  that newer record. AC3, the reading of the running lab runtime, stays open and is not listed under requirements.
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28450-prune-by-day
+    statement: The dead-letter prune deletes the rows it archived and no other row.
+    acceptance:
+      - id: AC1
+        statement: "AC1: against a real PostgreSQL, a prune of one day leaves a row of another day at the same topic, partition and offset in place"
+      - id: AC2
+        statement: "AC2: the prune of a day still deletes every archived row of that day and reports their number"
+evidence_requirements:
+  - kind: tests
+    description: Run the prune against a real PostgreSQL and through its handler.
+    command: uv run --frozen pytest tests/test_omn19998_dead_letter_prune_day_real_postgres.py tests/test_golden_chain_dead_letter_prune_effect.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28450-other-day-stays
+    description: Two days hold a row at one position in a real PostgreSQL, and only the archived day's row goes. Fails at the merge base.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_omn19998_dead_letter_prune_day_real_postgres.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28450-archived-rows-go
+    description: The handler archives whole days, deletes every archived row and reports the count.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_golden_chain_dead_letter_prune_effect.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28450-integration-proof
+    description: Run the prune through its handler at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28450 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_golden_chain_dead_letter_prune_effect.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .

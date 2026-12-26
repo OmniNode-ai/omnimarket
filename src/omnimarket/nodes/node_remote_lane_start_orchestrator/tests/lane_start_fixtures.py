@@ -47,6 +47,7 @@ from omnimarket.nodes.node_work_ledger_append_effect.protocols.local_ledger_appe
     LocalLedgerFile,
     ModelAppendCommandResult,
 )
+from tests.helpers.file_rows_reader import FileRowsReader
 
 PRINCIPAL = "lane-fixture-principal"
 T0 = datetime(2026, 11, 7, 8, 0, tzinfo=UTC)
@@ -216,6 +217,7 @@ class Rig:
                 self.ledger_path, self.calls, refuse_ledger, self.executor
             ),
             ledger_reader=LocalLedgerFile(self.ledger_path),
+            snapshot_rows_reader=FileRowsReader(self.ledger_path),
             host=HandlerRemoteLaneStartEffect(self.transport),
             login=None
             if login_labels is None

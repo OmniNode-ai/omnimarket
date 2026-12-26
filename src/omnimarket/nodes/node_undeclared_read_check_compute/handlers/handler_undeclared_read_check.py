@@ -19,6 +19,9 @@ An environment variable read inside a node is also declared when that node's own
 default: an ``env_dependencies`` entry (``name``) or a ``config`` entry (``env_var``) that carries a ``default``. Only the
 reading node's own contract counts; another node's contract, an entry with no default and every other kind of read stay
 undeclared.
+
+Separately, the overlay keys the source reads through the settings store that no ``settable_settings`` row of the
+settings setter declares are reported (``setter_declares``): a key no row declares can be written by no route.
 """
 
 from __future__ import annotations
@@ -28,6 +31,9 @@ from collections.abc import Iterator
 from typing import Any
 
 from omnimarket.models.overlay_documents.model_registry_documents import DECLARED_ENTRY
+from omnimarket.nodes.node_undeclared_read_check_compute.handlers.setter_declares import (
+    setter_undeclared_keys,
+)
 from omnimarket.nodes.node_undeclared_read_check_compute.models import (
     EnumReadKind,
     ModelRead,
@@ -220,6 +226,11 @@ class HandlerUndeclaredReadCheck:
             reads=tuple(reads),
             undeclared=undeclared,
             register_present=isinstance(request.overlay_documents.get(REGISTER), dict),
+            setter_undeclared=setter_undeclared_keys(
+                request.source_documents,
+                request.settable_settings,
+                request.contract_documents,
+            ),
         )
 
 

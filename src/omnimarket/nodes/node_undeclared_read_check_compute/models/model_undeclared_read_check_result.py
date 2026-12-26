@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict
 
+from .model_setter_undeclared_key import ModelSetterUndeclaredKey
 from .model_undeclared_read import ModelRead
 
 
@@ -15,6 +16,7 @@ class ModelUndeclaredReadCheckResult(BaseModel):
     reads: tuple[ModelRead, ...]
     undeclared: tuple[ModelRead, ...]
     register_present: bool
+    setter_undeclared: tuple[ModelSetterUndeclaredKey, ...] = ()
 
     @property
     def refused(self) -> bool:
