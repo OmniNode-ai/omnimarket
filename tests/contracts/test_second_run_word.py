@@ -66,32 +66,14 @@ WRITE_FUNCTIONS: dict[str, str] = {
     "linear_mutation": r"issueCreate|issueUpdate|commentCreate|issueArchive",
     "slack_post": r"chat\.postMessage|chat_post_message|files\.upload",
     "raw_write_method": r"""method=["'](?:POST|PATCH|PUT|DELETE)["']""",
+    "positional_write_verb": (
+        r"""\w\(\s*(?:[\w.]+,\s*)?["'](?:POST|PATCH|PUT|DELETE)["']\s*[,)]"""
+    ),
     "http_client_write": r"\b(?:session|client|httpx|requests|aiohttp)\w*\.(?:post|put|patch|delete)\(",
 }
 
-# Nodes nobody has judged yet. This set only shrinks: judge the node, then remove its name.
-FROZEN_NOT_CHECKED = frozenset(
-    {
-        "node_branch_protection_audit_effect",
-        "node_capture_silence_watch_effect",
-        "node_deep_dive_report_effect",
-        "node_dod_criteria_check_effect",
-        "node_e2e_bridge_effect",
-        "node_github_diff_effect",
-        "node_github_schedule_observer_effect",
-        "node_handshake_policy_gate_effect",
-        "node_job_log_filler_effect",
-        "node_lab_receipt_check_effect",
-        "node_lab_sli_alert_effect",
-        "node_merge_override_alarm_effect",
-        "node_prod_promotion_grant_resolver_effect",
-        "node_projection_freshness_alert_effect",
-        "node_receipt_gate_pin_advance_effect",
-        "node_superseded_run_sweep_effect",
-        "node_trajectory_evaluation_effect",
-        "node_work_progress_alert_effect",
-    }
-)
+# Nodes nobody has judged yet. This set only shrinks, and it is empty: a new node is judged when it is added.
+FROZEN_NOT_CHECKED: frozenset[str] = frozenset()
 
 
 class ModelScan(NamedTuple):
@@ -291,6 +273,7 @@ PLANTED_WRITES: dict[str, str] = {
     "linear_mutation": "Q = 'mutation { commentCreate }'",
     "slack_post": "URL = 'https://slack.com/api/chat.postMessage'",
     "raw_write_method": "Request(url, method='PATCH')",
+    "positional_write_verb": 'send("PUT", url)',
     "http_client_write": "client.post(url)",
 }
 
@@ -351,3 +334,35 @@ def test_second_run_list_refuses_a_line_of_code_that_is_gone(tmp_path: Path) -> 
     msgs = problems(scan(tmp_path), [entry], frozenset(), tmp_path)
     assert len(msgs) == 1
     assert "judge the node again" in msgs[0]
+
+
+def test_second_run_list_has_none_unjudged() -> None:
+    not_checked = sorted(
+        entry["node"] for entry in _entries() if entry.get("not_checked")
+    )
+    assert not_checked == [], f"not judged: {', '.join(not_checked)}"
+    assert frozenset() == FROZEN_NOT_CHECKED
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        'self._json("POST", repository, "git/refs", body)',
+        'self._send(\n    "PATCH",\n    path,\n)',
+        'transport.call(url, "DELETE")',
+    ],
+)
+def test_second_run_list_needs_an_entry_for_a_positional_write(
+    tmp_path: Path, code: str
+) -> None:
+    _plant(tmp_path, "node_positional_effect", code)
+    msgs = problems(scan(tmp_path), [], frozenset(), tmp_path)
+    assert len(msgs) == 1
+    assert "node_positional_effect" in msgs[0]
+
+
+def test_second_run_list_positional_write_ignores_a_list_of_methods(
+    tmp_path: Path,
+) -> None:
+    _plant(tmp_path, "node_methods_effect", 'app.route(methods=["GET", "POST"])')
+    assert scan(tmp_path) == {}

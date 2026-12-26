@@ -5,8 +5,9 @@ ticket_id: OMN-28345
 title: "A node whose second run repeats a write says so: repair tickets, cluster comments and alarm messages"
 summary: >-
   The repair node searches the description for its content key and lets a failed search raise. Two contracts refuse a
-  second delivery. AC3, AC4 and AC5 stay open.
-delivers: [AC1, AC2]
+  second delivery. Every entry of the second-run list is judged, and a write verb passed as a positional argument needs
+  an entry. AC5 stays open.
+delivers: [AC1, AC2, AC3, AC4]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -18,6 +19,10 @@ requirements:
         statement: "AC1: the repair node finds the ticket that its own create made, and a failed search creates nothing"
       - id: AC2
         statement: "AC2: node_baseline_cluster_ticket_effect and node_lab_alarm_deliver_effect carry a failed_delivery block that refuses a second delivery and says what would be repeated"
+      - id: AC3
+        statement: "AC3: the second-run list holds no entry that is not yet checked, and each judged entry names the line that makes a second run harmless or shows a read"
+      - id: AC4
+        statement: "AC4: a node that says a second run is safe and passes a write verb to its transport as a positional argument needs an entry in the list"
 evidence_requirements:
   - kind: tests
     description: Run the second-run list tests.
@@ -44,6 +49,24 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/nodes/test_failed_delivery_declarations_omn19260.py -q -k second_run_blocks
+        cwd: .
+  - id: dod-omn28345-ac3
+    description: The second-run list holds no entry that is not yet checked.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/contracts/test_second_run_word.py -q -k none_unjudged
+        cwd: .
+  - id: dod-omn28345-ac4
+    description: A write verb passed as a positional argument needs an entry in the list.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/contracts/test_second_run_word.py -q -k positional_write
         cwd: .
   - id: dod-omn28345-deploy-head-content
     description: >-

@@ -7,6 +7,12 @@
 # file is under the node's folder; code is the text of the line in that file.
 
 entries:
+- node: node_agent_review_gate_accept_effect
+  file: adapters/adapter_gate_accept_ports.py
+  line: 177
+  code: request.verifier_endpoint,
+  verdict: reads
+  why: Posts a receipt to the verifier and reads back its verdict; it changes nothing on GitHub.
 - node: node_alert_channel_liveness_effect
   file: handlers/slack_channel_prober.py
   line: 155
@@ -20,9 +26,19 @@ entries:
   verdict: reads
   why: Asks the embedding endpoint for a vector; it writes to no outside service.
 - node: node_branch_protection_audit_effect
-  not_checked: true
+  file: handlers/handler_branch_protection_fetch.py
+  line: 27
+  code: '"query($owner:String!,$name:String!){ repository(owner:$owner,name:$name){ "'
+  verdict: reads
+  why: The GraphQL document is a query; the node sends no mutation.
 - node: node_capture_silence_watch_effect
-  not_checked: true
+  file: handlers/handler_capture_silence_watch.py
+  line: 219
+  code: f"capture-silence-watch|{source.source_id}|{actor}|{verdict.state}|{newest}"
+  verdict: harmless
+  why: The Slack command carries a one-time key made from the source, actor, state and newest event.
+    node_slack_publish_effect keeps the key in a ledger file under its state directory and does not post a key
+    twice.
 - node: node_ci_red_decision_shadow_effect
   file: handlers/handler_ci_red_decision_shadow.py
   line: 155
@@ -30,7 +46,11 @@ entries:
   verdict: reads
   why: Asks a model endpoint for probabilities; it writes to no outside service.
 - node: node_deep_dive_report_effect
-  not_checked: true
+  file: deep_dive/scan.py
+  line: 239
+  code: '"list",'
+  verdict: reads
+  why: The only gh command lists merged pull requests.
 - node: node_dev_signed_in_read_effect
   file: handlers/handler_dev_signed_in_read.py
   line: 293
@@ -38,9 +58,17 @@ entries:
   verdict: reads
   why: Asks the identity server for a token to read with.
 - node: node_dod_criteria_check_effect
-  not_checked: true
+  file: handlers/handler_dod_criteria_check.py
+  line: 286
+  code: method="GET",
+  verdict: reads
+  why: The GitHub requests are built with GET.
 - node: node_e2e_bridge_effect
-  not_checked: true
+  file: handlers/handler_e2e_bridge.py
+  line: 133
+  code: staging.replace(target)
+  verdict: harmless
+  why: Replaces its own evidence files; a second run writes the same names.
 - node: node_floor_task_ticket_effect
   file: handlers/handler_floor_task_ticket_mint.py
   line: 107
@@ -49,7 +77,11 @@ entries:
   why: Searches Linear for the Floor key line before creating and creates nothing when the search fails; the line
     is in the description the ticket is created with.
 - node: node_github_diff_effect
-  not_checked: true
+  file: handlers/handler_github_diff.py
+  line: 148
+  code: method="GET",
+  verdict: reads
+  why: Sends a GET request.
 - node: node_github_repo_gateway_effect
   file: read_operations.py
   line: 906
@@ -57,15 +89,37 @@ entries:
   verdict: reads
   why: Sends GET requests; the command the scan matched is named in a docstring only.
 - node: node_github_schedule_observer_effect
-  not_checked: true
+  file: handlers/github_schedule_reader.py
+  line: 129
+  code: ModelGithubHttpRequest(method="GET", path=path)
+  verdict: reads
+  why: Sends a GET request.
 - node: node_handshake_policy_gate_effect
-  not_checked: true
+  file: protocols/local_handshake_policy_gate_adapters.py
+  line: 70
+  code: page = rest_json("GET", f"/{endpoint}", token=self._resolved_token())
+  verdict: reads
+  why: Reads the repository with GET.
 - node: node_job_log_filler_effect
-  not_checked: true
+  file: handlers/adapter_job_log_readers.py
+  line: 63
+  code: operation=EnumGithubGatewayOperation.JOB_LOG_TAIL,
+  verdict: reads
+  why: Asks the GitHub gateway for the tail of a job log.
 - node: node_lab_receipt_check_effect
-  not_checked: true
+  file: handlers/handler_lab_receipt_check.py
+  line: 361
+  code: method="GET",
+  verdict: reads
+  why: The GitHub requests are built with GET.
 - node: node_lab_sli_alert_effect
-  not_checked: true
+  file: handlers/decide_lab_sli_alert.py
+  line: 137
+  code: key = f"lab-sli:{sli_id}:{_stamp(now)}"
+  verdict: harmless
+  why: The Slack command carries a one-time key made from the SLI and the interval start of the request.
+    node_slack_publish_effect keeps the key in a ledger file under its state directory and does not post a key
+    twice.
 - node: node_lane_gh_read_guard_effect
   file: handlers/handler_lane_github_read_guard.py
   line: 564
@@ -73,7 +127,13 @@ entries:
   verdict: reads
   why: The match is the text of a refusal message; the node runs no command.
 - node: node_merge_override_alarm_effect
-  not_checked: true
+  file: handlers/handler_merge_override_alarm.py
+  line: 496
+  code: idempotency_key=finding.idempotency_key,
+  verdict: harmless
+  why: The Slack command carries a one-time key made from the repository, pull request and head.
+    node_slack_publish_effect keeps the key in a ledger file under its state directory and does not post a key
+    twice.
 - node: node_merge_sweep_auto_merge_arm_effect
   file: handlers/handler_auto_merge_arm.py
   line: 178
@@ -88,11 +148,31 @@ entries:
   verdict: reads
   why: Asks the dashboard on the same machine for a one-time open code.
 - node: node_prod_promotion_grant_resolver_effect
-  not_checked: true
+  file: handlers/handler_prod_promotion_grant_resolver.py
+  line: 112
+  code: request = urllib.request.Request(url, method="GET")
+  verdict: reads
+  why: Sends a GET request.
 - node: node_projection_freshness_alert_effect
-  not_checked: true
+  file: handlers/handler_projection_freshness_alert.py
+  line: 200
+  code: key = f"projection-freshness|{check.check_id}|STALE|{bucket}"
+  verdict: harmless
+  why: The Slack command carries a one-time key per check and renotify interval. node_slack_publish_effect keeps the
+    key in a ledger file under its state directory and does not post a key twice.
 - node: node_receipt_gate_pin_advance_effect
-  not_checked: true
+  file: adapters/github_pin_repository.py
+  line: 136
+  code: '"GET", repository, f"git/ref/heads/{quote(branch, safe=''/'')}", None'
+  verdict: harmless
+  why: Reads the branch first and reuses it when it is there; the pull request request has an idempotency key.
+- node: node_secret_store_effect
+  file: adapters/handler_infisical_http.py
+  line: 208
+  code: 'if status == 409 or (status == 400 and "already exist" in message):'
+  verdict: harmless
+  why: The store write is create only, so a second run is answered as existing and changes no value; the file
+    operations replace their own target files.
 - node: node_superseded_run_cancel_effect
   file: handlers/handler_superseded_run_cancel.py
   line: 245
@@ -100,7 +180,11 @@ entries:
   verdict: harmless
   why: Cancels by run id out of a fresh list of live runs; a run already cancelled stays cancelled.
 - node: node_superseded_run_sweep_effect
-  not_checked: true
+  file: protocols/sweep_adapters.py
+  line: 84
+  code: result = await asyncio.wait_for(cancel_superseded_runs(request), timeout_s)
+  verdict: harmless
+  why: Only cancels superseded runs; a run already cancelled stays cancelled.
 - node: node_swarm_fleet_discovery_effect
   file: handlers/handler_swarm_fleet_discovery.py
   line: 95
@@ -108,7 +192,11 @@ entries:
   verdict: reads
   why: Lists models with a GET; it writes to no outside service.
 - node: node_trajectory_evaluation_effect
-  not_checked: true
+  file: evaluators/evaluator_dharma.py
+  line: 116
+  code: existing = await self._find_by_name(body.name)
+  verdict: harmless
+  why: Looks the campaign up by name before the paid POST and returns the one that is there.
 - node: node_typed_decision_effect
   file: handlers/handler_typed_decision.py
   line: 268
@@ -116,4 +204,8 @@ entries:
   verdict: reads
   why: Asks a model endpoint for a decision; it writes to no outside service.
 - node: node_work_progress_alert_effect
-  not_checked: true
+  file: handlers/handler_work_progress_alert.py
+  line: 185
+  code: idempotency_key=key,
+  verdict: harmless
+  why: 'The Slack command carries the one-time key of the finding: lane, phase and entering row. node_slack_publish_effect keeps the key in a ledger file under its state directory and does not post a key twice.'
