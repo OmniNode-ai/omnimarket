@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections import Counter
 from decimal import Decimal
-from typing import Literal
+from typing import ClassVar, Literal
 
 from omnibase_core.models.delegation.wire import ModelRoutingTier
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -106,6 +106,10 @@ class ModelDelegationRoutingOverlay(BaseModel):
     one is pinned-only and house-scoped, appended by the bifrost loaders like an
     eval arm; an absent section declares none.
 
+    ``local_endpoints_from_store`` (OMN-28334) says the local servers are the
+    settings store's own values, so a repository document names none. It never
+    reaches a published record, which is held to every check.
+
     ``task_kind_rungs`` (OMN-24296) pins individual question kinds to a rung: a
     kind may run on the route's local backend once it has measured at least the
     route's ``min_f1``, or stay on its current rung, the class's escalation
@@ -114,7 +118,11 @@ class ModelDelegationRoutingOverlay(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
+    #: Keys a repository document may state and the loader leaves out of the record it publishes (OMN-28334).
+    REPOSITORY_ONLY_KEYS: ClassVar[tuple[str, ...]] = ("local_endpoints_from_store",)
+
     schema_version: Literal["delegation_routing_overlay.v1"]
+    local_endpoints_from_store: bool = False
     harness_backends: tuple[ModelDelegationBackendConfig, ...] = ()
     harness_tiers: tuple[ModelHarnessTier, ...] = ()
     escalation_chains: tuple[ModelTaskClassEscalationChain, ...] = ()
@@ -223,6 +231,11 @@ class ModelDelegationRoutingOverlay(BaseModel):
                         f"local endpoint {backend.backend_id!r} reuses a harness, "
                         "eval or paid backend_id"
                     )
+        # A repository document whose local servers are the store's names none, so its routes' backends are
+        # checked on the merged record the loader publishes, which does not carry the key.
+        endpoints_are_elsewhere = (
+            self.local_endpoints_from_store and self.local_endpoints is None
+        )
         if self.task_kind_rungs is not None:
             chain_classes = {c.task_class for c in self.escalation_chains}
             local_backend_ids = (
@@ -236,7 +249,10 @@ class ModelDelegationRoutingOverlay(BaseModel):
                         f"task_kind route {route.task_kind!r} names task_class "
                         f"{route.task_class!r} with no escalation chain"
                     )
-                if route.local_backend_id not in local_backend_ids:
+                if (
+                    not endpoints_are_elsewhere
+                    and route.local_backend_id not in local_backend_ids
+                ):
                     problems.append(
                         f"task_kind route {route.task_kind!r} local_backend_id "
                         f"{route.local_backend_id!r} is not declared in local_endpoints"
