@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -44,7 +45,7 @@ from omnimarket.handlers.delegation_model_scope import (
 )
 from omnimarket.inference import local_byok_credential_adapter
 from omnimarket.nodes.node_event_emit_effect.handlers import handler_event_emit_effect
-from omnimarket.nodes.node_onex_setup_effect import tui_base
+from omnimarket.nodes.node_onex_setup_effect import tui_base, tui_privacy
 from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
     cloud_saved,
     save_cloud,
@@ -394,6 +395,44 @@ async def test_ac220_one_press_keeps_every_task_on_own_models_and_one_more_ends_
         assert await until(pilot, lambda: _state(made) == MAY)
         assert read_model_scope() is None
         assert _row(made, "tasks") == "Tasks Can go to OpenRouter"
+
+
+async def test_ac220_the_new_words_of_the_switch_are_drawn_in_full(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Y3, OMN-19684: also when the page's read of the models ends while the press is
+    still being kept. The page was laid out in between, and the button was left as wide
+    as its old words."""
+    keep = tui_privacy._keep_to_own_models
+    kept = threading.Event()
+
+    def held_keep(on_: bool) -> str | None:
+        assert kept.wait(30), "the press was never let through"
+        return keep(on_)
+
+    monkeypatch.setattr(tui_privacy, "_keep_to_own_models", held_keep)
+    made = _with(HERE, ROUTER)
+    load, read = made.load_selection, asyncio.Event()
+
+    async def held_load() -> ModelTuiSelection:
+        await read.wait()
+        return await load()
+
+    monkeypatch.setattr(made, "load_selection", held_load)
+    async with made.run_test(size=LARGE, notifications=True) as pilot:
+        await start(pilot)
+        await command(pilot, "privacy")
+        button = made.screen.query_one("#privacy-only", Button)
+        assert await until(pilot, lambda: button.has_focus)
+        await pilot.press("enter")
+        assert await until(pilot, lambda: not button.has_class("-active"))
+        read.set()
+        assert await until(pilot, lambda: "Reading" not in _row(made, "tasks"))
+        await settle(pilot, 2)
+        kept.set()
+        assert await until(pilot, lambda: ONLY in _state(made))
+        await settle(pilot, 2)
+        assert "Allow cloud models again" in screen_text(made)
 
 
 async def test_ac220_the_switch_is_as_it_was_left() -> None:
