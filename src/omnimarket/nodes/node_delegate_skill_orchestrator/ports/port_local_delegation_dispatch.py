@@ -1249,7 +1249,7 @@ def _local_rung_attempt(
     size_band: object,
 ) -> dict[str, object]:
     """The attempt record of a local model whose call failed (OMN-21211)."""
-    return {
+    record: dict[str, object] = {
         "tier": _routing_tier_name(backend),
         "backend_id": backend.backend_id,
         "model_id": backend.model_id,
@@ -1274,6 +1274,8 @@ def _local_rung_attempt(
         # OMN-27099: the key slots tried, by name (never a value).
         **slot_receipt_fields(backend.credential_refs, result),
     }
+    _record_endpoint_source(record, backend)
+    return record
 
 
 def _is_retryable_transport_failure(
@@ -1769,6 +1771,7 @@ def _start_in_flight_attempt(
         "provider_id": _attempt_provider_id(backend.endpoint_ref),
         "host": endpoint_host(backend.endpoint_ref),
     }
+    _record_endpoint_source(progress.in_flight_attempt, backend)
     progress.in_flight_endpoint_ref = backend.endpoint_ref
     progress.in_flight_secret_ref = backend.secret_ref
     progress.in_flight_calls = []
@@ -4166,6 +4169,7 @@ class LocalDelegationDispatchPort:
                         ),
                     }
                 )
+                _record_endpoint_source(attempts[-1], backend)
 
                 _record_transition(
                     attempts[-1],
@@ -4612,6 +4616,7 @@ class LocalDelegationDispatchPort:
                         ),
                     }
                 )
+                _record_endpoint_source(attempts[-1], backend)
             gate_record = build_quality_gate_record(
                 gate_result=gate_result,
                 task_type=task_type,
@@ -7935,6 +7940,7 @@ class _LocalShrinkPorts:
         result, gate = outcome.result, outcome.gate_result
         if result is None or gate is None:
             attempt["error_message"] = outcome.failure_message or "no answer"
+            _record_endpoint_source(attempt, backend)
             return ModelShrinkUnitOutcome(answer="", passed=False, attempt=attempt)
         verdict = record_attempt_rubric_verdict(
             task_class=self._task_type,

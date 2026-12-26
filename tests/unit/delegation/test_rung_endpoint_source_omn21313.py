@@ -31,6 +31,7 @@ from omnimarket.adapters.llm.bifrost import (
 from omnimarket.adapters.llm.bifrost.config_loader_bifrost_delegation import (
     load_bifrost_delegation_config,
 )
+from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
 from omnimarket.events.llm_delegation_call import ModelLlmDelegationCallRequest
 from omnimarket.handlers.routing.delegation_backend_resolution import (
     ModelResolvedDelegationBackend,
@@ -40,8 +41,17 @@ from omnimarket.handlers.routing.delegation_backend_resolution import (
 from omnimarket.handlers.routing.local_endpoint_bindings import (
     LOCAL_ENDPOINTS_OVERLAY_SOURCE,
 )
+from omnimarket.models.delegation.model_earlier_model_attempt import (
+    ModelEarlierModelAttempt,
+)
 from omnimarket.models.delegation.wire.model_delegate_skill_response import (
     ModelDelegateSkillAttemptRecord,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.dispatch_progress import (
+    budget_cancelled_result,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_delegation_dispatch_progress import (
+    ModelDelegationDispatchProgress,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
     port_local_delegation_dispatch as dispatch_port,
@@ -51,6 +61,9 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegati
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_llm_delegation_call import (
     HandlerLlmDelegationCall,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.models.model_llm_delegation_call_observation import (
+    ModelLlmDelegationCallObservation,
 )
 from omnimarket.projection.tenant_isolation import HOUSE_TENANT_SLUG
 from tests.helpers.tenant_registry import mirror_tenant_in_store
@@ -82,6 +95,7 @@ class _Rung(ThreadingHTTPServer):
     def __init__(self, served_model: str) -> None:
         super().__init__(("127.0.0.1", 0), _RungHandler)
         self.served_model = served_model
+        self.chat_status = 200
         self.posts: list[dict[str, Any]] = []
 
     @property
@@ -92,9 +106,9 @@ class _Rung(ThreadingHTTPServer):
 class _RungHandler(BaseHTTPRequestHandler):
     server: _Rung
 
-    def _reply(self, body: dict[str, Any]) -> None:
+    def _reply(self, body: dict[str, Any], status: int = 200) -> None:
         payload = json.dumps(body).encode("utf-8")
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
@@ -106,6 +120,9 @@ class _RungHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         length = int(self.headers.get("Content-Length", "0"))
         self.server.posts.append(json.loads(self.rfile.read(length)))
+        if self.server.chat_status != 200:
+            self._reply({"error": "refused"}, self.server.chat_status)
+            return
         self._reply(
             {
                 "model": self.server.served_model,
@@ -320,11 +337,11 @@ def test_the_bifrost_loader_provenance_names_the_declared_source(
         assert record.source_ref == LOCAL_ENDPOINTS_OVERLAY_SOURCE
 
 
-def _dispatch(tmp_path: Path) -> dict[str, Any]:
+def _dispatch(tmp_path: Path, effect_handler: Any = None) -> dict[str, Any]:
     """Run the in-process dispatch port on the real call handler."""
     mirror_tenant_in_store(tmp_path / "evidence.sqlite", HOUSE_TENANT_SLUG)
     port = LocalDelegationDispatchPort(
-        effect_handler=HandlerLlmDelegationCall(),
+        effect_handler=effect_handler or HandlerLlmDelegationCall(),
         evidence_db_path=tmp_path / "evidence.sqlite",
         effect_process_boundary=False,
     )
@@ -434,3 +451,166 @@ def test_a_successful_split_unit_rung_names_the_endpoint_source(
     assert unit_outcome.attempt["acceptance_detail"] == (
         "endpoint_source=local_endpoints"
     )
+
+
+def _bind_dispatch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    declared_rung: _Rung,
+    file_rung: _Rung,
+    declare_local: bool,
+) -> _Rung:
+    """Bind the file and, when asked, the declaration; return the rung to be called."""
+    _bind_file(tmp_path, monkeypatch, file_rung.url)
+    kwdefaults = resolve_delegation_backend.__kwdefaults__
+    assert kwdefaults is not None
+    monkeypatch.setitem(kwdefaults, "overlay_path", None)
+    if not declare_local:
+        monkeypatch.delenv("DELEGATION_ROUTING_OVERLAY_PATH", raising=False)
+        return file_rung
+    _declare_local_endpoint(tmp_path, monkeypatch, declared_rung.url)
+    return declared_rung
+
+
+@pytest.mark.parametrize(
+    ("declare_local", "expected"),
+    [(True, "local_endpoints"), (False, "bifrost_overlay")],
+)
+def test_the_receipt_of_a_rung_answering_http_500_names_the_endpoint_source(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    declared_rung: _Rung,
+    file_rung: _Rung,
+    declare_local: bool,
+    expected: str,
+) -> None:
+    called = _bind_dispatch(
+        tmp_path, monkeypatch, declared_rung, file_rung, declare_local
+    )
+    called.chat_status = 500
+
+    result = _dispatch(tmp_path)
+
+    assert called.posts, result.get("error_message")
+    assert result["status"] != "completed"
+    attempt = result["attempts"][-1]
+    assert attempt["failure_class"] == "model_unavailable"
+    assert f"endpoint_source={expected}" in attempt["acceptance_detail"].split()
+    assert "endpoint_source" not in attempt
+
+
+class _ReAimedCall:
+    """The real call, reporting one failed earlier model before its answer."""
+
+    def __call__(self, request: ModelLlmDelegationCallRequest) -> Any:
+        earlier = ModelEarlierModelAttempt(
+            model_id="throttled-model",
+            failure_class=EnumDelegationFailureClass.RATE_LIMITED,
+            error_message="429",
+            http_status=429,
+        )
+        return HandlerLlmDelegationCall()(request).model_copy(
+            update={"earlier_model_attempts": (earlier,)}
+        )
+
+
+def test_an_earlier_failed_model_call_names_the_endpoint_source(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    declared_rung: _Rung,
+    file_rung: _Rung,
+) -> None:
+    _bind_dispatch(tmp_path, monkeypatch, declared_rung, file_rung, True)
+
+    result = _dispatch(tmp_path, _ReAimedCall())
+
+    earlier = result["attempts"][0]
+    assert earlier["model_id"] == "throttled-model", result.get("error_message")
+    assert "endpoint_source=local_endpoints" in earlier["acceptance_detail"].split()
+
+
+def test_a_local_model_fall_through_record_names_the_endpoint_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, declared_rung: _Rung
+) -> None:
+    _declare_local_endpoint(
+        tmp_path, monkeypatch, declared_rung.url, model_name="not-served-model"
+    )
+    backend = _resolve()
+    result = _call(backend)
+    assert result.success is False
+
+    attempt = dispatch_port._local_rung_attempt(
+        backend,
+        result,
+        EnumDelegationFailureClass.MODEL_UNAVAILABLE,
+        "refused",
+        configuration={},
+        size_band=None,
+    )
+
+    assert attempt["acceptance_detail"] == "endpoint_source=local_endpoints"
+
+
+def test_a_split_unit_with_no_answer_names_the_endpoint_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, declared_rung: _Rung
+) -> None:
+    _declare_local_endpoint(tmp_path, monkeypatch, declared_rung.url)
+    backend = _resolve()
+    outcome = MagicMock()
+    outcome.recorded_backend.return_value = backend
+    outcome.result = None
+    outcome.failure_message = "timed out"
+    ports = object.__new__(dispatch_port._LocalShrinkPorts)
+    ports.__dict__.update(
+        _run_attempt=AsyncMock(return_value=outcome),
+        _caps=MagicMock(),
+        _task_type="document",
+        _correlation_id=uuid4(),
+        _max_tokens=256,
+        _temperature=None,
+        _quality_contract_mode="extend_task_class",
+        _acceptance_criteria=(),
+        _system_prompt=None,
+        _response_format=None,
+    )
+    unit = MagicMock()
+    unit.size_band.value = "S"
+
+    with patch.object(dispatch_port, "unit_slice_text", return_value="text"):
+        unit_outcome = asyncio.run(ports._run(backend, unit))
+
+    assert unit_outcome.attempt["acceptance_detail"] == (
+        "endpoint_source=local_endpoints"
+    )
+
+
+@pytest.mark.parametrize("call_failed", [False, True])
+def test_a_rung_cancelled_mid_call_names_the_endpoint_source(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    declared_rung: _Rung,
+    call_failed: bool,
+) -> None:
+    """The budget cancels the run: the in-flight rung and its failed calls."""
+    _declare_local_endpoint(tmp_path, monkeypatch, declared_rung.url)
+    progress = ModelDelegationDispatchProgress()
+    dispatch_port._start_in_flight_attempt(progress, _resolve())
+    if call_failed:
+        progress.in_flight_calls.append(
+            ModelLlmDelegationCallObservation(
+                phase="finished",
+                model_id=_DECLARED_MODEL,
+                success=False,
+                failure_class=EnumDelegationFailureClass.RATE_LIMITED,
+                http_status=429,
+                error_message="429",
+            )
+        )
+
+    result = budget_cancelled_result(
+        progress, cancel_message="cancelled", cancelled_stage="dispatch"
+    )
+
+    assert result["attempts"]
+    for attempt in result["attempts"]:
+        assert "endpoint_source=local_endpoints" in attempt["acceptance_detail"].split()

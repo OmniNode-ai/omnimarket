@@ -105,8 +105,9 @@ dod_evidence:
         cwd: "."
   - id: "dod-omn21313-endpoint-source-provenance"
     description: >-
-      The in-process dispatch port calls the declared endpoint, and the successful rung's attempt record names
-      that declaration in acceptance_detail as endpoint_source=local_endpoints or endpoint_source=bifrost_overlay.
+      The in-process dispatch port calls the declared endpoint, and the attempt record of a rung that answers or
+      whose call fails names that declaration in acceptance_detail as endpoint_source=local_endpoints or
+      endpoint_source=bifrost_overlay.
       A typed endpoint_source field waits for the pinned consumer to accept the key.
     source: "manual"
     binds_ac: ["AC4"]
