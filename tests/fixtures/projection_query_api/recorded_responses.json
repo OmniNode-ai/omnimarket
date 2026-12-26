@@ -1,6 +1,13 @@
 {
  "recorded_from": "omnimarket.projection.api_server at 982499aa9 (before the query logic moved into node_projection_query_api_effect)",
  "responses": {
+  "runtime_open_runs_unbound": {
+   "body": {
+    "detail": "OMNINODE_INTERNAL_DB_URL is not set",
+    "error": "projection_database_unbound"
+   },
+   "status": 503
+  },
   "evidence_correlation_traces": {
    "body": {
     "authoritative_correlation_source": "onex.snapshot.projection.delegation.correlation-trace.v1",

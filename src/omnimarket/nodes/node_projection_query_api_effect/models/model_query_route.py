@@ -9,6 +9,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.models.model_runtime_counts_source import ModelRuntimeCountsSource
+
 
 class EnumQueryRouteKind(StrEnum):
     """What a route answers; the handler dispatches on this and on nothing else."""
@@ -21,6 +23,7 @@ class EnumQueryRouteKind(StrEnum):
     PROJECTION_PAGE = "projection_page"
     EVIDENCE_PAGE = "evidence_page"
     EVIDENCE_STREAM = "evidence_stream"
+    RUNTIME_COUNTS = "runtime_counts"
 
 
 class ModelQueryParam(BaseModel):
@@ -56,6 +59,9 @@ class ModelQueryRoute(BaseModel):
     correlation_source: str | None = Field(
         default=None,
         description="The projection topic an evidence page names as its authoritative correlation source.",
+    )
+    counts: ModelRuntimeCountsSource | None = Field(
+        default=None, description="What a runtime_counts route reads."
     )
     body_model: str | None = Field(
         default=None, description="Dotted path of the request body model, if any."

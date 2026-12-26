@@ -119,6 +119,18 @@ query_routes:
     dependencies: [topic_map, row_source]
     query:
       - {name: refresh, type: int, ge: 5, le: 3600}
+  # OMN-27589: two counts a supervised lab update needs and no exposure serves. Delegation command claims with no
+  # terminal (a claim row carries no ':' in its key; side rows do), and connections grouped by application_name from
+  # pg_stat_activity, both read in one read-only session as the runtime's own database role.
+  - id: runtime_open_runs
+    kind: runtime_counts
+    methods: [GET]
+    paths: ["/v1/runtime/open-runs"]
+    counts:
+      database_env: OMNINODE_INTERNAL_DB_URL
+      claims_relation: omninode_internal.delegate_skill_command_claims
+      terminal_slot_prefix: "slot:"
+      statement_timeout_ms: 5000
   - id: projection_page
     kind: projection_page
     methods: [GET]
@@ -184,6 +196,9 @@ descriptor:
     - effects
 
 runtime_dispatch:
+  # OMN-28118: the standalone projection API service builds this node's handler for each of its routes.
+  callers:
+    - path: src/omnimarket/projection/api_server.py
   command_topic: onex.cmd.omnimarket.projection-query.v1
   terminal_events:
     success: onex.evt.omnimarket.projection-query-completed.v1

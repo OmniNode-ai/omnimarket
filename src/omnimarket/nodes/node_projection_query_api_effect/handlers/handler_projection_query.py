@@ -24,6 +24,10 @@ from datetime import UTC, datetime
 from typing import Any, assert_never
 
 from omnimarket.handlers.projection_ordering import sort_for_presentation
+from omnimarket.handlers.projection_runtime_counts import (
+    PostgresRuntimeCountsReader,
+    RuntimeCountsError,
+)
 from omnimarket.nodes.node_projection_query_api_effect.models import (
     EnumQueryRouteKind,
     ModelProjectionQueryRequest,
@@ -159,6 +163,8 @@ class HandlerProjectionQuery:
                 return _json(200, {"topics": self._catalogue()})
             case EnumQueryRouteKind.STATUS_PAGE:
                 return await self._status_page(request)
+            case EnumQueryRouteKind.RUNTIME_COUNTS:
+                return await self._runtime_counts(route)
             case EnumQueryRouteKind.PROJECTION_PAGE:
                 return await self._projection_page(request)
             case EnumQueryRouteKind.EVIDENCE_PAGE:
@@ -174,6 +180,20 @@ class HandlerProjectionQuery:
                 )
             case _:
                 assert_never(route.kind)
+
+    async def _runtime_counts(
+        self, route: ModelQueryRoute
+    ) -> ModelProjectionQueryResponse:
+        """Open command claims and connections per application, or a named 503."""
+        if route.counts is None:
+            raise ValueError(f"route {route.id!r} declares no counts source")
+        reader = PostgresRuntimeCountsReader(route.counts)
+        try:
+            counts = await asyncio.to_thread(reader.read)
+        except RuntimeCountsError as exc:
+            _LOG.warning("runtime counts unreadable: %s", exc, exc_info=True)
+            return _json(503, {"error": exc.code, "detail": exc.detail})
+        return _json(200, {**counts, "observed_at": datetime.now(UTC).isoformat()})
 
     async def _generate(
         self, request: ModelProjectionQueryRequest
