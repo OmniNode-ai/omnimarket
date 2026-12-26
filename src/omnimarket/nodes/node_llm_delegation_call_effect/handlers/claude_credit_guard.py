@@ -238,7 +238,7 @@ class ClaudeCreditGuard:
             return self._refusal(
                 request,
                 EnumDelegationFailureClass.PROVIDER_BILLING,
-                f"{LIMIT_REFUSAL}: the key {key_ref} is in no account of {OVERLAY_ID}",
+                f"{LIMIT_REFUSAL}: this call's key is in no account of {OVERLAY_ID}",
             )
         quote = worst_case_quote(request)
         if isinstance(quote, str):
