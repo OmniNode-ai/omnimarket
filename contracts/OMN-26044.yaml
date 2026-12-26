@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-26044
 title: The published customer install line gives a CLI that has onex delegate, onex info and onex local, or the C17 customer-surface probe is corrected to match what the line ships
 summary: 'The guide install line gives a CLI with onex delegate, onex info and onex local, each help exiting 0 (read on a clean uv tool install of omnimarket 0.4.324). The C17 probe still fails its parameter_audit clause: onex setup --workspace binds and names OMNI_HOME, and onex repo-state unit install and render name $OMNI_HOME in --omni-root help. The customer option surface drops the registry-root variable; the probe is unchanged.'
-delivers: [AC9]
+delivers: [AC15]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -27,6 +27,11 @@ requirements:
     acceptance:
       - id: AC9
         statement: "AC9: every integration case of the golden delegation corpus builds a command whose tenant_id is the house tenant slug -- falsifier: tests/delegation_golden/test_runner_command_declares_tenant_omn26044.py fails at the merge base and passes at the change head"
+  - id: req-omn26044-run-folder-trim
+    statement: A finished lane run folder on a lab host keeps only its result files, and a run holding work found nowhere else is left whole.
+    acceptance:
+      - id: AC15
+        statement: "AC15: the declared host retention step trims a finished lane run folder in place to its result files (RULING 2026-12-16T17:13:06Z point 5): the output, exit code and prompt stay, the git copy and the ledger snapshot go, and a run with an uncommitted change, a nested repository or a commit on no remote is left whole -- falsifier: tests/nodes/node_host_retention_effect/test_host_retention_trim_omn26044.py fails at the merge base or fails at the change head"
 evidence_requirements:
   - kind: tests
     description: The customer-surface test fails at origin/dev and passes at the pushed head.
@@ -251,4 +256,13 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/ci/test_omninode_onex_package_omn25070.py -k onex_008_local_routing -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn26044-run-folder-trim
+    description: "AC15: the trim step of the host retention node over real git copies: a finished pushed run keeps its results and loses the copy and the snapshot; a dry run removes nothing; a run with an uncommitted change, a nested repository, a commit on no remote, an open claim, a live process or no end marker is kept whole. The test file does not exist at the merge base, so the check fails there and passes at the head."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC15]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_trim_omn26044.py -q --no-cov -n 0 -p no:randomly
         cwd: .
