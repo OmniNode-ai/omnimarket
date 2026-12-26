@@ -40,7 +40,7 @@ dod_evidence:
         check_value: uv run --frozen pytest tests/test_second_delivery_fingerprint_real_postgres.py -q --no-cov -n 0 -p no:randomly -k second_delivery_fingerprint
         cwd: .
   - id: dod-omn28338-ac2-second-delivery
-    description: A repeated score leaves the capsule row as it was; a later score counts.
+    description: A repeated score leaves the capsule row as it was; a later score counts. The capsule feedback reducer writes through this store.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC2]
@@ -62,7 +62,6 @@ dod_evidence:
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
       migration the fingerprint writer needs.
     source: manual
-    binds_ac: []
     checks:
       - check_type: command
         check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_projection_runtime_error_fingerprints/migrations/0003_add_applied_places.sql?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'ADD COLUMN IF NOT EXISTS applied_places' > /dev/null"
