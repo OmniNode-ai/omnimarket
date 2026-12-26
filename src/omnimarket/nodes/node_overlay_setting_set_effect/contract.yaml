@@ -410,6 +410,15 @@ settable_settings:
     document_model: "omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_daily:ModelDailyOverlay"
     first_document: {}
     whole_document: true
+  # OMN-28366: the off-site database copy's bucket, region, prefix, storage class and part size. The job reads the record from the
+  # store on every run and no file holds it, so the first ``document`` set creates it. No login and no key is a part of it.
+  - overlay_id: node_work_ledger_copy_effect_offsite
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_work_ledger_copy_effect.models.model_database_offsite_copy:ModelOffsiteOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-28222: the Concord inbox check a session start creates: on or off, schedule, the skip while Concord pushes messages and
   # who a run passes an ask to. The reader holds the defaults; a set here overrides one key and --remove gives the default back.
   # The first record holds the empty mapping each key sits in, so a removal never leaves an empty document.
