@@ -4832,6 +4832,15 @@ units:
         - /usr/bin/python3.12
         - /usr/bin/python3.13
         - /usr/local/bin/python3.13
+      # The hook-event projection's address is read from the settings store at start, under the host prefix; no file holds it.
+      store_environment:
+        reader: "{registry_root}/omnibase_infra/src/omnibase_infra/nodes/node_setup_local_provision_effect/runtime_host_store_env.py"
+        interpreter: /usr/bin/python3
+        identity_file: .omnibase/.env
+        folder: /shared/env
+        timeout_s: 10
+        names:
+          OMNINODE_INTERNAL_DB_URL: "{host_prefix}_OMNINODE_INTERNAL_DB_URL"
     # The commands this unit's module runs: the timer's tick, and the drainer operations the alarm sends to a quiet
     # host over its declared execution command (OMN-28118 reads these as the alarm node's callers).
     command_topics:
@@ -4869,7 +4878,6 @@ units:
       environment: ONEX_SILENT_FAILURE_ALARM_CONFIG
       mode: "0600"
       inputs:
-        runtime_ssh_host: {field: runtime_ssh_host, env: ONEX_RUNTIME_SSH_HOST}
         appender_root: {field: appender_root, env: ONEX_ALARM_APPENDER_ROOT}
         host_table_path: {field: host_table_path, env: ONEX_ALARM_HOST_TABLE}
         # The stable marketplace path of the remote-lane runner; a request field or the shell variable still overrides it.
@@ -4878,9 +4886,6 @@ units:
           env: ONEX_ALARM_REMOTE_LANE_RUNNER
           default: "{home}/.claude/plugins/marketplaces/omninode-internal/plugins/omni/skills/remote-lane/scripts/onex_remote_lane.py"
         alarm_host_id: {field: host_name, env: ONEX_LEDGER_HOST_NAME}
-        # The psql invocation on the runtime host that opens the hook-events database. It is host data (the overlay or the
-        # settings store sets it for the installing shell), never a contract literal: where the database runs is the host's.
-        hook_events_psql: {field: hook_events_psql, env: ONEX_ALARM_HOOK_EVENTS_PSQL}
         lab_wide_sender_host: {field: alarm_lab_wide_sender_host, env: ONEX_ALARM_LAB_WIDE_SENDER_HOST}
       # A key listed here is left out of the document when its placeholders have no value. dispatch_command is not one:
       # an install that cannot name a runner is refused, so the alarm is never installed with no lane to send.
@@ -4904,18 +4909,10 @@ units:
           - "{appender_root}/.venv/bin/python"
           - "{remote_lane_runner}"
           - run
-        # Prints <hostname>|<newest hook event UTC stamp> for each host that sent one in the last day.
-        hook_events_command:
-          - ssh
-          - -o
-          - BatchMode=yes
-          - -o
-          - ConnectTimeout=10
-          - "{runtime_ssh_host}"
-          - >-
-            {hook_events_psql} -Atc
-            "SELECT host || chr(124) || max(emitted_at) FROM omninode_internal.claude_hook_events
-            WHERE emitted_at > now() - make_interval(days => 1) GROUP BY host"
+        # Each host's newest hook event of the last day is read from the claude_hook_events projection through the read-only
+        # reader; the address comes from the unit's store_environment (OMNINODE_INTERNAL_DB_URL), never from a container or a file
+        # (OMN-27826). The summary names the source as hook_events=projection.
+        hook_events_source: projection
         host_table: "{host_table_path}"
         # Leave out of the quiet-host reading each host the lab host table declares unavailable (OMN-22778); the
         # alarm reads that table through the unit's ONEX_WORKSPACE_CONFIG_ROOT, the way every other consumer does.

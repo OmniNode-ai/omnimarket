@@ -12,6 +12,7 @@ in production; the alert channel is one shared file, so its lines are the posts 
 
 from __future__ import annotations
 
+import os
 from datetime import timedelta
 from pathlib import Path
 
@@ -144,7 +145,9 @@ def test_installer_document_carries_host_id_and_sender_and_loads_as_options(
     )
     monkeypatch.setenv("ONEX_LEDGER_HOST_NAME", "h051")
     monkeypatch.setenv("ONEX_ALARM_LAB_WIDE_SENDER_HOST", "h053")
-    rendered = _handler().handle(_request(tmp_path))
+    rendered = _handler().handle(
+        _request(tmp_path, host_name=os.environ["ONEX_LEDGER_HOST_NAME"])
+    )
     assert rendered.exit_code == 0, rendered.stderr
     document = json.loads(rendered.config)
     assert (document["host_id"], document["lab_wide_sender_host"]) == ("h051", "h053")

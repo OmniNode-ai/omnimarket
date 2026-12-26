@@ -4391,6 +4391,7 @@
         "node_hook_lane_trace_compute",
         "node_projection_claude_hook_events",
         "node_projection_freshness_alert_effect",
+        "node_silent_failure_alarm_effect",
         "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "omninode_internal",
@@ -7574,6 +7575,7 @@
         "node_lab_job_check_effect",
         "node_lane_liveness_compute",
         "node_projection_hook_ledger",
+        "node_silent_failure_alarm_effect",
         "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "public",
