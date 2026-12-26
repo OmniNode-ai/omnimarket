@@ -32,12 +32,13 @@ from tests.nodes.node_sprint_closer_effect.closer_seam import (
     one_criterion,
     passing,
 )
+from tests.nodes.node_sprint_closer_effect.listed_seam import listed
 
 pytestmark = pytest.mark.unit
 
 IDS = ["OMN-1", "OMN-2", "OMN-3", "OMN-4"]
 PLAN = ModelSprintCloserPlan(
-    project_id="p", owner_assignees=(OWNER,), actor="test (none)", dry_run=False
+    owner_assignees=(OWNER,), actor="test (none)", dry_run=False
 )
 COMMENTS = "closer-comments.json"
 
@@ -112,11 +113,9 @@ def _write_node_admits_owner(monkeypatch: pytest.MonkeyPatch) -> None:
 def _sources(
     tracker: _Tickets, dod: _CountedDod, state_dir: Path
 ) -> LiveSprintCloserSources:
-    linear = linear_client(tracker, state_dir)
-    # the fake tracker lists nothing, so the listing is given here
-    linear.open_issue_ids = lambda _project: list(IDS)
     return LiveSprintCloserSources(
-        linear=linear,
+        linear=linear_client(tracker, state_dir),
+        read_list=listed(IDS),
         dod=cast(Any, dod),
         closeout=AllowingCloseout(),
         read_order=TicketReadOrder(state_dir),
@@ -158,11 +157,21 @@ def test_unread_ticket_is_read_again_first_then_takes_its_ordinary_place(
 
     # a new process over the same state folder; OMN-4 was never read
     later = _sources(tracker, dod, tmp_path)
-    assert later.list_ticket_ids(PLAN) == ["OMN-2", "OMN-4", "OMN-1", "OMN-3"]
+    assert list(later.list_tickets(PLAN).ticket_ids) == [
+        "OMN-2",
+        "OMN-4",
+        "OMN-1",
+        "OMN-3",
+    ]
 
     tracker.refused = set()
     assert later.run_ticket(PLAN, "OMN-2").unread_reason is None
-    assert later.list_ticket_ids(PLAN) == ["OMN-4", "OMN-1", "OMN-3", "OMN-2"]
+    assert list(later.list_tickets(PLAN).ticket_ids) == [
+        "OMN-4",
+        "OMN-1",
+        "OMN-3",
+        "OMN-2",
+    ]
 
 
 def test_unread_ticket_is_read_again_longest_ago_ahead(tmp_path: Path) -> None:
@@ -172,10 +181,20 @@ def test_unread_ticket_is_read_again_longest_ago_ahead(tmp_path: Path) -> None:
     sources.run_ticket(PLAN, "OMN-3")
     sources.run_ticket(PLAN, "OMN-1")
 
-    assert sources.list_ticket_ids(PLAN) == ["OMN-3", "OMN-1", "OMN-2", "OMN-4"]
+    assert list(sources.list_tickets(PLAN).ticket_ids) == [
+        "OMN-3",
+        "OMN-1",
+        "OMN-2",
+        "OMN-4",
+    ]
 
     sources.run_ticket(PLAN, "OMN-3")
-    assert sources.list_ticket_ids(PLAN) == ["OMN-1", "OMN-3", "OMN-2", "OMN-4"]
+    assert list(sources.list_tickets(PLAN).ticket_ids) == [
+        "OMN-1",
+        "OMN-3",
+        "OMN-2",
+        "OMN-4",
+    ]
 
 
 def test_unread_ticket_is_read_again_when_the_read_after_the_wait_is_refused(
@@ -189,7 +208,7 @@ def test_unread_ticket_is_read_again_when_the_read_after_the_wait_is_refused(
 
     assert len(dod.calls) == 2
     _assert_unread(outcome, tracker)
-    assert sources.list_ticket_ids(PLAN)[0] == "OMN-2"
+    assert sources.list_tickets(PLAN).ticket_ids[0] == "OMN-2"
 
 
 @pytest.mark.parametrize(
@@ -216,7 +235,7 @@ def test_unread_ticket_is_read_again_when_only_the_checker_could_not_read_it(
 
     _assert_unread(outcome, tracker)
     assert outcome.assignee == OWNER
-    assert sources.list_ticket_ids(PLAN)[0] == "OMN-2"
+    assert sources.list_tickets(PLAN).ticket_ids[0] == "OMN-2"
 
 
 def test_unread_ticket_is_read_again_but_a_read_ticket_keeps_its_answer(
@@ -231,7 +250,12 @@ def test_unread_ticket_is_read_again_but_a_read_ticket_keeps_its_answer(
     assert outcome.action is EnumCloserAction.COMMENT_MISSING
     assert outcome.commented
     assert tracker.writes == ["comment"]
-    assert sources.list_ticket_ids(PLAN) == ["OMN-2", "OMN-3", "OMN-4", "OMN-1"]
+    assert list(sources.list_tickets(PLAN).ticket_ids) == [
+        "OMN-2",
+        "OMN-3",
+        "OMN-4",
+        "OMN-1",
+    ]
 
 
 def test_unread_ticket_is_read_again_not_a_crashed_checker_which_goes_back(
@@ -247,7 +271,12 @@ def test_unread_ticket_is_read_again_not_a_crashed_checker_which_goes_back(
     with pytest.raises(RuntimeError, match="dod_verify crashed"):
         sources.run_ticket(PLAN, "OMN-1")
 
-    assert sources.list_ticket_ids(PLAN) == ["OMN-2", "OMN-3", "OMN-4", "OMN-1"]
+    assert list(sources.list_tickets(PLAN).ticket_ids) == [
+        "OMN-2",
+        "OMN-3",
+        "OMN-4",
+        "OMN-1",
+    ]
 
 
 def test_unread_ticket_is_read_again_from_a_state_folder_of_an_earlier_run(
@@ -256,7 +285,12 @@ def test_unread_ticket_is_read_again_from_a_state_folder_of_an_earlier_run(
     (tmp_path / "closer-read-order.json").write_text(json.dumps({"OMN-1": 1}))
     sources = _sources(_Tickets(), _CountedDod(passing()), tmp_path)
 
-    assert sources.list_ticket_ids(PLAN) == ["OMN-2", "OMN-3", "OMN-4", "OMN-1"]
+    assert list(sources.list_tickets(PLAN).ticket_ids) == [
+        "OMN-2",
+        "OMN-3",
+        "OMN-4",
+        "OMN-1",
+    ]
 
 
 def test_unread_ticket_is_read_again_and_run_once_exits_non_zero(

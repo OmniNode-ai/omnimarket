@@ -261,6 +261,42 @@ class ModelEligibility(BaseModel):
     lab_holds: tuple[ModelLabReadingHold, ...] = ()
 
 
+class EnumLeftOutReason(StrEnum):
+    """Why a ticket of the hourly list is not read by a run; the first that applies is counted."""
+
+    NO_MERGED_CHANGE = "no_merged_change"
+    NO_LABELLED_REQUIREMENT = "no_labelled_requirement"
+    REQUIREMENT_NOT_JUDGEABLE = "requirement_not_judgeable"
+    OPEN_CHILDREN = "open_children"
+
+
+class ModelTicketChoice(BaseModel):
+    """The tickets a run takes from the list, and the rest counted by reason."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_ids: tuple[str, ...] = ()
+    listed: int = Field(default=0, ge=0, description="Tickets on the list.")
+    left_out: dict[EnumLeftOutReason, int] = Field(default_factory=dict)
+
+
+class ModelTicketSelection(ModelTicketChoice):
+    """A choice with the time of the list it was made from, or why the list was not used."""
+
+    list_read_at: str | None = None
+    list_unread: str | None = None
+
+
+class ModelSprintCloserSettings(BaseModel):
+    """The ``node_sprint_closer_effect`` overlay: the values the closer reads from the settings store."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_list_max_age_s: int = Field(
+        ge=1, description="Seconds since the ticket list was written."
+    )
+
+
 class ModelSprintCloserExclusions(BaseModel):
     """The ``sprint_closer_exclusions`` overlay: the tickets the closer never sets Done.
 
@@ -330,7 +366,6 @@ class ModelSprintCloserPlan(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    project_id: str
     owner_assignees: tuple[str, ...]
     actor: str
     dry_run: bool = True
@@ -343,12 +378,9 @@ class ModelSprintCloserPlan(BaseModel):
     retry_initial_seconds: int = 10
 
 
-class ModelSprintCloserTicketList(BaseModel):
+class ModelSprintCloserTicketList(ModelTicketSelection):
     """The list activity's answer: the tickets in reading order and the worker's limits for reading them."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    ticket_ids: tuple[str, ...]
     batch_width: int = Field(ge=1, description="Tickets read at once.")
     run_budget_seconds: int = Field(
         ge=1, description="No batch starts after this long."
@@ -365,6 +397,12 @@ class ModelSprintCloserRunResult(BaseModel):
     not_reached: tuple[str, ...] = Field(
         default=(),
         description="Tickets no batch started before the run budget ran out; the next run reads them after the unread ones.",
+    )
+    listed: int = Field(default=0, description="Tickets on the list the run read.")
+    left_out: dict[EnumLeftOutReason, int] = Field(default_factory=dict)
+    list_read_at: str | None = None
+    list_unread: str | None = Field(
+        default=None, description="Why the list was not used; no ticket was read."
     )
     readings_owed: tuple[ModelReadingOwed, ...] = Field(
         default=(),

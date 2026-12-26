@@ -294,7 +294,6 @@ class World:
 
     def run(self, linear: Linear, *, dod: Dod | None = None) -> ModelTicketOutcome:
         plan = ModelSprintCloserPlan(
-            project_id="p",
             owner_assignees=(closer_seam.OWNER,),
             actor="test (none)",
             dry_run=False,

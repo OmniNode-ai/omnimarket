@@ -1188,6 +1188,14 @@ settable_settings:
     path: excluded_ticket_ids
     document_model: "omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer:ModelSprintCloserExclusions"
     first_document: {}
+  # OMN-28333: how old the hourly ticket list may be before the sprint closer refuses it. The closer reads no ticket while the store has
+  # no record. The row holds no secret: the value is whole seconds.
+  - overlay_id: node_sprint_closer_effect
+    loader_asserted: false
+    key: ticket_list_max_age_s
+    path: ticket_list_max_age_s
+    document_model: "omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer:ModelSprintCloserSettings"
+    first_document: {}
   # OMN-28279: where a code job publishes its planned and ended events (one of bus_lane and kafka_bootstrap) and how long a publish may
   # take. A store without the record publishes nothing, so the first ``document`` set creates it. The document holds no secret.
   - overlay_id: node_delegated_code_edit_orchestrator_events
