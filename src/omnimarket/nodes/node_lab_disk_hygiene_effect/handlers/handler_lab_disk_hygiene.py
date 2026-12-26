@@ -34,6 +34,7 @@ from ..models.model_lab_disk_hygiene_result import (
 OVERLAY_ENV = "OMNIMARKET_LAB_DISK_HYGIENE_OVERLAY"
 BUILDER_CACHE_KEY = "dedicated_builder_cache_max_gb"
 IMAGE_STORE_KEY = "cluster_image_store_max_gb"
+RETIRED_VOLUMES_KEY = "retired_volumes"
 # The cluster's own tool. Its store belongs to root, as the store of every k3s node does.
 CLUSTER_IMAGES = ("sudo", "-n", "k3s", "crictl")
 # buildx names a builder's container `buildx_buildkit_<builder><node number>`.
@@ -70,7 +71,7 @@ def load_deployment_overlay() -> ModelLabDiskHygieneDeployment | None:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
             raise ValueError("overlay must be a mapping")
-        optional = {BUILDER_CACHE_KEY, IMAGE_STORE_KEY}
+        optional = {BUILDER_CACHE_KEY, IMAGE_STORE_KEY, RETIRED_VOLUMES_KEY}
         if not {"census_path"} <= set(raw) <= {"census_path", *optional}:
             raise ValueError(
                 f"overlay must contain census_path and may contain {', '.join(sorted(optional))}"
@@ -79,6 +80,7 @@ def load_deployment_overlay() -> ModelLabDiskHygieneDeployment | None:
             census_path=raw["census_path"],
             dedicated_builder_cache_max_gb=raw.get(BUILDER_CACHE_KEY),
             cluster_image_store_max_gb=raw.get(IMAGE_STORE_KEY),
+            retired_volumes=raw.get(RETIRED_VOLUMES_KEY) or (),
         )
     except (OSError, UnicodeError, yaml.YAMLError, ValueError, TypeError) as exc:
         raise LabDiskHygieneConfigurationError(
@@ -297,12 +299,14 @@ class HandlerLabDiskHygiene:
         census = request.census
         builder_cap = request.dedicated_builder_cache_max_gb
         store_cap = request.cluster_image_store_max_gb
+        retired: tuple[str, ...] = ()
         if census is None:
             deployment = self._overlay or load_deployment_overlay()
             if deployment is not None:
                 census = request.omni_home / deployment.census_path
                 builder_cap = deployment.dedicated_builder_cache_max_gb or builder_cap
                 store_cap = deployment.cluster_image_store_max_gb or store_cap
+                retired = deployment.retired_volumes
         before = self._disk_free(request.omni_home)
         errors: list[str] = []
         tmp_removed, tmp_bytes = self._stale_tmp(request, errors)
@@ -346,6 +350,7 @@ class HandlerLabDiskHygiene:
         removed, kept, running, ghosts = self._containers(
             request, census_ok, declared, names, steps, errors
         )
+        gone, held = self._retired_volumes(retired, request.dry_run, steps, errors)
         if not request.dry_run:
             self._prunes(request, _major(version.stdout), steps, errors)
             self._dedicated_builders(builder_cap, steps, errors)
@@ -358,6 +363,8 @@ class HandlerLabDiskHygiene:
             removed_containers=tuple(removed),
             kept_containers=tuple(kept),
             ghost_containers=tuple(ghosts),
+            removed_volumes=tuple(gone),
+            kept_volumes=tuple(held),
             removed_tmp=tuple(tmp_removed),
             removed_tmp_bytes=tmp_bytes,
             steps=tuple(steps),
@@ -491,6 +498,53 @@ class HandlerLabDiskHygiene:
         if doomed and not request.dry_run:
             self._step("containers", ["docker", "rm", *doomed], steps, errors)
         return removed, kept, running, ghosts
+
+    def _retired_volumes(
+        self,
+        retired: tuple[str, ...],
+        dry_run: bool,
+        steps: list[ModelLabDiskHygieneStep],
+        errors: list[str],
+    ) -> tuple[list[str], list[str]]:
+        """Remove each declared retired volume this engine has and no container names (OMN-28167).
+
+        A read that fails keeps the volume. ``volume rm`` without ``-f`` refuses a volume in use, which also covers a
+        container made between the read and the removal.
+        """
+        if not retired:
+            return [], []
+        listed = self._run(["docker", "volume", "ls", "--format", "{{.Name}}"])
+        if listed.returncode != 0:
+            errors.append(f"volumes unread, none removed: {_tail(listed.stderr)}")
+            return [], []
+        present = set(listed.stdout.split())
+        gone: list[str] = []
+        held: list[str] = []
+        for name in retired:
+            if name not in present:
+                continue
+            users = self._run(
+                ["docker", "ps", "-a", "--filter", f"volume={name}", "-q"]
+            )
+            if users.returncode != 0:
+                errors.append(f"volume {name} users unread: {_tail(users.stderr)}")
+                held.append(name)
+            elif users.stdout.strip():
+                held.append(name)
+            elif (
+                dry_run
+                or self._step(
+                    f"retired_volume:{name}",
+                    ["docker", "volume", "rm", name],
+                    steps,
+                    errors,
+                ).returncode
+                == 0
+            ):
+                gone.append(name)
+            else:
+                held.append(name)
+        return gone, held
 
     def _dedicated_builders(
         self,

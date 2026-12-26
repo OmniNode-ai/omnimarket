@@ -2,7 +2,11 @@
 # SPDX-License-Identifier: MIT
 """Deployment census location for host hygiene."""
 
+import re
 from dataclasses import dataclass
+
+# What the engine itself accepts as a volume name: never a flag, a path or two words.
+_VOLUME_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -12,6 +16,9 @@ class ModelLabDiskHygieneDeployment:
     census_path: str
     dedicated_builder_cache_max_gb: float | None = None
     cluster_image_store_max_gb: float | None = None
+    # Volumes nothing declares any more, by name. Each holds only what is fetched again (a downloaded tool cache), and is
+    # removed only while no container, running or stopped, names it (OMN-28167). Empty: no volume is removed by name.
+    retired_volumes: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.census_path, str) or not self.census_path.strip():
@@ -22,3 +29,9 @@ class ModelLabDiskHygieneDeployment:
                 isinstance(cap, bool) or not isinstance(cap, (int, float)) or cap <= 0
             ):
                 raise ValueError(f"{name} must be above zero")
+        volumes = self.retired_volumes
+        if not isinstance(volumes, (tuple, list)) or not all(
+            isinstance(v, str) and _VOLUME_NAME.fullmatch(v) for v in volumes
+        ):
+            raise ValueError("retired_volumes must be a list of volume names")
+        object.__setattr__(self, "retired_volumes", tuple(volumes))
