@@ -25,7 +25,7 @@ from tests.unit.nodes.node_pr_landing_decision_compute.lease_parity import (
 )
 
 REPO_ROOT: Final = GOLDEN_PATH.parents[3]
-GOLDEN_IDS: Final = 606
+GOLDEN_IDS: Final = 609
 GOLDEN_FILES: Final = 27
 
 
