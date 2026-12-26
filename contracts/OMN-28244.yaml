@@ -74,11 +74,6 @@ dod_evidence:
     description: "AC5, and the hosted half of AC6: the delegated code edit loop sizes and splits before its first delegate turn and records size, limit, parts and the parent test result on the joined result. The model here is a fake; the job against a real model on a lab host is the local gate item below."
     source: manual
     binds_ac: [AC5, AC6]
-    ac_bindings:
-      - label: AC6
-        criterion_hash: sha256:50af94153c5fff9aa91ca15d95f100243634947d65316c9e8f023546b6b35e6d
-        accepted_by: q-rsd-splitaccept-0410
-        accepted_at: '2026-12-26T05:00:51Z'
     checks:
       - check_type: test_passes
         check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_split_before_first_call.py -q --no-cov -p no:randomly --refuse-skips
@@ -121,11 +116,6 @@ dod_evidence:
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC9]
-    ac_bindings:
-      - label: AC9
-        criterion_hash: sha256:ec8c523f609662a6bb3e8256cdfacfc3ef1eaad0ba592b9990f97f72a5a7a912
-        accepted_by: q-rsd-splitaccept-0410
-        accepted_at: '2026-12-26T05:00:51Z'
     checks:
       - check_type: test_passes
         check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_delegated_code_edit_orchestrator/test_part_prompt_context.py -q --no-cov -p no:randomly --refuse-skips
@@ -138,3 +128,15 @@ dod_evidence:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28244 --kind test -- env PYTHONDONTWRITEBYTECODE=1 OMN_ALLOW_LIVE_LADDER=1 uv run --frozen pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_split_live_merged_change.py -q -s --no-cov --refuse-skips
         cwd: .
+context:
+  ac_binding_provenance:
+    dod-omn28244-before-first-call:
+      - label: AC6
+        criterion_hash: "50af94153c5fff9aa91ca15d95f100243634947d65316c9e8f023546b6b35e6d"
+        proposed_by: "lane=q-rsd-splitworks-0125"
+        accepted_by: "lane=q-rsd-splitaccept-0410"
+    dod-omn28244-part-prompt-context:
+      - label: AC9
+        criterion_hash: "ec8c523f609662a6bb3e8256cdfacfc3ef1eaad0ba592b9990f97f72a5a7a912"
+        proposed_by: "lane=q-rsd-splitworks-0125"
+        accepted_by: "lane=q-rsd-splitaccept-0410"
