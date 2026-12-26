@@ -57,7 +57,6 @@ class ProtocolQuarantineReader(Protocol):
         """(partition, offset, value) of every record up to the topic's end at
         the start of the read. Raises ``QuarantineScanIncompleteError`` when it
         cannot reach that end. Joins no group and commits nothing."""
-        ...
 
 
 class ProtocolQuarantineProjection(Protocol):
@@ -68,14 +67,11 @@ class ProtocolQuarantineProjection(Protocol):
     ) -> ModelQuarantineCandidate | None:
         """The record's key under this writer; ``None`` when the writer declines
         it by design. Raises ``ValueError`` when it cannot read the record."""
-        ...
 
     async def count_present(
         self, candidates: list[ModelQuarantineCandidate]
     ) -> dict[str, int]:
         """Rows per table already held under the candidates' keys."""
-        ...
 
     async def replay(self, candidate: ModelQuarantineCandidate) -> None:
         """Write one record through the writer; raises when the write is refused."""
-        ...

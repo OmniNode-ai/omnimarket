@@ -184,9 +184,11 @@ class UsageStore:
         self.tenants: list[str] = []
         self.pool = self
 
-    async def connect(self) -> None: ...
+    async def connect(self) -> None:
+        """Nothing to open in this double."""
 
-    async def close(self) -> None: ...
+    async def close(self) -> None:
+        """Nothing to close in this double."""
 
     @asynccontextmanager
     async def acquire(self) -> AsyncIterator[UsageStore]:
@@ -223,9 +225,11 @@ class DodStore:
         self.writes = 0
         self.pool = self
 
-    async def connect(self) -> None: ...
+    async def connect(self) -> None:
+        """Nothing to open in this double."""
 
-    async def close(self) -> None: ...
+    async def close(self) -> None:
+        """Nothing to close in this double."""
 
     @asynccontextmanager
     async def acquire(self) -> AsyncIterator[DodStore]:
@@ -466,7 +470,8 @@ class _Consumer:
     async def topics(self) -> set[str]:
         return {"q"}
 
-    def assign(self, partitions: list[TopicPartition]) -> None: ...
+    def assign(self, partitions: list[TopicPartition]) -> None:
+        """The double needs no assignment."""
 
     def partitions_for_topic(self, topic: str) -> set[int]:
         return {0}
@@ -474,7 +479,8 @@ class _Consumer:
     async def end_offsets(self, tps: list[TopicPartition]) -> dict[Any, int]:
         return dict.fromkeys(tps, 2)
 
-    async def seek_to_beginning(self, *tps: TopicPartition) -> None: ...
+    async def seek_to_beginning(self, *tps: TopicPartition) -> None:
+        """The double always reads from the start."""
 
     async def position(self, tp: TopicPartition) -> int:
         return self.at
