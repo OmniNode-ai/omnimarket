@@ -480,6 +480,29 @@ class GitQueryMirror:
             for file in matching:
                 self._merge_spool(mirror).ack(file.path)
 
+    def record_published(self, repo: str, pr_number: int) -> bool:
+        """Record a PR another producer published, and drop any payload owed for it.
+
+        False when this host keeps no mirror of the repository: the first sync
+        is a baseline, so nothing can be published twice, and writing here
+        would leave a directory the first clone cannot replace.
+        """
+        mirror = self.mirror_path(repo)
+        if not (mirror / "HEAD").exists():
+            return False
+        with self._lock(mirror):
+            published = self._published_merge_numbers(mirror)
+            if pr_number not in published:
+                self._write_json(
+                    mirror / PUBLISHED_MERGES_FILE,
+                    {"prs": sorted(published | {pr_number})},
+                )
+            for file in self._pending_files(mirror):
+                event = ModelMirrorPrMerged.model_validate(file.record.payload)
+                if event.pr_number == pr_number:
+                    self._merge_spool(mirror).ack(file.path)
+        return True
+
     def is_merge_published(self, repo: str, pr_number: int) -> bool:
         """True when the injected lookup or this mirror's own ledger holds the PR."""
         if self.published_merges is not None and self.published_merges(repo, pr_number):
