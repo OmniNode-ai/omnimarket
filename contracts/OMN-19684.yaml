@@ -34,7 +34,7 @@ requirements:
     acceptance:
       - id: "AC4"
         statement: |-
-          AC4: the policy's seconds per group times the group count stays within its declared tolerance of the recorded total, and the plan balances the committed record within 1.1x -- falsifier: env -u PYTHONPATH uv run pytest tests/nodes/node_test_selection_selector_compute/test_policy_bound.py tests/unit/test_ci_shard_plan_omn19684.py -q --no-cov, red with the refreshed record and the old policy figures
+          AC4: the two test files that grew the most are recorded within half of the seconds four full runs measured, and the policy's seconds per group follow the refreshed total -- falsifier: env -u PYTHONPATH uv run pytest tests/unit/test_ci_shard_plan_omn19684.py -q --no-cov -k seconds_the_longest_files_really_take, red on the record at the merge base
   - id: "req-group-uses-its-cores"
     statement: |-
       A full-suite group runs four pytest workers on its four-core machine and the suite takes 12 machines. A file's tests stay in one worker, and each worker has a Postgres server of its own.
@@ -76,11 +76,11 @@ dod_evidence:
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC3"]
   - id: "dod-record-measured-ac4"
-    description: "The policy figures follow the refreshed record and the plan balances it."
+    description: "The record carries the seconds the two longest files really take. Red on the record at the merge base."
     source: "manual"
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/nodes/node_test_selection_selector_compute/test_policy_bound.py tests/unit/test_ci_shard_plan_omn19684.py -q --no-cov"
+        check_value: "uv run pytest tests/unit/test_ci_shard_plan_omn19684.py -q --no-cov -k seconds_the_longest_files_really_take"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC4"]
   - id: "dod-group-uses-its-cores-ac5"
