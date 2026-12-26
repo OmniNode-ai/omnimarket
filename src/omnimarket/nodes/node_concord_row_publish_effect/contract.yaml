@@ -1,0 +1,78 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Concord Row Publish Effect (OMN-28253)
+#
+# One pass over a Concord store (the vendor's SQLite file): each work row (task, task update, handoff, review) and each
+# message row that was not published before is published once with every column it holds. The store is opened read-only.
+# The rows already published are kept in the node's own file, so a restart publishes none of them again. Where the store
+# is, where that file is and which bus is used are the settings of this node (overlay node_concord_row_publish_effect).
+name: node_concord_row_publish_effect
+contract_name: node_concord_row_publish_effect
+node_name: node_concord_row_publish_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  Reads the work and message rows of a Concord store named by a setting and publishes each once with its full text,
+  keeping its read position across restarts.
+
+handler:
+  module: omnimarket.nodes.node_concord_row_publish_effect.handlers.handler_concord_row_publish
+  class: HandlerConcordRowPublish
+  input_model: omnimarket.nodes.node_concord_row_publish_effect.models.model_concord_row_publish.ModelConcordRowPublishRequest
+  output_model: omnimarket.nodes.node_concord_row_publish_effect.models.model_concord_row_publish.ModelConcordRowPublishResult
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 60000
+  side_effects:
+    - reads a Concord store read-only
+    - publishes one event for each row not published before
+    - writes the read position file the settings name
+
+output_model:
+  name: ModelConcordRowPublishResult
+  module: omnimarket.nodes.node_concord_row_publish_effect.models.model_concord_row_publish
+  description: How many rows were published and how many the bus refused for their size.
+
+runtime_dispatch:
+  external_trigger: python -m omnimarket.nodes.node_concord_row_publish_effect, run by hand or from a unit that names the settings.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_concord_row_publish_effect
+    owner: OmniNode Platform Team
+
+lab_proof_surface:
+  runs_by: command
+  reason: "An operator or a unit runs one pass; the node subscribes to no topic and serves nothing."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head, then one pass over a real Concord store on a lab host, the message row read back from the bus"
+    host_classes: [lab]
+
+event_bus:
+  subscribe_topics: []
+  publish_topics:
+    - onex.evt.omnimarket.concord-row-observed.v1
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.concord-row-observed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.concord-row-observed.v1, operation: DESCRIBE}
+      - {resource_type: CLUSTER, pattern: LITERAL, name: kafka-cluster, operation: IDEMPOTENT_WRITE}
+externally_consumed_topics:
+  # No node of this repository reads it yet: the rows are captured on the bus.
+  - onex.evt.omnimarket.concord-row-observed.v1
+
+# The values in force when the settings store holds no other. Where the store is (store_id, store_path) and where the
+# read position is kept (position_path) name one deployment, so they have no default.
+settings_defaults:
+  bus: kafka
+  bus_lane: dev
+
+metadata:
+  transport_type: kafka
+  ticket: OMN-28253
