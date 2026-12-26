@@ -339,7 +339,10 @@ def test_a_cancellation_before_the_attempt_left_records_nothing(
         raise asyncio.CancelledError
 
     monkeypatch.setattr(effect, "resolve_api_key_with_source_loop_safe", refuse)
-    request = request.model_copy(update={"secret_ref": "llm.anthropic.api_key"})
+    # A customer's key: a house key is refused before it is resolved when no limit is set.
+    request = request.model_copy(
+        update={"secret_ref": "cred_localinstall_anthropic_" + "c" * 32}
+    )
     with pytest.raises(asyncio.CancelledError):
         effect.HandlerLlmDelegationCall()._execute_call_once(
             request, ENDPOINT, publisher
