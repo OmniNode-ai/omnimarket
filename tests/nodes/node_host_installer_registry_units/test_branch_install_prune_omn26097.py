@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.handlers.lock_environment import make_read_only, remove_tree
 from omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units import (
     HandlerRegistryUnits,
 )
@@ -179,3 +180,15 @@ def test_a_dry_run_and_a_refused_install_remove_nothing(tmp_path: Path) -> None:
     refused = HandlerRegistryUnits(Recorder(fail="restart")).handle(_request(tmp_path))
     assert refused.status == "failure"
     assert ORPHAN in _names(tmp_path)
+
+
+def test_a_revision_folder_holding_a_read_only_environment_is_removed(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "revision"
+    environment = folder / ".venvs" / "f" / "lib"
+    environment.mkdir(parents=True)
+    (environment / "module.py").write_text("", encoding="utf-8")
+    make_read_only(folder / ".venvs" / "f")
+    remove_tree(folder)
+    assert not folder.exists()

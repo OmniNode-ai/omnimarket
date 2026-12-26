@@ -221,6 +221,7 @@ def test_facts_equal_the_live_controllers_on_the_same_rows() -> None:
             "rows_read": 18,
             "fixer_hold": ["omnibase_core", "omnimarket"],
             "fixer_hold_released_prs": [],
+            "fixer_hold_unapplied": [],
             "cause_owners": [
                 {
                     "lane": "cause-a",
@@ -504,3 +505,68 @@ def test_finding_a_status_row_of_an_unaccepted_lane_carries_no_finding() -> None
     )
     facts = HandlerPrLandingLedgerFacts().handle(_request(rows=[other]))
     assert facts.review[REVIEW_PR].verdicts == ()
+
+
+# The row shape recorded on 2026-10-27: a fixer HOLD on every repo that names none in repo=.
+UNAPPLIED_HOLD_TS = "2026-10-27T21:40:14Z"
+UNAPPLIED_HOLD = (
+    f"{UNAPPLIED_HOLD_TS} | HOLD | lane=orchestrator-31d9 "
+    f"| id={UNAPPLIED_HOLD_TS}-orchestrator-31d9 | to=all | ticket=OMN-17427 "
+    "| until=2026-10-29T22:00:00Z | scope=fixer | req=bfffacfb-b61c-41db-a576-75203b62b7d0 "
+    "| via=bus:h200 | Fixer HOLD on every repo."
+)
+
+
+def _facts_of(*rows: tuple[str, str], now: datetime) -> ModelLandingLedgerFacts:
+    return derive_ledger_facts(
+        ModelLandingLedgerRows(
+            now=now,
+            rows=tuple(
+                ModelLandingLedgerRow(
+                    ts=text.split(" | ", 1)[0], rtype=rtype, lane="o", text=text
+                )
+                for rtype, text in rows
+            ),
+        )
+    )
+
+
+def test_fixer_holds_lists_the_hold_it_cannot_apply() -> None:
+    now = datetime(2026, 10, 27, 22, 0, 0, tzinfo=UTC)
+    applied = (
+        "2026-10-27T21:41:00Z | HOLD | lane=o | id=b | scope=fixer | repo=all",
+        "2026-10-27T21:42:00Z | HOLD | lane=o | id=c | scope=fixer | repo=",
+    )
+    facts = _facts_of(
+        ("HOLD", UNAPPLIED_HOLD), *(("HOLD", text) for text in applied), now=now
+    )
+
+    assert facts.fixer_hold == ("all",)
+    assert [(u.ts, u.reason) for u in facts.fixer_hold_unapplied] == [
+        (UNAPPLIED_HOLD_TS, "no repo= cell names a repository or all"),
+        ("2026-10-27T21:42:00Z", "no repo= cell names a repository or all"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("now", "extra"),
+    [
+        (datetime(2026, 10, 29, 22, 0, 0, tzinfo=UTC), ()),
+        (
+            datetime(2026, 10, 27, 22, 0, 0, tzinfo=UTC),
+            (
+                (
+                    "RELEASE",
+                    f"2026-10-27T21:50:00Z | RELEASE | lane=o | re={UNAPPLIED_HOLD_TS}-orchestrator-31d9",
+                ),
+            ),
+        ),
+    ],
+    ids=["expired", "released"],
+)
+def test_fixer_holds_does_not_list_a_hold_no_longer_in_force(
+    now: datetime, extra: tuple[tuple[str, str], ...]
+) -> None:
+    facts = _facts_of(("HOLD", UNAPPLIED_HOLD), *extra, now=now)
+
+    assert facts.fixer_hold_unapplied == ()

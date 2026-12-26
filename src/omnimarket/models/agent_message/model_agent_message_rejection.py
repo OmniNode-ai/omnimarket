@@ -22,6 +22,9 @@ class ModelAgentMessageRejection(BaseModel):
         default=None, description="The declared sender, when the record had one."
     )
     message_id: str | None = None
+    thread: str | None = Field(
+        default=None, description="The declared thread, when the record had one."
+    )
 
 
 __all__: list[str] = ["ModelAgentMessageRejection"]
