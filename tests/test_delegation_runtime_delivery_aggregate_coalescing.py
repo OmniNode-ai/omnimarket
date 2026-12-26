@@ -28,6 +28,7 @@ from uuid import uuid4
 
 import pytest
 
+from omnimarket.handlers.overlay_store import customer_path_settings
 from omnimarket.models.model_message_meta import MessageMeta
 from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation import (
     DelegationProjectionRunner,
@@ -176,12 +177,93 @@ class TestTheErrorChain:
             await h.runner.close_runtime_resources()
 
 
-class TestAContractWithoutAWindowKeepsTheInlineRepublish:
+class _Store:
+    """The settings store, holding one record of the republish interval or none."""
+
+    def __init__(
+        self, interval_s: float | None = None, *, answers: bool = True
+    ) -> None:
+        self.interval_s = interval_s
+        self.answers = answers
+        self.asked: list[str] = []
+
+    async def read_current(self, overlay_id: str) -> dict[str, Any] | None:
+        self.asked.append(overlay_id)
+        if not self.answers:
+            raise ConnectionError("injected: the settings store is down")
+        if self.interval_s is None:
+            return None
+        return {"document": {"interval_seconds": self.interval_s}}
+
+
+def _declare(monkeypatch: pytest.MonkeyPatch, store: _Store) -> _Store:
+    monkeypatch.setattr(
+        customer_path_settings,
+        "declared_store_from_inputs",
+        lambda *_: store,
+    )
+    return store
+
+
+async def _published_within(h: _RuntimeHarness, seconds: float) -> bool:
+    deadline = time.monotonic() + seconds
+    while len(h.published) < h.views() and time.monotonic() < deadline:
+        await asyncio.sleep(0.02)
+    return len(h.published) >= h.views()
+
+
+class TestTheIntervalComesFromTheSettingsStore:
     @pytest.mark.asyncio
-    async def test_no_declared_window_republishes_inside_the_delivery(self) -> None:
+    async def test_rows_inside_one_stored_interval_read_each_view_once(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        store = _declare(monkeypatch, _Store(0.4))
         h = _RuntimeHarness(window_ms=None)
-        h.runner._coalescer.window_s = None
-        held = await h.deliver(0)
-        assert held >= h.views() * AGGREGATE_READ_S * 0.9
-        assert len(h.published) == h.views()
-        assert h.runner._coalescer.enabled is False
+        try:
+            for offset in range(5):
+                await h.deliver(offset)
+            await asyncio.sleep(0.1)
+            assert h.reads == [], "a view was read before the stored interval ended"
+            assert await _published_within(h, 2.0), (
+                "the tenant's rows were not published by the end of the stored interval"
+            )
+            assert len(h.reads) == h.views()
+            assert store.asked == ["delegation_aggregate_republish"]
+        finally:
+            await h.runner.close_runtime_resources()
+
+    @pytest.mark.asyncio
+    async def test_with_no_record_a_delivery_still_does_not_wait_and_publishes(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _declare(monkeypatch, _Store(None))
+        h = _RuntimeHarness(window_ms=None)
+        try:
+            assert await h.deliver(0) < AGGREGATE_READ_S
+            assert await _published_within(h, 1.5)
+            assert h.runner._coalescer.window_s is None, "a missing record was kept"
+        finally:
+            await h.runner.close_runtime_resources()
+
+    @pytest.mark.asyncio
+    async def test_a_store_that_does_not_answer_never_fails_a_delivery(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        store = _declare(monkeypatch, _Store(answers=False))
+        h = _RuntimeHarness(window_ms=None)
+        try:
+            assert await h.deliver(0) < AGGREGATE_READ_S
+            assert await _published_within(h, 1.5)
+            # A failed read is not kept: the next interval asks again.
+            store.answers, store.interval_s = True, 0.05
+            h.published.clear()
+            await h.deliver(1)
+            assert await _published_within(h, 1.5)
+            assert len(store.asked) == 2
+        finally:
+            await h.runner.close_runtime_resources()
+
+    def test_the_contract_holds_no_interval(self) -> None:
+        runner: Any = DelegationProjectionRunner(publish_fn=AsyncMock())
+        assert "aggregate_republish" not in runner._contract
+        assert runner._coalescer.window_s is None

@@ -45,6 +45,7 @@ _OPERATIONS = {
     "db_standby",
     "k3s_datastore",
     "node_unreachable",
+    "host_down",
     "delegation_consumer_live",
     "handoff_refusal_unanswered",
     "house_route_drift",
