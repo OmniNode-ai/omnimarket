@@ -50,6 +50,9 @@ output_model:
 
 runtime_dispatch:
   external_trigger: "python -m omnimarket.nodes.node_criterion_reading_publish_effect with one ModelCriterionReadingRequest on stdin (runtime_criterion_reading_publish.py), which reads the reader lane's rows, calls the handler and publishes the event"
+  on_demand:
+    command: python -m omnimarket.nodes.node_criterion_reading_publish_effect < reading.json
+    owner: OmniNode Platform Team
 
 lab_proof_surface:
   runs_by: command
