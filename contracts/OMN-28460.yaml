@@ -1,0 +1,76 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28460
+title: "The ticket checker calls a check failed when the program it needs is not on the machine"
+summary: >-
+  A command check that needs a declared external tool the checker's search path does not hold is recorded as not run
+  with the cause tool_not_available, naming the tool, and still blocks Done. The tool is looked up by the checker and
+  never read from output. AC4, the closer in the running lab runtime, stays open.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28460-missing-tool
+    statement: A missing declared tool is not run, not failed.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a command check whose program is one of the declared external tools and is not on the checker's search path is recorded as not run with its own cause that names the tool, and it still blocks Done"
+      - id: AC2
+        statement: "AC2: a declared tool that is missing behind the first command of a chain is recorded the same way when the shell answers 127, and the decision looks the tool up itself and never reads it from the command's output"
+      - id: AC3
+        statement: "AC3: text that is no command, a present tool that exits with 1 or 127, and a missing program that is not declared stay failed as today"
+evidence_requirements:
+  - kind: tests
+    description: Run the missing tool tests.
+    command: uv run --frozen pytest tests/nodes/node_dod_verify/test_missing_tool_is_not_a_failure.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28460-missing-tool-named
+    description: A missing declared tool is not run, is named, and blocks Done.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_dod_verify/test_missing_tool_is_not_a_failure.py -q --no-cov -n 0 -p no:randomly -k missing_tool_is_named
+        cwd: .
+  - id: dod-omn28460-later-command
+    description: A tool missing behind a chain is looked up, never read from output.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_dod_verify/test_missing_tool_is_not_a_failure.py -q --no-cov -n 0 -p no:randomly -k later_command_is_looked_up
+        cwd: .
+  - id: dod-omn28460-real-failures
+    description: Real failures stay failed beside a missing tool that is not run.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_dod_verify/test_missing_tool_is_not_a_failure.py -q --no-cov -n 0 -p no:randomly -k real_failures_stay_failed
+        cwd: .
+  - id: dod-omn28460-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      missing tool decision.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_dod_verify/handlers/handler_missing_tool.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def missing_declared_tool(' > /dev/null"
+        cwd: .
+  - id: dod-omn28460-integration-proof
+    description: Run the missing tool tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28460 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_dod_verify/test_missing_tool_is_not_a_failure.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .
