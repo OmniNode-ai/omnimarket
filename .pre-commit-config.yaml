@@ -677,6 +677,21 @@ repos:
         pass_filenames: true
         stages: [pre-commit]
 
+      # OMN-20785: the hostile reviewer runs only with these standing rules, so a
+      # rules file that fails the schema is refused before it lands. The checker is
+      # omniintelligence's `validate-rules`, installed from its release; tiktoken is
+      # listed because that release imports it without declaring it. CI twin: the
+      # "Standing review rules file" step of the lint-group-5 job in ci.yml.
+      - id: validate-review-rules
+        name: Standing review rules file validates (OMN-20785)
+        language: python
+        language_version: python3.12
+        additional_dependencies: ['omninode-intelligence==0.25.7', 'tiktoken>=0.7.0']
+        entry: python -m omniintelligence.review_pairing.cli_review validate-rules --rules-file
+        files: ^\.onex/review/standing_rules\.yaml$
+        require_serial: true
+        stages: [pre-commit]
+
       # OMN-10580: Leaked-literals gate — blocks hardcoded LAN IPs, personal
       # paths, private model IDs from being committed. Add an inline annotation
       # to exempt a legitimate occurrence (see knowledge-base-internal:reference/omnimarket-leaked-literals-gate.md).

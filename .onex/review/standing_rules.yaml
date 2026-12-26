@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+# Standing rules the automated reviewer tests every change to this repository
+# against. Checked by the validate-review-rules pre-commit hook and CI job.
+# A pull request cannot remove, demote or reword a mandatory rule.
+schema_version: 1
+version: "1.0.0"
+rules:
+  - id: canonical-shape
+    mandatory: true
+    text: >-
+      New capability is a node: a contract.yaml, a declarative node and a
+      handler with the signature handle(request) -> result, with its topics
+      declared in the contract. A new standalone module, command-line tool or
+      in-process side path that does the work of a node violates this rule.
+  - id: no-new-scripts
+    mandatory: true
+    text: >-
+      A change does not add a new script to carry behaviour. The behaviour
+      belongs in a node and its handler, or in an existing tool.
+  - id: no-observe-only-mode
+    mandatory: true
+    text: >-
+      A check or gate fails when it finds a violation or cannot run. A change
+      does not add an observe-only, warn-only, shadow or skip-on-error mode.
+  - id: deployment-facts-in-overlays
+    mandatory: true
+    text: >-
+      Deployment facts (hosts, addresses, ports, endpoints, model choices,
+      credential names, repository-external paths) come only from an overlay
+      supplied by whoever runs the code, never from a file this repository
+      ships.
+  - id: no-lab-literals
+    mandatory: true
+    text: >-
+      No shipped file names a private lab host, a private network address, a
+      personal filesystem path or a person.
