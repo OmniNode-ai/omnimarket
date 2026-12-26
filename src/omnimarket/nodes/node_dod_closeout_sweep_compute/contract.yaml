@@ -3,8 +3,8 @@
 name: node_dod_closeout_sweep_compute
 node_type: compute
 runtime_profiles: [main]
-contract_version: {major: 1, minor: 3, patch: 0}
-node_version: "1.3.0"
+contract_version: {major: 1, minor: 4, patch: 0}
+node_version: "1.4.0"
 description: >-
   Definition-B deterministic decisions of the DoD closeout sweep (OMN-20675), the decisions the
   dod-closeout-sweep workflow left to agents. precheck says whether a date's sweep is already
@@ -82,6 +82,7 @@ inputs:
   all_prs_merged: {type: bool, required: false}
   released: {type: str, required: false, enum: [released, merged-unreleased, indeterminate, not-applicable]}
   runtime_proof: {type: object, required: false, description: "flip_decision: the merged change, the runtime receipts read for it and, for a docs or plan ticket, the proof its definition of done names; absent holds the ticket as merged, not yet proven running."}
+  guard_facts: {type: object, required: false, description: "flip_decision, decide_ticket: the facts the refusals carried from the retired closer read (OMN-28270): the exclusion list (the caller's), the children, description, attachment URLs, state history and writer actor (node_linear_ticket_write_effect's read), the cited PR states (the PR watcher and the default-branch merge subjects) and the verdict a reopened Done rested on (a node_projection_dod_verdict run). Absent, or any one fact unread, holds."}
   project_name: {type: str, required: false, description: "report: the sprint name and window."}
   scope_counts: {type: object, required: false, description: "report: the counts plan_scope returned."}
   chunk_results: {type: list, required: false, description: "report: every chunk with its verify results, audit and reverts."}
@@ -210,3 +211,7 @@ metadata:
   author: OmniNode Team
   created: "2026-10-09"
   related_tickets: [OMN-20675, OMN-20521]
+
+# Bounds of the closer rules (OMN-28228): a ticket that cites more pull requests than this is not closed.
+closer_bounds:
+  max_cited_prs: 25

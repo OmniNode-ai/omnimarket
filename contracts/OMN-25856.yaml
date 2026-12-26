@@ -2,12 +2,16 @@ schema_version: 1.0.0
 ticket_id: OMN-25856
 title: A timed-out DoD verify command check kills its whole process tree
 summary: The evidence collector runs each command check in its own process group and kills the group when the check times out, so a check's uv and pytest children no longer outlive it inside the runtime container.
-delivers: [AC4]
+delivers: [AC16]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn25856-ac16-recorded-copy:
+      - label: AC16
+        criterion_hash: "639cf9122b6f019af186dfab060ccad9f78d93ca96f2982f2c460688a9016f82"
+        proposed_by: lane=q-ac16copy-0003
     dod-omn25856-ac4-ac5-pinned:
       - label: AC5
         criterion_hash: "5cbdefa5dc532ae736fadcc076c6384f9a3c2dafe45a9ccf9d09f57f00146199"
@@ -38,6 +42,16 @@ requirements:
   acceptance:
   - id: AC5
     statement: 'AC5: omnimarket 6335 has a clean review and the h053 alarm check runs from merged code -- falsifier: the review of omnimarket 6335 holds an open finding, or the h053 alarm check run reads a revision that is not the merged one'
+- id: req-omn25856-reads-take-no-write-lock
+  statement: A ticket read or search does not wait behind a write inside the ticket write node, so a Done write's verifier can read its own ticket through the handler.
+  acceptance:
+  - id: AC15
+    statement: 'AC15: in node_linear_ticket_write_effect a read, read_batch, list_open or search answers while a write is in flight in the handler, and a second write still waits for the first -- falsifier: tests/nodes/node_linear_ticket_write_effect/test_reads_take_no_write_lock_omn25856.py fails'
+- id: req-omn25856-recorded-criteria-copy
+  statement: The recorded ticket copy the criteria drift tests read carries the labels a contract binds, so a bound live criterion does not read as deleted.
+  acceptance:
+  - id: AC16
+    statement: 'AC16: the recorded ticket copy that the two OMN-25856 criteria drift tests compare against carries AC15 and AC16, so a contract that binds either label reports no deleted label -- falsifier: tests/unit/contracts/test_omn25856_criteria_bindings_current.py or tests/unit/contracts/test_omn25856_live_criteria_drift.py reports a deleted label, or the recorded copy has no AC15 line'
 evidence_requirements:
 - kind: tests
   description: The focused regression, failing first with the surviving child process, then passing.
@@ -448,4 +462,22 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_ticket_closer_scheduled_effect/test_contract_candidate_source.py tests/nodes/node_ticket_closer_scheduled_effect/test_bound_profile.py -k "status_line" -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25856-ac15-reads-take-no-write-lock
+  description: With a Done write held open, each read operation answers, the write's own read of its ticket answers, and a second write does not start until the first is released. The tests fail on a handler that holds one lock over every operation. They do not cover how many records the Kafka consumer dispatches at a time.
+  source: manual
+  binds_ac:
+  - AC15
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_linear_ticket_write_effect/test_reads_take_no_write_lock_omn25856.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25856-ac16-recorded-copy
+  description: The recorded ticket copy carries the AC15 and AC16 lines and a contract binding of AC16 reads no deleted label, with the two criteria drift test files green. Against the copy without the AC16 line the two new tests fail with deleted:AC16.
+  source: manual
+  binds_ac:
+  - AC16
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/contracts/test_omn25856_criteria_bindings_current.py tests/unit/contracts/test_omn25856_live_criteria_drift.py -q --no-cov -n 0 -p no:randomly
     cwd: .

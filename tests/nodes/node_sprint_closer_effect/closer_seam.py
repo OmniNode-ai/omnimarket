@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -15,6 +16,7 @@ import pytest
 from omnibase_infra.handlers.done_write_receipt_guard import DoneWriteRefusedError
 
 from omnimarket.handlers.ticket.ticket_cli import load_ticket_topics
+from omnimarket.models.model_ticket_io import ModelTicketStateTransition
 from omnimarket.models.scm import ModelScmBusReceipt, ModelScmTerminal
 from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
 from omnimarket.nodes.node_linear_ticket_write_effect.handlers.handler_linear_ticket_write import (
@@ -41,6 +43,24 @@ RECORDED = (
 OWNER = "Owner"
 
 
+class AllowingCloseout:
+    """A closeout decision that allows every ticket, for cases about what happens around an allowed Done.
+
+    The closer with the real decision node behind it is driven by ``closeout_seam``.
+    """
+
+    def ask(self, **_facts: object) -> Any:
+        # Imported here: the seam's other users must load at a base that has no ruling model.
+        from omnimarket.nodes.node_sprint_closer_effect.models import (
+            ModelCloseoutRuling,
+        )
+
+        return ModelCloseoutRuling(may_close=True)
+
+    def record(self, ticket_id: str, verdict: object) -> None:
+        return None
+
+
 def recorded(ticket_id: str) -> dict[str, Any]:
     return cast(
         dict[str, Any], json.loads(RECORDED.read_text(encoding="utf-8"))[ticket_id]
@@ -48,7 +68,10 @@ def recorded(ticket_id: str) -> dict[str, Any]:
 
 
 class Linear(_Tracker):
-    """One ticket in Linear. ``refuse`` rejects the state change; ``ignore`` accepts it and changes nothing."""
+    """One ticket in Linear. ``refuse`` rejects the state change; ``ignore`` accepts it and changes nothing.
+
+    As in Linear, a state change that is applied leaves one entry in the ticket's history.
+    """
 
     def __init__(
         self,
@@ -63,6 +86,7 @@ class Linear(_Tracker):
         self.refuse = refuse
         self.ignore = ignore
         self.writes: list[str] = []
+        self.history: list[ModelTicketStateTransition] = []
 
     def _issue(self, issue_id: str) -> SimpleNamespace:
         return SimpleNamespace(
@@ -81,6 +105,15 @@ class Linear(_Tracker):
         self.writes.append("transition")
         answered = self._issue(issue_id).__dict__
         if not self.ignore:
+            self.history.append(
+                ModelTicketStateTransition(
+                    from_state=self.state,
+                    from_type="started",
+                    to_state="Done",
+                    to_type="completed",
+                    at=datetime.now(UTC),
+                )
+            )
             self.state = "Done"
         return SimpleNamespace(**{**answered, "state": "Done"})
 
@@ -99,9 +132,14 @@ class Dod:
         return map_dod_checks(self.state)
 
 
-def linear_client(tracker: Linear, state_dir: Path) -> LinearTicketNode:
+def linear_client(
+    tracker: Linear,
+    state_dir: Path,
+    *,
+    node: HandlerLinearTicketWriteEffect | None = None,
+) -> LinearTicketNode:
     """The closer's Linear client over the write node's own handler and terminal models."""
-    node = HandlerLinearTicketWriteEffect(
+    node = node or HandlerLinearTicketWriteEffect(
         handler_factory=lambda _lane: _Handler(tracker)
     )
     topics = load_ticket_topics()
@@ -128,7 +166,9 @@ def run_closer(
     tracker: Linear, state: dict[str, Any], state_dir: Path, ticket_id: str = "OMN-1"
 ) -> ModelTicketOutcome:
     sources = LiveSprintCloserSources(
-        linear=linear_client(tracker, state_dir), dod=cast(Any, Dod(state))
+        linear=linear_client(tracker, state_dir),
+        dod=cast(Any, Dod(state)),
+        closeout=AllowingCloseout(),
     )
     plan = ModelSprintCloserPlan.model_validate(
         {

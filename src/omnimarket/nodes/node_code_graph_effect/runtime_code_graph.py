@@ -33,7 +33,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -67,6 +67,7 @@ from omnimarket.models.model_code_graph import (
     ModelCodeGraphCommand,
     ModelCodeGraphResult,
     ModelShadowCommand,
+    ModelShadowVerdict,
 )
 from omnimarket.models.model_code_graph_lookup import (
     EnumCodeGraphQuestion,
@@ -620,6 +621,24 @@ def build_shadow_handler(write: bool) -> tuple[CodeGraphShadowCheck, str]:
     return handler, host
 
 
+def _reader_lines(verdict: ModelShadowVerdict) -> Iterator[str]:
+    """The report of readers outside a changed contract's node, one line each."""
+    label = f"{verdict.repo}#{verdict.number}"
+    if verdict.readers_unread:
+        yield f"READERS-UNREAD {label} {verdict.readers_unread}\n"
+    for report in verdict.outside_readers:
+        head = f"READER {label} contract={report.contract}"
+        for reader in report.in_change:
+            yield f"{head} in=change at={reader.path}:{reader.line} names={reader.names}\n"
+        for reader in report.in_other_pull_requests:
+            yield (
+                f"{head} in=#{reader.pull_request} "
+                f"at={reader.path}:{reader.line} names={reader.names}\n"
+            )
+        for entry in report.unread:
+            yield f"READERS-UNREAD {label} contract={report.contract} {entry}\n"
+
+
 def _shadow(arguments: argparse.Namespace) -> int:
     write = not arguments.probe
     handler, host = build_shadow_handler(write)
@@ -639,6 +658,7 @@ def _shadow(arguments: argparse.Namespace) -> int:
         )
         for path in verdict.flagged:
             sys.stdout.write(f"WOULD-REFUSE {verdict.repo}#{verdict.number} {path}\n")
+        sys.stdout.writelines(_reader_lines(verdict))
     sys.stdout.write(
         f"RUN host={host} status={result.status} fault={result.fault.value} "
         f"checked={len(result.verdicts)} "

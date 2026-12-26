@@ -38,6 +38,10 @@ def ticket_sources(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(_ROOT / path, path)
+    # A declared start passes on its own (OMN-28363); these tests trace the sender alone.
+    skill = yaml.safe_load(Path(_SKILL).read_text())
+    del skill["runtime_dispatch"]["on_demand"]
+    Path(_SKILL).write_text(yaml.safe_dump(skill))
 
 
 @pytest.mark.parametrize("contract", [_SKILL, _CLI], ids=["skill", "ticket-cli"])
@@ -181,6 +185,21 @@ def test_unstaged_send_cannot_rescue_index(
             "node_name: node_unregistered",
         ),
         ("cli_skill.py", "node_name=mapping.node_name,", "node_name=other,"),
+        (
+            "cli_skill.py",
+            "node_name=mapping.node_name,",
+            "node_name=mapping.node_name,\n        runtime_factory=other,",
+        ),
+        (
+            "receipt_mode.py",
+            "(runtime_factory or _runtime_factory(phase_stopwatch))(",
+            "other(",
+        ),
+        (
+            "skill_mapping.yaml",
+            "node_name: node_create_ticket",
+            "node_name: node_create_ticket\n    remote_dispatch: {lane: dev}",
+        ),
         (
             "runtime_local.py",
             "await bus.publish(\n            subscribe_topics[0],",

@@ -10,6 +10,7 @@ event_bus:
     - onex.evt.fixture.opened.v1
     - onex.cmd.fixture.read.v1
     - onex.evt.fixture.stamped.v1
+    - onex.cmd.fixture.send.v1
 published_events:
   - event_type: FixtureOpened
     topic: onex.evt.fixture.opened.v1
@@ -17,3 +18,5 @@ published_events:
     topic: onex.cmd.fixture.read.v1
   - event_type: FixtureStamped
     topic: onex.evt.fixture.stamped.v1
+  - event_type: FixtureSend
+    topic: onex.cmd.fixture.send.v1

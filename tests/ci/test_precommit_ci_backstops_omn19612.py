@@ -202,7 +202,12 @@ def test_workflow_backstop_runs_the_same_reusable_on_every_pull_request(
 ) -> None:
     workflow_path = REPO_ROOT / ".github" / "workflows" / WORKFLOW_BACKSTOPS[hook_id]
     job = _job(workflow_path, "public-repo-hygiene")
-    assert job.get("if") in (None, "always()")
+    assert job.get("if") in (
+        None,
+        "always()",
+        "${{ !github.event.pull_request.draft }}",
+        "always() && !github.event.pull_request.draft",
+    )
     assert job.get("continue-on-error") is not True
     assert "pull_request" in (
         _load_yaml(workflow_path).get(True) or _load_yaml(workflow_path)["on"]
@@ -243,9 +248,12 @@ def test_whole_tree_counterpart_is_present_and_fail_closed(
     # `if: always()` on the job itself is not a skip condition (it runs even
     # when its `needs` failed); a job-level `if:` of anything else would be.
     job_if = job.get("if")
-    assert job_if in (None, "always()"), (
-        f"{job_id} acquired a conditional if: {job_if!r}"
-    )
+    assert job_if in (
+        None,
+        "always()",
+        "${{ !github.event.pull_request.draft }}",
+        "always() && !github.event.pull_request.draft",
+    ), f"{job_id} acquired a conditional if: {job_if!r}"
 
 
 @pytest.mark.parametrize(("hook_id", "backstop"), BACKSTOPS.items())

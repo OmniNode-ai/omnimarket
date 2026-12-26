@@ -33,6 +33,8 @@ from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_messag
     ModelAgentMessageSendRequest,
 )
 from omnimarket.nodes.node_agent_message_client_effect.models.model_concord_relay import (
+    CONCORD_RATE_WINDOW_HOURS,
+    CONCORD_READ_LIMIT,
     EnumConcordRelayDirection,
     EnumConcordRelayRefusal,
     ModelConcordRelayConfig,
@@ -50,11 +52,9 @@ from omnimarket.nodes.node_agent_message_client_effect.runtime import (
 )
 
 _KEY_PREFIX = "concord-relay:"
-#: The most topic messages one pass reads, the client read's own upper bound.
-_READ_LIMIT = 1000
 #: The agent message's text bound; a Concord message over it with its header cannot go to the bus.
 _BUS_TEXT_CHARS = 8000
-_RATE_WINDOW = timedelta(hours=1)
+_RATE_WINDOW = timedelta(hours=CONCORD_RATE_WINDOW_HOURS)
 _RECIPIENT = re.compile(r"^\s*@(\S+)")
 _PEER_MARKER = re.compile(r"\[(?=\s*concord\s+from\b)", re.IGNORECASE)
 
@@ -261,7 +261,7 @@ class HandlerConcordRelay:
                 to=config.bus_sender,
                 thread=config.thread,
                 since=since.isoformat(),
-                limit=_READ_LIMIT,
+                limit=CONCORD_READ_LIMIT,
             )
         )
         handled = dict(state.handled_bus)

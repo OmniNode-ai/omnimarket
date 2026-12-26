@@ -13,8 +13,10 @@ from __future__ import annotations
 import json
 import subprocess
 from collections.abc import Mapping, Sequence
+from importlib.resources import files
 from pathlib import Path
 
+import yaml
 from omnibase_infra.errors import ProtocolConfigurationError
 from pydantic import ValidationError
 
@@ -50,7 +52,12 @@ __all__ = [
     "house_route_query",
 ]
 
-_DETAIL_LIMIT = 200
+_BOUNDS = yaml.safe_load(
+    (files("omnimarket.nodes.node_lab_alarm") / "contract.yaml").read_text(
+        encoding="utf-8"
+    )
+)["house_route_bounds"]
+_DETAIL_LIMIT: int = _BOUNDS["stderr_detail_chars"]
 #: The packaged delegation contract, whose hosted backends are rungs no overlay has to declare.
 _PACKAGED_CONTRACT = (
     Path(__file__).resolve().parents[3] / "configs" / "bifrost_delegation.yaml"

@@ -33,6 +33,9 @@ from uuid import uuid4
 
 import httpx
 from omnibase_core.container import ModelONEXContainer
+from omnibase_core.enums.enum_delegation_failure_class import (
+    EnumDelegationFailureClass as CoreDelegationFailureClass,
+)
 from omnibase_core.models.delegation.wire import (
     EnumCredentialSource,
     ModelDelegationContractEvidence,
@@ -46,6 +49,13 @@ from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReaso
 from omnimarket.handlers.delegation_call_budget_reader import (
     require_call_budget_s,
     require_call_ceiling_s,
+)
+from omnimarket.handlers.delegation_thinking_control import (
+    REASONING_ONLY_TRUNCATION_ERROR_MESSAGE,
+)
+from omnimarket.handlers.delegation_tool_format_control import (
+    is_unexpected_tool_format_answer,
+    with_no_tools_note,
 )
 from omnimarket.handlers.routing.byok_model_discovery import (
     describe_discovery_refusal,
@@ -250,8 +260,8 @@ class ProviderRefusalError(RuntimeError):
     """A typed provider refusal about the account or the model (OMN-20157).
 
     Raised for a 402 or billing refusal (``PROVIDER_BILLING``) and a 404
-    model-not-found (``PROVIDER_MODEL_NOT_FOUND``). The message leads with the
-    class value, which the orchestrator's text classifier matches first, and
+    model-not-found (``PROVIDER_MODEL_NOT_FOUND``). The inference response carries
+    the class typed (OMN-20612); the message also leads with the class value and
     quotes the provider with credential shapes scrubbed.
     """
 
@@ -263,8 +273,30 @@ class ProviderRefusalError(RuntimeError):
         )
 
 
+def _wire_failure_class(exc: Exception) -> CoreDelegationFailureClass | None:
+    """The typed class of a provider refusal, as the inference response carries it.
+
+    OMN-20612. ``None`` for any other failure, and for a class the core enum does
+    not declare; the orchestrator then reads the message.
+    """
+    if not isinstance(exc, ProviderRefusalError):
+        return None
+    try:
+        return CoreDelegationFailureClass(exc.failure_class.value)
+    except ValueError:
+        return None
+
+
 class ProviderThrottledError(RuntimeError):
     """The provider answered HTTP 429, keeping its existing error text (OMN-20555)."""
+
+
+class UnexpectedToolFormatError(RuntimeError):
+    """The server refused the model's output as an unexpected tool format (OMN-18925).
+
+    The message leads with the class value, which is how the orchestrator, that
+    receives only the text, gives it its own failure reason.
+    """
 
 
 class ModelListUnavailableError(RuntimeError):
@@ -974,6 +1006,7 @@ class HandlerInferenceIntent:
                 completion_tokens=completion_tokens,
                 total_tokens=total_tokens,
                 error_message=error_msg,
+                failure_class=_wire_failure_class(exc),
                 **_attempt_round_trip_fields(intent),
                 **_tenant_round_trip_fields(intent),
                 **_provenance_stamp_fields(intent, credential_source),
@@ -1094,6 +1127,51 @@ class HandlerInferenceIntent:
                 raise
 
     def _call_llm(
+        self,
+        intent: ModelInferenceIntent,
+        call_id: str,
+        *,
+        api_key: str | None,
+        credential_source: EnumCredentialSource | None,
+    ) -> ModelInferenceResponseData:
+        """Call the provider, asking the same model once more after a tool call.
+
+        OMN-18925. The second request says that no tools exist. It runs inside
+        what is left of the first call's time limit; with too little left to
+        hold a call, the first failure stands.
+        """
+        started = time.monotonic()
+        limit = _resolve_effective_timeout(intent)
+        try:
+            return self._post_llm(
+                intent, call_id, api_key=api_key, credential_source=credential_source
+            )
+        except UnexpectedToolFormatError:
+            remaining = limit - (time.monotonic() - started)
+            retry = intent.model_copy(
+                update={
+                    "system_prompt": with_no_tools_note(intent.system_prompt),
+                    "timeout_seconds": remaining,
+                }
+            )
+            if _resolve_effective_timeout(retry) > remaining:
+                raise
+            logger.warning(
+                "re-asking the same model without tools after %s: model=%s "
+                "remaining_seconds=%.3f correlation_id=%s",
+                EnumDelegationFailureClass.UNEXPECTED_TOOL_FORMAT.value,
+                intent.model,
+                remaining,
+                intent.correlation_id,
+            )
+            response = self._post_llm(
+                retry, call_id, api_key=api_key, credential_source=credential_source
+            )
+            return response.model_copy(
+                update={"latency_ms": int((time.monotonic() - started) * 1000)}
+            )
+
+    def _post_llm(
         self,
         intent: ModelInferenceIntent,
         call_id: str,
@@ -1274,6 +1352,13 @@ class HandlerInferenceIntent:
                 if provider_said_do_not_retry(exc.response.headers)
                 else str
             )
+            if is_unexpected_tool_format_answer(
+                exc.response.status_code, exc.response.text
+            ):
+                raise UnexpectedToolFormatError(
+                    f"{EnumDelegationFailureClass.UNEXPECTED_TOOL_FORMAT.value}: "
+                    + keep(_provider_http_error_message(exc, sent_keys))
+                ) from exc
             if refusal is EnumDelegationFailureClass.RATE_LIMITED:
                 raise ProviderThrottledError(
                     keep(_provider_http_error_message(exc, sent_keys))
@@ -1343,8 +1428,11 @@ class HandlerInferenceIntent:
         # provider's ``choices[]``, and writing ``== "length"`` inline here is
         # exactly how the sibling came to have no truncation check at all.
         if is_truncated_by_output_budget(finish_reason):
+            answer = choice.get("message", {}).get("content")
             raise InferenceUsageError(
-                TRUNCATED_RESPONSE_ERROR_MESSAGE,
+                TRUNCATED_RESPONSE_ERROR_MESSAGE
+                if isinstance(answer, str) and answer.strip()
+                else REASONING_ONLY_TRUNCATION_ERROR_MESSAGE,
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 total_tokens=total_tokens,
