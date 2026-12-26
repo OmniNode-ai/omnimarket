@@ -9,6 +9,18 @@ interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn18925-every-ending-reason:
+      - label: AC19
+        criterion_hash: "b2a843e1278f067aa8c9e4a4a825ef0b3fd3eb378876a3ddbcc9bb9b578972eb"
+        proposed_by: "lane=clearreasons0707"
+        accepted_by: "lane=bringin-1445"
+        accepted_at: "2026-12-26T17:11:26Z"
+    dod-omn18925-unclear-failures-day-count:
+      - label: AC20
+        criterion_hash: "5f7cf54dce24b8f012bd3b2d47fbde363aa5842aa962afd8da189320ee11a038"
+        proposed_by: "lane=clearreasons0707"
+        accepted_by: "lane=bringin-1445"
+        accepted_at: "2026-12-26T17:11:26Z"
     dod-omn18925-zero-attempt-terminal:
       - label: AC18
         criterion_hash: "631d459f488868613d1a033ec7d2e3bc53f53f346fbb6f1c6505920d219692d8"
@@ -447,12 +459,6 @@ dod_evidence:
     source: "manual"
     binds_ac: ["AC19"]
     execution_scope: "hosted_and_local"
-    ac_bindings:
-      - label: AC19
-        criterion_hash: "sha256:b2a843e1278f067aa8c9e4a4a825ef0b3fd3eb378876a3ddbcc9bb9b578972eb"
-        proposed_by: lane=clearreasons0707
-        accepted_by: lane=bringin-1445
-        accepted_at: '2026-12-26T17:11:26Z'
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_every_ending_names_its_reason_omn18925.py -q --no-cov -n 0 -p no:randomly"
@@ -471,12 +477,6 @@ dod_evidence:
     source: "manual"
     binds_ac: ["AC20"]
     execution_scope: "hosted_and_local"
-    ac_bindings:
-      - label: AC20
-        criterion_hash: "sha256:5f7cf54dce24b8f012bd3b2d47fbde363aa5842aa962afd8da189320ee11a038"
-        proposed_by: lane=clearreasons0707
-        accepted_by: lane=bringin-1445
-        accepted_at: '2026-12-26T17:11:26Z'
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_delegation_completion_rate_effect/test_projection_source_omn18925.py -q --no-cov -n 0 -p no:randomly"
