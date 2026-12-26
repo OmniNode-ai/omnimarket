@@ -81,10 +81,17 @@ class ModelClaudeApiCreditAccount(_Row):
 
 
 class ModelClaudeApiCreditCounter(_Row):
-    """How long a caller waits for the shared counter before the call is refused."""
+    """The one shared counter: its database, and how long a caller waits for it.
+
+    ``database`` is ``<server identifier>/<database name>`` as Postgres itself reports
+    them, not an address. The address comes from the process, so two processes can hold
+    two; without this name each database would allow the whole limit. While it is unset
+    no Claude API call is made.
+    """
 
     connect_timeout_seconds: int = Field(..., ge=1)
     lock_timeout_ms: int = Field(..., ge=1)
+    database: str | None = Field(default=None, pattern=r"^[0-9]+/[^/\s]+$")
 
 
 class ModelClaudeApiCreditPrice(_Row):

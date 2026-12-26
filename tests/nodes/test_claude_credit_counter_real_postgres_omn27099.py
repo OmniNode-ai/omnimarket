@@ -27,6 +27,10 @@ from omnimarket.models.overlay_documents.model_claude_api_credits_overlay import
     CREDIT_PERSONA,
     ModelClaudeApiCreditsOverlay,
 )
+from omnimarket.nodes.node_claude_review_budget_admission_effect.handlers.store_review_budget_postgres import (
+    DATABASE_ID_SQL,
+    WrongCounterDatabaseError,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -83,16 +87,33 @@ def _table(integration_postgres_dsn: str, monkeypatch: pytest.MonkeyPatch) -> No
         connection.close()
 
 
-def _reserve(_: int = 0) -> ModelReviewBudgetDecision:
+def _credits(database: str | None = None) -> ModelClaudeApiCreditsOverlay:
+    """The setting, naming the database under test unless ``database`` names another."""
+    if database is None:
+        connection = _connect()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(DATABASE_ID_SQL)
+                database = cursor.fetchone()[0]
+        finally:
+            connection.close()
+    assert CREDITS.counter is not None
+    return CREDITS.model_copy(
+        update={"counter": CREDITS.counter.model_copy(update={"database": database})}
+    )
+
+
+def _reserve(_: int = 0, database: str | None = None) -> ModelReviewBudgetDecision:
     """One caller asks for 0.30 of the account's 1 USD day."""
-    return shared_admission(CREDITS)(
+    credits = _credits(database)
+    return shared_admission(credits)(
         ModelReviewBudgetCommand(
             operation="reserve",
             call_id=uuid4(),
             api_key_ref="one",
             model_id="example-model",
             persona_id=CREDIT_PERSONA,
-            policy_version=CREDITS.policy().version,
+            policy_version=credits.policy().version,
             quote=ModelReviewBudgetQuote(
                 model_id="example-model", blocks=(), max_tokens=30_000
             ),
@@ -119,6 +140,30 @@ def test_a_counter_another_caller_holds_too_long_refuses() -> None:
         holder.rollback()
         holder.close()
     assert _reserve().admitted
+
+
+def test_a_counter_on_another_database_refuses_and_counts_nothing() -> None:
+    """Two databases are two totals: only the one the setting names may admit a call."""
+    named = _credits().counter
+    assert named is not None
+    assert named.database is not None
+    server, name = named.database.split("/", 1)
+    for other in (f"{server}/another_database", f"{int(server) + 1}/{name}"):
+        with pytest.raises(WrongCounterDatabaseError):
+            _reserve(database=other)
+    assert _reserve().key_day_committed_usd == Decimal("0.3")
+
+
+def test_the_runtime_role_can_read_which_database_it_is_on() -> None:
+    connection = _connect()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SET ROLE omninode_runtime")
+            cursor.execute(DATABASE_ID_SQL)
+            assert cursor.fetchone()[0].endswith("/" + connection.info.dbname)
+    finally:
+        connection.rollback()
+        connection.close()
 
 
 def test_a_missing_row_refuses() -> None:

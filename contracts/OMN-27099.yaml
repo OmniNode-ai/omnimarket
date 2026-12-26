@@ -121,3 +121,11 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/delegation/test_claude_api_bus_route_omn27099.py -q --no-cov -n 0
         cwd: .
+  - id: dod-omn27099-one-counter-database
+    description: "The claude_api_credits setting names the one database that counts; a process whose address points at any other, or a setting that names none, gets no Claude API call. Fails at the merge base, where every database with the table allowed the whole limit."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/delegation/test_claude_credit_guard_omn27099.py -q --no-cov -n 0 -k database
+        cwd: .
