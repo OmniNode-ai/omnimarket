@@ -33,6 +33,9 @@ from omnimarket.models.eval_item.model_eval_item_traced import (
 from omnimarket.models.eval_item.model_eval_snapshot import (
     ModelEvalResultsOverlay,
 )
+from omnimarket.nodes.node_projection_eval_results.handlers.eval_results_mapping import (
+    conflicting_answer,
+)
 from omnimarket.nodes.node_projection_eval_results.models.model_eval_projection_io import (
     ModelEvalProjectionResult,
     ModelEvalReadPlan,
@@ -277,16 +280,21 @@ class MemoryStore:
 
     async def apply(
         self, plan: ModelEvalReadPlan, result: ModelEvalProjectionResult
-    ) -> dict[str, int]:
+    ) -> tuple[dict[str, int], tuple[Any, ...]]:
         counts = {"items": 0, "traces": 0, "run": 0, "rates": 0}
         for scoring in result.drop_scoring_ids:
             for key in [
                 k for k in self.parts if k[0] == plan.tenant_id and k[2] == scoring
             ]:
                 del self.parts[key]
+        refused = []
         for item in result.items:
             key = (item.tenant_id, item.item_key)
             held = self.items.get(key)
+            if held is not None and item.task_set_id == "rsd":
+                if not held.same_answer(item):
+                    refused.append(conflicting_answer(item))
+                continue
             if held is None or item.supersedes(held):
                 self.items[key] = item
                 counts["items"] += 1
@@ -311,7 +319,7 @@ class MemoryStore:
                 )
             ] + list(result.rates)
             counts["rates"] += len(result.rates)
-        return counts
+        return counts, tuple(refused)
 
     async def snapshot_inputs(self, tenant_id: str) -> Any:
         rates = tuple(

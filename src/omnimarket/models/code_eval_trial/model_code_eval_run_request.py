@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from omnimarket.enums.enum_eval_engine import EnumEvalEngine
 from omnimarket.models.model_factor_arm import EnumArmLabel
@@ -36,6 +36,15 @@ class ModelCodeEvalArm(BaseModel):
     model: str = Field(min_length=1)
     backend_id: str = Field(min_length=1)
     engine: EnumEvalEngine | None = None
+
+    @field_validator("engine")
+    @classmethod
+    def _an_arm_runs_a_model(
+        cls, value: EnumEvalEngine | None
+    ) -> EnumEvalEngine | None:
+        if value in (EnumEvalEngine.NO_MODEL, EnumEvalEngine.UNKNOWN):
+            raise ValueError(f"engine {value} names no model an arm can run")
+        return value
 
 
 class ModelCodeEvalRunRequest(BaseModel):

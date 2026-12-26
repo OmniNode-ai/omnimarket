@@ -22,7 +22,12 @@ from omnimarket.enums.enum_eval_step_verdict import (
 )
 from omnimarket.enums.enum_eval_unscorable_reason import EnumEvalUnscorableReason
 from omnimarket.events.context_roi import ModelAttemptReductionRow
-from omnimarket.models.context_roi_trial_fields import EnumContextRoiRowKind
+from omnimarket.models.context_roi_trial_fields import (
+    RSD_TASK_SET_ID,
+    WEEKLY_TASK_SET_ID,
+    EnumContextRoiRowKind,
+    is_weekly_task_set,
+)
 from omnimarket.models.delegation.model_size_band import EnumSizeBand
 from omnimarket.models.delegation_acceptance_judge.enum_acceptance_origin import (
     EnumAcceptanceOrigin,
@@ -47,7 +52,7 @@ from omnimarket.nodes.node_projection_eval_results.models.model_eval_rows import
     ModelEvalRunSequence,
 )
 
-CODE_TASK_SET_ID = "code_eval_suite"
+CODE_TASK_SET_ID = WEEKLY_TASK_SET_ID
 LIVE_TASK_SET_ID = "live"
 JUDGED_EVAL_TASK_SET_ID = "judged_eval"
 LIVE_RUN_PREFIX = "live-"
@@ -60,6 +65,11 @@ _PROVIDER_ENGINE = {
     "codex": EnumEvalEngine.CODEX,
     "claude": EnumEvalEngine.CLAUDE,
     "anthropic": EnumEvalEngine.CLAUDE,
+}
+#: An rsd try may also say that no model answered it, or that the model is not known.
+_RSD_PROVIDER_ENGINE = _PROVIDER_ENGINE | {
+    "no_model": EnumEvalEngine.NO_MODEL,
+    "unknown": EnumEvalEngine.UNKNOWN,
 }
 #: The delegation tiers a judged event names. ``cheap_cloud`` is the hosted tier the registry
 #: routes to GLM; a tier outside this table is refused, never labelled as another engine.
@@ -85,6 +95,15 @@ def live_week_run_id(call_time: datetime) -> str:
 
 def is_live_run(run_id: str) -> bool:
     return run_id.startswith(LIVE_RUN_PREFIX)
+
+
+def conflicting_answer(item: ModelEvalItemRow) -> ModelEvalRefusedPart:
+    """The refusal of a second, different answer for an rsd item whose first one stays."""
+    return ModelEvalRefusedPart(
+        reason=EnumEvalRefusal.CONFLICTING_ANSWER,
+        subject=f"{item.run_id}:{item.task_id}:{item.model_id}:{item.try_ordinal}",
+        detail=f"a different answer is stored for item {item.item_key}",
+    )
 
 
 def _lane_stamps(request: ModelEvalProjectionRequest) -> dict[str, Any]:
@@ -132,6 +151,16 @@ def code_try_items(
             )
             continue
         subject = f"{run_id}:{row.task_id}:{row.model_id}:{row.try_ordinal}"
+        rsd = row.task_set_id == RSD_TASK_SET_ID
+        if not rsd and not is_weekly_task_set(row.task_set_id):
+            refused.append(
+                ModelEvalRefusedPart(
+                    reason=EnumEvalRefusal.UNKNOWN_TASK_SET,
+                    subject=subject,
+                    detail=f"task_set_id {row.task_set_id!r} is not a known task set",
+                )
+            )
+            continue
         if row.row_kind is not EnumContextRoiRowKind.TRY:
             refused.append(
                 ModelEvalRefusedPart(reason=EnumEvalRefusal.NOT_A_TRY, subject=subject)
@@ -153,13 +182,33 @@ def code_try_items(
         passed: bool | None = (
             None if unscorable else row.check_verdict is EnumCodeScoreVerdict.PASS
         )
-        engine = _PROVIDER_ENGINE.get(row.provider)
+        engine = (_RSD_PROVIDER_ENGINE if rsd else _PROVIDER_ENGINE).get(row.provider)
         if engine is None:
             refused.append(
                 ModelEvalRefusedPart(
                     reason=EnumEvalRefusal.UNMAPPED_PROVIDER,
                     subject=subject,
-                    detail=row.provider,
+                    detail="the provider is empty"
+                    if rsd and not row.provider
+                    else row.provider,
+                )
+            )
+            continue
+        if rsd and "size_band" not in row.model_fields_set:
+            refused.append(
+                ModelEvalRefusedPart(
+                    reason=EnumEvalRefusal.SIZE_NOT_MEASURED,
+                    subject=subject,
+                    detail="the try says no size_band",
+                )
+            )
+            continue
+        if rsd and row.scored_at is None:
+            refused.append(
+                ModelEvalRefusedPart(
+                    reason=EnumEvalRefusal.INVALID_ITEM,
+                    subject=subject,
+                    detail="an rsd try carries no scored_at",
                 )
             )
             continue
@@ -171,7 +220,7 @@ def code_try_items(
                     "experiment_id": row.experiment_id,
                     "replicate": row.replicate,
                     "try_ordinal": row.try_ordinal,
-                    "task_set_id": CODE_TASK_SET_ID,
+                    "task_set_id": RSD_TASK_SET_ID if rsd else CODE_TASK_SET_ID,
                     "task_set_digest": row.suite_digest,
                     "task_id": row.task_id,
                     "task_type": "code",
@@ -197,7 +246,9 @@ def code_try_items(
                         else EnumEvalStepVerdict.REJECT
                     ),
                     "step_verdict_source": EnumEvalStepVerdictSource.DETERMINISTIC,
-                    "scored_at": request.observed_at,
+                    "scored_at": row.scored_at if rsd else request.observed_at,
+                    "trace_sha256": (row.trace_sha256 or "") if rsd else "",
+                    "model_call_ids": row.model_call_ids if rsd else None,
                     **_lane_stamps(request),
                 }
             )
@@ -404,6 +455,7 @@ __all__ = [
     "CODE_TASK_SET_ID",
     "LIVE_RUN_PREFIX",
     "code_try_items",
+    "conflicting_answer",
     "is_live_run",
     "judged_item",
     "live_week_run_id",
