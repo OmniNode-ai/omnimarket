@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-19475"
+title: "omnimarket README lists no service archetype and states no stale node count"
+summary: >-
+  omnimarket#2876 corrected the archetype table and node count, and omnimarket#4141 then replaced the README with a short
+  knowledge-base signpost that has neither. This contract records the evidence for both criteria against that README.
+  The must-fail control runs against merged fix omnimarket#2876.
+delivers: ["AC1", "AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn19475-archetype-table"
+    statement: "the README lists no service archetype"
+    acceptance:
+      - id: "AC1"
+        statement: 'AC1: The README archetype table lists only compute, effect, reducer and orchestrator -- falsifier: grep -n -i "service" in the README archetype table returns a row'
+  - id: "req-omn19475-node-count"
+    statement: "the README states no node count the dogfood test contradicts"
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: The README does not state a node count that the dogfood test contradicts -- falsifier: a count in README.md that differs from the entry_points assertion in tests/test_market_node_runtime_dogfood.py"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn19475-no-service-row"
+    description: >-
+      The README has no table row that names a service. The control for merged fix omnimarket#2876 fails this at its parent.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "command"
+        check_value: "bash -c 'test -s README.md && ! grep -n -i -E \"^[[:space:]]*[|].*service\" README.md'"
+        cwd: "."
+  - id: "dod-omn19475-no-node-count"
+    description: >-
+      Every node or entry-point count the README states equals the number of onex.nodes entry points in pyproject.toml; a README with no count passes.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "command"
+        check_value: |-
+          python3 -c 'import pathlib,re,tomllib; r=pathlib.Path("README.md").read_text(); n=len(tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["entry-points"]["onex.nodes"]); c=[int(x) for x in re.findall(r"(\d+)[ -]+(?:[a-z-]+[ -]+){0,3}(?:nodes?\b|entry[ -]points?)", r, re.I)]; print(c, n); assert r.strip() and all(x == n for x in c)'
+        cwd: "."
