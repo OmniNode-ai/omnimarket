@@ -4,9 +4,10 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC26: the work record's append serve stores a row without a new process, a new database login or
-  a text search of the whole record, so it keeps up with every host's rows.
-delivers: ["AC26"]
+  This change delivers AC32: a host on battery stops itself by its own declared charge and runtime limits, read from the
+  settings store, and not by the low-battery flag of its UPS. It also delivers AC34: the net unit installer takes a GPU
+  power limit from the settings store over any number the units file carries.
+delivers: ["AC32", "AC34"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -63,11 +64,36 @@ requirements:
     acceptance:
       - id: "AC26"
         statement: "AC26: isolated: an append starts no process for its row events, reads the stored request ids once and then only the rows committed since, keeps one database connection for the next append, and still stores each request once, whichever host stored it before -- falsifier: uv run pytest tests/unit/work_ledger_bus/test_append_speed_omn28167.py tests/unit/work_ledger_bus/test_append_held_connection_omn20275.py fails at the merge base"
+  - id: "req-omn28167-host-stops-by-its-own-limits"
+    statement: "A mains dip stops no host whose battery is full, and a real outage still stops it in time."
+    acceptance:
+      - id: "AC32"
+        statement: "AC32: isolated: a host on battery stops itself by its own declared charge and runtime limits, read from the settings store, and not by the low-battery flag of its UPS: with the flag up on mains at 100 percent a mains dip stops nothing, an outage under either limit stops the host, and an install on a host with no stored limits is refused -- falsifier: uv run pytest tests/nodes/node_host_installer_net_units/test_host_net_units_low_battery_omn28167.py -q in omnimarket fails at the merge base and passes on the change"
+  - id: "req-omn28167-ledger-alarm-live-age"
+    statement: "The work ledger alarm judges the live source and is never silent about it."
+    acceptance:
+      - id: "AC28"
+        statement: "AC28: isolated: the work ledger alarm judges the age of the newest stored row read from the live source, and a source that cannot be read raises the alarm -- falsifier: uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_work_ledger_projection_stale.py -q in omnimarket fails at the merge base and passes on the change"
+  - id: "req-omn28167-alarm-fallback-route"
+    statement: "An alarm whose channel takes no post goes a second way and fails loudly."
+    acceptance:
+      - id: "AC29"
+        statement: "AC29: isolated: an alarm whose channel has no destination fails the run and appends one row on a second declared path -- falsifier: uv run pytest tests/nodes/node_lab_alarm_deliver_effect/test_fallback_route_omn28167.py -q in omnimarket fails at the merge base and passes on the change"
+  - id: "req-omn28167-host-down-alarm"
+    statement: "A lab host that stops answering raises an alarm from any observer."
+    acceptance:
+      - id: "AC30"
+        statement: "AC30: isolated: a lab host that stops answering raises an alarm from any observer host that runs the check, with no metrics server and no other host state -- falsifier: uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_host_down_omn28167.py -q in omnimarket fails at the merge base and passes on the change"
   - id: "req-omn28167-volume-walk-kept"
     statement: "A lab host's disk reading does not read every finished lab run again on each run."
     acceptance:
       - id: "AC29"
         statement: "AC29: isolated: the disk watermark keeps the walk of a lab_run folder no process holds, walks it again when it is held or its top levels change, and its unit reads at the idle io class -- falsifier: uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_lab_run_walk_kept_omn28167.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28167-power-limit-from-the-store"
+    statement: "A reinstall of the card power unit installs the limit the settings store holds."
+    acceptance:
+      - id: "AC34"
+        statement: "AC34: isolated: the net unit installer takes a GPU power limit from the settings store, by host and card name, over any number the units file carries, and refuses a card with no stored limit -- falsifier: uv run pytest tests/nodes/node_host_installer_net_units/test_host_net_units_power_limits_omn28167.py -q in omnimarket fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -189,6 +215,54 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/work_ledger_bus/test_append_speed_omn28167.py tests/unit/work_ledger_bus/test_append_held_connection_omn20275.py tests/unit/work_ledger_bus/test_database_serve_pair.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn28167-host-stops-by-its-own-limits"
+    description: >-
+      The installer writes ups.conf from a pinned template and stored limits; the driver's and monitor's documented rule on
+      that file stops nothing at a dip with the unit's flag up and a full battery, and stops the host under either limit;
+      unread, unset or too small limits are refused. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC32"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_installer_net_units/test_host_net_units_low_battery_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-power-limit-from-the-store"
+    description: >-
+      A units file that carries 500 and a store that holds 300 installs 300; a card or host with no stored limit, an
+      unanswered store and a unit that is no template are refused; the declared set of the record is what is installed.
+    source: "manual"
+    binds_ac: ["AC34"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_installer_net_units/test_host_net_units_power_limits_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-ledger-alarm-live-age"
+    description: >-
+      An old newest row, an empty window and an unreadable source each alarm; a fresh row reads OK; no ledger file is read.
+    source: "manual"
+    binds_ac: ["AC28"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_work_ledger_projection_stale.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-alarm-fallback-route"
+    description: >-
+      A refused channel appends one row to the declared lane once per episode, the run stays failed, and a refused ledger keeps the row.
+    source: "manual"
+    binds_ac: ["AC29"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_alarm_deliver_effect/test_fallback_route_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-host-down-alarm"
+    description: >-
+      A silent host alarms at the bound once, clears when it answers, and an unread table or an isolated observer alarms about itself.
+    source: "manual"
+    binds_ac: ["AC30"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_host_down_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn28167-integration-proof"
     description: >-
       Hosted CI is not the lab, so only the local Done gate runs this unbound check: the named test files run on a lab host at
@@ -205,7 +279,9 @@ dod_evidence:
           tests/nodes/node_lab_alarm/test_lab_alarm_k3s_datastore.py
           tests/nodes/node_host_installer_net_units/test_host_net_units_service_slice.py
           tests/nodes/node_failure_alarm_router_effect/test_host_unit_restarts_omn28167.py tests/nodes/node_host_installer_net_units/test_host_net_units_card_budget_omn28167.py
-          tests/nodes/node_host_installer_net_units/test_host_net_units_service_dropin_omn28167.py -q --no-cov
+          tests/nodes/node_host_installer_net_units/test_host_net_units_service_dropin_omn28167.py
+          tests/nodes/node_host_installer_net_units/test_host_net_units_low_battery_omn28167.py
+          tests/nodes/node_host_installer_net_units/test_host_net_units_power_limits_omn28167.py -q --no-cov
         cwd: "."
   - id: "dod-omn28167-volume-walk-kept"
     description: "A finished run folder is walked once; a held or changed one again; the unit reads at the idle io class."

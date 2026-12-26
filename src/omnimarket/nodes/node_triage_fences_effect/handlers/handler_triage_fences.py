@@ -9,9 +9,16 @@ The ledger file and the open pull requests are read here; the fence list comes f
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from omnimarket.handlers.ledger_rows_unreadable_error import (
+    LedgerRowsUnreadableError,
+)
+from omnimarket.handlers.ledger_rows_via_node import (
+    MAX_WINDOW_HOURS,
+    read_ledger_rows_range_via_node,
+)
 from omnimarket.models.triage_fences import (
     ModelTriageFencesDeriveRequest,
     ModelTriageFencesOpenPull,
@@ -45,7 +52,9 @@ class HandlerTriageFences:
         *,
         pull_reader: PullReader | None = None,
         receipt_reader: ReceiptReader | None = None,
+        rows_reader: Callable[..., tuple[str, ...]] = read_ledger_rows_range_via_node,
     ) -> None:
+        self._rows_reader = rows_reader
         self._options = options
         self._overlay = overlay
         self._pull_reader = pull_reader
@@ -55,21 +64,24 @@ class HandlerTriageFences:
     def handle(self, request: ModelTriageFencesRequest) -> ModelTriageFencesResult:
         """Return the report, or exit code 2 and the reason when the run cannot start."""
         ledger = self._options.ledger
-        if not ledger.is_file():
-            # Rendering an unreadable ledger as "nothing is fenced" is the fail-open this exists to
-            # eliminate.
-            return ModelTriageFencesResult(
-                request_id=request.request_id,
-                exit_code=2,
-                error=f"ledger path is not a readable file: {ledger}",
-            )
         now = request.now or datetime.now(UTC)
         stale_after = (
             request.stale_after_hours or self._overlay.stale_after_minutes / 60
         )
         window = request.pr_window_hours or self._overlay.pr_window_hours
         repos = request.repos if request.repos is not None else self._overlay.repos
-        text = ledger.read_text(encoding="utf-8")
+        try:
+            rows = self._rows_reader(
+                "triage-fences", now - timedelta(hours=MAX_WINDOW_HOURS)
+            )
+        except LedgerRowsUnreadableError as exc:
+            # An unread ledger is never "nothing is fenced", and no file is read in its place.
+            return ModelTriageFencesResult(
+                request_id=request.request_id,
+                exit_code=2,
+                error=f"LedgerRowsUnreadableError: {exc}",
+            )
+        text = "".join(f"{row}\n" for row in rows)
         errors: list[str] = []
         pulls: tuple[ModelTriageFencesOpenPull, ...] = ()
         if request.include_open_prs:

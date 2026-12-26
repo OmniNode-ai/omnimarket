@@ -125,6 +125,8 @@ class ModelLaneFillTickResult(BaseModel):
     #: The ceiling in force: the smaller of the store's (else the request's) and the settings' ``max_running_lanes``.
     ceiling: int = Field(ge=0)
     running: int = Field(ge=0)
+    #: The running lanes the floor does not count (the contract's ``floor_count``); the ceiling counts them too.
+    not_workers: int = Field(default=0, ge=0)
     room: int = Field(ge=0)
     #: The lanes that ended since the previous pass; under the floor the room holds them beside the shortfall.
     ended: int = Field(default=0, ge=0)
@@ -172,6 +174,8 @@ class ModelLaneFillTickResult(BaseModel):
             f"room={self.room} leased={self.leased} placed={self.placed} pending={self.pending}"
         )
         line += f" live={self.live}"
+        if self.not_workers:
+            line += f" not-workers={self.not_workers}"
         if self.ended:
             line += f" ended={self.ended}"
         if self.placed_lanes:
