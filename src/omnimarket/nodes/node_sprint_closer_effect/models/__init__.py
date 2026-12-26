@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
+from omnimarket.models.readings_owed import ModelReadingOwed
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumCheckRetryCause,
     EnumCheckStatus,
@@ -15,7 +16,6 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     ModelEligibility,
     ModelLabReadingHold,
     ModelMergedChange,
-    ModelReadingOwed,
     ModelSprintCloserExclusions,
     ModelSprintCloserPlan,
     ModelSprintCloserRunResult,

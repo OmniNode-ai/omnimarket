@@ -64,10 +64,11 @@ handler_routing:
         module: omnimarket.nodes.node_sprint_closer_effect.handlers.handler_sprint_closer_eligibility
 event_bus:
   subscribe_topics: []
-  publish_topics: []
+  publish_topics:
+    - onex.evt.omnimarket.sprint-closer-readings-owed.v1
 lab_proof_surface:
   runs_by: command
-  reason: "The Temporal worker, the schedule or a lab host runs this node's verbs; the node subscribes to no topic."
+  reason: "The Temporal worker, the schedule or a lab host runs this node's verbs; the node subscribes to no topic and publishes one list per run."
   substitute_proof:
     how: "The node's own tests at the change's exact head on a lab host, and one closer run in a lab namespace pod"
     host_classes: [lab]
@@ -111,6 +112,12 @@ sprint_closer:
   # closer answers a lab check from the newest run whose repository and command words are the check's own.
   recorded_runs_topic: onex.evt.omnimarket.lab-work-unit-completed.v1
   recorded_run_requests_topic: onex.cmd.omnimarket.lab-work-unit-requested.v1
+  # Each finished run puts its list of owed lab readings here once, keyed by one constant, with the run's finish time; the
+  # lane queue fill reads the newest (OMN-28330). The bus call is given this long.
+  readings_owed_topic: onex.evt.omnimarket.sprint-closer-readings-owed.v1
+  readings_owed_publish_timeout_seconds: 60
+  # Attempts of the publication activity: one, so a run's list is put on the bus once.
+  readings_owed_publish_max_attempts: 1
 # The closer reads SEEN RUNNING from the floor_integration_rows snapshot topic on the bus (no ledger file, no host-declared reader).
 env_dependencies:
   ONEX_PR_WATCHER_STATE:
@@ -180,7 +187,11 @@ env_dependencies:
       Read by the worker. Seconds after which a run starts no new batch: two thirds of the 6480 s execution timeout of the 2-hour
       schedule. The tickets not reached are named in the result and read in the next run, after any unread ticket.
 
-# The closer reads the requests and the receipts of the lab runs.
+externally_consumed_topics:
+  # The lane queue fill's plan step reads it by position, with no subscription (node_lab_fill_temporal_effect).
+  - onex.evt.omnimarket.sprint-closer-readings-owed.v1
+
+# The closer reads the requests and the receipts of the lab runs and writes its list of owed readings.
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
     grants:
@@ -188,3 +199,5 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-work-unit-completed.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-work-unit-requested.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-work-unit-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.sprint-closer-readings-owed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.sprint-closer-readings-owed.v1, operation: DESCRIBE}

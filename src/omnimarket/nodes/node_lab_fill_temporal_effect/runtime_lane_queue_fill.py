@@ -56,6 +56,10 @@ from uuid import NAMESPACE_URL, uuid5
 import yaml
 from pydantic import ValidationError
 
+from omnimarket.handlers.floor_projection.integration_rows import (
+    read_integration_publications,
+)
+from omnimarket.handlers.overlay_store.bus_opener import workspace_root
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     load_store_setting,
 )
@@ -128,6 +132,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_criteria_lines
     merged_deliveries,
     owed_criteria_lines,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_reading_lines import (
+    owed_reading_lines,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
     RESEND_REFUSED,
     ModelResendRuling,
@@ -183,6 +190,10 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limi
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_criteria import (
     ModelOwedCriteriaRequest,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_readings import (
+    ModelOwedReadingsRequest,
+    ModelOwedReadingsSettings,
+)
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     CommandLedgerAppender,
 )
@@ -215,6 +226,7 @@ DELIVERS_PREFIX = "@delivers/"
 NEEDS_SPLIT = "needs-split"
 #: Key prefix of a merged change the owed-criteria read has answered.
 OWED_PREFIX = "@owed/"
+OWED_READING_PREFIX = "@owed-reading/"
 #: The holder ``queue-scope`` names for a label no job holds.
 UNHELD = "NONE"
 
@@ -1952,6 +1964,80 @@ def queue_owed_criteria(
     return {**answer, "unread": list(result.unread)}
 
 
+def queue_owed_readings(
+    config: Mapping[str, Any],
+    queue: HandlerFloorFillWorkQueue,
+    env: Mapping[str, str],
+    now: Callable[[], datetime],
+    *,
+    read_list: Callable[[], Sequence[bytes]] | None = None,
+    limits_store: ProtocolOverlayStore | None = None,
+) -> dict[str, Any]:
+    """Load one read-only line for each requirement the newest closer run is missing a lab reading of (OMN-28330).
+
+    The stored limit is read first: with no limit or no age the topic is not read and no line is loaded.
+    """
+    declared = config["owed_readings"]
+    answer: dict[str, Any] = {"stored_names": [], "refused_names": [], "unread": []}
+    try:
+        settings = load_store_setting(
+            str(declared["limits_overlay"]),
+            ModelOwedReadingsSettings,
+            env,
+            store=limits_store,
+        )
+    except Exception as exc:
+        answer["unread"] = [f"limit not read: {type(exc).__name__}: {exc}"]
+        return answer
+    if settings.max_lines_per_pass is None or settings.max_list_age_seconds is None:
+        answer["unread"] = [
+            f"limit not read: {declared['limits_overlay']} holds no max_lines_per_pass or max_list_age_seconds"
+        ]
+        return answer
+
+    def live_list() -> Sequence[bytes]:
+        return read_integration_publications(
+            topic=str(declared["topic"]),
+            bus_lane=str(declared["bus_lane"]),
+            kafka_bootstrap=None,
+            root=workspace_root(env),
+            window_s=float(declared["window_seconds"]),
+        )
+
+    try:
+        publications = tuple((read_list or live_list)())
+    except Exception as exc:
+        answer["unread"] = [f"list unreadable: {type(exc).__name__}: {exc}"]
+        return answer
+    result = owed_reading_lines(
+        ModelOwedReadingsRequest(
+            publications=publications,
+            read_at=now(),
+            max_lines=settings.max_lines_per_pass,
+            max_list_age_seconds=settings.max_list_age_seconds,
+            line_host=str(declared["line_host"]),
+            record_command=str(declared["record_command"]),
+        ),
+        settled=lambda key: queue.document(OWED_READING_PREFIX + key) is not None,
+    )
+    if result.lines:
+        loaded, refused = load_text(
+            config,
+            queue,
+            env,
+            now,
+            "".join(f"{each.raw}\n" for each in result.lines),
+        )
+        answer.update(loaded)
+        for each_refused in refused:
+            sys.stderr.write(f"lane-queue OWED-READING-REFUSED {each_refused.reason}\n")
+    # A refused line has its own ledger row; it is settled too, so a requirement is answered once.
+    for line in result.lines:
+        queue.put_document(OWED_READING_PREFIX + line.key, line.lane)
+    answer["unread"] = list(result.unread)
+    return answer
+
+
 def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
     parser.add_argument("--registry-root", required=True)
     if verb in ("queue-load", "queue-settings"):
@@ -2074,6 +2160,22 @@ def _answer(
             ValueError,
         ) as exc:
             sys.stderr.write(f"lane-queue OWED-FAILED {type(exc).__name__}: {exc}\n")
+        try:
+            readings_unread = tuple(
+                queue_owed_readings(config, queue, env, now, limits_store=limits_store)[
+                    "unread"
+                ]
+            )
+        except (
+            LaneQueueError,
+            NodeOverlayError,
+            OSError,
+            RuntimeError,
+            ValueError,
+        ) as exc:
+            readings_unread = (f"pass failed: {type(exc).__name__}: {exc}",)
+        for why in readings_unread:
+            sys.stderr.write(f"lane-queue OWED-READING-UNREAD {why}\n")
         # A minute ahead, so a row stamped by a host whose clock runs fast is inside the last window.
         until = now() + timedelta(minutes=1)
         since = until - timedelta(seconds=bounds.claim_lookback_seconds)
@@ -2101,6 +2203,7 @@ def _answer(
         return plan.model_copy(
             update={
                 "status_rows": batch.drain(),
+                "owed_readings_unread": readings_unread,
                 "umbrella_tickets": queue.umbrella_tickets,
             }
         ).model_dump_json()

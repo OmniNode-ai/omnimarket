@@ -58,6 +58,7 @@ from omnimarket.models.model_dod_verify_state import (
     EnumEvidenceUnverifiableCause,
 )
 from omnimarket.models.model_ticket_io import ModelCreateTicketResult
+from omnimarket.models.readings_owed import ModelReadingsOwedList
 from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_by_pr_rules import (
     merged_from_watcher,
@@ -127,7 +128,7 @@ from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_bus_ca
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_done_writer import (
     ProtocolTicketWriteCall,
 )
-from omnimarket.occ_contract_pin import contract_pin_hashes
+from omnimarket.occ_contract_pin import contract_pin_hashes, criteria_by_label
 
 logger = logging.getLogger(__name__)
 
@@ -338,6 +339,7 @@ def _error_name(exc: BaseException) -> str:
 class ProtocolSprintCloserSources(Protocol):
     batch_width: int
     run_budget_seconds: int
+    publish_max_attempts: int
 
     def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]: ...
 
@@ -345,10 +347,14 @@ class ProtocolSprintCloserSources(Protocol):
         self, plan: ModelSprintCloserPlan, ticket_id: str
     ) -> ModelTicketOutcome: ...
 
+    def publish_readings_owed(self, owed: ModelReadingsOwedList) -> None: ...
+
 
 NODE_ID = "node_linear_ticket_write_effect"
 CLOSED_STATES = frozenset({"Done", "Canceled", "Cancelled", "Duplicate"})
 STATE_FILE = "closer-comments.json"
+# One key, so a reader of the topic's newest record per key holds the newest run's list.
+READINGS_OWED_KEY = b"sprint-closer-readings-owed"
 READ_ORDER_FILE = "closer-read-order.json"
 UNREAD_FILE = "closer-read-unread.json"
 
@@ -703,6 +709,8 @@ class LiveSprintCloserSources:
     recorded_runs: Callable[[], tuple[Sequence[bytes], Sequence[bytes]]] | None = None
     # Reads the stored lab readings; None: no source of readings is declared.
     criterion_readings: ProtocolCriterionReadings | None = None
+    # Puts a finished run's list of owed readings on the bus; None: no publisher is declared.
+    readings_owed_publisher: Callable[[ModelReadingsOwedList], None] | None = None
     # The current PR watcher state, None when it cannot be read as current; None reader: the PR facts stay unread.
     pr_state: Callable[[], Mapping[str, object] | None] | None = None
     overlay: ModelCloseoutScopeOverlay | None = None
@@ -710,6 +718,11 @@ class LiveSprintCloserSources:
     read_order: TicketReadOrder | None = None
     # Asked before any Done; None: nothing answers, so no ticket is set Done.
     closeout: ProtocolCloseoutDecision | None = None
+    publish_max_attempts: int = field(
+        default_factory=lambda: int(
+            str(_declared_closer_setting("readings_owed_publish_max_attempts"))
+        )
+    )
     # Tickets read at once, and the seconds after which a run starts no new batch.
     batch_width: int = field(
         default_factory=lambda: int(_contract_default("ONEX_SPRINT_CLOSER_BATCH_WIDTH"))
@@ -844,6 +857,11 @@ class LiveSprintCloserSources:
             merged_states=states,
             now=datetime.now(UTC),
         )
+
+    def publish_readings_owed(self, owed: ModelReadingsOwedList) -> None:
+        if self.readings_owed_publisher is None:
+            raise RuntimeError("no publisher of the owed readings list is declared")
+        self.readings_owed_publisher(owed)
 
     def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]:
         if plan.ticket_ids:
@@ -1035,6 +1053,7 @@ class LiveSprintCloserSources:
             falsifiers=falsifiers,
             requirement_holds=requirement_holds,
             criterion_hashes=contract_pin_hashes(issue.description),
+            criterion_texts=criteria_by_label(issue.description),
             readings=readings,
             readings_error=readings_error,
             merged_changes=changes,
@@ -1092,6 +1111,35 @@ class LiveSprintCloserSources:
             integration_rows_error=rows_error,
             readings_owed=owed,
         )
+
+
+def readings_owed_publication_error(
+    sources: ProtocolSprintCloserSources, owed: ModelReadingsOwedList
+) -> str | None:
+    """Put the run's list on the bus once; why it could not be, or None. It never raises: the run ends normally."""
+    try:
+        sources.publish_readings_owed(owed)
+    except Exception as exc:
+        logger.warning("the list of owed readings was not published: %s", exc)
+        return f"{type(exc).__name__}: {exc}"[:500]
+    return None
+
+
+def _declared_closer_setting(name: str) -> object:
+    """One value of the node's own contract.yaml ``sprint_closer`` section."""
+    text = (
+        resources.files("omnimarket.nodes.node_sprint_closer_effect")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    return yaml.safe_load(text)["sprint_closer"][name]
+
+
+def readings_owed_publication() -> tuple[str, float]:
+    """The topic of the owed readings list and the seconds one publication may take, as the contract declares them."""
+    return str(_declared_closer_setting("readings_owed_topic")), float(
+        str(_declared_closer_setting("readings_owed_publish_timeout_seconds"))
+    )
 
 
 def _contract_default(name: str) -> str:
@@ -1173,6 +1221,24 @@ def live_sources_from_env(
             receipts=build_runtime_receipts(process_environment()),
         )
 
+    def publish_owed(owed: ModelReadingsOwedList) -> None:
+        topic, timeout_s = readings_owed_publication()
+
+        async def publish() -> None:
+            async with open_lane_bus(
+                bus="kafka",
+                lane=None if bootstrap else bus_lane,
+                kafka_bootstrap=bootstrap,
+                root=workspace_root(process_environment()),
+            ) as bus:
+                await bus.publish(
+                    topic,
+                    READINGS_OWED_KEY,
+                    owed.model_dump_json().encode("utf-8"),
+                )
+
+        asyncio.run(asyncio.wait_for(publish(), timeout_s))
+
     def read_runs() -> tuple[Sequence[bytes], Sequence[bytes]]:
         receipts, requests = read_every_record(
             lambda: open_lane_bus(
@@ -1188,6 +1254,7 @@ def live_sources_from_env(
 
     return LiveSprintCloserSources(
         recorded_runs=read_runs,
+        readings_owed_publisher=publish_owed,
         linear=LinearTicketNode(BusTicketCall(), state_dir),
         dod=DodVerifyCall(
             home_root=home_root,

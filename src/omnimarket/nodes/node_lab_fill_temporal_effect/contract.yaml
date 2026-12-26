@@ -205,6 +205,18 @@ lane_queue:
     max_ticket_reads: 4
     budget_seconds: 45
     read_timeout_seconds: 30
+  # Every lab reading the sprint closer is missing becomes one read-only line (OMN-28330): the plan step reads the newest
+  # list the closer put on the bus and loads one line per requirement, once per requirement text and set of merged changes.
+  owed_readings:
+    # The settings store record holding the limit and the age, and their only holder: keys max_lines_per_pass (integer of 1
+    # or more) and max_list_age_seconds (integer of 1 or more). No value is written here, and until the record holds both
+    # no line is loaded. Set them with: onex settings set lane_queue_owed_readings <key> <n>.
+    limits_overlay: lane_queue_owed_readings
+    topic: onex.evt.omnimarket.sprint-closer-readings-owed.v1
+    bus_lane: dev
+    window_seconds: 30
+    line_host: lab
+    record_command: "onex ticket record-reading"
   # The append command of a line that ends refused: the step environment's command_env, the host's name (the unit's own, else the
   # machine's), and the lane the append is made as. The STATUS row names the line, never this lane.
   ledger_append:
@@ -239,3 +251,10 @@ lane_queue:
     # 2026-12-21T20:15Z to 2026-12-22T00:05Z, OMN-26673). It was "0" while a runner on another host was pinned there; since
     # OMN-27840 that runner places its lane on any host with a slot.
     ONEX_REMOTE_LANE_HOST_RUNNER: required
+
+# The plan step reads the closer's list of owed lab readings by position (OMN-28330).
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.sprint-closer-readings-owed.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.sprint-closer-readings-owed.v1, operation: DESCRIBE}
