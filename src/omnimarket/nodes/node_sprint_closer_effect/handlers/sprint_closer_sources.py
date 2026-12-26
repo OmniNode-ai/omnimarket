@@ -81,17 +81,15 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_readi
     containments_of,
     lab_reading_labels,
     merged_changes_of,
+    merged_states_of,
     read_containments,
     read_criterion_readings,
     readings_owed,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_recorded_run import (
-    RowsReader,
-    claim_rows_via_node,
     count_answered,
     read_recorded_run_settings,
     read_recorded_runs,
-    read_writer_lanes,
     record_topic,
     recorded_run_answers,
 )
@@ -175,6 +173,19 @@ def only_retryable_unrun(checks: Sequence[ModelCheckResult]) -> bool:
         and all(c.retry_cause is not None for c in unrun)
         and not any(c.status is EnumCheckStatus.FAIL for c in checks)
     )
+
+
+def _contract_revision(
+    item: Mapping[str, object], state: Mapping[str, object]
+) -> tuple[str, str] | None:
+    """Where the words of a lab check were read; None when the state names no one contract for it."""
+    repository = str(state.get("contract_repository") or "").rpartition("/")[2]
+    commit = str(state.get("contract_commit_sha") or "")
+    # dod_verify names a check "<repo>:<id>" when a ticket's contracts come from several repositories.
+    named, several, _ = str(item.get("evidence_id") or "").partition(":")
+    if not item.get("lab_commands") or not repository or not commit:
+        return None
+    return (repository, commit) if not several or named == repository else None
 
 
 def _check_repositories(
@@ -270,6 +281,7 @@ def map_dod_checks(state: dict[str, object]) -> DodReading:
                 record_labels=tuple(str(b) for b in binds)
                 if item.get("lab_commands") and isinstance(binds, list)
                 else (),
+                contract_revision=_contract_revision(item, state),
             )
         )
     if checks and all(c.evidence_id == "contract" for c in checks):
@@ -679,10 +691,8 @@ class LiveSprintCloserSources:
     dod: DodVerifyCall
     # Reads what the floor_integration_rows snapshot topic holds; None where the host declares no projection read.
     integration_rows: Callable[[], Sequence[bytes]] | None = None
-    # Reads what the recorded-run event topic holds; None: no source of records is declared.
+    # Reads the receipts lab hosts published; None: no source of records is declared.
     recorded_runs: ProtocolCriterionReadings | None = None
-    # The claim rows that name the writing lanes of a ticket.
-    claim_rows: RowsReader | None = None
     # Reads the stored lab readings; None: no source of readings is declared.
     criterion_readings: ProtocolCriterionReadings | None = None
     # The current PR watcher state, None when it cannot be read as current; None reader: the PR facts stay unread.
@@ -787,7 +797,7 @@ class LiveSprintCloserSources:
             error = "no source of records is declared"
         else:
             try:
-                runs = read_recorded_runs(ticket_id, self.recorded_runs())
+                runs = read_recorded_runs(ticket_id, checks, self.recorded_runs())
             except Exception as exc:
                 logger.warning(
                     "%s: recorded runs unreadable: %s: %s",
@@ -798,23 +808,22 @@ class LiveSprintCloserSources:
                 error = _error_name(exc)
         home = cast("Path | None", getattr(self.closeout, "home_root", None))
         changes = merged_changes_of(ticket_id, merged_prs, home, self.overlay)
+        states = merged_states_of(
+            [
+                *((r.repository, r.revision) for r in runs),
+                *(c.contract_revision for c in checks if c.contract_revision),
+            ],
+            changes or (),
+            home,
+            self.overlay,
+        )
         containments = containments_of(
-            [(r.repository, r.revision) for r in runs],
+            [(s.repository, s.commit) for s in states if s.commit],
             changes or (),
             home,
             self.overlay,
         )
         settings, limit_error = read_recorded_run_settings()
-        writers = (
-            None
-            if self.claim_rows is None
-            else read_writer_lanes(
-                ticket_id,
-                changes,
-                None if settings is None else settings.writer_lookback_s,
-                self.claim_rows,
-            )
-        )
         return recorded_run_answers(
             ticket_id=ticket_id,
             checks=checks,
@@ -824,7 +833,7 @@ class LiveSprintCloserSources:
             containments=containments,
             settings=settings,
             limit_error=limit_error,
-            writer_lanes=writers,
+            merged_states=states,
             now=datetime.now(UTC),
         )
 
@@ -1146,13 +1155,6 @@ def live_sources_from_env(
 
     return LiveSprintCloserSources(
         recorded_runs=read_runs,
-        claim_rows=claim_rows_via_node(
-            yaml.safe_load(
-                resources.files("omnimarket.nodes.node_sprint_closer_effect")
-                .joinpath("contract.yaml")
-                .read_text(encoding="utf-8")
-            )["sprint_closer"]["claim_rows_reader"]
-        ),
         linear=LinearTicketNode(BusTicketCall(), state_dir),
         dod=DodVerifyCall(
             home_root=home_root,

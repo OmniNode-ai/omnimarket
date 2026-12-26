@@ -3,10 +3,11 @@
 schema_version: 1.0.0
 ticket_id: OMN-28442
 title: The ticket closer calls a finished ticket unfinished in the runtime because a lab check cannot run there
-summary: 'A lab check is not started by the closer. A recorder on a lab host runs it at the merged revision and
-  publishes a typed record; the closer answers the check from the newest record or says there is none. AC6 is integrated:
+summary: 'A lab check is not started by the closer. The lab host that runs it publishes a receipt; the closer answers
+  the check from the newest receipt with the same repository and command words or says there is none. AC5 is open until
+  lab hosts write the command words into the receipt. AC6 is integrated:
   no check of this contract answers it and no second worker has read it yet.'
-delivers: [AC1, AC2, AC3, AC4, AC5]
+delivers: [AC1, AC2, AC3, AC4]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched:
@@ -21,9 +22,11 @@ requirements:
       id, the command as the ticket''s contract states it, the full merged revision, the host, start, end, exit
       code and the lane that produced it, and a record that lacks one of them is refused with the field''s name'
   - id: AC2
-    statement: 'AC2: a recorded run answers its check only when its command equals the contract''s command, its
-      exit code is 0, its revision contains every merged change of the ticket, it is no older than the limit and
-      no lane that wrote the change produced it, and each other case holds the ticket with its own reason'
+    statement: 'AC2: a recorded run answers its check only when a lab host ran exactly the command words of the contract
+      as merged on the base branch, its exit code is 0, the revision it ran is on the base branch or has the same tree
+      as a merged change of the ticket, that revision contains every merged change of the ticket, and the run is no older
+      than the limit; a check answers a requirement only when another lane than the one that proposed the binding accepted
+      it; each other case holds the ticket with its own reason'
   - id: AC3
     statement: 'AC3: without a record the closer says "no recorded result" for the check, neither failed nor passed,
       and starts no process for a lab check'
@@ -87,29 +90,16 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_recorded_lab_run.py -q --no-cov
       -n 0 -p no:randomly -k age_limit_is_a_setting
     cwd: .
-- id: dod-omn28442-recorder
-  description: The recorder publishes what ran, also with another exit code than 0.
-  source: manual
-  execution_scope: hosted_and_local
-  binds_ac:
-  - AC5
-  checks:
-  - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_recorded_lab_run.py -q --no-cov
-      -n 0 -p no:randomly -k recorder_publishes_what_ran
-    cwd: .
 - id: dod-omn28442-real-callers
-  description: The closer's own verifier call asks for no lab check to be started, and the recorder's command publishes
-    what ran and exits with its code. No second worker has checked this item.
+  description: The closer's own verifier call asks for no lab check to be started. No second worker has checked this item.
   source: manual
   execution_scope: hosted_and_local
   binds_ac:
   - AC3
-  - AC5
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_recorded_lab_run.py -q --no-cov
-      -n 0 -p no:randomly -k "starts_no_lab_check or from_the_command_line"
+      -n 0 -p no:randomly -k "starts_no_lab_check"
     cwd: .
 - id: dod-omn28442-deploy-head-content
   description: 'Deploy-gate evidence, read from the pushed head on GitHub: the head carries the recorded-run decision.'

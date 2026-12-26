@@ -31,6 +31,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     ModelEligibility,
     ModelLabReadingHold,
     ModelMergedChange,
+    ModelMergedState,
     ModelReadingOwed,
     ModelTicketEvidence,
 )
@@ -343,6 +344,52 @@ def containments_of(
     )
 
 
+def _tree(clone: Path, revision: str) -> str | None:
+    """The tree of a commit; None when the clone does not hold it."""
+    try:
+        done = git(clone, "rev-parse", "--verify", f"{revision}^{{tree}}")
+    except SupersetError:
+        return None
+    return done.stdout.decode().strip() or None
+
+
+def merged_states_of(
+    revisions: Sequence[tuple[str, str]],
+    changes: Sequence[ModelMergedChange],
+    home: Path | None,
+    overlay: ModelCloseoutScopeOverlay | None,
+) -> tuple[ModelMergedState, ...]:
+    """Whether each (repository, revision) is on the base branch or has exactly the files of a merged change."""
+    if home is None or overlay is None:
+        return ()
+    known = {r.name: r for r in overlay.pr_repositories}
+    states: list[ModelMergedState] = []
+    for repository, revision in sorted(set(revisions)):
+        merged: bool | None = None
+        commit: str | None = None
+        if repository in known:
+            clone = clone_path(home, known[repository])
+            merged = GitRevisionContainment(clone).contains(
+                change_sha=revision,
+                revision=f"origin/{known[repository].default_branch}",
+            )
+            if merged:
+                commit = revision
+            elif merged is False:
+                tree = _tree(clone, revision)
+                own = [c.commit for c in changes if c.repository == repository]
+                commit = next(
+                    (c for c in own if c and tree and _tree(clone, c) == tree), None
+                )
+                merged = commit is not None if tree else None
+        states.append(
+            ModelMergedState(
+                repository=repository, revision=revision, merged=merged, commit=commit
+            )
+        )
+    return tuple(states)
+
+
 def read_containments(
     readings: Sequence[ModelCriterionReading],
     changes: Sequence[ModelMergedChange],
@@ -369,6 +416,7 @@ __all__ = [
     "judge_lab_readings",
     "lab_reading_labels",
     "merged_changes_of",
+    "merged_states_of",
     "read_containments",
     "read_criterion_readings",
     "readings_owed",

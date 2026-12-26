@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 """One recorded run of one lab check, and the question the sprint closer asks of it (OMN-28442).
 
-A check whose command is ``onex lab-work run`` needs a lab host, so the runtime never starts it. A recorder on a
-lab host runs it at the merged revision and publishes this record; the closer decides from the record.
+A check whose command is ``onex lab-work run`` needs a lab host, so the runtime never starts it. The host that runs
+it publishes a receipt; the closer reads this record from the receipt and decides from it.
 """
 
 from __future__ import annotations
@@ -55,10 +55,6 @@ class ModelRecordedRunSettings(_Frozen):
         ge=1,
         description="Seconds since the run ended after which it answers no check.",
     )
-    writer_lookback_s: int = Field(
-        ge=1,
-        description="Seconds before the first merged change from which claim rows name the writing lanes.",
-    )
 
 
 class EnumRecordedRunReason(StrEnum):
@@ -76,9 +72,10 @@ class EnumRecordedRunReason(StrEnum):
     CONTAINMENT_UNREAD = "containment_unread"
     LIMIT_UNREAD = "limit_unread"
     TOO_OLD = "too_old"
-    WRITERS_UNREAD = "writers_unread"
-    NO_WRITER_RECORDED = "no_writer_recorded"
-    PRODUCED_BY_WRITER = "produced_by_writer"
+    CONTRACT_NOT_MERGED = "contract_not_merged"
+    CONTRACT_MERGE_UNREAD = "contract_merge_unread"
+    REVISION_NOT_MERGED = "revision_not_merged"
+    REVISION_MERGE_UNREAD = "revision_merge_unread"
 
 
 class ModelRecordedRunChange(_Frozen):
@@ -103,8 +100,10 @@ class ModelRecordedRunQuestion(_Frozen):
     changes: tuple[ModelRecordedRunChange, ...] | None
     max_age_s: int | None
     limit_error: str | None
-    # The lanes that wrote a merged change; None when they could not be read.
-    writer_lanes: tuple[str, ...] | None
+    # Whether the contract the command was read from is on its base branch; None when unread.
+    contract_merged: bool | None
+    # Whether the run's revision is on its base branch or has the tree of a merged change; None when unread.
+    revision_merged: bool | None
     now: AwareDatetime
 
 

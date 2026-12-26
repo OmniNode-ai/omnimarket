@@ -1144,8 +1144,8 @@ settable_settings:
     document_model: "omnimarket.handlers.code_job_event_publisher:CodeJobEventSettings"
     first_document: {}
     whole_document: true
-  # OMN-28442: how old a recorded run of a lab check may be, and how far before the first merged change the claim rows
-  # that name the writing lanes are read. A lab check is held while the store has no record. No file holds a value.
+  # OMN-28442: how old a recorded run of a lab check may be. A lab check is held while the store has no record. No file
+  # holds a value.
   - overlay_id: sprint_closer_recorded_run
     loader_asserted: false
     key: document

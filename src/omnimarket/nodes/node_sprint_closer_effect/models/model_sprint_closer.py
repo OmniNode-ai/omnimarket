@@ -108,6 +108,18 @@ class ModelChangeContainment(BaseModel):
     contained: bool | None
 
 
+class ModelMergedState(BaseModel):
+    """Whether one revision is merged: on the base branch, or with the tree of a merged change; None when unread."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    repository: str
+    revision: str
+    merged: bool | None
+    # The commit on the base branch that holds the revision's files: itself, or the merged change with its tree.
+    commit: str | None = None
+
+
 class ModelReadingOwed(BaseModel):
     """One requirement that only a lab reading stands between and its ticket."""
 
@@ -175,6 +187,10 @@ class ModelCheckResult(BaseModel):
     )
     repositories: tuple[str, ...] = Field(
         default=(), description="Repository names the check ran in."
+    )
+    contract_revision: tuple[str, str] | None = Field(
+        default=None,
+        description="Repository and full commit the lab commands were read at; None when dod_verify named none.",
     )
     lab_commands: tuple[str, ...] = Field(
         default=(),

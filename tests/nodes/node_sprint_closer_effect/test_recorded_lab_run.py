@@ -4,13 +4,15 @@
 
 from __future__ import annotations
 
-import functools
+import json
 import os
 import subprocess
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from importlib import resources
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -35,14 +37,15 @@ from omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify import (
 from omnimarket.nodes.node_dod_verify.models.model_dod_verify_start_command import (
     ModelDodVerifyStartCommand,
 )
+from omnimarket.nodes.node_dod_verify.services import evidence_collector
 from omnimarket.nodes.node_dod_verify.services.evidence_collector import (
     EvidenceCollector,
 )
-from omnimarket.nodes.node_lab_check_record_effect import (
-    runtime_lab_check_record as recorder_cli,
+from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit import (
+    ModelLabWorkUnitReceipt,
 )
-from omnimarket.nodes.node_lab_check_record_effect.handlers import (
-    handler_lab_check_record as recorder,
+from omnimarket.nodes.node_sprint_closer_effect.handlers import (
+    sprint_closer_lab_reading as lab_reading,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers import (
     sprint_closer_recorded_run as recorded,
@@ -64,6 +67,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     ModelCheckResult,
     ModelCriterionFalsifier,
     ModelMergedChange,
+    ModelMergedState,
     ModelTestTarget,
     ModelTicketEvidence,
 )
@@ -77,14 +81,27 @@ COMMAND = (
     '--sha "$(git rev-parse HEAD)" --lane x -- uv run pytest tests/x.py'
 )
 CHECK = ModelCheckResult(
-    evidence_id="dod-proof", status=EnumCheckStatus.NOT_RUN, lab_commands=(COMMAND,)
+    evidence_id="dod-proof",
+    status=EnumCheckStatus.NOT_RUN,
+    lab_commands=(COMMAND,),
+    contract_revision=("omnimarket", MERGE),
 )
 CHANGE = ModelMergedChange(
     repository="omnimarket", name="omnimarket#1", commit=MERGE, merged_at=NOW
 )
-SETTINGS = ModelRecordedRunSettings(
-    recorded_run_max_age_s=3600, writer_lookback_s=86400
-)
+SETTINGS = ModelRecordedRunSettings(recorded_run_max_age_s=3600)
+
+
+def _state(revision: str, merged: bool | None = True) -> ModelMergedState:
+    return ModelMergedState(
+        repository="omnimarket",
+        revision=revision,
+        merged=merged,
+        commit=revision if merged else None,
+    )
+
+
+STATES = (_state(REVISION), _state(MERGE))
 
 
 def _fields(**changes: Any) -> dict[str, Any]:
@@ -109,7 +126,7 @@ def _answers(
     *,
     contained: bool | None = True,
     settings: ModelRecordedRunSettings | None = SETTINGS,
-    writers: tuple[str, ...] | None = ("writer-lane",),
+    states: tuple[ModelMergedState, ...] = STATES,
     changes: tuple[ModelMergedChange, ...] | None = (CHANGE,),
     records_error: str | None = None,
     now: datetime = NOW,
@@ -132,7 +149,7 @@ def _answers(
         ),
         settings=settings,
         limit_error=None if settings else "no record",
-        writer_lanes=writers,
+        merged_states=states,
         now=now,
     )
 
@@ -186,9 +203,26 @@ def test_record_names_every_field(name: str) -> None:
         ({}, {"contained": None}, "containment_unread", "omnimarket#1"),
         ({}, {"now": NOW + timedelta(seconds=3591)}, "too_old", "3601 s ago"),
         ({}, {"now": NOW + timedelta(seconds=3590)}, "answered", "exit 0"),
-        ({}, {"writers": None}, "writers_unread", "could not be read"),
-        ({}, {"writers": ()}, "no_writer_recorded", "no claim row names a lane"),
-        ({"producer_lane": "writer-lane"}, {}, "produced_by_writer", "writer-lane"),
+        ({}, {"states": (_state(REVISION),)}, "contract_merge_unread", "contract"),
+        (
+            {},
+            {"states": (_state(REVISION), _state(MERGE, False))},
+            "contract_not_merged",
+            "merged state of its base branch",
+        ),
+        ({}, {"states": (_state(MERGE),)}, "revision_merge_unread", REVISION),
+        (
+            {},
+            {"states": (_state(REVISION, None), _state(MERGE))},
+            "revision_merge_unread",
+            REVISION,
+        ),
+        (
+            {},
+            {"states": (_state(REVISION, False), _state(MERGE))},
+            "revision_not_merged",
+            "neither on the base branch",
+        ),
         ({}, {"records_error": "Timeout"}, "records_unread", "Timeout"),
     ],
 )
@@ -214,16 +248,6 @@ def test_run_answers_or_names_why_not_by_the_newest_record() -> None:
     )
     (answer,) = _answers((new, old))
     assert answer.reason == EnumRecordedRunReason.NONZERO_EXIT
-
-
-def test_run_answers_or_names_why_not_from_claim_rows() -> None:
-    rows = (
-        "2026-01-01T00:00:00Z | CLAIM | lane=writer-lane | ticket=OMN-1 | x",
-        "2026-01-03T00:00:00Z | CLAIM | lane=reader-lane | ticket=OMN-1 | x",
-        "2026-01-01T00:00:00Z | CLAIM | lane=other | ticket=OMN-11 | x",
-        "2026-01-01T00:00:00Z | STATUS | lane=status | ticket=OMN-1 | x",
-    )
-    assert recorded.writer_lanes_from_rows(TICKET, rows, NOW) == ("writer-lane",)
 
 
 def test_absent_record_is_not_a_failure() -> None:
@@ -298,90 +322,14 @@ def test_age_limit_is_a_setting(monkeypatch: pytest.MonkeyPatch) -> None:
     assert recorded.read_recorded_run_settings() == (SETTINGS, None)
 
 
-def _repository(tmp_path: Path) -> tuple[Path, str]:
-    repo = tmp_path / "omnimarket"
-    (repo / "contracts").mkdir(parents=True)
-    contract = {
-        "dod_evidence": [
-            {"id": "dod-proof", "checks": [{"check_value": COMMAND}]},
-        ]
-    }
-    (repo / "contracts" / f"{TICKET}.yaml").write_text(yaml.safe_dump(contract))
-    for args in (
-        ("init", "-q"),
-        ("add", "."),
-        ("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c"),
-    ):
-        subprocess.run(
-            ["git", "-C", str(repo), *args],
-            check=True,
-            env=scrub_git_location_env(os.environ),
-        )
-    head = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "HEAD"],
-        check=True,
-        capture_output=True,
-        text=True,
-        env=scrub_git_location_env(os.environ),
-    ).stdout.strip()
-    return repo, head
-
-
-def _exits(code: int) -> Callable[[str, Path, str, Mapping[str, str]], int]:
-    def execute(*args: object) -> int:
-        return code
-
-    return execute
-
-
-def _discard(run: ModelRecordedCheckRun) -> None:
-    return None
-
-
-@pytest.mark.parametrize("code", [0, 7])
-def test_recorder_publishes_what_ran(tmp_path: Path, code: int) -> None:
-    repo, head = _repository(tmp_path)
-    published: list[ModelRecordedCheckRun] = []
-    runs = recorder.record_run(
-        ticket_id=TICKET,
-        repo_dir=repo,
-        revision=head,
-        evidence_id=None,
-        environ={"ONEX_LANE": "recorder-lane"},
-        publish=published.append,
-        execute=_exits(code),
-        host="a-lab-host",
-    )
-    assert tuple(published) == runs
-    (run,) = runs
-    assert (run.exit_code, run.command, run.revision) == (code, COMMAND, head)
-    assert (run.label, run.producer_lane) == ("unbound", "recorder-lane")
-
-
-def test_recorder_publishes_what_ran_only_with_every_input(tmp_path: Path) -> None:
-    repo, head = _repository(tmp_path)
-    with pytest.raises(ValueError, match="ONEX_LANE"):
-        recorder.record_run(
-            ticket_id=TICKET,
-            repo_dir=repo,
-            revision=head,
-            evidence_id=None,
-            environ={},
-            publish=_discard,
-        )
-
-
-def test_recorder_publishes_what_ran_in_a_checkout_of_the_revision(
-    tmp_path: Path,
-) -> None:
-    repo, head = _repository(tmp_path)
-    command = f'test "$(git rev-parse HEAD)" = {head}; exit 5'
-    assert recorder.run_in_checkout(command, repo, head, {"PATH": "/usr/bin:/bin"}) == 5
-
-
 def test_record_topic_is_the_declared_one() -> None:
-    assert recorded.record_topic() == "onex.evt.omnimarket.lab-check-run-recorded.v1"
-    assert recorder.record_topic() == recorded.record_topic()
+    contract = yaml.safe_load(
+        resources.files("omnimarket.nodes.node_lab_work_unit_effect")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    produced = contract["runtime_dispatch"]["terminal_events"]["success"]
+    assert recorded.record_topic() == produced
 
 
 def test_run_answers_or_names_why_not_under_a_repository_prefixed_id() -> None:
@@ -421,6 +369,8 @@ def test_run_answers_or_names_why_not_for_a_draft_bound_check(
     # The recorder labels the run as the contract binds it, accepted or not.
     _, _, (check,) = map_dod_checks(
         {
+            "contract_repository": "OmniNode-ai/omnimarket",
+            "contract_commit_sha": MERGE,
             "checks": [
                 {
                     "evidence_id": "dod-proof",
@@ -429,7 +379,7 @@ def test_run_answers_or_names_why_not_for_a_draft_bound_check(
                     "draft_binds_ac": drafts,
                     "lab_commands": [COMMAND],
                 }
-            ]
+            ],
         }
     )
     assert check.binds == (() if drafts else ("AC1",))
@@ -450,7 +400,7 @@ def test_run_answers_or_names_why_not_for_a_draft_bound_check(
         ),
         settings=SETTINGS,
         limit_error=None,
-        writer_lanes=("writer-lane",),
+        merged_states=STATES,
         now=NOW,
     )
     assert answer.reason == EnumRecordedRunReason.ANSWERED
@@ -514,28 +464,11 @@ def test_run_answers_or_names_why_not_when_one_of_two_changes_is_lacking() -> No
         ),
         settings=SETTINGS,
         limit_error=None,
-        writer_lanes=("writer-lane",),
+        merged_states=STATES,
         now=NOW,
     )
     assert answer.reason == EnumRecordedRunReason.REVISION_LACKS_CHANGE
     assert "omnimarket#2" in answer.detail
-
-
-def test_run_answers_or_names_why_not_for_a_writer_between_two_merges() -> None:
-    changes = tuple(
-        ModelMergedChange(
-            repository="omnimarket",
-            name=f"omnimarket#{day}",
-            commit=MERGE,
-            merged_at=datetime(2026, 1, day, tzinfo=UTC),
-        )
-        for day in (1, 3)
-    )
-
-    def rows(since: datetime, ticket_id: str) -> tuple[str, ...]:
-        return ("2026-01-02T00:00:00Z | CLAIM | lane=second | ticket=OMN-1 | x",)
-
-    assert recorded.read_writer_lanes(TICKET, changes, 3600, rows) == ("second",)
 
 
 def test_run_answers_or_names_why_not_for_another_criterions_record() -> None:
@@ -550,7 +483,7 @@ def test_run_answers_or_names_why_not_for_another_criterions_record() -> None:
         containments=(),
         settings=SETTINGS,
         limit_error=None,
-        writer_lanes=("writer-lane",),
+        merged_states=STATES,
         now=NOW,
     )
     assert answer.reason == EnumRecordedRunReason.NO_RECORDED_RESULT
@@ -574,7 +507,7 @@ def test_run_answers_or_names_why_not_until_every_label_is_answered() -> None:
         ),
         settings=SETTINGS,
         limit_error=None,
-        writer_lanes=("writer-lane",),
+        merged_states=STATES,
         now=NOW,
     )
     eligibility = decide_eligibility(
@@ -583,25 +516,123 @@ def test_run_answers_or_names_why_not_until_every_label_is_answered() -> None:
     assert "lab check dod-proof: no recorded result" in eligibility.missing
 
 
-def test_run_answers_or_names_why_not_from_the_publications() -> None:
-    mine = _record()
-    published = [
-        _record(ticket_id="OMN-2").model_dump_json().encode(),
-        mine.model_dump_json().encode(),
-    ]
-    assert recorded.read_recorded_runs(TICKET, published) == (mine,)
-    # A publication that cannot be read may be a newer run of this ticket.
+ARGV = ("uv", "run", "pytest", "tests/x.py")
+
+
+def _receipt(at: datetime = NOW, **changes: Any) -> bytes:
+    receipt = ModelLabWorkUnitReceipt.model_validate(
+        {
+            "work_unit_id": "lw-0000000000000001",
+            "target_host": "a-lab-host",
+            "host": "a-lab-host",
+            "repo": "OmniNode-ai/omnimarket",
+            "commit_sha": REVISION,
+            "lane": "recorder-lane",
+            "status": "completed",
+            "exit_code": 0,
+            "argv": ARGV,
+            "duration_seconds": 50.0,
+            **changes,
+        }
+    )
+    return json.dumps(
+        {
+            "envelope_timestamp": at.isoformat(),
+            "payload": receipt.model_dump(mode="json"),
+        }
+    ).encode()
+
+
+def test_run_answers_or_names_why_not_from_the_receipt_of_a_lab_run() -> None:
+    ended = NOW - timedelta(seconds=10)
+    runs = recorded.read_recorded_runs(TICKET, (CHECK,), (_receipt(ended),))
+    assert runs == (ModelRecordedCheckRun.model_validate(_fields()),)
+    (answer,) = _answers(runs)
+    assert answer.reason == EnumRecordedRunReason.ANSWERED
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"argv": None},
+        {"argv": ("uv", "run", "pytest", "tests/y.py")},
+        {"argv": (*ARGV, "-k", "one_test")},
+        {"argv": ARGV[:3]},
+        {"repo": "OmniNode-ai/omnibase_infra"},
+        {"status": "refused", "exit_code": None},
+        {"status": "infra_error", "exit_code": None},
+    ],
+)
+def test_run_answers_or_names_why_not_from_no_other_receipt(
+    changes: dict[str, Any],
+) -> None:
+    assert recorded.read_recorded_runs(TICKET, (CHECK,), (_receipt(**changes),)) == ()
+
+
+def test_run_answers_or_names_why_not_when_the_newest_receipt_failed() -> None:
+    earlier = NOW - timedelta(seconds=300)
+    for failed in (
+        {"exit_code": 1},
+        {"exit_code": None, "status": "timed_out"},
+    ):
+        runs = recorded.read_recorded_runs(
+            TICKET, (CHECK,), (_receipt(earlier), _receipt(**failed))
+        )
+        assert len(runs) == 2
+        (answer,) = _answers(runs)
+        assert answer.reason == EnumRecordedRunReason.NONZERO_EXIT
+
+
+def test_run_answers_or_names_why_not_when_a_publication_is_unreadable() -> None:
+    # A publication that cannot be read may be a newer run of this ticket's check.
     with pytest.raises(ValueError, match="Expecting value"):
-        recorded.read_recorded_runs(TICKET, [*published, b"not json"])
+        recorded.read_recorded_runs(TICKET, (CHECK,), (_receipt(), b"not json"))
+    broken = json.loads(_receipt())
+    broken["payload"]["commit_sha"] = "short"
+    with pytest.raises(ValidationError, match="revision"):
+        recorded.read_recorded_runs(TICKET, (CHECK,), (json.dumps(broken).encode(),))
+
+
+def test_run_answers_or_names_why_not_under_every_label_of_the_check() -> None:
+    check = CHECK.model_copy(update={"binds": ("AC1", "AC2")})
+    runs = recorded.read_recorded_runs(TICKET, (check,), (_receipt(),))
+    assert [run.label for run in runs] == list(check.lab_labels) == ["AC1", "AC2"]
+
+
+@pytest.mark.parametrize(
+    ("command", "words"),
+    [
+        (COMMAND, ("OmniNode-ai/omnimarket", ARGV)),
+        (
+            "env A=1 onex lab-work run --repo o/r --sha x -- env B=2 pytest -k 'a or b'",
+            ("o/r", ("env", "B=2", "pytest", "-k", "a or b")),
+        ),
+        ("onex lab-work run --sha x -- pytest", None),
+        ("onex lab-work run --repo o/r --sha x -- bash -c 'echo $HOME'", None),
+        ("onex lab-work run --repo o/r --sha x -- pytest $(ls)", None),
+        ("onex lab-work run --repo o/r --sha x -- pytest | tee log", None),
+        ("true; onex lab-work run --repo o/r --sha x -- pytest", None),
+        ("onex lab-work run --help", None),
+        ("onex lab-work run --repo o/r --", None),
+        ("onex lab-work run --repo o/r -- pytest 'open", None),
+        ("uv run pytest tests/x.py", None),
+    ],
+)
+def test_run_answers_or_names_why_not_by_the_exact_command_words(
+    command: str, words: tuple[str, tuple[str, ...]] | None
+) -> None:
+    assert recorded.lab_command_words(command) == words
 
 
 @pytest.mark.parametrize("label", ["AC1", "AC2", "unbound"])
 def test_run_answers_or_names_why_not_when_every_binding_is_retired(
     label: str,
 ) -> None:
-    # dod_verify leaves a retired label out; the recorder still labels the run as the contract lists it.
+    # dod_verify leaves a retired label out; the run is still labelled as the contract lists it.
     _, _, (check,) = map_dod_checks(
         {
+            "contract_repository": "OmniNode-ai/omnimarket",
+            "contract_commit_sha": MERGE,
             "checks": [
                 {
                     "evidence_id": "dod-proof",
@@ -609,7 +640,7 @@ def test_run_answers_or_names_why_not_when_every_binding_is_retired(
                     "binds_ac": [],
                     "lab_commands": [COMMAND],
                 }
-            ]
+            ],
         }
     )
     (answer,) = _answers((_record(label=label),), check=check)
@@ -633,14 +664,6 @@ def test_record_names_every_field_with_an_end_after_its_start() -> None:
         _record(started_at=NOW, ended_at=NOW - timedelta(seconds=1))
 
 
-@pytest.mark.parametrize("lane", ["writer", "writer-lane-2", "a-writer-lane"])
-def test_run_answers_or_names_why_not_for_a_lane_named_like_a_writer(
-    lane: str,
-) -> None:
-    (answer,) = _answers((_record(producer_lane=lane),))
-    assert answer.reason == EnumRecordedRunReason.ANSWERED
-
-
 def test_run_answers_or_names_why_not_by_the_containment_of_its_own_revision() -> None:
     (answer,) = recorded.recorded_run_answers(
         ticket_id=TICKET,
@@ -659,7 +682,7 @@ def test_run_answers_or_names_why_not_by_the_containment_of_its_own_revision() -
         ),
         settings=SETTINGS,
         limit_error=None,
-        writer_lanes=("writer-lane",),
+        merged_states=STATES,
         now=NOW,
     )
     assert answer.reason == EnumRecordedRunReason.REVISION_LACKS_CHANGE
@@ -826,93 +849,161 @@ def test_age_limit_is_a_setting_the_closer_reads(
     monkeypatch.setenv("ONEX_SPRINT_CLOSER_STATE_DIR", str(tmp_path))
     live = sources.live_sources_from_env(tmp_path)
     old = datetime.now(UTC) - timedelta(seconds=SETTINGS.recorded_run_max_age_s + 60)
-    run = _record(started_at=old, ended_at=old)
-    live.recorded_runs = lambda: [run.model_dump_json().encode()]
-    live.claim_rows = _returns(
-        ("2026-01-01T00:00:00Z | CLAIM | lane=writer-lane | ticket=OMN-1 | x",)
-    )
+    monkeypatch.setattr(sources, "merged_states_of", _returns(STATES))
+    live.recorded_runs = lambda: [_receipt(old)]
     (answer,) = live._recorded_facts(TICKET, (CHECK,), ("omnimarket#1",))
     assert answer.reason == EnumRecordedRunReason.TOO_OLD
 
 
-def test_recorder_publishes_what_ran_at_the_named_revision(tmp_path: Path) -> None:
-    repo, first = _repository(tmp_path)
-    subprocess.run(
-        [
-            *("git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"),
-            *("commit", "-q", "--allow-empty", "-m", "later"),
-        ],
-        check=True,
-        env=scrub_git_location_env(os.environ),
-    )
-    command = f'test "$(git rev-parse HEAD)" = {first}; exit $((5 + $?))'
-    assert (
-        recorder.run_in_checkout(command, repo, first, {"PATH": "/usr/bin:/bin"}) == 5
-    )
-
-
-def test_recorder_publishes_what_ran_under_every_label(tmp_path: Path) -> None:
-    repo, _ = _repository(tmp_path)
-    contract = {
-        "dod_evidence": [
-            {
-                "id": "dod-proof",
-                "binds_ac": ["AC1", "AC2"],
-                "checks": [{"check_value": COMMAND}],
-            }
-        ]
-    }
-    (repo / "contracts" / f"{TICKET}.yaml").write_text(yaml.safe_dump(contract))
-    for args in (
-        ("add", "."),
-        ("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "two"),
-    ):
-        subprocess.run(
-            ["git", "-C", str(repo), *args],
-            check=True,
-            env=scrub_git_location_env(os.environ),
-        )
-    head = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "HEAD"],
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
         check=True,
         capture_output=True,
         text=True,
         env=scrub_git_location_env(os.environ),
     ).stdout.strip()
-    published: list[ModelRecordedCheckRun] = []
-    recorder.record_run(
-        ticket_id=TICKET,
-        repo_dir=repo,
-        revision=head,
-        evidence_id=None,
-        environ={"ONEX_LANE": "recorder-lane"},
-        publish=published.append,
-        execute=_exits(0),
-    )
-    assert [run.label for run in published] == ["AC1", "AC2"]
 
 
-def test_recorder_publishes_what_ran_from_the_command_line(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def _commit(repo: Path, text: str, message: str) -> str:
+    (repo / "x.py").write_text(text)
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", message)
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def test_run_answers_or_names_why_not_by_the_merged_files(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    repo, head = _repository(tmp_path)
-    monkeypatch.setenv("ONEX_LANE", "recorder-lane")
-    monkeypatch.setattr(
-        recorder,
-        "record_run",
-        functools.partial(recorder.record_run, execute=_exits(7), host="a-lab-host"),
+    """A branch head counts when it has the merge's files, and not when it holds the merge and more."""
+    _git(tmp_path, "init", "-q", "-b", "dev")
+    base = _commit(tmp_path, "1", "base")
+    _git(tmp_path, "checkout", "-qb", "change")
+    head = _commit(tmp_path, "2", "change")
+    _git(tmp_path, "checkout", "-q", "dev")
+    merge = _commit(tmp_path, "2", "squash")
+    _git(tmp_path, "update-ref", "refs/remotes/origin/dev", merge)
+    _git(tmp_path, "checkout", "-qb", "altered")
+    altered = _commit(tmp_path, "3", "merge and another test")
+    monkeypatch.setattr(lab_reading, "clone_path", _returns(tmp_path))
+    overlay: Any = SimpleNamespace(
+        pr_repositories=(SimpleNamespace(name="omnimarket", default_branch="dev"),)
     )
-    published: list[ModelRecordedCheckRun] = []
-
-    def publish(run: ModelRecordedCheckRun, **target: object) -> None:
-        published.append(run)
-
-    monkeypatch.setattr(recorder, "publish_recorded_run", publish)
-    result = recorder_cli.main(
-        [
-            *("--ticket", "OMN-1", "--repo-dir", str(repo), "--revision", head),
-        ]
+    asked = {base: base, merge: merge, head: merge, altered: None, "f" * 40: None}
+    states = lab_reading.merged_states_of(
+        [("omnimarket", revision) for revision in asked],
+        (CHANGE.model_copy(update={"commit": merge}),),
+        tmp_path,
+        overlay,
     )
+    assert {s.revision: s.commit for s in states} == asked
+    merged = {s.revision: s.merged for s in states}
+    assert merged == {
+        base: True,
+        merge: True,
+        head: True,
+        altered: False,
+        "f" * 40: None,
+    }
 
-    assert result == 7
-    assert [(run.exit_code, run.revision) for run in published] == [(7, head)]
+
+@pytest.mark.parametrize(
+    ("acceptance", "bound"),
+    [
+        ({"accepted_by": "lane=b"}, True),
+        ({"accepted_by": "lane=a"}, False),
+        ({}, False),
+    ],
+)
+def test_run_answers_or_names_why_not_only_for_a_binding_another_lane_accepted(
+    acceptance: dict[str, str], bound: bool
+) -> None:
+    binding = {
+        "label": "AC1",
+        "criterion_hash": "0" * 64,
+        "proposed_by": "lane=a",
+        **acceptance,
+        **({"accepted_at": "2026-01-01T00:00:00Z"} if acceptance else {}),
+    }
+    drafts = evidence_collector._draft_binding_labels(
+        {"id": "dod-proof", "binds_ac": ["AC1"], "ac_bindings": [binding]}, ("AC1",)
+    )
+    _, _, (check,) = map_dod_checks(
+        {
+            "contract_repository": "OmniNode-ai/omnimarket",
+            "contract_commit_sha": MERGE,
+            "checks": [
+                {
+                    "evidence_id": "dod-proof",
+                    "status": "skipped",
+                    "binds_ac": ["AC1"],
+                    "draft_binds_ac": list(drafts),
+                    "lab_commands": [COMMAND],
+                }
+            ],
+        }
+    )
+    assert check.contract_revision == ("omnimarket", MERGE)
+    assert check.binds == (("AC1",) if bound else ())
+    (answer,) = _answers((_record(label="AC1"),), check=check)
+    assert answer.reason == EnumRecordedRunReason.ANSWERED
+    eligibility = decide_eligibility(
+        ModelTicketEvidence(
+            ticket_id=TICKET,
+            criteria=("AC1",),
+            checks=(check,),
+            recorded_runs=(answer,),
+        )
+    )
+    unbound = "AC1 is bound by no dod_verify check" in str(eligibility.missing)
+    assert unbound is not bound
+
+
+@pytest.mark.parametrize(
+    ("evidence_id", "expected"),
+    [("omnimarket:dod-proof", ("omnimarket", MERGE)), ("other:dod-proof", None)],
+)
+def test_run_answers_or_names_why_not_by_the_contract_of_its_own_repository(
+    evidence_id: str, expected: tuple[str, str] | None
+) -> None:
+    item = {
+        "evidence_id": evidence_id,
+        "status": "skipped",
+        "lab_commands": [COMMAND],
+    }
+    state = {
+        "contract_repository": "OmniNode-ai/omnimarket",
+        "contract_commit_sha": MERGE,
+        "checks": [item],
+    }
+    _, _, (check,) = map_dod_checks(state)
+    assert check.contract_revision == expected
+
+
+@pytest.mark.parametrize("contained", [True, False])
+def test_run_answers_or_names_why_not_by_the_merge_its_files_equal(
+    contained: bool,
+) -> None:
+    """A branch head stands for the merged change with its files, so that merge must contain every change."""
+    same_files = ModelMergedState(
+        repository="omnimarket", revision=REVISION, merged=True, commit=MERGE
+    )
+    other = CHANGE.model_copy(update={"name": "omnimarket#2", "commit": "c" * 40})
+    (answer,) = recorded.recorded_run_answers(
+        ticket_id=TICKET,
+        checks=(CHECK,),
+        runs=(_record(),),
+        records_error=None,
+        changes=(CHANGE, other),
+        containments=tuple(
+            ModelChangeContainment(
+                repository="omnimarket", commit=commit, revision=MERGE, contained=held
+            )
+            for commit, held in ((MERGE, True), ("c" * 40, contained))
+        ),
+        settings=SETTINGS,
+        limit_error=None,
+        merged_states=(same_files, _state(MERGE)),
+        now=NOW,
+    )
+    assert answer.reason == ("answered" if contained else "revision_lacks_change")

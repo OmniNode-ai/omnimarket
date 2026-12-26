@@ -2,23 +2,24 @@
 # SPDX-License-Identifier: MIT
 """Whether a recorded run answers a lab check (OMN-28442).
 
-The decision is one pure function. The collecting half reads the publications of the recorded-run topic, the
-stored limits and the claim rows that name the writing lanes, and reports what it could not read as unread. The
-records come from ``node_lab_check_record_effect``; the closer itself starts no process for a lab check.
+The decision is one pure function. The collecting half reads the receipts lab hosts publish for every unit they
+run and the stored limit, and reports what it could not read as unread. The host fetches the revision, runs the
+words and reports the exit code itself, so what is left to check is that words and revision are the merged ones. The closer itself starts no process for a lab check.
 """
 
 from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Callable, Mapping, Sequence
+import re
+import shlex
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from functools import partial
 from importlib import resources
 
 import yaml
 
-from omnimarket.handlers.ledger_rows_via_node import read_ledger_rows_range_via_node
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     load_store_setting,
 )
@@ -31,17 +32,26 @@ from omnimarket.models.criterion_reading.model_recorded_check_run import (
     ModelRecordedRunQuestion,
     ModelRecordedRunSettings,
 )
+from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit import (
+    EnumLabWorkUnitStatus,
+    ModelLabWorkUnitReceipt,
+)
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     ModelChangeContainment,
     ModelCheckResult,
     ModelMergedChange,
+    ModelMergedState,
 )
 
 logger = logging.getLogger(__name__)
 
 SETTING_ID = "sprint_closer_recorded_run"
 
-RowsReader = Callable[[datetime, str], Sequence[str]]
+# ``--sha "$(git rev-parse HEAD)"``: the one shell value a lab check may hold before its command words.
+_HEAD_SHA = re.compile(r"\$\(git rev-parse HEAD\)")
+_SHELL_OPERATORS = frozenset("();<>|&")
+# A unit the host ended at its time limit counts as failed; any other status without an exit code ran nothing.
+_TIMED_OUT_EXIT = 124
 
 
 def answer_recorded_run(q: ModelRecordedRunQuestion) -> ModelRecordedRunAnswer:
@@ -73,6 +83,20 @@ def answer_recorded_run(q: ModelRecordedRunQuestion) -> ModelRecordedRunAnswer:
             reason=EnumRecordedRunReason.NONZERO_EXIT,
             detail=f"the recorded run exited {q.run.exit_code}",
         )
+    if q.contract_merged is None:
+        return ModelRecordedRunAnswer(
+            evidence_id=q.evidence_id,
+            label=q.label,
+            reason=EnumRecordedRunReason.CONTRACT_MERGE_UNREAD,
+            detail="whether the contract that states the check is merged could not be read",
+        )
+    if not q.contract_merged:
+        return ModelRecordedRunAnswer(
+            evidence_id=q.evidence_id,
+            label=q.label,
+            reason=EnumRecordedRunReason.CONTRACT_NOT_MERGED,
+            detail="the contract that states the check was not read from the merged state of its base branch",
+        )
     if q.changes is None:
         return ModelRecordedRunAnswer(
             evidence_id=q.evidence_id,
@@ -100,6 +124,20 @@ def answer_recorded_run(q: ModelRecordedRunQuestion) -> ModelRecordedRunAnswer:
             label=q.label,
             reason=EnumRecordedRunReason.NO_REVISION,
             detail=f"the recorded run names no revision of {', '.join(other_repositories)}",
+        )
+    if q.revision_merged is None:
+        return ModelRecordedRunAnswer(
+            evidence_id=q.evidence_id,
+            label=q.label,
+            reason=EnumRecordedRunReason.REVISION_MERGE_UNREAD,
+            detail=f"whether the recorded revision {q.run.revision} is merged could not be read",
+        )
+    if not q.revision_merged:
+        return ModelRecordedRunAnswer(
+            evidence_id=q.evidence_id,
+            label=q.label,
+            reason=EnumRecordedRunReason.REVISION_NOT_MERGED,
+            detail=f"the recorded revision {q.run.revision} is neither on the base branch nor has the files of a merged change",
         )
     lacking = sorted(change.name for change in q.changes if change.contained is False)
     if lacking:
@@ -131,27 +169,6 @@ def answer_recorded_run(q: ModelRecordedRunQuestion) -> ModelRecordedRunAnswer:
             label=q.label,
             reason=EnumRecordedRunReason.TOO_OLD,
             detail=f"the recorded run ended {int(age_seconds)} s ago, older than the stored recorded_run_max_age_s",
-        )
-    if q.writer_lanes is not None and not q.writer_lanes:
-        return ModelRecordedRunAnswer(
-            evidence_id=q.evidence_id,
-            label=q.label,
-            reason=EnumRecordedRunReason.NO_WRITER_RECORDED,
-            detail="no claim row names a lane that wrote the merged changes, so the producer cannot be told apart",
-        )
-    if q.writer_lanes is None:
-        return ModelRecordedRunAnswer(
-            evidence_id=q.evidence_id,
-            label=q.label,
-            reason=EnumRecordedRunReason.WRITERS_UNREAD,
-            detail="the lanes that wrote the merged changes could not be read",
-        )
-    if q.run.producer_lane in q.writer_lanes:
-        return ModelRecordedRunAnswer(
-            evidence_id=q.evidence_id,
-            label=q.label,
-            reason=EnumRecordedRunReason.PRODUCED_BY_WRITER,
-            detail=f"the run was produced by {q.run.producer_lane}, a lane that wrote the change",
         )
     return ModelRecordedRunAnswer(
         evidence_id=q.evidence_id,
@@ -215,19 +232,89 @@ def _count(state: Mapping[str, object], name: str) -> int:
     return value if isinstance(value, int) else 0
 
 
-def read_recorded_runs(
-    ticket_id: str, publications: Sequence[bytes]
-) -> tuple[ModelRecordedCheckRun, ...]:
-    """The ticket's recorded runs among the topic's publications.
+def lab_command_words(command: str) -> tuple[str, tuple[str, ...]] | None:
+    """The repository and the command words a lab check asks a host to run; None when they cannot be told exactly.
 
-    Raises when a publication cannot be read and may be the ticket's: skipping it would let an older run stand for
-    a newer one.
+    A check that holds a second command, a shell value among its words or no repository answers from no receipt.
     """
+    lexer = shlex.shlex(
+        _HEAD_SHA.sub("HEAD", command), posix=True, punctuation_chars=True
+    )
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        words = list(lexer)
+    except ValueError:
+        return None
+    if any(word and set(word) <= _SHELL_OPERATORS for word in words):
+        return None
+    starts = [i for i in range(len(words)) if words[i : i + 2] == ["lab-work", "run"]]
+    if not starts or "--" not in words[starts[0] :]:
+        return None
+    end = words.index("--", starts[0])
+    options, argv = words[starts[0] + 2 : end], tuple(words[end + 1 :])
+    if not argv or any("$" in word or "`" in word for word in argv):
+        return None
+    if options.count("--repo") != 1 or options[-1] == "--repo":
+        return None
+    return options[options.index("--repo") + 1], argv
+
+
+def read_recorded_runs(
+    ticket_id: str,
+    checks: Sequence[ModelCheckResult],
+    publications: Sequence[bytes],
+) -> tuple[ModelRecordedCheckRun, ...]:
+    """The runs of the ticket's lab checks among the receipts lab hosts published.
+
+    A receipt is a check's run when it names the check's repository and exactly its command words. One that names
+    no words is no proof. Raises when a publication cannot be read, or a matching one is not a receipt: skipping it
+    would let an older run stand for a newer one.
+    """
+    wanted: dict[tuple[str, tuple[str, ...]], list[tuple[ModelCheckResult, str]]] = {}
+    for check in checks:
+        for command in check.lab_commands:
+            words = lab_command_words(command)
+            if words is not None:
+                wanted.setdefault(words, []).append((check, command))
     found: list[ModelRecordedCheckRun] = []
     for raw in publications:
-        row = json.loads(raw)
-        if row["ticket_id"] == ticket_id:
-            found.append(ModelRecordedCheckRun.model_validate(row))
+        envelope = json.loads(raw)
+        payload = envelope["payload"]
+        asked = payload.get("argv")
+        matches = (
+            wanted.get((payload.get("repo"), tuple(asked)))
+            if isinstance(asked, list)
+            else None
+        )
+        if not matches:
+            continue
+        receipt = ModelLabWorkUnitReceipt.model_validate(payload)
+        code = (
+            _TIMED_OUT_EXIT
+            if receipt.status is EnumLabWorkUnitStatus.TIMED_OUT
+            else receipt.exit_code
+        )
+        if code is None:
+            continue
+        ended = datetime.fromisoformat(envelope["envelope_timestamp"])
+        found.extend(
+            ModelRecordedCheckRun(
+                ticket_id=ticket_id,
+                label=label,
+                evidence_id=check.evidence_id,
+                command=command,
+                repository=receipt.repo.rpartition("/")[2],
+                revision=receipt.commit_sha,
+                host=receipt.host,
+                started_at=ended - timedelta(seconds=receipt.duration_seconds),
+                ended_at=ended,
+                exit_code=code,
+                producer_lane=receipt.lane,
+            )
+            for check, command in matches
+            for label in check.lab_labels
+        )
     return tuple(found)
 
 
@@ -249,60 +336,6 @@ def newest_run(
     return max(found, key=lambda r: (r.ended_at, r.exit_code != 0, r.model_dump_json()))
 
 
-def writer_lanes_from_rows(
-    ticket_id: str, rows: Sequence[str], not_after: datetime
-) -> tuple[str, ...]:
-    """The lanes that claimed the ticket no later than its last merged change: each could have written one."""
-    lanes: set[str] = set()
-    for row in rows:
-        cells = [cell.strip() for cell in row.split("|")]
-        if len(cells) < 3 or cells[1] != "CLAIM":
-            continue
-        fields = dict(cell.split("=", 1) for cell in cells[2:] if "=" in cell)
-        if fields.get("ticket") != ticket_id or not fields.get("lane"):
-            continue
-        try:
-            at = datetime.fromisoformat(cells[0])
-        except ValueError:
-            continue
-        if at.tzinfo is not None and at <= not_after:
-            lanes.add(fields["lane"])
-    return tuple(sorted(lanes))
-
-
-def read_writer_lanes(
-    ticket_id: str,
-    changes: Sequence[ModelMergedChange] | None,
-    lookback_s: int | None,
-    rows: RowsReader,
-) -> tuple[str, ...] | None:
-    """The writing lanes; None when the merge times, the limit or the rows could not be read."""
-    if not changes or lookback_s is None:
-        return None
-    times = [c.merged_at for c in changes if c.merged_at is not None]
-    if len(times) != len(changes):
-        return None
-    try:
-        read = rows(min(times) - timedelta(seconds=lookback_s), ticket_id)
-    except Exception as exc:
-        logger.warning(
-            "%s: claim rows unreadable: %s: %s", ticket_id, type(exc).__name__, exc
-        )
-        return None
-    return writer_lanes_from_rows(ticket_id, read, max(times))
-
-
-def claim_rows_via_node(reader: str) -> RowsReader:
-    """Claim rows that name a ticket, asked of the ledger rows loader node."""
-
-    def rows(since: datetime, ticket_id: str) -> Sequence[str]:
-        return read_ledger_rows_range_via_node(
-            reader, since, kinds=("CLAIM",), terms=(f"ticket={ticket_id}",)
-        )
-
-    return rows
-
-
 def read_recorded_run_settings() -> tuple[ModelRecordedRunSettings | None, str | None]:
     """The stored limits, or why they were not read. No file and no code holds a value."""
     try:
@@ -321,19 +354,26 @@ def recorded_run_answers(
     containments: Sequence[ModelChangeContainment],
     settings: ModelRecordedRunSettings | None,
     limit_error: str | None,
-    writer_lanes: tuple[str, ...] | None,
+    merged_states: Sequence[ModelMergedState],
     now: datetime,
 ) -> tuple[ModelRecordedRunAnswer, ...]:
     """One answer per lab check and label."""
     contained = {
         (c.repository, c.commit, c.revision): c.contained for c in containments
     }
+    merged = {(s.repository, s.revision): s for s in merged_states}
     answers: list[ModelRecordedRunAnswer] = []
     for check in checks:
         if not check.lab_commands:
             continue
+        contract = (
+            None
+            if check.contract_revision is None
+            else merged.get(check.contract_revision)
+        )
         for label in check.lab_labels:
             run = newest_run(runs, label, check.evidence_id)
+            ran = None if run is None else merged.get((run.repository, run.revision))
             seen = (
                 None
                 if changes is None
@@ -342,8 +382,8 @@ def recorded_run_answers(
                         repository=c.repository,
                         name=c.name,
                         contained=None
-                        if run is None or c.commit is None
-                        else contained.get((c.repository, c.commit, run.revision)),
+                        if ran is None or ran.commit is None or c.commit is None
+                        else contained.get((c.repository, c.commit, ran.commit)),
                     )
                     for c in changes
                 )
@@ -367,7 +407,8 @@ def recorded_run_answers(
                         if settings is None
                         else settings.recorded_run_max_age_s,
                         limit_error=limit_error,
-                        writer_lanes=writer_lanes,
+                        contract_merged=None if contract is None else contract.merged,
+                        revision_merged=None if ran is None else ran.merged,
                         now=now,
                     )
                 )
@@ -378,13 +419,10 @@ def recorded_run_answers(
 __all__ = [
     "SETTING_ID",
     "answer_recorded_run",
-    "claim_rows_via_node",
     "count_answered",
     "newest_run",
     "read_recorded_run_settings",
     "read_recorded_runs",
-    "read_writer_lanes",
     "record_topic",
     "recorded_run_answers",
-    "writer_lanes_from_rows",
 ]
