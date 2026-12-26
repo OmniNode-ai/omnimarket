@@ -9,7 +9,7 @@ contract_version:
   minor: 0
   patch: 0
 node_version: 1.0.0
-description: "Select, from the text of a repository's pre-commit config, the hooks whose files pattern covers the given paths and that are either commit-stage shrink-only or count ratchets, or commit or push hooks whose comment has a line starting '# before-writing:', each with the comment the config carries (OMN-24650, OMN-28347). A commit or push hook whose own files pattern singles out the ticket contract of the work is selected with no mark (OMN-24650). No hook id is named here or in code, so each repository is read from its own config. Reads no file and runs no check; the lane queue's load step reads the config at the base branch and calls it."
+description: "Select, from the text of a repository's pre-commit config, the hooks whose files pattern covers the given paths and that are either commit-stage shrink-only or count ratchets, or commit or push hooks whose comment has a line starting '# before-writing:', each with the comment the config carries (OMN-24650, OMN-28347). A commit or push hook whose own files pattern singles out the ticket contract of the work is selected with no mark (OMN-24650). No hook id is named here or in code, so each repository is read from its own config. It also names each ratchet that runs at the manual stage only, whatever the paths (OMN-24650). Reads no file and runs no check; the lane queue's load step reads the config at the base branch and calls it."
 input_model:
   name: ModelRepoCommitChecksRequest
   module: omnimarket.models.model_repo_commit_checks

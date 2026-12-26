@@ -320,6 +320,11 @@ def intake_problems(
 
 #: The sentence the block of a code line's commit checks opens with; a brief that carries it takes no second block.
 REPO_CHECKS_SENTENCE = "these checks refuse at commit, read them before writing"
+#: The sentence the block of checks no commit runs opens with; a brief that carries it takes no second block.
+LAB_PROOF_SENTENCE = "the lab proof runs these on the pushed head, before handoff"
+#: ``(repo, base)`` to the files at ``origin/<base>`` of the canonical clone, or None when they cannot be read.
+BaseTreeReader = Callable[[str, str], Collection[str] | None]
+_NODE_OF_PATH = re.compile(r"(?:^|/)nodes/(node_\w+)/")
 #: ``(repo, base)`` to the text of that base branch's ``.pre-commit-config.yaml``, or None when it cannot be read.
 ConfigReader = Callable[[str, str], str | None]
 #: ``name#123`` in a config comment, spaced so the launch text never reads it as a pull request the line cites.
@@ -342,6 +347,34 @@ def base_file_reader(clone_root: Path, timeout_seconds: int) -> BaseFileReader:
         except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
             return None
         return shown.stdout if shown.returncode == 0 else None
+
+    return read
+
+
+def base_tree_reader(clone_root: Path, timeout_seconds: int) -> BaseTreeReader:
+    """List the files of a repository at ``origin/<base>`` of its canonical clone."""
+
+    def read(repo: str, base: str) -> Collection[str] | None:
+        clone = clone_root / repo.split("/")[-1]
+        try:
+            listed = subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(clone),
+                    "ls-tree",
+                    "-r",
+                    "--name-only",
+                    f"origin/{base}",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=timeout_seconds,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+            return None
+        return listed.stdout.splitlines() if listed.returncode == 0 else None
 
     return read
 
@@ -398,6 +431,84 @@ def repo_checks_block(brief: str, read_config: ConfigReader, ticket: str) -> str
     if not said:
         return ""
     return "\n".join([f"{REPO_CHECKS_SENTENCE}:", "```text", *said, "```"])
+
+
+def _test_folders(tree: Collection[str], node: str) -> list[str]:
+    """The folders of ``node``'s tests in the tree: under ``tests/``, and a ``tests`` folder inside the node."""
+    found: set[str] = set()
+    for path in tree:
+        parts = path.split("/")
+        if node not in parts[:-1]:
+            continue
+        at = parts.index(node)
+        if parts[0] == "tests":
+            found.add("/".join(parts[: at + 1]) + "/")
+        elif parts[at + 1 : -1][:1] == ["tests"]:
+            found.add("/".join(parts[: at + 2]) + "/")
+    return sorted(found)
+
+
+def lab_proof_block(
+    brief: str, read_config: ConfigReader, read_tree: BaseTreeReader
+) -> str:
+    """The block a code line's stored brief gains for the checks a push meets that no commit runs (OMN-24650).
+
+    It names the test folder of each node a declared path touches, each manual-stage ratchet of the target repository
+    and, for a workflow file, the tests under ``tests/ci``. Empty for a read-only line, a line that declares no site and
+    a brief that already carries the block. It refuses nothing, and every line it lists is a quoted line.
+    """
+    if is_read_only(brief) or LAB_PROOF_SENTENCE in brief:
+        return ""
+    declared: dict[tuple[str, str], list[str]] = {}
+    for found in _SITE_LINE.finditer(_own_lines(brief)):
+        declared.setdefault((found["repo"], found["base"]), []).append(found["path"])
+    handler = create_handler_repo_commit_checks()
+    said: list[str] = []
+    for (repo, base), paths in declared.items():
+        at = f"{repo}@{base}"
+        nodes = dict.fromkeys(
+            hit[1] for path in paths if (hit := _NODE_OF_PATH.search(path))
+        )
+        tree = read_tree(repo, base) if nodes else None
+        for node in nodes:
+            if tree is None:
+                said.append(
+                    f"> - {node}: the tree of {at} could not be read; find its test folder"
+                )
+            elif folders := _test_folders(tree, node):
+                said.append(f"> - test folder of {node} ({at}): {', '.join(folders)}")
+            else:
+                said.append(
+                    f"> - {node}: no test folder at {base}; run the tests you add for it"
+                )
+        text = read_config(repo, base)
+        result = (
+            None
+            if text is None
+            else handler.handle(
+                ModelRepoCommitChecksRequest(config_text=text, paths=tuple(paths))
+            )
+        )
+        if result is None or result.unreadable:
+            said.append(
+                f"> - the manual-stage hooks could not be read from {at} .pre-commit-config.yaml"
+            )
+        elif result.manual_ratchets:
+            said.append(
+                f"> - manual-stage ratchet hooks of {at}, each once "
+                "(`pre-commit run <hook id> --hook-stage manual --all-files`): "
+                f"{', '.join(result.manual_ratchets)}"
+            )
+        if any(path.startswith(".github/workflows/") for path in paths):
+            said.append(
+                f"> - a workflow file of {at} changes: run the required check tests under tests/ci"
+            )
+    if not said:
+        return ""
+    said.append(
+        "> - for every other node folder your diff touches, run its test folder too"
+    )
+    return "\n".join([f"{LAB_PROOF_SENTENCE}:", "```text", *said, "```"])
 
 
 #: The line a brief carries so the lane knows when the state it claims was measured.

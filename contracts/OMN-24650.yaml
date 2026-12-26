@@ -6,6 +6,7 @@ delivers:
 - AC5
 - AC7
 - AC11
+- AC12
 is_seam_ticket: false
 interface_change: false
 requirements:
@@ -24,6 +25,11 @@ requirements:
   acceptance:
   - id: AC11
     statement: "AC11: the lane brief of a code lane states each contract hook rule before the first commit, read from the hook declarations -- falsifier: a brief test fails when a declared contract hook rule is absent from the text"
+- id: req-omn24650-lab-proof-checks
+  statement: The stored brief of a code line names the checks a push meets that no commit runs.
+  acceptance:
+  - id: AC12
+    statement: "AC12: isolated: the stored brief of a code line names the test folder of every touched node and each manual-stage ratchet hook of the target repository -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_repo_checks.py fails at the merge base and passes on the change"
 evidence_requirements:
 - kind: tests
   description: The queue-load test over a throwaway clone that holds this repository's own pre-commit config.
@@ -108,3 +114,19 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24650-ac11 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_repo_checks.py -q --no-cov -p no:randomly
     cwd: .
+- id: dod-omn24650-ac12-lab-proof-checks
+  description: A code line's stored brief names the test folders of each node its declared paths touch and each manual-stage ratchet of the target repository's base config. Fails at the merge base, where the brief names neither.
+  source: manual
+  binds_ac:
+  - AC12
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_repo_checks.py -q --no-cov --refuse-skips
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn24650-deploy-lab-proof-checks
+  description: 'Hosted deploy check with no lab route, broker or database. The installed queue fill module carries the lab proof block; at the merge base it does not.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: 'uv run --locked python -c "from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import lab_proof_block; assert callable(lab_proof_block)"'
+    cwd: ${OMNI_HOME}/omnimarket
