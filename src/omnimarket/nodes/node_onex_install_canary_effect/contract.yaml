@@ -20,8 +20,8 @@ description: >
   loopback stub model, points delegation at it, delegates one prompt and checks the run files. Each stage is
   recorded and the first failure names the run. Standard library only, so the canary needs nothing of the
   repository installed. Given a model server address and its model it runs onex setup unattended against that model, asks one
-  question and checks the receipt instead (stages setup, answer, receipt), inside a new container when an image
-  is named. No scheduled lab run passes either value yet.
+  question and checks the receipt instead (stages setup, answer, receipt), inside a new container when the
+  command line names an image; node_docker_engine_effect starts it, so that machine needs the repository's environment. No scheduled lab run passes either value yet.
 
 handler:
   module: omnimarket.nodes.node_onex_install_canary_effect.handlers.handler_onex_install_canary
@@ -45,6 +45,10 @@ descriptor:
   idempotent: false
   side_effects: []
   timeout_ms: 1800000
+
+config:
+  # How long the whole canary may run inside its container.
+  container_run_timeout_s: 1800
 
 input_model:
   name: ModelOnexInstallCanaryRequest

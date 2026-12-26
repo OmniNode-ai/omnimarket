@@ -27,8 +27,7 @@ class HandlerOnexInstallCanary:
                 request.work_dir,
                 request.plant_bad_pin,
                 request.pass_env,
-                request.model_url,
-                request.container_image,
-                request.model,
+                model_url=request.model_url,
+                model=request.model,
             )
         )

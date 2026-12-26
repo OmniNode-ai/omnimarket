@@ -36,10 +36,6 @@ class ModelOnexInstallCanaryRequest(BaseModel):
         default=None,
         description="The model the server at model_url runs; required with it",
     )
-    container_image: str | None = Field(
-        default=None,
-        description="Run inside a new container of this image (Ubuntu with uv); unset, run on this machine",
-    )
 
 
 class ModelOnexInstallCanaryStage(BaseModel):

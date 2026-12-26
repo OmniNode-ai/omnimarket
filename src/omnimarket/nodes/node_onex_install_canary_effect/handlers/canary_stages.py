@@ -11,7 +11,8 @@ Given a model server address and the model it runs, the run uses that real model
 happens inside a new container of that image.
 
 This module imports only the standard library, so the canary runs under the runner's plain ``python3`` with nothing
-of the repository installed. HandlerOnexInstallCanary wraps ``run_canary`` with the contract's typed request and result.
+of the repository installed. A container run takes its ContainerRunner from the entry point, which builds it on
+node_docker_engine_effect. HandlerOnexInstallCanary wraps ``run_canary`` with the contract's typed request and result.
 Moved from scripts/ci/install_canary/run_install_canary.py, which the file-shape ruling of 2026-10-01 lets only shrink.
 """
 
@@ -25,7 +26,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TypedDict
 from urllib.parse import urlsplit
@@ -47,6 +48,11 @@ def loopback_chat_url(port: int) -> str:
     return f"http://{STUB_HOST}:{port}{STUB_ROUTE}"
 
 
+# Runs one removed-after-exit container: (image, volumes, env, command) to (exit code, text). The entry point
+# supplies it from node_docker_engine_effect, so this module stays standard library only.
+ContainerRunner = Callable[
+    [str, tuple[str, ...], tuple[str, ...], tuple[str, ...]], tuple[int, str]
+]
 CANARY_SOURCE = Path(__file__).resolve().parents[4]
 STUB_SERVER = Path(__file__).resolve().parents[1] / "runtime_canary_stub_model.py"
 
@@ -257,22 +263,11 @@ def run_in_container(
     model_url: str | None,
     model: str | None,
     plant: bool,
+    run_container: ContainerRunner | None,
 ) -> dict[str, object]:
     """Run the canary inside a new container of ``image`` (Ubuntu with uv) and return its summary."""
     out = Path(tempfile.mkdtemp(prefix="container-", dir=work))
     command = [
-        "docker",
-        "run",
-        "--rm",
-        "--volume",
-        f"{CANARY_SOURCE}:/canary/src:ro",
-        "--volume",
-        f"{marketplace_json.resolve()}:/canary/marketplace.json:ro",
-        "--volume",
-        f"{out}:/canary/out",
-        "--env",
-        "PYTHONPATH=/canary/src",
-        image,
         "uv",
         "run",
         "--no-project",
@@ -292,11 +287,22 @@ def run_in_container(
         command += ["--model", model]
     if plant:
         command.append("--plant-bad-pin")
+    volumes = (
+        f"{CANARY_SOURCE}:/canary/src:ro",
+        f"{marketplace_json.resolve()}:/canary/marketplace.json:ro",
+        f"{out}:/canary/out",
+    )
     error = "the container wrote no summary"
     try:
-        run_command(command, None, out, 1800)
-    except (CanaryError, OSError) as exc:
-        # A failed stage also exits non-zero; the summary then names it.
+        if run_container is None:
+            raise ValueError("no container runner was given for the container image")
+        code, output = run_container(
+            image, volumes, ("PYTHONPATH=/canary/src",), tuple(command)
+        )
+        if code:
+            # A failed stage also exits non-zero; the summary then names it.
+            error = f"command exited {code}:\n{output}"
+    except (ImportError, OSError, ValueError) as exc:
         error = str(exc)
     try:
         summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
@@ -320,7 +326,7 @@ def run_in_container(
 
 
 def run_command(
-    command: list[str], env: dict[str, str] | None, cwd: Path, timeout: int
+    command: list[str], env: dict[str, str], cwd: Path, timeout: int
 ) -> str:
     try:
         result = subprocess.run(
@@ -377,13 +383,20 @@ def run_canary(
     model_url: str | None = None,
     container_image: str | None = None,
     model: str | None = None,
+    run_container: ContainerRunner | None = None,
 ) -> dict[str, object]:
     """Run every stage in a fresh HOME and return the summary; ``failed_stage`` is None only when all passed."""
     if container_image:
         work = (work_dir or Path(tempfile.mkdtemp(prefix="install-canary-"))).resolve()
         work.mkdir(parents=True, exist_ok=True)
         return run_in_container(
-            marketplace_json, work, container_image, model_url, model, plant
+            marketplace_json,
+            work,
+            container_image,
+            model_url,
+            model,
+            plant,
+            run_container,
         )
     stages: list[Stage] = []
     summary: dict[str, object] = {

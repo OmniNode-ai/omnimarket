@@ -19,6 +19,10 @@ from urllib.request import Request, urlopen
 import pytest
 import yaml
 
+from omnimarket.nodes.node_docker_engine_effect.handlers import handler_docker_engine
+from omnimarket.nodes.node_onex_install_canary_effect import (
+    cli_container_run,
+)
 from omnimarket.nodes.node_onex_install_canary_effect import (
     runtime_canary_stub_model as stub,
 )
@@ -689,20 +693,29 @@ def test_install_canary_setup_runs_inside_a_clean_container(
     market.write_text("{}")
     seen: list[list[str]] = []
 
-    def fake_command(
-        command: list[str], env: dict[str, str] | None, cwd: Path, timeout: int
-    ) -> str:
+    def fake_run(
+        command: list[str], **_kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
         seen.append(command)
         if not writes_summary:
-            raise canary.CanaryError(f"command exited 125: no image {MODEL_URL}")
-        (cwd / "summary.json").write_text(
+            return subprocess.CompletedProcess(
+                command, 125, "", f"no image {MODEL_URL}"
+            )
+        mount = next(part for part in command if part.endswith(":/canary/out"))
+        out = Path(mount.removesuffix(":/canary/out"))
+        (out / "summary.json").write_text(
             json.dumps({"failed_stage": "setup", "stages": []})
         )
-        raise canary.CanaryError("command exited 1")
+        return subprocess.CompletedProcess(command, 1, "", "")
 
-    monkeypatch.setattr(canary, "run_command", fake_command)
+    # The one docker call is node_docker_engine_effect's; fake the process it starts.
+    monkeypatch.setattr(handler_docker_engine.subprocess, "run", fake_run)
     summary = canary.run_canary(
-        market, tmp_path / "work", model_url=MODEL_URL, container_image="an-image"
+        market,
+        tmp_path / "work",
+        model_url=MODEL_URL,
+        container_image="an-image",
+        run_container=cli_container_run.run_container_on_engine,
     )
     command = seen[0]
     assert command[:3] == ["docker", "run", "--rm"]
@@ -711,3 +724,13 @@ def test_install_canary_setup_runs_inside_a_clean_container(
     assert "--container-image" not in inner
     assert summary["failed_stage"] == ("setup" if writes_summary else "container")
     assert "model.example.test" not in json.dumps(summary)
+
+
+def test_container_run_without_a_runner_fails_at_the_container_stage(
+    tmp_path: Path,
+) -> None:
+    market = tmp_path / "marketplace.json"
+    market.write_text("{}")
+    summary = canary.run_canary(market, tmp_path / "work", container_image="an-image")
+    assert summary["failed_stage"] == "container"
+    assert "no container runner" in summary["stages"][-1]["detail"]

@@ -24,6 +24,7 @@ class EnumDockerEngineOperation(StrEnum):
     RUNNING_CONTAINERS = "running_containers"
     BUILD_IMAGE = "build_image"
     PUSH_IMAGE = "push_image"
+    RUN_CONTAINER = "run_container"
 
 
 class ModelDockerEngineRequest(BaseModel):
@@ -35,7 +36,7 @@ class ModelDockerEngineRequest(BaseModel):
     timeout_s: int = Field(default=30, ge=1, le=3600)
     reference: str | None = Field(
         default=None,
-        description="The image reference to tag (build_image) or push (push_image).",
+        description="The image reference to tag (build_image), push (push_image) or run (run_container).",
     )
     dockerfile: str | None = Field(
         default=None, description="build_image: the Dockerfile path."
@@ -45,6 +46,15 @@ class ModelDockerEngineRequest(BaseModel):
     )
     build_args: tuple[str, ...] = Field(
         default=(), description="build_image: each NAME=value build argument."
+    )
+    volumes: tuple[str, ...] = Field(
+        default=(), description="run_container: each host:container[:ro] mount."
+    )
+    env: tuple[str, ...] = Field(
+        default=(), description="run_container: each NAME=value variable."
+    )
+    command: tuple[str, ...] = Field(
+        default=(), description="run_container: the argv run inside the container."
     )
 
 
