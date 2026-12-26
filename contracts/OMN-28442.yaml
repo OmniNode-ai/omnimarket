@@ -21,6 +21,10 @@ context:
       proposed_by: lane=q-rsd-closerjoin-1300
       accepted_by: lane=closerreader-1445
       accepted_at: '2026-12-26T15:12:44Z'
+    dod-omn28442-absent-record:
+    - label: AC3
+      criterion_hash: d996ed33ee460e1450aa161c06d50259ebc2a85bd18c27041b88057024a85c11
+      proposed_by: lane=q-rsd-closerjoin-1300
     dod-omn28442-age-setting:
     - label: AC4
       criterion_hash: c93a7a2fb156cb7ba972dfaff65061bc6b5522cdc94ef0e3f7f01354f30512b1
@@ -130,7 +134,7 @@ dod_evidence:
     cwd: .
 - id: dod-omn28442-age-from-host-copy
   description: With no declared store the age limit is read from the host's own copy of the record, only while that
-    copy is within its keep-list bound; a declared store stays the only source.
+    copy is within its keep-list bound; a declared store stays the only source; the closer holds a ticket whose limit is unread.
   source: manual
   execution_scope: hosted_and_local
   binds_ac:
@@ -138,7 +142,7 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_recorded_lab_run.py -q --no-cov
-      -n 0 -p no:randomly -k "read_from_the_host_copy or declared_store_is_the_only_source"
+      -n 0 -p no:randomly -k "read_from_the_host_copy or declared_store_is_the_only_source or holds_when_it_is_unread"
     cwd: .
 - id: dod-omn28442-deploy-head-content
   description: 'Deploy-gate evidence, read from the pushed head on GitHub: the head carries the recorded-run decision.'

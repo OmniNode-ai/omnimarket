@@ -1040,6 +1040,38 @@ def test_age_limit_is_a_setting_the_closer_reads(
     assert [a.reason for a in answers] == [EnumRecordedRunReason.TOO_OLD]
 
 
+def test_age_limit_is_a_setting_the_closer_holds_when_it_is_unread(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A fresh record that would answer holds the ticket when neither a store nor the host's copy gives the limit."""
+    monkeypatch.setattr(
+        declared_source,
+        "resolve_declared_overlay_store",
+        inspect.unwrap(declared_source.resolve_declared_overlay_store),
+    )
+    monkeypatch.delenv("ONEX_SETTINGS_STORE_KIND", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    contained = ModelChangeContainment(
+        repository="omnimarket", commit=MERGE, revision=REVISION, contained=True
+    )
+    monkeypatch.setattr(sources, "merged_changes_of", _returns((CHANGE,)))
+    monkeypatch.setattr(sources, "containments_of", _returns((contained,)))
+    monkeypatch.setattr(sources, "merged_states_of", _returns(STATES))
+    monkeypatch.setenv("ONEX_SPRINT_CLOSER_STATE_DIR", str(tmp_path))
+    live = sources.live_sources_from_env(tmp_path)
+    fresh = datetime.now(UTC) - timedelta(seconds=60)
+    live.recorded_runs = lambda: tuple([part] for part in _unit(fresh))
+
+    (held,) = live._recorded_facts(TICKET, (CHECK,), ("omnimarket#1",))
+    assert held.reason == EnumRecordedRunReason.LIMIT_UNREAD
+    assert "recorded_run_max_age_s" in held.detail
+    assert "sprint_closer_recorded_run" in held.detail
+
+    monkeypatch.setattr(sources, "read_recorded_run_settings", lambda: (SETTINGS, None))
+    (answered,) = live._recorded_facts(TICKET, (CHECK,), ("omnimarket#1",))
+    assert answered.reason == EnumRecordedRunReason.ANSWERED
+
+
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(
         ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
