@@ -69,6 +69,9 @@ event_bus:
     - onex.cmd.omnimarket.lab-alarm-delivery-requested.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.capture-arrival-compare-requested.v1
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_capture_arrival_compare_effect.runtime_capture_arrival_compare compare --published <count.json> --window-end <UTC stamp>
+    owner: OmniNode Platform Team
 externally_consumed_topics:
   - onex.evt.omnimarket.capture-arrival-compared.v1
 broker_acl_grants:
