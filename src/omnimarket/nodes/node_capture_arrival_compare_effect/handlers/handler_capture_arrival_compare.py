@@ -204,9 +204,10 @@ class HandlerCaptureArrivalCompare:
 
     def _deliver(self, request: ModelLabAlarmDeliveryRequest) -> bool:
         """Publish the alarm delivery command; False when this caller has no bus."""
-        if self._publish is None:
+        publish = self._publish
+        if publish is None:
             return False
-        self._publish(alarm_command_topic(), request.model_dump_json().encode())
+        publish(alarm_command_topic(), request.model_dump_json().encode())
         return True
 
 
