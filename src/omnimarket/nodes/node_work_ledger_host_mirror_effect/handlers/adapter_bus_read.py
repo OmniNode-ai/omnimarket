@@ -34,6 +34,10 @@ _NO_ANSWER_REFUSAL = "Work-ledger read refused (TimeoutError)"
 _OVER_BOUND_REFUSAL = "against the bound of"
 
 
+class LedgerReadOverBoundError(LedgerReadError):
+    """The typed rows page was over the node's answer bound and was not sent; a smaller page can serve."""
+
+
 class _LinesUnusableError(LedgerReadError):
     """A lines-only page cannot serve this read; the typed rows can."""
 
@@ -133,7 +137,9 @@ class BusLedgerRowsReader:
             if lines_only and _OVER_BOUND_REFUSAL in done.stderr:
                 raise _LinesUnusableError(done.stderr.strip()[-300:])
             error = (
-                LedgerReadTimeoutError
+                LedgerReadOverBoundError
+                if _OVER_BOUND_REFUSAL in done.stderr
+                else LedgerReadTimeoutError
                 if _NO_ANSWER_REFUSAL in done.stderr
                 else LedgerReadError
             )

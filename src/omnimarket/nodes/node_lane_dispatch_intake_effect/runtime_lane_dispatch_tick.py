@@ -34,6 +34,7 @@ from omnimarket.nodes.node_lane_dispatch_intake_effect.models.model_lane_dispatc
 )
 from omnimarket.nodes.node_work_ledger_host_mirror_effect.handlers.adapter_bus_read import (
     BusLedgerRowsReader,
+    LedgerReadOverBoundError,
 )
 from omnimarket.nodes.node_work_ledger_host_mirror_effect.protocols import (
     LedgerReadError,
@@ -69,14 +70,29 @@ def _load_state(path: Path) -> tuple[set[str], set[str]]:
 
 
 def _dispatch_rows(command: list[str]) -> tuple[str, ...]:
-    """The MSG rows of the last day, read over the bus; the handler keeps those addressed to the dispatcher."""
-    reader = BusLedgerRowsReader(command, READ_TIMEOUT_SECONDS, ("MSG",))
+    """The MSG rows of the last day, read over the bus; the handler keeps those addressed to the dispatcher.
+
+    Pages are asked as lines only, which carry each row's text once. A page still over the node's answer bound is
+    asked again from the same cursor at half the size, so the budget counts rows read and not pages (OMN-26578).
+    """
     since = datetime.now(UTC) - timedelta(seconds=WINDOW_SECONDS)
     rows: list[str] = []
     cursor: str | None = None
-    for _ in range(MAX_PAGES):
-        page = reader.read_rows(since=since, cursor=cursor, page_size=PAGE_SIZE)
+    size = PAGE_SIZE
+    rows_read = 0
+    while rows_read < MAX_PAGES * PAGE_SIZE:
+        reader = BusLedgerRowsReader(
+            command, READ_TIMEOUT_SECONDS, ("MSG",), snapshot_page_size=size
+        )
+        try:
+            page = reader.read_rows(since=since, cursor=cursor, page_size=size)
+        except LedgerReadOverBoundError:
+            if size == 1:
+                raise
+            size //= 2
+            continue
         rows.extend(row.raw_row for row in page.rows if "labdispatch" in row.raw_row)
+        rows_read += max(1, len(page.rows))
         cursor = page.next_cursor
         if cursor is None:
             break
