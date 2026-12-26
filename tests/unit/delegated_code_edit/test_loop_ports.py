@@ -805,8 +805,10 @@ def test_a_deployed_lane_result_text_is_not_retried_even_with_a_timeout_receipt(
     reply = _ports(tmp_path, runner).delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
     assert len(seen) == 1
     assert reply.run_id == run_id
-    assert reply.raw_text == text
-    assert reply.ok is (text != "invalid reply")
+    # The text of a run that passed its time limit is not an answer (OMN-28279).
+    assert reply.cut_off is True
+    assert reply.ok is False
+    assert reply.raw_text == ""
 
 
 def test_a_prompt_over_one_argv_word_reaches_delegate_by_file_intact(
