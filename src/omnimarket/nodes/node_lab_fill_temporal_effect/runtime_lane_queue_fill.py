@@ -43,7 +43,7 @@ import socket
 import subprocess
 import sys
 from collections import Counter, defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -722,8 +722,25 @@ _SAVED_PATCH = re.compile(
     r"\.patch\b|\bpatch\b[^|;]{0,40}\b(?:saved|under|beside|at|on)\b|\b(?:saved|staged)\b[^|;]{0,20}\bpatch\b",
     re.IGNORECASE,
 )
+#: What a TERMINAL says when nothing left of its line is a job's: an order not to send it again, or a change held as a
+#: draft that the lane did not hand off (OMN-28209).
+_DO_NOT_SEND = re.compile(r"\bdo not re-?dispatch\b", re.IGNORECASE)
+_HELD_DRAFT = re.compile(
+    r"\bdraft\b[^|;]{0,100}?\bnot (?:readied|handed)\b"
+    r"|\bnot (?:readied or )?handed (?:off|to landing)\b[^|;]{0,100}?\bdraft\b"
+    r"|\b(?:stays|left)(?: a)? draft\b"
+    r"|\bdraft (?:left unready|under the ready limit)\b",
+    re.IGNORECASE,
+)
+#: Work of the job's own that a row leaves beside a held draft: the line is still sent.
+_JOB_WORK_LEFT = re.compile(
+    r"\brsd-check=(?:NOT-READY|CANNOT-CHECK)\b|\bnot (?:installed|completed|rerun)\b|\b(?:install|re-?run) the\b"
+    r"|\blane[- ]time|\btime[- ](?:limit|box)\b|\btimed out\b|\bdid not finish\b|\bnot (?:run|repaired)\b"
+    r"|\b(?:is|are) red\b|\bred only\b|\b(?:commit|add|prove) the\b|\bupdate the branch\b|\bread the [^|;]{0,40}\bback\b",
+    re.IGNORECASE,
+)
 #: The layout of a kept hour; a hour kept in another layout is read again.
-_DIGEST_SHAPE = 10
+_DIGEST_SHAPE = 11
 
 
 class ModelLaneRows(NamedTuple):
@@ -947,6 +964,7 @@ def _digest(rows: Sequence[Mapping[str, Any]], marker: str) -> dict[str, Any]:
                 _stamp_of(r),
                 _end_why(r),
                 dict(_end_note(r)) if _crashed(r) else {},
+                _said_of_the_rest(r),
             ]
             for r in rows
             if r["row_type"] == "TERMINAL"
@@ -1095,9 +1113,15 @@ def lane_rows(
         for lane, stamp, remote, _ in digests[start]["claims"]
     ]
     terminals = [
-        {"row_lane": lane, "row_timestamp": stamp, "why": why, "note": note}
+        {
+            "row_lane": lane,
+            "row_timestamp": stamp,
+            "why": why,
+            "note": note,
+            "said": said,
+        }
         for start in starts
-        for lane, stamp, why, note in digests[start]["terminals"]
+        for lane, stamp, why, note, said in digests[start]["terminals"]
     ]
     ended = {str(row["row_lane"]) for row in terminals}
     claim_at = _newest(claims)
@@ -1107,6 +1131,16 @@ def lane_rows(
         for row in sorted(terminals, key=_row_time)
         for lane in [str(row["row_lane"])]
     }
+    # A partial ending is not sent again when a row of the newest job says nothing left is a job's. The runner's own row
+    # follows the lane's and may not repeat it, so every row since the newest CLAIM is read.
+    said_by_job: defaultdict[str, set[str]] = defaultdict(set)
+    for row in terminals:
+        lane = str(row["row_lane"])
+        if lane not in claim_at or _row_time(row) >= claim_at[lane]:
+            said_by_job[lane].update(row["said"])
+    for lane, row in list(newest_terminal.items()):
+        if row["why"] == "ended-partial" and _nothing_left_for_a_job(said_by_job[lane]):
+            newest_terminal[lane] = {**row, "why": ""}
     no_host = {
         lane: reason
         for stamp, lane, reason in sorted(
@@ -1236,6 +1270,27 @@ def _end_why(row: Mapping[str, Any]) -> str:
     if outcome == "blocked" and _gate_blocked_with_saved_work(raw):
         return "ended-blocked"
     return ""
+
+
+def _said_of_the_rest(row: Mapping[str, Any]) -> list[str]:
+    """What a TERMINAL says of what is left: ``stop`` (do not send it again), ``held`` (a draft not handed off) and
+    ``work`` (something a job still has to do). The worktree cell is left out: it names the tree, not the work."""
+    said = " | ".join(
+        cell
+        for cell in str(row["raw_row"]).split(" | ")
+        if not cell.startswith("worktree=")
+    )
+    patterns = (
+        ("stop", _DO_NOT_SEND),
+        ("held", _HELD_DRAFT),
+        ("work", _JOB_WORK_LEFT),
+    )
+    return [name for name, pattern in patterns if pattern.search(said)]
+
+
+def _nothing_left_for_a_job(said: Collection[str]) -> bool:
+    """Whether the rows of one job, read together, say that its only remaining step is not a job's."""
+    return "stop" in said or ("held" in said and "work" not in said)
 
 
 def _block_text(raw: str) -> str:
