@@ -341,3 +341,184 @@ def test_a_clone_with_a_commit_on_a_side_branch_keeps_the_whole_run(
 
     assert reasons(result)[RUN] == "unpushed_commit"
     assert_whole(root, RUN)
+
+
+def own_clone_run(tmp_path: Path, root: Path, clone: Path) -> Path:
+    """A finished run whose copy is a clone of its own, so its .git holds everything."""
+    copy = lane_run(root, clone, RUN)
+    git(clone, "worktree", "remove", "--force", str(copy))
+    git(tmp_path, "clone", str(tmp_path / "origin.git"), str(copy))
+    age(copy, 5)
+    return copy
+
+
+def test_a_commit_only_a_tag_holds_keeps_the_whole_run(
+    tmp_path: Path, clone: Path
+) -> None:
+    root = tmp_path / "runs"
+    copy = own_clone_run(tmp_path, root, clone)
+    git(copy, "checkout", "-b", "side")
+    (copy / "code.py").write_text("tagged = 4\n")
+    git(copy, "commit", "-am", "tagged only")
+    git(copy, "tag", "keep")
+    git(copy, "checkout", "main")
+    git(copy, "branch", "-D", "side")
+    age(copy, 5)
+
+    result = pass_over(tmp_path, root)
+
+    assert reasons(result)[RUN] == "unpushed_commit"
+    assert_whole(root, RUN)
+
+
+@pytest.mark.parametrize("own_clone", [False, True])
+def test_a_commit_left_behind_on_a_detached_head_keeps_the_whole_run(
+    tmp_path: Path, clone: Path, own_clone: bool
+) -> None:
+    root = tmp_path / "runs"
+    copy = (
+        own_clone_run(tmp_path, root, clone)
+        if own_clone
+        else lane_run(root, clone, RUN)
+    )
+    git(copy, "checkout", "--detach")
+    (copy / "code.py").write_text("x = 5\n")
+    git(copy, "commit", "-am", "left behind")
+    git(copy, "checkout", "--detach", "origin/main")
+    age(copy, 5)
+
+    result = pass_over(tmp_path, root)
+
+    assert reasons(result)[RUN] == "unpushed_commit"
+    assert_whole(root, RUN)
+
+
+@pytest.mark.parametrize("flag", ["--assume-unchanged", "--skip-worktree"])
+def test_a_change_git_status_is_told_to_hide_keeps_the_whole_run(
+    tmp_path: Path, clone: Path, flag: str
+) -> None:
+    root = tmp_path / "runs"
+    copy = lane_run(root, clone, RUN)
+    git(copy, "update-index", flag, "code.py")
+    (copy / "code.py").write_text("x = 6\n")
+    age(copy, 5)
+
+    result = pass_over(tmp_path, root)
+
+    assert reasons(result)[RUN] == "uncommitted_changes"
+    assert (copy / "code.py").read_text() == "x = 6\n"
+    assert_whole(root, RUN)
+
+
+def test_a_bare_repository_in_an_ignored_folder_keeps_the_whole_run(
+    tmp_path: Path, clone: Path
+) -> None:
+    root = tmp_path / "runs"
+    copy = lane_run(root, clone, RUN)
+    (clone / ".git" / "info").mkdir(exist_ok=True)
+    (clone / ".git" / "info" / "exclude").write_text("scratch/\n")
+    (copy / "scratch").mkdir()
+    git(copy / "scratch", "init", "--bare", "kept.git")
+    age(copy, 5)
+
+    result = pass_over(tmp_path, root)
+
+    assert reasons(result)[RUN] == "nested_git"
+    assert (copy / "scratch" / "kept.git" / "HEAD").exists()
+    assert_whole(root, RUN)
+
+
+def test_a_record_name_that_links_out_of_the_run_is_never_written_through(
+    tmp_path: Path, clone: Path
+) -> None:
+    root = tmp_path / "runs"
+    lane_run(root, clone, RUN)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("mine\n")
+    (root / f"{RUN}.ctx" / "trimmed.json").symlink_to(outside)
+    age(root / f"{RUN}.ctx", 5)
+
+    result = pass_over(tmp_path, root)
+
+    assert outside.read_text() == "mine\n"
+    assert result.errors
+    assert_whole(root, RUN)
+
+
+def test_links_leading_out_of_the_run_are_removed_as_links_only(
+    tmp_path: Path, clone: Path
+) -> None:
+    root = tmp_path / "runs"
+    copy = lane_run(root, clone, RUN)
+    ctx = root / f"{RUN}.ctx"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "data").write_text("mine\n")
+    (ctx / "ledger" / "out").symlink_to(outside)
+    (ctx / "pr-watcher-state.json").unlink()
+    (ctx / "pr-watcher-state.json").symlink_to(outside / "data")
+    (copy / ".onex_state" / "out").symlink_to(outside)
+    (clone / ".git" / "info").mkdir(exist_ok=True)
+    (clone / ".git" / "info" / "exclude").write_text("linked\n")
+    (copy / "linked").symlink_to(outside)
+    age(copy, 5)
+    age(ctx, 5)
+
+    result = pass_over(tmp_path, root)
+
+    assert result.status == "ok", (result.errors, result.refusals)
+    assert not (ctx / "ledger").exists()
+    assert not (copy / "linked").is_symlink()
+    assert (outside / "data").read_text() == "mine\n"
+
+
+@pytest.mark.parametrize("linked", [RUN, f"{RUN}.ctx"])
+def test_a_run_folder_that_is_a_link_out_is_not_followed(
+    tmp_path: Path, clone: Path, linked: str
+) -> None:
+    root = tmp_path / "runs"
+    lane_run(root, clone, RUN)
+    outside = tmp_path / "moved"
+    (root / linked).rename(outside)
+    (root / linked).symlink_to(outside)
+    before = sorted(str(p) for p in outside.rglob("*"))
+
+    pass_over(tmp_path, root)
+
+    after = sorted(str(p) for p in outside.rglob("*"))
+    # The record is written into the context folder only when that folder is the run's own.
+    assert after == before
+
+
+def test_a_clone_of_its_own_with_a_worktree_elsewhere_keeps_the_whole_run(
+    tmp_path: Path, clone: Path
+) -> None:
+    root = tmp_path / "runs"
+    copy = own_clone_run(tmp_path, root, clone)
+    elsewhere = tmp_path / "elsewhere"
+    git(copy, "worktree", "add", "-b", "other", str(elsewhere), "origin/main")
+    (elsewhere / "code.py").write_text("x = 7\n")
+    age(copy, 5)
+
+    result = pass_over(tmp_path, root)
+
+    assert reasons(result)[RUN] == "linked_worktrees"
+    assert_whole(root, RUN)
+    assert git(elsewhere, "rev-parse", "--abbrev-ref", "HEAD") == "other"
+
+
+def test_a_record_name_hard_linked_to_a_file_outside_the_run_is_not_written_through(
+    tmp_path: Path, clone: Path
+) -> None:
+    root = tmp_path / "runs"
+    lane_run(root, clone, RUN)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("mine\n")
+    os.link(outside, root / f"{RUN}.ctx" / "trimmed.json")
+    age(root / f"{RUN}.ctx", 5)
+
+    result = pass_over(tmp_path, root)
+
+    assert outside.read_text() == "mine\n"
+    assert result.errors
+    assert_whole(root, RUN)

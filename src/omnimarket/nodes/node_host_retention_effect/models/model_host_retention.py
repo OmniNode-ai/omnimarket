@@ -701,6 +701,7 @@ class ModelRetentionKept(_Frozen):
         "uncommitted_changes",
         "unpushed_commit",
         "nested_git",
+        "linked_worktrees",
         "git_unreadable",
         "not_a_git_copy",
         "batch_limit",

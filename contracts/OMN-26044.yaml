@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-26044
 title: The published customer install line gives a CLI that has onex delegate, onex info and onex local, or the C17 customer-surface probe is corrected to match what the line ships
 summary: 'The guide install line gives a CLI with onex delegate, onex info and onex local, each help exiting 0 (read on a clean uv tool install of omnimarket 0.4.324). The C17 probe still fails its parameter_audit clause: onex setup --workspace binds and names OMNI_HOME, and onex repo-state unit install and render name $OMNI_HOME in --omni-root help. The customer option surface drops the registry-root variable; the probe is unchanged.'
-delivers: [AC15]
+delivers: [AC15, AC16]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -32,10 +32,30 @@ requirements:
     acceptance:
       - id: AC15
         statement: "AC15: the declared host retention step trims a finished lane run folder in place to its result files (RULING 2026-12-16T17:13:06Z point 5): the output, exit code and prompt stay, the git copy and the ledger snapshot go, and a run with an uncommitted change, a nested repository or a commit on no remote is left whole -- falsifier: tests/nodes/node_host_retention_effect/test_host_retention_trim_omn26044.py fails at the merge base or fails at the change head"
+      - id: AC16
+        statement: "AC16: isolated: the trim step of the host retention node leaves a run that is still running, and never follows or removes anything through a link that leads out of the run folder -- falsifier: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_trim_omn26044.py -q fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: tests
     description: The customer-surface test fails at origin/dev and passes at the pushed head.
     command: uv run pytest tests/nodes/node_onex_setup_effect/test_customer_surface_no_omni_home_omn26044.py -q --no-cov -p no:cacheprovider
+# OMN-26044: acceptance of the run folder trim bindings by lane q-trimrepair9136-0915, for the checks it did not write:
+# the trim tests of lane runfolders-0730 and those lane q-accept9136trim-0851 added (links out, hidden changes, tag and
+# reflog commits, bare repositories). The two checks this lane added (a clone with linked worktrees, a hard-linked
+# trim record) and their repairs are not accepted and have had no second lane.
+context:
+  ac_binding_provenance:
+    dod-omn26044-run-folder-trim:
+    - label: AC15
+      criterion_hash: ca1d7f8b6b38da4c02a26ad7d8036b5465c788d22f880704f66480855db43691
+      proposed_by: lane=runfolders-0730
+      accepted_by: lane=q-trimrepair9136-0915
+      accepted_at: '2026-12-26T09:55:37Z'
+    dod-omn26044-run-trim-isolation:
+    - label: AC16
+      criterion_hash: 6738e3554230e9652bacf581b138d5e0d4ddef5f2d65531a69b2a26f699b1adf
+      proposed_by: lane=orchestrator-31d9-swarm
+      accepted_by: lane=q-trimrepair9136-0915
+      accepted_at: '2026-12-26T09:55:37Z'
 emergency_bypass:
   enabled: false
   justification: ""
@@ -262,6 +282,15 @@ dod_evidence:
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC15]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_trim_omn26044.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn26044-run-trim-isolation
+    description: "AC16: a run a live process holds or with no end marker is left; a link leading out of the run folder is neither followed nor removed through, including the trim record name. The test file does not exist at the merge base, so the check fails there and passes at the head."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC16]
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_trim_omn26044.py -q --no-cov -n 0 -p no:randomly

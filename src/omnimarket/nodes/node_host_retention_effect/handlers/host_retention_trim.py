@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -52,6 +53,7 @@ def _survey(folder: Path, device: int) -> _Survey:
     stack = [folder]
     while stack:
         current = stack.pop()
+        names: dict[str, bool] = {}
         try:
             with os.scandir(current) as entries:
                 for entry in entries:
@@ -64,11 +66,60 @@ def _survey(folder: Path, device: int) -> _Survey:
                         special = True
                     if entry.name == ".git" and current != folder:
                         nested = True
+                    names[entry.name] = stat.S_ISDIR(mode)
                     if stat.S_ISDIR(mode):
                         stack.append(Path(entry.path))
+            # A bare repository has no ``.git`` entry: it is HEAD beside the objects and refs folders.
+            if current not in (folder, folder / ".git") and _is_bare_repository(names):
+                nested = True
         except OSError:
             newest = float("inf")  # unreadable counts as just touched
     return _Survey(newest=newest, special=special, nested_git=nested)
+
+
+def _is_bare_repository(names: dict[str, bool]) -> bool:
+    """Whether a folder's entries (name -> is a directory) are those of a bare git repository."""
+    return names.get("HEAD") is False and bool(
+        names.get("objects") and names.get("refs")
+    )
+
+
+def _hidden_from_status(copy: Path, seconds: float) -> bool | None:
+    """Whether the index tells ``git status`` to skip a file that is on disk; None when git failed."""
+    listing = _git(copy, seconds, "ls-files", "-v", "-z")
+    if listing is None:
+        return None
+    for line in listing.split("\0"):
+        tag, _, name = line.partition(" ")
+        # A lower-case tag is assume-unchanged; S is skip-worktree, which a sparse checkout leaves off disk.
+        if name and (tag.islower() or (tag == "S" and os.path.lexists(copy / name))):
+            return True
+    return False
+
+
+def _left_behind(copy: Path, seconds: float) -> bool | None:
+    """Whether this worktree's HEAD has been on a commit no remote holds; None when git failed."""
+    seen = _git(copy, seconds, "log", "--walk-reflogs", "--format=%H", "HEAD")
+    if seen is None:
+        return None
+    commits = sorted(set(seen.split()))
+    if not commits:
+        return False
+    local = _git(
+        copy, seconds, "rev-list", "--max-count=1", *commits, "--not", "--remotes"
+    )
+    return None if local is None else bool(local)
+
+
+def _has_linked_worktrees(dot_git: Path) -> bool | None:
+    """Whether a clone of its own serves worktrees, which lose their repository with it; None when unreadable."""
+    try:
+        with os.scandir(dot_git / "worktrees") as entries:
+            return any(True for _ in entries)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return None
 
 
 def _git(copy: Path, seconds: float, *args: str) -> str | None:
@@ -102,32 +153,40 @@ def _copy_guard(copy: Path, seconds: float) -> tuple[str | None, dict[str, str]]
         return "not_a_git_copy", {}
     head = _git(copy, seconds, "rev-parse", "HEAD")
     changes = _git(copy, seconds, "status", "--porcelain", "--untracked-files=normal")
-    if head is None or changes is None:
+    hidden = _hidden_from_status(copy, seconds)
+    if head is None or changes is None or hidden is None:
         return "git_unreadable", {}
-    if changes:
+    if changes or hidden:
         return "uncommitted_changes", {}
     on_remote = _git(
         copy, seconds, "for-each-ref", "--count=1", "--contains", head, "refs/remotes"
     )
     if on_remote is None:
         return "git_unreadable", {}
-    if not on_remote:
+    left = _left_behind(copy, seconds)
+    if left is None:
+        return "git_unreadable", {}
+    if not on_remote or left:
         return "unpushed_commit", {}
     if dot_git.is_dir():
-        # A clone of its own holds its branches and stashes nowhere else.
+        # A clone of its own holds its branches, tags, other refs, reflogs and stashes nowhere else.
         local = _git(
             copy,
             seconds,
             "log",
-            "--branches",
+            "--all",
+            "--reflog",
             "--not",
             "--remotes",
             "-1",
             "--format=%H",
         )
         stashed = _git(copy, seconds, "stash", "list")
-        if local is None or stashed is None:
+        served = _has_linked_worktrees(dot_git)
+        if local is None or stashed is None or served is None:
             return "git_unreadable", {}
+        if served:
+            return "linked_worktrees", {}
         if local or stashed:
             return "unpushed_commit", {}
     return None, {
@@ -135,6 +194,17 @@ def _copy_guard(copy: Path, seconds: float) -> tuple[str | None, dict[str, str]]
         "branch": _git(copy, seconds, "symbolic-ref", "-q", "--short", "HEAD") or "",
         "git_dir": _git(copy, seconds, "rev-parse", "--git-common-dir") or "",
     }
+
+
+def _write_record(path: Path, text: str) -> None:
+    """Write the trim record, refusing (OSError) a symbolic or hard link, so nothing outside the run is written."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW
+    with os.fdopen(os.open(path, flags, 0o644), "w", encoding="utf-8") as record:
+        # Truncate only after the check: another name of the same file may be outside the run.
+        if os.fstat(record.fileno()).st_nlink > 1:
+            raise OSError(errno.EMLINK, "trim record has another name", str(path))
+        record.truncate(0)
+        record.write(text)
 
 
 def _context_targets(trim: ModelTrimRule, context: Path) -> list[Path]:
@@ -277,7 +347,8 @@ def trim_runs(
             continue
         try:
             # The record is written first: it says what the copy was, even if the removal stops half way.
-            (context / RECORD_NAME).write_text(
+            _write_record(
+                context / RECORD_NAME,
                 json.dumps(
                     {
                         "consent": trim.consent,
@@ -287,7 +358,7 @@ def trim_runs(
                     },
                     sort_keys=True,
                 )
-                + "\n"
+                + "\n",
             )
             for path in (*emptied, *dropped):
                 remove(path, uid)
