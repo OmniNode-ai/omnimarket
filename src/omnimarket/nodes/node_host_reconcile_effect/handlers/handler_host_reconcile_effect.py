@@ -883,7 +883,11 @@ class _ReconcilePass:
                 after = self.git(clone, "rev-parse", "HEAD")
                 tip = self.git(clone, "rev-parse", ref)
                 # A HEAD that reached the delegate's tip is not behind because of a later merge.
-                landed = self.passed_through(clone, after, delegate_tips[repo], tip)
+                # An unmoved HEAD counts only when it is exactly on that tip.
+                reached = after != before[repo] or after == delegate_tips[repo]
+                landed = reached and self.passed_through(
+                    clone, after, delegate_tips[repo], tip
+                )
                 self.movement(
                     f"clone:{repo}", before[repo], after, after if landed else tip
                 )

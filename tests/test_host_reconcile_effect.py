@@ -1314,3 +1314,31 @@ def test_clone_verdict_when_the_branch_advances_after_the_delegate(
 
     assert run_git(seed, "rev-parse", "HEAD") != delegate_tip
     assert [s.verdict for s in result.surfaces[:2]] == [verdict, verdict]
+
+
+@pytest.mark.parametrize(
+    ("ahead", "verdict"),
+    [(False, "ALREADY_AT_TARGET"), (True, "DID_NOT_MOVE")],
+    ids=["already-on-delegate-tip", "ahead-of-delegate-tip"],
+)
+def test_clone_the_delegate_left_alone_when_the_branch_advances_after_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    ahead: bool,
+    verdict: str,
+) -> None:
+    root = setup_workspace(tmp_path, monkeypatch, behind=False)
+    seed = tmp_path / "seed"
+    if ahead:
+        # A commit the clones hold and origin gets only with the later merge.
+        run_git(seed, "commit", "-q", "--allow-empty", "-m", "ahead")
+        for repo in ("omnibase_infra", "omnimarket"):
+            run_git(root / repo, "fetch", "-q", str(seed), "dev")
+            run_git(root / repo, "reset", "-q", "--hard", "FETCH_HEAD")
+    (
+        root / "omnibase_infra/scripts/runtime_build/reconcile_deploy_clones.sh"
+    ).write_text(advance_after_delegate(seed))
+
+    result = handler(RecordingEvaluator(), RecordingPublisher()).handle(command(root))
+
+    assert [s.verdict for s in result.surfaces[:2]] == [verdict, verdict]

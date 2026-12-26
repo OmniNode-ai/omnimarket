@@ -6,7 +6,8 @@ title: "Workspace reconcile reports FAILED for a clone that reached the tip its 
 summary: >-
   The clone surfaces were judged against a tip fetched again after the delegate, so a merge during the run failed a clone
   that had landed. A HEAD that reached the tip read before the second fetch is now accepted. A clone that did not move and
-  is behind that tip still fails. This does not change the module any scheduled host tick runs.
+  is not exactly on that tip still fails; one already on it reads ALREADY_AT_TARGET. This does not change the module any
+  scheduled host tick runs.
 delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
