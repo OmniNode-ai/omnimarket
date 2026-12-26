@@ -590,6 +590,11 @@ harness_backend_call:
   agents_call_site: harness_backend
   attempt_topic: "onex.evt.omnimarket.delegation-harness-attempt-recorded.v1"
 
+# OMN-27099: where the stop in front of the operator's own Claude API keys finds the shared counter. The limits, the
+# accounts and the counter's waits are the claude_api_credits setting; no amount is named here.
+claude_api_credits:
+  counter_dsn_env: OMNINODE_INTERNAL_DB_URL
+
 # Provider quota reset reader: called in-process by the quota policy through the shared classifier, never from the
 # bus. It is not in handler_routing because a routed handler needs a subscribed topic and an event_type.
 provider_quota_reset:
@@ -652,6 +657,11 @@ harness_backend_call_handler:
   handler:
     name: "HandlerHarnessBackendCall"
     module: "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_backend_call"
+
+claude_api_backend_call_handler:
+  handler:
+    name: "HandlerClaudeApiBackendCall"
+    module: "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_claude_api_backend_call"
 
 harness_answer_gate:
   handler:
