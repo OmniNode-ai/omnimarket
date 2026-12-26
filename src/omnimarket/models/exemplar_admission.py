@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 NodeArchetype = Literal["compute", "effect", "orchestrator", "reducer"]
 ViolationCode = Literal[
@@ -72,6 +72,7 @@ class ModelAdmissionDecision(BaseModel):
     node_archetype: NodeArchetype
     contract_path: str
     handler_module: str
+    content_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     admitted: bool
     violations: list[ModelAdmissionViolation]
     coverage_state: Literal["known", "unknown"]
@@ -88,6 +89,7 @@ class ModelExemplarAdmissionResult(BaseModel):
 
     repository: str
     commit: str
+    observed_at: AwareDatetime
     gate: str
     gate_version: str
     rules_version: str
@@ -96,3 +98,41 @@ class ModelExemplarAdmissionResult(BaseModel):
     admitted_by_archetype: dict[str, list[str]]
     admitted_count: int
     refused_count: int
+
+
+class ModelExemplarDecidedEntry(BaseModel):
+    """One decided candidate as ids, paths, digests, codes and receipt: no file text."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    node_id: str
+    node_archetype: NodeArchetype
+    contract_path: str
+    handler_module: str
+    content_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    admitted: bool
+    reason_codes: list[ViolationCode]
+    receipt: ModelGateReceipt | None
+
+    @model_validator(mode="after")
+    def _admitted_names_its_receipt(self) -> ModelExemplarDecidedEntry:
+        """Admission rests on a receipt, so an admitted entry cannot lack one."""
+        if self.admitted and self.receipt is None:
+            raise ValueError(f"admitted entry has no receipt: {self.node_id}")
+        return self
+
+
+class ModelExemplarAdmissionDecided(BaseModel):
+    """The admission event the registry is written from, and only from."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    admission_event_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    repository: str
+    commit: str
+    observed_at: AwareDatetime
+    gate: str
+    gate_version: str
+    rules_version: str
+    pure_import_list_version: str
+    decisions: list[ModelExemplarDecidedEntry]

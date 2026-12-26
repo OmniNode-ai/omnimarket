@@ -1091,6 +1091,14 @@ db_io:
       migration: src/omnimarket/nodes/node_projection_runner_fleet/migrations/0000_create_runner_fleet_liveness.sql
       access: read_write
       role: fleet
+    # OMN-21128: the table of approved example nodes, written only from admission
+    # events. read_write: the writer reads a repository's rows before it upserts.
+    - name: exemplar_registry
+      database_ref: application
+      schema: omninode_internal
+      migration: src/omnimarket/nodes/node_projection_exemplar_registry/migrations/0000_create_exemplar_registry.sql
+      access: read_write
+      role: exemplar_registry
     # OMN-19961 (task 5b of the .202 memory hardening plan): one row per lane
     # container per census window, projected from the lane container memory
     # event. Registered here for the reason the runner-fleet entry above

@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from omnimarket.models.exemplar_admission import (
     ModelAdmissionDecision as ModelAdmissionDecision,
@@ -158,6 +158,7 @@ class ModelExemplarAdmissionRequest(BaseModel):
     repository: str
     repository_private: bool = False
     commit: str = Field(pattern=r"^[0-9a-f]{40}$")
+    observed_at: AwareDatetime
     gate: str = "canonical-handler-shape"
     gate_version: str
     baseline_sha256: str = Field(pattern=r"^[0-9a-fA-F]{64}$")

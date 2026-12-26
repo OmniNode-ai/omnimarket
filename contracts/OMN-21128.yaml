@@ -9,8 +9,10 @@ summary: >-
   commit), and returns one decision per candidate listing every violation, with admitted
   candidates ranked per archetype by handler size then contract path and carrying the gate
   receipt (gate, gate_version, baseline_sha256, result, commit, check-run ids). It reads no
-  files, no network and no clock. The omnibase_core classifier move, the admission
-  orchestrator, its decided event and the registry projection are later slices.
+  files, no network and no clock. A second slice adds the admission orchestrator, its
+  decided event and the registry projection. The omnibase_core classifier move, the
+  reading of candidates and the dev-lane topic are still open.
+delivers: ["AC9"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -86,6 +88,12 @@ requirements:
           its topics are declared in contract.yaml and its entry point resolves -- falsifier:
           test_contract_declares_topics_models_handler_and_entry_point or the over-the-bus chain tests
           in tests/nodes/node_exemplar_admission_compute/test_golden_chain_exemplar_admission_compute.py fail
+  - id: "req-exemplar-registry-store"
+    statement: "The registry table is written only from admission events, and the writer reports the rows it upserted."
+    acceptance:
+      - id: "AC9"
+        statement: >-
+          AC9: the writer reports `rows_upserted` greater than zero on a replayed event set -- falsifier: zero rows with committed offsets.
 evidence_requirements:
   - kind: "tests"
     description: "AC1-AC5: the admission compute's focused tests."
@@ -175,3 +183,26 @@ dod_evidence:
       - check_type: "command"
         check_value: "gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_exemplar_registry_reconcile_compute/handlers/handler_exemplar_registry_reconcile.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -c 'class HandlerExemplarRegistryReconcile'"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn21128-ac9-registry-replay"
+    description: "Computed answer, decided event and registry rows in one process; the replayed event set reports rows_upserted above zero, a second delivery writes nothing, and every row names an admission event of the set. At the merge base the file fails at collection."
+    source: "manual"
+    binds_ac: ["AC9"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_golden_chain_projection_exemplar_registry.py -q -n 0 --no-cov -k 'replayed_event_set or one_row_per_admitted_node'"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn21128-deploy-registry-store"
+    description: "Hosted-runner deploy check: the packaged orchestrator and writer are exercised end to end with an in-memory store and the contracts they are wired from. No live services or credentials are required."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "uv run --frozen pytest tests/test_golden_chain_projection_exemplar_registry.py -q -n 0 --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn21128-integration-proof"
+    description: "Run the computed answer, decided event and registry writer chain at the pushed revision on a lab worker. It binds no criterion."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-21128 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_golden_chain_projection_exemplar_registry.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
