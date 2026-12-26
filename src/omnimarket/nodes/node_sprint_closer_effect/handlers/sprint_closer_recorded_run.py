@@ -32,7 +32,7 @@ from omnimarket.models.criterion_reading.model_recorded_check_run import (
     ModelRecordedRunQuestion,
     ModelRecordedRunSettings,
 )
-from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit import (
+from omnimarket.models.model_lab_work_unit import (
     EnumLabWorkUnitStatus,
     ModelLabWorkUnitReceipt,
     ModelLabWorkUnitRequest,
