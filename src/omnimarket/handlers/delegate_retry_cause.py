@@ -13,6 +13,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 QUEUED_NOT_STARTED_CAUSE = "was queued and never started"
+#: The call ran out of time: the answer was cut off, not wrong.
+TIMED_OUT_CAUSE = "timed out"
 
 
 def delegate_retry_cause(receipt: Mapping[str, object], null_terminal: bool) -> str:
@@ -21,7 +23,7 @@ def delegate_retry_cause(receipt: Mapping[str, object], null_terminal: bool) -> 
         receipt.get("status") == "timeout"
         or receipt.get("terminal_failure_cause") == "timeout"
     ):
-        return "timed out"
+        return TIMED_OUT_CAUSE
     if receipt.get("terminal_class") == "queued_not_started":
         return QUEUED_NOT_STARTED_CAUSE
     if receipt.get("terminal_failure_cause") == "no_terminal" or null_terminal:

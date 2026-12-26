@@ -60,6 +60,8 @@ class ModelPassBudget(BaseModel):
     #: The longest one placement was measured to take with a full wave of them running.
     placement_s: int = Field(ge=1)
     margin_s: int = Field(ge=0)
+    #: Kept back from the floor step for the FILL line, the alarms and the waiting report that follow it.
+    closing_s: int = Field(ge=0)
     #: Lines leased for each lane of room, since a refused line places nothing.
     lease_factor: int = Field(ge=1)
 
@@ -125,8 +127,10 @@ class ModelLaneFillTickResult(BaseModel):
     #: The ceiling in force: the smaller of the store's (else the request's) and the settings' ``max_running_lanes``.
     ceiling: int = Field(ge=0)
     running: int = Field(ge=0)
+    #: The running lanes the floor does not count (the contract's ``floor_count``); the ceiling counts them too.
+    not_workers: int = Field(default=0, ge=0)
     room: int = Field(ge=0)
-    #: The lanes that ended since the previous pass; under the floor the room holds them beside the shortfall.
+    #: The lanes that ended since the previous pass; the room is the floor less the running count, plus these.
     ended: int = Field(default=0, ge=0)
     leased: int = Field(ge=0)
     placed: int = Field(ge=0)
@@ -172,6 +176,8 @@ class ModelLaneFillTickResult(BaseModel):
             f"room={self.room} leased={self.leased} placed={self.placed} pending={self.pending}"
         )
         line += f" live={self.live}"
+        if self.not_workers:
+            line += f" not-workers={self.not_workers}"
         if self.ended:
             line += f" ended={self.ended}"
         if self.placed_lanes:

@@ -313,8 +313,6 @@ def _hook_entries() -> list[dict[str, Any]]:
 
 def _job(workflow: str, job_id: str) -> dict[str, Any]:
     document = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))
-    jobs: dict[str, Any] = document["jobs"]
-    assert job_id in jobs, f"{workflow} has no job {job_id}"
     job: dict[str, Any] = job_with_lint_steps(document, job_id)
     return job
 

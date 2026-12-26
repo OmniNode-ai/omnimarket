@@ -111,6 +111,8 @@ class EnumCodeEditStatus(StrEnum):
     BUDGET_EXHAUSTED = "budget_exhausted"
     DELEGATE_FAILED = "delegate_failed"
     INFRA_ERROR = "infra_error"
+    #: The last model call was cut off by time: not a pass, not a wrong answer (OMN-28279).
+    CUT_OFF = "cut_off"
 
 
 class ModelDeclaredCheck(BaseModel):
@@ -308,6 +310,17 @@ class ModelTurnReply(BaseModel):
     model: str = ""
     #: The model revision the endpoint reported for this turn's response; empty when it reported none (OMN-24173).
     model_revision: str = ""
+    #: The routing backend the turn's receipt names; empty when it named none.
+    backend_id: str = ""
+    #: This turn's call was cut off by time, so it carries no answer (OMN-28279).
+    cut_off: bool = False
+    #: Calls of this turn that were cut off before this one was asked.
+    earlier_cut_off: int = Field(default=0, ge=0)
+
+    def after(self, earlier: ModelTurnReply) -> ModelTurnReply:
+        """This reply, counting the cut-off calls of the attempt it retried."""
+        count = earlier.earlier_cut_off + earlier.cut_off
+        return self.model_copy(update={"earlier_cut_off": count})
 
 
 class ModelObservation(BaseModel):

@@ -136,6 +136,21 @@ class PostgresOverlayStore:
                 return await self._apply_load(conn, write)
             return await self._apply_set(conn, write, write.audit)
 
+    async def adopt_version(self, record: ModelOverlayStoreRecord) -> bool:
+        """Take a record another store holds at a higher revision, under its own number; True when the table took it.
+
+        No value changes hands here, so there is no audit row: the row keeps the record's own source, writer and time."""
+        async with self._pool.acquire() as conn, conn.transaction():
+            await conn.execute(_LOCK, f"overlay_store:{record.overlay_id}")
+            held = int(await conn.fetchval(_READ_REVISION, record.overlay_id) or 0)
+            if record.revision <= held:
+                return False
+            await self._put_version(
+                conn, record, record.revision, list(record.operator_paths)
+            )
+            await conn.execute(_UPSERT_REVISION, record.overlay_id, record.revision)
+            return True
+
     async def _apply_load(
         self, conn: Any, write: ModelOverlayStoreWrite
     ) -> ModelOverlayWriteReply:
@@ -226,7 +241,7 @@ class PostgresOverlayStore:
     async def _put_version(
         self,
         conn: Any,
-        write: ModelOverlayStoreWrite,
+        write: ModelOverlayStoreRecord,
         revision: int,
         paths: list[str],
     ) -> None:

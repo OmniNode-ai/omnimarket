@@ -3,11 +3,19 @@ ticket_id: OMN-24005
 title: "Broker permission rows by role: coverage check and readiness check"
 summary: The broker ACL render node gains a coverage check (a contract topic no declared grant covers and no baseline entry holds is refused), and the reconcile effect gains a ready_check mode that names the derived rows one node lacks on the broker.
 delivers:
-- AC7
+- AC6
 is_seam_ticket: true
 interface_change: true
 interfaces_touched:
 - topics
+context:
+  ac_binding_provenance:
+    dod-omn24005-ac6:
+    - label: AC6
+      criterion_hash: a18cb10a46d27003a0546e50cc0047557663d957edf0fcc22c949cb1c2b4d835
+      proposed_by: lane=q-brokerread24005-0425
+      accepted_by: lane=q-accept9159acl-0850
+      accepted_at: '2026-12-26T09:07:37Z'
 requirements:
 - id: req-omn24005-coverage-readiness
   statement: A new contract topic with no declared grant and no baseline entry is refused by name; a node asks whether the broker holds its derived rows and is told the missing rows or ready.
@@ -26,6 +34,8 @@ requirements:
     statement: "AC6: a declared timer runs the development broker grant check read-only, names each missing row and ends failed when a row is missing or the broker is unread -- falsifier: uv run pytest tests/nodes/node_broker_acl_reconcile_effect/test_scheduled_check_omn24005.py -q fails at the merge base and passes on the change"
   - id: AC7
     statement: "AC7: the scheduled broker grant tick on the development broker creates the declared rows that are missing and reads them back, creating only and never removing or widening, and a row it cannot create ends the unit failed with the row named -- falsifier: uv run pytest tests/nodes/node_broker_acl_reconcile_effect/test_scheduled_check_omn24005.py -q -k scheduled_apply_creates_missing"
+  - id: AC8
+    statement: "AC8: isolated: the coverage gate compares a branch with the merge base of its base ref, so a topic the base branch added after the branch point is not reported as added or moved by the branch -- falsifier: `uv run pytest tests/nodes/node_broker_acl_overlay_render_compute/test_coverage_gate.py -q -k merge_base` fails at the merge base and passes on the change"
 evidence_requirements:
 - kind: tests
   description: The coverage and readiness tests pass at the pushed head.
@@ -81,7 +91,7 @@ dod_evidence:
     check_value: uv run pytest tests/nodes/node_broker_acl_overlay_render_compute/test_coverage_gate.py tests/nodes/node_broker_acl_reconcile_effect/test_moved_write_rows.py -q -p no:randomly --no-cov -k moved_write
     cwd: .
 - id: dod-omn24005-ac6
-  description: 'AC6: the scheduled check tests pass at the head; at the merge base neither the tick module nor the timer unit exists.'
+  description: 'AC6: the scheduled check tests pass at the head; at the merge base there is no read-only unit, no network read and no check mode.'
   source: manual
   binds_ac:
   - AC6
@@ -96,6 +106,14 @@ dod_evidence:
   - check_type: command
     check_value: |-
       bash -o pipefail -c 'git show HEAD:src/omnimarket/nodes/node_host_installer_registry_units/contract.yaml | grep -F "broker-acl-check-systemd:" > /dev/null'
+    cwd: .
+- id: dod-omn24005-ac6-read-unit-deploy-probe
+  description: 'Deploy probe: the host installer contract at the checked-out commit declares the read-only check timer unit, which the merge base does not.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: |-
+      bash -o pipefail -c 'git show HEAD:src/omnimarket/nodes/node_host_installer_registry_units/contract.yaml | grep -F "broker-acl-read-check-systemd:" > /dev/null'
     cwd: .
 - id: dod-omn24005-ac7
   description: 'AC7: the scheduled apply tests pass at the head; at the merge base the tick only lists and creates no row.'
@@ -137,4 +155,21 @@ dod_evidence:
   - check_type: command
     check_value: |-
       bash -o pipefail -c 'git show HEAD:src/omnimarket/nodes/node_broker_acl_reconcile_effect/contract.yaml | grep -F "deployment: dev-bus-redpanda" > /dev/null'
+    cwd: .
+- id: dod-omn24005-ac8
+  description: 'AC8: the merge_base tests pass at the head; at the merge base the gate reads the base ref tip, so a topic the base dropped or gained is charged to the branch.'
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_broker_acl_overlay_render_compute/test_coverage_gate.py -q -p no:randomly --no-cov -k merge_base
+    cwd: .
+- id: dod-omn24005-ac8-deploy-probe
+  description: 'Deploy probe: the coverage gate at the checked-out commit resolves the merge base, which the merge base does not.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: |-
+      bash -o pipefail -c 'git show HEAD:src/omnimarket/nodes/node_broker_acl_reconcile_effect/runtime_broker_acl_coverage_gate.py | grep -F "merge_base_of_change(args.repo_root" > /dev/null'
     cwd: .

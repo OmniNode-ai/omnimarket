@@ -1,0 +1,334 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# release-check.yml -- the onex release candidate answers a real cloud request
+# (OMN-21261, Amendment 2026-12-19c).
+#
+# The candidate is built from the dispatched ref (packages/omninode-onex), installed
+# into its own virtual environment, and sends one request through the dev cloud as
+# the e2e-chain test customer.
+#
+# The test customer's key never sits in GitHub. The job signs in to AWS with GitHub's
+# own short-lived OIDC token as the role github-omnimarket-release-check-reader.
+# That role trusts exactly one subject,
+# repo:OmniNode-ai/omnimarket:ref:refs/heads/main, and one workflow, this file on
+# main. So:
+#   - this file keeps this exact name;
+#   - it is dispatched on main only (a pull_request run is refused by the role);
+#   - no job names an `environment:` (that changes the OIDC subject);
+#   - the only GitHub-side setting is the repository variable RELEASE_CHECK_ROLE_ARN.
+# The role can read one secret and nothing else.
+#
+# The key is masked on the line after it is read and written only to a 0600 file
+# under RUNNER_TEMP, never to the job environment or a step output. The dev gateway
+# address comes from the installed candidate's own environments table, so no
+# deployment address is typed here (JG-24).
+
+name: Release check
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Candidate ref to build and check (a tag such as omninode-onex-v0.0.8, or a commit sha).'
+        required: true
+
+# Only the job that signs in to AWS may mint the OIDC token (#9147 review).
+permissions:
+  contents: read
+
+concurrency:
+  group: release-check-${{ github.event.inputs.ref }}
+  cancel-in-progress: false
+
+env:
+  UV_VERSION: "0.8.3"
+
+jobs:
+  release-check:
+    name: Candidate answers a cloud request
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - name: Check out the candidate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.inputs.ref }}
+          path: candidate
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a
+        with:
+          version: ${{ env.UV_VERSION }}
+
+      - name: Build and install the candidate in its own environment
+        run: |
+          set -euo pipefail
+          uv build --out-dir "$RUNNER_TEMP/dist" candidate/packages/omninode-onex
+          uv venv --python 3.12 "$RUNNER_TEMP/onex"
+          VIRTUAL_ENV="$RUNNER_TEMP/onex" uv pip install "$RUNNER_TEMP"/dist/*.whl
+          want="$(python3 -c "import tomllib;print(tomllib.load(open('candidate/packages/omninode-onex/pyproject.toml','rb'))['project']['version'])")"
+          got="$("$RUNNER_TEMP/onex/bin/onex" --version)"
+          echo "candidate onex: $got (package version $want)"
+          case "$got" in *" $want") ;; *) echo "::error::installed onex reports '$got', the candidate package is $want"; exit 1 ;; esac
+
+      # The candidate is code from any ref; its dev gateway must be the one in this
+      # workflow's own table, or the key could be sent to a host the ref chose.
+      - name: Check out this workflow's own environments table
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          persist-credentials: false
+          sparse-checkout: src/omnimarket/nodes/node_onex_sign_in_effect/onex_environments.yaml
+          sparse-checkout-cone-mode: false
+
+      - name: Read the dev gateway from the candidate's environments table
+        run: |
+          set -euo pipefail
+          gateway="$("$RUNNER_TEMP/onex/bin/python" - <<'PY'
+          from importlib.resources import files
+          import yaml
+          table = yaml.safe_load(
+              files("omnimarket.nodes.node_onex_sign_in_effect")
+              .joinpath("onex_environments.yaml")
+              .read_text(encoding="utf-8")
+          )
+          print(table["environments"]["dev"]["gateway"])
+          PY
+          )"
+          case "$gateway" in https://*) ;; *) echo "::error::the candidate's dev gateway is not an https address: '$gateway'"; exit 1 ;; esac
+          trusted="$(uv run --no-project --with pyyaml==6.0.2 python - <<'PY'
+          import yaml
+          path = "trusted/src/omnimarket/nodes/node_onex_sign_in_effect/onex_environments.yaml"
+          print(yaml.safe_load(open(path, encoding="utf-8"))["environments"]["dev"]["gateway"])
+          PY
+          )"
+          [ "$gateway" = "$trusted" ] || { echo "::error::the candidate's dev gateway '$gateway' is not this workflow's own '$trusted'"; exit 1; }
+          echo "DEV_GATEWAY=$gateway" >> "$GITHUB_ENV"
+
+      - name: Sign in to AWS as the release check role
+        uses: aws-actions/configure-aws-credentials@d45db47bd94e3a7d50b9c36da4cfe07ceca89d74 # v6
+        with:
+          role-to-assume: ${{ vars.RELEASE_CHECK_ROLE_ARN }}
+          aws-region: us-east-1
+          role-session-name: omnimarket-release-check
+
+      - name: Read the test customer's key into a private file
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$(aws secretsmanager get-secret-value --secret-id omninode/dev/e2e-chain-gateway-api-key --query SecretString --output text)"
+          echo "::add-mask::$key"
+          [ -n "$key" ] && [ "$key" != "None" ] || { echo "::error::the test customer's key read back empty"; exit 1; }
+          case "$key" in *$'\n'*) echo "::error::the test customer's key has more than one line, so it would be only partly masked"; exit 1 ;; esac
+          printf '%s' "$key" > "$RUNNER_TEMP/test-customer.key"
+          unset key
+
+      - name: The candidate answers one cloud request
+        run: |
+          set -euo pipefail
+          unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+          mkdir -p "$RUNNER_TEMP/proof"
+          "$RUNNER_TEMP/onex/bin/onex" cloud delegate "Reply with the single word ok" \
+            --api-key-file "$RUNNER_TEMP/test-customer.key" \
+            --base-url "$DEV_GATEWAY" \
+            --json > "$RUNNER_TEMP/proof/cloud-delegate.json"
+          "$RUNNER_TEMP/onex/bin/python" - "$RUNNER_TEMP/proof/cloud-delegate.json" <<'PY'
+          import json, re, sys
+          result = json.load(open(sys.argv[1], encoding="utf-8"))
+          answer = str(result.get("response") or "")
+          print("status:", result.get("status"), "model:", result.get("model"), "workflow:", result.get("workflow_id"))
+          print("answer:", answer[:200])
+          if result.get("status") != "completed":
+              sys.exit(f"the candidate's cloud request ended {result.get('status')!r}: {result.get('failure_reason')!r}")
+          if not re.search(r"\bok\b", answer.lower()):
+              sys.exit("the candidate's cloud request did not answer 'ok'")
+          PY
+
+      # AC9 (Amendment 2026-12-19b, d): the same prompt through the candidate's Claude Code
+      # hook and through `onex cloud delegate` as a person types it records the same task
+      # type and gate set, the hook adds no flag of its own, and it waits the AC9 bound.
+      - name: The hook sends a cloud prompt the way onex cloud delegate does (AC9)
+        run: |
+          set -euo pipefail
+          unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+          ONEX_ENV=dev "$RUNNER_TEMP/onex/bin/python" candidate/tests/ci/release_check_hook_parity.py \
+            --onex "$RUNNER_TEMP/onex/bin/onex" \
+            --key-file "$RUNNER_TEMP/test-customer.key" \
+            --base-url "$DEV_GATEWAY" \
+            --out "$RUNNER_TEMP/proof/ac9" \
+            --prompt "Summarize in one sentence: onex sends your prompt to a model you choose."
+
+      - name: Search the kept files for the key
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/proof"
+          python3 - "$RUNNER_TEMP/proof" "$RUNNER_TEMP/test-customer.key" <<'PY'
+          import pathlib, re, sys, tempfile
+          prefix = "onxk" + "_"  # built at run time so this file never holds it whole
+          pattern = re.compile(re.escape(prefix) + r"[A-Za-z0-9_-]{8,}")
+          def found(root):
+              return [(str(p), n) for p in pathlib.Path(root).rglob("*") if p.is_file()
+                      for n, line in enumerate(p.read_text(errors="replace").splitlines(), 1)
+                      if pattern.search(line)]
+          with tempfile.TemporaryDirectory() as d:  # positive control
+              pathlib.Path(d, "planted.json").write_text('{"k": "' + prefix + "Z" * 24 + '"}')
+              if not found(d):
+                  sys.exit("positive control failed: the search did not see a planted key")
+          hits = found(sys.argv[1])
+          # The exact key, read while its file still exists, so a key of any shape is caught.
+          key_file = pathlib.Path(sys.argv[2])
+          key = key_file.read_text() if key_file.is_file() else ""
+          exact = [str(p) for p in pathlib.Path(sys.argv[1]).rglob("*")
+                   if key and p.is_file() and key in p.read_text(errors="replace")]
+          print(f"kept files searched; positive control found the planted key; key-shaped strings: {len(hits)}; "
+                f"exact key {'searched' if key else 'not read, so not searched'}: {len(exact)}")
+          if hits or exact:
+              sys.exit(f"the key or a key-shaped string is in a kept file: {exact[:5]} {hits[:5]} (file, line)")
+          PY
+
+      - name: Remove the key file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/test-customer.key"
+
+      - name: Keep the proof
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-check-proof
+          path: ${{ runner.temp }}/proof
+          if-no-files-found: error
+
+  # AC5's hook half, proved from the hook's own output with no claude process and no
+  # model (Amendment 2026-12-19b): the candidate's combined hook journey, run against
+  # the omninode-claude customer bundle the candidate pins. Without the bundle and
+  # ONEX_E2E_REQUIRE_COMPLETE=1 this journey skips, and CI's Release Proof job reads
+  # the skip as a pass (omnimarket#8227: 2 passed, 88 skipped).
+  hook-journey:
+    name: Candidate's prompt hook hands work back to Claude
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    steps:
+      - name: Check out the candidate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.inputs.ref }}
+          path: candidate
+          persist-credentials: false
+
+      - name: Check out the sibling repositories and the customer bundle the candidate pins
+        run: |
+          set -euo pipefail
+          tag_for() {  # the git tag uv.lock records for a package, as ci.yml reads it
+            awk -v p="$1" '$0=="name = \""p"\""{f=1;next} f&&/^version = /{v=$3;gsub(/"/,"",v);next} f&&/^source = /{t="";if(match($0,/[?&]tag=[^&#"]+/))t=substr($0,RSTART+5,RLENGTH-5);if(t=="")t="v" v;print t;exit}' candidate/uv.lock
+          }
+          git clone -q --depth=1 --branch "$(tag_for omnibase-core)" "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY_OWNER}/omnibase_core.git" omnibase_core
+          git clone -q --depth=1 --branch "$(tag_for omninode-memory)" "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY_OWNER}/omnimemory.git" omnimemory
+          bundle="$(python3 - <<'PY'
+          import re, tomllib
+          deps = tomllib.load(open("candidate/packages/omninode-onex/pyproject.toml", "rb"))["project"]["dependencies"]
+          pins = [m.group(1) for d in deps if (m := re.fullmatch(r"omninode-claude==([0-9][^;\s]*)", d.strip()))]
+          if len(pins) != 1:
+              raise SystemExit(f"expected one exact omninode-claude pin, found {pins}")
+          print(pins[0])
+          PY
+          )"
+          echo "customer bundle: omninode-claude $bundle"
+          git clone -q --depth=1 --branch "v$bundle" "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY_OWNER}/omniclaude.git" omniclaude
+          test -f omniclaude/scripts/install-delegation.sh
+
+      - uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a
+        with:
+          version: ${{ env.UV_VERSION }}
+
+      - name: Install the candidate's test environment
+        working-directory: candidate
+        run: uv sync --locked --python 3.12
+
+      - name: Run the hook journey with nothing allowed to skip
+        working-directory: candidate
+        env:
+          ONEX_E2E_REQUIRE_COMPLETE: "1"
+          ONEX_COMBINED_HOOK_SOURCE: ${{ github.workspace }}/omniclaude
+        run: |
+          set -euo pipefail
+          uv run pytest tests/e2e/test_combined_hook_journey.py \
+            -rs -v --tb=short --no-cov -p no:randomly -n 0 \
+            --junitxml="$RUNNER_TEMP/hook-journey.xml"
+          python3 - "$RUNNER_TEMP/hook-journey.xml" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          suite = ET.parse(sys.argv[1]).getroot()
+          suite = suite if suite.tag == "testsuite" else suite.find("testsuite")
+          tests, skipped = int(suite.get("tests", 0)), int(suite.get("skipped", 0))
+          print(f"hook journey: {tests} run, {skipped} skipped")
+          if tests == 0 or skipped:
+              sys.exit("the hook journey must run every test and skip none")
+          PY
+
+      - name: Keep the journey result
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-check-hook-journey
+          path: ${{ runner.temp }}/hook-journey.xml
+          if-no-files-found: error
+
+  # AC10: the key is never in a log. GitHub masks the exact value once the read step
+  # prints ::add-mask::, so a verbatim leak shows as *** and that masking is the
+  # control for it. This job reads the finished logs of the two jobs above back
+  # through the API and fails on any key-shaped string the mask did not cover (a
+  # value printed before the mask, or one changed on the way). It has only
+  # actions: read, so it can never assume the role.
+  key-log-check:
+    name: No key in any log of this run
+    needs: [release-check, hook-journey]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+    steps:
+      - name: Read this run's finished logs and search them for a key
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/logs"
+          gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" \
+            --jq '.jobs[] | select(.status == "completed") | .id' > "$RUNNER_TEMP/job-ids"
+          test -s "$RUNNER_TEMP/job-ids"
+          while read -r id; do
+            gh api --allow-escape-sequences "repos/$REPO/actions/jobs/$id/logs" > "$RUNNER_TEMP/logs/$id.log"
+          done < "$RUNNER_TEMP/job-ids"
+          python3 - "$RUNNER_TEMP/logs" <<'PY'
+          import pathlib, re, sys, tempfile
+          prefix = "onxk" + "_"  # built at run time so this file never holds it whole
+          pattern = re.compile(re.escape(prefix) + r"[A-Za-z0-9_-]{8,}")
+          def found(root):
+              return [(p.name, n) for p in sorted(pathlib.Path(root).glob("*.log"))
+                      for n, line in enumerate(p.read_text(errors="replace").splitlines(), 1)
+                      if pattern.search(line)]
+          logs = sorted(pathlib.Path(sys.argv[1]).glob("*.log"))
+          if len(logs) < 2:
+              sys.exit(f"expected the logs of both jobs, read {len(logs)}")
+          # positive control: one real log with a planted key must be found
+          with tempfile.TemporaryDirectory() as d:
+              pathlib.Path(d, "control.log").write_text(
+                  logs[0].read_text(errors="replace") + "\n" + prefix + "Z" * 24 + "\n")
+              if not found(d):
+                  sys.exit("positive control failed: the search did not see a planted key")
+          hits = found(sys.argv[1])
+          print(f"read {len(logs)} job logs; positive control found the planted key; key-shaped strings: {len(hits)}")
+          if hits:
+              sys.exit(f"a key-shaped string is in the logs at {hits[:5]} (job log, line): rotate the key")
+          PY

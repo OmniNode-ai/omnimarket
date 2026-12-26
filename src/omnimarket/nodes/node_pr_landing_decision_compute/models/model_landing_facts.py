@@ -236,9 +236,11 @@ class ModelLandingPrFacts(BaseModel):
     merge_queue: bool = Field(
         default=False,
         description=(
-            "The PR's base lands through a GitHub merge queue, which builds each "
-            "entry on the latest base: a behind head is queued as it is, never "
-            "updated first unless it is red (OMN-19998)."
+            "The PR's base lands through a GitHub merge queue (a repository fact, "
+            "whether or not this PR is queued now), which builds each entry on the "
+            "latest base: a behind head is queued as it is and the branch is never "
+            "updated; only a conflict or the head's own red is worked (OMN-19998, "
+            "OMN-20497)."
         ),
     )
     suspensions: tuple[EnumLandingSuspension, ...] = ()

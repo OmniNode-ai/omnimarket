@@ -35,6 +35,9 @@ pytestmark = pytest.mark.e2e
 __all__ = ["machine", "model", "pytestmark"]
 
 OWN, THEIRS = "own-model", "their-model"
+#: What the line above the button of /privacy says once the page has read the rule. The
+#: button is drawn before that, without the keys: Enter pressed then is lost.
+OFF, ON = "You can keep every task on models", "Only my models is on"
 
 
 def _tasks(own: _Model) -> int:
@@ -64,7 +67,8 @@ def _add_provider(machine: _Machine, one: _Model) -> None:
 
 
 def _switch(machine: _Machine, before: str, after: str) -> None:
-    """Open the onex TUI, press the button of /privacy, and leave."""
+    """Open the onex TUI, press the button of /privacy, and leave. ``before`` is what the
+    page says when its button takes the key."""
     terminal = OnexTerminal(machine)
     try:
         terminal.wait("ctrl+c quit")
@@ -92,7 +96,7 @@ def test_ac220_after_the_switch_no_provider_gets_a_task(
     )
 
     theirs.asked.clear()
-    _switch(machine, "Use only my models", "Allow cloud models again")
+    _switch(machine, OFF, "Allow cloud models again")
     code, document, _ = machine.delegate()
     assert code == 0
     assert document["result"]["model_name"] == OWN
@@ -107,8 +111,8 @@ def test_ac220_pressed_again_the_switch_lets_the_provider_back(
     own, theirs = model(OWN), model(THEIRS)
     machine.add(own)
     _add_provider(machine, theirs)
-    _switch(machine, "Use only my models", "Allow cloud models again")
-    _switch(machine, "Allow cloud models again", "Use only my models")
+    _switch(machine, OFF, "Allow cloud models again")
+    _switch(machine, ON, "Use only my models")
     code, _, _ = machine.delegate()
     assert (code, len(theirs.asked), _tasks(own)) == (0, 1, 0)
 
@@ -119,7 +123,7 @@ def test_ac220_without_an_own_model_the_task_is_refused(
     """Y6."""
     theirs = model(THEIRS)
     _add_provider(machine, theirs)
-    _switch(machine, "Use only my models", "you have no model of your own")
+    _switch(machine, OFF, "you have no model of your own")
     code, document, _ = machine.delegate()
     assert code != 0
     assert "MODEL_SCOPE_LEAVES_NO_MODEL" in str(document)

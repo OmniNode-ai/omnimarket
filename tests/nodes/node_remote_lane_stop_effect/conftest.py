@@ -11,6 +11,11 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.nodes.node_remote_lane_stop_effect.protocols import (
+    local_remote_lane_stop_adapters,
+)
+from tests.helpers.file_rows_reader import FileRowsReader
+
 LANE = "fake-lane-1"
 RUN_ID = "rlane-fake-lane-1-aaa111"
 CLAIM_TS = "2026-11-02T10:00:00Z"
@@ -46,6 +51,16 @@ LEDGER_TOOL = textwrap.dedent(
     print(ts)
     """
 )
+
+
+@pytest.fixture(autouse=True)
+def database_rows(ledger: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The work-ledger reader answers from the fixture rows the fake ledger tool appends to."""
+    monkeypatch.setattr(
+        local_remote_lane_stop_adapters,
+        "read_ledger_rows_range_via_node",
+        FileRowsReader(ledger),
+    )
 
 
 @pytest.fixture

@@ -1,0 +1,222 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""A give-back names its failed checks, and a timeout names its time limit."""
+
+import logging
+from uuid import UUID
+
+import pytest
+from omnibase_core.models.delegation.wire import (
+    ModelQualityGateInput,
+    ModelQualityGateIntent,
+)
+
+from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection import (
+    ModelDelegateSkillTerminalProjection,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_quality_gate_intent import (
+    HandlerQualityGateIntent,
+)
+from omnimarket.nodes.node_work_ledger_delegation_mirror import (
+    HandlerWorkLedgerDelegationMirror,
+)
+
+pytestmark = pytest.mark.unit
+
+RUN = UUID("6dd0aa7a-a16e-497c-9e35-83a46cda6404")
+ANSWER = "I cannot help with that request. SECRET-ANSWER-TEXT"
+
+
+def _cells(**fields: object) -> list[str]:
+    terminal = ModelDelegateSkillTerminalProjection.from_payload(
+        {"correlation_id": RUN, "task_type": "document", **fields}
+    )
+    return HandlerWorkLedgerDelegationMirror().handle(terminal).rows.split(" | ")
+
+
+def _evaluation(rule: str, *, passed: bool) -> dict[str, object]:
+    return {
+        "rule": rule,
+        "enforcement": "blocking",
+        "passed": passed,
+        "detail": None if passed else f"REFUSAL: {ANSWER}",
+    }
+
+
+def _attempt(**gate: object) -> dict[str, object]:
+    return {
+        "tier": "local",
+        "backend_id": "local",
+        "model_id": "lab-model",
+        "quality_gate_passed": False,
+        "gate_record": {
+            "record_key": f"{RUN}:0",
+            "correlation_id": str(RUN),
+            "attempt_index": 0,
+            "task_type": "document",
+            "passed": False,
+            "fail_category": "fail_heuristic",
+            "quality_score": 0.0,
+            "deciding_rule": "heuristic_veto",
+            **gate,
+        },
+    }
+
+
+def test_mirror_names_failed_checks_from_rule_evaluations() -> None:
+    cells = _cells(
+        status="failed",
+        terminal_failure_cause="returned_to_caller",
+        rule_evaluations=[
+            _evaluation("accurate", passed=False),
+            _evaluation("concise", passed=True),
+            _evaluation("no_refusal", passed=False),
+        ],
+    )
+    assert "failed_checks=accurate,no_refusal" in cells
+    assert "SECRET" not in " | ".join(cells)
+
+
+def test_mirror_names_failed_checks_from_the_last_refused_attempt() -> None:
+    cells = _cells(
+        status="failed",
+        terminal_failure_cause="returned_to_caller",
+        attempts=[_attempt(checks_failed=["accurate"])],
+    )
+    assert "failed_checks=accurate" in cells
+
+
+def test_mirror_names_failed_checks_by_reason_category_only() -> None:
+    cells = _cells(
+        status="failed",
+        quality_gates_failed=[
+            f"REFUSAL: detected refusal phrases: {ANSWER}",
+            f"MALFORMED: {ANSWER}",
+            f"free text {ANSWER}",
+        ],
+    )
+    assert "failed_checks=REFUSAL,MALFORMED" in cells
+    assert "SECRET" not in " | ".join(cells)
+
+
+def test_mirror_names_failed_checks_omits_a_rule_that_is_not_a_name() -> None:
+    cells = _cells(
+        status="failed",
+        rule_evaluations=[_evaluation(f"must say {ANSWER}", passed=False)],
+    )
+    assert not any(cell.startswith("failed_checks=") for cell in cells)
+    assert "SECRET" not in " | ".join(cells)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"status": "failed"},
+        {"status": "timeout"},
+        {
+            "status": "completed",
+            "quality_gate_passed": True,
+            "rule_evaluations": [_evaluation("concise", passed=False)],
+        },
+    ],
+)
+def test_mirror_names_failed_checks_leaves_a_record_without_names_alone(
+    fields: dict[str, object],
+) -> None:
+    cells = _cells(**fields)
+    assert not any(
+        cell.startswith(("failed_checks=", "time_limit_seconds=")) for cell in cells
+    )
+
+
+def test_mirror_names_failed_checks_and_the_time_limit_on_a_timeout() -> None:
+    cells = _cells(
+        status="timeout",
+        budget_evidence={
+            "requested_timeout_seconds": 180,
+            "task_class_timeout_ceiling_seconds": 240,
+            "execution_timeout_seconds": 180,
+            "terminal_delivery_margin_seconds": 30,
+            "ceiling_source": "packaged",
+        },
+    )
+    assert "time_limit_seconds=180" in cells
+
+
+def _timed_out_attempt(limit: str) -> dict[str, object]:
+    return {
+        "tier": "local",
+        "backend_id": "local",
+        "model_id": "lab-model",
+        "quality_gate_passed": False,
+        "failure_class": "timeout",
+        "error_message": "Inference call exceeded its total deadline: provider call "
+        f"timed out after 180.001s against a resolved timeout of {limit} {ANSWER}",
+    }
+
+
+BUDGET = {
+    "requested_timeout_seconds": None,
+    "task_class_timeout_ceiling_seconds": 540,
+    "execution_timeout_seconds": 540,
+    "terminal_delivery_margin_seconds": 60,
+    "ceiling_source": "packaged",
+}
+
+
+@pytest.mark.parametrize("cause", ["timeout", None])
+def test_mirror_names_the_provider_limit_of_a_run_that_failed_on_it(
+    cause: str | None,
+) -> None:
+    cells = _cells(
+        status="failed",
+        terminal_failure_cause=cause,
+        attempts=[_timed_out_attempt("180.000s")],
+        budget_evidence=BUDGET,
+    )
+    assert "reason=timeout" in cells
+    assert "provider_time_limit_seconds=180" in cells
+    # The request limit did not end this run, so it is not named as its limit.
+    assert not any(cell.startswith("time_limit_seconds=") for cell in cells)
+    assert "SECRET" not in " | ".join(cells)
+
+
+def test_mirror_names_the_request_limit_of_a_failed_timeout_without_a_provider_limit() -> (
+    None
+):
+    cells = _cells(
+        status="failed", terminal_failure_cause="timeout", budget_evidence=BUDGET
+    )
+    assert "time_limit_seconds=540" in cells
+
+
+def test_mirror_names_no_limit_on_a_failure_that_is_not_a_timeout() -> None:
+    cells = _cells(
+        status="failed",
+        terminal_failure_cause="returned_to_caller",
+        attempts=[_timed_out_attempt("180.000s")],
+        budget_evidence=BUDGET,
+    )
+    assert not any("time_limit_seconds=" in cell for cell in cells)
+
+
+def test_mirror_names_failed_checks_in_the_gate_log_line(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    intent = ModelQualityGateIntent(
+        payload=ModelQualityGateInput(
+            correlation_id=RUN, task_type="research", llm_response_content=ANSWER
+        )
+    )
+    with caplog.at_level(logging.INFO):
+        result = HandlerQualityGateIntent().handle(intent)
+    line = next(
+        record.getMessage()
+        for record in caplog.records
+        if "HandlerQualityGateIntent resolved" in record.getMessage()
+    )
+    assert result.passed is False
+    assert f"fail_category={result.fail_category}" in line
+    assert "failed_checks=" in line
+    assert "failed_checks=-" not in line
+    assert "SECRET" not in line

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import functools
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
@@ -82,6 +83,7 @@ class _Inventory:
     contract_names: dict[str, str | None]
 
 
+@functools.cache
 def _real_inventory() -> _Inventory:
     node_dirs = frozenset(
         item.name
@@ -103,6 +105,12 @@ def _real_inventory() -> _Inventory:
         name = raw.get("name") if isinstance(raw, dict) else None
         contract_names[node] = str(name) if name is not None else ""
     return _Inventory(node_dirs, entry_points, contract_names)
+
+
+@functools.cache
+def _real_report() -> dict[str, Any]:
+    """The dogfood report over the real tree."""
+    return build_report()
 
 
 def _inventory_violations(inventory: _Inventory) -> list[str]:
@@ -278,6 +286,7 @@ def test_market_node_inventory_fails_on_a_missing_or_extra_node(
     assert _inventory_violations(mutate(_real_inventory())) != []
 
 
+@functools.cache
 def _real_contracts() -> dict[str, dict[str, Any]]:
     """Contract of every node that has an onex.nodes entry point."""
     entries = _real_inventory().entry_points
@@ -384,7 +393,7 @@ def test_migration_only_dir_fails_once_it_gains_a_contract(
 
 
 def test_market_node_runtime_dogfood_inventory_classifies_all_entry_points() -> None:
-    report = build_report()
+    report = _real_report()
     summary = report["summary"]
 
     # OMN-17427: the node and entry-point totals are derived, never pinned.
@@ -438,7 +447,7 @@ def test_market_node_runtime_dogfood_inventory_classifies_all_entry_points() -> 
 
 
 def test_market_node_runtime_dogfood_proves_nested_contract_shapes() -> None:
-    report = build_report()
+    report = _real_report()
     routable = {item["node_name"]: item for item in report["routable"]}
 
     assert (
@@ -517,7 +526,7 @@ def test_market_node_runtime_dogfood_proves_nested_contract_shapes() -> None:
 
 
 def test_market_node_runtime_dogfood_proves_canonical_handler_repairs() -> None:
-    report = build_report()
+    report = _real_report()
     routable = {item["node_name"]: item for item in report["routable"]}
 
     assert (
@@ -535,7 +544,7 @@ def test_market_node_runtime_dogfood_proves_canonical_handler_repairs() -> None:
 
 
 def test_market_node_runtime_dogfood_audits_former_non_addressable_nodes() -> None:
-    report = build_report()
+    report = _real_report()
     routable = {item["node_name"]: item for item in report["routable"]}
     skipped = {item["node_name"]: item for item in report["skipped"]}
     failures = {item["node_name"]: item for item in report["failures"]}
@@ -761,3 +770,25 @@ def test_http_mounted_node_entry_points_are_registered() -> None:
         "never discovers their contract and never mounts them (OMN-22341): "
         + ", ".join(offenders)
     )
+
+
+def test_real_tree_is_read_once_per_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real tree does not change during a run, so it is parsed once.
+
+    Re-parsing every contract in each test took this file past the 300 s
+    per-check budget of repo-evidence / dod-verify (OMN-27909).
+    """
+    first = (_real_inventory(), _real_contracts(), _real_report())
+
+    def _refuse(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("a contract of the real tree was parsed again")
+
+    monkeypatch.setattr(yaml, "safe_load", _refuse)
+
+    assert (_real_inventory(), _real_contracts(), _real_report()) == first
+
+
+def test_client_install_resolve_node_is_registered() -> None:
+    node = "node_client_install_resolve_effect"
+    assert _real_inventory().entry_points.get(node) == f"omnimarket.nodes.{node}"
+    assert node in {item["node_name"] for item in _real_report()["local_invokable"]}

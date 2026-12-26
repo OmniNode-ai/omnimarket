@@ -25,8 +25,10 @@ A ``-`` beside the task asks for the text that is piped in (AC208).
 
 from __future__ import annotations
 
+import os
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Final
 
 import click
@@ -282,6 +284,26 @@ def _say_too_long(args: Sequence[str]) -> None:
         click.echo(piped_text.TOO_LONG, err=True)
 
 
+def _keep_run_here(args: Sequence[str]) -> None:
+    """Keep a ``delegate`` run in this process when another one could not serve it.
+
+    Only a script that asks for the machine output, and gave this run nothing else,
+    leaves it to ``delegate`` to move the run (OMN-20288).
+    """
+    if args[:1] != ["delegate"]:
+        return
+    from omnimarket.handlers import piped_text, run_progress, task_context
+
+    if (
+        run_progress.heard()
+        or task_context.given()
+        or not piped_text.READ_BY_A_PROGRAM & set(args)
+    ):
+        from omnimarket.handlers.delegate_in_this_process import keep_run_here
+
+        keep_run_here()
+
+
 def hand_over(args: list[str]) -> None:
     """Run omnibase_core's cli with ``args`` as the command line."""
     _core_cli().main(args=args, prog_name="onex")
@@ -295,7 +317,23 @@ def main(argv: Sequence[str] | None = None) -> None:
     except EnvironmentFlagError as exc:
         click.echo(str(exc), err=True)
         sys.exit(2)
-    a_task = _runs_a_task(args)
+    if not _runs_a_task(args):
+        _run(args, a_task=False)
+        return
+    from omnimarket.handlers.tool_environment_swap import hold_while_it_runs
+
+    with hold_while_it_runs(Path(sys.prefix)) as same:
+        if (
+            not same and argv is None
+        ):  # an update came first: once more, with the new onex
+            from omnimarket.handlers.onex_launcher import onex_argv
+
+            onex = onex_argv()
+            os.execv(onex[0], [*onex, *sys.argv[1:]])
+        _run(args, a_task=True)
+
+
+def _run(args: list[str], *, a_task: bool) -> None:
     if a_task:
         from omnimarket.handlers import task_context
 
@@ -328,6 +366,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         sys.exit(refused.exit_code)
     except KeyboardInterrupt:  # while it waited for the piped text
         sys.exit(130)
+    if a_task:
+        _keep_run_here(args)
     try:
         hand_over(args)
     except SystemExit as ended:

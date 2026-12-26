@@ -11,7 +11,15 @@ from enum import StrEnum
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.models.closer_guard_facts import ModelCloserVerdictCounts
+from omnimarket.models.closer_run_verdict import (
+    ModelCloserRunVerdictRequest,
+    ModelCloserRunVerdictResult,
+)
 from omnimarket.models.criterion_reading import ModelCriterionReading
+from omnimarket.models.criterion_reading.model_recorded_check_run import (
+    UNBOUND_LABEL,
+    ModelRecordedRunAnswer,
+)
 
 
 class EnumCheckStatus(StrEnum):
@@ -100,6 +108,18 @@ class ModelChangeContainment(BaseModel):
     contained: bool | None
 
 
+class ModelMergedState(BaseModel):
+    """Whether one revision is merged: on the base branch, or with the tree of a merged change; None when unread."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    repository: str
+    revision: str
+    merged: bool | None
+    # The commit on the base branch that holds the revision's files: itself, or the merged change with its tree.
+    commit: str | None = None
+
+
 class ModelReadingOwed(BaseModel):
     """One requirement that only a lab reading stands between and its ticket."""
 
@@ -168,6 +188,26 @@ class ModelCheckResult(BaseModel):
     repositories: tuple[str, ...] = Field(
         default=(), description="Repository names the check ran in."
     )
+    contract_revision: tuple[str, str] | None = Field(
+        default=None,
+        description="Repository and full commit the lab commands were read at; None when dod_verify named none.",
+    )
+    lab_commands: tuple[str, ...] = Field(
+        default=(),
+        description="The check's lab commands as the contract states them; dod_verify started none of them.",
+    )
+    record_labels: tuple[str, ...] = Field(
+        default=(),
+        description="The labels the contract's lab check names, drafts included: the labels its recorded runs carry.",
+    )
+
+    @property
+    def lab_labels(self) -> tuple[str, ...]:
+        """The labels a recorded run of this check is looked up under.
+
+        ``binds`` leaves a draft binding out, so it proves no criterion; the recorder still labels its run with it.
+        """
+        return self.record_labels or self.binds or (UNBOUND_LABEL,)
 
 
 class ModelTicketEvidence(BaseModel):
@@ -234,6 +274,10 @@ class ModelTicketEvidence(BaseModel):
         description="The ticket's merged changes; None when they could not be listed.",
     )
     containments: tuple[ModelChangeContainment, ...] = ()
+    recorded_runs: tuple[ModelRecordedRunAnswer, ...] = Field(
+        default=(),
+        description="One answer per lab check and label, from the recorded runs.",
+    )
 
 
 class EnumCloserRefusal(StrEnum):
@@ -365,6 +409,27 @@ class ModelSprintCloserRunResult(BaseModel):
     readings_owed: tuple[ModelReadingOwed, ...] = Field(
         default=(),
         description="Every requirement of a ticket that nothing but lab readings stops, sorted.",
+    )
+    run_verdict: ModelCloserRunVerdictResult | None = Field(
+        default=None,
+        description="node_closer_run_verdict_compute's answer on the run; None when the run did not ask.",
+    )
+
+
+def run_verdict_request_of(
+    listed: Iterable[str],
+    outcomes: Iterable[ModelTicketOutcome],
+    not_reached: Iterable[str],
+) -> ModelCloserRunVerdictRequest:
+    """One run's facts for the verdict node: a ticket that could not be read or decided is in ``errors``,
+    whether its activity used all its attempts (``error``) or ended on an unanswered read (``unread_reason``)."""
+    errors: dict[str, str] = {}
+    for outcome in outcomes:
+        text = outcome.error if outcome.error is not None else outcome.unread_reason
+        if text is not None:
+            errors[outcome.ticket_id] = text
+    return ModelCloserRunVerdictRequest(
+        listed=list(listed), errors=errors, not_reached=list(not_reached)
     )
 
 

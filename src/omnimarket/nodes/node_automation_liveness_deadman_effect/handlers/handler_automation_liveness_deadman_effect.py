@@ -213,9 +213,7 @@ class HandlerAutomationLivenessDeadmanEffect:
             return self._appender_override
         if request.ledger_path is None or request.ledger_append_command is None:
             return UnwiredLedgerAppender()
-        return LedgerCommandAppender(
-            request.ledger_path, tuple(request.ledger_append_command)
-        )
+        return LedgerCommandAppender(tuple(request.ledger_append_command))
 
 
 __all__ = ["HandlerAutomationLivenessDeadmanEffect", "run_selftest"]

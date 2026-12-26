@@ -3,7 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-19215"
 title: "A local quality rejection no longer hops to a sibling serving the same model id"
 summary: "The local delegation dispatch port keeps every quality-rejected model id for the dispatch and excludes them from both quality and transport sibling selection. An initial transport failure still permits a same-model fallback."
-delivers: ["AC5"]
+delivers: ["AC6"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -31,6 +31,12 @@ requirements:
       - id: "AC5"
         statement: |-
           AC5: isolated: a server the load snapshot reads as not answering is not selected by order while another eligible one can be read, and an oMLX server's active and waiting counts are read from its status form -- falsifier: uv run pytest tests/unit/routing/test_load_aware_local_pick_omn26534.py -k "unanswering or omlx" -q in omnimarket
+  - id: "req-idle-second-server"
+    statement: "A backend placed as a fallback takes a first choice while its rung has runs in flight and it reads idle."
+    acceptance:
+      - id: "AC6"
+        statement: |-
+          AC6: isolated: routing gives an idle second server of the same model the next run when the first one has runs in flight -- falsifier: uv run pytest tests/nodes/node_delegation_routing_reducer fails at the merge base and passes on the change.
 evidence_requirements:
   - kind: "tests"
     description: "AC1 regression. The same-model sibling cases pass at the head."
@@ -87,4 +93,20 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19215 --kind test -- uv run --frozen pytest tests/unit/routing/test_load_aware_local_pick_omn26534.py -q --no-cov
+        cwd: .
+  - id: "dod-omn19215-ac6-idle-second-server"
+    description: "The routing reducer gives an idle fallback server the run while its rung is busy, and keeps the rung otherwise."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_delegation_routing_reducer/test_idle_second_server_omn19215.py -q"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC6"]
+  - id: "dod-omn19215-ac6-integration-proof"
+    description: "The idle second server tests run on a lab host at the pushed head; the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19215 --kind test -- uv run --frozen pytest tests/nodes/node_delegation_routing_reducer/test_idle_second_server_omn19215.py -q --no-cov
         cwd: .

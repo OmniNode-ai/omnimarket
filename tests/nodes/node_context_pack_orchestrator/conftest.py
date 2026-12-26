@@ -127,9 +127,15 @@ class FixtureSource:
         self.requests.append(request)
         if self.status is EnumContextSourceStatus.RESOLVED:
             return ModelContextSourceResult(
-                status=self.status, entries=(entry(self.factor, self.text),)
+                status=self.status,
+                entries=(entry(self.factor, self.text),),
+                has_more=False,
+                entry_counts={},
+                leg_timings_ms={},
             )
-        return ModelContextSourceResult(status=self.status)
+        return ModelContextSourceResult(
+            status=self.status, has_more=False, entry_counts={}, leg_timings_ms={}
+        )
 
 
 def sources(

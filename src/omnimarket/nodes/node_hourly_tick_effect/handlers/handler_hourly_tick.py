@@ -17,6 +17,9 @@ from omnimarket.handlers.ledger_rows_via_node import (
     read_ledger_rows_via_node,
     window_hours_covering,
 )
+from omnimarket.nodes.node_hourly_tick_effect.handlers.comment_precheck import (
+    read_new_comments,
+)
 from omnimarket.nodes.node_hourly_tick_effect.handlers.ledger_tick_store import (
     STORE_LOOKBACK_HOURS,
     LedgerTickStore,
@@ -25,6 +28,7 @@ from omnimarket.nodes.node_hourly_tick_effect.handlers.ledger_tick_store import 
 from omnimarket.nodes.node_hourly_tick_effect.models.model_hourly_tick import (
     ModelHourlyTickRequest,
     ModelHourlyTickResult,
+    ModelNewComments,
     ModelPreparedTick,
     ModelSweepRequest,
     ModelSweepResult,
@@ -41,6 +45,7 @@ HELD_CLASS_ORDER = (
 )
 LEDGER_READER = "hourly-tick"
 LedgerRowsRead = Callable[[str, int], Sequence[str]]
+NewCommentsRead = Callable[[str, Path], ModelNewComments]
 TS = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 FIRE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
@@ -274,6 +279,8 @@ def write_pointer(path: Path, value: str) -> str:
 class HandlerHourlyTick:
     """Definition-B effect core, dispatched by the shared runtime adapter.
 
+    prepare first reads the new comments through the ticketing node and asks for no
+    sweep when none lacks the actor line (OMN-28386).
     prepare writes the checkpoint before returning the sweep input; record consumes
     that exact state and the sweep return, writing the completion and atomic fire
     result. The sweep pointer moves only when the window was read: a skipped sweep
@@ -282,8 +289,13 @@ class HandlerHourlyTick:
     The unconverted sweep is invoked by the host caller.
     """
 
-    def __init__(self, read_rows: LedgerRowsRead | None = None) -> None:
+    def __init__(
+        self,
+        read_rows: LedgerRowsRead | None = None,
+        read_comments: NewCommentsRead | None = None,
+    ) -> None:
         self.read_rows = read_rows
+        self.read_comments = read_comments
 
     async def handle(self, request: ModelHourlyTickRequest) -> ModelHourlyTickResult:
         env_root = os.environ.get("OMNI_HOME")
@@ -327,6 +339,17 @@ class HandlerHourlyTick:
             raise ValueError("hourly-tick: record requires prepared state")
         facts = request.facts or facts_from_tail(state.tail, request.tail_lines)
         skipped = request.skip_sweep or request.dry_run
+        sweep_result = request.sweep
+        new_comments = None
+        if request.operation == "prepare" and not skipped:
+            # OMN-28386: read before any write, so a failed read leaves the hour unread.
+            read = self.read_comments or read_new_comments
+            new_comments = read(state.sweep_since, root)
+            if new_comments.nothing_to_act_on:
+                skipped = True
+                sweep_result = ModelSweepResult(
+                    collected=new_comments.total, needing=0, accepted=0, held=0
+                )
         if request.operation == "prepare" and not request.dry_run:
             if store is not None:
                 line = checkpoint_line(state)
@@ -363,10 +386,10 @@ class HandlerHourlyTick:
         )
         done = ""
         phase: Literal["prepared", "completed", "degraded"] = "prepared"
-        outcome = tick_outcome(request.sweep)
+        outcome = tick_outcome(sweep_result)
         if request.operation == "record" or skipped:
             done = completion_line(
-                state, request.sweep, request.run_id or request.fire_id
+                state, sweep_result, request.run_id or request.fire_id
             )
             phase = "degraded" if outcome["phase"] == "degraded" else "completed"
             if not request.dry_run:
@@ -399,7 +422,7 @@ class HandlerHourlyTick:
                     temporary = path.with_suffix(".json.tmp")
                     temporary.write_text(
                         json.dumps(
-                            result_payload(request.fire_id, request.sweep),
+                            result_payload(request.fire_id, sweep_result),
                             separators=(",", ":"),
                         )
                         + "\n"
@@ -423,7 +446,8 @@ class HandlerHourlyTick:
             dry_run=request.dry_run,
             sweep_skipped=skipped,
             sweep_request=sweep_request,
-            sweep=request.sweep,
+            new_comments=new_comments,
+            sweep=sweep_result,
             phase=phase,
             degraded=phase == "degraded",
             held_class=outcome["class"],

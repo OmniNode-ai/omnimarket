@@ -1,0 +1,88 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Jarvis Turn Capture Effect (OMN-28252)
+name: node_jarvis_turn_capture_effect
+contract_name: node_jarvis_turn_capture_effect
+node_name: node_jarvis_turn_capture_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  Runs on the machine that hosts an OpenJarvis agent. One pass reads the turns added to its traces database
+  since the kept position and publishes each with prompt, reply, tool calls and model. The position moves
+  only after the broker acknowledges a turn, so a refused publish is retried by the next pass. The event id is
+  the hash of the trace id, so a turn sent again after a crash between acknowledgement and write keeps its id.
+  Content is published as stored, unredacted.
+
+handler:
+  module: omnimarket.nodes.node_jarvis_turn_capture_effect.handlers.handler_jarvis_turn_capture
+  class: HandlerJarvisTurnCapture
+  input_model: omnimarket.nodes.node_jarvis_turn_capture_effect.models.model_jarvis_turn_capture.ModelJarvisTurnCaptureRequest
+
+# The handler takes its publisher as a constructor parameter, which boot-time auto-wiring cannot supply, so the
+# node declares no handler_routing: its own command constructs the handler.
+in_process_handlers:
+  jarvis_turn_capture:
+    handler:
+      module: "omnimarket.nodes.node_jarvis_turn_capture_effect.handlers.handler_jarvis_turn_capture"
+      class: "HandlerJarvisTurnCapture"
+
+descriptor:
+  node_archetype: effect
+  runtime_profiles: [effects]
+  purity: impure
+  idempotent: true
+  side_effects: [file-read, file-write, bus-publish]
+  timeout_ms: 120000
+
+input_model:
+  name: ModelJarvisTurnCaptureRequest
+  module: omnimarket.nodes.node_jarvis_turn_capture_effect.models.model_jarvis_turn_capture
+  description: One pass; every unset field takes the config default below.
+output_model:
+  name: ModelJarvisTurnCaptureResult
+  module: omnimarket.nodes.node_jarvis_turn_capture_effect.models.model_jarvis_turn_capture
+  description: The pass status and the turn and event ids published.
+
+config:
+  database_path: "~/.openjarvis/traces.db"
+  position_path: "~/.onex_state/jarvis_turn_capture/position.json"
+  max_turns_per_run: 100
+
+runtime_dispatch:
+  external_trigger: A person or a host schedule runs the node's own command on the agent machine; nothing on the bus starts it.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_jarvis_turn_capture_effect.runtime_jarvis_turn_capture
+    owner: OmniNode Platform Team
+
+# Published on the broker this node's deployment overlay declares in its `event_bus`, through the shared
+# declared-broker publisher. The payload model is omnimarket.models.agent_turn, shared by agent turn captures.
+event_bus:
+  subscribe_topics: []
+  publish_topics:
+    - onex.evt.omnimarket.agent-turn-captured.v1
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.agent-turn-captured.v1
+
+# The runtime principal holds the topic grants. A per-host agent login's grant is declared by the broker
+# permission work of the agent message bus, not here.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.agent-turn-captured.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.agent-turn-captured.v1, operation: DESCRIBE}
+
+lab_proof_surface:
+  runs_by: command
+  reason: "The agent machine runs one capture pass by command; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, over a database built from the recorded OpenJarvis schema"
+    host_classes: [lab]
+
+metadata:
+  ticket: OMN-28252
+  transport_type: kafka

@@ -10,6 +10,8 @@ description: >
   Prepare an hourly checkpoint and rotate the Linear sweep pointer, then record the
   sweep result and the fire result channel. Read-only on Linear and Slack. Posting
   needs per-message operator approval. The host caller invokes the single sweep implementation.
+  prepare first lists the new comments through the ticketing node and asks for no sweep when
+  none lacks the actor line (OMN-28386).
 input_model:
   module: omnimarket.nodes.node_hourly_tick_effect.models.model_hourly_tick
   name: ModelHourlyTickRequest
@@ -40,7 +42,7 @@ descriptor:
   node_archetype: effect
   purity: effectful
   idempotent: false
-  side_effects: [checkpoint append, sweep pointer rotation, prepared snapshot write, fire result write]
+  side_effects: [comment listing through the ticket command, checkpoint append, sweep pointer rotation, prepared snapshot write, fire result write]
 env_dependencies:
   OMNI_HOME:
     required: true
@@ -51,6 +53,9 @@ metadata:
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.hourly-tick.v1
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_hourly_tick_effect.runtime_hourly_tick_cli
+    owner: OmniNode Platform Team
 externally_consumed_topics:
   - onex.evt.omnimarket.hourly-tick-completed.v1
 lifecycle: experimental
