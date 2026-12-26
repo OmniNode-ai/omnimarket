@@ -12,6 +12,10 @@ class ModelFailureAlarmRequest(BaseModel):
 
     ``job_runs_command`` is an argv whose stdout is the recent runs of each scheduled workflow, one JSON object per
     line (the Temporal CLI's ``workflow list --output jsonl`` shape, or ``job``/``status``/``close_time``/``error``);
+    ``workflow_runs_command`` is an argv whose stdout lists a workflow's runs (the ``onex scm run-list`` envelope,
+    or one ``name``/``created_at`` object per line). ``workflow_max_age_hours`` is the age past which the newest run
+    of a listed workflow is overdue; it is a limit, so it comes from the settings the overlay carries and has no
+    default here. Either one empty is a named gap.
     ``unit_journal_command`` is an argv whose stdout is the worker unit's journal as JSON lines
     (``journalctl --output json``, or ``unit``/``at``/``message``). An empty command is a named gap, not a clean read.
 
@@ -35,6 +39,8 @@ class ModelFailureAlarmRequest(BaseModel):
     controller_ticks_path: str = ""
     job_runs_command: str = ""
     unit_journal_command: str = ""
+    workflow_runs_command: str = ""
+    workflow_max_age_hours: float | None = Field(default=None, gt=0)
     host_units_files: tuple[str, ...] = ()
     host_unit_journal_command: str = ""
     controller_tick_tail: int = Field(default=500, ge=3)
