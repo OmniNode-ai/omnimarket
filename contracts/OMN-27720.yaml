@@ -124,3 +124,14 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27720 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_dev_head_splits_green_omn27720.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27720-spent-budget-order-tests"
+    description: >-
+      The order of a spent budget is read from the run's history: every started proof has its cancel requested, or the
+      open read step has, before the one closing write is asked for. Both tests fail when the workflow does not cancel.
+      They do not by themselves take the closing write off the server clock, and they pass on the merge base.
+    source: "manual"
+    binds_ac: ["AC9"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_dev_head_splits_green_omn27720.py -k spent_budget -q --no-cov -p no:randomly"
+        cwd: "."
