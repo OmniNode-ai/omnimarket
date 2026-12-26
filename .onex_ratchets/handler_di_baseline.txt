@@ -759,7 +759,7 @@ src/omnimarket/nodes/node_full_triage_orchestrator/handlers/handler_full_triage.
 src/omnimarket/nodes/node_gate_store_effect/handlers/handler_gate_store.py 2
 src/omnimarket/nodes/node_gate_store_effect/handlers/handler_gate_store_join_j6.py 3
 src/omnimarket/nodes/node_gate_store_effect/handlers/handler_gate_store_join_j6_run.py 2
-src/omnimarket/nodes/node_gateway_batch_ingest_effect/asgi.py 3
+src/omnimarket/nodes/node_gateway_batch_ingest_effect/asgi.py 2
 src/omnimarket/nodes/node_gateway_batch_ingest_effect/kafka_publisher.py 1
 src/omnimarket/nodes/node_gateway_batch_ingest_effect/overlay.py 1
 src/omnimarket/nodes/node_gateway_batch_pull_effect/overlay.py 1

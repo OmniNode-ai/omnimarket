@@ -452,9 +452,8 @@ def evaluate_claim_grounding(
             carried: list[str] = []
             for text in statement:
                 own = [a for a in _anchors(text, policy) if a in grounding_source]
-                if own:
-                    carried = own
-                yield text, own or carried
+                carried = own or carried
+                yield text, carried
 
     for clause, anchors in _clause_stream():
         if not anchors:
@@ -466,7 +465,8 @@ def evaluate_claim_grounding(
             if used is None:
                 continue
             checked += 1
-            if _asserts(scope, terms) is not None:
+            below = policy.fact_rows(grounding_source, anchors, group)
+            if _asserts(f"{scope}\n{below}", terms) is not None:
                 continue
             after = clause[clause.lower().find(used.lower()) + len(used) :]
             if any(
