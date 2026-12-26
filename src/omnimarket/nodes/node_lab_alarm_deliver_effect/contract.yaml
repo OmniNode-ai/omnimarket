@@ -26,7 +26,8 @@ description: >
   inside the overlay's dedupe window appends no second row. A channel or ledger step that fails is a typed failure
   of the run, never a silent skip. A post the channel does not take, for want of a destination or by a refusal, also
   goes over the overlay's fallback_route (OMN-28167): one MSG row per episode to the declared lane, retried until it
-  lands, while the run stays failed; with no fallback_route the failure says none is declared. A request that does not write (a probe or a drill) delivers nothing and keeps
+  lands, while the run stays failed; with no fallback_route the failure says none is declared. The route is read from the
+  settings store's record node_lab_alarm_deliver_fallback first, else from the overlay. A request that does not write (a probe or a drill) delivers nothing and keeps
   nothing. Every destination, window and cell is the overlay's; the backend (in-memory recorders or the alert
   channel and the ledger bus) comes from the overlay. A lab_wide_placement_outage request carries the pool's
   placement attempts, and the delivery derives the outcome itself: no successful placement inside the overlay's

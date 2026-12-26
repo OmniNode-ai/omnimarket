@@ -4,10 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC32: a host on battery stops itself by its own declared charge and runtime limits, read from the
-  settings store, and not by the low-battery flag of its UPS. It also delivers AC34: the net unit installer takes a GPU
-  power limit from the settings store over any number the units file carries.
-delivers: ["AC32", "AC34"]
+  This change delivers AC37: the alarm delivery node reads its fallback route from the settings store, and the settings
+  setter declares that key. No value is written.
+delivers: ["AC37"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -94,6 +93,11 @@ requirements:
     acceptance:
       - id: "AC34"
         statement: "AC34: isolated: the net unit installer takes a GPU power limit from the settings store, by host and card name, over any number the units file carries, and refuses a card with no stored limit -- falsifier: uv run pytest tests/nodes/node_host_installer_net_units/test_host_net_units_power_limits_omn28167.py -q in omnimarket fails at the merge base and passes on the change"
+  - id: "req-omn28167-alarm-fallback-route-store"
+    statement: "The alarm's second path can be stored in the settings store and read by the delivery."
+    acceptance:
+      - id: "AC37"
+        statement: "AC37: isolated: the alarm delivery node reads its fallback route from the settings store and the settings setter declares that key -- falsifier: uv run pytest tests/nodes -q -k alarm_fallback_route_store fails at the merge base."
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -290,4 +294,26 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_lab_run_walk_kept_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-alarm-fallback-route-store"
+    description: >-
+      A set on an empty store writes the record the delivery reads; the stored route wins, and a silent store refuses.
+    source: "manual"
+    binds_ac: ["AC37"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes -q -k alarm_fallback_route_store --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-integration-proof-route-store"
+    description: >-
+      Only the local Done gate runs this unbound check: the delivery's and the setter's test folders run on a lab host at
+      the pushed sha.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)"
+          --lane omn-28167-proof -- uv run --frozen pytest tests/nodes/node_lab_alarm_deliver_effect
+          tests/nodes/node_overlay_setting_set_effect -q --no-cov
         cwd: "."
