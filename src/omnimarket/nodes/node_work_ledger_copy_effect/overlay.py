@@ -20,6 +20,9 @@ from omnimarket.nodes.node_work_ledger_copy_effect.models import (
     ModelDailyOverlay,
     ModelSnapshotOverlay,
 )
+from omnimarket.nodes.node_work_ledger_copy_effect.models.model_database_offsite_copy import (
+    ModelOffsiteOverlay,
+)
 
 #: Re-exported so a tick main catches the overlay refusal without reading the overlay reader itself.
 OverlayError = NodeOverlayError
@@ -65,4 +68,23 @@ def load_daily_overlay(
         ModelDailyOverlay,
         environ,
         file_env=DAILY_OVERLAY_FILE_ENV,
+    )
+
+
+#: The settings store record that holds the off-site copy's bucket, region, storage class and part size (OMN-28366).
+OFFSITE_RECORD = "node_work_ledger_copy_effect_offsite"
+
+
+def load_offsite_settings(
+    environ: Mapping[str, str] | None = None,
+) -> ModelOffsiteOverlay:
+    """The off-site copy's record, read from the settings store's table; no file holds a value of it."""
+    from omnimarket.handlers.settings.settings_cli import open_live_settings_table
+
+    return load_structured_overlay(
+        OFFSITE_RECORD,
+        ModelOffsiteOverlay,
+        environ,
+        store=open_live_settings_table()[0],
+        files=False,
     )

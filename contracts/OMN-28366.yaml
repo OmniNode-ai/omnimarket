@@ -26,6 +26,11 @@ requirements:
     acceptance:
       - id: "AC3"
         statement: "AC3: the secret store node generates the replication login's password itself, create-only, and writes the same stored key to the standby's file -- falsifier: uv run pytest tests/nodes/node_secret_store_effect/test_lab_dev_database_standby_key.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28366-offsite-copy"
+    statement: "A copy of the database lies outside the lab, can be read back, and a missing day is noticed."
+    acceptance:
+      - id: "AC7"
+        statement: "AC7: integrated: an encrypted daily copy of the lab dev database lies in our own bucket, one copy was read back and restored, and a day without a copy raises an alarm -- falsifier: the bucket holds no encrypted object for the day, or restoring the object read back fails, or a missing day raises no alarm"
 evidence_requirements:
   - kind: "tests"
     description: "The generated key and the file binding name one stored key."
@@ -58,6 +63,19 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_secret_store_effect/test_lab_dev_database_standby_key.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28366-offsite-copy-code"
+    description: >-
+      The code side of the off-site copy, with new test files that fail at the merge base: each dump file is sealed,
+      objects are written only as new keys, the run is marked complete last, a sealed run opens back to the same bytes,
+      and the bucket record can be set only in a form the job can use. The bucket is a fake: the live copy, the restore
+      and the missing-day alarm of AC7 are still open.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC7"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_copy_effect/test_database_offsite_copy.py tests/nodes/node_overlay_setting_set_effect/test_database_offsite_copy_setting_omn28366.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28366-deploy-head-content-store"
     description: "Deploy-gate evidence, read from the pushed head on GitHub: the head's store contract carries the binding."

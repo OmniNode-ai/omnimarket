@@ -4,10 +4,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import Protocol
+from typing import IO, Protocol
 
 from omnimarket.nodes.node_work_ledger_copy_effect.models import (
     ModelCopyResult,
@@ -16,6 +16,9 @@ from omnimarket.nodes.node_work_ledger_copy_effect.models import (
     ModelLedgerRow,
     ModelRowFacts,
     ModelSnapshotBundle,
+)
+from omnimarket.nodes.node_work_ledger_copy_effect.models.model_database_offsite_copy import (
+    ModelOffsiteObject,
 )
 from omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_daily import (
     ModelDailyManifest,
@@ -185,3 +188,25 @@ class ProtocolStoreVerifiedMarkers(Protocol):
 
 class ProtocolDailyFreshnessReporter(Protocol):
     def report_freshness(self, result: ModelFreshnessResult) -> None: ...
+
+
+class ProtocolByteSink(Protocol):
+    def write(self, data: bytes, /) -> int:
+        """Take the next bytes."""
+
+    def flush(self) -> None: ...
+
+
+class ProtocolStreamCipher(Protocol):
+    def encrypt(self, source: IO[bytes], sink: ProtocolByteSink) -> None:
+        """Write the encrypted form of ``source`` to ``sink``."""
+
+    def decrypt(self, source: IO[bytes], sink: IO[bytes]) -> None:
+        """Write the plain form of ``source`` to ``sink``."""
+
+
+class ProtocolOffsiteStore(Protocol):
+    def put(
+        self, name: str, produce: Callable[[ProtocolByteSink], object]
+    ) -> ModelOffsiteObject:
+        """Create one new object from what ``produce`` writes; ``CopyStepError`` if it was not created."""
