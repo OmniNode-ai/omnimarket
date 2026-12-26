@@ -16,7 +16,7 @@ These tests assert the static wiring that makes the gate real:
 3. its result is enforced by ``CI Summary``.
 
 OMN-14127 fan-out (CI-G2): ``ci-summary`` migrated from a ``needs``-gated shell
-loop to a NO-``needs`` fail-closed poller (``scripts/ci/ci_summary_gate.py``).
+loop to a fail-closed poller (``scripts/ci/ci_summary_gate.py``).
 Enforcement of ``aislop-sweep`` therefore moved OUT of the YAML ``needs`` loop
 and INTO the poller's ``STRICT_GATE_JOBS`` anchor (by the job's DISPLAY name).
 These tests assert that relocation preserved enforcement rather than dropping
@@ -65,13 +65,14 @@ class TestAislopSweepGateWiring:
             "aislop-sweep must run the scanner in --strict mode"
         )
 
-    def test_ci_summary_is_no_needs_poller(self) -> None:
-        """OMN-14127: ci-summary must be a NO-``needs`` poller (never wedges)."""
+    def test_ci_summary_waits_for_aislop_sweep_and_always_reports(self) -> None:
+        """OMN-27865: ci-summary starts after this job and runs whatever it said."""
         summary = self._parsed().get("jobs", {}).get("ci-summary", {})
-        assert "needs" not in summary, (
-            "ci-summary must have NO `needs:` — a needs-gated required context "
-            "goes absent under fleet saturation and wedges the PR forever "
-            "(OMN-14127). Enforcement lives in scripts/ci/ci_summary_gate.py."
+        assert "aislop-sweep" in summary.get("needs", [])
+        assert summary.get("if") == "always()", (
+            "ci-summary must keep `if: always()` — without it a failed or skipped "
+            "needed job skips the required context, and a skipped required "
+            "context passes. Enforcement lives in scripts/ci/ci_summary_gate.py."
         )
         content = CI_WORKFLOW.read_text()
         assert "scripts/ci/ci_summary_gate.py" in content, (

@@ -182,6 +182,7 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.prompt_artif
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.prose_sentence_count import (
     SENTENCE_LIMIT_WORDS,
+    first_whole_answer_match,
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.prose_sentence_count import (
     count_prose_sentences as _count_prose_sentences,
@@ -1535,10 +1536,8 @@ _WORD_LIMIT_RE = re.compile(
 
 
 def _word_limit(prompt: str | None) -> int | None:
-    """The first "at most N words" limit the prompt states, if any."""
-    if prompt is None:
-        return None
-    match = _WORD_LIMIT_RE.search(prompt)
+    """The first "at most N words" limit the prompt sets on the whole answer."""
+    match = first_whole_answer_match(_WORD_LIMIT_RE, prompt or "")
     if match is None:
         return None
     raw = match.group(1).lower()
