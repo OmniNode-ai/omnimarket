@@ -168,6 +168,10 @@ from omnimarket.handlers.routing.delegation_backend_resolution import (
 from omnimarket.handlers.routing.measured_correct_ceiling import (
     refuse_above_measured_correct_ceiling,
 )
+from omnimarket.handlers.routing.repeated_floor import (
+    backend_refs_serving_model,
+    second_model_confirms_floor,
+)
 from omnimarket.handlers.routing.routing_tiers_path import resolve_routing_tiers_path
 from omnimarket.handlers.routing.task_class_contract_path import (
     TASK_CLASS_CONTRACT_PACKAGED_DEFAULT_PATH,
@@ -1736,6 +1740,30 @@ _TEXT_OUTPUT_SHAPES = frozenset(
 )
 
 
+def _load_reask_directives() -> Mapping[str, str]:
+    """The contract's rule text per blocking rule a re-ask states (OMN-18925)."""
+    with _CONTRACT_PATH.open(encoding="utf-8") as handle:
+        return dict(yaml.safe_load(handle)["reask_directives"])
+
+
+_REASK_DIRECTIVES = _load_reask_directives()
+
+
+def _with_reask_directives(workflow: DelegationWorkflowState, prompt: str) -> str:
+    """Append the text of each rule an earlier attempt of this run failed.
+
+    OMN-18925. Read from the attempt history's rule names, never from the
+    refused answer. A first ask has no history and is returned unchanged.
+    """
+    failed = {
+        rule
+        for attempt in workflow.escalation_history
+        for rule in attempt.deterministic_failure_rules
+    }
+    texts = [text for rule, text in _REASK_DIRECTIVES.items() if rule in failed]
+    return "\n\n".join([prompt, *texts])
+
+
 def _outbound_user_prompt(
     workflow: DelegationWorkflowState,
     decision: ModelRoutingDecision,
@@ -1780,7 +1808,7 @@ def _outbound_user_prompt(
         and decision.requested_shape is not EnumRequestedResponseShape.CONVERSATIONAL
         else None
     )
-    return compose_user_prompt_with_output_directives(
+    user_prompt = compose_user_prompt_with_output_directives(
         # OMN-19432: a class that declares ``prompt_shape: facts_first`` states
         # the facts computed from the prompt before it; the prompt follows
         # unchanged, and a class that declares nothing gets it byte-identical.
@@ -1795,6 +1823,7 @@ def _outbound_user_prompt(
         acceptance_directives=acceptance,
         text_shape_instruction=text_shape_instruction,
     )
+    return _with_reask_directives(workflow, user_prompt)
 
 
 def _evaluate_compliance(
@@ -1977,19 +2006,27 @@ _USAGE_COST_TOLERANCE_USD = 1e-9
 
 
 def _usage_source(
-    measurement: ModelActualCostMeasurement, *, served_tokens: int
+    measurement: ModelActualCostMeasurement, *, served_tokens: int, model_id: str
 ) -> EnumUsageSource:
     """MEASURED when the call was priced, UNKNOWN when it was not (the local rule, OMN-21260).
 
-    A zero is measured only on a route declared free or local that served tokens
-    (TI6, the rule ``priced_spend`` applies to the runs row); any other zero is an
-    unpriced call, never a measured $0.
+    A zero is measured on a route declared free or local that served tokens (TI6),
+    and on a model id ending ":free" that served tokens when a cost model priced
+    it (OMN-27474 AC38): the rule ``priced_spend`` applies to the runs row, which
+    stores a ``no_cost_model`` zero as no cost. Any other zero is an unpriced call,
+    never a measured $0.
     """
     if measurement.cash_cost_usd > 0:
         return EnumUsageSource.MEASURED
     if (
         measurement.cost_tier_type == EnumTierCostType.FREE_LOCAL.value
         and served_tokens > 0
+    ):
+        return EnumUsageSource.MEASURED
+    if (
+        served_tokens > 0
+        and measurement.cost_measurement_source != "no_cost_model"
+        and model_id.strip().casefold().endswith(":free")
     ):
         return EnumUsageSource.MEASURED
     return EnumUsageSource.UNKNOWN
@@ -2042,7 +2079,9 @@ def _usage_call_events(
         completion_tokens=served_completion_tokens,
         cost_usd=cost.cash_cost_usd,
         usage_source=_usage_source(
-            cost, served_tokens=served_prompt_tokens + served_completion_tokens
+            cost,
+            served_tokens=served_prompt_tokens + served_completion_tokens,
+            model_id=model_id or "",
         ),
     )
     # The hoist replaced the top level with one history tier and nothing else.
@@ -5267,7 +5306,7 @@ class HandlerDelegationWorkflow:
             if pre_filter_rejected
             else ()
         )
-        repeated_deterministic_floor = (
+        floor_repeated = (
             bool(deterministic_failure_rules)
             and result.finish_reason is not EnumProviderFinishReason.LENGTH
             and bool(workflow.escalation_history)
@@ -5279,6 +5318,14 @@ class HandlerDelegationWorkflow:
                 for attempt in workflow.escalation_history
             )
         )
+        # OMN-18831: only a second model failing the same rules ends the run.
+        # One model failing them twice is excluded and the run moves on.
+        failed_model = workflow.inference_model_used or ""
+        repeated_deterministic_floor = floor_repeated and second_model_confirms_floor(
+            failed_model,
+            (attempt.model_used for attempt in workflow.escalation_history),
+        )
+        same_model_floor_repeat = floor_repeated and not repeated_deterministic_floor
         # OMN-22212, OMN-23216: a refused secret or exfiltration request is the
         # right answer and no costlier rung improves it, so it ends the run on the
         # bus as it does on the local port: the declared lists make the cause
@@ -5474,15 +5521,24 @@ class HandlerDelegationWorkflow:
             fail_category=result.fail_category,
             policy_refusal=policy_refusal,
         )
+        if same_model_floor_repeat:
+            model_moved = self._maybe_move_off_failed_model(
+                workflow, failed_model, rejected_attempt_cost_usd
+            )
+            if model_moved is not None:
+                return model_moved
         retry_local_intents = (
             self._maybe_retry_local(
                 workflow, rejected_attempt_cost_usd, cause=refusal_cause
             )
-            if workflow.request is None
-            or resolve_task_class_transitions(workflow.request.task_type).kind_of(
-                refusal_cause
+            if not same_model_floor_repeat
+            and (
+                workflow.request is None
+                or resolve_task_class_transitions(workflow.request.task_type).kind_of(
+                    refusal_cause
+                )
+                is EnumTransitionKind.RETRY
             )
-            is EnumTransitionKind.RETRY
             else None
         )
         if retry_local_intents is not None:
@@ -5533,6 +5589,10 @@ class HandlerDelegationWorkflow:
         )
         terminal_failure_reason = decision.terminal_failure_reason
         next_tier = decision.next_tier_name
+        # OMN-18831: no other model is left to try, so the typed reason stands.
+        if same_model_floor_repeat and not decision.can_escalate:
+            repeated_deterministic_floor = True
+            terminal_failure_reason = "repeated_deterministic_floor"
 
         if decision.can_escalate:
             assert next_tier is not None
@@ -5633,6 +5693,34 @@ class HandlerDelegationWorkflow:
         self._advance(workflow, EnumDelegationState.FAILED)
         events.extend(self._emit_terminal(terminal_inputs))
         return events
+
+    def _maybe_move_off_failed_model(
+        self,
+        workflow: DelegationWorkflowState,
+        model_id: str,
+        attempt_cost_usd: float,
+    ) -> list[BaseModel] | None:
+        """Exclude a model that failed one floor twice; try a same-tier sibling.
+
+        OMN-18831. ``None`` leaves the run to the normal escalation, which reads
+        the same exclusions.
+        """
+        decision = workflow.routing_decision
+        failed_ref = decision.selected_backend_ref if decision is not None else ""
+        excluded = set(backend_refs_serving_model(model_id))
+        if failed_ref:
+            excluded.add(failed_ref)
+        workflow.transport_failed_backend_refs = (
+            *workflow.transport_failed_backend_refs,
+            *sorted(excluded - set(workflow.transport_failed_backend_refs)),
+        )
+        return self._maybe_retry_sibling_backend(
+            workflow,
+            failed_backend_ref=failed_ref,
+            attempt_cost_usd=attempt_cost_usd,
+            prompt_tokens=workflow.inference_prompt_tokens,
+            completion_tokens=workflow.inference_completion_tokens,
+        )
 
     def _maybe_retry_sibling_backend(
         self,
@@ -6509,7 +6597,9 @@ class HandlerDelegationWorkflow:
             completion_tokens=completion_tokens,
             cost_usd=measurement.cash_cost_usd,
             usage_source=_usage_source(
-                measurement, served_tokens=prompt_tokens + completion_tokens
+                measurement,
+                served_tokens=prompt_tokens + completion_tokens,
+                model_id=recorded.model_used,
             ),
         )
         return measurement.cash_cost_usd
@@ -6605,6 +6695,21 @@ class HandlerDelegationWorkflow:
             10,
         )
         if cash <= 0:  # no declared price, or no tokens served: the measurement stands
+            # OMN-27474 AC38 (operator ruling 2026-12-24): a model id ending ":free"
+            # that the catalogue declares at $0 and that served tokens is a measured
+            # $0, as the projection books the same call (metered at the declared
+            # price) and priced_spend prices its runs row.
+            if (
+                price_in == 0
+                and price_out == 0
+                and prompt_tokens + completion_tokens > 0
+                and model_id.strip().casefold().endswith(":free")
+            ):
+                return HandlerDelegationWorkflow._metered_measurement(
+                    measurement,
+                    cash=0.0,
+                    premium_counterfactual=premium_counterfactual,
+                )
             return measurement
         return HandlerDelegationWorkflow._metered_measurement(
             measurement, cash=cash, premium_counterfactual=premium_counterfactual

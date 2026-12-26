@@ -926,40 +926,41 @@ def ledger_open_claims(ctx: ModelMorningToolContext, params: BaseModel) -> Resul
     closes: set[str] = set()
     holds: dict[str, dict[str, Any]] = {}
     released: set[str] = set()
-    with ctx.ledger_path.open(encoding="utf-8") as stream:
-        for number, line in enumerate(stream, 1):
-            match = LEDGER_ROW_RE.match(line.rstrip("\n"))
-            if not match:
-                continue
-            stamp, kind, rest = match.groups()
-            lane = _cell(rest, "lane") or _cell(rest, "from")
-            for cited in re.findall(r"closes-claim=([^\s|]+)", rest, re.I):
-                closes.add(cited)
-            if kind == "CLAIM" and lane:
-                claims[(lane, stamp)] = {
-                    "stamp": stamp,
-                    "lane": lane,
-                    "ticket": _cell(rest, "ticket") or _cell(rest, "tickets"),
-                    "line": number,
-                    "text": line.strip()[:300],
-                }
-            elif kind in ("TERMINAL", "CLOSEOUT") and lane:
-                closed_lanes.setdefault(lane, []).append(stamp)
-            elif kind == "HOLD":
-                hold_id = _cell(rest, "id") or stamp
-                holds[hold_id] = {
-                    "stamp": stamp,
-                    "id": hold_id,
-                    "from": _cell(rest, "from"),
-                    "to": _cell(rest, "to"),
-                    "line": number,
-                    "text": line.strip()[:300],
-                }
-            elif kind == "RELEASE":
-                for key in ("re", "id", "releases"):
-                    cited_id = _cell(rest, key)
-                    if cited_id:
-                        released.add(cited_id)
+    for number, line in enumerate(
+        ctx.rows_reader("morning-ledger-open-claims", floor), 1
+    ):
+        match = LEDGER_ROW_RE.match(line.rstrip("\n"))
+        if not match:
+            continue
+        stamp, kind, rest = match.groups()
+        lane = _cell(rest, "lane") or _cell(rest, "from")
+        for cited in re.findall(r"closes-claim=([^\s|]+)", rest, re.I):
+            closes.add(cited)
+        if kind == "CLAIM" and lane:
+            claims[(lane, stamp)] = {
+                "stamp": stamp,
+                "lane": lane,
+                "ticket": _cell(rest, "ticket") or _cell(rest, "tickets"),
+                "line": number,
+                "text": line.strip()[:300],
+            }
+        elif kind in ("TERMINAL", "CLOSEOUT") and lane:
+            closed_lanes.setdefault(lane, []).append(stamp)
+        elif kind == "HOLD":
+            hold_id = _cell(rest, "id") or stamp
+            holds[hold_id] = {
+                "stamp": stamp,
+                "id": hold_id,
+                "from": _cell(rest, "from"),
+                "to": _cell(rest, "to"),
+                "line": number,
+                "text": line.strip()[:300],
+            }
+        elif kind == "RELEASE":
+            for key in ("re", "id", "releases"):
+                cited_id = _cell(rest, key)
+                if cited_id:
+                    released.add(cited_id)
     open_rows: list[dict[str, Any]] = []
     now = _now()
     for (lane, stamp), claim in claims.items():

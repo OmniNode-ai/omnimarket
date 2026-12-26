@@ -58,7 +58,12 @@ class _Github:
                     "state": "open",
                     "merged": False,
                     "head": {"sha": _HEAD},
+                    "base": {"sha": _HEAD},
                 },
+            )
+        if "/compare/" in request.path:
+            return ModelGithubHttpResponse(
+                status=200, headers={}, body={"merge_base_commit": {"sha": _HEAD}}
             )
         text = yaml.safe_dump(_pinned_contract())
         return ModelGithubHttpResponse(

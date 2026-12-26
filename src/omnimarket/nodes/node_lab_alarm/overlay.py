@@ -24,6 +24,9 @@ from omnimarket.models.model_github_gateway_io import (
     MAX_ARTIFACT_MAX_BYTES,
     MAX_LIST_LIMIT,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_db_standby import (
+    ModelDbStandbySettings,
+)
 
 NODE_NAME = "node_lab_alarm"
 
@@ -190,8 +193,10 @@ SCHEDULABLE_VERBS = (
     "container-unhealthy",
     "container-restarts",
     "failed-jobs",
+    "db-standby",
     "k3s-datastore",
     "node-unreachable",
+    "host-down",
     "handoff-refusal-unanswered",
     "house-route-drift",
     "idle-runner-waiting-job",
@@ -301,6 +306,23 @@ class ModelNodeUnreachableSettings(BaseModel):
     kubectl_command: tuple[str, ...] = Field(min_length=1)
     #: The bound on one command.
     timeout_seconds: float = Field(gt=0)
+
+
+class ModelHostDownAlarmSettings(BaseModel):
+    """The host-down condition (OMN-28167): how a lab host is probed and how long it may be silent."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The TCP port every row of the lab host table is connected to.
+    probe_port: int = Field(ge=1, le=65535)
+    #: The bound on one connect.
+    probe_timeout_seconds: float = Field(gt=0)
+    #: A host silent this long is down.
+    down_after_seconds: int = Field(ge=1)
+    #: A run whose every probe fails reads the observer's own link as suspect instead of every host as down.
+    unknown_when_no_host_answers: bool
+    #: Where each silent host's first failed probe is kept between runs.
+    state_path: str = Field(min_length=1)
 
 
 class ModelHandoffRefusalUnansweredSettings(BaseModel):
@@ -601,23 +623,22 @@ class ModelDelegationChainCanarySettings(BaseModel):
 
 
 class ModelWorkLedgerProjectionStaleSettings(BaseModel):
-    """The work-ledger projection condition (OMN-24400): the ledger file against the projection's newest row."""
+    """The work-ledger projection condition (OMN-24400, OMN-28167): the age of the newest stored row."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    #: The rolling ledger file, relative to the registry root the run works from; read only when ``ledger_source`` is ``file``.
-    ledger_path: str = Field(min_length=1)
-    #: Where the ledger's newest row is read: the file tail on a host, or the work-ledger query node over the bus in a pod.
-    ledger_source: Literal["file", "bus"] = "file"
-    #: How much of the end of the file is read: the old script's 256 KiB.
-    tail_bytes: int = Field(ge=1)
-    #: The row types that count; a stamped row of any other type cannot make the projection look behind.
-    row_types: tuple[str, ...] = Field(min_length=1)
+    #: The next four named the ledger file the rows were once compared against. Nothing reads them: they are accepted
+    #: so a settings document that still carries them loads, because a refused document stops every condition of this
+    #: node. Drop them here once the document drops them.
+    ledger_path: str | None = None
+    ledger_source: Literal["file", "bus"] | None = None
+    tail_bytes: int | None = None
+    row_types: tuple[str, ...] | None = None
     #: What the alarm names as its subject, the projection's table.
     projection_name: str = Field(min_length=1)
-    #: How far the projection may trail the file: the old ``work_ledger_max_lag_minutes`` (30) in seconds.
+    #: The oldest the newest stored row may be: the old ``work_ledger_max_lag_minutes`` (30) in seconds.
     max_lag_seconds: float = Field(gt=0)
-    #: How far back from the file's newest row the projection is asked for its newest row.
+    #: How far back from now the source is asked for its newest row.
     projection_window_seconds: float = Field(gt=0)
     timeout_seconds: float = Field(gt=0)
     persistence: ModelConditionPersistence
@@ -738,6 +759,8 @@ class ModelLabAlarmOverlay(BaseModel):
     k3s_datastore: ModelK3sDatastoreSettings | None = None
     #: Read by the node-unreachable verbs alone; absent, the other verbs run and these refuse it themselves.
     node_unreachable: ModelNodeUnreachableSettings | None = None
+    #: Read by the host-down verbs alone; absent, the other verbs run and these refuse it themselves.
+    host_down: ModelHostDownAlarmSettings | None = None
     #: Read by the house-route-drift verbs alone; absent, the other verbs run and these refuse it themselves.
     house_route_drift: ModelHouseRouteDriftSettings | None = None
     #: Read by the idle-runner-waiting-job verbs alone; absent, the other verbs run and these refuse it themselves.
@@ -782,6 +805,25 @@ def load_overlay(environ: Mapping[str, str] | None = None) -> ModelLabAlarmOverl
     return load_structured_overlay(NODE_NAME, ModelLabAlarmOverlay, environ)
 
 
+#: The settings store record that holds the db-standby condition's login and limits (OMN-28366).
+DB_STANDBY_RECORD = "node_lab_alarm_db_standby"
+
+
+def load_db_standby_settings(
+    environ: Mapping[str, str] | None = None,
+) -> ModelDbStandbySettings:
+    """The db-standby record, read from the settings store's table; no file holds a value of it."""
+    from omnimarket.handlers.settings.settings_cli import open_live_settings_table
+
+    return load_structured_overlay(
+        DB_STANDBY_RECORD,
+        ModelDbStandbySettings,
+        environ,
+        store=open_live_settings_table()[0],
+        files=False,
+    )
+
+
 __all__ = [
     "NODE_NAME",
     "SCHEDULABLE_VERBS",
@@ -802,6 +844,7 @@ __all__ = [
     "ModelFailedJobsSettings",
     "ModelGroupDerivation",
     "ModelHandoffRefusalUnansweredSettings",
+    "ModelHostDownAlarmSettings",
     "ModelHouseRouteDriftSettings",
     "ModelHygieneHost",
     "ModelHygieneLastRunStaleSettings",

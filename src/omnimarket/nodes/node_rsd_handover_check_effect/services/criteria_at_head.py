@@ -36,7 +36,11 @@ _WORDS = {
     EnumCriteriaDriftKind.DELETED: "deleted",
 }
 _MOVED = (EnumCriteriaDriftKind.DELETED, EnumCriteriaDriftKind.EDITED)
-_HELD_BY_DELIVERS = (EnumCriteriaDriftKind.EDITED, EnumCriteriaDriftKind.RETIRED_LIVE)
+_HELD_BY_DELIVERS = (
+    EnumCriteriaDriftKind.EDITED,
+    EnumCriteriaDriftKind.RETIRED_LIVE,
+    EnumCriteriaDriftKind.RESTATED,
+)
 
 
 def check_criteria_at_head(
@@ -58,8 +62,13 @@ def check_criteria_at_head(
             f"the live criteria of {ticket} could not be read: "
             f"{read.unavailable_reason or 'the ticket has no description'}"
         )
-    drift, _ = compare_criteria(pins, ticket, read.description)
     base_pins = _pins(base_text)[0] if base_text else None
+    drift, _ = compare_criteria(
+        pins,
+        ticket,
+        read.description,
+        base_statements=base_pins.statements if base_pins else (),
+    )
     own = [d for d in drift if _is_own(d, pins, base_pins)]
     if not own:
         return
@@ -69,10 +78,15 @@ def check_criteria_at_head(
         if entry.label not in cells[word]:
             cells[word].append(entry.label)
     named = ";".join(f"{k}={','.join(v)}" for k, v in cells.items() if v)
+    restated = "".join(
+        f"{entry.summary()}.\n"
+        for entry in own
+        if entry.kind is EnumCriteriaDriftKind.RESTATED
+    )
     raise NotReadyError(
         f"{rel}:criteria-drift:{named}",
         f"The hand-off would refuse this contract against the live criteria of {ticket}: "
-        f"{named}.\n{_delivers_line(pins, items, base_pins, read.description)}",
+        f"{named}.\n{restated}{_delivers_line(pins, items, base_pins, read.description)}",
     )
 
 

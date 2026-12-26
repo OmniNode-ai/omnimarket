@@ -17,7 +17,7 @@ treatment: the job's result must be EXACTLY ``success``;
 ``CI Summary`` context.
 
 OMN-14127 fan-out (CI-G2): ``ci-summary`` migrated from a ``needs``-gated shell
-loop to a NO-``needs`` fail-closed poller (``scripts/ci/ci_summary_gate.py``) so
+loop to a fail-closed poller (``scripts/ci/ci_summary_gate.py``) so
 the required context can never go absent under fleet saturation. The strict
 contract-topic-graph enforcement therefore moved OUT of the YAML strict-block
 and INTO the poller's ``STRICT_GATE_JOBS`` anchor (by the job's display name).
@@ -25,7 +25,7 @@ and INTO the poller's ``STRICT_GATE_JOBS`` anchor (by the job's display name).
 These tests assert that relocation preserved the strict enforcement:
 
 1. the ``contract-topic-graph`` job still exists in ``ci.yml``;
-2. ``ci-summary`` is a NO-``needs`` poller invoking the gate script (no race:
+2. ``ci-summary`` is a poller invoking the gate script (no race:
    the poller waits until the job terminalizes); and
 3. ``contract-topic-graph`` is a member of the poller's ``STRICT_GATE_JOBS``
    (must be present + completed + EXACTLY ``success``; skipped/cancelled/
@@ -67,18 +67,15 @@ class TestContractTopicGraphStrictGateWiring:
             f"contract-topic-graph job missing from ci.yml. Jobs: {sorted(jobs)}"
         )
 
-    def test_ci_summary_is_no_needs_poller(self) -> None:
-        """OMN-14127: ci-summary must be a NO-``needs`` poller (never wedges).
+    def test_ci_summary_waits_for_topic_graph_and_always_reports(self) -> None:
+        """OMN-27865: ci-summary starts after this job and runs whatever it said.
 
-        The poller waits until every anchored job terminalizes before it
-        renders a verdict, so it still WAITS for contract-topic-graph — but via
-        the job list, not a ``needs`` edge that can go absent under saturation.
+        ``needs`` orders the start only. The verdict still comes from the job
+        list, and ``always()`` keeps the required context reporting.
         """
         summary = self._parsed().get("jobs", {}).get("ci-summary", {})
-        assert "needs" not in summary, (
-            "ci-summary must have NO `needs:` (OMN-14127 poller pattern); a "
-            "needs-gated required context wedges the PR under fleet saturation."
-        )
+        assert "contract-topic-graph" in summary.get("needs", [])
+        assert summary.get("if") == "always()"
         assert "scripts/ci/ci_summary_gate.py" in self._content(), (
             "ci-summary must invoke the fail-closed poller gate script"
         )

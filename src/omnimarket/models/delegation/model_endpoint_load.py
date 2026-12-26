@@ -21,6 +21,11 @@ class ModelEndpointLoad(BaseModel):
     ``running`` is the count it is working on. A server with every slot taken and
     nobody waiting yet reads ``waiting`` 0, the same as an idle one, so the pick
     needs both (OMN-28167). ``None`` when the scrape carries no such counter.
+
+    ``answering`` is ``False`` only when the server gave no HTTP answer at all
+    (refused or timed out). Such a server is not taken by order either while
+    another eligible one can be read (OMN-19215); an unreadable server that did
+    answer keeps its place.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -38,6 +43,15 @@ class ModelEndpointLoad(BaseModel):
         ge=0,
         description="Requests the server is working on, or None when it does not say.",
     )
+    house_places: int | None = Field(
+        default=None,
+        ge=1,
+        description="Slots a house request can use (slot count less the customer reserve), or None when none is taken off.",
+    )
+    answering: bool = Field(
+        default=True,
+        description="False when the server gave no HTTP answer to the read.",
+    )
     reason: str = Field(
         default="",
         description="Why the server was unreadable; empty when it was read.",
@@ -46,6 +60,14 @@ class ModelEndpointLoad(BaseModel):
     @property
     def readable(self) -> bool:
         return self.waiting is not None
+
+    @property
+    def full(self) -> bool:
+        """Whether every house place is taken by a running or waiting request (OMN-18925)."""
+        return (
+            self.house_places is not None
+            and (self.running or 0) + (self.waiting or 0) >= self.house_places
+        )
 
 
 __all__: list[str] = ["ModelEndpointLoad"]

@@ -1,0 +1,46 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-28386"
+title: "The hourly tick starts a model when no new Linear comment needs one"
+summary: "The hourly driver started a model before anything had looked for a new comment. The omnimarket tick node's prepare step lists the new comments through the ticketing node, and becomes the model command only when one lacks the actor line. The hourly job stays off; nothing here restores it."
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28386-read-before-model"
+    statement: "The tick reads the new comments before any model starts."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: before any model starts, the tick reads the new Linear comments through the ticketing node and starts no model when there are none or all carry the actor line; a test with those two inputs fails when a model is started -- falsifier: pytest run of that test"
+evidence_requirements:
+  - kind: "tests"
+    description: "The tick command with no comment and with only actor-line comments, and the ticketing node's comment listing."
+    command: "uv run pytest tests/nodes/node_hourly_tick_effect/test_comment_precheck_omn28386.py tests/unit/nodes/node_create_ticket/test_list_comments_omn28386.py -q"
+dod_evidence:
+  - id: "dod-omn28386-ac1-no-model"
+    description: "AC1: with no new comment, or only actor-line comments, the model command is never run, the ticketing node lists the comments the tick asks for, and the ticket command is handed the workspace root it needs."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/nodes/node_hourly_tick_effect/test_comment_precheck_omn28386.py tests/unit/nodes/node_create_ticket/test_list_comments_omn28386.py -q"
+        cwd: .
+  - id: "dod-omn28386-hosted-deploy-probe"
+    description: "Deploy scope: the ticket write node at the checked-out revision declares the comment listing, read from GitHub so the hosted runner can run it. The deployed node is not read here."
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "bash -o pipefail -c 'gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_linear_ticket_write_effect/contract.yaml?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -F \"name: list_comments\" >/dev/null'"
+        cwd: "."
+  - id: "dod-omn28386-integration-proof"
+    description: "The deployed ticket node answers a comment listing over the bus. Not run before this change is deployed."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: "onex ticket list-comments --since 2026-12-25T00:00:00Z --lane hourly-tick --bus-lane dev"
+        cwd: "."
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""

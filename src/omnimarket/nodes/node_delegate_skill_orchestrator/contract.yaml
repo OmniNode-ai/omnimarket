@@ -78,6 +78,8 @@ outputs:
       # OMN-21264: every model the developer chose failed; the session does
       # the task itself and the run books zero savings.
       - returned_to_caller
+      # OMN-21370: the settings store did not answer, so no backend was routed.
+      - settings_store_unavailable
     description: Stable machine-readable terminal failure cause when known.
   credential_refusal:
     type: dict
@@ -408,6 +410,13 @@ delegation_reaper:
   grace_seconds: 60
   max_reaps_per_tick: 25
   scan_interval_seconds: 15
+
+# OMN-27775: a delivery that loses its claim while the winner can still hand the
+# run back keeps its record and reads the claim store at this cadence until the
+# winner answers or hands back. A settings store record `delegation_losing_claim`
+# replaces the block.
+delegation_losing_claim:
+  poll_milliseconds: 500
 
 # OMN-15504: the handler's own wall-clock bound on one handle() invocation.
 #
@@ -816,6 +825,12 @@ shrink_retry:
   formal_model: formal/delegation_shrink_retry
 
 # OMN-19260: a failed record is delivered again. The reason names what removes the double.
+# OMN-28148: a command a runtime stop cuts is delivered again, and the handler
+# hands its run back instead of ending it. A second take repeats no finished
+# step: the delegation workflow absorbs a repeated request for a correlation it
+# holds, and one terminal slot arbitrates the answer. The bus's in-flight
+# delivery limit bounds how often one command is handed back; past it the record
+# is dead-lettered and the reaper closes the run.
 failed_delivery:
   redeliver: true
-  reason: "A second run claims by the record's delivery id (delegate_skill_command_claims): the claim is lost, so no second model call is made and at most the held answer is published again."
+  reason: "A second run claims by the record's delivery id (delegate_skill_command_claims): the claim is lost, so no second model call is made and at most the held answer is published again. A run a stopping runtime handed back is taken up by one delivery, and the delegation workflow absorbs the repeated request."

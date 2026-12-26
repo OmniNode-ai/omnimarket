@@ -959,7 +959,9 @@ def test_retained_live_census_gap_fails_closed() -> None:
     # +1 for OMN-26623's projection_delegation_quality_weekly view, declared with its CREATE in the same change = 168.
     # +1 for OMN-26677's agent_messages, declared before the migration vendored by omnibase_infra = 169.
     # +1 for OMN-28271's dod_verify_criterion_verdicts, declared with its CREATE in the same change = 170.
-    assert census["source_declared_tables"] == 170
+    # +2 for OMN-28444's lab_fill_workflow_state and function_generation_workflow_state:
+    # ownership is declared before the omnibase_infra migration 121 that creates them = 172.
+    assert census["source_declared_tables"] == 172
     # 27 as of OMN-15631. This figure is arithmetic, not an observation:
     # the generator computes max(0, 86 - source_created_tables), so each
     # newly source-created table (tenant_inference_credentials, then

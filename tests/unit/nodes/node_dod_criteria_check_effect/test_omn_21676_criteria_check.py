@@ -94,7 +94,12 @@ class _Github:
                     "state": self.state,
                     "merged": False,
                     "head": {"sha": self.head},
+                    "base": {"sha": _HEAD},
                 },
+            )
+        if "/compare/" in request.path:
+            return ModelGithubHttpResponse(
+                status=200, headers={}, body={"merge_base_commit": {"sha": _HEAD}}
             )
         path = request.path.split("/contents/", 1)[1].split("?", 1)[0]
         assert request.path.endswith(f"?ref={_HEAD}")

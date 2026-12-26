@@ -78,3 +78,15 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_producer_row.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27720-floor-declared-site-at-base"
+    description: >-
+      The in-repo floor fill (node_lane_fill_tick_effect) writes a fix-site a ticket declares only when the path is at
+      the base the pass read. A declared path absent there gives way to a named path that is present, and with none the
+      ticket is counted needs-site and no line is stored; a site at a repository or base the pass did not read is kept.
+      At the merge base the absent path is written into the stored line and two of the three tests fail.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lane_fill_tick_effect/test_floor_backfill_derives_site_omn28116.py -k fill_line_site -q --no-cov -p no:randomly"
+        cwd: "."

@@ -31,6 +31,8 @@ class AsyncpgHistoryImporter:
         return {
             "inserted_rows": report.inserted_rows,
             "parity_exact": report.parity is not None and report.parity.exact,
+            "database_rows": report.parity.database.count if report.parity else None,
+            "database_sha256": report.parity.database.sha256 if report.parity else "",
         }
 
 
@@ -52,4 +54,9 @@ class InMemoryHistoryImporter:
         self.calls.append((dsn, plan, commit_every))
         if self._raises is not None:
             raise self._raises
-        return {"inserted_rows": self._inserted, "parity_exact": self._exact}
+        return {
+            "inserted_rows": self._inserted,
+            "parity_exact": self._exact,
+            "database_rows": self._inserted,
+            "database_sha256": f"in-memory-{self._inserted}",
+        }

@@ -55,7 +55,7 @@ handler_routing:
 descriptor:
   node_archetype: effect
   purity: impure
-  # The search reads labels the create does not set, and a failed search reads as none: a second ticket.
+  # Not yet shown on a running tracker that a second run finds the first ticket.
   idempotent: false
   timeout_ms: 30000
   runtime_profiles:
@@ -102,4 +102,4 @@ timeouts:
 # a second run is safe. It does not cover a process that dies.
 failed_delivery:
   redeliver: false
-  reason: "A second run can open a second repair ticket: the search reads labels, and the content key is written only to the title and description."
+  reason: "A second run is not yet shown to find the first ticket on a running tracker."

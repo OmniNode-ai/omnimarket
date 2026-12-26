@@ -22,7 +22,8 @@ description: >
   takes, under the floor, room = the shortfall plus the lanes that ended since the previous pass and never above the
   ceiling less the running count (none at or over the floor), leases lines from the declared lane queue, places
   each through the settings' runner and settles it, then prints one FILL line (and QUEUE-EMPTY when under the floor
-  with nothing pending). A pass under the floor with nothing queued derives lines from the newest Linear snapshot through
+  with nothing pending). The floor and ceiling are min_lanes and max_lanes of the settings record lane_queue_limits where
+  it holds them, else --min-lanes and --max-lanes, and the FILL line names which. A pass under the floor with nothing queued derives lines from the newest Linear snapshot through
   the queue backfill compute and stores those the queue's intake accepts; a count under the floor for two passes raises
   one alarm through the lab alarm delivery node, naming the count, the floor and each unread source; a placement host that takes
   no lane for host_idle.after_s while lines wait raises its own. With --dry-run it reads the settings, the lanes, the runner and the runner's secrets and prints
@@ -86,12 +87,15 @@ lab_proof_surface:
 # job's start, so no placement starts later than deadline_s - placement_s - margin_s after that start, and a pass leases
 # only the waves of the queue's max_parallel that can still start. Measured on the lab cluster 2026-12-21: the prepare step
 # took 111 to 118 s and the plan a further 107 to 145 s; one placement took 116 to 171 s with 5 at once and up to 229 s with
-# 11 at once; the pod then waited 24 s on the runners it detached. deadline_s equals the CronJob's activeDeadlineSeconds
+# 11 at once; the pod then waited 24 s on the runners it detached. closing_s is kept back from the floor step for what the
+# pass does after it: the FILL line, the alarms and the waiting report. Read 2026-12-26 from the lab pods' timestamped logs,
+# backfill-done to FILL took 30, 56 and 57 s, more than margin_s alone, and passes were killed at the deadline. deadline_s equals the CronJob's activeDeadlineSeconds
 # and stays under its 600 s schedule.
 pass_budget:
   deadline_s: 590
   placement_s: 230
   margin_s: 30
+  closing_s: 60
   # 51 of the 99 lines leased from 2026-12-22T01:30Z to 03:20Z placed; the brief rules refused most of the others in seconds, and each
   # left its slot empty to the end of the pass. Two lines for each lane of room still left places empty when more than half were
   # refused, so the factor is set above any queue length: a pass leases every waiting line, starts lines until its room (floor less
@@ -156,6 +160,13 @@ floor_backfill:
   history_one_job_s: 120
   # The whole paged read ends here, and derive_min_s is always left after it; a read cut off is printed unread.
   history_read_max_s: 90
+
+# The running lanes the floor does not count (OMN-28116): an install probe is a runtime check, not a worker. On 2026-12-25 at
+# 21:21Z four probes were among the lanes running while queued lines waited at the floor. A probe holds a place on its host,
+# so the ceiling still counts it. The printed running= is the workers, and not-workers= the rest.
+floor_count:
+  not_workers:
+    - install-probe-
 
 # A placement host that takes no lane while lines wait (OMN-28116 AC15). On 2026-12-22 one host was refused for every line from
 # 20:00Z to 00:27Z while the others ran 11 to 21 lanes, so the floor alarm, raised once at 16:55Z, said nothing new. A host is

@@ -6,6 +6,11 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from omnimarket.models.model_delegation_model_failure_share import (
+    ModelModelAttemptCount,
+    ModelModelFailureBound,
+)
+
 
 class EnumDelegationHealthVerdict(StrEnum):
     """The four verdicts of the delegation-health check; the exit code is the contract's own."""
@@ -26,6 +31,7 @@ class EnumDelegationHealthFindingKind(StrEnum):
     EXPECTED_RUNG_SILENT = "expected_rung_silent"
     LOCAL_RUNG_WRONG_MODEL = "local_rung_wrong_model"
     AGENT_CALL_OUTSIDE_DELEGATION = "agent_call_outside_delegation"
+    UNANSWERED_SHARE = "unanswered_share"
 
 
 class EnumExpectedRungRule(StrEnum):
@@ -104,6 +110,8 @@ class ModelDelegationHealthRequest(_Frozen):
     lanes_running: int = Field(default=0, ge=0)
     required_local_model: str = ""
     hook_model_calls: tuple[ModelModelCount, ...] | None = None
+    model_attempts: tuple[ModelModelAttemptCount, ...] | None = None
+    model_failure_bound: ModelModelFailureBound | None = None
 
     @field_validator("correlation_id")
     @classmethod

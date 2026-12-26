@@ -71,6 +71,8 @@ from omnimarket.handlers.handler_capability_start import (
     resolve_capability_start,
 )
 from omnimarket.handlers.handler_size_band_measurement import measure_size_band
+from omnimarket.handlers.routing import endpoint_load_reader as load_reader
+from omnimarket.handlers.routing import input_exclusion, pin_refusal
 from omnimarket.handlers.routing.backend_placement import (
     lead_models,
     lead_refs_in,
@@ -93,8 +95,7 @@ from omnimarket.handlers.routing.delegation_backend_resolution import (
 from omnimarket.handlers.routing.delegation_system_prompts import (
     SYSTEM_PROMPTS as _SYSTEM_PROMPTS,
 )
-from omnimarket.handlers.routing.endpoint_load_reader import endpoint_load_targets
-from omnimarket.handlers.routing.input_exclusion import bounded_members, input_exclusion
+from omnimarket.handlers.routing.input_exclusion import bounded_members
 from omnimarket.handlers.routing.measured_correct_ceiling import (
     exceeds_measured_correct_ceiling,
     grounded_input_budget,
@@ -108,7 +109,6 @@ from omnimarket.handlers.routing.paid_rungs import (
     paid_rung_gate_reason,
     with_registered_byok_tier,
 )
-from omnimarket.handlers.routing.pin_refusal import pinned_backend_refusal
 from omnimarket.handlers.routing.prompt_waiver import prompt_waived_rules
 from omnimarket.handlers.routing.routing_tiers_path import (
     load_delegation_routing_overlay,
@@ -123,9 +123,7 @@ from omnimarket.inference.delegation_config_provenance import (
 )
 from omnimarket.inference.provider_quota_state import (
     HOST_UNREACHABLE_DISPOSITION,
-    ModelProviderQuotaBlock,
     ModelProviderQuotaSnapshot,
-    quota_block_for_backend,
 )
 from omnimarket.inference.requested_response_shape import (
     resolve_requested_response_shape,
@@ -283,18 +281,6 @@ def _backend_secret_available(backend: BifrostBackendRef) -> bool:
     return api_key_ref_available(backend.api_key_ref)
 
 
-def _quota_block(
-    backend: BifrostBackendRef, quota_state: ModelProviderQuotaSnapshot | None
-) -> ModelProviderQuotaBlock | None:
-    """The active quota block on this backend's key, from the snapshot."""
-    return quota_block_for_backend(
-        quota_state,
-        endpoint_url=backend.endpoint_url,
-        api_key_ref=backend.api_key_ref,
-        model_name=backend.model_name,
-    )
-
-
 def quota_blocked_backend_refs(
     quota_state: ModelProviderQuotaSnapshot | None,
 ) -> frozenset[str]:
@@ -313,7 +299,7 @@ def quota_blocked_backend_refs(
     return frozenset(
         ref
         for ref, backend in _load_bifrost_endpoints().items()
-        if _quota_block(backend, quota_state) is not None
+        if pin_refusal.quota_block_of(backend, quota_state) is not None
     )
 
 
@@ -361,7 +347,7 @@ def _backend_routable(
         return False
     if require_credential and not _backend_secret_available(backend):
         return False
-    block = _quota_block(backend, quota_state)
+    block = pin_refusal.quota_block_of(backend, quota_state)
     if block is None:
         return True
     # OMN-20910: a host that refused the connection is skipped for ordinary
@@ -370,6 +356,7 @@ def _backend_routable(
     return explicit_pin and block.disposition == HOST_UNREACHABLE_DISPOSITION
 
 
+@load_reader.skipping_silent
 def _select_model_for_task(
     tier_models: tuple[ModelTierModel, ...],
     task_type: str,
@@ -435,7 +422,7 @@ def _select_model_for_task(
         )
         if selected is not None:
             break
-    if selected is None or spread_key is None or not spread_peers:
+    if selected is None or spread_key is None:
         return selected
     return pick_spread_member(
         selected,
@@ -443,7 +430,7 @@ def _select_model_for_task(
         task_type,
         estimated_tokens,
         exclude_backend_refs,
-        spread_peers,
+        spread_peers or {},
         spread_member_weights or {},
         spread_key,
         lambda ref: (
@@ -623,7 +610,7 @@ _config_binding: tuple[ModelDelegationConfig, tuple[object, ...]] | None = None
 # other way (a test assigning ``_config``) has no recorded groups and routes
 # with no spreading, which is the pre-AC4 behaviour.
 _config_spread_peers: (
-    tuple[ModelDelegationConfig, dict[str, tuple[str, ...]]] | None
+    tuple[ModelDelegationConfig, dict[str, tuple[str, ...]], bool] | None
 ) = None
 # The peers' declared weights, bound to the same config object.
 _config_spread_weights: tuple[ModelDelegationConfig, dict[str, float]] | None = None
@@ -686,7 +673,7 @@ def _get_config() -> ModelDelegationConfig:
             parse_placed_delegation_config(yaml_text, placed),
             routing_overlay.paid_rungs,
         )
-        _config_spread_peers = (_config, spread_groups(placed))
+        _config_spread_peers = (_config, spread_groups(placed), bool(placed))
         _config_spread_weights = (_config, spread_weights(placed))
         _config_binding = (_config, binding_key)
         # Endpoint references must come from the same binding as placements.
@@ -2089,10 +2076,19 @@ def backend_id_for_tier(
     return selected.backend_ref
 
 
-def spread_load_targets() -> dict[str, str]:
-    """Endpoints whose load a caller reads (OMN-26534); empty with no spread peer."""
-    return endpoint_load_targets(
-        _spread_peers_for(_get_config()), _load_bifrost_endpoints()
+def spread_load_targets(*, ordered: bool = False) -> dict[str, str]:
+    """The endpoints of the spread groups (OMN-26534); empty with no spread peer.
+
+    ``ordered`` adds, with any backend placed, every local rung and entry, so a
+    routing decision can skip one taken by order whose server is silent (OMN-19215).
+    """
+    config = _get_config()
+    return load_reader.endpoint_load_targets(
+        _spread_peers_for(config),
+        _load_bifrost_endpoints(),
+        load_reader.ordered_refs(config, _config_spread_peers, _LOCAL_TIERS)
+        if ordered
+        else (),
     )
 
 
@@ -2175,6 +2171,7 @@ def sibling_backend_available_in_tier(
     task_type: str,
     exclude_backend_refs: frozenset[str],
     prompt: str,
+    load_state: ModelEndpointLoadSnapshot | None = None,
 ) -> str | None:
     """Return the ``backend_ref`` of an untried sibling backend in ``tier_name``.
 
@@ -2225,6 +2222,7 @@ def sibling_backend_available_in_tier(
         contract_model_ref_is_explicit_override=_is_explicit_task_model_override(
             task_type, contract
         ),
+        load_state=load_state,
     )
     if selected is None:
         return None
@@ -2437,7 +2435,7 @@ def _candidate_exclusion_reason(
         return (EnumRoutingExclusionReason.BACKEND_REQUIRES_EXPLICIT_PIN, backend)
     if not _backend_secret_available(backend):
         return (EnumRoutingExclusionReason.BACKEND_SECRET_REF_UNRESOLVED, backend)
-    quota_block = _quota_block(backend, quota_state)
+    quota_block = pin_refusal.quota_block_of(backend, quota_state)
     if quota_block is not None:
         return (
             EnumRoutingExclusionReason.BACKEND_HOST_UNREACHABLE
@@ -2466,7 +2464,7 @@ def build_routing_exclusion_report(
     it costs nothing on a request that routes. It re-resolves the same config,
     the same backends and the same tier order ``delta`` did, and reuses
     ``delta``'s own predicates (``_backend_secret_available``,
-    ``_quota_block``, ``_tier_allowed_by_contract``'s branches) rather
+    ``quota_block_of``, ``_tier_allowed_by_contract``'s branches) rather
     than restating them, because a diagnosis that drifts from the selector it
     explains is worse than no diagnosis at all.
 
@@ -2511,10 +2509,8 @@ def build_routing_exclusion_report(
             )
             continue
 
-        if reason := input_exclusion(tier, request.prompt, bifrost_backends):
-            candidates.append(
-                ModelRoutingCandidateExclusion(tier_name=tier.name, reason=reason)
-            )
+        if rows := input_exclusion.tier_rows(tier, request.prompt, bifrost_backends):
+            candidates.extend(rows)
             continue
 
         if not tier.models:
@@ -2539,7 +2535,7 @@ def build_routing_exclusion_report(
                 routable += 1
                 continue
             quota_block = (
-                _quota_block(backend, quota_state)
+                pin_refusal.quota_block_of(backend, quota_state)
                 if backend is not None
                 and reason
                 in (
@@ -3080,7 +3076,7 @@ def delta(
                 and selected.id == contract_model_ref
             ):
                 rationale += f" Contract-override: model='{contract_model_ref}'."
-            if load_state is not None and selected.backend_ref in spread_members:
+            if load_state and load_state.explains(selected, spread_members):
                 rationale += f" Load-aware (OMN-26534), {load_state.describe()}."
             if requested_backend_ref is None and entry is not None:
                 policy_val = entry.get("cloud_routing_policy")
@@ -3140,7 +3136,9 @@ def delta(
                 # onto the decision so the orchestrator posts it on the wire instead
                 # of the 8192 request default, which truncates cloud GLM
                 # (finish_reason=length) and tanks the quality gate.
-                max_tokens=backend.max_tokens,
+                max_tokens=input_exclusion.sendable_tokens(
+                    tier, backend, request.prompt
+                ),
                 system_prompt=system_prompt,
                 rationale=rationale,
                 dod_deterministic=dod_resolution.deterministic,
@@ -3240,14 +3238,14 @@ def delta(
             f"(OMN-20203).\n{report.render()}"
         )
     elif requested_backend_ref is not None:
-        msg = pinned_backend_refusal(
+        msg = pin_refusal.pinned_backend_refusal(
             requested_backend_ref,
             request,
             report,
             _get_config().tiers,
             _load_bifrost_endpoints().get(requested_backend_ref),
             key_available=_backend_secret_available,
-            quota_block=lambda backend: _quota_block(backend, quota_state),
+            quota_block=lambda b: pin_refusal.quota_block_of(b, quota_state),
             excluded=excluded_backend_refs,
             floor=min_tier_name,
         )

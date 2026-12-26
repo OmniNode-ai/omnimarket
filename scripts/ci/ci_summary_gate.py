@@ -14,13 +14,12 @@ self-hosted runner-fleet saturation the gate jobs never terminalized and
 PR wedged ``BLOCKED`` forever with no auto-recovery. This is the *exact* failure
 class OMN-14127 fixed in ``omnibase_core`` (#1397), ``omnibase_infra`` (#2230),
 and ``omniclaude`` (#1870); ``omnimarket`` was never ported and is the last
-``needs``-gated ``ci-summary`` on the fleet. This module + the no-``needs``
-poller job in ``ci.yml`` close that gap here.
+``needs``-gated ``ci-summary`` on the fleet. This module + the poller job in
+``ci.yml`` close that gap here.
 
-The ``ci-summary`` workflow job is now a NO-``needs``, GitHub-hosted poller: its
-check-run instantiates immediately (so the required context can never be
-absent), and it calls this module in a loop against the current run's job list
-until a terminal verdict is reached (or a bounded deadline fires → fail-closed).
+The GitHub-hosted ``ci-summary`` job calls this module in a loop against the run's
+job list until a terminal verdict or the deadline (fail-closed). OMN-27865: it needs
+every other job with ``if: always()``, so it starts after them; they are hosted and end.
 
 Verdict policy — DEFAULT-DENY, FAIL-CLOSED
 ------------------------------------------
@@ -240,10 +239,7 @@ DEV_SUITE_REUSE_JOB = "Dev Push Full Suite Reuse"
 # ---------------------------------------------------------------
 # omnibase_core's OMN-16625 pilot could gate its ``quality-gate`` aggregator by
 # adding ``needs: [zone-filter]`` and reading the output directly. That is not
-# available here: ``ci-summary`` is a NO-``needs`` poller *on purpose*
-# (OMN-14127 -- a ``needs``-gated job gets no check-run until its needs
-# terminalize, which is exactly how the old gate went ABSENT under fleet
-# saturation and wedged PRs BLOCKED with 0 failing / 0 pending), and job
+# used here: this module takes its verdict from the jobs list alone, and job
 # OUTPUTS do not appear in the ``actions/runs/{id}/jobs`` payload this module
 # reads. So the bit is carried by a job the poller can already see:
 # ``docs-only-marker``, whose own ``if:`` is
@@ -804,9 +800,10 @@ def _evaluate_test_matrix(
         return "pending"
     if any(s.status != "completed" for s in splits):
         return "pending"
-    if require_full_suite and {
-        name for name in latest if name.startswith(split_prefix)
-    } != {f"Tests (Split {i}/20)" for i in range(1, 21)}:
+    # A complete set of today's 12, or of the 20 that runs before OMN-19684 had.
+    names = {name for name in latest if name.startswith(split_prefix)}
+    full = [{f"Tests (Split {i}/{n})" for i in range(1, n + 1)} for n in (12, 20)]
+    if require_full_suite and names not in full:
         return "pending"
     return "ok"
 

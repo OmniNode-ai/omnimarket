@@ -32,10 +32,22 @@ owner_routes:
     push_category: lab-alarm-owner
     push_template: ":rotating_light: lab alarm {condition} needs an owner - *{subject}*\n{detail}\nevidence: {evidence}"
     text_template: "owner request: lab alarm {condition} on {subject}: {detail}; evidence: {evidence}"
+# Optional. The second path of an alarm whose post the channel did not take (no destination, or a refusal): one MSG
+# row on the ledger to this lane, once per episode under the ledger's dedupe window. The run still fails. Synthetic
+# values. Absent (as here) means a failed post has no second path, and the failure says so.
+# fallback_route:
+#   lane: <lane>
+#   ticket: <ticket>
+#   text_template: "lab alarm {condition} on {subject} did NOT reach its channel ({failure}): {detail}"
 # Optional. An episode still in ALARM this long after its last post is posted and routed again, naming how long
 # it has been open. Absent (as here) means no repeat. The deployment's value is held in its settings store.
 # repeat_interval_minutes: <minutes>
 state_path: .onex_state/lab-alarm/delivery-state.json
+# The delivery probe run after a roll: the bus lane the running delivery member reads its commands on, and the
+# time the completed event of its test alarm has to arrive in.
+delivery_probe:
+  bus_lane: example-member-lane
+  timeout_seconds: 300
 # The lab-wide placement outage: no successful placement in the window while one error class is refused at
 # least the minimum number of times. One post, one FRICTION row and one five whys lane per outage.
 # The command is run without a shell and returns once the lane is started. Synthetic values.

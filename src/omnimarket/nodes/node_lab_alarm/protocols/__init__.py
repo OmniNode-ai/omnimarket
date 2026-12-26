@@ -12,9 +12,20 @@ from omnimarket.models.lab_alarm_delivery import (
     ModelLabAlarmDeliveryRequest,
     ModelLabAlarmDeliveryResult,
 )
+from omnimarket.models.model_host_down import (
+    ModelHostDownReading,
+    ModelHostDownRequest,
+)
 from omnimarket.models.model_repo_write_io import ModelRepoWriteRunner
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_db_standby import (
+    ModelDbPrimaryReading,
+    ModelDbStandbySettings,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_chain_canary import (
     ModelCanaryRun,
+)
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_consumer_live import (
+    ModelTopicConsumers,
 )
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_queue_wait import (
     ModelDelegationPickupPage,
@@ -102,6 +113,16 @@ class ProtocolGrowthStreakStore(Protocol):
 class ProtocolRunRecordStore(Protocol):
     def append(self, record: Mapping[str, Any]) -> None:
         """Add one finished run to the record the floor reads, or raise RunRecordUnwritableError."""
+
+
+class TopicConsumersUnreadableError(Exception):
+    """The broker's consumer groups could not be read whole."""
+
+
+class ProtocolTopicConsumerReader(Protocol):
+    def read(self, topic: str, owner: str) -> ModelTopicConsumers:
+        """How many groups are listed, and the owner's groups on the topic with their members, or raise TopicConsumersUnreadableError."""
+        ...
 
 
 class DelegationReceiptsUnreadableError(Exception):
@@ -248,18 +269,32 @@ class ProtocolCanaryRunSource(Protocol):
         ...
 
 
-class LedgerUnreadableError(Exception):
-    """The ledger file could not be read, or its tail holds no canonical row."""
+class ProtocolLabHostRow(Protocol):
+    """One row of the lab host table, as far as the host-down condition reads it."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def target(self) -> str: ...
+
+    @property
+    def available(self) -> bool: ...
+
+
+class ProtocolLabHostTable(Protocol):
+    @property
+    def hosts(self) -> Sequence[ProtocolLabHostRow]: ...
+
+
+class ProtocolHostDownCompute(Protocol):
+    def handle(self, request: ModelHostDownRequest) -> ModelHostDownReading:
+        """Each observed host's state under the down rule."""
+        ...
 
 
 class ProjectionUnreadableError(Exception):
     """The projection's newest row could not be read."""
-
-
-class ProtocolLedgerNewestReader(Protocol):
-    def newest(self) -> tuple[datetime, str]:
-        """The timestamp and row type of the ledger's newest canonical row; raises LedgerUnreadableError."""
-        ...
 
 
 class ProtocolProjectionNewestReader(Protocol):
@@ -390,6 +425,20 @@ class ProtocolServedModelReader(Protocol):
         ...
 
 
+class DbStandbyUnreadableError(RuntimeError):
+    """The db-standby settings or the primary could not be read."""
+
+
+class ProtocolDbStandbySettingsSource(Protocol):
+    def read(self) -> ModelDbStandbySettings:
+        """The login and limits; raise DbStandbyUnreadableError when they cannot be read."""
+
+
+class ProtocolDbPrimaryReader(Protocol):
+    def read(self, settings: ModelDbStandbySettings) -> ModelDbPrimaryReading:
+        """One reading of the primary; raise DbStandbyUnreadableError when it cannot be read."""
+
+
 class ProtocolAlarmDelivery(Protocol):
     def handle(
         self, request: ModelLabAlarmDeliveryRequest
@@ -464,6 +513,7 @@ __all__ = [
     "CanaryRunsUnreadableError",
     "CensusUnreadableError",
     "ContainerUnreadableError",
+    "DbStandbyUnreadableError",
     "DevImageSourceUnreadableError",
     "EffectsGroupReadError",
     "GroupNeverCommittedError",
@@ -475,7 +525,6 @@ __all__ = [
     "JobsUnreadableError",
     "K3sDatastoreUnreadableError",
     "LaneDispatchError",
-    "LedgerUnreadableError",
     "ListenerRefusedError",
     "ListenerUnresolvableError",
     "ManifestUnreachableError",
@@ -488,6 +537,8 @@ __all__ = [
     "ProtocolCaptureQueueDepth",
     "ProtocolCensusSource",
     "ProtocolContainerRestartReader",
+    "ProtocolDbPrimaryReader",
+    "ProtocolDbStandbySettingsSource",
     "ProtocolDeliveredShaSource",
     "ProtocolDevImageSource",
     "ProtocolDigestStore",
@@ -497,13 +548,15 @@ __all__ = [
     "ProtocolHandoffRowReader",
     "ProtocolHeartbeatSource",
     "ProtocolHeldStateStore",
+    "ProtocolHostDownCompute",
     "ProtocolHouseRouteRowReader",
     "ProtocolHygieneLastRunSource",
     "ProtocolJobReader",
     "ProtocolK3sDatastoreReader",
+    "ProtocolLabHostRow",
+    "ProtocolLabHostTable",
     "ProtocolLabPassReceiptSource",
     "ProtocolLaneDispatcher",
-    "ProtocolLedgerNewestReader",
     "ProtocolListenerProbe",
     "ProtocolManifestCache",
     "ProtocolManifestSource",
@@ -518,6 +571,7 @@ __all__ = [
     "ProtocolRunnerReader",
     "ProtocolSampleStore",
     "ProtocolServedModelReader",
+    "ProtocolTopicConsumerReader",
     "ProtocolUnitStateSource",
     "QueuedJobsUnreadableError",
     "ReceiptAbsentError",
@@ -530,5 +584,6 @@ __all__ = [
     "RunnersUnreadableError",
     "ServedModelsUnreadableError",
     "ShaUnresolvedError",
+    "TopicConsumersUnreadableError",
     "UnitStateUnreadableError",
 ]

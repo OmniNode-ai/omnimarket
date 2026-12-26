@@ -63,7 +63,7 @@ _REQUIREMENT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
 _EXACT_PIN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*==\d+\.\d+\.\d+$")
 #: The released omninode-onex the probe installs (OMN-26043): a new client release must not change what the probe grades.
 #: Move it deliberately, to a version on the package index, when the probe is meant to grade a newer client.
-ONEX_CLIENT_PIN = "0.0.8"
+ONEX_CLIENT_PIN = "0.0.9"
 CLIENT_PACKAGE = "omninode-onex"
 
 

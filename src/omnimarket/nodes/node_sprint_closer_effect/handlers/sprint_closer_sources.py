@@ -80,6 +80,9 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_readi
     read_criterion_readings,
     readings_owed,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_requirements import (
+    read_requirements,
+)
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumCheckRetryCause,
     EnumCheckStatus,
@@ -426,7 +429,9 @@ class BusTicketCall:
     (the scheduled closer's ``bus_ticket_call``, the transport ``onex ticket`` uses). The node runs inside the runtime
     that hosts it and resolves its own secrets: this process holds no store identity, no Linear key and no in-process
     copy of the node. A failed terminal raises with the node's reason and finding codes, never a Linear error text; a
-    missing terminal or an unopenable bus raises too, as an unknown outcome to read before retrying.
+    missing terminal or an unopenable bus raises too, as an unknown outcome to read before retrying. A transition
+    that ends with no terminal is reported and sent once more under the same idempotency key (OMN-26927): the node
+    runs the done gate inside the write, so it answers the second send from the first run's record.
     """
 
     bus_lane: str = "dev"
@@ -448,10 +453,24 @@ class BusTicketCall:
             }
         )
         try:
-            terminal = self._call()(request)
+            try:
+                terminal = self._call()(request)
+            except TicketBusCallError as exc:
+                # The bus call chains a TimeoutError when the request went out and nothing answered.
+                if request.operation.value != "transition" or not isinstance(
+                    exc.__cause__, TimeoutError
+                ):
+                    raise
+                logger.warning(
+                    "%s transition: no_terminal, retrying once", request.ticket_id
+                )
+                terminal = self._call()(
+                    request.model_copy(update={"correlation_id": uuid.uuid4()})
+                )
         except TicketBusCallError as exc:
+            silent = "no_terminal; " if isinstance(exc.__cause__, TimeoutError) else ""
             raise RuntimeError(
-                f"{NODE_ID} {payload.get('operation')}: {exc} (unknown outcome; read before retrying)"
+                f"{NODE_ID} {payload.get('operation')}: {exc} ({silent}unknown outcome; read before retrying)"
             ) from None
         body = cast(dict[str, object], terminal.payload)
         if terminal.failed or body.get("outcome") != "completed":
@@ -871,7 +890,8 @@ class LiveSprintCloserSources:
                 except RuntimeError as exc:
                     return self._unread(plan, ticket_id, str(exc), issue.assignee)
         name = issue.assignee
-        criteria, ticked = parse_criteria(issue.description)
+        _, ticked = parse_criteria(issue.description)
+        criteria, requirement_holds = read_requirements(issue.description)
         bodies = list(issue.comment_bodies)  # newest first
         if issue.closed or reading is None:
             return ModelTicketOutcome(
@@ -909,6 +929,7 @@ class LiveSprintCloserSources:
             criteria=criteria,
             criteria_ticked=ticked,
             falsifiers=falsifiers,
+            requirement_holds=requirement_holds,
             criterion_hashes=contract_pin_hashes(issue.description),
             readings=readings,
             readings_error=readings_error,

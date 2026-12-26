@@ -109,6 +109,12 @@ class HandlerDelegationReaper:
                             if restarted
                             else ""
                         )
+                        + (
+                            f"Runtime stops handed this run back {claim.hand_backs} "
+                            "time(s) and it did not finish. "
+                            if claim.hand_backs
+                            else ""
+                        )
                         + f"Claimed at {claim.claimed_at.isoformat()}, no terminal by "
                         f"{ctx.deadline_at.isoformat()}, closed by the delegation reaper; "
                         "the command may or may not have run, its late result is kept "

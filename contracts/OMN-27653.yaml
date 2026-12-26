@@ -53,3 +53,14 @@ dod_evidence:
       - check_type: "command"
         check_value: "uv run python -m omnimarket.nodes.node_trigger_declaration_check_effect --changed-since origin/dev"
         cwd: "."
+  - id: "dod-omn27653-r8-readiness-host-setting"
+    description: >-
+      Scenario R8 reads its dev readiness host from a setting its overlay declares. A run with the variable unset and the
+      host environment file naming a host reaches the readiness read; a run with neither refuses naming the setting. The
+      declared-setting and reaches-the-read tests fail at the merge base, where the overlay does not declare the setting.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_delegation_scenario_r8_effect/test_dev_readiness_host_setting.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."

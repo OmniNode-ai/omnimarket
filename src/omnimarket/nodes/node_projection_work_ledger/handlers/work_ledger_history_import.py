@@ -44,6 +44,10 @@ from omnimarket.models.model_work_ledger_fold_request import (
     ModelWorkLedgerFoldRequest,
 )
 from omnimarket.models.model_work_ledger_fold_result import ModelWorkLedgerRowRecord
+from omnimarket.models.work_ledger_history import (
+    ModelHistoryImportPlan,
+    ModelHistoryRow,
+)
 from omnimarket.nodes.node_projection_work_ledger.handlers.handler_work_ledger_projection import (
     _op_args,
 )
@@ -62,9 +66,7 @@ from omnimarket.nodes.node_projection_work_ledger.handlers.work_ledger_history_f
 from omnimarket.nodes.node_projection_work_ledger.models.model_work_ledger_history import (
     IMPORT_SOURCE,
     ModelFileParity,
-    ModelHistoryImportPlan,
     ModelHistoryImportReport,
-    ModelHistoryRow,
     ModelLedgerSeqFingerprint,
     ModelParityDigest,
 )

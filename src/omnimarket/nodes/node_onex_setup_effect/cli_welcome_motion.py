@@ -26,7 +26,11 @@ from textual.containers import Vertical
 from textual.widgets import Button, Input
 
 from omnimarket.nodes.node_onex_setup_effect.cli_feedback import NotificationStore
-from omnimarket.nodes.node_onex_setup_effect.cli_shell import SettingRow, say
+from omnimarket.nodes.node_onex_setup_effect.cli_shell import (
+    SettingRow,
+    say,
+    set_button_words,
+)
 from omnimarket.nodes.node_onex_setup_effect.cli_state_names import (
     STATE_OFF,
     STATE_ON,
@@ -285,8 +289,9 @@ class MotionSwitch(Vertical):
         self.query_one("#smotion", SettingRow).update(
             say("settings_motion", state=state)
         )
-        self.query_one("#settings-motion", Button).label = say(
-            f"settings_motion_turn_{STATE_OFF if on else STATE_ON}"
+        set_button_words(
+            self.query_one("#settings-motion", Button),
+            say(f"settings_motion_turn_{STATE_OFF if on else STATE_ON}"),
         )
 
     def on_button_pressed(self, event: Button.Pressed) -> None:

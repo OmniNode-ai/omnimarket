@@ -13,6 +13,8 @@ false, a probe or a drill) returns the delivery's SKIPPED result and delivers no
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import partial
+from pathlib import Path
 
 from omnimarket.models.lab_alarm_delivery import (
     ModelLabAlarmDeliveryRequest,
@@ -27,17 +29,24 @@ from omnimarket.nodes.node_lab_alarm_deliver_effect.runtime_lab_alarm_deliver im
 )
 
 
-def _build_from_overlay() -> HandlerLabAlarmDeliver:
-    return build_handler(load_overlay())
+def _build_from_overlay(state_root: Path | None = None) -> HandlerLabAlarmDeliver:
+    return build_handler(load_overlay(), state_root=state_root)
 
 
 class HandlerLabAlarmDeliverRoute:
-    """Builds the delivery from the node's overlay on first use; delivers what the request carries."""
+    """Builds the delivery from the node's overlay on first use; delivers what the request carries.
+
+    ``state_root`` is where a caller with its own state directory keeps the delivery's relative state files when the
+    process declares no state root.
+    """
 
     def __init__(
-        self, *, build: Callable[[], HandlerLabAlarmDeliver] = _build_from_overlay
+        self,
+        *,
+        build: Callable[[], HandlerLabAlarmDeliver] | None = None,
+        state_root: Path | None = None,
     ) -> None:
-        self._build = build
+        self._build = build or partial(_build_from_overlay, state_root)
         self._delivery: HandlerLabAlarmDeliver | None = None
 
     def handle(

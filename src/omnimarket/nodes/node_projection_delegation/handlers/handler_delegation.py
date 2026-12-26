@@ -48,7 +48,6 @@ from omnimarket.models.model_projection_derived_write import ModelProjectionDeri
 from omnimarket.models.model_projection_request import ModelProjectionRequest
 from omnimarket.nodes.node_projection_delegation.handlers.delegation_aggregate_coalescer import (
     AggregateCoalescer,
-    window_s_from_contract,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.delegation_coercion import (
     _as_decimal_local,
@@ -451,10 +450,8 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         # class OMN-15919 and OMN-17422 were each an instance of.
         self._last_delegation_write_tenant: str | None = None
         # OMN-22874: in the consume loop the aggregate republish is coalesced
-        # per contract window, off the commit path; per-delivery stays inline.
-        self._coalescer = AggregateCoalescer(
-            window_s_from_contract(self._contract), self._publish_aggregate_snapshots
-        )
+        # per stored interval, off the commit path; per-delivery stays inline.
+        self._coalescer = AggregateCoalescer(self._publish_aggregate_snapshots)
 
     def _resolve_aggregate_exposures(
         self, contract_path: Path

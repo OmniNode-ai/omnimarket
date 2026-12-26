@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from functools import cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -218,6 +218,7 @@ class ModelTuiKept(BaseModel):
     status: Path
     agents: Path
     launches: Path
+    restart: Path
 
     @field_validator("*")
     @classmethod
@@ -241,6 +242,11 @@ class ModelTuiChangelogEntry(BaseModel):
     version: str = Field(pattern=r"^\d+\.\d+\.\d+(?:\.post\d+)?$")
     summary: str = Field(min_length=1)
     changes: tuple[str, ...] = Field(min_length=1)
+    #: What the window of /update shows about this version, before it is installed. The
+    #: release run writes it into the package (OMN-26620 AC232).
+    news: tuple[Annotated[str, Field(pattern=r"^[^\[\]]{1,48}$")], ...] = Field(
+        default=(), max_length=3
+    )
 
 
 class ModelTuiGlyphs(BaseModel):

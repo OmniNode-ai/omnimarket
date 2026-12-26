@@ -51,13 +51,16 @@ class HandlerLinkGate:
         loss = request.loss_pct
         if loss is None or request.local or request.bus:
             return ModelLinkGateVerdict(refusal=None, degraded=False)
-        run = (loss, *request.prior[: LINK_SUSTAINED_READS - 1])
-        sustained = len(run) == LINK_SUSTAINED_READS and all(
-            read > ADMIT_MAX_LINK_LOSS_PCT for read in run
+        bar = (
+            ADMIT_MAX_LINK_LOSS_PCT
+            if request.max_loss_pct is None
+            else request.max_loss_pct
         )
+        run = (loss, *request.prior[: LINK_SUSTAINED_READS - 1])
+        sustained = len(run) == LINK_SUSTAINED_READS and all(read > bar for read in run)
         why = (
             (
-                f"LINK-LOSS {loss:.0f}% of pings lost, over {ADMIT_MAX_LINK_LOSS_PCT:.0f}% in {LINK_SUSTAINED_READS} consecutive "
+                f"LINK-LOSS {loss:.0f}% of pings lost, over {bar:.0f}% in {LINK_SUSTAINED_READS} consecutive "
                 f"reads ({', '.join(f'{read:.0f}%' for read in run)})"
             )
             if sustained

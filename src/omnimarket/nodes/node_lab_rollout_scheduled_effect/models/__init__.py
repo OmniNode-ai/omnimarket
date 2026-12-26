@@ -18,6 +18,9 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_branch_
     ModelLabBranchPin,
     ModelLabBranchWorkload,
 )
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_roll_wait import (
+    ModelLabRollWait,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_rollout_settings import (
     ModelLabRolloutSettings,
 )
@@ -42,6 +45,7 @@ __all__: list[str] = [
     "ModelLabBranchDeployResult",
     "ModelLabBranchPin",
     "ModelLabBranchWorkload",
+    "ModelLabRollWait",
     "ModelLabRolloutSettings",
     "ModelMergedChange",
     "ModelPinAlarm",

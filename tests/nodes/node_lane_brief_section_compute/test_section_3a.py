@@ -165,7 +165,11 @@ def test_a_brief_whose_cited_ruling_source_did_not_resolve_does_not_render(
     status: EnumContextSourceStatus,
 ) -> None:
     result = HandlerLaneBriefSection().handle(
-        request(operator_rulings=ModelContextSourceResult(status=status))
+        request(
+            operator_rulings=ModelContextSourceResult(
+                status=status, has_more=False, entry_counts={}, leg_timings_ms={}
+            )
+        )
     )
     assert result.status is EnumLaneBriefSectionStatus.REFUSED
     assert result.failure_class is EnumContextPackFailure.REQUIRED_FACTOR_MISSING

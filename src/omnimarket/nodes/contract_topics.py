@@ -182,6 +182,12 @@ def lab_alarm_delivery_requested_topic() -> str:
     )
 
 
+def code_job_topic(role: str) -> str:
+    """Return the code job ``planned`` or ``ended`` topic from its node's contract."""
+    contract = _NODES / "node_delegated_code_edit_orchestrator" / "contract.yaml"
+    return contract_topic(contract, "publish_topics", f".code-job-{role}.v1")
+
+
 def _contract_topics(contract_path: Path, key: str) -> tuple[str, ...]:
     raw = load_yaml_text(contract_path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
@@ -198,6 +204,7 @@ def _contract_topics(contract_path: Path, key: str) -> tuple[str, ...]:
 
 
 __all__ = [
+    "code_job_topic",
     "codex_topic",
     "contract_publish_topics",
     "contract_secret_ref",

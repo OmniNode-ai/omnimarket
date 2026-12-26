@@ -503,7 +503,8 @@ def test_an_index_that_will_not_answer_shows_no_url(
     )
     assert result.exit_code != 0
     _assert_plain(result.output, home, "hunter2", "pypi.example.test", "http")
-    assert cli_failure.say("update_latest_unread") in result.output
+    assert cli_failure.say("update_latest_unread", now="0.0.3") in result.output
+    assert "onex 0.0.3 still works." in result.output
 
 
 def test_a_version_the_index_cannot_give_shows_no_url(
@@ -527,7 +528,9 @@ def test_a_version_the_index_cannot_give_shows_no_url(
     )
     assert result.exit_code != 0
     _assert_plain(result.output, home, "hunter2", "pypi.example.test", "http")
-    assert cli_failure.say("update_target_unread", target="0.0.9") in result.output
+    said = cli_failure.say("update_target_unread", target="0.0.9", now="0.0.3")
+    assert said in result.output
+    assert "onex 0.0.3 still works." in result.output
 
 
 def test_a_version_that_is_not_a_release_is_not_echoed(

@@ -422,6 +422,17 @@ claim_grounding:
   # wherever they appear (paths and branch names too), so any second ticket
   # keeps the rows apart.
   ticket_id_pattern: '(?i)(?<![a-z0-9])OMN-\d+'
+  # OMN-21367. A worker's brief names its pull request and head on one line and
+  # writes what failed on the lines below ("ci=RED", "Cause: ..."). Those lines
+  # name no other thing, so they support a failed or blocked claim about the
+  # subject of the line they follow, or about its commit on that line. A blank
+  # line or a row that names another ticket or pull request ends the list.
+  # `completed` is left out on purpose: "5047 passed" in a cause line does not
+  # make the pull request merged, and that claim is still held to its own row.
+  fact_list:
+    subject_pattern: '(?i)(?<![a-z0-9])OMN-\d+|(?:[A-Za-z][A-Za-z0-9._-]*)?#\d{1,7}(?!\w)'
+    version_pattern: '(?<!\w)(?=[0-9a-f]*\d)[0-9a-f]{7,40}(?!\w)'
+    state_groups: [failed, blocked]
   excluded_answer_spans:
     - '```.*?(?:```|\Z)'
   # OMN-20492. The first word of a conventional commit subject is an imperative

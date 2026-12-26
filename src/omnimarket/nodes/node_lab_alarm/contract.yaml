@@ -70,10 +70,9 @@ description: >
   surface is INDETERMINATE. A breach alarms after the overlay's persist_runs consecutive runs.
 
   The work-ledger-projection-stale condition (HandlerWorkLedgerProjectionStale, verb work-ledger-projection-stale,
-  OMN-24400) compares the newest canonical row of the rolling ledger file with the newest row of the work-ledger
-  projection, asked of the work-ledger query node. A projection behind the file by more than the overlay's bound is a
-  breach, alarming after persist_runs consecutive runs; an unreadable file or projection is INDETERMINATE. It measures
-  file-versus-projection freshness only, never the liveness of the emit path.
+  OMN-24400, OMN-28167) reads the age of the newest stored ledger row from the live source, the work-ledger query node.
+  A newest row older than the overlay's bound, no row in the overlay's window, or a source that cannot be read is a
+  breach, alarming after persist_runs consecutive runs: an unreadable source is itself an alarm. No ledger file is read.
 
   The lane-drift and container-unhealthy conditions (HandlerLaneCensus, verbs lane-drift and container-unhealthy, OMN-24425)
   read one lane census snapshot, from the overlay's file or declared command. A finding of container_unhealthy kind alarms the
@@ -103,6 +102,12 @@ description: >
   container or the manifest cannot be read or the lane declares no bound: an unreadable source never reads as healthy, and it
   dominates an alarm found on the containers that could be read.
 
+  The db-standby condition (HandlerDbStandby, verb db-standby, OMN-28366) reads a database primary's replication slots over one
+  read-only login. It is ALARM when the declared standby's slot is missing, has lost the log it needs, is not connected, or is
+  behind its byte limit; when any slot makes the primary keep more log than the retained limit; and when
+  max_slot_wal_keep_size is unbounded. A subject alarms after persist_runs consecutive runs. The login and every limit are the
+  settings store's record node_lab_alarm_db_standby; settings or a primary that cannot be read are INDETERMINATE.
+
   The failed-jobs condition (HandlerFailedJobs, verb failed-jobs, OMN-28033) reads the Jobs of every lab Kubernetes namespace the
   overlay lists (kubectl through the overlay's kubectl command), so a CronJob whose Job turns red (the lab projection writer restart
   alarm, the lab database reconcile) reaches the alarm router and not only a Job list. It is ALARM for each CronJob (or bare Job)
@@ -121,6 +126,13 @@ description: >
   each node the API server answers it cannot reach (502 or a dial error), one subject per node, cleared by that node's next
   successful read; OK when every Ready kubelet answered; INDETERMINATE when a read was not made (no permission, the API
   server down, no node list), never healthy.
+
+  The host-down condition (HandlerHostDownAlarm, verb host-down, OMN-28167) connects to every available row of the lab host
+  table from the host that runs it and applies node_host_down_compute's down rule. It is ALARM for each host silent past the
+  overlay's bound, one subject per host, cleared by that host's next answer; ALARM about the observer when the table cannot
+  be read or no host answers it for the bound; OK when every host answered or is still inside the bound; INDETERMINATE when
+  a probe could not run. It reads no metrics server and no other host's state, so the same verb runs on several hosts, each
+  posting its own episode. With no delivery wired a down host is a named failure of the run.
 
   The idle-runner-waiting-job condition (HandlerIdleRunnerWaitingJob, verb idle-runner-waiting-job, OMN-28201) reads the
   organization's runners once (the write node's runner_list) and each overlay repository's queued jobs once (the gateway
@@ -141,6 +153,11 @@ description: >
   the ladder does not hold, whose model the ladder does not declare there, or whose model the address does not serve; OK
   when every row agrees or there is none; INDETERMINATE when the rows, the ladder or a served list cannot be read and
   nothing else alarms. A house all-task-types row is never read, because the house never resolves it (OMN-26220).
+
+  The delegation-consumer-live condition (HandlerDelegationConsumerLive, verb delegation-consumer-live, OMN-27589) reads
+  the broker's consumer groups and their members' assignments. It is ALARM when the serving node named in the delegation_consumer_live
+  block has no live member on that block's topic, OK when it has one, INDETERMINATE when the broker cannot be read, lists no group, or a
+  group named for the topic is rebalancing. The delegation-chain-canary verb runs it in the same tick.
 
 handler:
   module: omnimarket.nodes.node_lab_alarm.handlers.handler_broker_lag
@@ -208,6 +225,10 @@ cli_handlers:
     handler:
       name: HandlerFailedJobs
       module: omnimarket.nodes.node_lab_alarm.handlers.handler_failed_jobs
+  - operation: db_standby
+    handler:
+      name: HandlerDbStandby
+      module: omnimarket.nodes.node_lab_alarm.handlers.handler_db_standby
   - operation: k3s_datastore
     handler:
       name: HandlerK3sDatastore
@@ -216,6 +237,14 @@ cli_handlers:
     handler:
       name: HandlerNodeUnreachable
       module: omnimarket.nodes.node_lab_alarm.handlers.handler_node_unreachable
+  - operation: host_down
+    handler:
+      name: HandlerHostDownAlarm
+      module: omnimarket.nodes.node_lab_alarm.handlers.handler_host_down_alarm
+  - operation: delegation_consumer_live
+    handler:
+      name: HandlerDelegationConsumerLive
+      module: omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_consumer_live
   - operation: house_route_drift
     handler:
       name: HandlerHouseRouteDrift
@@ -337,6 +366,10 @@ topics:
   container_restarts_run_started: onex.evt.omnimarket.lab-alarm-container-restarts-started.v1
   container_restarts_run_completed: onex.evt.omnimarket.lab-alarm-container-restarts-completed.v1
   container_restarts_run_failed: onex.evt.omnimarket.lab-alarm-container-restarts-failed.v1
+  db_standby_requested: onex.cmd.omnimarket.lab-alarm-db-standby-requested.v1
+  db_standby_run_started: onex.evt.omnimarket.lab-alarm-db-standby-started.v1
+  db_standby_run_completed: onex.evt.omnimarket.lab-alarm-db-standby-completed.v1
+  db_standby_run_failed: onex.evt.omnimarket.lab-alarm-db-standby-failed.v1
   failed_jobs_requested: onex.cmd.omnimarket.lab-alarm-failed-jobs-requested.v1
   failed_jobs_run_started: onex.evt.omnimarket.lab-alarm-failed-jobs-started.v1
   failed_jobs_run_completed: onex.evt.omnimarket.lab-alarm-failed-jobs-completed.v1
@@ -349,6 +382,14 @@ topics:
   node_unreachable_run_started: onex.evt.omnimarket.lab-alarm-node-unreachable-started.v1
   node_unreachable_run_completed: onex.evt.omnimarket.lab-alarm-node-unreachable-completed.v1
   node_unreachable_run_failed: onex.evt.omnimarket.lab-alarm-node-unreachable-failed.v1
+  host_down_requested: onex.cmd.omnimarket.lab-alarm-host-down-requested.v1
+  host_down_run_started: onex.evt.omnimarket.lab-alarm-host-down-started.v1
+  host_down_run_completed: onex.evt.omnimarket.lab-alarm-host-down-completed.v1
+  host_down_run_failed: onex.evt.omnimarket.lab-alarm-host-down-failed.v1
+  delegation_consumer_live_requested: onex.cmd.omnimarket.lab-alarm-delegation-consumer-live-requested.v1
+  delegation_consumer_live_run_started: onex.evt.omnimarket.lab-alarm-delegation-consumer-live-started.v1
+  delegation_consumer_live_run_completed: onex.evt.omnimarket.lab-alarm-delegation-consumer-live-completed.v1
+  delegation_consumer_live_run_failed: onex.evt.omnimarket.lab-alarm-delegation-consumer-live-failed.v1
   house_route_drift_requested: onex.cmd.omnimarket.lab-alarm-house-route-drift-requested.v1
   house_route_drift_run_started: onex.evt.omnimarket.lab-alarm-house-route-drift-started.v1
   house_route_drift_run_completed: onex.evt.omnimarket.lab-alarm-house-route-drift-completed.v1
@@ -382,6 +423,9 @@ externally_consumed_topics:
   - onex.evt.omnimarket.lab-alarm-container-restarts-started.v1
   - onex.evt.omnimarket.lab-alarm-container-restarts-completed.v1
   - onex.evt.omnimarket.lab-alarm-container-restarts-failed.v1
+  - onex.evt.omnimarket.lab-alarm-db-standby-started.v1
+  - onex.evt.omnimarket.lab-alarm-db-standby-completed.v1
+  - onex.evt.omnimarket.lab-alarm-db-standby-failed.v1
   - onex.evt.omnimarket.lab-alarm-failed-jobs-started.v1
   - onex.evt.omnimarket.lab-alarm-failed-jobs-completed.v1
   - onex.evt.omnimarket.lab-alarm-failed-jobs-failed.v1
@@ -391,6 +435,12 @@ externally_consumed_topics:
   - onex.evt.omnimarket.lab-alarm-node-unreachable-started.v1
   - onex.evt.omnimarket.lab-alarm-node-unreachable-completed.v1
   - onex.evt.omnimarket.lab-alarm-node-unreachable-failed.v1
+  - onex.evt.omnimarket.lab-alarm-host-down-started.v1
+  - onex.evt.omnimarket.lab-alarm-host-down-completed.v1
+  - onex.evt.omnimarket.lab-alarm-host-down-failed.v1
+  - onex.evt.omnimarket.lab-alarm-delegation-consumer-live-started.v1
+  - onex.evt.omnimarket.lab-alarm-delegation-consumer-live-completed.v1
+  - onex.evt.omnimarket.lab-alarm-delegation-consumer-live-failed.v1
   - onex.evt.omnimarket.lab-alarm-house-route-drift-started.v1
   - onex.evt.omnimarket.lab-alarm-house-route-drift-completed.v1
   - onex.evt.omnimarket.lab-alarm-house-route-drift-failed.v1
@@ -498,8 +548,10 @@ alarm_sources:
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_hygiene_last_run_stale.py:115}
   - {condition: delegation_chain_canary, severity: digest, review_name: none (delegation chain canary workflow red or old), basis: default, posts_via: router, operation: delegation_chain_canary,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_delegation_chain_canary.py:42}
+  - {condition: delegation_consumer_live, severity: page, review_name: "none (no live member consumes the delegate-skill topic)", basis: default, posts_via: router, operation: delegation_consumer_live,
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_delegation_consumer_live.py:42}
   - {condition: work_ledger_projection_stale, severity: page, review_name: STALE PROJECTION (hook capture feed dead), basis: nearest, posts_via: router, operation: work_ledger_projection_stale,
-     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_work_ledger_projection_stale.py:47}
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_work_ledger_projection_stale.py:45}
   - {condition: lane_drift, severity: drop, review_name: host-drift other, basis: nearest, posts_via: router, operation: lane_drift,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/models/model_lab_alarm_lane_census.py:15}
   - {condition: container_unhealthy, severity: fix-cause, review_name: host-drift unit failed, basis: nearest, posts_via: router, operation: container_unhealthy,
@@ -512,6 +564,8 @@ alarm_sources:
   - {condition: container_restarts, severity: fix-cause, review_name: none (a lane container restarted above its bound; the alarm carries the crash line), basis: default, posts_via: router, operation: container_restarts,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_container_restarts.py:206,
      cause: "a lane container crashed and restarted past its declared bound (dev broker segfault in abort_old_txes, 2026-12-07T23:30:49Z); fix the crash, the alarm names its log line"}
+  - {condition: db_standby, severity: page, review_name: none (the database standby stopped or fell behind or the primary keeps too much log for a slot), basis: default, posts_via: router, operation: db_standby,
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_db_standby.py:49}
   - {condition: failed_jobs, severity: fix-cause, review_name: none (a Job of a lab Kubernetes namespace ended Failed; the alarm names the CronJob and the Job's failure reason), basis: default, posts_via: router, operation: failed_jobs,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_failed_jobs.py:43,
      cause: "a lab CronJob's Job reached its backoff limit (the lab projection writer restart alarm, the lab database reconcile); fix the cause the Job's pods name"}
@@ -525,6 +579,8 @@ alarm_sources:
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_k3s_datastore.py:47}
   - {condition: node_unreachable, severity: page, review_name: "none (a Ready lab node whose kubelet the API server cannot reach)", basis: default, posts_via: router, operation: node_unreachable,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_node_unreachable.py:43}
+  - {condition: host_down, severity: page, review_name: "none (a lab host stopped answering its observers)", basis: default, posts_via: router, operation: host_down,
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_host_down_alarm.py:54}
   - {condition: idle_runner_waiting_job, severity: fix-cause, review_name: none (CI runners of one label idle while jobs of another wait past the bound), basis: default, posts_via: router, operation: idle_runner_waiting_job,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_idle_runner_waiting_job.py:45,
      cause: "idle runners of one label cannot take another label's jobs (15 merge queue runners idle, 196 runs queued, 2026-12-23T00:55Z); move capacity or relabel"}
@@ -614,6 +670,16 @@ lab_proof_surface:
 # Bounds (RULING 2026-12-21T12:03:22Z, OMN-28228): a value lives here; the code holds no default of its own.
 k3s_datastore_bounds:
   detail_limit: 300
+
+# The topic and serving node the delegation-consumer-live condition watches, and the bound on one broker read
+# (OMN-27589). The code holds no default of its own.
+delegation_consumer_live:
+  topic: onex.cmd.omnimarket.delegate-skill.v1
+  # Only this node's group answers a delegation. Projections read the command topic too and stayed live while it had
+  # no server, so their members do not count.
+  serving_service: omnimarket
+  serving_node: node_delegate_skill_orchestrator
+  timeout_seconds: 20
 
 # How many characters of the API server's answer one node-unreachable alarm keeps (OMN-27589).
 node_unreachable_bounds:

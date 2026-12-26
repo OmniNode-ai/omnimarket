@@ -1017,10 +1017,11 @@ def _select(changed: str) -> ModelTestSelection:
 
 
 def test_selection_stage_change_to_the_policy_selects_this_test() -> None:
-    assert (
-        "tests/ci/test_selection_stage_evidence.py"
-        in _select(POLICY_REL).selected_paths
-    )
+    # OMN-19684: at its measured time this selection is over the narrowed bound, so it
+    # runs as the full suite and names this file through its directory, `tests/`.
+    this = "tests/ci/test_selection_stage_evidence.py"
+    selected = _select(POLICY_REL).selected_paths
+    assert any(p == this or (p.endswith("/") and this.startswith(p)) for p in selected)
 
 
 def test_selection_stage_change_to_a_receipt_runs_the_whole_tree_with_this_test() -> (

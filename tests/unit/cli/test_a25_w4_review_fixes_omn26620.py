@@ -124,7 +124,9 @@ def test_dashboard_overlay_that_cannot_be_read_is_plain(
 
 def _handler(home: Path) -> HandlerOnexUpdate:
     env = home / "tools" / "omninode-onex"
-    env.mkdir(parents=True)
+    told = env / "lib/python3.12/site-packages/omninode_onex-0.0.3.dist-info"
+    told.mkdir(parents=True)
+    (told / "METADATA").write_text("Name: omninode-onex\nVersion: 0.0.3\n")
     return HandlerOnexUpdate(tool_env=env, home=home)
 
 
@@ -180,7 +182,9 @@ def test_an_added_package_from_a_local_source_is_a_word(
         lambda: [{"name": "mypkg", "directory": "/somewhere"}],
     )
     said = _refusal(handler._added_requirements)
-    assert said == cli_failure.say("update_added_package_unsupported", package="mypkg")
+    assert said == cli_failure.say(
+        "update_added_package_unsupported", package="mypkg", now="0.0.3"
+    )
 
 
 def test_a_socks_proxy_refusal_is_a_word(
@@ -191,7 +195,7 @@ def test_a_socks_proxy_refusal_is_a_word(
 
     monkeypatch.setattr(handler_onex_update.httpx, "get", _import_error)
     said = _refusal(lambda: _handler(home)._get("https://index.invalid/x"))
-    assert said == cli_failure.say("update_socks_proxy", line=INSTALL_LINE)
+    assert said == cli_failure.say("update_socks_proxy", now="0.0.3", line=INSTALL_LINE)
 
 
 @pytest.mark.parametrize("found", [None, "/usr/bin/uv"], ids=["missing", "too-old"])
@@ -205,7 +209,10 @@ def test_a_missing_or_old_uv_is_a_word(
     said = _refusal(handler._uv)
     name = "update_uv_too_old" if found else "update_uv_missing"
     assert said == cli_failure.say(
-        name, minimum=handler_onex_update.UV_MIN_VERSION, line=INSTALL_LINE
+        name,
+        minimum=handler_onex_update.UV_MIN_VERSION,
+        now="0.0.3",
+        line=INSTALL_LINE,
     )
 
 

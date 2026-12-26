@@ -349,7 +349,8 @@ def test_load_and_read_count_both_sides_and_a_plan_without_settings_is_refused(
     source = tmp_path / "queue.tsv"
     source.write_text(LOADABLE, encoding="utf-8")
     root = ["--registry-root", str(tmp_path)]
-    assert _run(["queue-load", "--file", str(source), "--held", *root], store, {}) == 0
+    hold = ["--held", "--reason", "not yet", "--until", "2099-01-01T00:00:00Z"]
+    assert _run(["queue-load", "--file", str(source), *hold, *root], store, {}) == 0
     assert json.loads(capsys.readouterr().out) == {
         "read": 4,
         "added": 4,

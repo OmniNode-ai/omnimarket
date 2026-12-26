@@ -345,7 +345,7 @@ src/omnimarket/nodes/node_claude_token_pool_effect/handlers/adapter_rotation_por
 src/omnimarket/nodes/node_claude_token_pool_effect/handlers/handler_claude_token_pool.py 6
 src/omnimarket/nodes/node_claude_token_pool_effect/handlers/handler_claude_token_pool_status_view.py 5
 src/omnimarket/nodes/node_claude_token_pool_effect/handlers/handler_claude_token_rotation_tick.py 5
-src/omnimarket/nodes/node_claude_token_pool_effect/handlers/handler_pool_steering.py 2
+src/omnimarket/nodes/node_claude_token_pool_effect/handlers/handler_pool_steering.py 1
 src/omnimarket/nodes/node_claude_token_pool_effect/handlers/schedule.py 1
 src/omnimarket/nodes/node_claude_token_pool_effect/runtime_claude_pool_tick.py 1
 src/omnimarket/nodes/node_claude_token_pool_effect/runtime_claude_token_pool.py 2
@@ -759,7 +759,7 @@ src/omnimarket/nodes/node_full_triage_orchestrator/handlers/handler_full_triage.
 src/omnimarket/nodes/node_gate_store_effect/handlers/handler_gate_store.py 2
 src/omnimarket/nodes/node_gate_store_effect/handlers/handler_gate_store_join_j6.py 3
 src/omnimarket/nodes/node_gate_store_effect/handlers/handler_gate_store_join_j6_run.py 2
-src/omnimarket/nodes/node_gateway_batch_ingest_effect/asgi.py 3
+src/omnimarket/nodes/node_gateway_batch_ingest_effect/asgi.py 2
 src/omnimarket/nodes/node_gateway_batch_ingest_effect/kafka_publisher.py 1
 src/omnimarket/nodes/node_gateway_batch_ingest_effect/overlay.py 1
 src/omnimarket/nodes/node_gateway_batch_pull_effect/overlay.py 1
@@ -2180,8 +2180,6 @@ src/omnimarket/nodes/node_work_ledger_host_mirror_effect/handlers/handler_work_l
 src/omnimarket/nodes/node_work_ledger_host_mirror_effect/runtime_work_ledger_host_mirror_tick.py 1
 src/omnimarket/nodes/node_work_ledger_no_file_readings_effect/handlers/handler_no_file_readings.py 2
 src/omnimarket/nodes/node_work_ledger_no_file_readings_effect/runtime_no_file_readings.py 1
-src/omnimarket/nodes/node_work_ledger_parity_receipt_effect/handlers/handler_parity_receipt.py 5
-src/omnimarket/nodes/node_work_ledger_parity_receipt_effect/runtime_parity_receipt.py 1
 src/omnimarket/nodes/node_work_ledger_query_effect/handlers/handler_work_ledger_query.py 10
 src/omnimarket/nodes/node_work_ledger_query_effect/handlers/handler_work_ledger_query_expiry.py 6
 src/omnimarket/nodes/node_work_ledger_reader_effect/adapters/point_read_adapters.py 1

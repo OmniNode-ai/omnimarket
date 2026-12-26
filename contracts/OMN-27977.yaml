@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-27977
+title: The delegate wire attempt model declares inference_posts and file_tool_calls
+summary: >-
+  ModelDelegateSkillAttemptRecord declares inference_posts and file_tool_calls as optional fields and the two keys leave
+  the forthcoming set, so a receipt carries them to the reader. The C14 probe grading and the cloud dev dispatch are
+  other criteria of the ticket and are not delivered here.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers:
+- AC1
+requirements:
+- id: req-omn27977-attempt-declares-inference-posts
+  statement: >-
+    The attempt record declares inference_posts and file_tool_calls.
+  acceptance:
+  - id: AC1
+    statement: >-
+      AC1: the delegate wire attempt model declares `inference_posts` and `file_tool_calls` as real fields and
+      they are no longer in the forthcoming set, so a receipt carries them to the reader -- falsifier: uv run
+      pytest tests/models/delegation -q -k 'attempt and inference_posts' fails on the unchanged wire model
+evidence_requirements:
+- kind: tests
+  description: Wire model tests for the two declared attempt fields.
+  command: uv run pytest tests/unit/delegation/test_declared_attempt_inference_posts_omn27977.py -q
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27977-ac1-attempt-declares-posts
+  description: >-
+    The attempt and inference_posts tests are red on the unchanged wire model (the keys are dropped) and green on the change.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: >-
+      uv run pytest tests/unit/delegation/test_declared_attempt_inference_posts_omn27977.py -q -k 'attempt and inference_posts'
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn27977-ac1-receipt-carries-posts
+  description: >-
+    The receipt builder copies both fields from the rung; red at the merge base (the count reads None) and green on the change.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: >-
+      uv run pytest tests/unit/delegation/test_omn26043_inference_posts_on_attempt.py -q -k 'receipt_attempt_carries or
+      unmeasured_rung or malformed_count'
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn27977-integration-proof
+  description: >-
+    On a lab host, at the pushed sha, the new wire model tests run through the lab work unit. It binds no acceptance
+    criterion; the integrated criterion of the ticket is read back from a cloud dev dispatch of the C14 workflow.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: >-
+      env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)"
+      --lane dod-integration-proof-27977 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest
+      tests/unit/delegation/test_declared_attempt_inference_posts_omn27977.py -q --no-cov -p no:randomly
+    cwd: .

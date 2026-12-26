@@ -38,6 +38,7 @@ import yaml
 from pydantic import BaseModel
 
 from omnimarket.config.state_root import resolve_onex_state_root
+from omnimarket.handlers.delegation_model_failure_share import describe, over_bound
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.handlers.schedule_gate import REFUSED_DECLARATION_RETRY_SECONDS
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
@@ -75,6 +76,7 @@ from omnimarket.nodes.node_delegation_check_transition_effect.protocols import (
     ProbeRunsUnreadableError,
     ProtocolChangeSource,
     ProtocolLiveClaims,
+    ProtocolModelFailureSource,
     ProtocolProbeRunSource,
     ProtocolRegressionPublisher,
     ProtocolSeenStore,
@@ -167,7 +169,9 @@ class RegressionScan:
         publisher: ProtocolRegressionPublisher,
         topics: dict[str, str] | None = None,
         ends_refusal: bool = False,
+        model_failures: ProtocolModelFailureSource | None = None,
     ) -> None:
+        self._model_failures = model_failures
         #: True when this scan read the ledger route the runtime uses, so it ends a refused scan episode.
         self._ends_refusal = ends_refusal
         self._settings = settings
@@ -308,6 +312,12 @@ class RegressionScan:
                     outcome=EnumDeliveryCondition.OK,
                 )
             )
+        model_failures_unread = ""
+        if self._model_failures is not None and not request.check_ids:
+            share_alarm, model_failures_unread = self._model_failure_alarm(
+                now, self._model_failures
+            )
+            alarms.append(share_alarm)
         if request.write:
             failures = self._write(events, alarms, fix_lanes)
             if not failures:
@@ -321,6 +331,7 @@ class RegressionScan:
             fix_lanes=tuple(fix_lanes),
             held_fixes=tuple(held),
             unread=tuple(unread),
+            model_failures_unread=model_failures_unread,
             skipped_seen=tuple(skipped),
             publish_failures=tuple(failures),
         )
@@ -342,6 +353,77 @@ class RegressionScan:
                     }
                 )
         return result
+
+    def _model_failure_alarm(
+        self, now: datetime, source: ProtocolModelFailureSource
+    ) -> tuple[ModelLabAlarmDeliveryRequest, str]:
+        """The one delivery request of the model failure share, and why it was not judged (OMN-18925).
+
+        ALARM names each model at or above the stored bound; OK ends the episodes; an unreadable bound or rows is
+        INDETERMINATE, which neither starts nor ends an episode.
+        """
+        settings = self._settings
+        condition = settings.model_failure_condition
+        reading = source.read(now)
+        if reading.unreadable or reading.bound is None:
+            reason = reading.unreadable or "no stored bound"
+            return (
+                ModelLabAlarmDeliveryRequest(
+                    correlation_id=str(
+                        uuid5(NAMESPACE_URL, f"model-failure-unread:{_stamp(now)}")
+                    ),
+                    condition=condition,
+                    outcome=EnumDeliveryCondition.INDETERMINATE,
+                    evidence=f"UNREADABLE: {reason}",
+                ),
+                reason,
+            )
+        over = over_bound(reading.counts, reading.bound)
+        if not over:
+            return (
+                ModelLabAlarmDeliveryRequest(
+                    correlation_id=str(
+                        uuid5(NAMESPACE_URL, f"model-failure-clear:{_stamp(now)}")
+                    ),
+                    condition=condition,
+                    outcome=EnumDeliveryCondition.OK,
+                    recovery_detail="every model's unanswered share is under the bound again",
+                ),
+                "",
+            )
+        alarms = tuple(
+            ModelLabAlarm(
+                condition=condition,
+                subject=f"{c.model}@{c.backend_id}",
+                detail=(
+                    f"DEGRADED {describe(c)} in {reading.window_minutes}m (bound "
+                    f"{reading.bound.share_percent}% of at least {reading.bound.min_attempts}); "
+                    f"owner {settings.owner}, to {settings.alarm_lane}"
+                ),
+            )
+            for c in over
+        )
+        alarming = {a.subject for a in alarms}
+        return (
+            ModelLabAlarmDeliveryRequest(
+                correlation_id=str(
+                    uuid5(
+                        NAMESPACE_URL,
+                        "model-failure-alarm:" + "|".join(sorted(alarming)),
+                    )
+                ),
+                condition=condition,
+                outcome=EnumDeliveryCondition.ALARM,
+                alarms=alarms,
+                cleared_subjects=tuple(
+                    subject
+                    for c in reading.counts
+                    if (subject := f"{c.model}@{c.backend_id}") not in alarming
+                ),
+                evidence=f"raised to {settings.alarm_lane}, owner {settings.owner}",
+            ),
+            "",
+        )
 
     def _regression_detail(self, event: ModelRegressionEvent) -> str:
         changed = (
@@ -541,6 +623,7 @@ class HandlerDelegationCheckRegression:
                     seen=ports.seen,
                     publisher=ports.publisher,
                     topics=self._topics,
+                    model_failures=ports.model_failures,
                 ).handle(request)
         except LedgerRouteError as exc:
             self._refuse_once_per_hour(str(exc), request.now)

@@ -89,6 +89,24 @@ def terminal_rows_from_ledger(
     return tuple(sorted(rows, key=lambda r: (r.at, r.ticket)))
 
 
+def ended_lanes_from_ledger(lines: Iterable[str], ticket: str) -> tuple[str, ...]:
+    """The lanes whose newest CLAIM or TERMINAL row on the ticket is a TERMINAL (OMN-27768).
+
+    A lane that claimed again after an earlier TERMINAL is live, not ended."""
+    newest: dict[str, tuple[str, str]] = {}
+    for line in lines:
+        cells = [cell.strip() for cell in line.split("|")]
+        if len(cells) < 3 or cells[1] not in ("CLAIM", "TERMINAL"):
+            continue
+        values = dict(cell.split("=", 1) for cell in cells[2:] if "=" in cell)
+        lane = values.get("lane", "")
+        if not lane or ticket not in _TICKET.findall(values.get("ticket", "")):
+            continue
+        if lane not in newest or cells[0] >= newest[lane][0]:
+            newest[lane] = (cells[0], cells[1])
+    return tuple(sorted(n for n, (_, kind) in newest.items() if kind == "TERMINAL"))
+
+
 def cleared_prs(brief: str) -> tuple[str, ...]:
     """The pull requests (``repo#number``) the brief's ``Gate cleared:`` lines name."""
     return tuple(sorted({m[2] for m in _GATE_CLEARED.finditer(brief)}))
