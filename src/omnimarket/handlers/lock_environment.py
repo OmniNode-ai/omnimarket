@@ -122,6 +122,13 @@ def make_read_only(environment: Path) -> None:
     _modes(environment, lambda mode: mode & ~0o222)
 
 
+def _sealed(environment: Path) -> bool:
+    """Built, checked and read-only. The root is made read-only last, so a build stopped before that is built again."""
+    return (environment / FINGERPRINT_FILE).is_file() and not (
+        environment.stat().st_mode & 0o222
+    )
+
+
 def remove_tree(root: Path) -> None:
     """``shutil.rmtree`` for a tree that holds read-only environments."""
     for parent, folders, _ in os.walk(root):
@@ -237,7 +244,7 @@ def ensure_environment(
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
         target = _environments(project) / wanted
-        finished = (target / FINGERPRINT_FILE).is_file()
+        finished = _sealed(target)
         if not finished:
             if target.exists():
                 remove_tree(target)  # a build that was stopped; it was never linked
@@ -246,9 +253,9 @@ def ensure_environment(
             cause = ""
         cause = cause or _damage(run, target, programs)
         if cause:
-            live = project / ".venv"
-            is_live = live.is_symlink() and project / live.readlink() == target
-            if target.exists() and not is_live:
+            # Only what this call built is removed. A finished one may be the former environment, or hold a running
+            # process, and its check can fail for a cause in the sources it imports.
+            if not finished and target.exists():
                 remove_tree(target)
             return LockEnvironment(None, cause)
         if not finished:

@@ -255,6 +255,47 @@ def test_old_environment_kept_while_used_cannot_be_read(tmp_path: Path) -> None:
     assert all(path.exists() for path in built)
 
 
+def test_old_environment_kept_while_used_when_the_lock_goes_back_and_its_check_fails(
+    tmp_path: Path,
+) -> None:
+    project = write_project(tmp_path / "p", "1")
+    first = ensure(project)
+    assert first.path is not None, first.cause
+    write_project(project, "2")
+    second = ensure(project)
+    assert second.path is not None, second.cause
+    before = snapshot(first.path)
+    write_project(project, "1")
+
+    result = ensure(project, programs=("no_such_program",))
+
+    assert result.path is None
+    assert "no_such_program" in result.cause
+    assert first.path.is_dir(), "the one before the present was removed"
+    assert snapshot(first.path) == before
+    assert (project / ".venv").resolve() == second.path.resolve()
+
+
+def test_finished_environment_refuses_writes_when_the_build_stopped_before_sealing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = write_project(tmp_path / "p", "1")
+
+    def stopped(_environment: Path) -> None:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patched:
+        patched.setattr(envs, "make_read_only", stopped)
+        with pytest.raises(KeyboardInterrupt):
+            ensure(project)
+
+    built = ensure(project)
+
+    assert built.path is not None, built.cause
+    assert built.path.stat().st_mode & 0o222 == 0
+    assert (built.path / "pyvenv.cfg").stat().st_mode & 0o222 == 0
+
+
 def test_a_link_is_ignored_where_the_checkout_only_ignores_a_folder(
     tmp_path: Path,
 ) -> None:
