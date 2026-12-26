@@ -26,6 +26,10 @@ from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_locat
 from omnimarket.handlers.handler_packaged_contract_loader import (
     load_packaged_contract_section,
 )
+from omnimarket.handlers.linear_snapshot_file import (
+    SnapshotUnreadError,
+    newest_snapshot,
+)
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.models.lab_alarm_delivery import (
     EnumDeliveryCondition,
@@ -79,45 +83,12 @@ CLONES_ENV = "OMNI_HOME"
 #: The backfill's skips that the pass names line by line (OMN-28285).
 _NAMED_SKIPS = frozenset({"two-unchanged-jobs", "no-criteria"})
 _TICKET = re.compile(r"(?<![\w-])OMN-\d+")
-_SNAPSHOT_NAME = re.compile(r"linear-\d{4}-\d{2}-\d{2}\.json")
 
 Deliver = Callable[[ModelLabAlarmDeliveryRequest], ModelLabAlarmDeliveryResult]
 
 
 class _OutOfTimeError(Exception):
     """The pass has no time left for another read of the clones."""
-
-
-class SnapshotUnreadError(Exception):
-    """The ticket snapshot could not be read; the text is the reason."""
-
-
-def newest_snapshot(
-    directories: tuple[Path, ...], now: datetime, max_age_s: int
-) -> Path:
-    """The newest ``linear-<date>.json`` of the declared directories, readable and fresh."""
-    found = [
-        path
-        for directory in directories
-        for path in directory.glob("linear-*.json")
-        if _SNAPSHOT_NAME.fullmatch(path.name)
-    ]
-    if not found:
-        raise SnapshotUnreadError("no linear-<date>.json in the snapshot directory")
-    newest = max(found, key=lambda path: path.name)
-    try:
-        with newest.open("rb") as handle:
-            handle.read(1)
-        age = now.timestamp() - newest.stat().st_mtime
-    except OSError as exc:
-        raise SnapshotUnreadError(
-            f"{newest.name} not readable ({type(exc).__name__})"
-        ) from exc
-    if age > max_age_s:
-        raise SnapshotUnreadError(
-            f"stale: {newest.name} is {int(age // 3600)} hours old"
-        )
-    return newest
 
 
 def read_ticket_snapshot(path: Path) -> ModelFloorSnapshot:

@@ -92,7 +92,6 @@ def build_plan(
     tickets: list[str] | None,
 ) -> ModelSprintCloserPlan:
     return ModelSprintCloserPlan(
-        project_id=str(cfg["project_id"]),
         owner_assignees=tuple(
             n.strip()
             for n in os.environ.get(str(cfg["owner_assignees_env"]), "").split(",")
@@ -334,7 +333,8 @@ def main(argv: list[str] | None = None) -> int:
     sources = live_sources(_home_root(ap, args.home_root))
     outcomes = []
     failed: list[str] = []
-    for tid in sources.list_ticket_ids(plan):
+    selection = sources.list_tickets(plan)
+    for tid in selection.ticket_ids:
         try:
             outcome = sources.run_ticket(plan, tid)
         except (
@@ -357,9 +357,15 @@ def main(argv: list[str] | None = None) -> int:
             workflow_id="run-once",
             trigger="manual",
             outcomes=tuple(outcomes),
+            listed=selection.listed,
+            left_out=selection.left_out,
+            list_read_at=selection.list_read_at,
+            list_unread=selection.list_unread,
             readings_owed=readings_owed_of(outcomes),
         ).model_dump_json()
         + "\n"
     )
     # a ticket whose close attempt raised or that was not read stays open: the run says so in its exit code
-    return 1 if failed or any(o.unread_reason for o in outcomes) else 0
+    # an unread list read no ticket, which is a failed run too
+    unread = selection.list_unread or any(o.unread_reason for o in outcomes)
+    return 1 if failed or unread else 0

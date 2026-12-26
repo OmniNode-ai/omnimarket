@@ -1137,6 +1137,14 @@ settable_settings:
     document_model: "omnimarket.handlers.code_job_event_publisher:CodeJobEventSettings"
     first_document: {}
     whole_document: true
+  # OMN-28333: how old the hourly ticket list may be before the sprint closer refuses it. The closer reads no ticket while the store has
+  # no record. The row holds no secret: the value is whole seconds.
+  - overlay_id: node_sprint_closer_effect
+    loader_asserted: false
+    key: ticket_list_max_age_s
+    path: ticket_list_max_age_s
+    document_model: "omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer:ModelSprintCloserSettings"
+    first_document: {}
   # OMN-28343: the bar a judgement trial is read against. The set value replaces the record whole, and the model needs all
   # its keys, so a record that lacks one is refused. No file and no code holds a value.
   - overlay_id: judgement_trial_bar
