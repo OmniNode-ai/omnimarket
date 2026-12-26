@@ -4,7 +4,7 @@ ticket_id: "OMN-19684"
 title: "omnimarket full-suite test shards are planned from committed per-file durations"
 summary: "The 20 full-suite shards run only the test files scripts/ci/merge_test_durations.py plans for them from the committed config/test_file_durations.json, so each shard collects only its own files, and the typecheck job proves the 20 plans partition the files pytest collects. The live shard spread is measured on first-attempt PR runs after merge."
 is_seam_ticket: false
-delivers: ["AC6"]
+delivers: ["AC7"]
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -50,6 +50,13 @@ requirements:
       - id: "AC6"
         statement: |-
           AC6: a button given longer words grows to hold them, and no screen sets a button label without asking for a new layout -- falsifier: env -u PYTHONPATH uv run pytest tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py -q --no-cov -k "grows_with_its_words or without_a_new_layout", red on the four screens at the merge base
+  - id: "req-second-summary-hides-nothing"
+    statement: |-
+      A full-suite group runs its files in two passes. A failure of the first pass is named at the end of the pytest step, keeps the step's status, and its log is not overwritten by the second pass.
+    acceptance:
+      - id: "AC7"
+        statement: |-
+          AC7: both pytest steps of the Tests job keep the alone pass's status and log apart and print its FAILED lines last, after the second pass -- falsifier: env -u PYTHONPATH uv run pytest tests/unit/workflows/test_tests_job_crash_diagnostic_omn19998.py -q --no-cov -k alone_pass, red on ci.yml at the merge base
 evidence_requirements:
   - kind: "tests"
     description: "The planner and workflow-shape tests pass at the head and fail at the merge base."
@@ -99,6 +106,14 @@ dod_evidence:
         check_value: "uv run pytest tests/ci/test_worker_postgres_omn19684.py tests/unit/test_ci_shard_plan_omn19684.py -q --no-cov"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC5"]
+  - id: "dod-alone-pass-named-last-ac7"
+    description: "The step's own script, run with a stand-in uv, names a failure of the alone pass last and keeps its log. Red on ci.yml at the merge base."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/workflows/test_tests_job_crash_diagnostic_omn19998.py -q --no-cov -k alone_pass"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC7"]
   - id: "dod-omn19684-integration-proof"
     description: "Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check: the selector node, its policy and the committed record together, on a lab host at the head."
     source: "manual"
