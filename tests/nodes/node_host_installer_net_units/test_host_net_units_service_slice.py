@@ -240,14 +240,14 @@ def test_service_slice_dropin_directory_is_created_by_the_privileged_write(
 
 
 class SlowStart(FakeSystemd):
-    """A restart that outlives the installer's wait for one command; ``states`` are the readings that follow."""
+    """A start or restart that outlives the installer's wait for one command; ``states`` are the readings after."""
 
     def __init__(self, fs: Path, states: list[tuple[str, str]]) -> None:
         super().__init__(fs, cgroup=NEW)
         self.states = states
 
     def __call__(self, argv: list[str]) -> subprocess.CompletedProcess[str]:
-        if argv[:2] == ["systemctl", "restart"]:
+        if argv[:1] == ["systemctl"] and argv[1] in ("start", "restart"):
             super().__call__(argv)
             self.active = False
             return subprocess.CompletedProcess(argv, 127, "", "timed out")
@@ -278,6 +278,21 @@ def test_start_wait_a_start_longer_than_one_command_is_followed_to_its_end(
     assert result.status == "success", result.stderr
     assert host.states == [], "the state was read until the start ended"
     assert f"{SERVICE} active" in result.stdout
+
+
+def test_start_wait_a_long_start_of_a_down_service_is_followed_to_its_end(
+    tmp_path: Path,
+) -> None:
+    overlay = make_overlay(tmp_path / "overlay")
+    fs = tmp_path / "fs"
+    handler(FakeSystemd(fs, cgroup=NEW), fs).handle(request(overlay))
+    # the files are already as declared and the service is down, so the installer issues start, not restart
+    host = SlowStart(fs, [("activating", "start-post"), ("active", "running")])
+    host.active = False
+    result = handler(host, fs).handle(request(overlay))
+    assert result.status == "success", result.stderr
+    assert changes(host) == ["enable", "start"]
+    assert host.states == [], "the state was read until the start ended"
 
 
 @pytest.mark.parametrize(
