@@ -521,7 +521,10 @@ def test_canary_imports_only_the_standard_library() -> None:
         "- {'omnimarket', '__main__'}))"
     )
     done = subprocess.run(
-        [sys.executable, "-I", "-c", probe, str(src)],
+        # -S: no site-packages, as on the runner. A venv's own start-up hook
+        # (_virtualenv) is not an import of the canary, and a third-party
+        # import now fails here instead of being listed.
+        [sys.executable, "-I", "-S", "-c", probe, str(src)],
         capture_output=True,
         text=True,
         check=False,

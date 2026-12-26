@@ -59,10 +59,10 @@ descriptor:
 inputs:
   operation:
     type: str
-    description: "create (default), read, read_batch, comment, transition, clear_project, repair_project, list_open, append_criteria, replace_criterion, remove_criterion or search"
+    description: "create (default), read, read_batch, comment, transition, clear_project, repair_project, list_open, append_criteria, replace_criterion, remove_criterion, search or list_comments"
     required: false
     default: "create"
-    allowed_values: ["create", "read", "read_batch", "comment", "transition", "clear_project", "repair_project", "list_open", "append_criteria", "replace_criterion", "remove_criterion", "search"]
+    allowed_values: ["create", "read", "read_batch", "comment", "transition", "clear_project", "repair_project", "list_open", "append_criteria", "replace_criterion", "remove_criterion", "search", "list_comments"]
   title:
     type: str
     description: "Ticket title (create)"
@@ -96,6 +96,10 @@ inputs:
     description: "Most tickets a search returns, 1 to 100 (search)"
     required: false
     default: 20
+  since:
+    type: str
+    description: "ISO instant; list_comments answers the comments created after it"
+    required: false
   repo:
     type: str
     description: "Repository label (e.g., omniclaude, omnibase_core)"
@@ -211,6 +215,12 @@ outputs:
   skipped:
     type: list[str]
     description: "repair_project: id and reason for each listed ticket the recheck refused"
+  comments:
+    type: list[object]
+    description: "list_comments: each comment's id, ticket id, first line and created time"
+  comments_complete:
+    type: bool
+    description: "list_comments: false when pages were left unread"
   matches:
     type: list[object]
     description: "search: the matching tickets, best match first, each with id, title, state, assignee, parent id and url"
@@ -245,6 +255,10 @@ integrations:
 # also the most calls already in flight when that answer arrives.
 read_batch:
   max_concurrent_reads: 8
+
+# OMN-28386: pages of 100 comments read for one list_comments before it is marked incomplete.
+list_comments:
+  page_limit: 10
 
 event_bus:
   subscribe_topics:

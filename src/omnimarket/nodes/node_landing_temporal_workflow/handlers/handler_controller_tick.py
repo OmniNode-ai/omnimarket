@@ -47,7 +47,9 @@ class HandlerLandingControllerTickAnswer:
         if reading.before_failed:
             parts.append(f"before_failed={reading.before_failed}")
         status = str(receipt.get("status") or "") if reading.exit_code == 0 else ""
+        tick = receipt.get("tick")
         return ModelLandingPassDecision(
+            tick=tick if isinstance(tick, int) else None,
             status=status or f"tick_exit_{reading.exit_code}",
             detail=" ".join(parts),
             decided_at=str(receipt.get("ts") or ""),

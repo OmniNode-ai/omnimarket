@@ -8,17 +8,24 @@ never raises on a store fault; why a bound of 1 was given goes out as one logged
 
 It calls ``read_caller_wait_seconds`` the same way, for the seconds a call in an agent's shell waits for its run
 before it hands the run over (OMN-20288). ``None`` is no stored time, and the call then waits until the run ends.
+
+The store is the one the process declares, else the read ``onex settings get`` makes (the snapshot topic on the bus the
+loader's overlay names): a host process declares no store, and reading only the declared one left the number unused.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     declared_store_from_inputs,
     load_store_setting,
+)
+from omnimarket.handlers.overlay_store.declared_source import (
+    resolve_lane_overlay_store,
 )
 from omnimarket.handlers.overlay_store.overlay_errors import (
     NodeOverlayError,
@@ -38,22 +45,44 @@ logger = logging.getLogger(__name__)
 CALLER_BOUND_OVERLAY_ID = "delegate_caller_bound"
 
 
+def _host_store(environ: Mapping[str, str] | None) -> ProtocolOverlayStore | None:
+    """The declared store, else the snapshot read of ``onex settings get``; ``None`` when there is neither.
+
+    ``files=True`` finds the loader's overlay where that command finds it: a lab host declares no overlay root and
+    holds the overlay in its store root or overlay clone.
+    """
+    declared = declared_store_from_inputs(CALLER_BOUND_OVERLAY_ID, environ)
+    if declared is not None:
+        return declared
+    try:
+        lane = resolve_lane_overlay_store(
+            os.environ if environ is None else environ, files=True
+        )
+    except Exception as exc:  # a pointer to the store that cannot be used is a store that did not answer
+        raise NodeOverlayStoreUnansweredError(
+            f"{CALLER_BOUND_OVERLAY_ID}: the settings store did not answer; its bus could not be named "
+            f"({type(exc).__name__})",
+            overlay_id=CALLER_BOUND_OVERLAY_ID,
+        ) from None
+    return None if lane is None else lane.store
+
+
 def read_caller_runs_in_flight(
     environ: Mapping[str, str] | None = None,
     *,
     store: ProtocolOverlayStore | None = None,
 ) -> int | None:
-    """The stored number; ``None`` with no declared store or record; 1 when it cannot be read.
+    """The stored number; ``None`` with no store or record; 1 when it cannot be read.
 
-    A declared store whose number cannot be read gives the smallest number the setting accepts, so an unread
-    bound never reads as none.
+    A store whose number cannot be read gives the smallest number the setting accepts, so an unread bound never
+    reads as none. ``None`` with no store is an install that declares none and names no bus for one.
     """
     try:
         document = _read_document(environ, store)
     except NodeOverlayError as exc:
         least = ModelDelegateCallerBoundOverlay.least_runs_in_flight()
         logger.warning(
-            "%s: runs in flight per caller set to %d, reason %s",
+            "%s: the settings store could not be read, so runs in flight per caller are held to %d, reason %s",
             CALLER_BOUND_OVERLAY_ID,
             least,
             _reason(exc),
@@ -67,7 +96,7 @@ def read_caller_wait_seconds(
     *,
     store: ProtocolOverlayStore | None = None,
 ) -> int | None:
-    """The stored waiting time; ``None`` with no declared store, record or time, or when it cannot be read.
+    """The stored waiting time; ``None`` with no store, record or time, or when it cannot be read.
 
     The run goes on without the call, so an unread time costs an early hand-over and never an answer.
     """
@@ -86,11 +115,7 @@ def read_caller_wait_seconds(
 def _read_document(
     environ: Mapping[str, str] | None, store: ProtocolOverlayStore | None
 ) -> ModelDelegateCallerBoundOverlay | None:
-    chosen = (
-        store
-        if store is not None
-        else declared_store_from_inputs(CALLER_BOUND_OVERLAY_ID, environ)
-    )
+    chosen = store if store is not None else _host_store(environ)
     if chosen is None:
         return None
     try:

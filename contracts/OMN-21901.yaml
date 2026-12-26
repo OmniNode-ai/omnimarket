@@ -4,7 +4,7 @@ ticket_id: "OMN-21901"
 title: "The Wire Compatibility Gate grades each omnimarket payload against the dev-merge tag its consumers pin, and refuses what any real consumer pin cannot decode"
 summary: "The gate graded the commit parsed out of omniclaude's uv.lock, and its second real-history control graded dev against the newest release tag, which refused omnimarket#4614 for adding budget_source before any release carried it. The gate now reads the dev-merge tag each declared consumer pins in its own pyproject.toml and uv.lock, refuses a sha, branch, release, registry source, unreadable file, disagreeing lock or unresolvable or moved tag, grades every distinct pinned tag on its own so the oldest pin stays the strict baseline, and prints one verdict per pin. The release-baselined positive control is replaced by a control that replays the OMN-18852 history through the pin path."
 delivers:
-- "AC5"
+- "AC6"
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: ["public_api"]
@@ -39,6 +39,12 @@ requirements:
     acceptance:
       - id: "AC5"
         statement: "AC5: the download of the consumers' pin files inside the gate's own real-history test succeeds when the file host answers 503 four times before it answers, and an answer of 404 still fails at once -- falsifier: `uv run pytest tests/ci/test_check_wire_compatibility_omn18868.py -q -k pin_files_outlast` fails at the merge base"
+  - id: "req-omn21901-outside-downloads-share-one-retry"
+    statement: |-
+      Tests read a file of another repository through one retrying helper, and a test file with its own direct download from the raw file host is refused by its path.
+    acceptance:
+      - id: "AC6"
+        statement: "AC6: every test that downloads a file of another repository does it through one shared helper that succeeds when the file host answers 503 four times before it answers, and a test with its own direct download is refused by name -- falsifier: `uv run pytest tests/ci/test_outside_downloads_share_one_retry.py -q -k outside_download` fails at the merge base"
 evidence_requirements:
   - kind: "tests"
     description: "The pin-reading, oldest-pin and wiring tests pass."
@@ -102,4 +108,13 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/ci/test_check_wire_compatibility_omn18868.py -q --no-cov -k pin_files_outlast"
+        cwd: "."
+  - id: "dod-omn21901-outside-download-one-helper"
+    description: "The shared helper succeeds after four 503 answers or lost connections and raises a 404 after one request; a planted test file with its own download from the raw file host is refused by its path, and the tree has none. No second worker has checked this criterion yet."
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_outside_downloads_share_one_retry.py -q --no-cov -k outside_download"
         cwd: "."
