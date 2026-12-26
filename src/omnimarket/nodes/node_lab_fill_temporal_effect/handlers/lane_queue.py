@@ -60,7 +60,10 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
     NO_HOST,
+    RESEND_HELD,
+    RESEND_REFUSED,
     ModelPlacementVerdict,
+    ModelResendRuling,
     judge,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
@@ -171,6 +174,8 @@ class ModelLaneQueuePlan(BaseModel):
     p0_unplaced: tuple[ModelLaneQueueUnplaced, ...] = ()
     #: The STATUS rows of the lines this plan closed, which the launch step appends after its placements.
     status_rows: tuple[str, ...] = ()
+    #: The umbrella ticket set the plan step read, which the launch step of the same pass uses (OMN-28116).
+    umbrella_tickets: tuple[str, ...] | None = None
 
 
 class ModelLaneQueuePlacement(BaseModel):
@@ -275,6 +280,8 @@ AlreadyMet = Callable[[ModelLaneQueueLine, datetime, Callable[[], bool]], str | 
 EmptyEndings = Callable[[ModelLaneQueueLine, datetime], str | None]
 #: The outcome of a line refused for them.
 REFUSED_EMPTY = "empty-endings"
+#: Asked first about each line about to be sent: why it is refused or held, or None to go on (OMN-28304).
+ResendGuard = Callable[[ModelLaneQueueLine, datetime], ModelResendRuling | None]
 
 #: Told once for each line that ends refused: its lane, its ticket and the refusal's text.
 RefusedHook = Callable[[str, str, str], None]
@@ -309,6 +316,7 @@ def parse_line(
     frozen_repos: Mapping[str, ModelFrozenRepo] | None = None,
     base_file: BaseFileReader | None = None,
     public_repos: Collection[str] = (),
+    umbrella_tickets: Collection[str] | None = None,
 ) -> ModelLaneQueueLine:
     cells = text.rstrip("\n").split("\t")
     if len(cells) not in (len(COLUMNS) - 1, len(COLUMNS)):
@@ -333,6 +341,7 @@ def parse_line(
         dev_read_prefix=dev_read_prefix,
         frozen_repos=frozen_repos,
         base_file=base_file,
+        umbrella_tickets=umbrella_tickets,
     ) + (
         public_lab_refusals(line.brief, line.repo, public_repos, base_file)
         if base_file is not None
@@ -369,6 +378,7 @@ def split_lines(
     frozen_repos: Mapping[str, ModelFrozenRepo] | None = None,
     base_file: BaseFileReader | None = None,
     public_repos: Collection[str] = (),
+    umbrella_tickets: Collection[str] | None = None,
 ) -> tuple[dict[str, str], tuple[ModelLineRefusal, ...]]:
     """The queue file's lines by lane name, and each refused line: one that is not a lane, one that the runner's brief check
     will certainly refuse (``queue_intake``), one with no Read at line when ``require_read_at``, or a name used for two lines. A refused line never stops the others."""
@@ -387,6 +397,7 @@ def split_lines(
                 frozen_repos,
                 base_file,
                 public_repos,
+                umbrella_tickets,
             )
         except LaneQueueError as exc:
             refused.append(ModelLineRefusal(lane=lane, ticket=ticket, reason=str(exc)))
@@ -487,7 +498,7 @@ def _line_of(queue: HandlerFloorFillWorkQueue, lane: str) -> ModelLaneQueueLine:
     document = queue.document(lane)
     if document is None:
         raise LaneQueueError(f"{lane} has no document")
-    return parse_line(document)
+    return parse_line(document, umbrella_tickets=queue.umbrella_tickets)
 
 
 def _is_analysis_line(queue: HandlerFloorFillWorkQueue, lane: str) -> bool:
@@ -1132,6 +1143,7 @@ def launch_tick(
     limit: int | None = None,
     already_met: AlreadyMet | None = None,
     empty_endings: EmptyEndings | None = None,
+    resend: ResendGuard | None = None,
 ) -> ModelLaneQueueLaunch:
     """Place the leased lines and settle each, until ``start_by``: no placement starts after it, and its line goes back
     uncounted. Lines start until ``fill`` are placed (every leased one when it is None), so a run may lease more lines than its
@@ -1202,6 +1214,15 @@ def launch_tick(
             queue.release(lane, plan.placer, RUN_OUT_OF_TIME, counted=False)
             return said("release", RUN_OUT_OF_TIME)
         line = _line_of(queue, lane)
+        if resend is not None and (ruled := resend(line, start_by)):
+            if ruled.outcome == RESEND_HELD:
+                queue.release(lane, plan.placer, ruled.reason, counted=False)
+                return said(RESEND_HELD, ruled.reason)
+            if not queue.refuse(lane, plan.placer, ruled.reason):
+                return said("lost-lease")
+            if on_refused:
+                on_refused(lane, line.ticket, ruled.reason)
+            return said(RESEND_REFUSED, ruled.reason)
         if empty_endings is not None and (why := empty_endings(line, start_by)):
             if not queue.refuse(lane, plan.placer, why):
                 return said("lost-lease")
@@ -1246,9 +1267,11 @@ def launch_tick(
     with ThreadPoolExecutor(bounds.max_parallel) as pool:
         placements = tuple(pool.map(one, plan.take))
     placed = sum(1 for p in placements if p.outcome == "placed")
-    # A line that was already met, or refused after empty endings, waits for no placement.
+    # A line that was already met, or refused (empty endings, a blocked resend), waits for no placement.
     waiting = plan.pending - sum(
-        1 for p in placements if p.outcome in (ALREADY_MET, REFUSED_EMPTY)
+        1
+        for p in placements
+        if p.outcome in (ALREADY_MET, REFUSED_EMPTY, RESEND_REFUSED)
     )
     stopped_by = (
         STOPPED_BY_HOST

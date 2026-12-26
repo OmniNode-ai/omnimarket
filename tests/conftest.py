@@ -313,6 +313,18 @@ def _declared_dod_verify_start_budget(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _lane_overlay_files_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test inherits the lane's overlay-file read from an earlier one (OMN-19215, OMN-27465).
+
+    ``select_delegation_dispatch_port`` sets a process-wide flag for the ``onex delegate`` command, whose process then
+    ends. A test process does not, and a later customer-path test then searched the overlay roots.
+    """
+    from omnimarket.models.delegation import wire
+
+    monkeypatch.setattr(wire, "_lane_overlay_files", False)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_models_dev_price_reads(
     monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
 ) -> None:
