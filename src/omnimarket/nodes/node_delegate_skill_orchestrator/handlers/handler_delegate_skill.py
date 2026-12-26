@@ -814,6 +814,18 @@ def _attempt_key(raw: dict[str, object]) -> dict[str, Any]:
     }
 
 
+def _sent_calls(raw: dict[str, object]) -> dict[str, Any]:
+    """OMN-27977: the POSTs a rung sent and its file tool calls, typed or dropped."""
+    posts = _as_optional_int(raw.get("inference_posts"))
+    calls = raw.get("file_tool_calls")
+    return {
+        "inference_posts": posts if posts is not None and posts >= 0 else None,
+        "file_tool_calls": [c for c in calls if isinstance(c, dict)]
+        if isinstance(calls, list)
+        else None,
+    }
+
+
 def _lineage_fields(raw: dict[str, object]) -> dict[str, Any]:
     """The OMN-20168 lineage and placement fields, typed or dropped."""
     fields: dict[str, Any] = {}
@@ -999,6 +1011,7 @@ def _attempt_records(
                 error_message=str(raw.get("error_message", "")),
                 **_provider_facts(raw),
                 **_attempt_key(raw),
+                **_sent_calls(raw),
                 **_lineage_fields(raw),
                 # OMN-19436: declared on the record by OMN-18889 and recorded by
                 # the port on every judged rung, but never copied here, so the
