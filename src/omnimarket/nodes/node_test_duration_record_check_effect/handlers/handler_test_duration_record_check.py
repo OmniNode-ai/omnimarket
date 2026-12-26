@@ -13,9 +13,12 @@ import fnmatch
 import json
 from pathlib import Path
 
+import yaml
+
 from ..adapters.policy_file import load_policy
 from ..models.model_test_duration_record_check import (
     EnumTestDurationRecordOperation,
+    EnumTestDurationRecordShape,
     ModelTestDurationRecordCheckRequest,
     ModelTestDurationRecordCheckResult,
     ModelTestDurationRecordPolicy,
@@ -43,6 +46,11 @@ def is_collected_test_file(path: str, policy: ModelTestDurationRecordPolicy) -> 
     )
 
 
+def _file_of(key: str) -> str:
+    """Return the test file of a record key: a test id's file, or the file itself."""
+    return key.split("::", 1)[0]
+
+
 class HandlerTestDurationRecordCheck:
     """Check that added test files are recorded, or time and record the named files."""
 
@@ -60,7 +68,13 @@ class HandlerTestDurationRecordCheck:
         self, request: ModelTestDurationRecordCheckRequest
     ) -> ModelTestDurationRecordCheckResult:
         """Run the check or record operation and return the verdict."""
-        policy = self._policy if self._policy is not None else load_policy()
+        if request.policy_path is not None:
+            try:
+                policy = load_policy(Path(request.repo_root) / request.policy_path)
+            except (OSError, ValueError, yaml.YAMLError) as error:
+                return self._unreadable(request.policy_path, str(error))
+        else:
+            policy = self._policy if self._policy is not None else load_policy()
         if request.operation is EnumTestDurationRecordOperation.RECORD:
             return self._record(request, policy)
         if request.operation is EnumTestDurationRecordOperation.FRESHNESS:
@@ -77,7 +91,8 @@ class HandlerTestDurationRecordCheck:
         if isinstance(record, ModelTestDurationRecordCheckResult):
             return record
         collected = self._collected(request, policy)
-        unrecorded = tuple(f for f in collected if f not in record)
+        recorded_files = {_file_of(key) for key in record}
+        unrecorded = tuple(f for f in collected if f not in recorded_files)
         if unrecorded:
             lines = [
                 f"{TAG}: {f} is a new test file and is not in {policy.record_path}"
@@ -129,14 +144,18 @@ class HandlerTestDurationRecordCheck:
                 recorded=(),
                 output_lines=(f"{TAG}: no timer composed; refusing to record",),
             )
+        if request.sidecar and policy.record_dir is None:
+            return self._unreadable(
+                "record_dir", "the policy names no per-file entry directory"
+            )
         record = self._read_record(request, policy)
         if isinstance(record, ModelTestDurationRecordCheckResult):
             return record
         lines: list[str] = []
         recorded: list[str] = []
         for file in collected:
-            seconds = self._timer.measure(request.repo_root, file)
-            if seconds is None:
+            measured = self._measure(request, policy, file)
+            if not measured:
                 return ModelTestDurationRecordCheckResult(
                     admitted=False,
                     exit_code=1,
@@ -147,18 +166,27 @@ class HandlerTestDurationRecordCheck:
                         f"{TAG}: could not time {file}; its tests fail or did not run; nothing recorded",
                     ),
                 )
-            value = max(round(seconds, policy.decimals), policy.min_seconds)
-            record[file] = value
-            lines.append(f"{TAG}: recorded {file} {value} s")
+            for key in [k for k in record if _file_of(k) == file]:
+                del record[key]
+            for key, seconds in measured.items():
+                record[key] = max(round(seconds, policy.decimals), policy.min_seconds)
+            total = round(sum(record[key] for key in measured), policy.decimals)
+            lines.append(f"{TAG}: recorded {file} {total} s")
             recorded.append(file)
         if request.sidecar:
             for file in recorded:
                 self._write_sidecar(request, policy, file, record[file])
         else:
+            if policy.record_shape is EnumTestDurationRecordShape.TEST_ID_SECONDS:
+                text = json.dumps(
+                    {"schema": 1, "tests": dict(sorted(record.items()))},
+                    indent=0,
+                    separators=(",", ":"),
+                )
+            else:
+                text = json.dumps(record, indent=2, sort_keys=True)
             record_path = Path(request.repo_root) / policy.record_path
-            record_path.write_text(
-                json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-            )
+            record_path.write_text(text + "\n", encoding="utf-8")
         return ModelTestDurationRecordCheckResult(
             admitted=True,
             exit_code=0,
@@ -167,6 +195,22 @@ class HandlerTestDurationRecordCheck:
             recorded=tuple(recorded),
             output_lines=tuple(lines),
         )
+
+    def _measure(
+        self,
+        request: ModelTestDurationRecordCheckRequest,
+        policy: ModelTestDurationRecordPolicy,
+        file: str,
+    ) -> dict[str, float] | None:
+        """Time ``file`` and return the entries the record's shape keeps for it."""
+        assert self._timer is not None
+        if policy.record_shape is EnumTestDurationRecordShape.TEST_ID_SECONDS:
+            tests = self._timer.measure_tests(request.repo_root, file, policy)
+            if tests is None:
+                return None
+            return {k: v for k, v in tests.items() if _file_of(k) == file}
+        seconds = self._timer.measure(request.repo_root, file, policy)
+        return None if seconds is None else {file: seconds}
 
     def _read_record(
         self,
@@ -186,21 +230,21 @@ class HandlerTestDurationRecordCheck:
                 recorded=(),
                 output_lines=(f"{TAG}: cannot read {policy.record_path}: {error}",),
             )
-        if not isinstance(data, dict):
-            return ModelTestDurationRecordCheckResult(
-                admitted=False,
-                exit_code=2,
-                added_test_files=0,
-                unrecorded=(),
-                recorded=(),
-                output_lines=(
-                    f"{TAG}: cannot read {policy.record_path}: not a JSON object",
-                ),
+        entries = policy.record_entries(data)
+        if entries is None:
+            reason = (
+                "not a JSON object"
+                if policy.record_shape is EnumTestDurationRecordShape.FILE_SECONDS
+                else "not a schema 1 object with a tests map"
             )
+            return self._unreadable(policy.record_path, reason)
         merged: dict[str, float] = {}
-        for entry_file in sorted(
-            (Path(request.repo_root) / policy.record_dir).glob("*.json")
-        ):
+        entry_files: list[Path] = []
+        if policy.record_dir is not None:
+            entry_files = sorted(
+                (Path(request.repo_root) / policy.record_dir).glob("*.json")
+            )
+        for entry_file in entry_files:
             try:
                 entry = json.loads(entry_file.read_text(encoding="utf-8"))
             except (OSError, ValueError) as error:
@@ -212,7 +256,7 @@ class HandlerTestDurationRecordCheck:
                     f"{policy.record_dir}/{entry_file.name}", "not a JSON object"
                 )
             merged.update(entry)
-        merged.update(data)
+        merged.update(entries)
         return merged
 
     def _unreadable(self, name: str, reason: str) -> ModelTestDurationRecordCheckResult:
@@ -234,6 +278,7 @@ class HandlerTestDurationRecordCheck:
         seconds: float,
     ) -> None:
         """Write one per-file entry; its own file, so no two changes touch the same path."""
+        assert policy.record_dir is not None
         directory = Path(request.repo_root) / policy.record_dir
         directory.mkdir(parents=True, exist_ok=True)
         entry = directory / (file.replace("/", "__").removesuffix(".py") + ".json")
@@ -247,53 +292,57 @@ class HandlerTestDurationRecordCheck:
         request: ModelTestDurationRecordCheckRequest,
         policy: ModelTestDurationRecordPolicy,
         sha: str,
-    ) -> tuple[str, ...] | None:
-        """Return the test files commit ``sha`` holds that its record does not, or ``None`` when unreadable."""
+    ) -> tuple[tuple[str, ...], int] | None:
+        """Return commit ``sha``'s unrecorded test files and test file count, or ``None`` when unreadable."""
         assert self._snapshots is not None
-        files = self._snapshots.test_tree_files(request.repo_root, sha)
-        record = self._snapshots.record_entries(request.repo_root, sha)
+        files = self._snapshots.test_tree_files(request.repo_root, sha, policy)
+        record = self._snapshots.record_entries(request.repo_root, sha, policy)
         if files is None or record is None:
             return None
-        return tuple(
-            sorted(
-                f
-                for f in files
-                if is_collected_test_file(f, policy) and f not in record
-            )
-        )
+        tests = [f for f in files if is_collected_test_file(f, policy)]
+        recorded_files = {_file_of(key) for key in record}
+        unrecorded = tuple(sorted(f for f in tests if f not in recorded_files))
+        return unrecorded, len(tests)
 
     def _freshness(
         self,
         request: ModelTestDurationRecordCheckRequest,
         policy: ModelTestDurationRecordPolicy,
     ) -> ModelTestDurationRecordCheckResult:
-        """Walk a push's commits oldest first and name the first one that reaches the limit."""
-        limit = (
-            request.limit if request.limit is not None else policy.max_unrecorded_files
-        )
+        """Walk a push's commits oldest first and name the first one that reaches the warn count."""
         if self._snapshots is None or not request.commits:
             return self._unreadable(
                 "the push's commits", "no snapshot source or no commits given"
             )
-        previous_sha = request.before_sha
         previous: tuple[str, ...] | None = None
-        if previous_sha is not None:
-            previous = self._unrecorded_at(request, policy, previous_sha)
+        if request.before_sha is not None:
+            before = self._unrecorded_at(request, policy, request.before_sha)
+            previous = None if before is None else before[0]
         lines: list[str] = []
         crossing: str | None = None
         current: tuple[str, ...] = ()
+        red_at, bound = 1, ""
         for sha in request.commits:
             counted = self._unrecorded_at(request, policy, sha)
             if counted is None:
                 return self._unreadable(
                     f"commit {sha}", "its tests or record could not be read"
                 )
-            current = counted
-            if len(current) >= limit and crossing is None:
-                if previous is not None and len(previous) >= limit:
+            current, test_files = counted
+            limit = (
+                request.limit if request.limit is not None else policy.limit(test_files)
+            )
+            red_at = policy.warn_count(limit)
+            bound = (
+                f"limit {limit}"
+                if red_at == limit
+                else f"warn at {red_at}, limit {limit}"
+            )
+            if len(current) >= red_at:
+                if previous is not None and len(previous) >= red_at:
                     lines.append(
                         f"{TAG}: {len(previous)} test files were already unrecorded before this push "
-                        f"(limit {limit}); first commit read over the limit is {sha} at {len(current)}"
+                        f"({bound}); first commit read over the limit is {sha} at {len(current)}"
                     )
                     break
                 crossing = sha
@@ -303,11 +352,11 @@ class HandlerTestDurationRecordCheck:
                 )
                 lines.append(
                     f"{TAG}: commit {sha} takes the unrecorded test files from {from_count} to "
-                    f"{len(current)} (limit {limit}); it added: {', '.join(added) if added else 'none'}"
+                    f"{len(current)} ({bound}); it added: {', '.join(added) if added else 'none'}"
                 )
                 break
             previous = current
-        if len(current) < limit:
+        if len(current) < red_at:
             return ModelTestDurationRecordCheckResult(
                 admitted=True,
                 exit_code=0,
@@ -315,7 +364,7 @@ class HandlerTestDurationRecordCheck:
                 unrecorded=current,
                 recorded=(),
                 output_lines=(
-                    f"{TAG}: {len(current)} unrecorded test files at {request.commits[-1]} (limit {limit})",
+                    f"{TAG}: {len(current)} unrecorded test files at {request.commits[-1]} ({bound})",
                 ),
             )
         lines.append(f"{TAG}: record the files with:")

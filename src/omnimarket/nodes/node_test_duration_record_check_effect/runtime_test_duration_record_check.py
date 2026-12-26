@@ -7,6 +7,9 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
+from pathlib import Path
+
+import yaml
 
 from .adapters.policy_file import load_policy
 from .adapters.source_added_files_git import SourceAddedFilesGit
@@ -68,8 +71,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--before", default=None, help="the branch tip before the push")
     parser.add_argument("--head", default="HEAD", help="the tip after the push")
     parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument(
+        "--policy",
+        default=None,
+        help="a policy file to judge by instead of the node's own, relative to --repo-root",
+    )
     args = parser.parse_args(argv)
-    policy = load_policy()
+    try:
+        policy = load_policy(
+            None if args.policy is None else Path(args.repo_root) / args.policy
+        )
+    except (OSError, ValueError, yaml.YAMLError) as error:
+        sys.stdout.write(f"test-duration-record: cannot read {args.policy}: {error}\n")
+        return 2
     handler = HandlerTestDurationRecordCheck(
         policy, TimerPytest(policy), SourceTreeSnapshotGit(policy)
     )
@@ -86,6 +100,7 @@ def main(argv: list[str] | None = None) -> int:
             commits=commits,
             before_sha=args.before,
             limit=args.limit,
+            policy_path=args.policy,
         )
     elif args.record:
         request = ModelTestDurationRecordCheckRequest(
@@ -93,6 +108,7 @@ def main(argv: list[str] | None = None) -> int:
             added_files=tuple(args.record),
             operation=EnumTestDurationRecordOperation.RECORD,
             sidecar=args.sidecar,
+            policy_path=args.policy,
         )
     elif args.staged or args.base_ref is not None:
         files = SourceAddedFilesGit().added_files(
@@ -107,6 +123,7 @@ def main(argv: list[str] | None = None) -> int:
             repo_root=args.repo_root,
             added_files=files,
             operation=EnumTestDurationRecordOperation.CHECK,
+            policy_path=args.policy,
         )
     else:
         parser.error("one of --record, --staged, --base-ref or --freshness is required")

@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from ..models.model_test_duration_record_check import ModelTestDurationRecordPolicy
+
 
 class SourceTreeSnapshotInMemory:
     """Returns the fixed ``(files, record)`` pair registered for each commit sha."""
@@ -13,12 +15,22 @@ class SourceTreeSnapshotInMemory:
     ) -> None:
         self._snapshots = snapshots
 
-    def test_tree_files(self, repo_root: str, sha: str) -> tuple[str, ...] | None:
+    def test_tree_files(
+        self,
+        repo_root: str,
+        sha: str,
+        policy: ModelTestDurationRecordPolicy | None = None,
+    ) -> tuple[str, ...] | None:
         """Return the files registered for ``sha``, or ``None`` for an unknown commit."""
         snapshot = self._snapshots.get(sha)
         return None if snapshot is None else snapshot[0]
 
-    def record_entries(self, repo_root: str, sha: str) -> dict[str, float] | None:
+    def record_entries(
+        self,
+        repo_root: str,
+        sha: str,
+        policy: ModelTestDurationRecordPolicy | None = None,
+    ) -> dict[str, float] | None:
         """Return the record registered for ``sha``, or ``None`` for an unknown commit."""
         snapshot = self._snapshots.get(sha)
         return None if snapshot is None else dict(snapshot[1])
