@@ -1,0 +1,68 @@
+== c1 parent=f31929c0d4 parent_tests=fail merged_tests=pass admitted=True
+-- at parent
+tests/nodes/node_lab_work_unit_effect/test_borrow_canonical_objects.py:173: AssertionError
+=========================== short test summary info ============================
+FAILED tests/nodes/node_lab_work_unit_effect/test_borrow_canonical_objects.py::test_a_sha_the_canonical_clone_holds_is_checked_out_without_a_fetch
+FAILED tests/nodes/node_lab_work_unit_effect/test_borrow_canonical_objects.py::test_an_existing_alternate_is_kept_and_the_clone_is_listed_once
+FAILED tests/nodes/node_lab_work_unit_effect/test_borrow_canonical_objects.py::test_a_shallow_clone_is_borrowed_by_a_cache_that_holds_its_history
+3 failed, 2 passed in 12.57s
+-- with merged product files
+.....                                                                    [100%]
+5 passed in 7.68s
+== c2 parent=cd076275ce parent_tests=fail merged_tests=pass admitted=True
+-- at parent
+FAILED tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py::test_refusal_names_the_exact_line_and_each_named_line_clears_it[\nproves: AC2]
+FAILED tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py::test_five_whys_refusal_names_the_exact_line_without_proves[]
+FAILED tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py::test_five_whys_refusal_names_the_exact_line_without_proves[\nproves: AC1]
+FAILED tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py::test_five_whys_refusal_names_the_exact_line_without_proves[\nproves: AC2]
+FAILED tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py::test_refusal_names_the_exact_line_above_every_live_label
+7 failed, 80 passed in 23.56s
+-- with merged product files
+........................................................................ [ 82%]
+...............                                                          [100%]
+87 passed in 6.69s
+== c3 parent=89d16826bb parent_tests=fail merged_tests=pass admitted=True
+-- at parent
+=========================== short test summary info ============================
+FAILED tests/nodes/node_lab_disk_watermark_effect/test_mark_alarm_before_scan.py::test_a_scan_that_never_returns_leaves_the_alarm_of_a_volume_past_its_mark
+FAILED tests/nodes/node_lab_disk_watermark_effect/test_mark_alarm_before_scan.py::test_the_early_row_names_the_folder_that_grew_in_the_last_completed_scan
+FAILED tests/nodes/node_lab_disk_watermark_effect/test_mark_alarm_before_scan.py::test_a_cut_run_does_not_call_the_faults_it_did_not_judge_over
+FAILED tests/nodes/node_lab_disk_watermark_effect/test_mark_alarm_before_scan.py::test_cut_runs_end_a_cleared_mark_fault_and_raise_it_again
+4 failed, 1 passed in 11.74s
+-- with merged product files
+.....                                                                    [100%]
+5 passed in 10.47s
+== c4 parent=38e4e499a1 parent_tests=fail merged_tests=pass admitted=True
+-- at parent
+FAILED tests/nodes/node_lab_fill_temporal_effect/test_gate_blocked_line_reopened.py::test_a_gate_blocked_lane_with_saved_work_is_sent_again_with_its_block[outcome=blocked | blocker=HOOK-PREFLIGHT BLOCKED hook=yamlfmt reason=rounds-exhausted-No commit, push or PR. The fix is staged and saved as .claude_scratch/reports/q-a.patch on h1-hook=yamlfmt]
+FAILED tests/nodes/node_lab_fill_temporal_effect/test_gate_blocked_line_reopened.py::test_a_gate_blocked_lane_with_saved_work_is_sent_again_with_its_block[outcome=blocked | blocker=handler-di-gate refuses cli/delegate_lane.py:119; no commit, push or PR | worktree=kept:omni_worktrees/q-a/omnibase_infra:uncommitted patch-a fix patch is saved beside the report-handler-di-gate refuses]
+FAILED tests/nodes/node_lab_fill_temporal_effect/test_gate_blocked_line_reopened.py::test_a_gate_blocked_lane_with_saved_work_is_sent_again_with_its_block[outcome=blocked | blocker=hook-preflight BLOCKED hook=check-shape-gate-independence; no commit | worktree=kept:omni_worktrees/q-a/omnibase_infra:staged change not committed--check-shape-gate-independence]
+FAILED tests/nodes/node_lab_fill_temporal_effect/test_gate_blocked_line_reopened.py::test_a_gate_blocked_lane_already_sent_again_is_not_sent_a_third_time
+FAILED tests/nodes/node_lab_fill_temporal_effect/test_gate_blocked_line_reopened.py::test_a_brief_that_already_names_the_block_gets_no_second_copy
+6 failed, 6 passed in 24.27s
+-- with merged product files
+............                                                             [100%]
+12 passed in 13.68s
+== c5 parent=3d3ee864b1 parent_tests=fail merged_tests=pass admitted=True
+-- at parent
+FAILED tests/nodes/node_delegated_test_loop_orchestrator/test_delegate_receipt.py::test_saved_secondary_verdict[False-failed-False]
+FAILED tests/nodes/node_delegated_test_loop_orchestrator/test_delegate_receipt.py::test_saved_secondary_verdict[False-named_veto-False]
+FAILED tests/nodes/node_delegated_test_loop_orchestrator/test_delegate_receipt.py::test_saved_secondary_verdict[False-exit-False]
+FAILED tests/nodes/node_delegated_test_loop_orchestrator/test_delegate_receipt.py::test_saved_secondary_verdict[False-invalid_exit-False]
+FAILED tests/nodes/node_delegated_test_loop_orchestrator/test_delegate_receipt.py::test_saved_secondary_verdict[False-foreign_failure-False]
+47 failed, 55 passed in 22.48s
+-- with merged product files
+........................................................................ [ 70%]
+..............................                                           [100%]
+102 passed in 15.51s
+== c6 parent=37e62a13f5 parent_tests=fail merged_tests=pass admitted=True
+-- at parent
+=========================== short test summary info ============================
+FAILED tests/nodes/node_lab_fill_temporal_effect/test_lane_rows_oversized_window_omn28003.py::test_a_burst_of_one_writer_s_status_rows_does_not_refuse_the_pass
+FAILED tests/nodes/node_lab_fill_temporal_effect/test_lane_rows_oversized_window_omn28003.py::test_status_rows_the_plan_reads_are_paged_whole_when_they_pass_the_bound
+FAILED tests/nodes/node_lab_fill_temporal_effect/test_lane_rows_oversized_window_omn28003.py::test_a_status_read_over_the_row_bound_halves_the_time_range
+FAILED tests/nodes/node_lab_fill_temporal_effect/test_lane_rows_oversized_window_omn28003.py::test_a_second_too_large_to_read_keeps_the_rest_and_is_named
+4 failed, 1 passed in 21.04s
+-- with merged product files
+.....                                                                    [100%]
+5 passed in 11.98s

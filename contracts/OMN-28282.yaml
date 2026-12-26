@@ -1,0 +1,53 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-28282"
+title: "The largest code job each lab model gets right is measured on real changes and held in the settings store"
+summary: >-
+  A live trial runs six frozen merged changes whole and in parts through the delegated code edit loop and writes one row per run.
+  Tests only; no product code, setting or route changes. AC2 and AC3 are delivered elsewhere.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28282-size-trial-rows"
+    statement: "six frozen real changes are each run whole and in parts, one row per run"
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: six real merged changes of 40 to 120 added lines are frozen with their own tests before any model call, each test set failing at the parent commit and passing with the merged change; each change is run whole and in parts, three times each, through the deployed code route, and one result row per run names the model that answered, the answer tokens, the seconds, the turns and the test result -- falsifier: a count over the result file finds fewer than 36 rows, or a row without a model or a test result"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28282-size-trial-rows"
+    description: >-
+      The result file holds at least 36 rows and every row names a model and a frozen test result. Fails until the trial is complete.
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "command"
+        check_value: "python3 -I -c \"import json,sys; r=[json.loads(x) for x in open('tests/nodes/node_delegated_code_edit_orchestrator/size_trial_rows.jsonl') if x.strip()]; sys.exit(0 if len(r)>=36 and all(x.get('model') not in (None,'','none-answered') and x.get('frozen_tests') in ('pass','fail') for x in r) else 1)\""
+        cwd: "."
+  - id: "dod-omn28282-size-trial-rule"
+    description: >-
+      The limit rule, the row reading and the frozen change set behave as stated; the live trial itself is skipped without its opt-in.
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_size_trial_live.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28282-size-trial-pinned-model"
+    description: >-
+      Every run is pinned to one routing backend, an answer from another model counts as not answered, a run without an
+      answer is kept apart with its reason, and no pinned row in the result file was answered by another model.
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_size_trial_live.py -q --no-cov -p no:randomly -k 'pinned or another_model or planned or second_file'"
+        cwd: "."
