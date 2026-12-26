@@ -4166,10 +4166,14 @@ units:
     state_directory: .onex_state/landing-snapshot-cutover
   # OMN-21718 (operator RULING 2026-12-13T19:38:22Z: the factory leaves the Mac): the Linux twins of three Mac ticks that
   # read the PR watcher's state file at <registry>/.claude_scratch/pr-watcher/state.json. That file is written, on the lab
-  # host that serves the watcher, by the host installer's pr-watcher-serve unit, so the twins run on that host.
+  # host that serves the watcher, by the host installer's pr-watcher-serve unit. Several lab hosts may run that unit and
+  # one of them writes (OMN-28167), so a twin that declares exec_condition_state_writer runs only on the writing host.
   job-log-filler-systemd:
     platform: systemd
-    exec_condition_active_unit: onex-pr-watcher-serve.service
+    # The filler runs on whichever host writes the PR state: the same condition as review-gate-context-probe-systemd.
+    exec_condition_state_writer:
+      ticks_path: .claude_scratch/pr-watcher/ticks.jsonl
+      max_age_s: 480
     kind: registry_module_tick
     label: onex-job-log-filler
     template: templates/onex-registry-module-tick.service.tmpl
