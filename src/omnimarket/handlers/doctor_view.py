@@ -21,6 +21,7 @@ from typing import Any, Final
 import click
 
 from omnimarket.handlers.cli_failure import say
+from omnimarket.handlers.design_colours import terminal_colour
 
 __all__ = ["with_own_checks"]
 
@@ -117,12 +118,7 @@ def _page(checks: list[Mapping[str, str]]) -> str:
 
 def _painted(text: str, role: str) -> str:
     """``text`` in the terminal's own colour for this role of the design (AC10)."""
-    from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
-        tui_design,
-    )
-
-    colour = str(tui_design().terminal_tokens[role]).removeprefix("ansi_")
-    return click.style(text, fg=colour)
+    return click.style(text, fg=terminal_colour(role))
 
 
 def _rows(mark: str, role: str, checks: Iterable[Mapping[str, str]]) -> list[str]:

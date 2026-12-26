@@ -23,6 +23,7 @@ import click
 from omnibase_core.errors.model_onex_error import ModelOnexError
 
 from omnimarket.handlers.cli_failure import fail, log_detail, say
+from omnimarket.handlers.design_colours import main_colour, terminal_colour
 from omnimarket.handlers.load_in_words import (
     arrived,
     size_of,
@@ -35,7 +36,6 @@ from omnimarket.models.onex_update import (
     ModelOnexUpdateRequest,
     ModelOnexUpdateStep,
 )
-from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update import (
     DOCS_URL,
     LOG_NAME,
@@ -111,10 +111,8 @@ class ProgressBar:
             sys.stdout.isatty() and not os.environ.get("CI") and not _term_is_dumb()
         )
         self._colour = self._live and not os.environ.get("NO_COLOR")
-        design = tui_design()
-        red, green, blue = bytes.fromhex(design.theme.primary[1:])
-        self._full_colour = (red, green, blue)
-        self._empty_colour = str(design.terminal_tokens["muted"]).removeprefix("ansi_")
+        self._full_colour = main_colour()
+        self._empty_colour = terminal_colour("muted")
         encoding = (getattr(sys.stdout, "encoding", None) or "").lower()
         self._full, self._empty = (
             ("■", "■" if self._colour else "･") if "utf" in encoding else ("#", "-")
