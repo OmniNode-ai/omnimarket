@@ -167,6 +167,8 @@ class ModelLaneQueuePlan(BaseModel):
     p0_unplaced: tuple[ModelLaneQueueUnplaced, ...] = ()
     #: The STATUS rows of the lines this plan closed, which the launch step appends after its placements.
     status_rows: tuple[str, ...] = ()
+    #: The umbrella ticket set the plan step read, which the launch step of the same pass uses (OMN-28116).
+    umbrella_tickets: tuple[str, ...] | None = None
 
 
 class ModelLaneQueuePlacement(BaseModel):
@@ -307,6 +309,7 @@ def parse_line(
     frozen_repos: Mapping[str, ModelFrozenRepo] | None = None,
     base_file: BaseFileReader | None = None,
     public_repos: Collection[str] = (),
+    umbrella_tickets: Collection[str] | None = None,
 ) -> ModelLaneQueueLine:
     cells = text.rstrip("\n").split("\t")
     if len(cells) not in (len(COLUMNS) - 1, len(COLUMNS)):
@@ -331,6 +334,7 @@ def parse_line(
         dev_read_prefix=dev_read_prefix,
         frozen_repos=frozen_repos,
         base_file=base_file,
+        umbrella_tickets=umbrella_tickets,
     ) + (
         public_lab_refusals(line.brief, line.repo, public_repos, base_file)
         if base_file is not None
@@ -367,6 +371,7 @@ def split_lines(
     frozen_repos: Mapping[str, ModelFrozenRepo] | None = None,
     base_file: BaseFileReader | None = None,
     public_repos: Collection[str] = (),
+    umbrella_tickets: Collection[str] | None = None,
 ) -> tuple[dict[str, str], tuple[ModelLineRefusal, ...]]:
     """The queue file's lines by lane name, and each refused line: one that is not a lane, one that the runner's brief check
     will certainly refuse (``queue_intake``), one with no Read at line when ``require_read_at``, or a name used for two lines. A refused line never stops the others."""
@@ -385,6 +390,7 @@ def split_lines(
                 frozen_repos,
                 base_file,
                 public_repos,
+                umbrella_tickets,
             )
         except LaneQueueError as exc:
             refused.append(ModelLineRefusal(lane=lane, ticket=ticket, reason=str(exc)))
@@ -475,7 +481,7 @@ def _line_of(queue: HandlerFloorFillWorkQueue, lane: str) -> ModelLaneQueueLine:
     document = queue.document(lane)
     if document is None:
         raise LaneQueueError(f"{lane} has no document")
-    return parse_line(document)
+    return parse_line(document, umbrella_tickets=queue.umbrella_tickets)
 
 
 def _is_analysis_line(queue: HandlerFloorFillWorkQueue, lane: str) -> bool:
