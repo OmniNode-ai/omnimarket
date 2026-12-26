@@ -1,0 +1,110 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28559
+title: "The hand-over check reports which parts of a requirement no test would notice breaking"
+summary: >-
+  The hand-over check reads a file of clauses and planted faults that the ticket contract names with its digest, runs
+  each bound item clean and then once per fault in a throwaway copy of the head, and prints which faults the intended
+  assertion caught. It only reports. The replay over recorded refusals stays open.
+delivers: [AC1, AC2, AC3, AC4, AC5]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28559-clause-faults
+    statement: The hand-over check reports which parts of a delivered requirement could break unnoticed.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a file named by the ticket contract with its digest lists, per delivered criterion, its clauses in the ticket's own words and one planted fault per clause with the bound item that must go red, pinned to the criterion's revision and the clean head; a clause that is not text of the live criterion, a changed digest, another head and a fault that touches a test, its configuration, the harness or an evidence file are each refused by name -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k clause_file_is_pinned` fails at the merge base"
+      - id: AC2
+        statement: "AC2: a fault counts as caught only when the clean run passed and the intended test fails on an assertion tied to that clause; a failure of a sibling test, a TypeError or other runtime exception, a failed import and a fault that does not apply each count as not caught, with their reason -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k clause_fault_caught_for_the_right_reason` fails at the merge base"
+      - id: AC3
+        statement: "AC3: every delivered criterion with a binding is counted once, also when its evidence file did not change; a clause with no fault and a criterion with no binding are printed as unproven, and the report gives caught, not caught and unproven with their totals -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k every_delivered_criterion_is_counted` fails at the merge base"
+      - id: AC4
+        statement: "AC4: the report changes no verdict of the hand-over check, and a job of a registered arm is not judged -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k clause_report_changes_no_verdict` fails at the merge base"
+      - id: AC5
+        statement: "AC5: the time limit of one fault run and the largest number of faults per criterion are read from the settings store, and an unread value ends the report as not judged -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k clause_limits_come_from_the_store` fails at the merge base"
+evidence_requirements:
+  - kind: tests
+    description: Run the clause-fault tests.
+    command: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_clause_faults.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28559-ac1
+    description: "The clause file is pinned by its digest, the criterion's revision and the clean head, and a wrong pin or a fault on a test, its configuration, the harness or an evidence file is refused by name."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_clause_faults.py -q --no-cov -n 0 -p no:randomly -k clause_file_is_pinned
+        cwd: .
+  - id: dod-omn28559-ac2
+    description: "A fault counts as caught only when the clean run passed and the intended test fails on an assertion tied to the clause."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_clause_faults.py -q --no-cov -n 0 -p no:randomly -k clause_fault_caught_for_the_right_reason
+        cwd: .
+  - id: dod-omn28559-assertion-line
+    description: >-
+      A catch is the one assert statement of the test file that carries the marker, reached and found false: a marker
+      only in a source line, an assertion raised by the code under test, an explicit fail and an ambiguous marker
+      are not counted as caught.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_clause_faults.py -q --no-cov -n 0 -p no:randomly -k clause_fault_caught_for_the_right_reason_assertion_line
+        cwd: .
+  - id: dod-omn28559-ac3
+    description: "Every delivered criterion is counted once, and a clause with no fault or a criterion with no binding is printed as unproven."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_clause_faults.py -q --no-cov -n 0 -p no:randomly -k every_delivered_criterion_is_counted
+        cwd: .
+  - id: dod-omn28559-ac4
+    description: "The report changes no verdict of the hand-over check, and a job of a registered arm is not judged."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_clause_faults.py -q --no-cov -n 0 -p no:randomly -k clause_report_changes_no_verdict
+        cwd: .
+  - id: dod-omn28559-ac5
+    description: "The two limits are read from the settings store, and an unread value ends the report as not judged."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_clause_faults.py -q --no-cov -n 0 -p no:randomly -k clause_limits_come_from_the_store
+        cwd: .
+  - id: dod-omn28559-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      clause-fault reading.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_rsd_handover_check_effect/services/clause_faults.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'class ClauseFaultReading' > /dev/null"
+        cwd: .
+  - id: dod-omn28559-integration-proof
+    description: Run the clause-fault tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28559 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_clause_faults.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .

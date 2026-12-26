@@ -14,6 +14,7 @@ import os
 import re
 import shlex
 import sys
+import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping, Sequence
 from functools import cached_property, partial
 from pathlib import Path
@@ -129,6 +130,23 @@ def pytest_run(command: str) -> PytestRun | None:
     )
 
 
+def junit_cases(junit_xml: str, test_id: str) -> list[ET.Element]:
+    """The report's cases of one node id, every parameter of it when it names none."""
+    head, bracket, case_id = test_id.partition("[")
+    path, *names = head.split("::")
+    if not names:
+        return []
+    classname = ".".join([path.removesuffix(".py").replace("/", "."), *names[:-1]])
+    wanted = names[-1] + bracket + case_id
+    return [
+        case
+        for case in ET.fromstring(junit_xml).iter("testcase")
+        if case.get("classname") == classname
+        and wanted
+        in (case.get("name") or "", (case.get("name") or "").partition("[")[0])
+    ]
+
+
 class Red(NamedTuple):
     """One refusal of the change: the item's name and the end of its output."""
 
@@ -189,7 +207,7 @@ class ChangeParts:
         if overlay:
             head = self.runner.git("rev-parse", "HEAD")
             self.runner.git("checkout", "-q", head, "--", *overlay, cwd=path)
-        self._shadow = self._shadowed_in(path)
+        self._shadow = self.shadowed_in(path)
         return path
 
     @cached_property
@@ -217,13 +235,13 @@ class ChangeParts:
         url = self.runner.git("remote", "get-url", "origin")
         return url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
 
-    def _control_env(self, tree: Path) -> dict[str, str]:
+    def control_env(self, tree: Path) -> dict[str, str]:
         """The control's import path: the earlier tree before the job's editable install."""
         src = tree / "src"
         roots = [src, tree] if src.is_dir() else [tree]
         return {**self._env, "PYTHONPATH": os.pathsep.join(map(str, roots))}
 
-    def _shadowed_in(self, tree: Path) -> str | None:
+    def shadowed_in(self, tree: Path) -> str | None:
         """Why the control tree's package would not be the one imported, else None."""
         src = tree / "src"
         packages = sorted(
@@ -238,7 +256,7 @@ class ChangeParts:
             [self.python, "-c", probe, packages[0]],
             "base control import probe",
             cwd=tree,
-            env=self._control_env(tree),
+            env=self.control_env(tree),
         )
         lines = output.strip().splitlines()
         if code == 0 and lines and Path(lines[-1]).resolve().is_relative_to(tree):
@@ -327,7 +345,8 @@ class ChangeParts:
 
     def tests(self, files: Sequence[str]) -> list[Red]:
         """The given test files in one process; a test that is red on the base too is not counted."""
-        code, output = self._pytest(files, self.runner.root)
+        report = self._scratch / f"tests-{uuid4().hex}.xml"
+        code, output = self._pytest(files, self.runner.root, f"--junitxml={report}")
         if code == 0:
             return []
         failed = list(dict.fromkeys(_FAILED_TEST.findall(output)))
@@ -348,13 +367,26 @@ class ChangeParts:
         for test in failed:
             if test in red_there:
                 self.notes.append(f"{test}: red on the base too, not this change's")
+        xml = report.read_text(encoding="utf-8") if report.is_file() else ""
         return [
-            Red(test, self.runner.tail(output))
+            Red(test, self._own_text(xml, test))
             for test in failed
             if test not in red_there
         ]
 
-    def _pytest(self, tests: Sequence[str], tree: Path) -> tuple[int, str]:
+    def _own_text(self, junit_xml: str, test_id: str) -> str:
+        """The end of this test's own failure; never the text of the run or of another test."""
+        texts = [
+            problem.text or problem.get("message") or ""
+            for case in (junit_cases(junit_xml, test_id) if junit_xml else ())
+            for problem in case
+            if problem.tag in ("failure", "error")
+        ]
+        if not texts:
+            return f"the run of {test_id} ended in an error; it has no text of its own"
+        return self.runner.tail("\n".join(texts))
+
+    def _pytest(self, tests: Sequence[str], tree: Path, *extra: str) -> tuple[int, str]:
         return self.runner.run(
             [
                 self.python,
@@ -365,6 +397,7 @@ class ChangeParts:
                 "-p",
                 "no:cacheprovider",
                 *self.checks.pytest_args,
+                *extra,
             ],
             "tests",
             cwd=tree,
@@ -452,7 +485,7 @@ class ChangeParts:
             cwd=request.repo_dir,
             env={
                 **self._env,
-                "PYTHONPATH": self._control_env(request.repo_dir)["PYTHONPATH"],
+                "PYTHONPATH": self.control_env(request.repo_dir)["PYTHONPATH"],
             },
         )
         xml = report.read_text(encoding="utf-8") if report.is_file() else ""
