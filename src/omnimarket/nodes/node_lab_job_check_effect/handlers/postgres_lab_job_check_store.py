@@ -5,8 +5,9 @@
 Every statement goes through :class:`SelectOnlyConnection`, which refuses
 anything that is not a single ``SELECT`` before it reaches the driver, and the
 connection is held in a read-only transaction so the database refuses a write
-too. The pool is the shared ``AsyncpgAdapter``'s, whose DSN is the one the
-runtime binds. There is no write method on the store and no parameter that adds one.
+too. The pools are the shared ``AsyncpgAdapter``'s, opened on the addresses of the
+topology bindings the node contract declares. There is no write method on the
+store and no parameter that adds one.
 """
 
 from __future__ import annotations
@@ -15,7 +16,10 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from datetime import datetime
+from importlib import resources
 from typing import Any
+
+import yaml
 
 from omnimarket.adapters.asyncpg_adapter import AsyncpgAdapter
 from omnimarket.models.lab_job import ModelLabJobRow, ModelLabJobSpec
@@ -27,6 +31,10 @@ from omnimarket.nodes.node_lab_job_check_effect.models import (
     ModelLaneActivityReading,
     ModelLedgerRowReading,
     ModelRelayReading,
+)
+from omnimarket.nodes.node_work_progress_alert_effect.handlers.ledger_row_reader import (
+    LedgerSourceError,
+    resolve_dsn,
 )
 from omnimarket.projection.tenant_isolation import TENANT_GUC, resolve_rls_read_tenant
 
@@ -201,24 +209,50 @@ def _job_row(row: Any) -> ModelLabJobRow:
     return ModelLabJobRow(spec=spec, **fields)
 
 
+def _declared_address(block: str) -> str:
+    """The address in the variable the contract names for *block*, or a refusal."""
+    package = "omnimarket.nodes.node_lab_job_check_effect"
+    text = resources.files(package).joinpath("contract.yaml").read_text()
+    source = yaml.safe_load(text)[block]
+    try:
+        return resolve_dsn(source["dsn_env"])
+    except LedgerSourceError as exc:
+        raise LedgerSourceError(
+            f"{exc} for binding {source['binding_ref']!r} "
+            f"({block} of the lab job check contract)"
+        ) from exc
+
+
+async def _open(dsn: str) -> AsyncpgAdapter:
+    """A connected adapter on *dsn*, never on the adapter's own default."""
+    database = AsyncpgAdapter(min_size=1, max_size=2)
+    database.rebind(dsn)
+    await database.connect()
+    return database
+
+
 class PostgresLabJobCheckStore:
     """Reads the job table, the ledger projection, hook events and PR state."""
 
-    def __init__(self, database: AsyncpgAdapter) -> None:
+    def __init__(self, database: AsyncpgAdapter, hook_events: AsyncpgAdapter) -> None:
         self._db = database
+        self._hook_events = hook_events
 
     @classmethod
     async def connect_default(cls) -> PostgresLabJobCheckStore:
-        """Open the shared adapter on the projection database the runtime binds."""
-        database = AsyncpgAdapter(min_size=1, max_size=2)
-        await database.connect()
-        return cls(database)
+        """Open one adapter per declared binding; both addresses are read first."""
+        internal = _declared_address("reads_source")
+        hooks = _declared_address("hook_events_source")
+        return cls(await _open(internal), await _open(hooks))
 
-    async def _read(self, sql: str, *args: object) -> list[Any]:
+    async def _read(
+        self, sql: str, *args: object, database: AsyncpgAdapter | None = None
+    ) -> list[Any]:
         # hook_events is RLS-covered: the tenant is resolved before any statement
         # and set in the same read-only transaction as the read.
         tenant = resolve_rls_read_tenant(None, table="hook_events")
-        async with self._db.pool.acquire() as raw, raw.transaction(readonly=True):
+        pool = (database or self._db).pool
+        async with pool.acquire() as raw, raw.transaction(readonly=True):
             conn = SelectOnlyConnection(raw)
             await conn.fetch("SELECT set_config($1, $2, true)", TENANT_GUC, tenant)
             return await conn.fetch(sql, *args)
@@ -252,6 +286,7 @@ class PostgresLabJobCheckStore:
             [claims[lane] for lane in lanes],
             list(activity_event_types()),
             until,
+            database=self._hook_events,
         )
         return {
             row["lane"]: ModelLaneActivityReading(
@@ -264,7 +299,7 @@ class PostgresLabJobCheckStore:
         }
 
     async def relay(self, since: datetime, until: datetime) -> ModelRelayReading:
-        rows = await self._read(_RELAY_SQL, since, until)
+        rows = await self._read(_RELAY_SQL, since, until, database=self._hook_events)
         row = rows[0]
         return ModelRelayReading(
             last_event_at=row["last_event_at"], event_count=int(row["event_count"])
