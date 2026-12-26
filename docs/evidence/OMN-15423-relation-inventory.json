@@ -9531,6 +9531,7 @@
         "node_install_canary_effect",
         "node_item_owner_dispatch_effect",
         "node_lab_alarm",
+        "node_lab_alarm_deliver_effect",
         "node_lab_alarm_scheduled_effect",
         "node_lab_copy_lease_effect",
         "node_lab_disk_watermark_effect",

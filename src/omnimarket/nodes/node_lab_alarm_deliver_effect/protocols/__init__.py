@@ -85,10 +85,6 @@ class ProtocolProbePost(Protocol):
         """Whether the channel returns the message; None when it could not be read."""
         ...
 
-    def delete(self, message_ts: str) -> None:
-        """Remove the message; raises when the channel refuses."""
-        ...
-
 
 __all__ = [
     "FiveWhysStartError",

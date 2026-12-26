@@ -208,8 +208,6 @@ class ModelDeliveryProbeResult(BaseModel):
     channel: EnumDeliveryStep | None = None
     ledger: EnumDeliveryStep | None = None
     channel_ref: str = ""
-    #: Whether the probe removed its own test post from the channel.
-    post_deleted: bool = False
     #: A post or an episode the probe could not remove; it does not refuse a delivery that arrived.
     cleanup_failure: str = ""
 

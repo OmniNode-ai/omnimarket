@@ -5,8 +5,8 @@
 
 The probe publishes one ``lab_alarm_delivery_probe`` alarm whose subject is the rolled image tag on the delivery's
 command topic, waits for the completed event of that request, and refuses, naming the failed step, unless both the
-channel and the ledger step read delivered inside the time the node overlay declares. It then removes its own test post
-and ends its own episode. The bus lane is the node overlay's; neither a host nor a time is written here.
+channel and the ledger step read delivered inside the time the node overlay declares. It then ends its own episode. The
+test post stays in the channel: removing one is a Slack call, and that belongs to a Slack effect node. The bus lane is the node overlay's; neither a host nor a time is written here.
 """
 
 from __future__ import annotations
@@ -190,15 +190,8 @@ def _failed_step(
 async def _clean_up(
     result: ModelDeliveryProbeResult, runtime: ModelProbeRuntime
 ) -> ModelDeliveryProbeResult:
-    """Delete the test post and end the probe's episode; a failure here is reported, never hidden."""
-    failures: list[str] = []
-    deleted = False
-    if result.channel_ref and not result.channel_ref.startswith(_NOT_POSTED):
-        try:
-            runtime.post.delete(result.channel_ref)
-            deleted = True
-        except Exception as exc:  # the delivery's verdict stands without the delete
-            failures.append(f"delete: {_why(exc)}")
+    """End the probe's episode; a failure here is reported, never hidden."""
+    failure = ""
     try:
         await runtime.bus.publish(
             ModelLabAlarmDeliveryRequest(
@@ -208,10 +201,8 @@ async def _clean_up(
             )
         )
     except Exception as exc:  # the delivery's verdict stands without the clear
-        failures.append(f"clear: {_why(exc)}")
-    return result.model_copy(
-        update={"post_deleted": deleted, "cleanup_failure": "; ".join(failures)}
-    )
+        failure = f"clear: {_why(exc)}"
+    return result.model_copy(update={"cleanup_failure": failure})
 
 
 __all__ = [

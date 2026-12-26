@@ -10,8 +10,6 @@ backend are in memory.
 from __future__ import annotations
 
 import contextlib
-import json
-import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -46,12 +44,6 @@ from omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_delivery_pr
     probe_settings,
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.overlay import ModelDeliveryOverlay
-from omnimarket.nodes.node_lab_state_alarm_effect.handlers.channels import (
-    AlarmSendRefusedError,
-)
-from omnimarket.nodes.node_lab_state_alarm_effect.handlers.slack_api import (
-    SlackWebApi,
-)
 
 pytestmark = pytest.mark.unit
 
@@ -119,18 +111,11 @@ class FakeBus:
 
 
 class FakePost:
-    def __init__(self, *, present: bool | None = True, delete_error: str = "") -> None:
+    def __init__(self, *, present: bool | None = True) -> None:
         self.present = present
-        self.delete_error = delete_error
-        self.deleted: list[str] = []
 
     def exists(self, message_ts: str) -> bool | None:
         return self.present
-
-    def delete(self, message_ts: str) -> None:
-        if self.delete_error:
-            raise AlarmSendRefusedError(self.delete_error)
-        self.deleted.append(message_ts)
 
 
 async def _probe(
@@ -144,7 +129,7 @@ async def _probe(
     )
 
 
-async def test_delivered_probe_is_not_refused_and_deletes_its_post() -> None:
+async def test_delivered_probe_is_not_refused_and_ends_its_episode() -> None:
     bus, post = FakeBus(_result), FakePost()
 
     result = await _probe(bus, post)
@@ -159,8 +144,6 @@ async def test_delivered_probe_is_not_refused_and_deletes_its_post() -> None:
     )
     assert [a.subject for a in sent.alarms] == [TAG]
     assert timeout == 42.0
-    assert post.deleted == [STAMP]
-    assert result.post_deleted
     # The probe ends its own episode, so the delivery state does not grow by one per roll.
     (clear,) = bus.published
     assert (clear.condition, clear.outcome) == (
@@ -192,13 +175,10 @@ async def test_no_completed_event_inside_the_time_refuses_at_completed() -> None
 async def test_a_step_not_delivered_is_named(
     kwargs: Mapping[str, Any], step: EnumProbeStep
 ) -> None:
-    post = FakePost()
-    result = await _probe(FakeBus(lambda r: _result(r, **kwargs)), post)
+    result = await _probe(FakeBus(lambda r: _result(r, **kwargs)), FakePost())
 
     assert result.refused
     assert result.failed_step is step
-    posted = kwargs.get("channel_ref", STAMP) == STAMP
-    assert post.deleted == ([STAMP] if posted else [])
 
 
 async def test_a_result_with_no_delivery_of_the_subject_refuses_at_channel() -> None:
@@ -225,14 +205,6 @@ async def test_a_bus_that_cannot_be_reached_refuses_at_request() -> None:
 
     assert result.failed_step is EnumProbeStep.REQUEST
     assert "no broker" in result.reason
-
-
-async def test_a_delete_refusal_is_reported_and_does_not_refuse_the_delivery() -> None:
-    result = await _probe(FakeBus(_result), FakePost(delete_error="cant_delete"))
-
-    assert not result.refused
-    assert not result.post_deleted
-    assert "cant_delete" in result.cleanup_failure
 
 
 async def test_unbuildable_settings_refuse_and_send_nothing() -> None:
@@ -341,32 +313,3 @@ async def test_the_probe_reaches_the_wired_member_and_reads_its_completed_event(
         EnumDeliveryStep.DELIVERED,
         EnumDeliveryStep.DELIVERED,
     )
-
-
-def test_delete_asks_the_channel_to_remove_that_one_message() -> None:
-    calls: list[tuple[str, dict[str, Any]]] = []
-
-    def http(
-        url: str, body: bytes, headers: Mapping[str, str], timeout_s: int
-    ) -> tuple[int, bytes]:
-        calls.append((url, json.loads(body)))
-        ok = len(calls) == 1
-        return 200, json.dumps({"ok": ok, "error": "message_not_found"}).encode()
-
-    class Credentials:
-        def get(self, name: str) -> str | None:
-            return f"value-of-{name}"
-
-    api = SlackWebApi(
-        credentials=Credentials(),
-        token_ref="T",
-        channel_ref="C",
-        timeout_s=5,
-        http=http,
-    )
-    api.delete(STAMP)
-    url, payload = calls[0]
-    assert re.search(r"chat\.delete$", url)
-    assert payload == {"channel": "value-of-C", "ts": STAMP}
-    with pytest.raises(AlarmSendRefusedError, match="message_not_found"):
-        api.delete(STAMP)
