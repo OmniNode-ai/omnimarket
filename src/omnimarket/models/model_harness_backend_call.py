@@ -35,6 +35,19 @@ HarnessExitCause = Literal[
     "credential_refused",
 ]
 
+# OMN-23381: the exit causes of an attempt that ended before any model answered it: the
+# harness never started, or had no login or credential to call with. A process, turn,
+# timeout or output failure is not listed, since a model may have been reached.
+HARNESS_NO_MODEL_EXIT_CAUSES: frozenset[str] = frozenset(
+    {
+        "launch_failed",
+        "not_logged_in",
+        "startup_refused",
+        "api_key_login_refused",
+        "credential_refused",
+    }
+)
+
 
 class ModelHarnessBackendCallRequest(BaseModel):
     """One delegation a caller sends to the harness handler."""
