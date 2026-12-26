@@ -56,6 +56,8 @@ outputs:
   correlation_id: {type: str}
 terminal_event: onex.evt.omnimarket.delegation-client-verdict-decided.v1
 runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_delegation_receipt_verdict_compute/handlers/handler_receipt_verdict.py
   command_topic: onex.cmd.omnimarket.delegation-client-verdict-requested.v1
 event_bus:
   subscribe_topics:
