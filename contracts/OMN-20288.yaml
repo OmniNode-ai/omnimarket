@@ -11,6 +11,20 @@ delivers: ["AC5", "AC6"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn20288-caller-wait-setting:
+      - label: AC5
+        criterion_hash: 021473b7bcf7f6aaba765f2623d5aa6aa9acb3af4c27a2856811c7c43ab07074
+        proposed_by: lane=callerlimit-2114
+        accepted_by: lane=q-accept9091wait-0851
+        accepted_at: "2026-12-26T09:12:46Z"
+    dod-omn20288-delegate-shell-wait:
+      - label: AC6
+        criterion_hash: 32e5ed2865be4fed2d1b84f7a9698d0c8fa86a59d8bb070d36206540d7233d5f
+        proposed_by: lane=q-shellwait9091-0040
+        accepted_by: lane=q-accept9091wait-0851
+        accepted_at: "2026-12-26T09:12:46Z"
 requirements:
   - id: "req-omn20288-caller-wait-setting"
     statement: "The time a delegate call in an agent's shell waits for its run is a declared setting with a reader."
@@ -33,12 +47,6 @@ dod_evidence:
     source: manual
     execution_scope: hosted_and_local
     binds_ac: ["AC5"]
-    ac_bindings:
-      - label: AC5
-        criterion_hash: 021473b7bcf7f6aaba765f2623d5aa6aa9acb3af4c27a2856811c7c43ab07074
-        proposed_by: lane=callerlimit-2114
-        accepted_by: lane=q-accept9091wait-0851
-        accepted_at: "2026-12-26T09:12:46Z"
     checks:
       - check_type: test_passes
         check_value: "uv run --frozen pytest tests/unit/delegation/test_caller_wait_setting_omn20288.py -q --no-cov"
@@ -48,12 +56,6 @@ dod_evidence:
     source: manual
     execution_scope: hosted_and_local
     binds_ac: ["AC6"]
-    ac_bindings:
-      - label: AC6
-        criterion_hash: 32e5ed2865be4fed2d1b84f7a9698d0c8fa86a59d8bb070d36206540d7233d5f
-        proposed_by: lane=q-shellwait9091-0040
-        accepted_by: lane=q-accept9091wait-0851
-        accepted_at: "2026-12-26T09:12:46Z"
     checks:
       - check_type: test_passes
         check_value: "uv run --frozen pytest tests/unit/delegation/test_caller_wait_setting_omn20288.py -q --no-cov -k delegate_shell_wait_setting"
