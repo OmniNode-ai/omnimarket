@@ -78,6 +78,7 @@ class ModelTicketBatchEntry(BaseModel):
     read: bool
     ticket_status: str = ""
     assignee: str = ""
+    assignee_id: str = ""
     title: str = ""
     ticket_url: str = ""
     unread_reason: str = Field(
@@ -478,6 +479,10 @@ class ModelCreateTicketResult(BaseModel):
     ticket_status: str = Field(default="", description="Workflow state name (read).")
     assignee: str = Field(
         default="", description="Assignee name, empty when unassigned (read)."
+    )
+    assignee_id: str = Field(
+        default="",
+        description="read: the assignee's tracker id; empty when unassigned or not read.",
     )
     chain_read: bool = Field(
         default=False,
