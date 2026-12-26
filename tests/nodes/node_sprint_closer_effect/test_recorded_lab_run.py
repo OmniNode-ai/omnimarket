@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import subprocess
@@ -25,6 +26,9 @@ from pydantic import ValidationError
 from omnimarket.enums.enum_dod_verify_execution_audience import (
     EnumDodVerifyExecutionAudience,
 )
+from omnimarket.handlers.overlay_store import declared_source
+from omnimarket.handlers.overlay_store.keep_list import KEEP_LIST_OVERLAY_ID
+from omnimarket.handlers.overlay_store.snapshot_root import FileOverlaySnapshot
 from omnimarket.models.criterion_reading.model_recorded_check_run import (
     EnumRecordedRunReason,
     ModelRecordedCheckRun,
@@ -32,6 +36,7 @@ from omnimarket.models.criterion_reading.model_recorded_check_run import (
 )
 from omnimarket.models.model_bus_record import ModelBusRecord
 from omnimarket.models.model_dod_verify_state import EnumEvidenceCheckStatus
+from omnimarket.models.overlay_store import ModelOverlayStoreRecord, document_digest
 from omnimarket.nodes.node_dod_verify import __main__ as dod_cli
 from omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify import (
     HandlerDodVerify,
@@ -325,6 +330,92 @@ def test_age_limit_is_a_setting(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(recorded, "load_store_setting", _stored)
     assert recorded.read_recorded_run_settings() == (SETTINGS, None)
+
+
+def _host_copy(
+    home: Path, overlay_id: str, document: dict[str, Any], age: timedelta
+) -> None:
+    at = datetime.now(UTC) - age
+    FileOverlaySnapshot(home / ".local/state/onex/overlay-store").write(
+        ModelOverlayStoreRecord(
+            overlay_id=overlay_id,
+            digest=document_digest(document),
+            document=document,
+            source_ref="x@1",
+            loaded_by="loader",
+            loaded_at=at,
+        ),
+        written_at=at,
+    )
+
+
+@pytest.mark.parametrize(
+    ("bounded", "copied", "age", "reason"),
+    [
+        (True, True, timedelta(minutes=1), None),
+        (True, True, timedelta(hours=2), "longer ago than its bound"),
+        (False, True, timedelta(minutes=1), "no bound"),
+        (True, False, timedelta(minutes=1), "holds no copy"),
+    ],
+    ids=["fresh", "stale", "not-in-keep-list", "no-copy"],
+)
+def test_age_limit_is_a_setting_read_from_the_host_copy(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    bounded: bool,
+    copied: bool,
+    age: timedelta,
+    reason: str | None,
+) -> None:
+    """The closer's host declares no store and holds only the copies its keep list names."""
+    monkeypatch.setattr(
+        declared_source,
+        "resolve_declared_overlay_store",
+        inspect.unwrap(declared_source.resolve_declared_overlay_store),
+    )
+    monkeypatch.delenv("ONEX_SETTINGS_STORE_KIND", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    kept = {"stale_after_s": 3600, "on_stale": "read"}
+    name = recorded.SETTING_ID if bounded else "another_setting"
+    _host_copy(tmp_path, KEEP_LIST_OVERLAY_ID, {"kept": {name: kept}}, timedelta(0))
+    if copied:
+        _host_copy(tmp_path, recorded.SETTING_ID, {"recorded_run_max_age_s": 77}, age)
+    settings, error = recorded.read_recorded_run_settings()
+    if reason is None:
+        assert (settings, error) == (
+            ModelRecordedRunSettings(recorded_run_max_age_s=77),
+            None,
+        )
+    else:
+        assert settings is None
+        assert error is not None
+        assert reason in error
+
+
+def test_age_limit_is_a_setting_a_declared_store_is_the_only_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept = {"stale_after_s": 3600, "on_stale": "read"}
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _host_copy(
+        tmp_path,
+        KEEP_LIST_OVERLAY_ID,
+        {"kept": {recorded.SETTING_ID: kept}},
+        timedelta(0),
+    )
+    _host_copy(
+        tmp_path, recorded.SETTING_ID, {"recorded_run_max_age_s": 77}, timedelta(0)
+    )
+
+    def silent(*args: object, **kwargs: object) -> None:
+        raise LookupError("the store does not answer")
+
+    monkeypatch.setattr(recorded, "declared_store_from_inputs", lambda *_a: object())
+    monkeypatch.setattr(recorded, "load_store_setting", silent)
+    settings, error = recorded.read_recorded_run_settings()
+    assert settings is None
+    assert error is not None
+    assert "does not answer" in error
 
 
 def test_record_topics_are_the_declared_ones() -> None:
@@ -949,6 +1040,42 @@ def test_age_limit_is_a_setting_the_closer_reads(
     assert [a.reason for a in answers] == [EnumRecordedRunReason.TOO_OLD]
 
 
+def test_age_limit_is_a_setting_the_closer_holds_when_it_is_unread(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A fresh record that would answer holds the ticket when neither a store nor the host's copy gives the limit."""
+    monkeypatch.setattr(
+        declared_source,
+        "resolve_declared_overlay_store",
+        inspect.unwrap(declared_source.resolve_declared_overlay_store),
+    )
+    monkeypatch.delenv("ONEX_SETTINGS_STORE_KIND", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    contained = ModelChangeContainment(
+        repository="omnimarket", commit=MERGE, revision=REVISION, contained=True
+    )
+    monkeypatch.setattr(sources, "merged_changes_of", _returns((CHANGE,)))
+    monkeypatch.setattr(sources, "containments_of", _returns((contained,)))
+    monkeypatch.setattr(sources, "merged_states_of", _returns(STATES))
+    monkeypatch.setenv("ONEX_SPRINT_CLOSER_STATE_DIR", str(tmp_path))
+    live = sources.live_sources_from_env(tmp_path)
+    fresh = datetime.now(UTC) - timedelta(seconds=60)
+    live.recorded_runs = lambda: tuple([part] for part in _unit(fresh))
+
+    held_all = live._recorded_facts(TICKET, (CHECK,), ("omnimarket#1",))
+    assert len(held_all) == 1
+    held = held_all[0]
+    assert held.reason == EnumRecordedRunReason.LIMIT_UNREAD
+    assert "recorded_run_max_age_s" in held.detail
+    assert "sprint_closer_recorded_run" in held.detail
+
+    monkeypatch.setattr(sources, "read_recorded_run_settings", lambda: (SETTINGS, None))
+    answered_all = live._recorded_facts(TICKET, (CHECK,), ("omnimarket#1",))
+    assert len(answered_all) == 1
+    answered = answered_all[0]
+    assert answered.reason == EnumRecordedRunReason.ANSWERED
+
+
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(
         ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
@@ -1191,6 +1318,65 @@ def test_absent_record_is_not_a_failure_and_an_unread_topic_is_named(
     assert all(
         answer.reason is EnumRecordedRunReason.RECORDS_UNREAD for answer in answers
     )
+
+
+@pytest.mark.parametrize("unreadable", [0, 1], ids=["receipts", "requests"])
+def test_absent_record_is_not_a_failure_and_a_failed_topic_read_is_unread(
+    monkeypatch: pytest.MonkeyPatch, unreadable: int
+) -> None:
+    """The reader hands a failed read on: hidden, it would read as a check that was never run."""
+    topics = recorded.record_topics()
+
+    class _Reader:
+        async def read_to_end(self, topic: str) -> tuple[ModelBusRecord, ...]:
+            if topic == topics[unreadable]:
+                raise ConnectionError("broker gone")
+            return ()
+
+    @asynccontextmanager
+    async def bus() -> AsyncIterator[object]:
+        yield object()
+
+    monkeypatch.setattr(sources, "bind_bus_record_reader", lambda _: _Reader())
+    monkeypatch.setattr(sources, "read_recorded_run_settings", lambda: (SETTINGS, None))
+    monkeypatch.setattr(sources, "merged_changes_of", _returns(()))
+    monkeypatch.setattr(sources, "merged_states_of", _returns(()))
+    monkeypatch.setattr(sources, "containments_of", _returns(()))
+    live: Any = SimpleNamespace(
+        recorded_runs=lambda: sources.read_every_record(bus, topics, 5.0),
+        closeout=None,
+        overlay=None,
+    )
+    answers = sources.LiveSprintCloserSources._recorded_facts(
+        live, TICKET, (CHECK,), ()
+    )
+    assert len(answers) == 1
+    answer = answers[0]
+    assert answer.reason == EnumRecordedRunReason.RECORDS_UNREAD
+    assert "ConnectionError" in answer.detail
+
+
+@pytest.mark.parametrize("lab_first", [True, False])
+def test_absent_record_is_not_a_failure_and_no_record_answers_a_mixed_item(
+    monkeypatch: pytest.MonkeyPatch, lab_first: bool
+) -> None:
+    """A lab check beside a docker check, in either order: the item stays unrun and holds the ticket."""
+    monkeypatch.setattr(EvidenceCollector, "lab_checks_by_record", True)
+    pair = [{"check_value": COMMAND}, {"check_value": "docker compose ps"}]
+    result = EvidenceCollector()._left_to_recorded_run(
+        {"id": CHECK.evidence_id, "checks": pair if lab_first else pair[::-1]}, 0
+    )
+    assert result is not None
+    item = {**result.model_dump(mode="json"), "binds_ac": ["AC1"]}
+    (check,) = map_dod_checks({"checks": [item]})[2]
+    assert check.lab_commands == ()
+    good = _answers((ModelRecordedCheckRun.model_validate(_fields()),))
+    assert good[0].reason == EnumRecordedRunReason.ANSWERED
+    eligibility = decide_eligibility(
+        ModelTicketEvidence(ticket_id=TICKET, checks=(check,), recorded_runs=good)
+    )
+    assert eligibility.verdict is EnumCloserVerdict.LEAVE
+    assert any("did not run" in reason for reason in eligibility.missing)
 
 
 def test_age_limit_is_a_setting_with_no_value_of_its_own() -> None:
