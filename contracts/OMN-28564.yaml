@@ -48,9 +48,6 @@ dod_evidence:
   execution_scope: hosted_and_local
   binds_ac:
   - AC1
-  ac_bindings:
-  - label: AC1
-    criterion_hash: 4b9c386e5d0a12ef8ebc4ba0793da71159cf85f7e32aacf4d3db59ed7e6d5e7c
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_requirement_report.py -q --no-cov
@@ -62,9 +59,6 @@ dod_evidence:
   execution_scope: hosted_and_local
   binds_ac:
   - AC2
-  ac_bindings:
-  - label: AC2
-    criterion_hash: ff0e74c54e0f7c1b2fe8ed107371856216c8c372e430fcbe8019500c59a974ea
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_requirement_report.py -q --no-cov
@@ -76,9 +70,6 @@ dod_evidence:
   execution_scope: hosted_and_local
   binds_ac:
   - AC3
-  ac_bindings:
-  - label: AC3
-    criterion_hash: c9a22624f30ed8782aa7f0efb0ce91da16faf777d4ec58824e40916a659ece1d
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_requirement_report.py -q --no-cov

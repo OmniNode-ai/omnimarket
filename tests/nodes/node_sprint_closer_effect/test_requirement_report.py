@@ -19,6 +19,10 @@ from omnimarket.nodes.node_create_ticket.handlers.handler_create_ticket import (
     ModelCreateTicketRequest,
     ModelTicketGuardDecision,
 )
+from omnimarket.nodes.node_create_ticket.tests.test_draft_create import (
+    AssumedLinear,
+    _request,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers import (
     handler_requirement_report,
 )
@@ -201,3 +205,25 @@ def test_creation_reports_and_never_refuses(monkeypatch: pytest.MonkeyPatch) -> 
     )
     assert failed.requirement_report.unavailable_reason == "TimeoutError"
     assert len(client.descriptions) == 2
+
+
+def test_creation_reports_and_never_refuses_on_the_draft_route(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ONEX_AUTOMATION_ACTOR_ID", raising=False)
+    linear = AssumedLinear()
+    request = ModelCreateTicketRequest.model_validate(_request())
+
+    dry = linear.handler("example-lane").handle(
+        request.model_copy(update={"dry_run": True})
+    )
+    assert linear.writes == []
+    created = linear.handler("example-lane").handle(request)
+
+    assert (created.route, created.ok) == ("draft", True)
+    filed = _report(linear.writes[-1])
+    assert filed.status is EnumRequirementReportStatus.REPORTED
+    assert [r.label for r in filed.requirements] == ["AC1"]
+    assert created.requirement_report == filed
+    assert (dry.route, dry.dry_run) == ("draft", True)
+    assert dry.requirement_report == filed
