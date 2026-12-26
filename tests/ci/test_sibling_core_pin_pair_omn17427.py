@@ -105,6 +105,7 @@ INFRA_CORE_TAGS: tuple[tuple[str, str], ...] = (
     ("18ad09860e08", "dev-20261221092308-c0b38edbe005"),
     # f9ad345e92bd: omnibase_infra dev 20261224212633 (OMN-26056) vendors usage_by_model_day 0006; core pin unchanged.
     ("f9ad345e92bd", "dev-20261221092308-c0b38edbe005"),
+    ("e46fce70489f", "dev-20261225082526-7225d4e68f40"),
     # 1f372ed47b46: omnibase_infra dev 20261225222702 (OMN-28293) vendors delegation 0074; it locks core 7225d4e68f40.
     ("1f372ed47b46", "dev-20261225082526-7225d4e68f40"),
 )

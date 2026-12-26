@@ -46,6 +46,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     ModelFailedRollAlarm,
     ModelLabBranchPin,
     ModelLabBranchWorkload,
+    ModelLabRollWait,
     ModelPinAlarm,
     ModelRolloutCheck,
     ModelRolloutStatusRow,
@@ -726,6 +727,24 @@ class FileBranchPin:
         staged.replace(self._path)
 
 
+class FileRollWait:
+    """The roll hold as one JSON file. No file holds nothing; a file that does not load raises, so a mistyped record
+    stops the roll and is named instead of being rolled over."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    def read(self) -> ModelLabRollWait | None:
+        try:
+            text = self._path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        return ModelLabRollWait.model_validate_json(text)
+
+    def clear(self) -> None:
+        self._path.unlink(missing_ok=True)
+
+
 class RollLockBusyError(RuntimeError):
     """Another run holds the namespace's roll lock."""
 
@@ -867,6 +886,7 @@ __all__: list[str] = [
     "FileFailedRollAlarm",
     "FilePinAlarm",
     "FileRollHold",
+    "FileRollWait",
     "ImageTagReader",
     "LabRolloutBundleMissingError",
     "LabRolloutCommandError",

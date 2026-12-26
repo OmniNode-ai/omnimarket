@@ -14,13 +14,14 @@ sign-in is stored with the installed onex's own store after the first install,
 the way ``tests/ci/test_omninode_onex_install_sh_omn25070.py`` does it.
 
 The ``/update`` step starts the installed onex TUI headless (Textual's test
-driver, in the installed Python), types ``/update`` and presses Enter, answers
-"n" if it asks to update, and records every line the TUI wrote in answer.
+driver, in the installed Python), types ``/update`` and presses Enter, and records
+what the window says in answer (OMN-26620 AC232). Esc then closes it, which changes
+nothing, also when it offers an update.
 
 Failure modes each assertion catches: an install line that exits non-zero, an
 installed onex that cannot print its version, a test sign-in that could not be
 stored (every later step would then only show the refusal), a TUI whose
-``/update`` cannot start or writes something other than one of its own
+``/update`` cannot start or says something other than one of its own
 answers, a ``--dry-run``
 that removed onex, and a second install that fails after an uninstall. The
 result file is written before any assertion, so a red run still leaves its
@@ -45,12 +46,12 @@ import pytest
 DEFAULT_INSTALL_URL = "https://dev.omninode.ai/install.sh"
 
 # /update's own answers for an onex the installer put in place (tui_design.yaml:
-# update_current, update_ahead, update_installed); anything else, such as an
-# error or "not installed by the onex installer", fails the step.
+# update_newest, update_ahead, update_onex); anything else, such as an error or
+# "not installed by the onex installer", fails the step.
 _UPDATE_ANSWER = re.compile(
-    r"^(Version \S+ already installed"
-    r"|onex \S+ is newer than \S+; nothing was changed\."
-    r"|Installed version: onex \S+\.)$"
+    r"onex \S+ is the newest version\."
+    r"|onex \S+ is newer than \S+, the newest one in the package index\."
+    r"|onex \S+ +→ +\d\S*"
 )
 
 # Saves a test sign-in, valid for an hour, with the installed onex's own store,
@@ -92,8 +93,8 @@ StoreSignInSession(onex_home=Path(sys.argv[1])).save(
 """
 
 
-# Types /update into the installed onex TUI, headless, and prints as JSON whether
-# it asked to update (answered "n", so nothing changes) and every line it wrote.
+# Types /update into the installed onex TUI, headless, and prints as JSON what its
+# window says once it has looked. Esc closes it, so nothing changes.
 _TUI_UPDATE = """
 import asyncio
 import json
@@ -107,33 +108,21 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command impor
 
 async def main():
     app = cli_tui.OnexTui(runner=HandlerOnexCommand())
-    writes = []
-    original = app._write
-
-    def spy(renderable, *args, **kwargs):
-        writes.append(str(getattr(renderable, "plain", renderable)))
-        return original(renderable, *args, **kwargs)
-
-    app._write = spy
-    asked = False
+    said = ""
     async with app.run_test(size=(140, 45)) as pilot:
         await pilot.pause(8.0)
-        before = len(writes)
         for key in "/update":
             await pilot.press({"/": "slash"}.get(key, key))
         await pilot.press("enter")
         for _ in range(240):
             await pilot.pause(0.5)
-            if isinstance(app.screen, cli_tui.UpdateScreen):
-                asked = True
-                await pilot.press("n")
-                continue
-            running = [w for w in app.workers if w.group == "update" and not w.is_finished]
-            if len(writes) > before and not running:
+            if app._update is not None and app._update.state != "looking":
+                await pilot.pause(0.5)
+                said = str(app.screen.query_one("#u-body").content)
+                await pilot.press("escape")
                 break
-        answer = writes[before:]
-    print(json.dumps({"asked": asked, "wrote": answer}))
-    return 0 if len(answer) > 1 else 1
+    print(json.dumps({"said": " ".join(said.split())}))
+    return 0 if said else 1
 
 
 sys.exit(asyncio.run(main()))
@@ -313,8 +302,8 @@ def test_install_recording_ac35(tmp_path: Path) -> None:
         "store_test_sign_in"
     ]["stderr"]
     assert tui_update["returncode"] == 0, (tui_update["stdout"], tui_update["stderr"])
-    wrote = json.loads(str(tui_update["stdout"]).strip().splitlines()[-1])["wrote"]
-    assert any(_UPDATE_ANSWER.match(line) for line in wrote[1:]), wrote
+    said = json.loads(str(tui_update["stdout"]).strip().splitlines()[-1])["said"]
+    assert _UPDATE_ANSWER.search(said), said
     assert kept_by_dry_run, "onex uninstall --dry-run removed onex"
     assert by_name["install_again"]["returncode"] == 0, by_name["install_again"][
         "stderr"

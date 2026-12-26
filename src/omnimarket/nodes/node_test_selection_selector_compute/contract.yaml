@@ -150,6 +150,9 @@ descriptor:
 terminal_event: onex.evt.omnimarket.test-selection-selected.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.test-selection-select-requested.v1
+  callers:
+    # The Detect Changes job of ci.yml runs this file on every pull request; it calls the handler in process.
+    - path: "scripts/ci/detect_test_paths.py"
   # ModelSelectorFailed carries terminal_failure_cause, so the runtime's failure-terminal guard
   # publishes it on the failure topic.
   terminal_events:

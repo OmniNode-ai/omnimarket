@@ -35,3 +35,14 @@ def _queue_limits(monkeypatch: pytest.MonkeyPatch) -> None:
         return real(overlay_id, environ, store=store)
 
     monkeypatch.setattr(runtime_lane_queue_fill, "read_queue_limits", read)
+
+
+@pytest.fixture(autouse=True)
+def _resend_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    """queue-place reads each line's newest TERMINAL from the ledger store; here the store holds none (OMN-28304)."""
+    monkeypatch.setattr(
+        runtime_lane_queue_fill,
+        "resend_reader",
+        lambda *_: None,
+        raising=False,
+    )

@@ -16,6 +16,9 @@ runtime_dispatch:
   command_topic: onex.cmd.omnimarket.context-source-work-state-requested.v1
   terminal_events:
     success: onex.evt.omnimarket.context-source-work-state-completed.v1
+  # The context-pack orchestrator runtime constructs this handler and reads it for its tier factors.
+  callers:
+    - path: src/omnimarket/nodes/node_context_pack_orchestrator/handlers/handler_context_pack_orchestrator_runtime.py
 input_model: omnibase_core.models.context.model_context_source_request.ModelContextSourceRequest
 output_model: omnibase_core.models.context.model_context_source_result.ModelContextSourceResult
 description: >

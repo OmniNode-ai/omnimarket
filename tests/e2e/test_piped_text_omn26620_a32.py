@@ -22,6 +22,8 @@ T7  the text is asked for and there is none: the task goes alone and is charged 
     onex waits at a terminal
 T8  the text is longer than the model takes: onex says that its server is not running, asks
     it once more with the same text, or does not ask the next model
+T9  the server states how much it takes, the text is longer, and onex ends with an error of
+    its own instead of a sentence; or a small server gets no task at all
 """
 
 from __future__ import annotations
@@ -36,7 +38,7 @@ from typing import Any
 
 import pytest
 
-from tests.e2e.onex_terminal import takes_at_most
+from tests.e2e.onex_terminal import says_it_takes, takes_at_most
 from tests.e2e.test_answer_in_parts_omn26620_a30 import _ONEX, TASK, _Machine, _Model
 from tests.e2e.test_follow_up_omn26620_a30 import _files_with
 from tests.e2e.test_only_own_models_omn26620_a32 import _add_provider
@@ -240,6 +242,72 @@ def test_ac208_the_next_model_gets_a_text_that_is_too_long_for_the_first(
         assert b"too long" not in run.stderr
     finally:
         theirs.close()
+
+
+def _tasks(model: _Model) -> list[dict[str, Any]]:
+    """The tasks among all that a server was asked: it is also asked to count a text."""
+    return [asked for asked in model.asked if "max_tokens" in asked]
+
+
+#: The same long text, fed in and as a part of the task itself.
+WAYS = {"fed in": ((TASK, "-"), LONG), "typed": ((f"{TASK} {LONG.decode()}",), b"")}
+
+
+@pytest.mark.parametrize("way", WAYS)
+def test_ac208_a_text_longer_than_the_server_says_it_takes_goes_to_the_next_model(
+    machine: _Machine, model: _Model, way: str
+) -> None:
+    """T9: both models are the person's own."""
+    words, piped = WAYS[way]
+    says_it_takes(model, 4_096)
+    larger = _Model("larger-model")
+    try:
+        machine.add(larger)
+        run = _run(machine, *words, piped=piped)
+        assert run.returncode == 0, run.stderr[-2000:]
+        assert _tasks(model) == [], "it has no room for this text"
+        (asked,) = _tasks(larger)
+        assert LONG.decode().strip() in asked["messages"][-1]["content"]
+        assert b"too long" not in run.stderr
+    finally:
+        larger.close()
+
+
+@pytest.mark.parametrize("way", WAYS)
+def test_ac208_a_text_longer_than_the_only_server_takes_is_said_to_be_that(
+    machine: _Machine, model: _Model, way: str
+) -> None:
+    """T9: with one model, in words and in the JSON; a short task still finds it."""
+    words, piped = WAYS[way]
+    says_it_takes(model, 4_096)
+    run = _run(machine, *words, piped=piped)
+    said = run.stderr.decode()
+    assert run.returncode == 1, said
+    assert run.stdout == b""
+    assert "too long for your models" in said, said
+
+    told = _run(machine, "delegate", *words, "--json", piped=piped)
+    assert told.returncode == 1
+    (attempt,) = _document(told)["result"]["terminal_payload"]["attempts"]
+    assert attempt["failure_class"] == "context_too_large"
+    assert attempt["cost_usd"] == 0
+    assert _tasks(model) == []
+
+    short = _run(machine, TASK, piped=b"")
+    assert short.returncode == 0, short.stderr[-2000:]
+    (asked,) = _tasks(model)
+    assert asked["max_tokens"] < 4_096, "the answer has to fit as well"
+
+
+def test_ac208_the_answer_gets_the_room_that_a_fed_in_text_leaves(
+    machine: _Machine, model: _Model
+) -> None:
+    """T9: the server takes the text, but not the text and the usual answer together."""
+    says_it_takes(model, 16_384)
+    run = _run(machine, TASK, "-", piped=LONG)
+    assert run.returncode == 0, run.stderr[-2000:]
+    (asked,) = _tasks(model)
+    assert LONG.decode() in asked["messages"][-1]["content"]
 
 
 def test_ac208_bytes_that_are_no_text_are_refused(
