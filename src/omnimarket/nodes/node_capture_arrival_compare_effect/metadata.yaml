@@ -1,0 +1,22 @@
+name: node_capture_arrival_compare_effect
+version: "1.0.0"
+description: >
+  Compares each host's published transcript counts with the hook events table
+  for one hour and reports sent, arrived and gap per host and source.
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+capabilities:
+  standalone: true
+  full_runtime: true
+  requires_network: true
+  requires_secrets: true
+  side_effect_class: publish_event
+dependencies:
+  - "omnibase_core>=0.39.0"
+  - "pydantic>=2.0"
+  - "pyyaml>=6.0"
+  - "psycopg2-binary>=2.9"
+  - "omnibase-infra>=0.16.0"
+tags: [effect, observability, alerting, capture]
+pack: "data"
+display_name: "Effect: Capture Arrival Compare"
+node_role: "effect"

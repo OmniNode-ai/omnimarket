@@ -3,6 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-20555"
 title: "A throttled BYOK model on the bus path climbs to the next catalogue family"
 summary: "The bus inference effect retries a throttled BYOK model once with a model from the next catalogue family. It preserves the provider's 429 when no other family is listed and leaves house routes unchanged. AC1 through AC4 are bound to the bus BYOK throttle tests."
+delivers: ["AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -35,3 +36,22 @@ dod_evidence:
         check_value: "uv run pytest tests/test_omn20555_bus_byok_throttle_climbs_catalogue.py -q"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC1", "AC2", "AC3", "AC4"]
+  - id: "dod-omn20555-offered-defaults-answer"
+    description: "AC4 of the ticket: every default offered for an OpenRouter key has a recorded answer, and a model its provider reports down is neither first nor alone. The catalogue at the merge base offers two models with no answered reading, so the test fails there."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/routing/test_offered_default_models_answer_omn20555.py -q"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC4"]
+  - id: "dod-omn20555-integration-proof-offered-defaults"
+    description: "At the pushed revision on a lab worker, read OpenRouter's live model list and require every offered default to be on it, then run the recorded-answer and refusal-wording tests. It binds no criterion."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-20555-list --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen python -m omnimarket.nodes.node_provider_model_catalogue_effect'
+        cwd: "."
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-20555-tests --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/routing/test_offered_default_models_answer_omn20555.py tests/unit/delegation/test_refusal_says_what_to_do_omn20555.py -q --no-cov -n 0 -p no:randomly'
+        cwd: "."

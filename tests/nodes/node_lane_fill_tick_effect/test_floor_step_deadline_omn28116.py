@@ -8,7 +8,9 @@ derivation spends it, one second for each ticket looked up or each clone read, o
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+import os
+import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -17,15 +19,22 @@ import pytest
 from omnimarket.nodes.node_lane_fill_tick_effect import runtime_floor_backfill
 from omnimarket.nodes.node_lane_fill_tick_effect.handlers.floor_site import SiteIndex
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill import (
+    ModelFloorBackfillRequest,
+    ModelFloorBackfillResult,
     ModelSiteRepo,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_fill_tick import main
+from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_process import (
+    ModelFloorProcessSettings,
+    isolated_floor_keeper,
+)
 from tests.nodes.node_lane_fill_tick_effect.test_floor_backfill import T0, _issue, _Lab
 
 pytestmark = pytest.mark.unit
 
-#: The job's deadline less its margin, from the contract's ``pass_budget`` (590 - 30).
-JOB_S = 560
+#: When the floor step ends, from the contract's ``pass_budget``: the deadline less the margin and the closing
+#: (590 - 30 - 60).
+JOB_S = 500
 
 
 class _TimedLab(_Lab):
@@ -146,3 +155,34 @@ def test_a_step_with_time_to_spare_reads_every_ticket(
     assert lab.looked_up == 200
     assert len(lab.lanes()) == 40
     assert "BACKFILL-DEADLINE" not in capsys.readouterr().out
+
+
+def test_a_step_killed_for_time_names_the_part_it_was_in_and_the_parts_not_reached(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    child = (
+        "import sys, time\n"
+        "from datetime import UTC, datetime\n"
+        "from pathlib import Path\n"
+        "from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_process import FloorStepClock\n"
+        "out = Path(sys.argv[sys.argv.index('--floor-result') + 1])\n"
+        "step = FloorStepClock(out.with_name('floor-step'), lambda: datetime.now(UTC))\n"
+        "step('queued-tickets')\n"
+        "step('clone-reads')\n"
+        "time.sleep(120)\n"
+    )
+    keep = isolated_floor_keeper(
+        (sys.executable, "-c", child),
+        ModelFloorProcessSettings(memory_limit_mib=1024),
+        tmp_path,
+        dict(os.environ),
+        lambda: datetime.now(UTC),
+        datetime.now(UTC) + timedelta(seconds=30),
+        lambda _: ModelFloorBackfillResult(count=0, floor=30, passes_under=1),
+    )
+    result = keep(ModelFloorBackfillRequest(count=0, floor=30, pending=0))
+    assert result.unread == (
+        "backfill: the step's process ran out of time in clone-reads; "
+        "not finished: clone-reads, job-history, derive, store, alarm",
+    )
+    assert "STAGE backfill-step name=queued-tickets seconds=" in capfd.readouterr().err

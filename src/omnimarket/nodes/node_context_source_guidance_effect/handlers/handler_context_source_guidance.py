@@ -105,11 +105,21 @@ class HandlerContextSourceGuidance:
         if not isinstance(request, ModelContextSourceRequest):
             raise TypeError("guidance context source requires its contract payload")
         if request.factor not in self._factors:
-            return ModelContextSourceResult(status=EnumContextSourceStatus.UNRESOLVED)
+            return ModelContextSourceResult(
+                status=EnumContextSourceStatus.UNRESOLVED,
+                has_more=False,
+                entry_counts={},
+                leg_timings_ms={},
+            )
         env = os.environ if self._env is None else self._env
         value = env.get(self._binding.root_env, "")
         if not value or not Path(value).is_dir():
-            return ModelContextSourceResult(status=EnumContextSourceStatus.UNAVAILABLE)
+            return ModelContextSourceResult(
+                status=EnumContextSourceStatus.UNAVAILABLE,
+                has_more=False,
+                entry_counts={},
+                leg_timings_ms={},
+            )
         root = Path(value).resolve()
         repository = request.caller_scope.repository
         entries: list[ModelContextSourceEntry] = []
@@ -125,12 +135,17 @@ class HandlerContextSourceGuidance:
         counts = {"sections": len(entries), "documents_skipped": skipped}
         if not entries:
             return ModelContextSourceResult(
-                status=EnumContextSourceStatus.UNRESOLVED, entry_counts=counts
+                status=EnumContextSourceStatus.UNRESOLVED,
+                entry_counts=counts,
+                has_more=False,
+                leg_timings_ms={},
             )
         return ModelContextSourceResult(
             status=EnumContextSourceStatus.RESOLVED,
             entries=tuple(entries),
             entry_counts=counts,
+            has_more=False,
+            leg_timings_ms={},
         )
 
     @staticmethod

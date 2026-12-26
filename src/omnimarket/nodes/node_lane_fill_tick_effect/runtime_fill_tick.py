@@ -51,6 +51,7 @@ from omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_d
     HandlerLabAlarmDeliverRoute,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
+    drafts_from_config,
     reader_from_config,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
@@ -61,6 +62,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ModelLaneQueueSettings,
     launch_tick,
     plan_tick,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    pass_umbrella_tickets,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     LaneQueueInputError,
@@ -98,6 +102,7 @@ from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_waiting_report
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill import (
     ModelFloorBackfillRequest,
+    ModelFloorBackfillResult,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick import (
     EnumLaneFillRefusal,
@@ -119,12 +124,15 @@ from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_ti
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_backfill import (
     Deliver,
     floor_keeper,
+    log_step,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_history import (
     JobHistoryReader,
     ledger_history_reader,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_process import (
+    STEP_FILE,
+    FloorStepClock,
     floor_process_settings,
     isolated_floor_keeper,
 )
@@ -273,6 +281,19 @@ def placer_factory(
     return make
 
 
+def carry_umbrella_tickets(
+    queue: HandlerFloorFillWorkQueue, keep: ProtocolFloorKeeper
+) -> ProtocolFloorKeeper:
+    """``keep`` with the pass's umbrella ticket set on its reading, so the floor step's process reads none (OMN-28116)."""
+
+    def kept(reading: ModelFloorBackfillRequest, /) -> ModelFloorBackfillResult:
+        return keep(
+            reading.model_copy(update={"umbrella_tickets": queue.umbrella_tickets})
+        )
+
+    return kept
+
+
 def lane_planner(
     config: Mapping[str, Any],
     queue: HandlerFloorFillWorkQueue,
@@ -297,6 +318,7 @@ def lane_planner(
             now=now(),
             bounds=bounds,
             gone_pr=reader_from_config(config["pr_state"]),
+            draft_pr=drafts_from_config(config["pr_state"]),
             on_refused=report.closing(batch.refused()),
             busy_tickets=running_tickets(lanes),
             no_host=lanes.no_host,
@@ -544,6 +566,8 @@ def main(
     last_start = started + timedelta(seconds=budget.last_start_s)
     # The pass's work ends here, the margin before the job's deadline.
     ends = started + timedelta(seconds=budget.deadline_s - budget.margin_s)
+    # The floor step ends earlier still: the closing lines, alarms and report follow it.
+    floor_ends = ends - timedelta(seconds=budget.closing_s)
     if args.wait_until_file is not None:
         # A runner follows its lane until the lane ends, far past this job: the pod waits for them only this long, so the
         # job ends complete instead of being killed at its deadline.
@@ -557,7 +581,9 @@ def main(
     report: WaitingReport | None = None
 
     def keeper(
-        queue: HandlerFloorFillWorkQueue, until: datetime
+        queue: HandlerFloorFillWorkQueue,
+        until: datetime,
+        step: Callable[[str], None] = log_step,
     ) -> ProtocolFloorKeeper:
         snapshot_dirs = tuple(args.snapshot_dir) or (Path(args.plans_today_dir),)
         return floor_keeper(
@@ -570,6 +596,7 @@ def main(
             decision=HandlerFloorBackfill(),
             backfill=HandlerQueueBackfill(),
             ends=until,
+            step=step,
             open_changes_step=open_change_step(
                 queue,
                 env,
@@ -595,7 +622,12 @@ def main(
         reading = ModelFloorBackfillRequest.model_validate_json(
             args.floor_reading.read_text(encoding="utf-8")
         )
-        kept = keeper(queue, datetime.fromtimestamp(args.floor_ends, UTC))(reading)
+        queue.umbrella_tickets = reading.umbrella_tickets
+        steps = FloorStepClock(args.floor_result.with_name(STEP_FILE), clock)
+        kept = keeper(queue, datetime.fromtimestamp(args.floor_ends, UTC), steps)(
+            reading
+        )
+        steps.close()
         args.floor_result.write_text(kept.model_dump_json(), encoding="utf-8")
         return 0
     # With a store of its own the pass runs the floor step as a child process; an injected store cannot cross one.
@@ -636,6 +668,8 @@ def main(
             ),
             decision=HandlerWaitingReport(),
         )
+        # Read once, before a line is leased; a later read the store does not answer cannot end the pass (OMN-28116).
+        queue.umbrella_tickets = pass_umbrella_tickets()
         handler = HandlerLaneFillTick(
             read_settings=lambda: placement_settings(queue),
             read_lanes=read_lanes or lane_reader(config, queue, env),
@@ -669,23 +703,26 @@ def main(
             ).claim_lookback_seconds,
             clock=clock,
             last_start=last_start,
-            keep_floor=host_watch(
-                keeper(queue, ends)
-                if floor_command is None
-                else isolated_floor_keeper(
-                    floor_command,
-                    floor_process_settings(),
-                    state_dir,
-                    env,
+            keep_floor=carry_umbrella_tickets(
+                queue,
+                host_watch(
+                    keeper(queue, floor_ends)
+                    if floor_command is None
+                    else isolated_floor_keeper(
+                        floor_command,
+                        floor_process_settings(),
+                        state_dir,
+                        env,
+                        clock,
+                        floor_ends,
+                        fallback=keeper(queue, floor_ends),
+                    ),
+                    hosts,
                     clock,
-                    ends,
-                    fallback=keeper(queue, ends),
+                    state_dir,
+                    deliver,
+                    decision=HandlerHostIdle(),
                 ),
-                hosts,
-                clock,
-                state_dir,
-                deliver,
-                decision=HandlerHostIdle(),
             ),
             wave_size=int(config["bounds"]["max_parallel"]),
             placement_seconds=budget.placement_s,
@@ -697,6 +734,14 @@ def main(
             runner_fit=lambda: runners_that_fit(memory),
             stored_min_lanes=config["lane_bounds"]["min_lanes"],
             stored_max_lanes=config["lane_bounds"]["max_lanes"],
+            not_workers=tuple(
+                cast(
+                    "Mapping[str, Sequence[str]]",
+                    load_packaged_contract_section(
+                        "node_lane_fill_tick_effect", "floor_count"
+                    ),
+                )["not_workers"]
+            ),
         )
         try:
             result = handler.handle(request)

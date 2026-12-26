@@ -194,8 +194,41 @@ def test_io_stall_alarm_does_not_recover_on_a_short_dip_or_an_unread_host(
     lab.tick()
     lab.stall = {}
     result = lab.tick()
-    assert len(lab.posts) == 1
+    assert not any(post.startswith("Recovered:") for post in lab.posts)
     assert "IO STALL host-b unread" in result.stdout
+
+
+def test_io_stall_alarm_host_with_no_stall_series_raises_its_own_alarm(
+    tmp_path: Path,
+) -> None:
+    lab = _Lab(tmp_path, _Store(SETTINGS))
+    lab.stall = {"host-a": LOW}
+    for _ in range(3):
+        lab.tick()
+    assert len(lab.posts) == 1
+    assert "host-b" in lab.posts[0]
+    assert "no stall reading" in lab.posts[0]
+    lab.stall = {"host-a": LOW, "host-b": LOW}
+    lab.tick()
+    assert len(lab.posts) == 2
+    assert lab.posts[1].startswith("Recovered:")
+
+
+@pytest.mark.parametrize(("age", "posted"), [(90, 0), (150, 1)])
+def test_io_stall_alarm_unread_waits_for_the_hold_time(
+    tmp_path: Path, age: int, posted: int
+) -> None:
+    lab = _Lab(tmp_path, _Store(SETTINGS))
+    fresh = json.loads(_matrix({"host-a": LOW}))
+    old = json.loads(_matrix({"host-b": LOW}, end=NOW.timestamp() - age))
+    fresh["data"]["result"] += old["data"]["result"]
+    lab.handler.get = lambda url: (
+        json.dumps(fresh)
+        if "node_pressure_io_stalled" in urllib.parse.unquote_plus(url)
+        else lab._get(url)
+    )
+    lab.tick()
+    assert len(lab.posts) == posted
 
 
 @pytest.mark.parametrize(
@@ -207,7 +240,7 @@ def test_io_stall_alarm_missing_setting_raises_its_own_alarm(
     tmp_path: Path, store: Any
 ) -> None:
     lab = _Lab(tmp_path, store)
-    lab.stall = {"host-b": HIGH}
+    lab.stall = {"host-a": LOW, "host-b": HIGH}
     for _ in range(3):
         result = lab.tick()
     assert len(lab.posts) == 1
