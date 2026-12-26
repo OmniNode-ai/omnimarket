@@ -84,7 +84,7 @@ class HandlerFloorFillWorkQueue:
         self._store = store
         self._now = now
         self._ttl_seconds = lease_ttl_seconds
-        #: The umbrella ticket set the pass using this queue read, once (OMN-28116); None reads it per line.
+        #: The umbrella ticket set the pass using this queue read, once; None reads it per line.
         self.umbrella_tickets: tuple[str, ...] | None = None
 
     def _index(self) -> tuple[list[str], int]:
