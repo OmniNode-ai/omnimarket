@@ -32,6 +32,8 @@ def test_one_read_is_one_request_and_answers_every_part(
     assert (result.ticket_status, result.assignee) == ("Backlog", "Someone")
     # Two people can share a display name, so a read also names the assignee's id.
     assert result.assignee_id == "user-1"
+    # The fake answers the id whatever is asked, so the query itself must ask for it.
+    assert "assignee { id name }" in str(linear.requests[0]["query"])
     assert (result.chain_read, result.parent_id, result.project_name) == (
         True,
         "OMN-1",
