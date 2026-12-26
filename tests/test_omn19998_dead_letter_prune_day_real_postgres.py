@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Real-Postgres proof that a prune deletes only the archived day (OMN-19998).
+"""Real-Postgres proof that a prune deletes only the archived day (OMN-28450).
 
 A broker that lost its log issues offsets from zero again, so two days of one
 dead-letter topic can hold a row at the same position. Only the older day was
