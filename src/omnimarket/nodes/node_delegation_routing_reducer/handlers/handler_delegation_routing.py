@@ -72,7 +72,7 @@ from omnimarket.handlers.handler_capability_start import (
 )
 from omnimarket.handlers.handler_size_band_measurement import measure_size_band
 from omnimarket.handlers.routing import endpoint_load_reader as load_reader
-from omnimarket.handlers.routing import pin_refusal
+from omnimarket.handlers.routing import input_exclusion, pin_refusal
 from omnimarket.handlers.routing.backend_placement import (
     lead_models,
     lead_refs_in,
@@ -95,7 +95,7 @@ from omnimarket.handlers.routing.delegation_backend_resolution import (
 from omnimarket.handlers.routing.delegation_system_prompts import (
     SYSTEM_PROMPTS as _SYSTEM_PROMPTS,
 )
-from omnimarket.handlers.routing.input_exclusion import bounded_members, input_exclusion
+from omnimarket.handlers.routing.input_exclusion import bounded_members
 from omnimarket.handlers.routing.measured_correct_ceiling import (
     exceeds_measured_correct_ceiling,
     grounded_input_budget,
@@ -2509,10 +2509,8 @@ def build_routing_exclusion_report(
             )
             continue
 
-        if reason := input_exclusion(tier, request.prompt, bifrost_backends):
-            candidates.append(
-                ModelRoutingCandidateExclusion(tier_name=tier.name, reason=reason)
-            )
+        if rows := input_exclusion.tier_rows(tier, request.prompt, bifrost_backends):
+            candidates.extend(rows)
             continue
 
         if not tier.models:
@@ -3138,7 +3136,9 @@ def delta(
                 # onto the decision so the orchestrator posts it on the wire instead
                 # of the 8192 request default, which truncates cloud GLM
                 # (finish_reason=length) and tanks the quality gate.
-                max_tokens=backend.max_tokens,
+                max_tokens=input_exclusion.sendable_tokens(
+                    tier, backend, request.prompt
+                ),
                 system_prompt=system_prompt,
                 rationale=rationale,
                 dod_deterministic=dod_resolution.deterministic,

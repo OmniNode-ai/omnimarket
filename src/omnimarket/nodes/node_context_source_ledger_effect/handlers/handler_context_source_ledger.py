@@ -148,7 +148,12 @@ class HandlerContextSourceLedger:
         if not isinstance(request, ModelContextSourceRequest):
             raise TypeError("ledger context source requires its contract payload")
         if request.access.tenant_id not in self._tenant_ids:
-            return ModelLedgerSourceResult(status=EnumContextSourceStatus.DENIED)
+            return ModelLedgerSourceResult(
+                status=EnumContextSourceStatus.DENIED,
+                has_more=False,
+                entry_counts={},
+                leg_timings_ms={},
+            )
         if request.revision.startswith("ledger_seq"):
             return self._handle_sequence(request)
         if not _STAMP.match(request.revision):
@@ -158,14 +163,24 @@ class HandlerContextSourceLedger:
                 " (YYYY-MM-DDTHH:MM:SSZ)",
             )
         if request.factor is not EnumContextFactor.OPERATOR_RULINGS:
-            return ModelLedgerSourceResult(status=EnumContextSourceStatus.UNRESOLVED)
+            return ModelLedgerSourceResult(
+                status=EnumContextSourceStatus.UNRESOLVED,
+                has_more=False,
+                entry_counts={},
+                leg_timings_ms={},
+            )
         as_of = parse_stamp(request.revision)
 
         started = time.monotonic()
         try:
             rows = self._reader.read_rows(as_of=as_of)
         except LedgerSourceReadError:
-            return ModelLedgerSourceResult(status=EnumContextSourceStatus.UNAVAILABLE)
+            return ModelLedgerSourceResult(
+                status=EnumContextSourceStatus.UNAVAILABLE,
+                has_more=False,
+                entry_counts={},
+                leg_timings_ms={},
+            )
         read_ms = int((time.monotonic() - started) * 1000)
 
         started = time.monotonic()
@@ -174,13 +189,17 @@ class HandlerContextSourceLedger:
         timings = {"read": read_ms, "fold": fold_ms}
         if not entries:
             return ModelLedgerSourceResult(
-                status=EnumContextSourceStatus.UNRESOLVED, leg_timings_ms=timings
+                status=EnumContextSourceStatus.UNRESOLVED,
+                leg_timings_ms=timings,
+                has_more=False,
+                entry_counts={},
             )
         return ModelLedgerSourceResult(
             status=EnumContextSourceStatus.RESOLVED,
             entries=entries,
             entry_counts={_SOURCE_NAME: len(entries)},
             leg_timings_ms=timings,
+            has_more=False,
         )
 
     def _handle_sequence(
@@ -197,15 +216,30 @@ class HandlerContextSourceLedger:
                 "revision must be ledger_seq:<ledger_id>:<positive BIGINT>",
             )
         if request.factor is not EnumContextFactor.OPERATOR_RULINGS:
-            return ModelLedgerSourceResult(status=EnumContextSourceStatus.UNRESOLVED)
+            return ModelLedgerSourceResult(
+                status=EnumContextSourceStatus.UNRESOLVED,
+                has_more=False,
+                entry_counts={},
+                leg_timings_ms={},
+            )
         if not isinstance(self._reader, ProtocolLedgerSequenceReader):
-            return ModelLedgerSourceResult(status=EnumContextSourceStatus.UNAVAILABLE)
+            return ModelLedgerSourceResult(
+                status=EnumContextSourceStatus.UNAVAILABLE,
+                has_more=False,
+                entry_counts={},
+                leg_timings_ms={},
+            )
         requested = int(match[2])
         started = time.monotonic()
         try:
             rows = self._reader.read_sequence(ledger_id=match[1], through_seq=requested)
         except LedgerSourceReadError:
-            return ModelLedgerSourceResult(status=EnumContextSourceStatus.UNAVAILABLE)
+            return ModelLedgerSourceResult(
+                status=EnumContextSourceStatus.UNAVAILABLE,
+                has_more=False,
+                entry_counts={},
+                leg_timings_ms={},
+            )
         read_ms = int((time.monotonic() - started) * 1000)
         rows = tuple(
             row for row in rows if row.ledger_seq is None or row.ledger_seq <= requested
@@ -218,6 +252,8 @@ class HandlerContextSourceLedger:
                 status=EnumContextSourceStatus.STALE,
                 watermark_reached=reached,
                 leg_timings_ms={"read": read_ms},
+                has_more=False,
+                entry_counts={},
             )
         started = time.monotonic()
         try:
@@ -243,6 +279,7 @@ class HandlerContextSourceLedger:
                 "read": read_ms,
                 "fold": int((time.monotonic() - started) * 1000),
             },
+            has_more=False,
         )
 
     def _entries(
