@@ -945,8 +945,8 @@ def test_age_limit_is_a_setting_the_closer_reads(
     old = datetime.now(UTC) - timedelta(seconds=SETTINGS.recorded_run_max_age_s + 60)
     monkeypatch.setattr(sources, "merged_states_of", _returns(STATES))
     live.recorded_runs = lambda: tuple([part] for part in _unit(old))
-    (answer,) = live._recorded_facts(TICKET, (CHECK,), ("omnimarket#1",))
-    assert answer.reason == EnumRecordedRunReason.TOO_OLD
+    answers = live._recorded_facts(TICKET, (CHECK,), ("omnimarket#1",))
+    assert [a.reason for a in answers] == [EnumRecordedRunReason.TOO_OLD]
 
 
 def _git(repo: Path, *args: str) -> str:

@@ -4,9 +4,9 @@ schema_version: 1.0.0
 ticket_id: OMN-28442
 title: The ticket closer calls a finished ticket unfinished in the runtime because a lab check cannot run there
 summary: 'A lab check is not started by the closer. Lab hosts already publish a request and a receipt per unit; the
-  closer answers the check from the newest pair with the same repository and command words or says there is none. AC5 is
-  open. AC6 is integrated:
-  no check of this contract answers it and no second worker has read it yet.'
+  closer answers the check from the newest pair with the same repository and command words or says there is none. AC5 to
+  AC8 are open on the ticket and this change does not deliver them. AC6 is integrated: no check of this contract
+  answers it.'
 delivers: [AC1, AC2, AC3, AC4]
 is_seam_ticket: false
 interface_change: true
@@ -41,9 +41,6 @@ requirements:
   - id: AC4
     statement: 'AC4: the greatest age of a recorded run is read from the settings store, and an unread limit holds
       the ticket and names the setting'
-  - id: AC5
-    statement: 'AC5: one command on a lab host runs a named ticket''s lab check at the merged revision and publishes
-      the record as an event, and a run that exits with another code than 0 is published with that code'
 evidence_requirements:
 - kind: tests
   description: Run the recorded-run tests.
@@ -111,7 +108,7 @@ dod_evidence:
     cwd: .
 - id: dod-omn28442-second-reader-cases
   description: The newest end decides, another repository's files do not count as merged, and one answered label does
-    not verify the check. No second worker has checked this item.
+    not verify the check. A second reader accepted this binding.
   source: manual
   execution_scope: hosted_and_local
   binds_ac:

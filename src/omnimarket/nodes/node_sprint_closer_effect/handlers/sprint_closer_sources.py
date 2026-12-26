@@ -1116,7 +1116,7 @@ def read_every_record(
 
     async def read() -> tuple[Sequence[bytes], ...]:
         async with open_bus() as bus:
-            reader = cast("ProtocolTopicEndReader", bind_bus_record_reader(bus))
+            reader = cast(ProtocolTopicEndReader, bind_bus_record_reader(bus))
             kept: list[Sequence[bytes]] = []
             for topic in topics:
                 records = await reader.read_to_end(topic)

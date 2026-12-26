@@ -10,7 +10,6 @@ words and reports the exit code itself, so what is left to check is that words a
 from __future__ import annotations
 
 import json
-import logging
 import re
 import shlex
 from collections.abc import Mapping, Sequence
@@ -43,8 +42,6 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     ModelMergedChange,
     ModelMergedState,
 )
-
-logger = logging.getLogger(__name__)
 
 SETTING_ID = "sprint_closer_recorded_run"
 
