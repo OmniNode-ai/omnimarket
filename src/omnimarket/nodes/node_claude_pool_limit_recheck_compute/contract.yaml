@@ -38,6 +38,8 @@ descriptor:
   timeout_ms: 500
   runtime_profiles: []
 runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_claude_token_pool_effect/handlers/handler_claude_token_rotation_tick.py
   addressable: false
   invocation_mode: local
   reason: Called in process by the Claude token pool rotation tick; no bus topic reaches it.

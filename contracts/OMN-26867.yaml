@@ -6,6 +6,7 @@ ticket_id: OMN-26867
 title: "A local model added by URL in setup is written where its test reads"
 summary: Setup writes a local URL model to the overlay file the test's resolver reads (the BIFROST_OVERLAY_PATH binding, else the install overlay) and refuses, naming the path, when the resolver would read no overlay file.
 is_seam_ticket: false
+delivers: [AC7]
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -14,6 +15,11 @@ requirements:
     acceptance:
       - id: AC2
         statement: "AC2: a local model added by URL in setup is the one its test calls, with BIFROST_OVERLAY_PATH bound or not, and setup refuses with the path when the resolver would read no overlay -- falsifier: uv run pytest tests/nodes/node_model_setup_effect/test_omn26867_local_url_written_where_test_reads.py (red before the change with 'No delegation backend local-url ...', green after)"
+  - id: req-omn26867-pool-floor-lane-triggers
+    statement: Each of the twelve token pool, floor fill and remote lane nodes declares a trigger the node trigger declaration check accepts, or is a listed dead candidate.
+    acceptance:
+      - id: AC7
+        statement: "AC7: each of the 12 nodes of the token pool, floor fill and remote lane group (see this change) either declares a trigger the node trigger declaration check accepts or is listed in the pull request body as a dead candidate with the grep that found no caller -- falsifier: `uv run --frozen python -m omnimarket.nodes.node_trigger_declaration_check_effect --all-nodes --root . | grep -c -E 'refused (node_claude_pool_limit_recheck_compute|node_claude_pool_revoke_cause_compute|node_claude_pool_revoke_recheck_compute|node_claude_pool_revoke_staleness_compute|node_claude_pool_store_adopt_compute|node_floor_fill_alarm_effect|node_floor_fill_candidates_compute|node_floor_fill_lines_compute|node_floor_fill_owner_count_compute|node_floor_fill_reducer|node_remote_lane_close_compute|node_remote_lane_stop_effect) '` prints 12 at the merge base and, at the head, only the number of listed dead candidates"
 evidence_requirements:
   - kind: tests
     description: The local URL model setup tests pass at the pushed head.
@@ -38,4 +44,12 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26867 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_model_setup_effect/test_omn26867_local_url_written_where_test_reads.py -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn26867-ac7-pool-floor-lane-triggers
+    description: "AC7: eleven of the twelve pool, floor fill and remote lane nodes declare a caller or an on-demand command the trigger declaration check accepts; node_floor_fill_owner_count_compute is the one listed dead candidate and its contract is unchanged."
+    source: manual
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/contracts/test_pool_floor_fill_lane_nodes_declare_triggers_omn26867.py -q --no-cov -n 0 -p no:randomly
         cwd: .
