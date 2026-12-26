@@ -12,6 +12,14 @@ delivers: [AC1, AC2, AC3, AC4, AC5]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28563-control-fails:
+      - label: AC2
+        criterion_hash: 66947bb88ee5d6c0eb7f945135456c3ebec8d7c8f6360abb0e955512ec7262e7
+        proposed_by: lane=q-rsd-readingproof-1930
+        accepted_by: lane=q-rsd-readingreader-2115
+        accepted_at: "2026-12-26T23:12:36Z"
 requirements:
   - id: req-omn28563-reading-proof
     statement: A lab reading answers a requirement only with proof of its reader, its check and its revision.
