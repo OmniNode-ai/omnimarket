@@ -15,9 +15,17 @@ import shlex
 import signal
 import subprocess
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from omnimarket.handlers.ledger_rows_unreadable_error import (
+    LedgerRowsUnreadableError,
+)
+from omnimarket.handlers.ledger_rows_via_node import (
+    MAX_WINDOW_HOURS,
+    read_ledger_rows_range_via_node,
+)
 from omnimarket.nodes.node_remote_lane_stop_effect.models.model_remote_lane_stop import (
     ModelStopHost,
 )
@@ -162,18 +170,29 @@ class LocalStopTransport:
 
 
 class LocalStopLedger:
-    """Reads the ledger file and writes a TERMINAL by calling the ledger writer the caller names."""
+    """Reads the work-ledger reader and writes a TERMINAL by calling the ledger writer the caller names."""
 
-    def __init__(self, run: Run = subprocess.run) -> None:
+    def __init__(
+        self,
+        run: Run = subprocess.run,
+        rows_reader: Callable[..., tuple[str, ...]] | None = None,
+    ) -> None:
         self._run = run
+        self._rows_reader = rows_reader or read_ledger_rows_range_via_node
 
-    def read_text(self, path: str) -> str:
+    def read_rows(self, lane: str) -> str:
+        """The lane's CLAIM and TERMINAL rows from the work-ledger reader (OMN-28261)."""
+        since = datetime.now(UTC) - timedelta(hours=MAX_WINDOW_HOURS)
         try:
-            return Path(path).read_text(encoding="utf-8")
-        except OSError as exc:
-            raise RemoteLaneStopPortError(
-                f"cannot read the ledger {path}: {exc}"
-            ) from exc
+            rows = self._rows_reader(
+                "remote-lane-stop",
+                since,
+                kinds=("CLAIM", "TERMINAL"),
+                terms=(f"lane={lane}",),
+            )
+        except LedgerRowsUnreadableError as exc:
+            raise RemoteLaneStopPortError(f"cannot read the ledger: {exc}") from exc
+        return "\n".join(rows)
 
     def write_terminal(
         self, command: list[str], path: str, cells: list[tuple[str, str]], text: str

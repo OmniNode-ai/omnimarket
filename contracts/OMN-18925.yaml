@@ -3,10 +3,24 @@ schema_version: "1.0.0"
 ticket_id: "OMN-18925"
 title: "A delegation whose provider returns nothing is an unscored typed failure"
 summary: "Hand-authored OCC companion for OmniNode-ai/omnimarket#3444."
-delivers: ["AC8"]
+delivers: ["AC17", "AC22"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn18925-zero-attempt-terminal:
+      - label: AC18
+        criterion_hash: "631d459f488868613d1a033ec7d2e3bc53f53f346fbb6f1c6505920d219692d8"
+        proposed_by: "lane=q-norecord18925-0625"
+        accepted_by: "lane=q-red9173stage-0915"
+        accepted_at: "2026-12-26T09:53:00Z"
+    dod-omn18925-zero-attempt-deploy:
+      - label: AC18
+        criterion_hash: "631d459f488868613d1a033ec7d2e3bc53f53f346fbb6f1c6505920d219692d8"
+        proposed_by: "lane=q-norecord18925-0625"
+        accepted_by: "lane=q-red9173stage-0915"
+        accepted_at: "2026-12-26T09:53:00Z"
 requirements:
   - id: "req-blank-output-unscored"
     statement: |-
@@ -57,6 +71,13 @@ requirements:
       - id: "AC11"
         statement: |-
           AC11: isolated: a model server answer of HTTP 500 for output in an unexpected tool format gets its own failure reason and one re-ask of the same model -- falsifier: uv run pytest tests -k peg_native_reask fails when the recorded answer climbs without a re-ask
+  - id: "req-spread-counts-house-places"
+    statement: |-
+      The model spread ranks a server by the places a house request can use, its slot count less the customer reserve.
+    acceptance:
+      - id: "AC10"
+        statement: |-
+          AC10: isolated: the model spread ranks a server by the places a house request can use, its slot count less the customer reserve -- falsifier: uv run pytest tests -k spread_reserve fails when a 2 slot server with reserve 1 and 1 running call ranks as free
   - id: "req-model-failure-share-alarm"
     statement: |-
       The delegation health verdict reads DEGRADED and names the model when its share of unanswered attempts is at the stored bound.
@@ -64,6 +85,30 @@ requirements:
       - id: "AC8"
         statement: |-
           AC8: isolated: the delegation health verdict reads DEGRADED and names the model when the share of one model's attempts that were not answered is at or above the stored bound -- falsifier: uv run pytest tests -k model_failure_share fails when a model with 14 of 20 cut answers reads OK
+  - id: "req-giveback-names-failed-checks"
+    statement: |-
+      A give-back by a quality check names the failed checks in the gate log line and the mirror row, and a timeout row names its limit.
+    acceptance:
+      - id: "AC14"
+        statement: |-
+          AC14: isolated: a quality check that gives a run back names the failed checks (names only, no answer text) in the gate's log line and in the work record row the delegation mirror writes, and a timeout row names the time limit -- falsifier: uv run pytest tests -k mirror_names_failed_checks fails at the merge base and passes on the change
+  - id: "req-zero-attempt-run-ends-typed"
+    statement: |-
+      A run with zero attempts ends in a typed terminal, and a refusal row names its code.
+    acceptance:
+      - id: "AC18"
+        statement: |-
+          AC18: a run that ends with zero attempts for any cause returns a typed terminal to its caller instead of a response validation error, and its work record row names the refusal reason code when the run was refused before dispatch -- falsifier: a unit test that feeds a zero-attempt provider_error terminal to the delegate skill handler, and a refused_before_dispatch terminal to the mirror, fails when the first raises or the second row names no code
+  - id: "req-retry-states-final-artifact-rule"
+    statement: |-
+      A re-ask after a final_artifact_only refusal states that rule, and nothing of the refused answer.
+    acceptance:
+      - id: "AC17"
+        statement: |-
+          AC17: a re-ask that follows a final_artifact_only refusal states that rule to the model (rule text only, never the refused answer) -- falsifier: a workflow unit test that refuses a first answer for text outside the code block fails when the second inference intent does not state the rule
+      - id: "AC22"
+        statement: |-
+          AC22: isolated: a re-ask that follows a final_artifact_only refusal states that rule to the model, rule text only and never the refused answer -- falsifier: uv run pytest tests/unit/delegation/test_reask_states_final_artifact_rule_omn18925.py -q fails at the merge base and passes on the change
 evidence_requirements:
   - kind: "tests"
     description: "The blank-provider-output regression file passes at the PR head."
@@ -240,6 +285,21 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/delegation/test_peg_native_reask_omn18925.py -q --no-cov -n 0 -p no:randomly -k test_peg_native_reask_succeeds_on_retry"
         cwd: "."
+  - id: "dod-omn18925-spread-counts-house-places"
+    description: "A 2 slot server with a customer reserve of 1 and 1 running call reads as full and ranks behind a server with a free house place."
+    source: "manual"
+    binds_ac: ["AC10"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/routing/test_spread_reserve_omn18925.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn18925-spread-house-places-deploy-check"
+    description: "The load read at the PR head counts house places: the spread read calls house_places and the pick ranks on the full flag."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "grep -q 'house_places(targets' src/omnimarket/handlers/routing/spread_load_snapshot.py && grep -q 'reading.full' src/omnimarket/handlers/routing/endpoint_load_pick.py"
+        cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn18925-model-failure-share-alarm"
     description: "A model with 14 of 20 cut answers reads DEGRADED naming the model, backend and failures by reason; without stored numbers that part reads UNREADABLE; the delegation check scan hands the alarm to the lab alarm delivery command."
     source: "manual"
@@ -261,3 +321,78 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-model-share-omn18925 --kind test -- uv run --frozen pytest tests/nodes/node_delegation_health_compute/test_model_failure_share_omn18925.py tests/unit/test_regression_model_failure_share_omn18925.py -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn18925-giveback-check-names"
+    description: "A given-back run's mirror row and gate log line name the failed checks without answer text, and a timeout row names its limit."
+    source: "manual"
+    binds_ac: ["AC14"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_bus_mirror/test_delegation_failed_check_names.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn18925-giveback-names-deploy"
+    description: "Deploy-gate evidence: the gate intent handler the runtime builds, run at the checked-out head, logs the failed check names. No topic, migration or image is added."
+    source: "manual"
+    binds_ac: ["AC14"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_bus_mirror/test_delegation_failed_check_names.py -q --no-cov -n 0 -p no:randomly -k gate_log_line"
+        cwd: "."
+  - id: "dod-omn18925-giveback-names-integration-proof"
+    description: "The failed check name tests run on a lab host at the pushed head through the lab work runner; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-giveback-names-omn18925 --kind test -- uv run --frozen pytest tests/unit/nodes/node_work_ledger_bus_mirror/test_delegation_failed_check_names.py -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn18925-zero-attempt-terminal"
+    description: "A zero-attempt result ends in a typed refusal through the delegate skill handler, and the mirror row names the refusal code without any message prose."
+    source: "manual"
+    binds_ac: ["AC18"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_zero_attempt_terminal_omn18925.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn18925-zero-attempt-deploy"
+    description: "Deploy-gate evidence: the handler and mirror the runtime builds, run at the checked-out head. No topic, migration or image is added."
+    source: "manual"
+    binds_ac: ["AC18"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_zero_attempt_terminal_omn18925.py -q --no-cov -n 0 -p no:randomly -k 'typed_terminal or refusal_code'"
+        cwd: "."
+  - id: "dod-omn18925-zero-attempt-integration-proof"
+    description: "The zero-attempt tests run on a lab host at the pushed head through the lab work runner; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-zero-attempt-omn18925 --kind test -- uv run --frozen pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_zero_attempt_terminal_omn18925.py -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn18925-retry-states-rule"
+    description: "A first answer with text outside its code block is refused by the real quality gate; the second inference intent states the rule and holds no word of the refused answer."
+    source: "manual"
+    binds_ac: ["AC17", "AC22"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_reask_states_final_artifact_rule_omn18925.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn18925-retry-rule-deploy"
+    description: "Deploy-gate evidence: the workflow handler and gate intent handler the runtime builds, run at the checked-out head. No topic, migration or image is added."
+    source: "manual"
+    binds_ac: ["AC22"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_reask_states_final_artifact_rule_omn18925.py -q --no-cov -n 0 -p no:randomly -k states_the_rule"
+        cwd: "."
+  - id: "dod-omn18925-retry-rule-integration-proof"
+    description: "The re-ask rule tests run on a lab host at the pushed head through the lab work runner; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-retry-rule-omn18925 --kind test -- uv run --frozen pytest tests/unit/delegation/test_reask_states_final_artifact_rule_omn18925.py -q --no-cov -n 0 -p no:randomly"

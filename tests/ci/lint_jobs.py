@@ -15,6 +15,7 @@ from typing import Any
 
 LINT_AGGREGATE = "lint"
 LINT_GROUP_PREFIX = "lint-group-"
+SHORT_CHECKS = "short-checks"
 
 
 def lint_group_ids(jobs: Mapping[str, Any]) -> list[str]:
@@ -45,8 +46,25 @@ def lint_job_with_step(
 
 
 def job_with_lint_steps(workflow: Mapping[str, Any], job_id: str) -> dict[str, Any]:
-    """``workflow["jobs"][job_id]``; for ``lint`` the aggregate carrying every group's steps."""
-    job: dict[str, Any] = workflow["jobs"][job_id]
+    """The job, or the check of the Short Checks job; for ``lint`` the aggregate carrying every group's steps."""
     if job_id != LINT_AGGREGATE:
-        return job
+        return check_job(workflow, job_id)
+    job: dict[str, Any] = workflow["jobs"][job_id]
     return {**job, "steps": lint_steps(workflow)}
+
+
+def check_job(workflow: Mapping[str, Any], check_id: str) -> dict[str, Any]:
+    """The check ``check_id`` as a job, whether it runs as one or as a step (OMN-26822).
+
+    The Short Checks job runs each short check as one step that carries the id and the name
+    of the job it was. The answer has that name, the conditions of the job that runs it, and
+    the one step.
+    """
+    jobs = workflow["jobs"]
+    if check_id in jobs:
+        job: dict[str, Any] = jobs[check_id]
+        return job
+    shared = jobs[SHORT_CHECKS]
+    step = next(s for s in shared["steps"] if s.get("id") == check_id)
+    kept = {k: v for k, v in shared.items() if k in ("if", "needs", "runs-on")}
+    return {**kept, "name": step["name"], "steps": [step]}

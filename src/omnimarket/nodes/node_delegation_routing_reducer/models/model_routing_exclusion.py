@@ -26,6 +26,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.enums.enum_routing_exclusion import EnumRoutingExclusionReason
+from omnimarket.models.delegation.model_answer_room import ModelAnswerRoom
 
 # The contract surfaces a route is declared on. Named as committed repository
 # paths because that is what an operator edits; deliberately NOT the
@@ -77,6 +78,13 @@ class ModelRoutingCandidateExclusion(BaseModel):
     max_context_tokens: int | None = Field(
         default=None, description="The candidate's declared context ceiling."
     )
+    answer_room: ModelAnswerRoom | None = Field(
+        default=None,
+        description=(
+            "What the candidate's server left for the answer, when its stated "
+            "window is the exclusion (OMN-23885)."
+        ),
+    )
 
     def render(self) -> str:
         """One line: what was tried, and the fact that ruled it out."""
@@ -96,6 +104,8 @@ class ModelRoutingCandidateExclusion(BaseModel):
                 f" (estimated {self.estimated_tokens} tokens "
                 f"> ceiling {self.max_context_tokens})"
             )
+        if self.answer_room is not None:
+            line += f" ({self.answer_room.refusal()})"
         return line
 
 

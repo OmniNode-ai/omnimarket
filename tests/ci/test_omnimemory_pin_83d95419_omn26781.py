@@ -23,7 +23,8 @@ OMN-28020: omnimemory moves on to dev-20261222023742-59b18477be54, which locks t
 dev-20261221092308-c0b38edbe005.
 
 OMN-28274: omnimemory moves on to dev-20261224163734-2226417de017, which locks the same core tag.
-OMN-28293: omnimemory moves on to dev-20261226030449-f8d86809fb51, which locks dev-20261225082526-7225d4e68f40.
+OMN-27474: omnimemory moves on to dev-20261226030449-f8d86809fb51 (omnimemory#777), which locks the core tag
+dev-20261225082526-7225d4e68f40.
 """
 
 from __future__ import annotations

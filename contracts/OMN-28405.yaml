@@ -42,3 +42,14 @@ dod_evidence:
       - check_type: command
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28405 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/github_landing -q --no-cov -n 0 -p no:randomly'
         cwd: .
+  - id: dod-omn28405-live-page
+    description: >-
+      The nightly read of open pull requests asks GitHub for a page it can answer on a busy repository. A page of 100
+      ended in HTTP 504.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/github_landing/test_open_pr_rollup_recorded.py -q -k page
+        cwd: .
