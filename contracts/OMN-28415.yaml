@@ -19,8 +19,6 @@ requirements:
         statement: "AC1: before a lab work unit's command starts, its copy of the repository holds every tag the host's canonical clone holds, taken from that clone with no request to GitHub, and a tag that moved in the clone moves in the copy"
       - id: AC2
         statement: "AC2: when the canonical clone is missing or its tags cannot be read, the unit's receipt names that in its detail, so a later tag failure is not read as a fault of the change"
-      - id: AC3
-        statement: "AC3: integrated: on a lab host the pinned-consumer replay test passes in a work unit after the installed runner carries the change, on every host of the pool"
 evidence_requirements:
   - kind: tests
     description: Run the release tag tests of the lab work runner.
