@@ -9,6 +9,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -33,8 +34,23 @@ PR = "omnimarket#7"
 QUOTE = (
     "ticket-criteria: OMN-1",
     "> - [ ] AC2: the door refuses -- falsifier: pytest tests/a.py",
+    "> - [ ] AC3: the overlay names it -- falsifier: pytest tests/a.py",
     "> - [ ] AC4: integrated: the lab shows it -- falsifier: read the receipt",
 )
+
+
+# Stands for ``onex ticket read``: it logs the ticket asked for and answers ``ticket.txt``, or nothing without it.
+_TICKET_COMMAND = """\
+import json, pathlib, sys
+here = pathlib.Path(__file__).parent
+with (here / "ticket-reads.log").open("a") as log:
+    log.write(sys.argv[1] + "\\n")
+body = here / "ticket.txt"
+if not body.exists():
+    sys.exit(1)
+result = {"ticket_status": "Backlog", "description_body": body.read_text()}
+print(json.dumps({"payload": {"result": result}}))
+"""
 
 
 def _git(clone: Path, *argv: str) -> str:
@@ -73,6 +89,20 @@ class _Door:
         _git(self.clone, "init", "-q")
         self._commit("README.md", "base\n")
         _git(self.clone, "update-ref", "refs/remotes/origin/dev", "HEAD")
+        (root / "ticket_read.py").write_text(_TICKET_COMMAND, encoding="utf-8")
+        self.ticket(*(line.removeprefix("> ") for line in QUOTE[1:]))
+
+    def ticket(self, *criteria: str) -> None:
+        """What the ticket reads as; with no line it cannot be read."""
+        body = self.root / "ticket.txt"
+        if criteria:
+            body.write_text("\n".join(criteria), encoding="utf-8")
+        else:
+            body.unlink(missing_ok=True)
+
+    def ticket_reads(self) -> list[str]:
+        log = self.root / "ticket-reads.log"
+        return log.read_text().split() if log.exists() else []
 
     def _commit(self, path: str, text: str) -> str:
         target = self.clone / path
@@ -101,7 +131,10 @@ class _Door:
         code = fill.run_verb(
             parser.parse_args(argv),
             store=self.store,
-            environ={"ONEX_PR_WATCHER_STATE": str(self.state)},
+            environ={
+                "ONEX_PR_WATCHER_STATE": str(self.state),
+                "ONEX_TICKET_READ_COMMAND": f"{sys.executable} {self.root / 'ticket_read.py'}",
+            },
         )
         out = self.capsys.readouterr().out
         return code, json.loads(out) if out else {}
@@ -136,20 +169,20 @@ def _proves(brief: str) -> list[str]:
 
 
 @pytest.mark.parametrize("said", [(), (f"continues-pr={PR}",)])
-def test_the_head_list_replaces_the_line_s_proves(
+def test_the_head_list_joins_the_line_s_proves(
     door: _Door, said: tuple[str, ...]
 ) -> None:
-    door.head("delivers: [AC4, AC9]\n")
+    door.head("delivers: [AC3, AC4, AC9]\n")
     code, answer = door.load(_line(*said))
-    # AC4 is integrated: and AC9 is in no quote: the change already claims both, so neither refuses the line.
+    # AC4 is integrated: and open, so it joins; AC9 is not on the ticket, so it does not; neither refuses the line.
     assert code == 0, answer
-    assert door.delivers() == ["AC4", "AC9"]
-    assert _proves(door.brief()) == ["AC4, AC9"]
-    assert answer["head_delivers"] == {"q-a": ["AC4", "AC9"]}
+    assert door.delivers() == ["AC2", "AC3", "AC4"]
+    assert _proves(door.brief()) == ["AC2, AC3, AC4"]
+    assert answer["head_delivers"] == {"q-a": ["AC2", "AC3", "AC4"]}
     assert "head_delivers_unread" not in answer
     # The plan step parses the stored line again, and the launch text carries the same list.
     stored = lane_queue.parse_line(door.queue.document("q-a") or "")
-    assert _proves(lane_queue.task_text(stored)) == ["AC4, AC9"]
+    assert _proves(lane_queue.task_text(stored)) == ["AC2, AC3, AC4"]
 
 
 @pytest.mark.parametrize(
@@ -203,15 +236,15 @@ def test_a_line_that_continues_nothing_keeps_its_proves(
 
 
 def test_a_claimed_job_keeps_its_list_when_the_head_moves(door: _Door) -> None:
-    door.head("delivers: [AC4]\n")
+    door.head("delivers: [AC3]\n")
     assert door.load(_line())[0] == 0
     assert door.queue.lease("q-a", "run-1")
     assert door.queue.complete("q-a", "run-1")
     # The claimed lane pushes a head with another list, and the same file is loaded again.
-    door.head("delivers: [AC2, AC4]\n")
+    door.head("delivers: [AC2]\n")
     code, answer = door.load(_line())
     assert code == 0, answer
-    assert door.delivers() == ["AC4"]
+    assert door.delivers() == ["AC2", "AC3"]
 
 
 def test_a_job_claimed_before_its_head_was_readable_keeps_its_list(
@@ -220,7 +253,7 @@ def test_a_job_claimed_before_its_head_was_readable_keeps_its_list(
     assert door.load(_line())[0] == 0
     assert door.queue.lease("q-a", "run-1")
     assert door.queue.complete("q-a", "run-1")
-    door.head("delivers: [AC4]\n")
+    door.head("delivers: [AC3]\n")
     code, answer = door.load(_line())
     assert code == 0, answer
     assert door.delivers() == ["AC2"]
