@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28328
+title: "A second worker's lab reading of one requirement is stored with the hash of its text and the revision that ran"
+summary: >-
+  An effect refuses an incomplete reading, dates the reader's job from the work record and publishes it. One projection
+  writes one row per delivery and publishes every stored row, and the closer reads the newest per ticket and label.
+  AC1 was delivered in omnibase_infra. AC4 stays open.
+delivers: [AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28328-reading-projection
+    statement: Every delivered reading is stored once, published, and the newest one is read.
+    acceptance:
+      - id: AC3
+        statement: "AC3: the same reading delivered twice adds one row and goes out again under the same key, every stored reading is on the snapshot topic, and the reader returns the newest reading per ticket and label whatever the order of arrival -- falsifier: `uv run pytest tests/nodes/node_projection_criterion_reading -q` in omnimarket fails at the merge base and passes on the change"
+evidence_requirements:
+  - kind: tests
+    description: Run the criterion reading projection tests.
+    command: uv run --frozen pytest tests/nodes/node_projection_criterion_reading -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28328-reading-projection
+    description: One row per delivery, every stored reading published under its key, the newest one read back.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_projection_criterion_reading -q
+        cwd: .
+  - id: dod-omn28328-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      projection writer's insert that skips a redelivery.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_projection_criterion_reading/handlers/handler_criterion_reading_writer.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'class CriterionReadingProjectionWriter(' > /dev/null"
+        cwd: .
+  - id: dod-omn28328-reading-integration-proof
+    description: Run the projection tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28328 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_projection_criterion_reading -q --no-cov -n 0 -p no:randomly'
+        cwd: .

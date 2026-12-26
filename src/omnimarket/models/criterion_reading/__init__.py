@@ -9,11 +9,21 @@ from omnimarket.models.criterion_reading.model_criterion_reading import (
     ModelReadingExpectation,
     ModelReadingRevision,
 )
+from omnimarket.models.criterion_reading.model_criterion_reading_publish import (
+    ModelCriterionReadingPublishCommand,
+    ModelCriterionReadingPublishResult,
+    ModelCriterionReadingRecorded,
+    ModelCriterionReadingRequest,
+)
 
 __all__ = [
     "EnumReadingComparison",
     "EnumReadingVerdict",
     "ModelCriterionReading",
+    "ModelCriterionReadingPublishCommand",
+    "ModelCriterionReadingPublishResult",
+    "ModelCriterionReadingRecorded",
+    "ModelCriterionReadingRequest",
     "ModelReadingExpectation",
     "ModelReadingRevision",
 ]
