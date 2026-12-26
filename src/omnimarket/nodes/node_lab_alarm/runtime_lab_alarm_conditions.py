@@ -204,6 +204,9 @@ from omnimarket.nodes.node_lab_alarm.handlers.handler_idle_runner_waiting_job im
     load_topics as idle_runner_load_topics,
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_k3s_datastore import (
+    CONDITION as K3S_DATASTORE_CONDITION,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_k3s_datastore import (
     HandlerK3sDatastore,
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_k3s_datastore import (
@@ -1079,6 +1082,25 @@ def run_failed_jobs(
     return _FAILED_JOBS_EXIT[result.outcome]
 
 
+def _unset_k3s_delivery_settings(overlay: ModelLabAlarmOverlay) -> tuple[str, ...]:
+    """One line per delivery setting of this alarm the settings leave unset (OMN-28290); none when delivery is off."""
+    if overlay.alarm_delivery is None or not overlay.alarm_delivery.enabled:
+        return ()
+    settings = load_delivery_overlay()
+    prefix = "UNSET node_lab_alarm_deliver_effect"
+    lines: list[str] = []
+    if settings.repeat_interval_minutes is None:
+        lines.append(
+            f"{prefix}.repeat_interval_minutes: an open episode is not raised again\n"
+        )
+    if K3S_DATASTORE_CONDITION not in settings.owner_routes:
+        lines.append(
+            f"{prefix}.owner_routes.{K3S_DATASTORE_CONDITION}: "
+            "the alarm is addressed to no owner\n"
+        )
+    return tuple(lines)
+
+
 def run_k3s_datastore(
     verb: str,
     *,
@@ -1115,6 +1137,8 @@ def run_k3s_datastore(
         f"reasons={','.join(result.reasons) or 'none'}\n"
     )
     out(f"EVIDENCE {result.evidence}\n")
+    for line in _unset_k3s_delivery_settings(overlay):
+        out(line)
     for alarm in result.alarms:
         out(f"ALARM {alarm}\n")
     for entry in result.delivery:
