@@ -29,7 +29,10 @@ from uuid import uuid4
 
 import pytest
 
-from omnimarket.delegation.content_grounding import resolve_claim_grounding_policy
+from omnimarket.delegation.content_grounding import (
+    evaluate_claim_grounding,
+    resolve_claim_grounding_policy,
+)
 from omnimarket.delegation.deliverable_extraction import (
     resolve_task_class_deliverable_contract,
 )
@@ -50,6 +53,9 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegation_dispatch import (
     LocalDelegationDispatchPort,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_claim_grounding import (
+    ModelClaimGroundingPolicy,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegation_routing import (
     resolve_task_class_dod_checks,
@@ -506,3 +512,93 @@ async def test_given_facts_ground_the_claim_and_the_model_is_told_the_rule(
 
     said = " ".join(model.sent)
     assert (" ".join(rule.model_directive.split()[:6]) in said) is (facts is not None)
+
+
+# Words that name a change or a thing are not a state the answer asserts. Each
+# case is judged by the claim check itself, the facts given beside the task.
+_NOT_STARTED_REFUSED = (
+    "OMN-111 is merged",
+    "OMN-111 merged",
+    "OMN-111: merged into dev",
+    "OMN-111 was refused",
+    "OMN-111 is blocked",
+    "The OMN-111 merge is in dev",
+    "OMN-111 has a block",
+    "OMN-111 hit a refusal",
+)
+_WORDS_PASS = (
+    (NOT_STARTED, "OMN-111: Add refusal alarm handling to the sweep"),
+    (NOT_STARTED, "OMN-111: Merge origin/dev (0a1b2c3d4) into the branch"),
+    (NOT_STARTED, "chore(OMN-111): merge origin/dev and add caller_owed block"),
+    (NOT_STARTED, "- OMN-111: merge origin/dev into the pull request branch."),
+    (NOT_STARTED, "- OMN-111: Add caller_owed block to the node contract."),
+    ("- OMN-111 check: last pass 11:21Z.", "OMN-111 last passed at 11:21Z."),
+)
+
+
+def _refused(
+    facts: str, answer: str, policy: ModelClaimGroundingPolicy | None = None
+) -> bool:
+    verdict = evaluate_claim_grounding(
+        content=answer,
+        grounding_source=facts,
+        policy=policy or resolve_claim_grounding_policy(),
+        state_claim_source=facts,
+    )
+    return bool(verdict.ungrounded)
+
+
+@pytest.mark.parametrize("answer", _NOT_STARTED_REFUSED)
+def test_given_facts_ground_the_claim_refuses_a_state_word(answer: str) -> None:
+    assert _refused(NOT_STARTED, answer)
+
+
+@pytest.mark.parametrize(("facts", "answer"), _WORDS_PASS)
+def test_given_facts_ground_the_claim_reads_a_change_word(
+    facts: str, answer: str
+) -> None:
+    assert not _refused(facts, answer)
+
+
+# Near-right patterns: each would also accept a claim the facts do not give.
+_TOO_WIDE = {
+    "every merge word": r"(?<![a-z])(?P<verb>merge[a-z]*)",
+    "every refusal word": r"(?<![a-z])(?P<verb>refus[a-z]*)",
+    "every block word": r"(?<![a-z])(?P<verb>block[a-z]*)",
+    "the merge noun anywhere": r"(?<![a-z])(?P<verb>merge)(?![a-z])",
+    "the block noun anywhere": r"(?<![a-z])(?P<verb>block)(?![a-z])",
+    "the refusal noun anywhere": r"(?<![a-z])(?P<verb>refusal)(?![a-z])",
+    "the word after a ticket and colon": r"^[ \t]*OMN-\d+:[ \t]+(?P<verb>[a-z]+)",
+    "the word after a ticket": r"^[ \t]*OMN-\d+[ \t]+(?P<verb>[a-z]+)",
+    "the word after is or was": r"(?<![a-z])(?:is|was)[ \t]+(?P<verb>[a-z]+)",
+    "a merge word before into": r"(?P<verb>merg[a-z]*)(?=[ \t]+into)",
+}
+
+
+def _also_blanking(pattern: str) -> ModelClaimGroundingPolicy:
+    policy = resolve_claim_grounding_policy()
+    return policy.model_copy(
+        update={
+            "imperative_subject_patterns": (
+                *policy.imperative_subject_patterns,
+                pattern,
+            )
+        }
+    )
+
+
+@pytest.mark.parametrize("name", _TOO_WIDE)
+def test_given_facts_ground_the_claim_a_wider_pattern_loses_a_refusal(
+    name: str,
+) -> None:
+    policy = _also_blanking(_TOO_WIDE[name])
+    assert not all(
+        _refused(NOT_STARTED, answer, policy) for answer in _NOT_STARTED_REFUSED
+    )
+
+
+def test_given_facts_ground_the_claim_the_refusals_need_the_state_words() -> None:
+    policy = _also_blanking(r"(?<![a-z])(?P<verb>(?:merg|refus|block)[a-z]*)")
+    assert not any(
+        _refused(NOT_STARTED, answer, policy) for answer in _NOT_STARTED_REFUSED
+    )

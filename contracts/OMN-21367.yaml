@@ -98,6 +98,15 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/delegation/test_omn21367_given_facts_ground_the_claim.py -k given_facts_ground_the_claim_in_every_prose_class -q --no-cov"
         cwd: "."
+  - id: "dod-omn21367-given-facts-change-words"
+    description: "A word that names a change or a thing is not read as a state, and every state claim over facts saying not started is still refused."
+    source: "manual"
+    binds_ac: ["AC7"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_omn21367_given_facts_ground_the_claim.py -k given_facts_ground_the_claim_reads_a_change_word -q --no-cov"
+        cwd: "."
   - id: "dod-omn21367-deploy-head-content"
     description: >-
       Deploy-gate evidence: a contract value and its reader change, with no topic, migration or image added. The gate
