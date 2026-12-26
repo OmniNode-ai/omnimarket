@@ -167,10 +167,6 @@ dod_evidence:
     source: "manual"
     execution_scope: "hosted_and_local"
     binds_ac: ["AC10"]
-    ac_bindings:
-      - label: "AC10"
-        criterion_hash: "13d81e5c9d186c7eddf8fb3b191afdff6c37acf9f3a79486d595ff8bb79da873"
-        proposed_by: "q-narrow9222-1950"
     checks:
       - check_type: "test_passes"
         check_value: >-
