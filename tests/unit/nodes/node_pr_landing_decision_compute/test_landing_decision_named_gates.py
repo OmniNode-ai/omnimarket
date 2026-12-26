@@ -729,6 +729,20 @@ def _generated_fleet(rng: random.Random) -> dict[str, Any]:
                     "verdict": "fail" if kind == "fail" else "pass",
                 }
             pr["merged_tree"] = tree
+    # Binding verdicts (OMN-20497): a stream of its own, so the streams above are unchanged.
+    binding_rng = random.Random("binding" + repr(prs))
+    if binding_rng.random() < 0.25:
+        for pr in prs:
+            if binding_rng.random() < 0.5:
+                continue
+            pr["binding_verdicts"] = [
+                {
+                    "head_sha": binding_rng.choice([pr["head_sha"], f"{95:040x}"]),
+                    "binding": "AC1",
+                    "verdict": binding_rng.choice(["accepted", "refused"]),
+                    "at": "2026-09-28T11:00:00Z",
+                }
+            ]
     return facts
 
 
