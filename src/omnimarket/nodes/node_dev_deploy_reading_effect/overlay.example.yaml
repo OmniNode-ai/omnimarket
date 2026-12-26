@@ -61,6 +61,11 @@ probe:
   provenance_path: /app/build-provenance.json
   sha_path: [vcs_ref]
   timeout_seconds: 30
+# The manifests that switch nodes off, compared with what each running member holds (read only, OMN-27589).
+recorded_off:
+  clone_path_env: EXAMPLE_MANIFEST_CLONE
+  ref: origin/dev
+  manifest_path: manifests/example
 # The drill verb adds this runtime-affecting merge, which no receipt covers, and writes the row as a drill row.
 drill_fault:
   synthetic_merge_sha: dddddddddddddddddddddddddddddddddddddddd

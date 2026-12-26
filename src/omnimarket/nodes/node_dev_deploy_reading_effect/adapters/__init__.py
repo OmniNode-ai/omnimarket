@@ -13,6 +13,9 @@ from omnimarket.nodes.node_dev_deploy_reading_effect.adapters.adapter_lab_facts 
     OnexDevDeploySource,
     RuntimeProbeSource,
 )
+from omnimarket.nodes.node_dev_deploy_reading_effect.adapters.adapter_recorded_off import (
+    RecordedOffSource,
+)
 
 __all__ = [
     "GitLineageSource",
@@ -21,5 +24,6 @@ __all__ = [
     "LabDevDeployFacts",
     "LaneHealthReceiptSource",
     "OnexDevDeploySource",
+    "RecordedOffSource",
     "RuntimeProbeSource",
 ]
