@@ -166,10 +166,15 @@ async def _drive(
     return seen
 
 
-def test_orchestrator_emits_only_the_compute_fire_plan_command() -> None:
+def test_orchestrator_emits_the_fire_plan_and_the_unit_start() -> None:
     orchestrator = _contract(ORCHESTRATOR)
     assert orchestrator["node_type"] == "orchestrator"
-    assert orchestrator["event_bus"]["publish_topics"] == [FIRE_PLAN]
+    assert orchestrator["event_bus"]["publish_topics"] == [
+        FIRE_PLAN,
+        "onex.cmd.omnimarket.lab-work-unit-requested.v1",
+        "onex.evt.omnimarket.lab-fill-unit-dispatched.v1",
+        "onex.evt.omnimarket.lab-fill-unit-refused.v1",
+    ]
     assert orchestrator["event_bus"]["subscribe_topics"] == [CAPACITY_TOPIC, DECIDED]
     fire_route = [
         entry

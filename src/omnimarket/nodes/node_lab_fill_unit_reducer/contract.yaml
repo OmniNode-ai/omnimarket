@@ -1,0 +1,85 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_lab_fill_unit_reducer
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: reducer
+node_version: {major: 1, minor: 0, patch: 0}
+description: >
+  Folds the events of a unit the lab-fill orchestrator placed into sent, finished,
+  failed or refused. Pure; keeps nothing between events.
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+  - operation: fold_unit_dispatched
+    topic: onex.evt.omnimarket.lab-fill-unit-dispatched.v1
+    message_category: event
+    handler:
+      name: HandlerLabFillUnitReducer
+      module: omnimarket.nodes.node_lab_fill_unit_reducer.handlers.handler_lab_fill_unit_reducer
+    event_model:
+      name: ModelLabFillUnitEvent
+      module: omnimarket.nodes.node_lab_fill_unit_reducer.handlers.handler_lab_fill_unit_reducer
+  - operation: fold_unit_refused
+    topic: onex.evt.omnimarket.lab-fill-unit-refused.v1
+    message_category: event
+    handler:
+      name: HandlerLabFillUnitReducer
+      module: omnimarket.nodes.node_lab_fill_unit_reducer.handlers.handler_lab_fill_unit_reducer
+    event_model:
+      name: ModelLabFillUnitEvent
+      module: omnimarket.nodes.node_lab_fill_unit_reducer.handlers.handler_lab_fill_unit_reducer
+  - operation: fold_unit_completed
+    topic: onex.evt.omnimarket.lab-work-unit-completed.v1
+    message_category: event
+    handler:
+      name: HandlerLabFillUnitReducer
+      module: omnimarket.nodes.node_lab_fill_unit_reducer.handlers.handler_lab_fill_unit_reducer
+    event_model:
+      name: ModelLabFillUnitEvent
+      module: omnimarket.nodes.node_lab_fill_unit_reducer.handlers.handler_lab_fill_unit_reducer
+  - operation: fold_unit_failed
+    topic: onex.evt.omnimarket.lab-work-unit-failed.v1
+    message_category: event
+    handler:
+      name: HandlerLabFillUnitReducer
+      module: omnimarket.nodes.node_lab_fill_unit_reducer.handlers.handler_lab_fill_unit_reducer
+    event_model:
+      name: ModelLabFillUnitEvent
+      module: omnimarket.nodes.node_lab_fill_unit_reducer.handlers.handler_lab_fill_unit_reducer
+descriptor:
+  node_archetype: reducer
+  purity: pure
+  idempotent: true
+  side_effects: []
+  runtime_profiles: [main]
+event_bus:
+  subscribe_topics:
+  - onex.evt.omnimarket.lab-fill-unit-dispatched.v1
+  - onex.evt.omnimarket.lab-fill-unit-refused.v1
+  - onex.evt.omnimarket.lab-work-unit-completed.v1
+  - onex.evt.omnimarket.lab-work-unit-failed.v1
+  publish_topics:
+  - onex.evt.omnimarket.lab-fill-unit-state-reduced.v1
+terminal_event: onex.evt.omnimarket.lab-fill-unit-state-reduced.v1
+published_events:
+- event_type: ModelLabFillUnitState
+  topic: onex.evt.omnimarket.lab-fill-unit-state-reduced.v1
+externally_consumed_topics:
+- onex.evt.omnimarket.lab-fill-unit-state-reduced.v1
+broker_acl_grants:
+- principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+  grants:
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-fill-unit-dispatched.v1, operation: READ}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-fill-unit-dispatched.v1, operation: DESCRIBE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-fill-unit-refused.v1, operation: READ}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-fill-unit-refused.v1, operation: DESCRIBE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-work-unit-completed.v1, operation: READ}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-work-unit-completed.v1, operation: DESCRIBE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-work-unit-failed.v1, operation: READ}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-work-unit-failed.v1, operation: DESCRIBE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-fill-unit-state-reduced.v1, operation: WRITE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-fill-unit-state-reduced.v1, operation: DESCRIBE}
+metadata:
+  ticket: OMN-28431
+  transport_type: kafka
+lifecycle: experimental
