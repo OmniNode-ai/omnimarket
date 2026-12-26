@@ -8,6 +8,9 @@ from urllib.parse import quote
 from uuid import NAMESPACE_URL, uuid5
 
 from omnimarket.models.delegation.delegation_caller_lane import caller_lane_refusal
+from omnimarket.models.delegation.delegation_failed_check_names import (
+    failed_check_names,
+)
 from omnimarket.models.delegation.delegation_ticket_id import ticket_id_refusal
 from omnimarket.models.delegation.wire.model_delegate_skill_response import (
     resolve_terminal_failure_cause,
@@ -72,6 +75,13 @@ class HandlerWorkLedgerDelegationMirror:
                     "last_attempt_failure_class="
                     + quote(last.failure_class, safe="-_.:/")
                 )
+        if names := self._failed_checks(request):
+            cells.append("failed_checks=" + quote(",".join(names), safe="-_.:,"))
+        if request.status == "timeout" and request.budget_evidence is not None:
+            cells.append(
+                "time_limit_seconds="
+                f"{request.budget_evidence.execution_timeout_seconds}"
+            )
         cells.append("Delegation terminal observed")
         return ModelWorkLedgerAppendRequest(
             request_id=request_id,
@@ -80,6 +90,27 @@ class HandlerWorkLedgerDelegationMirror:
             requesting_host="delegation-bus",
             requested_at=request.emitted_at,
         )
+
+    @staticmethod
+    def _failed_checks(
+        request: ModelDelegateSkillTerminalProjection,
+    ) -> tuple[str, ...]:
+        if request.status == "completed" or request.quality_gate_passed:
+            return ()
+        # The terminal's own evaluations decide first, then the last attempt
+        # the gate refused, then the terminal's reason categories.
+        names = failed_check_names(rule_evaluations=request.rule_evaluations)
+        if names:
+            return names
+        for attempt in reversed(request.attempts):
+            record = attempt.gate_record
+            if record is not None and not record.passed:
+                return failed_check_names(
+                    rule_evaluations=record.checks_evaluated,
+                    check_names=record.checks_failed,
+                    failure_reasons=record.failure_reasons,
+                )
+        return failed_check_names(failure_reasons=request.quality_gates_failed)
 
     @staticmethod
     def _reason(

@@ -263,6 +263,8 @@ kept:
   status: ~/.cache/onex-tui-status.json
   agents: ~/.config/onex/tui-agents.json
   launches: ~/.cache/onex-tui-launches
+  # The folder of the file that carries a session over a restart (AC233).
+  restart: ~/.onex
 # /help: this sentence, then each command as the / menu shows it, then
 # words.help_keys (each pair is a key and its word).
 help: Type a task and press enter to delegate it, or run one of these commands.
@@ -597,6 +599,8 @@ tabs:
 # Every word the /config, /model and /delegation screens show; {name} parts
 # are filled in. The screens hold no sentence of their own (OMN-23413 AC27).
 words:
+  # Said above the output after a restart that did not keep all of it (AC233).
+  restart_left_out: "Earlier output is not shown after the restart."
   # OMN-26620 amendment 25 (AC167, AC170): the onex CLI's plain failure sentences, said by
   # omnimarket.handlers.cli_failure. Each says what is wrong, then the fix; the raw text goes to
   # ~/.onex/logs/onex.log. One block per command group, each under its own marker line.
@@ -717,19 +721,39 @@ words:
   update_step_downloading_large: "Downloading, {done} of {count} large files"
   update_step_installing: "Installing"
   update_step_checking: "Checking"
+  update_step_waiting: "Waiting until your running task is done"
+  update_step_ready: "Ready to switch"
   update_slow_list: "The package index answers slowly from here."
   update_slow_download: "The download takes a while from here."
   update_keeps_working: "You can stop at any time: onex {now} keeps working until the new one is ready."
   update_not_a_release: "The version you named is not a release version. Run onex update --to with a version such as 0.0.4, or leave --to out for the latest."
-  update_latest_unread: "Could not read the latest onex version from the package index. Check your connection, then run onex update again. Nothing was changed."
-  update_target_unread: "Could not read onex {target} from the package index. Check the version and your connection, then run onex update again. Nothing was changed."
+  update_latest_unread: "Could not read the latest onex version from the package index. Check your connection, then try again. onex {now} still works."
+  update_target_unread: "Could not read onex {target} from the package index. Check the version and your connection, then try again. onex {now} still works."
   update_install_failed_kept: "uv could not install onex {target}, and onex {now} is still installed. Check your connection, then run onex update again."
+  update_withdrawn: "onex {target} was withdrawn after its release, so onex {now} stays. Update again when a newer version is out."
+  # Why the files of a new version did not arrive (OMN-26620 AC236).
+  update_no_room: "There is not enough room on the disk. The update needs {needed}, and {free} are free. Nothing was changed: onex {now} still works."
+  update_load_offline: "The files of onex {target} cannot be reached. Is this computer online? A company network may block them. onex {now} still works."
+  update_load_server: "The package index has trouble right now. The files of onex {target} did not arrive. Try again in a while: onex {now} still works."
+  update_load_proxy: "Your proxy does not let the files of onex {target} through. Check the proxy settings of this computer. onex {now} still works."
+  update_load_certificate: "Your network uses a certificate that Python does not know. Set SSL_CERT_FILE to the file with your company's certificate, then try again. onex {now} still works."
+  update_load_gone: "A file of onex {target} is no longer there. Try again when a newer version is out: onex {now} still works."
+  update_load_refused: "The package index refused a file of onex {target}. A company network may block it. onex {now} still works."
+  update_load_damaged: "A file of onex {target} arrived damaged twice, so it was not installed. Try again in a while: onex {now} still works."
+  update_load_space: "The disk became full, and nothing was changed. Make room, then try again: what has arrived is kept. onex {now} still works."
+  update_load_folder: "onex cannot write to {folder}. Check that the folder is yours, then try again. onex {now} still works."
+  update_load_list: "The list of files that onex {target} brings cannot be read. Nothing was changed: onex {now} still works."
   update_details_log: "Details: ~/.onex/{log}"
-  update_added_package_unsupported: "The package {package} was added to onex from a local or git source, which an update would lose. Remove it first, then add it again after the update."
-  update_socks_proxy: "onex update cannot use your SOCKS proxy, and nothing was changed. Unset the variable that sets it (ALL_PROXY, all_proxy, HTTPS_PROXY or https_proxy), or update with the installer: {line}"
-  update_uv_too_old: "The uv on your PATH is older than {minimum}. Run the installer to update onex: {line}"
-  update_uv_missing: "uv was not found. Run the installer to update onex: {line}"
+  update_added_package_unsupported: "The package {package} was added to onex from a local or git source, which an update would lose. onex {now} still works. Remove the package first, then add it again after the update."
+  update_socks_proxy: "onex update cannot use your SOCKS proxy. Nothing was changed: onex {now} still works. Unset the variable that sets it (ALL_PROXY, all_proxy, HTTPS_PROXY or https_proxy), or update with the installer: {line}"
+  update_uv_too_old: "The uv on your PATH is older than {minimum}. onex {now} still works. Run the installer to update onex: {line}"
+  update_uv_missing: "uv was not found. onex {now} still works. Run the installer to update onex: {line}"
+  update_sudo: "Update onex without sudo: with it the files of your onex would belong to root. Nothing was changed: onex {now} still works."
+  update_other_first: "When you type onex, {path} starts, and not {own}, which this command updates. Remove the first one if you no longer need it."
   update_not_ours: "This onex was not installed by the onex installer, so onex update leaves it as it is. Update it the way you installed it, or remove it and run: {line}"
+  # An onex that something else installed keeps its own way to update (OMN-26620 AC237).
+  update_another_way: "This onex was installed with {tool}, so {tool} has to update it: {line}"
+  update_a_copy: "This onex runs from a copy of its source in {folder}. Update that copy, and onex is up to date."
   # a25 words: stack stop
   stack_stop_failed: "The stack did not stop. Check that Docker is running, then run onex stack stop again."
   # a25 words: end
@@ -856,6 +880,7 @@ words:
   docker_stop_title: "Stop the stack?"
   quit_busy_title: "Stop it and quit?"
   quit_busy_question: "Work is still running on this page. Quitting stops it."
+  quit_update_question: "An update is still loading. Quitting stops it, and what is here already is kept."
   quit_busy_keep: Keep working
   quit_busy_yes: Stop and quit
   docker_stop_question: "Its services stop until you press s again."
@@ -1347,6 +1372,16 @@ words:
   settings_motion: "Motion         {state}"
   settings_motion_turn_on: "Turn motion on"
   settings_motion_turn_off: "Turn motion off"
+  # What onex does about new versions (AC234). The button goes on to the next of the three.
+  settings_updates: "Updates  {state}"
+  settings_updates_tell: "Told once a day"
+  settings_updates_load: "Load while you work"
+  settings_updates_off: "Off"
+  settings_updates_turn_tell: "Tell me once a day"
+  settings_updates_turn_load: "Load them while I work"
+  settings_updates_turn_off: "Turn updates off"
+  settings_updates_unsaved: "Your choice could not be saved, so nothing has changed. Check that you may write in ~/.onex, then try again."
+  settings_updates_still: "onex no longer looks for new versions by itself. /update still does."
   # Pop-up titles after an action.
   toast_done: Done
   toast_failed: Failed
@@ -1750,7 +1785,10 @@ words:
   privacy_history_chosen: "Each task's events are also kept in {folder}."
   privacy_history_events: "Each task's events also go to your message server {server}."
   privacy_history_cloud: "OmniNode keeps the tasks sent to its cloud."
-  privacy_updates: "Updates  Once a day onex asks PyPI for a newer version. Setup asks models.dev for prices. Neither gets a task"
+  privacy_updates: "Updates  {asked} Setup asks models.dev for prices. Neither gets a task"
+  privacy_updates_tell: "Once a day onex asks {index} for a newer version."
+  privacy_updates_load: "Once a day onex asks {index} for a newer version and loads it from {files} while you work."
+  privacy_updates_off: "onex asks {index} for a newer version only when you type /update."
   privacy_only_off: "You can keep every task on models that you run yourself."
   privacy_only_on: "Only my models is on: no cloud provider gets a task."
   privacy_only_none: "Only my models is on, but you have no model of your own. Add one on Providers (/config)."
@@ -1827,27 +1865,85 @@ words:
   # /update and the daily notice (OMN-25070 amendment 6, AC33): the words of
   # onex update and the installer.
   update_available: "onex {version} is available. Type /update to update."
-  update_installed: "Installed version: onex {version}."
-  # The question reads as the mock-up's terminal line: "Update to onex X? [Y/n]",
-  # Y and n being the two keys (Enter is Y); the answer stays in the output.
-  update_question: "Update to onex {version}? ["
-  update_key_yes: "Y"
-  update_key_no: "/n"
-  update_key_close: "]"
-  update_answered_yes: "Update to onex {version}? [Y/n] y"
-  update_answered_no: "Update to onex {version}? [Y/n] n"
-  update_not_now: "Nothing was changed."
-  update_updating: "Updating onex to version: {version}"
-  update_running: "an update is still running: esc or ctrl+c stops it"
-  # One bar, redrawn in place while uv runs; it only moves forward.
-  update_bar_cell: "■"
-  update_bar_label: " {percent}%"
-  update_done: "Updated to onex {version}. Your settings and login stay."
-  update_current: "Version {version} already installed"
-  update_ahead: "onex {installed} is newer than {target}; nothing was changed."
-  update_restart: "Restart onex to use it."
-  update_restart_now: "[R] Restart now"
-  update_restart_later: "[L] Later"
+  update_loaded_ahead: "onex {version} is loaded. Type /update to switch to it."
+  # The window /update in the centre (OMN-26620 AC231 to AC234).
+  update_title: "Update onex"
+  update_onex: "onex {version}"
+  update_looking: "Looking for a new version…"
+  update_this_is: "This onex is {version}."
+  update_newest: "onex {version} is the newest version."
+  update_ahead: "onex {installed} is newer than {target}, the newest one in the package index."
+  update_looked: "Looked just now."
+  update_released_today: "released today"
+  update_released_yesterday: "released yesterday"
+  update_released_on: "released {day}"
+  update_news: "What is new"
+  update_news_line: "•  {line}"
+  update_size: "{size} to load"
+  update_takes: "about {time} on your connection"
+  update_here: "{size} are here already from the last try."
+  update_all_here: "Already loaded. Switching takes a few seconds."
+  update_stays: "Your settings, keys and login stay."
+  update_ask_ahead: "Press b to have new versions loaded while you work."
+  update_ahead_on: "New versions load while you work. /settings turns it off."
+  # Its four steps. Where uv loads the packages there is no exact list of them.
+  update_phase_list: "Read the exact list of parts"
+  update_phase_index: "Read the package list"
+  update_phase_load: "Load"
+  update_phase_check: "Put together and check"
+  update_phase_switch: "Switch to {version}"
+  update_loaded: "{there} of {everything}"
+  update_speed: "{size}/s"
+  update_left: "{time} left"
+  update_left_about: "about {time} left"
+  update_left_soon: "a few more seconds"
+  update_slow: "Your connection is slow right now ({size} per second)."
+  update_still: "Nothing arrives right now. onex keeps trying."
+  update_still_short: "nothing arrives right now"
+  update_work_on: "You can work on. onex tells you when it is ready."
+  update_keeps: "onex {version} keeps working until the new one is ready."
+  update_stopping: "Stopping…"
+  update_ready: "onex {version} is ready."
+  update_took: "took {time}"
+  update_restart: "Restart to use it. Your page and your tasks come back."
+  update_task_here: "A task is still running. onex can restart when it is done."
+  update_task_elsewhere: "A task is still running in another window. onex can restart when it is done."
+  update_kept: "The {size} that are here already are kept for the next try."
+  update_unknown: "The update ended without a reason that onex knows. onex {version} is still installed. The log in ~/.onex says more."
+  update_button_begin: "Update now"
+  update_button_switch: "Switch now"
+  update_button_later: "Later"
+  update_button_hide: "Work on"
+  update_button_stop: "Stop"
+  update_button_restart: "Restart now"
+  update_button_wait: "Restart when it is done"
+  update_button_again: "Try again"
+  update_button_copy: "Copy the line"
+  update_button_close: "Close"
+  update_keys_looking: "esc close"
+  update_keys_close: "enter close"
+  update_keys_new: "←→ choose · enter · esc later"
+  update_keys_running: "w work on, the update goes on · esc stop"
+  update_keys_ready: "enter restart · esc later"
+  update_keys_wait: "enter choose · esc later"
+  update_keys_again: "enter try again · esc close"
+  update_keys_copy: "enter copy · esc close"
+  # The one line that follows an update while its window is closed.
+  update_line_running: "Updating to onex {version}"
+  update_line_shows: "/update shows it"
+  update_line_ready: "onex {version} is ready"
+  update_line_next: "it opens next time"
+  update_line_restarts: "/update restarts onex"
+  update_line_waits: "onex restarts when your task is done"
+  update_line_trouble: "The update did not work"
+  update_line_why: "/update says why"
+  # What onex says first after the restart.
+  update_done: "This is onex {version} now."
+  # Printed after the TUI has closed: before the restart, and when an update was ready or
+  # still loading.
+  update_switches: "Switching to onex {version}. It opens in a few seconds."
+  update_installed: "onex {version} is installed. It opens the next time."
+  update_task_keeps: "onex {installed} stays for now: a task runs in another window. Type /update again."
   task_cancelled: "cancelled after {seconds}s"
   unreadable_command: "could not read that command: {error}"
   exit_code: "exit {code}"
@@ -2049,6 +2145,14 @@ keys:
       - ["esc", "close the menu, or stop a task"]
       - ["shift+tab", "local or cloud for the next task"]
       - ["ctrl+t", "the cloud task type"]
+  - title: Update
+    page: update
+    rows:
+      - ["←→", "choose a button"]
+      - ["enter", "press it"]
+      - ["w", "work on, the update goes on"]
+      - ["b", "load new versions while you work"]
+      - ["esc", "stop the update, or close"]
   - title: Providers
     page: config
     rows:
@@ -2480,11 +2584,34 @@ messages:
 
 # Release notes, newest first (OMN-26768 Amendment B9). The docs Changelog page is
 # built from these through onex_docs.json, so write the entry for a new version
-# before releasing it: test_onex_changelog_omn26768 fails without one. Name keys
+# before releasing it: test_onex_changelog_omn26768 fails without one. Up to three short
+# lines of news are what /update shows about the version before it is installed. Name keys
 # and commands as [[key:ctrl+k]] and [[cmd:/resume]]; the page shows them as keys
 # and code, and the test checks onex has them. Older entries name commands onex no
 # longer has in plain words, never as markers.
 changelog:
+  - version: "0.0.10"
+    summary: Updates that load only what changed and never take your working onex away.
+    news:
+      - "An installer with a menu and clear steps"
+      - "/update opens one window with every step"
+      - "Updates load only the parts that changed"
+    changes:
+      - "An update or a repeated install prepares the new onex beside the one you have, checks that it starts, and only then changes over. Stop it at any time: your onex still works."
+      - "An update loads only the parts that changed, and shows the megabytes, the speed and the time left. A load that was stopped goes on where it stopped."
+      - "[[cmd:/update]] opens one window that does the whole update. [[key:esc]] stops it, and Work on hides it while you go on. Afterwards onex opens again on the same page, with your answers and the text you typed."
+      - "The installer asks with arrow keys what you want, names each step, and offers to start onex. With -y, or in a script, it asks nothing."
+      - "While a task runs you see its real steps, the model that answers, the time and the tokens. The onex TUI starts about 40% faster."
+      - "Start a task with + to follow up on the last answer, and type @ to choose a file of your project to send along."
+      - "A new first screen and a new start screen. You can work on this computer without an account."
+      - "The result says where your text went, and [[cmd:/privacy]] shows what leaves this computer. One switch there keeps every task on models that you run yourself."
+      - "Pasted text keeps its lines, the up key also brings back tasks of earlier days, one [[key:esc]] cancels a task, and [[key:ctrl+y]] copies the newest answer."
+      - "cat notes.txt | onex \"summarize\" - sends the text along with the task. Without the - onex never reads it."
+      - "A task that is too long for your models is named as that, and your text goes back into the prompt."
+      - "onex completion sets up the Tab key for onex commands in zsh, bash and fish."
+      - "When you quit, onex prints how many tasks were done, what they cost and what was saved."
+      - "The Delegation and Dashboard pages have no numbers any more: the dashboard in your browser has them, and onex metering prints them."
+      - "onex now installs omnimarket 0.4.363, with OmniDash 1.1.21 as the local dashboard."
   - version: "0.0.9"
     summary: Your own model servers are found by themselves, and your files stay private.
     changes:
