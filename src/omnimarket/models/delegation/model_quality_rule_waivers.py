@@ -52,7 +52,8 @@ class ModelQualityRuleWaivers(BaseModel):
             "with the request (OMN-19432). Read after "
             "`waived_unless_prompt_matches`: the rule applies only when the "
             "prompt also carries such material, or material is attached beside "
-            "it. Empty means the rule needs none."
+            "it. The prompt side and the gate decide this with one function, "
+            "`carries_material`. Empty means the rule needs none."
         ),
     )
 

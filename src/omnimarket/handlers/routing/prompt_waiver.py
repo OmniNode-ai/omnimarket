@@ -9,16 +9,26 @@ import re
 
 from omnimarket.handlers import task_context
 
-__all__ = ["carries_material", "prompt_waived_rules"]
+__all__ = ["carries_material", "matches_any", "prompt_waived_rules"]
 
 
-def carries_material(patterns: tuple[str, ...] | list[object], text: str) -> bool:
-    """Whether ``text`` holds material a declared pattern recognises (OMN-19432)."""
+def matches_any(patterns: tuple[str, ...] | list[object], text: str) -> bool:
+    """Whether a declared pattern matches ``text``."""
     return any(
         isinstance(pattern, str)
         and re.search(pattern, text.strip(), re.IGNORECASE | re.MULTILINE)
         for pattern in patterns
     )
+
+
+def carries_material(patterns: tuple[str, ...] | list[object], task: str) -> bool:
+    """Whether material was handed over with ``task`` (OMN-19432).
+
+    The one rule for both sides, so what the model is told and what the gate
+    judges agree: files, earlier answers or piped text given beside the task,
+    or material in the task's own words that a declared pattern recognises.
+    """
+    return bool(task_context.given()) or matches_any(patterns, task)
 
 
 def prompt_waived_rules(
@@ -60,8 +70,6 @@ def prompt_waived_rules(
             isinstance(material, list)
             and any(isinstance(pattern, str) for pattern in material)
             and not carries_material(material, prompt)
-            # Files, earlier answers or piped text given beside the task.
-            and not task_context.given()
         ):
             waived.append(name)
             continue

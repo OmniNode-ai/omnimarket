@@ -24,7 +24,7 @@ from omnimarket.delegation.identifier_grounding import (
     answer_segment,
     resolve_identifier_grounding_policy,
 )
-from omnimarket.handlers.routing.prompt_waiver import carries_material
+from omnimarket.handlers.routing.prompt_waiver import carries_material, matches_any
 from omnimarket.inference.task_class_authority import resolve_quality_rule
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_cause_grounding import (
     ModelCauseGroundingPolicy,
@@ -184,7 +184,7 @@ def check_cause_unanswered(content: str, grounding_source: str | None) -> str | 
         grounding_source is None
         or rule is None
         or not rule.waived_unless_material_matches
-        or not carries_material(rule.waived_unless_prompt_matches, grounding_source)
+        or not matches_any(rule.waived_unless_prompt_matches, grounding_source)
         or carries_material(rule.waived_unless_material_matches, grounding_source)
     ):
         return None

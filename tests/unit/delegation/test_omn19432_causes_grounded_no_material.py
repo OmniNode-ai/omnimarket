@@ -196,6 +196,122 @@ def test_task_asking_no_cause_is_not_judged_unanswered() -> None:
     assert not any(_UNANSWERED in reason for reason in result.failure_reasons)
 
 
+def _attach_a_log(monkeypatch: pytest.MonkeyPatch) -> None:
+    attached = task_context.TaskContext(
+        texts=(Passage("2026-01-01T00:00:00 ERROR worker exited with code 137"),)
+    )
+    monkeypatch.setattr(task_context, "given", lambda: attached)
+
+
+def test_unknown_is_accepted_beside_an_attached_log_with_facts_stated_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With a log attached, the model is told to say unknown; the gate takes it."""
+    _attach_a_log(monkeypatch)
+    prompt = "Why did OMN-123 fail on run_id?"
+    stated = task_context.with_context(
+        state_prompt_for_task_class(prompt=prompt, task_class="research"),
+        task_context.given(),
+    )
+    deterministic, heuristic = resolve_task_class_dod_checks("research", prompt=prompt)
+
+    result = delta(
+        ModelQualityGateInput(
+            correlation_id=uuid4(),
+            task_type="research",
+            llm_response_content="The cause is unknown.",
+            dod_deterministic=deterministic,
+            dod_heuristic=heuristic,
+        ),
+        grounding_source=stated,
+    )
+
+    assert _DIRECTIVE in _stated(prompt)
+    assert not any(_UNANSWERED in reason for reason in result.failure_reasons), (
+        result.failure_reasons
+    )
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Why is the sky blue?\nExplain it simply.",
+        "Why is the sky blue?\n\nPlease answer in one short paragraph.",
+        "Why is the sky blue?\nKeep it under 100 words.\nThanks!",
+        "Why is the sky blue?\nI am just curious.",
+    ],
+)
+def test_a_second_line_on_how_to_answer_is_not_material(prompt: str) -> None:
+    result = _gate(_ANSWER, prompt)
+
+    assert _DIRECTIVE not in _stated(prompt)
+    assert all(row.rule != _RULE for row in result.rule_evaluations)
+    assert result.passed is True, result.failure_reasons
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        *_WITH_MATERIAL,
+        "The disk on the build worker was full.\nWhy did the nightly deploy fail?",
+        "Why did the copy stop?\nNo space left on device",
+        "Why did the job stop?\nExplain it simply.\nrunner lost contact at step 4",
+    ],
+)
+def test_evidence_keeps_the_rule_with_the_stricter_reading(prompt: str) -> None:
+    assert _DIRECTIVE in _stated(prompt)
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["Nobody knows for certain why.", "No one really knows why."],
+)
+def test_nobody_knows_why_is_read_as_unanswered(content: str) -> None:
+    result = _gate(content, "Why is the sky blue?")
+
+    assert any(_UNANSWERED in reason for reason in result.failure_reasons), (
+        result.failure_reasons
+    )
+
+
+@pytest.mark.parametrize("attached", [False, True])
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        *_BARE,
+        *_WITH_MATERIAL,
+        "Why is the sky blue?\nExplain it simply.",
+        "Why did OMN-123 fail on run_id?",
+        "Why did OMN-123 fail on run_id?\nThe store held no record of it.",
+    ],
+)
+def test_the_prompt_side_and_the_gate_read_material_alike(
+    monkeypatch: pytest.MonkeyPatch, prompt: str, attached: bool
+) -> None:
+    """Told the rule, "unknown" is accepted; not told it, "unknown" is refused."""
+    if attached:
+        _attach_a_log(monkeypatch)
+    stated = task_context.with_context(
+        state_prompt_for_task_class(prompt=prompt, task_class="research"),
+        task_context.given(),
+    )
+    deterministic, heuristic = resolve_task_class_dod_checks("research", prompt=prompt)
+
+    result = delta(
+        ModelQualityGateInput(
+            correlation_id=uuid4(),
+            task_type="research",
+            llm_response_content="The cause is unknown.",
+            dod_deterministic=deterministic,
+            dod_heuristic=heuristic,
+        ),
+        grounding_source=stated,
+    )
+
+    refused = any(_UNANSWERED in reason for reason in result.failure_reasons)
+    assert refused is (_RULE not in heuristic)
+
+
 def test_the_facts_block_marker_is_the_one_the_composer_writes() -> None:
     stated = state_prompt_for_task_class(
         prompt="Why did OMN-123 fail on run_id?", task_class="research"
