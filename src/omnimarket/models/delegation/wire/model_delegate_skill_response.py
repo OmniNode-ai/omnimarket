@@ -1980,8 +1980,19 @@ def _name_a_silent_failure(
         )
     if not str(data.get("error_message") or "").strip():
         cause = EnumDelegationTerminalFailureCause(data["terminal_failure_cause"])
+        said = next(
+            (
+                words
+                for attempt in reversed(response.attempts)
+                if (words := attempt.error_message.strip())
+            ),
+            "",
+        )
         data["error_message"] = (
-            f"delegation ended as {cause.value} and the dispatch gave no reason: "
+            f"delegation ended as {cause.value}; its last attempt reported: "
+            f"{scrub_secrets(said)[:_PROVIDER_REASON_MAX_CHARS]}"
+            if said
+            else f"delegation ended as {cause.value} and the dispatch gave no reason: "
             f"{len(response.attempts)} attempt(s) are on its record"
         )
 

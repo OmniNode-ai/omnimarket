@@ -98,6 +98,11 @@ _RESULTS: dict[str, dict[str, object]] = {
         "attempts": [_attempt()],
         "attempts_count": 1,
     },
+    "failed-and-only-the-attempt-says-why": {
+        "status": "failed",
+        "attempts": [_attempt(error_message="endpoint down")],
+        "attempts_count": 1,
+    },
     "failed-with-words": {"status": "failed", "error_message": "connection reset"},
 }
 
