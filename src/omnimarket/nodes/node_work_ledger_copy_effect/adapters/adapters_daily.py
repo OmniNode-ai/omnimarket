@@ -273,12 +273,40 @@ class StoreHost:
     def newest_verified(self) -> str | None:
         """The newest run directory that holds the verified marker; a directory without it never counts."""
         directory = shlex.quote(self._t.directory)
+        # an ``if``, not ``&&``: the loop's exit must not be that of an oldest run without its marker
         out = self._must(
             f"for d in $(ls -1 {directory} | sort -r); do "
-            f'[ -f {directory}/"$d"/{VERIFIED_NAME} ] && echo "$d"; done'
+            f'if [ -f {directory}/"$d"/{VERIFIED_NAME} ]; then echo "$d"; fi; done'
         )
         runs = sorted((n for n in out.split() if _RUN_ID.match(n)), reverse=True)
         return runs[0] if runs else None
+
+    def why_none_verified(self) -> str:
+        """The step the newest run stopped at, read from the files it left on the store host."""
+        directory = shlex.quote(self._t.directory)
+        out = self._must(
+            f"if [ ! -d {directory} ]; then echo absent; exit 0; fi; "
+            f"names=$(ls -1 {directory}) || exit 1; "
+            "for d in $(printf '%s\\n' \"$names\" | sort); do "
+            f'f=; if [ -f {directory}/"$d"/{DUMP_NAME} ]; then f=dump; fi; '
+            f'if [ -f {directory}/"$d"/{FUNCTIONS_NAME} ]; then f="$f+functions"; fi; '
+            'echo "$d:$f"; done'
+        )
+        if out.strip() == "absent":
+            return "no copy directory on the store host: no daily run has reached it"
+        runs = sorted(
+            (run_id, held)
+            for run_id, _, held in (line.partition(":") for line in out.split())
+            if _RUN_ID.match(run_id)
+        )
+        if not runs:
+            return "no run directory on the store host: no daily run has placed a dump there"
+        run_id, held = runs[-1]
+        step = {
+            "dump+functions": "stopped at the restore, compare or marker step",
+            "dump": "stopped before the trigger functions were stored",
+        }.get(held, "stopped at the dump step")
+        return f"run {run_id} {step}, or is still running"
 
     def prune(self, keep: int) -> tuple[str, ...]:
         out = self._must(f"ls -1 {shlex.quote(self._t.directory)}")

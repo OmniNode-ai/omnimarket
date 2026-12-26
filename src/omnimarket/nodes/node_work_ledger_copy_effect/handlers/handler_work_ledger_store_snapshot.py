@@ -3,7 +3,7 @@
 """One daily run over the settings store, both key stores (OMN-27588 AC4) and, when declared, the workflow
 server's database file (OMN-18944).
 
-Each store is dumped to a lab host other than the one that runs it, read back by digest, restored into a scratch
+Each store is dumped to a lab host other than the one that runs it and that holds no copy of the cluster database, read back by digest, restored into a scratch
 database and compared table by table on row counts. Every store ends in a typed outcome and one store's failure
 does not stop the others. Any outcome but verified raises the alert, an unread store included.
 """
@@ -51,6 +51,21 @@ class HandlerWorkLedgerStoreSnapshot:
         self._reporter.report_stores(result)
         return result
 
+    @staticmethod
+    def _cluster_copy_refusal(dumps: ProtocolStoreDumps, target: str) -> str:
+        """Why no store copy may go to the second host; empty when it may.
+
+        The host is compared by the name it reports and by the destination the setting gives, so a machine declared by
+        either is found.
+        """
+        holders = {host_key(name) for name in dumps.cluster_copy_hosts()}
+        if not holders:
+            return "the setting names no machine that holds a cluster database copy, so no second host can be judged"
+        destination = dumps.target_destination().rpartition("@")[2]
+        if holders & {host_key(target), host_key(destination)}:
+            return f"the second host {target} holds a copy of the cluster database"
+        return ""
+
     def _one(self, store: str, run_id: str) -> ModelStoreResult:
         def end(
             outcome: EnumStoreOutcome, detail: str, tables: int = 0, rows: int = 0
@@ -73,6 +88,9 @@ class HandlerWorkLedgerStoreSnapshot:
                     EnumStoreOutcome.REFUSED_SHARED_NODE,
                     f"the second host {target} is the node that runs the store",
                 )
+            refusal = self._cluster_copy_refusal(dumps, target)
+            if refusal:
+                return end(EnumStoreOutcome.REFUSED_CLUSTER_COPY, refusal)
             free = dumps.free_bytes()
         except CopyStepError as exc:
             return end(EnumStoreOutcome.UNREAD, str(exc))

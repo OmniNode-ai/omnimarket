@@ -4,14 +4,18 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 import yaml
 
+from omnimarket.nodes.node_work_ledger_copy_effect import (
+    runtime_work_ledger_daily_freshness as freshness_runtime,
+)
 from omnimarket.nodes.node_work_ledger_copy_effect.adapters.adapters_daily import (
     DailyReporter,
     ReplicaHost,
@@ -71,6 +75,9 @@ class FakeVerifiedStore:
         if self.fail:
             raise CopyStepError("transfer", "ssh: connect timed out")
         return self.newest
+
+    def why_none_verified(self) -> str:
+        return "no run directory in the fake store"
 
 
 class FakeStoreMarkers:
@@ -461,3 +468,133 @@ def test_the_dump_keeps_the_grants_and_the_schema_is_recreated_for_the_restore()
     assert " -x " not in script
     assert "--no-privileges" not in script
     assert "trigger_functions.sql" in script
+
+
+# --- AC9: a copy that is not verified names the step that stopped it -----------------------------------------------
+
+_DUMP = "ledger_tables.dump"
+_FUNCTIONS = "trigger_functions.sql"
+_MARKER = "VERIFIED"
+
+
+def _local_shell(
+    argv: Sequence[str], env: Mapping[str, str] | None, timeout: int
+) -> subprocess.CompletedProcess[str]:
+    """The store host's command run by this machine's own shell, so the shell text itself is under test."""
+    return subprocess.run(
+        ["sh", "-c", argv[-1]],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=timeout,
+    )
+
+
+def _judge_directory(directory: Path) -> ModelFreshnessResult:
+    base = _overlay()
+    overlay = base.model_copy(
+        update={"store": base.store.model_copy(update={"directory": str(directory)})}
+    )
+    handler = HandlerWorkLedgerDailyFreshness(
+        store=StoreHost(overlay, run=_local_shell),
+        stores=FakeStoreMarkers(),
+        reporter=FakeFreshnessReporter(),
+        max_age=timedelta(hours=26),
+    )
+    return handler.handle(ModelFreshnessRequest(now=NOW))
+
+
+def _place_run(directory: Path, run_id: str, *files: str) -> None:
+    (directory / run_id).mkdir(parents=True)
+    for name in files:
+        (directory / run_id / name).write_text("x")
+
+
+def test_ledger_copy_none_verified_names_its_step_without_a_copy_directory(
+    tmp_path: Path,
+) -> None:
+    result = _judge_directory(tmp_path / "absent")
+    assert result.outcome is EnumFreshnessOutcome.NONE_VERIFIED
+    assert result.alert
+    assert "no copy directory" in result.detail
+
+
+def test_ledger_copy_none_verified_names_its_step_with_no_run_at_all(
+    tmp_path: Path,
+) -> None:
+    result = _judge_directory(tmp_path)
+    assert result.outcome is EnumFreshnessOutcome.NONE_VERIFIED
+    assert "no run directory" in result.detail
+
+
+@pytest.mark.parametrize(
+    ("files", "step"),
+    [
+        ((), "stopped at the dump step"),
+        ((_DUMP,), "stopped before the trigger functions were stored"),
+        ((_DUMP, _FUNCTIONS), "stopped at the restore, compare or marker step"),
+    ],
+)
+def test_ledger_copy_none_verified_names_its_step_of_the_newest_run(
+    tmp_path: Path, files: tuple[str, ...], step: str
+) -> None:
+    _place_run(tmp_path, "20261214T000000Z", _DUMP, _FUNCTIONS)
+    _place_run(tmp_path, "20261215T200000Z", *files)
+    result = _judge_directory(tmp_path)
+    assert result.outcome is EnumFreshnessOutcome.NONE_VERIFIED, result.detail
+    assert result.alert
+    assert "20261215T200000Z" in result.detail
+    assert step in result.detail
+    assert "still running" in result.detail
+
+
+def test_ledger_copy_none_verified_names_its_step_and_an_old_failed_run_hides_no_copy(
+    tmp_path: Path,
+) -> None:
+    _place_run(tmp_path, "20261214T000000Z", _DUMP)
+    _place_run(tmp_path, "20261215T200000Z", _DUMP, _FUNCTIONS, _MARKER)
+    result = _judge_directory(tmp_path)
+    assert result.outcome is EnumFreshnessOutcome.FRESH, result.detail
+    assert result.newest_verified == "20261215T200000Z"
+
+
+def test_ledger_copy_none_verified_names_its_step_when_the_step_cannot_be_read() -> (
+    None
+):
+    class _Unreadable(FakeVerifiedStore):
+        def why_none_verified(self) -> str:
+            raise CopyStepError("transfer", "ssh: connect timed out")
+
+    handler = HandlerWorkLedgerDailyFreshness(
+        store=_Unreadable(None),
+        stores=FakeStoreMarkers(),
+        reporter=FakeFreshnessReporter(),
+        max_age=timedelta(hours=26),
+    )
+    result = handler.handle(ModelFreshnessRequest(now=NOW))
+    assert result.outcome is EnumFreshnessOutcome.NONE_VERIFIED
+    assert "the step could not be read" in result.detail
+    assert "timed out" in result.detail
+
+
+def test_ledger_copy_none_verified_names_its_step_in_the_unit_heartbeat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handler = HandlerWorkLedgerDailyFreshness(
+        store=FakeVerifiedStore(None),
+        stores=FakeStoreMarkers(),
+        reporter=FakeFreshnessReporter(),
+        max_age=timedelta(hours=26),
+    )
+    monkeypatch.setattr(freshness_runtime, "load_daily_overlay", _overlay)
+    monkeypatch.setattr(
+        freshness_runtime,
+        "create_handler_work_ledger_daily_freshness",
+        lambda _overlay_read: handler,
+    )
+    code = freshness_runtime.main(
+        ["--omni-home", str(tmp_path), "--state-dir", str(tmp_path / "state")]
+    )
+    heartbeat = json.loads((tmp_path / "state" / "last-run.json").read_text())
+    assert code == 1
+    assert "no run directory in the fake store" in heartbeat["result"]["detail"]
