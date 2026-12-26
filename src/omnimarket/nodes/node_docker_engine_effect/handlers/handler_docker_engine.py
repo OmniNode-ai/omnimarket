@@ -59,7 +59,7 @@ def _run(cmd: list[str], timeout: int = 30) -> tuple[int, str, str]:
 
 
 def command_for(request: ModelDockerEngineRequest) -> tuple[str, ...]:
-    """The argv of one request; build_image and push_image carry their operands on the request."""
+    """The argv of one request; build_image, push_image and run_container carry their operands on the request."""
     if request.operation is EnumDockerEngineOperation.BUILD_IMAGE:
         if not (request.reference and request.dockerfile and request.context):
             raise ValueError("build_image needs reference, dockerfile and context")
@@ -78,6 +78,20 @@ def command_for(request: ModelDockerEngineRequest) -> tuple[str, ...]:
         if not request.reference:
             raise ValueError("push_image needs reference")
         return ("docker", "push", request.reference)
+    if request.operation is EnumDockerEngineOperation.RUN_CONTAINER:
+        if not (request.reference and request.command):
+            raise ValueError("run_container needs reference and command")
+        volumes = [part for mount in request.volumes for part in ("--volume", mount)]
+        env = [part for value in request.env for part in ("--env", value)]
+        return (
+            "docker",
+            "run",
+            "--rm",
+            *volumes,
+            *env,
+            request.reference,
+            *request.command,
+        )
     return _COMMANDS[request.operation]
 
 
