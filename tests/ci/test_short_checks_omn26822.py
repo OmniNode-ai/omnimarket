@@ -10,7 +10,6 @@ run that jq and the real gate over a listing with one planted verdict at a time.
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -66,9 +65,9 @@ def _step(job: dict[str, Any], prefix: str) -> dict[str, Any]:
     return found
 
 
-def _jq(program: str, value: object, *args: str) -> Any:
+def _jq(program: str, value: object) -> Any:
     done = subprocess.run(
-        ["jq", "-r", *args, program],
+        ["jq", "-r", program],
         input=json.dumps(value),
         capture_output=True,
         text=True,
@@ -118,7 +117,7 @@ def test_every_check_is_one_step_with_its_old_id_and_name() -> None:
     steps = {
         s["id"]: s["name"]
         for s in SHARED["steps"]
-        if s.get("id") not in (None, "setup", "report")
+        if s.get("id") not in (None, "setup")
     }
     assert steps == CHECKS
     assert not set(CHECKS) & set(JOBS)
@@ -172,42 +171,3 @@ def test_an_environment_that_does_not_come_up_fails_every_check() -> None:
     code, report = _verdict({**planted, "Install dependencies": "failure"})
     assert code == EXIT_FAILURE
     assert all(name in report for name in set(NAMES) & set(STRICT_GATE_JOBS))
-
-
-def test_the_report_writes_one_line_per_check_with_its_own_result(
-    tmp_path: Path,
-) -> None:
-    step = _step(SHARED, "Report each check")
-    listed = subprocess.run(
-        ["uv", "run", "python", "-c", step["env"]["CHECKS_PY"]],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=120,
-        env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"},
-    )
-    checks = json.loads(listed.stdout)
-    assert dict(checks) == CHECKS
-    steps = {check_id: {"outcome": "success"} for check_id in CHECKS}
-    steps["topic-drift-check"] = {"outcome": "failure"}
-    del steps["compliance-sweep"]
-    args = ["--argjson", "steps", json.dumps(steps), "--arg", "repository", "R_1"]
-    args += [
-        "--arg",
-        "head",
-        "a" * 40,
-        "--arg",
-        "url",
-        "https://example.invalid/runs/1",
-    ]
-    mutation = _jq(step["env"]["REPORT_JQ"], checks, *args)
-    assert mutation.count("createCheckRun(") == len(CHECKS)
-    for check_id, name in CHECKS.items():
-        wanted = {"topic-drift-check": "FAILURE", "compliance-sweep": "CANCELLED"}.get(
-            check_id, "SUCCESS"
-        )
-        assert (
-            f"name: {json.dumps(name)}, status: COMPLETED, conclusion: {wanted}"
-            in mutation
-        )
