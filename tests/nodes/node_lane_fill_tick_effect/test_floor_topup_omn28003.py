@@ -227,3 +227,18 @@ def test_a_dry_run_leaves_the_mark_of_lanes_ended_since_previous_pass(
     assert (dry["ended"], dry["room"]) == (1, 2)
     real = lab.tick(LATER + timedelta(minutes=1), floor=3)
     assert (real["ended"], real["room"]) == (1, 2)
+
+
+def test_top_up_at_the_floor_with_an_empty_queue_counts_no_pass_under_and_stores_no_line(
+    tmp_path: Path,
+) -> None:
+    """The room the ended lanes open at the floor is no shortfall: the floor step stores nothing and counts no pass."""
+    lab = _Rows(tmp_path)
+    lab.live = _lanes("a", "b", "c")
+    lab.tick(T0, floor=3)
+    lab.ended = {n: T0 + timedelta(minutes=4) for n in ("d", "e")}
+    for at in (LATER, LATER + timedelta(minutes=10)):
+        kept = lab.tick(at, floor=3)
+        floor = kept["floor"]
+        assert isinstance(floor, dict)
+        assert (floor["passes_under"], floor["stored"]) == (0, [])
