@@ -70,10 +70,6 @@ def probe_settings(overlay: ModelDeliveryOverlay) -> ModelDeliveryProbeSettings:
 
 def _build_from_overlay() -> ModelProbeRuntime:
     overlay = load_overlay()
-    if overlay.backend != "runtime":
-        raise ValueError(
-            f"the overlay backend is {overlay.backend}: no member to probe"
-        )
     settings = probe_settings(overlay)
     return ModelProbeRuntime(
         bus=BusDeliveryProbe.for_lane(
