@@ -86,6 +86,11 @@ requirements:
     acceptance:
       - id: "AC25"
         statement: "AC25: a line stored held carries the reason it is held and the time the hold ends: queue-load --held refuses without both, queue-read --reasons prints them, and once that time has passed the line is leased like any waiting line with no hand step -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_held_line_reason_until_omn28116.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac26"
+    statement: "the floor of running lanes counts workers, not install probes"
+    acceptance:
+      - id: "AC26"
+        statement: "AC26: a running install probe does not count toward the fill pass's floor of running lanes and still counts against its ceiling -- falsifier: uv run pytest tests/nodes/node_lane_fill_tick_effect/test_floor_count_without_probes_omn28116.py -q fails at the merge base and passes on the change"
   - id: "req-omn28116-ac27"
     statement: "one fill pass judges every queue line on one reading of the umbrella ticket set"
     acceptance:
@@ -257,6 +262,17 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_work_ledger_host_mirror_effect/test_snapshot_read_time_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-floor-counts-workers"
+    description: >-
+      A running install probe does not count toward the floor of running lanes and still counts against the ceiling; the pass
+      prints the workers as running= and the rest as not_workers. Both cases fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC26"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_floor_count_without_probes_omn28116.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28116-ac25-held-line"
     description: >-

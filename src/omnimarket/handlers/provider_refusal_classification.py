@@ -278,10 +278,8 @@ _REFUSAL_REMEDIATION: dict[EnumDelegationFailureClass, str] = {
         "then retry. Retrying before that cannot succeed."
     ),
     EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND: (
-        "The provider does not offer this model to this key. The route "
-        "re-resolves its model from the provider's own model list once; if this "
-        "is still the answer, re-register the key with 'onex secret set' to pick "
-        "a model the key can use."
+        "The provider does not offer this model to this key. Name one it does "
+        "with --model <model id>; the provider's model page lists the ids."
     ),
     EnumDelegationFailureClass.PROVIDER_AUTH_FAILED: (
         "The provider rejected the key. Replace it with one the provider "

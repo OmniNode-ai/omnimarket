@@ -720,6 +720,14 @@ def main(
             runner_fit=lambda: runners_that_fit(memory),
             stored_min_lanes=config["lane_bounds"]["min_lanes"],
             stored_max_lanes=config["lane_bounds"]["max_lanes"],
+            not_workers=tuple(
+                cast(
+                    "Mapping[str, Sequence[str]]",
+                    load_packaged_contract_section(
+                        "node_lane_fill_tick_effect", "floor_count"
+                    ),
+                )["not_workers"]
+            ),
         )
         try:
             result = handler.handle(request)
