@@ -126,6 +126,24 @@ render:
   secret:
     placeholder_pattern: "__SECRET_[A-Z0-9_]+__"
     value_pattern: "^[A-Za-z0-9._~+/=-]+$"
+# When a host on battery stops itself (OMN-28167). A UPS raises its own low-battery flag while it is full and on mains,
+# because a busy graphics card takes its runtime estimate under the unit's default; the monitor then reads the next short
+# mains dip as "on battery and empty" and stops the host at once. So the driver ignores that flag (`ignorelb`, ups.conf(5))
+# and judges by the host's own two limits. They are operating limits: only the settings store holds them (`nut_ups_limits`),
+# and a host with none there is refused. The lines are added to the one UPS section of `destination`, after its pin is checked.
+nut_low_battery:
+  destination: /etc/nut/ups.conf
+  lines:
+    - "    ignorelb"
+    - "    override.battery.charge.low = {charge_low_percent}"
+    - "    override.battery.runtime.low = {runtime_low_seconds}"
+# A GPU's power limit (OMN-28167) is an operating limit: only the settings store holds it (`gpu_power_limits`, by host and
+# card name). The units file names each card with a `name_prefix` value; the pin of the file is checked first, then the
+# matching `watts_prefix` value is taken from the store, whatever number the file carries. A card with none there is refused.
+power_limits:
+  destination: /etc/systemd/system/gpu-power-caps.service
+  name_prefix: GPU_NAME_
+  watts_prefix: WATTS_
 # A unit that declares `serving: true` keeps a model server up. Its rendered unit file must restart on any exit while the
 # unit is enabled (an engine that exits 0 after an out-of-memory error is not restarted by `on-failure`), so a `Restart=`
 # line outside `restart_policies` is refused before anything is written. The GPU fraction is computed from the measured
