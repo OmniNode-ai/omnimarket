@@ -152,6 +152,8 @@ dod_evidence:
       - label: "AC8"
         criterion_hash: "sha256:3a1af49993a132d68f12ac4c75fa4a0a08e6b1296cc16f271e24e5fcfc8e05b4"
         proposed_by: "lane=q-closerfacts28270-1342"
+        accepted_by: "lane=q-accept9219-1935"
+        accepted_at: "2026-12-26T20:06:12Z"
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "test_passes"
@@ -165,6 +167,8 @@ dod_evidence:
       - label: "AC9"
         criterion_hash: "sha256:8ac5574b707bcecc7c9898b12bd33755872e4f6993893a6c19575a9e9326e2b2"
         proposed_by: "lane=q-closerfacts28270-1342"
+        accepted_by: "lane=q-accept9219-1935"
+        accepted_at: "2026-12-26T20:06:12Z"
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "test_passes"
