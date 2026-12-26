@@ -45,6 +45,9 @@ def test_contract_topics_wire_arrival_compare_to_alarm_delivery() -> None:
     alarm = arrival["alarm_command_topic"]
 
     assert command in arrival["event_bus"]["subscribe_topics"]
+    assert (
+        arrival["terminal_event"] == "onex.evt.omnimarket.capture-arrival-compared.v1"
+    )
     assert arrival["terminal_event"] in arrival["event_bus"]["publish_topics"]
     assert alarm in arrival["event_bus"]["publish_topics"]
     assert alarm in delivery["event_bus"]["subscribe_topics"]
