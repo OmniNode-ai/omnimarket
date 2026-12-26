@@ -156,9 +156,19 @@ class HandlerContextSourceWorkState:
         if not isinstance(request, ModelContextSourceRequest):
             raise TypeError("work-state context source requires its contract payload")
         if request.access.tenant_id not in self._tenant_ids:
-            return ModelContextSourceResult(status=EnumContextSourceStatus.DENIED)
+            return ModelContextSourceResult(
+                status=EnumContextSourceStatus.DENIED,
+                has_more=False,
+                entry_counts={},
+                leg_timings_ms={},
+            )
         if request.factor not in SERVED_FACTORS:
-            return ModelContextSourceResult(status=EnumContextSourceStatus.UNRESOLVED)
+            return ModelContextSourceResult(
+                status=EnumContextSourceStatus.UNRESOLVED,
+                has_more=False,
+                entry_counts={},
+                leg_timings_ms={},
+            )
         if not _STAMP.match(request.revision):
             return ModelContextSourceResult.error(
                 EnumContextSourceErrorCode.INVALID_REQUEST,
@@ -177,7 +187,12 @@ class HandlerContextSourceWorkState:
         try:
             rows = self._reader.read_rows(as_of=as_of)
         except LedgerSourceReadError:
-            return ModelContextSourceResult(status=EnumContextSourceStatus.UNAVAILABLE)
+            return ModelContextSourceResult(
+                status=EnumContextSourceStatus.UNAVAILABLE,
+                has_more=False,
+                entry_counts={},
+                leg_timings_ms={},
+            )
         read_ms = int((time.monotonic() - started) * 1000)
 
         started = time.monotonic()
@@ -190,12 +205,14 @@ class HandlerContextSourceWorkState:
                 status=EnumContextSourceStatus.UNRESOLVED,
                 entry_counts=counts,
                 leg_timings_ms=timings,
+                has_more=False,
             )
         return ModelContextSourceResult(
             status=EnumContextSourceStatus.RESOLVED,
             entries=entries,
             entry_counts=counts,
             leg_timings_ms=timings,
+            has_more=False,
         )
 
     def _entries(
