@@ -9,6 +9,19 @@ delivers: [AC1, AC2, AC5, AC6, AC7, AC8, AC9]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28238-refusal-line-and-reply:
+    - label: AC8
+      criterion_hash: sha256:b1204e14d8559f4b7a128f9fc76495c0b569e12c3fa1ce06aa74eebc6a4eab12
+      proposed_by: lane=agentwake-1645
+      accepted_by: lane=agentsign-1720
+      accepted_at: '2026-12-26T17:31:25Z'
+    - label: AC9
+      criterion_hash: sha256:5dc83d88a69e9fab8592b2bd95b946fdb92db55d1edb07438451c35d218c7a75
+      proposed_by: lane=agentwake-1645
+      accepted_by: lane=agentsign-1720
+      accepted_at: '2026-12-26T17:31:25Z'
 requirements:
   - id: req-agent-wake
     statement: A message addressed to an agent starts one turn and one answer, inside declared limits.
