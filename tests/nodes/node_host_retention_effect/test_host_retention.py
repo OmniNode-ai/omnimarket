@@ -28,12 +28,16 @@ from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports i
     DockerContainerMounts,
     ProcessUvCache,
 )
+from omnimarket.nodes.node_host_retention_effect.models.model_host_retention import (
+    ModelUvArchiveEntry,
+)
 from omnimarket.nodes.node_temp_retention_effect.handlers.handler_temp_retention import (
     ProcessReferences,
     tree_bytes,
 )
 from tests.nodes.node_host_retention_effect.host_retention_fakes import (
     CONTAINER_WORK,
+    NOW,
     UID,
     UNREADABLE,
     FakeLanes,
@@ -42,6 +46,7 @@ from tests.nodes.node_host_retention_effect.host_retention_fakes import (
     FakeRunnerState,
     FakeUnits,
     FakeUv,
+    FakeUvArchive,
     entry,
     make_ports,
     run,
@@ -828,3 +833,95 @@ def test_budget_spent_refusal_names_the_reason_counts(tmp_path: Path) -> None:
     assert "time budget spent" in result.refusals[0]
     assert "too_new=3" in result.refusals[0]
     assert len(list(root.iterdir())) == 7
+
+
+# ------------------------------------------------------------------------------------------- uv eviction guards
+
+_EVICTABLE = "0123abcd"
+
+
+def uv_eviction(tmp_path: Path, **ports: Any) -> tuple[Any, FakeUvArchive]:
+    """A capped uv cache holding one old entry that every guard left open would let the pass evict."""
+    cache = tmp_path / "uv-cache"
+    cache.mkdir()
+    old = ModelUvArchiveEntry(
+        name=_EVICTABLE,
+        bytes=30 * GIB,
+        newest_mtime=NOW - 30 * 86400,
+        linked=False,
+        special=False,
+    )
+    archive = FakeUvArchive(entries=[old])
+    fields = {
+        "docker_mount_guard": True,
+        "uv_caches": [
+            {
+                "path": str(cache),
+                "uv_binary": "uv",
+                "min_gib": 20.0,
+                "ci_prune": False,
+                "timeout_seconds": 1800,
+                "cap": {"cap_gib": 30.0, "buckets": ["archive-v0"], "keep_days": 7},
+            }
+        ],
+    }
+    result = run(
+        tmp_path,
+        fields,
+        ports=make_ports(
+            uv=FakeUv(size=50 * GIB, after=50 * GIB), uv_archive=archive, **ports
+        ),
+    )
+    return result, archive
+
+
+def test_uv_eviction_guard_control_removes_the_entry_when_nothing_names_it(
+    tmp_path: Path,
+) -> None:
+    _, archive = uv_eviction(tmp_path)
+
+    assert archive.removed == [f"archive-v0/{_EVICTABLE}"]
+
+
+def test_uv_eviction_guard_keeps_an_entry_an_installed_unit_names(
+    tmp_path: Path,
+) -> None:
+    named = tmp_path / "uv-cache" / "archive-v0" / _EVICTABLE
+    result, archive = uv_eviction(
+        tmp_path, units=FakeUnits([f"ExecStart={named}/bin/tool"])
+    )
+
+    assert archive.removed == []
+    assert kept_reasons(result)[_EVICTABLE] == "referenced_by_unit"
+
+
+def test_uv_eviction_guard_keeps_an_entry_a_container_mounts(tmp_path: Path) -> None:
+    mounted = tmp_path / "uv-cache" / "archive-v0" / _EVICTABLE
+    result, archive = uv_eviction(tmp_path, mounts=FakeMounts({str(mounted)}))
+
+    assert archive.removed == []
+    assert kept_reasons(result)[_EVICTABLE] == "mounted_by_container"
+
+
+def test_uv_eviction_guard_keeps_an_entry_a_live_lane_names(tmp_path: Path) -> None:
+    result, archive = uv_eviction(tmp_path, lanes=FakeLanes({_EVICTABLE}))
+
+    assert archive.removed == []
+    assert kept_reasons(result)[_EVICTABLE] == "live_lane"
+
+
+@pytest.mark.parametrize(
+    ("ports", "message"),
+    [
+        ({"units": FakeUnits(None)}, "unit files unreadable"),
+        ({"mounts": FakeMounts(None)}, "container mounts unreadable"),
+        ({"lanes": FakeLanes(None)}, "lane run roots and receipts unreadable"),
+    ],
+)
+def test_uv_eviction_removes_nothing_when_a_guard_is_unreadable(
+    tmp_path: Path, ports: dict[str, Any], message: str
+) -> None:
+    result, archive = uv_eviction(tmp_path, **ports)
+
+    assert archive.removed == []
+    assert any(message in text for text in result.errors)

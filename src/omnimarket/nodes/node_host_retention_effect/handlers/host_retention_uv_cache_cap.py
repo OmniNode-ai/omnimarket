@@ -5,9 +5,11 @@
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_pass import (
+    _held_by_mount,
     _Pass,
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports import (
@@ -28,6 +30,18 @@ from omnimarket.nodes.node_temp_retention_effect.handlers.handler_temp_retention
 
 # The declared class name of the uv cache (the handler owns it as UV_CACHE; importing it here would be circular).
 CLASS_NAME = "uv_cache"
+
+
+@dataclass(frozen=True)
+class UvEvictionGuards:
+    """Guards for uv cache eviction: process refs, unit refs, container mounts, live lanes, and unreadable sources."""
+
+    refs: ProcessReferences
+    unit_refs: ProcessReferences
+    mounts: set[str]
+    live: set[str]
+    unread: tuple[str, ...]
+
 
 _GIB = 2**30
 _DAY = 86400.0
@@ -58,7 +72,7 @@ def evict_oldest(
     now: float,
     dry_run: bool,
     buckets: dict[str, ModelUvBucketBound],
-    refs: ProcessReferences | None,
+    guards: UvEvictionGuards,
     ports: HostRetentionPorts,
     out: _Pass,
     taken: set[str] | None = None,
@@ -66,20 +80,23 @@ def evict_oldest(
     """Evict whole entries of the rule's buckets oldest-first until ``bytes_needed`` of entry bytes are gone; return the bytes freed.
 
     ``buckets`` is the contract's evictable folders. An entry is kept (never removed) when, in a folder whose contract row says
-    keep_linked, it is linked into a virtual environment, changed within keep_days, named by a live process, or a symlink or not a folder. A dry run lists the entries
-    it would evict and removes nothing. A references failure adds an error and evicts nothing. Each entry is removed as the walk reads it
+    keep_linked, it is linked into a virtual environment, changed within keep_days, named by a live process, referenced by an
+    installed unit, mounted by a container, or named by a live lane, or is a symlink or not a folder. A dry run lists the entries
+    it would evict and removes nothing. When any guard is unreadable (``guards.unread`` is non-empty) the pass is skipped and an
+    error is recorded. Each entry is removed as the walk reads it
     (never after sizing the whole bucket), so a walk cut short by one unreadable tree or its time budget keeps what it freed; the error is
     recorded with its errno and path and the other buckets still run, each on an equal share of the class budget. An entry whose
     removal fails is recorded with its errno and path and the next entry is tried.
     """
     if bytes_needed <= 0:
         return 0
-    if refs is None:
-        out.errors.append("process references unreadable; the uv cache pass is skipped")
+    if guards.unread:
+        out.errors.append(f"{', '.join(guards.unread)}; the uv cache pass is skipped")
         return 0
     taken = taken if taken is not None else set()
     cutoff = now - rule.keep_days * _DAY
     seen: dict[str, set[str]] = {}
+    unit_seen: dict[str, set[str]] = {}
     freed = 0
     class_deadline = time.monotonic() + out.remaining(cache.timeout_seconds)
     remaining_buckets = len(rule.buckets)
@@ -111,8 +128,14 @@ def evict_oldest(
                     reason = "linked_by_venv"
                 elif entry.newest_mtime >= cutoff:
                     reason = "too_new"
-                elif _is_held(bucket_dir, entry.name, refs, seen):
+                elif _is_held(bucket_dir, entry.name, guards.refs, seen):
                     reason = "held_by_process"
+                elif _is_held(bucket_dir, entry.name, guards.unit_refs, unit_seen):
+                    reason = "referenced_by_unit"
+                elif _held_by_mount(Path(path), guards.mounts):
+                    reason = "mounted_by_container"
+                elif any(lane in entry.name for lane in guards.live):
+                    reason = "live_lane"
                 if reason is not None:
                     out.keep(CLASS_NAME, path, reason)
                     continue
@@ -154,7 +177,7 @@ def evict_over_cap(
     now: float,
     dry_run: bool,
     buckets: dict[str, ModelUvBucketBound],
-    refs: ProcessReferences | None,
+    guards: UvEvictionGuards,
     ports: HostRetentionPorts,
     out: _Pass,
 ) -> None:
@@ -181,7 +204,7 @@ def evict_over_cap(
         now=now,
         dry_run=dry_run,
         buckets=buckets,
-        refs=refs,
+        guards=guards,
         ports=ports,
         out=out,
     )
@@ -195,7 +218,7 @@ def evict_for_free_disk(
     now: float,
     dry_run: bool,
     buckets: dict[str, ModelUvBucketBound],
-    refs: ProcessReferences | None,
+    guards: UvEvictionGuards,
     ports: HostRetentionPorts,
     out: _Pass,
 ) -> None:
@@ -215,7 +238,7 @@ def evict_for_free_disk(
         now=now,
         dry_run=dry_run,
         buckets=buckets,
-        refs=refs,
+        guards=guards,
         ports=ports,
         out=out,
         taken=taken,
@@ -238,7 +261,7 @@ def evict_for_free_disk(
         now=now,
         dry_run=dry_run,
         buckets=buckets,
-        refs=refs,
+        guards=guards,
         ports=ports,
         out=out,
         taken=taken,
