@@ -537,9 +537,6 @@ records:
   - record: node_ledger_hold_verdict_effect
     read_by: nodes/node_ledger_hold_verdict_effect/overlay.py
     decides: no-row-yet
-  - record: node_llm_delegation_call_effect
-    read_by: nodes/node_llm_delegation_call_effect/own_machine_settings.py
-    decides: whether the runtime is a user's own machine, and its model endpoint
   - record: node_local_environment_observe_effect
     read_by: nodes/node_local_environment_observe_effect/handlers/handler_local_environment_observe.py
     decides: no-row-yet

@@ -1493,6 +1493,14 @@ settable_settings:
     key: claude_client_version
     path: claude_client_version
     document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  # OMN-18925: the slots of a shared model server that factory work never names (0 keeps none). A delegation in its caller's
+  # process and the deployed effect read it from this record; the first set creates the record where the store holds none.
+  - overlay_id: node_llm_delegation_call_effect
+    loader_asserted: false
+    key: customer_reserved_slots
+    path: customer_reserved_slots
+    document_model: "omnimarket.nodes.node_llm_delegation_call_effect.own_machine_settings:ModelOwnMachineSettings"
+    first_document: {}
   # OMN-18925: the two documents of the delegation completion rate reader (the day's failures without a clear reason): where it reads
   # and writes, and its window, words and bounds. The store holds no record of either until the first ``document`` set creates it.
   - overlay_id: node_delegation_completion_rate_effect
