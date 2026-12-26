@@ -67,6 +67,9 @@ handler_routing:
         module: "omnimarket.nodes.node_remote_lane_start_orchestrator.handlers.handler_remote_lane_start"
       input_model: "omnimarket.nodes.node_remote_lane_start_orchestrator.models.model_remote_lane_start.ModelRemoteLaneStartRequest"
       output_model: "omnimarket.nodes.node_remote_lane_start_orchestrator.models.model_remote_lane_start.ModelRemoteLaneStartResult"
+# OMN-28261: seconds of every ledger row the lane-start snapshot stages (48 hours); older rows come as durable kinds only.
+timeouts:
+  snapshot_recent_window: 172800
 protocol_dependencies:
 - name: ProtocolLaneHostPool
   protocol: omnibase_spi.protocols.lane.protocol_lane_host_pool:ProtocolLaneHostPool
@@ -76,6 +79,20 @@ protocol_dependencies:
   protocol: omnibase_spi.protocols.lane.protocol_lane_host_transport:ProtocolLaneHostTransport
   required: true
   bind_as: transport
+# Where the lab can see this node run (OMN-28118): it subscribes to no topic, so no runtime logs it.
+lab_proof_surface:
+  runs_by: command
+  reason: "The entry runtime_remote_lane_start.py runs it as the lane's leader process on a pool host; it has no event_bus block."
+  substitute_proof:
+    how: "The node's own tests and the close node's delegation tests at the change's exact head on a lab host"
+    host_classes: [lab]
+
+# Step (6) of the run runs the close node's handler in process (orchestration/core.py); no message is published on
+# its command topic by this node. Named here so the close node's caller is declared (OMN-28118).
+in_process_steps:
+- node: node_remote_lane_close_compute
+  command_topic: onex.cmd.omnimarket.remote-lane-close-requested.v1
+
 descriptor:
   node_archetype: orchestrator
   purity: effectful

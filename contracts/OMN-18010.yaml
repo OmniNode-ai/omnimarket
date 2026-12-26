@@ -209,7 +209,7 @@ dod_evidence:
           assert pin["path"] == "src/omnimarket/configs/work_contracts/inputs/environment.txt"
           lock = tomllib.loads((root / "uv.lock").read_text())
           version = next(p["version"] for p in lock["package"] if p["name"] == "omnimarket")
-          assert tuple(int(x) for x in version.split(".")) >= (0, 4, 362), "deployed lockfile predates the post-release re-lock"
+          assert tuple(int(x) for x in version.split(".")) >= (0, 4, 365), "deployed lockfile predates the post-release re-lock"
           assert pin["sha256"] == pin_digest(root / "environment.txt"), "deployed work-contract environment pin mismatch"
           print("work-contract source-artifact deploy probe: PASS")
           PY

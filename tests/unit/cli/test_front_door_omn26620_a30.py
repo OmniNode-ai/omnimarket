@@ -334,6 +334,17 @@ def test_ac194_help_shows_the_everyday_commands_and_names_the_rest(
     assert len(page.splitlines()) <= 40
 
 
+def test_ac194_the_everyday_commands_stand_before_the_others(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """D11, D12."""
+    for typed in (["--help"], ["--help", "--all"]):
+        listed = _sections(_run(typed, capsys)[1])
+        titles = [title for title in listed if "ommands" in title]
+        assert titles[0] == "Everyday commands", titles
+    assert "More commands" in titles
+
+
 def test_ac194_all_lists_every_command_of_todays_page(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -344,7 +355,10 @@ def test_ac194_all_lists_every_command_of_todays_page(
         assert (code, err) == (0, ""), typed
         listed = _sections(page)
         assert listed["Everyday commands"] == everyday
-        assert sorted(everyday + listed["More commands"]) == _todays_page()
+        # Amended 2026-12-24: core's own page does not know AC225's command yet.
+        assert sorted(everyday + listed["More commands"]) == sorted(
+            [*_todays_page(), "completion"]
+        )
 
 
 def test_ac194_all_belongs_to_the_command_that_has_it(

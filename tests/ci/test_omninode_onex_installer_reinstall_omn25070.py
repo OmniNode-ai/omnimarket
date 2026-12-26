@@ -20,6 +20,14 @@ Open now / Later card are replaced by the opencode-style screens (AC25, AC30),
 so those cases now check that a terminal shows the one bar and the logo and
 never launches onex. The script pins no version: each machine serves a local
 package index whose latest is the version under test.
+
+Amended 2026-12-24 (OMN-26620 AC228): uv prepares the new onex in a folder of its own, so the
+stand-in makes a whole environment where it is told to, and launchers are links, as uv's are.
+The real uv is in tests/e2e/test_onex_install_keeps_onex_omn26620_e2e.py.
+
+Amended 2026-12-25 (OMN-26620 AC235): in a terminal the install line now asks with a menu, and the new onex
+is named in one line, "onex <version> is installed.", as the approved screens show it. A
+terminal that cannot show a menu (no colour, no UTF-8) gets plain lines without a bar.
 """
 
 from __future__ import annotations
@@ -55,7 +63,7 @@ REQUEST = ModelOnexInstallerRequest.model_validate_json(
 TOOLS = (
     "bash", "curl", "tar", "mktemp", "awk", "sed", "grep", "uname", "basename",
     "cat", "cp", "mv", "mkdir", "rm", "chmod", "dirname", "env", "gzip", "tail",
-    "cut", "tr", "head", "sha256sum", "shasum", "perl", "ldd", "sysctl",
+    "cut", "tr", "head", "stty", "dd", "od", "sha256sum", "shasum", "perl", "ldd", "sysctl",
 )  # fmt: skip
 
 _FAKE_UV = r"""#!/bin/sh
@@ -64,18 +72,34 @@ case "$1 $2" in
     "tool dir")
         if [ "$3" = "--bin" ]; then echo "$FAKE_BIN"; else echo "$FAKE_TOOLS"; fi
         ;;
-    "tool list") cat "$FAKE_STATE/list" 2>/dev/null ;;
+    "tool list") cat "$FAKE_TOOLS/omninode-onex/list" 2>/dev/null ;;
     "tool install")
         echo "$*" >> "$FAKE_STATE/installs"
         for last; do :; done
-        version="${last##*==}"
-        printf 'omninode-onex v%s\n- onex\n- omni-agent\n' "$version" > "$FAKE_STATE/list"
-        for name in onex omni-agent; do
-            sed "s/@V@/$version/" "$FAKE_STATE/onex.template" > "$FAKE_BIN/$name"
-            chmod 755 "$FAKE_BIN/$name"
-        done
+        "$FAKE_STATE/environment" "${last##*==}" "$UV_TOOL_DIR/omninode-onex" "$UV_TOOL_BIN_DIR" \
+            onex omni-agent
         ;;
 esac
+"""
+
+#: What uv leaves for a tool: $1 its version, $2 its environment, $3 the launchers' folder,
+#: and then the names of the launchers.
+UV_ENVIRONMENT = r"""#!/bin/sh
+version="$1" place="$2" bin="$3"
+shift 3
+mkdir -p "$place/bin" "$place/lib/python3.12/site-packages/omninode_onex-$version.dist-info" "$bin"
+echo "omninode-onex v$version" > "$place/list"
+cp "$FAKE_STATE/python" "$place/bin/python"
+receipt="$place/uv-receipt.toml"
+printf '[tool]\nrequirements = [{ name = "omninode-onex" }]\nentrypoints = [\n' > "$receipt"
+for name; do
+    echo "- $name" >> "$place/list"
+    sed "s/@V@/$version/" "$FAKE_STATE/onex.template" > "$place/bin/$name"
+    chmod 755 "$place/bin/$name"
+    /bin/ln -s "$place/bin/$name" "$bin/$name"
+    printf '    { name = "%s", install-path = "%s" },\n' "$name" "$bin/$name" >> "$receipt"
+done
+echo ']' >> "$receipt"
 """
 
 _FAKE_ONEX = r"""#!/bin/sh
@@ -154,11 +178,8 @@ class Machine:
             if found:
                 (tools / name).symlink_to(found)
         self.stub("uv", _FAKE_UV)
-        _tool_python(
-            root,
-            root / "tool-envs" / "omninode-onex" / "bin" / "python",
-            self.state / "command.broken",
-        )
+        self.stub("environment", UV_ENVIRONMENT, self.state)
+        _tool_python(root, self.state / "python", self.state / "command.broken")
         (self.state / "onex.template").write_text(_FAKE_ONEX)
         self.env = {
             "HOME": str(self.home),
@@ -183,11 +204,19 @@ class Machine:
 
     def preinstall(self, version: str) -> None:
         """An omninode-onex already installed by uv."""
-        (self.state / "list").write_text(
-            f"omninode-onex v{version}\n- onex\n- omni-agent\n"
+        place = Path(self.env["FAKE_TOOLS"]) / "omninode-onex"
+        subprocess.run(
+            [
+                self.state / "environment",
+                version,
+                place,
+                self.bin,
+                "onex",
+                "omni-agent",
+            ],
+            env=self.env,
+            check=True,
         )
-        for name in ("onex", "omni-agent"):
-            self.stub(name, _FAKE_ONEX.replace("@V@", version), self.bin)
 
     def dashboard_record(self, pid: int, stamp: str | None = None) -> None:
         """The record onex writes: the pid and the stamp of the process it started."""
@@ -234,6 +263,8 @@ class Machine:
             os.execve("/bin/bash", ["bash"], self.env)
         output = b""
         answered = False
+        menus = [b"esc cancel", b"esc close"]
+        keys = [b"\r", b"\x1b"]  # Install; then leave the last menu
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             ready, _, _ = select.select([master], [], [], 0.2)
@@ -246,6 +277,10 @@ class Machine:
             if not chunk:
                 break
             output += chunk
+            if menus and menus[0] in output:
+                del menus[0]
+                time.sleep(0.3)
+                os.write(master, keys.pop(0))
             if not answered and b"Enter = Open now" in output:
                 # Amendment 6: there is no question any more; kept so a
                 # question coming back is answered and caught by the test.
@@ -296,7 +331,7 @@ def test_an_older_install_is_updated_and_named(tmp_path: Path) -> None:
     result = machine.run()
     assert result.returncode == 0, result.stderr
     assert "Installed version: onex 0.0.2.post2." in result.stdout
-    assert "Updated to onex 0.0.2.post10. To start:" in result.stdout
+    assert "onex 0.0.2.post10 is installed." in result.stdout
     assert machine.log("installs")[-1].endswith("omninode-onex==0.0.2.post10")
 
 
@@ -312,7 +347,7 @@ def test_an_earlier_pre_release_is_updated(
     result = machine.run()
     assert result.returncode == 0, result.stderr
     assert f"Installed version: onex {installed}." in result.stdout
-    assert f"Updated to onex {offered}. To start:" in result.stdout
+    assert f"onex {offered} is installed." in result.stdout
     assert machine.log("installs")[-1].endswith(f"omninode-onex=={offered}")
 
 
@@ -445,7 +480,7 @@ def test_a_key_after_the_install_never_launches_onex(
     machine = Machine(tmp_path)
     code, screen = machine.run_in_terminal(answer)
     assert code == 0, screen
-    assert "# Sign in and start" in screen
+    assert "To start:" in screen
     assert machine.log("launched") == []
 
 
@@ -468,8 +503,7 @@ def test_a_terminal_without_utf8_or_colour_gets_plain_text(tmp_path: Path) -> No
     assert code == 0, screen
     assert screen.isascii(), screen
     assert "\x1b[" not in screen
-    assert "ONEX" in screen
-    assert "100%" in screen
+    assert f"onex {machine.version} is installed." in screen
 
 
 def test_the_header_logo_is_the_tui_wordmark() -> None:
@@ -590,3 +624,6 @@ def test_a_broken_install_can_still_be_repaired(tmp_path: Path) -> None:
     # install; this stand-in install cannot finish, so the log holds it.
     log = (machine.home / ".onex" / "install.log").read_text()
     assert "packages added to it cannot be read" in log, log
+    # Amended 2026-12-24 (OMN-26620 AC228): the stand-in install now finishes as uv's does.
+    assert result.returncode == 0, result.stderr
+    assert "Packages added to the earlier onex could not be read" in result.stdout

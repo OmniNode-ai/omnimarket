@@ -28,7 +28,7 @@ _RECOVERED = ("host_name", "marketplace_root", "plans_path", "workspace_config_r
 _HOST_VARIABLES = ("ONEX_LEDGER_HOST_NAME", "LAB_WORK_HOST_NAME")
 
 
-def _unit_environment(path: Path) -> dict[str, str]:
+def unit_environment(path: Path) -> dict[str, str]:
     """The environment an installed systemd service or launchd agent carries; empty when unreadable."""
     try:
         if path.suffix == ".plist":
@@ -110,7 +110,7 @@ def with_installed_inputs(
         (home / "Library/LaunchAgents", ".plist"),
     ):
         for path in sorted(directory.glob(f"*{suffix}")):
-            installed[path.name.removesuffix(suffix)] = _unit_environment(path)
+            installed[path.name.removesuffix(suffix)] = unit_environment(path)
     own = installed.get(str(unit.get("label") or ""), {})
     found: dict[str, str] = {}
     for name, template in (unit.get("environment") or {}).items():

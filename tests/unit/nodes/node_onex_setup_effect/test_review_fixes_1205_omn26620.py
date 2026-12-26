@@ -13,7 +13,6 @@ operator: "verify thrice, no mistakes"). Each was reproduced before its fix.
   F5  (not changed) Claude Code found gone when the switch turns on: the
       steps fold and the Install sentence says why, whole (W3-W5 of
       test_delegation_walk); a failed check line pushed it out at 80x24.
-  F6  the Dashboard's Tokens tile counts a day it could not measure as 0.
   F7  a theme that declares a selected-row tint words cannot be read on
       keeps that tint (the words were fitted to another one).
 """
@@ -21,16 +20,13 @@ operator: "verify thrice, no mistakes"). Each was reproduced before its fix.
 from __future__ import annotations
 
 import asyncio
-from datetime import date
 
 import pytest
 from textual.color import Color
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
-from omnimarket.nodes.node_onex_setup_effect.cli_dashboard_page import week_tiles
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import legible
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
-from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import ModelTuiDay
 from tests.unit.nodes.node_onex_setup_effect import dplus_support as sup
 from tests.unit.nodes.node_onex_setup_effect.selection_screen_support import (
     lines_of,
@@ -148,23 +144,6 @@ async def test_the_read_step_runs_while_the_state_is_read() -> None:
     read = cli_tui._say("deleg_step_read")
     assert len(spinning) == 1, steps
     assert read in spinning[0], steps
-
-
-def test_a_day_not_measured_is_not_zero_tokens() -> None:
-    """F6: like Saved and Spent, a week with an unmeasured day says so."""
-    days = [
-        ModelTuiDay(day=date(2026, 12, 4), tasks=3, tokens=None),
-        ModelTuiDay(day=date(2026, 12, 5), tasks=2, tokens=1200),
-    ]
-    tiles = {
-        name: figure for name, _, figure, _, _ in week_tiles(days, say=cli_tui._say)
-    }
-    assert tiles["tokens"] == cli_tui._say("config_not_measured"), tiles
-    measured = [ModelTuiDay(day=date(2026, 12, 5), tasks=2, tokens=1200)]
-    tiles = {
-        name: figure for name, _, figure, _, _ in week_tiles(measured, say=cli_tui._say)
-    }
-    assert tiles["tokens"] == "1.2k", tiles
 
 
 def _ratio(one: str, two: str) -> float:

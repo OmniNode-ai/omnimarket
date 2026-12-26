@@ -59,6 +59,10 @@ from omnimarket.nodes.node_onex_setup_effect.cli_state_names import (
     INTERNAL_WORDS as _INTERNAL_WORDS,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import style as _style
+from omnimarket.nodes.node_onex_setup_effect.handlers.text_place import (
+    places_of,
+    servers_asked,
+)
 from omnimarket.nodes.node_onex_setup_effect.model_readiness import models_that_can_run
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
     ModelSetupPickerProvider,
@@ -317,6 +321,46 @@ def _key_host(provider: str) -> str | None:
         if row is not None and row.endpoint_url:
             return urlparse(row.endpoint_url).hostname
     return None
+
+
+def _provider_at(host: str) -> str:
+    """The name of the provider whose keys go to ``host``; "" for any other server."""
+    from omnimarket.handlers.routing.byok_provider_backends import (
+        load_byok_provider_catalog,
+    )
+
+    for provider, row in load_byok_provider_catalog().items():
+        if urlparse(row.endpoint_url or "").hostname == host:
+            return _label(provider)
+    return ""
+
+
+def _where_it_went(document: Mapping[str, object] | None) -> str:
+    """Where the text of a finished task went, in words (OMN-26620 AC218): the farthest
+    of the servers that may have got it, not only the one that answered. It is "" for
+    a result that names none."""
+    hosts = servers_asked(_find_attempts(document))
+    known = {host: _provider_at(host) for host in hosts}
+    places = places_of(host for host in hosts if not known[host])
+    outside = tuple(
+        dict.fromkeys(
+            known[host] or host
+            for host in hosts
+            if known[host] or places[host] == "outside"
+        )
+    )
+    match outside:
+        case ():
+            if "network" in places.values():
+                return _say("went_network")
+            return _say("went_nowhere") if places else ""
+        case (one,):
+            return _say("went_to", provider=one)
+        case (one, other):
+            return _say("went_to_two", provider=one, other=other)
+        case (one, *more):
+            return _say("went_to_more", provider=one, count=len(more))
+    return ""
 
 
 def _offered() -> tuple[ModelSetupPickerProvider, ...]:
@@ -691,11 +735,11 @@ def _model_asked(document: dict[str, object] | None) -> str:
     return str((attempts[-1].get("model_id") if attempts else None) or named or "")
 
 
-def _kept_back(document: dict[str, object] | None) -> bool:
-    """Whether the run reached no model, for it is over the limit each one has in the
-    settings. An attempt names that limit only then."""
-    attempts = _find_attempts(document)
-    return bool(attempts) and all(one.get("input_token_budget") for one in attempts)
+def _too_long(document: dict[str, object] | None) -> bool:
+    """Whether the task was too long for every model: over the limit that the settings
+    give it, or that its server has."""
+    classes = {one.get("failure_class") for one in _find_attempts(document)}
+    return classes == {"context_too_large"}
 
 
 def _status_timeout() -> float:
@@ -857,6 +901,14 @@ def _measured_cost(metrics: dict[str, object]) -> float | None:
     if not value and metrics.get("cost_measured") is False:
         return None
     return value
+
+
+def _failed_cost(document: dict[str, object] | None) -> float | None:
+    """What a run without an answer cost in USD, or None when that was not measured."""
+    found: object = document
+    for part in ("result", "terminal_payload", "metrics"):
+        found = found.get(part) if isinstance(found, dict) else None
+    return _measured_cost(found) if isinstance(found, dict) else None
 
 
 def _last_line(out: str, err: str) -> str:

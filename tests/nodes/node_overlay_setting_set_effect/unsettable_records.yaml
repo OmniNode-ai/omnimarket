@@ -108,9 +108,6 @@ records:
   - record: ledger_rows_loader_hosts
     read_by: nodes/node_ledger_rows_loader_settings_effect/overlay.py
     decides: no-row-yet
-  - record: merged_change_runners
-    read_by: nodes/node_merged_change_reading_effect/runtime_merged_change_reading.py
-    decides: no-row-yet
   - record: node_agent_review_cloud_rung_effect
     read_by: nodes/node_agent_review_cloud_rung_effect/handlers/handler_cloud_rung.py
     decides: no-row-yet
@@ -179,9 +176,6 @@ records:
     decides: where shadow records are kept and how a case is linked
   - record: node_classify_eval_compute
     read_by: nodes/node_classify_eval_compute/handlers/handler_classify_eval.py
-    decides: no-row-yet
-  - record: node_claude_token_pool_effect
-    read_by: nodes/node_claude_token_pool_effect/handlers/handler_pool_steering.py
     decides: no-row-yet
   - record: node_code_contract_score_effect
     read_by: nodes/node_code_eval_trial_orchestrator/orchestration/contract_config.py
@@ -381,9 +375,6 @@ records:
   - record: node_host_down_reading_effect
     read_by: nodes/node_host_down_reading_effect/overlay.py
     decides: no-row-yet
-  - record: node_host_drain_effect
-    read_by: nodes/node_host_drain_effect/overlay.py
-    decides: no-row-yet
   - record: node_host_drift_check_effect
     read_by: nodes/node_host_drift_check_effect/runtime_host_drift_lane_queue.py
     decides: which host drift items become queue lines, and their bounds
@@ -413,9 +404,6 @@ records:
     decides: no-row-yet
   - record: node_host_local_config_drift_compute
     read_by: nodes/node_host_local_config_drift_compute/overlay.py
-    decides: no-row-yet
-  - record: node_host_observability_install_effect
-    read_by: nodes/node_host_observability_install_effect/handlers/handler_observability_install.py
     decides: no-row-yet
   - record: node_host_power_effect
     read_by: nodes/node_host_power_effect/handlers/handler_host_power.py
@@ -991,9 +979,6 @@ unresolved:
     decides: the stored names of a bus forwarder's logins
   - read_by: nodes/node_source_read_cache_effect/handlers/cached_source_reader_factory.py
     argument: overlay_id
-    decides: no-row-yet
-  - read_by: nodes/node_work_ledger_parity_receipt_effect/protocols/protocol_dsn_source.py
-    argument: settings.dsn_overlay_id
     decides: no-row-yet
   - read_by: nodes/node_work_state_projection_effect/runtime_work_state.py
     argument: cfg['overlay_id']

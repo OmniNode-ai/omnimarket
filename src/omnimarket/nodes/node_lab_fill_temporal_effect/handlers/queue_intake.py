@@ -30,6 +30,7 @@ from omnimarket.models.model_brief_prerequisites import (
 from omnimarket.models.model_repo_commit_checks import (
     ModelRepoCommitChecksRequest,
 )
+from omnimarket.models.model_ticket_io import CRITERION_LINE_RE
 from omnimarket.models.model_umbrella_ticket import (
     ModelUmbrellaTicketRequest,
 )
@@ -39,13 +40,16 @@ from omnimarket.nodes.node_brief_prerequisites_compute.container.container_brief
 from omnimarket.nodes.node_dod_verify.services.ac_delivered_by import (
     contract_delivers,
 )
+from omnimarket.nodes.node_dod_verify.services.criteria_drift import doubled_labels
 from omnimarket.nodes.node_floor_simple_effect.handlers.sources import read_admissions
 from omnimarket.nodes.node_repo_commit_checks_compute.container.container_repo_commit_checks_compute import (
     create_handler_repo_commit_checks,
 )
 from omnimarket.nodes.node_umbrella_ticket_compute.container.container_umbrella_ticket_compute import (
     create_handler_umbrella_ticket,
+    read_umbrella_tickets,
 )
+from omnimarket.occ_contract_pin import canonical_ac_label, item_text
 
 LAB_INPUT_FIX = "inline the content into the brief or the ticket comment, or run the line where it exists"
 _CONTINUES = re.compile(r"continues-pr=([\w.-]+#\d+)")
@@ -152,15 +156,29 @@ def _docker_dev_read_refusals(brief: str, read_prefix: str) -> list[str]:
     return out
 
 
+def pass_umbrella_tickets() -> tuple[str, ...]:
+    """The umbrella ticket set, read now: a pass reads it once and hands it to every line's intake (OMN-28116).
+
+    It raises as the per-line read does when the settings store does not answer."""
+    return read_umbrella_tickets()
+
+
 def _umbrella_refusals(
-    ticket: str, text: str, environ: Mapping[str, str] | None
+    ticket: str,
+    text: str,
+    environ: Mapping[str, str] | None,
+    tickets: Collection[str] | None,
 ) -> tuple[str, ...]:
     """The umbrella node's refusals of a PR-opening lane on ``ticket`` with ``text``; an unreadable set raises."""
     return (
         create_handler_umbrella_ticket()
         .handle(
             ModelUmbrellaTicketRequest(
-                tickets=(ticket,), text=text, opens_pr=True, environ=environ
+                tickets=(ticket,),
+                text=text,
+                opens_pr=True,
+                environ=environ,
+                umbrella_tickets=None if tickets is None else tuple(tickets),
             )
         )
         .refusals
@@ -246,11 +264,12 @@ def intake_problems(
     live_criteria: Collection[str] = (),
     frozen_repos: Mapping[str, ModelFrozenRepo] | None = None,
     base_file: BaseFileReader | None = None,
+    umbrella_tickets: Collection[str] | None = None,
 ) -> tuple[str, ...]:
     """Every refusal of the runner's own checks that the line's cells show."""
     problems: list[str] = []
-    if _umbrella_refusals(ticket, "", environ):
-        if _umbrella_refusals(ticket, _unfenced(brief), environ):
+    if _umbrella_refusals(ticket, "", environ, umbrella_tickets):
+        if _umbrella_refusals(ticket, _unfenced(brief), environ, umbrella_tickets):
             problems.append(
                 f"umbrella ticket {ticket} cannot identify a lane's pull request, and the runner refuses it; "
                 "fix: name a child ticket of it in the ticket cell, or carry an `Umbrella evidence: <reason>` line "
@@ -333,8 +352,11 @@ def base_config_reader(clone_root: Path, timeout_seconds: int) -> ConfigReader:
     return lambda repo, base: read(repo, base, ".pre-commit-config.yaml")
 
 
-def repo_checks_block(brief: str, read_config: ConfigReader) -> str:
+def repo_checks_block(brief: str, read_config: ConfigReader, ticket: str) -> str:
     """The block a code line's stored brief gains: each commit-stage ratchet covering a declared site, or why unread.
+
+    The line's ticket contract counts as a declared path beside each site: a code lane writes it, so the hooks that
+    judge it are told before the first commit although no ``fix-site`` or ``creates`` line names it.
 
     Empty for a read-only line, a line that declares no site, a brief that already carries the block and a config with
     no covering ratchet. It refuses nothing. The comments are fenced, so no intake rule reads them as the line's words,
@@ -345,6 +367,8 @@ def repo_checks_block(brief: str, read_config: ConfigReader) -> str:
     declared: dict[tuple[str, str], list[str]] = {}
     for found in _SITE_LINE.finditer(_own_lines(brief)):
         declared.setdefault((found["repo"], found["base"]), []).append(found["path"])
+    for paths in declared.values():
+        paths.append(f"contracts/{ticket}.yaml")
     handler = create_handler_repo_commit_checks()
     said: list[str] = []
     for (repo, base), paths in declared.items():
@@ -354,7 +378,9 @@ def repo_checks_block(brief: str, read_config: ConfigReader) -> str:
             if text is None
             else handler.handle(
                 ModelRepoCommitChecksRequest(
-                    config_text=text, paths=tuple(dict.fromkeys(paths))
+                    config_text=text,
+                    paths=tuple(dict.fromkeys(paths)),
+                    contract_path=f"contracts/{ticket}.yaml",
                 )
             )
         )
@@ -418,6 +444,11 @@ _PROVES_LINE = re.compile(
 )
 _APPENDS = re.compile(r"^[ \t]*appends-criterion:[ \t]*(AC\d+)\b", re.MULTILINE)
 _LABEL = re.compile(r"\bAC\d+\b")
+#: The label a criterion's text opens with, and its separator: what the repair line writes again in one form.
+_LABEL_PREFIX = re.compile(
+    r"^[\s*_]*AC[-_ .]?\d+[a-zA-Z]?\b[*_]*\s*(?:(?::|\.|\)|\]|--|-|\u2014|\u2013)[*_]*\s*)?",
+    re.IGNORECASE,
+)
 #: The ``proves:`` line as the remote-lane runner reads it for the CLAIM's ``delivers=`` cell: commas only.
 _RUNNER_PROVES = re.compile(
     r"^[ \t]*[-*]?[ \t]*proves:[ \t]*(AC\d+(?:[ \t]*,[ \t]*AC\d+)*)[ \t]*$",
@@ -626,6 +657,41 @@ def _criteria_refusals(
             "live criterion; fix: copy the criteria from the live ticket"
         ]
     return []
+
+
+def _repair(ticket: str, label: str, description: str) -> str:
+    """The command that leaves ``label`` one text, or that the ticket is edited by hand.
+
+    ``replace-criterion`` changes a checkbox line only, so a command is offered when replacing one such line with the
+    later text of the body leaves one text."""
+    said = [
+        (line, text)
+        for line in description.splitlines()
+        if (text := item_text(line)) and canonical_ac_label(text) == label
+    ]
+    if said:
+        newer = _LABEL_PREFIX.sub("", " ".join(said[-1][1].split()), count=1)
+        replacement = f"- [ ] {label}: {newer}"
+        for old, _text in said[:-1]:
+            repaired = description.replace(old, replacement)
+            if CRITERION_LINE_RE.match(old) and label not in doubled_labels(repaired):
+                return (
+                    f"fix: onex ticket replace-criterion {ticket} --line-file <old> "
+                    f"--replacement-line-file <new>, with these two lines as <old> and <new>:\n{old}\n{replacement}"
+                )
+    return f"fix: edit {ticket} by hand so that one line carries {label}"
+
+
+def doubled_label_refusals(ticket: str, brief: str, description: str) -> list[str]:
+    """One refusal for each label the job proves that has two texts on its ticket; none for a read-only brief."""
+    if is_read_only(brief):
+        return []
+    doubled = doubled_labels(description)
+    return [
+        f"DOUBLED-LABEL {ticket} {label}: two texts; {_repair(ticket, label, description)}"
+        for label in delivers_of(brief)
+        if label in doubled
+    ]
 
 
 def _own_lines(brief: str) -> str:

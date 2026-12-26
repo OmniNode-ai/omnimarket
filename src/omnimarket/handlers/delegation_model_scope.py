@@ -15,19 +15,29 @@ connection has no ladder entry, only its resolved tier). A free model is
 a local one, or one the provider catalogue declares free: a plan billed as a
 free tier, a model the catalogue tags ``free`` (an OpenRouter ``:free`` id), or
 a model whose declared price is zero. Anything else counts as paid.
+
+The record itself is in ``model_scope_record`` (OMN-26620 AC220).
 """
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
-from typing import Final, Literal, cast, get_args
+from typing import Final
 
 import yaml
 from omnibase_infra.errors import ProtocolConfigurationError
 
+from omnimarket.handlers.model_scope_record import (
+    MODEL_SCOPE_RULES,
+    SCOPE_RECORD,
+    ModelScopeRule,
+    clear_model_scope,
+    model_scope_path,
+    read_model_scope,
+    write_model_scope,
+)
 from omnimarket.handlers.routing.byok_provider_backends import (
     byok_declared_price_per_1m,
     resolve_byok_backend_by_id,
@@ -38,11 +48,7 @@ from omnimarket.handlers.routing.delegation_backend_resolution import (
 from omnimarket.handlers.routing.local_byok_route import is_local_url_backend
 from omnimarket.handlers.task_context import STAYS, TaskContext, server_in
 from omnimarket.inference.delegation_config_provenance import resolve_path_config
-from omnimarket.inference.local_byok_credential_adapter import local_model_tests_path
 
-ModelScopeRule = Literal["local", "free"]
-MODEL_SCOPE_RULES: Final[tuple[str, ...]] = get_args(ModelScopeRule)
-MODEL_SCOPE_FILE: Final = "delegation_model_scope.json"
 #: The code a run refused by the rule carries.
 MODEL_SCOPE_REFUSAL_CODE: Final = "MODEL_SCOPE_LEAVES_NO_MODEL"
 #: The deployment pin that replaces the packaged list of local tiers.
@@ -59,37 +65,6 @@ _RULE_TEXT: Final[dict[str, str]] = {
 
 class DelegationModelScopeRefusedError(ProtocolConfigurationError):
     """The developer's rule left no model to try; no provider was called."""
-
-
-def model_scope_path(db_path: Path | None = None) -> Path:
-    """Where ``onex models only`` records the rule: beside the model tests."""
-    return local_model_tests_path(db_path).with_name(MODEL_SCOPE_FILE)
-
-
-def read_model_scope(*, db_path: Path | None = None) -> ModelScopeRule | None:
-    """The rule in force, or ``None`` when none is set or the record is unreadable."""
-    try:
-        recorded = json.loads(model_scope_path(db_path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    rule = recorded.get("only") if isinstance(recorded, dict) else None
-    return cast(ModelScopeRule, rule) if rule in MODEL_SCOPE_RULES else None
-
-
-def write_model_scope(rule: ModelScopeRule) -> None:
-    """Record ``rule``; it replaces any rule already set."""
-    if rule not in MODEL_SCOPE_RULES:
-        raise ValueError(f"unknown model rule {rule!r}; one of {MODEL_SCOPE_RULES}")
-    path = model_scope_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"only": rule}, indent=2), encoding="utf-8")
-    tmp.replace(path)
-
-
-def clear_model_scope() -> None:
-    """Remove the rule; delegation routes as it did without one."""
-    model_scope_path().unlink(missing_ok=True)
 
 
 def model_scope_text(rule: ModelScopeRule) -> str:
@@ -228,9 +203,9 @@ def model_scope_refusal(
 
 
 __all__: list[str] = [
-    "MODEL_SCOPE_FILE",
     "MODEL_SCOPE_REFUSAL_CODE",
     "MODEL_SCOPE_RULES",
+    "SCOPE_RECORD",
     "DelegationModelScopeRefusedError",
     "ModelScopeRule",
     "clear_model_scope",

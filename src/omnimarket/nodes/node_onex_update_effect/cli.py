@@ -4,19 +4,37 @@
 
 Amended 2026-12-08 (amendment 6, AC32): the installer's look. The installed
 version, one bar, one closing line and the docs address; the package changes
-and uv's own lines go to ~/.onex/install.log. What it does is unchanged.
+and uv's own lines go to ~/.onex/install.log.
+
+Amended 2026-12-24 (OMN-26620 AC228): the bar follows the real steps and names
+them with the time. Ctrl-C stops the update, and the installed onex stays; so does the
+end of the terminal, or of this program, unless nohup started it. While files arrive it
+says how much is here, how fast it comes and how long it still takes (AC231).
 """
 
 from __future__ import annotations
 
 import os
+import shutil
 import sys
+from collections.abc import Iterator
 
 import click
 from omnibase_core.errors.model_onex_error import ModelOnexError
 
 from omnimarket.handlers.cli_failure import fail, log_detail, say
-from omnimarket.models.onex_update import EnumOnexUpdateStatus, ModelOnexUpdateRequest
+from omnimarket.handlers.load_in_words import (
+    arrived,
+    size_of,
+    time_left,
+    time_of,
+)
+from omnimarket.handlers.model_add_stop_signals import stops_put_back
+from omnimarket.models.onex_update import (
+    EnumOnexUpdateStatus,
+    ModelOnexUpdateRequest,
+    ModelOnexUpdateStep,
+)
 from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update import (
     DOCS_URL,
     LOG_NAME,
@@ -25,9 +43,20 @@ from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update impor
 )
 from omnimarket.nodes.node_onex_update_effect.models.model_onex_update import (
     EnumOnexDashboardAfterUpdate,
+    ModelOnexUpdatePlan,
 )
 
 _BAR_WIDTH = 30
+#: Beside the numbers of a load the bar is shorter in a narrow terminal: the longest of them,
+#: "183 of 183 MB  ·  4.1 MB/s  ·  about 19 minutes left", fits into 80 columns.
+_BAR_LEAST = 10
+_NUMBERS_WIDTH = 52
+#: The percentage, the blanks around it, and the last column, which stays empty.
+_LABEL_WIDTH = 7
+
+
+def _columns() -> int:
+    return shutil.get_terminal_size().columns
 
 
 def _term_is_dumb() -> bool:
@@ -42,11 +71,41 @@ def _a_person_is_there() -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
+def _to_load(plan: ModelOnexUpdatePlan) -> str:
+    """How much an update loads, and how long that takes where an earlier load has shown it.
+    Empty where uv chooses the files."""
+    if plan.exact is None:
+        return ""
+    rest = plan.exact.size - plan.here
+    if rest <= 0:
+        return say("update_all_here")
+    said = say("update_size", size=size_of(rest))
+    if plan.takes is not None:
+        said += ", " + say("update_takes", time=time_of(plan.takes))
+    return f"{said}."
+
+
+def _beside(step: ModelOnexUpdateStep) -> Iterator[str]:
+    """What can stand beside the bar, the longest first."""
+    if step.everything:
+        known = [arrived(step)]
+        if step.speed == 0:
+            known.append(say("update_still_short"))
+        elif step.speed is not None:
+            known.append(say("update_speed", size=size_of(step.speed)))
+            if step.left is not None:
+                known.append(time_left(step.left))
+        for count in range(len(known), 0, -1):
+            yield "  ·  ".join(known[:count])
+    else:
+        yield step.line
+
+
 class ProgressBar:
     """The installer's bar: redrawn in place in a terminal, printed once at 100%
     anywhere else, and never moving backwards."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, numbers: bool = False) -> None:
         self._live = (
             sys.stdout.isatty() and not os.environ.get("CI") and not _term_is_dumb()
         )
@@ -56,23 +115,44 @@ class ProgressBar:
             ("■", "■" if self._colour else "･") if "utf" in encoding else ("#", "-")
         )
         self._shown = -1
+        self._waits = False
+        self._width = _BAR_WIDTH
+        if numbers:
+            room = _columns() - _NUMBERS_WIDTH - _LABEL_WIDTH
+            self._width = min(_BAR_WIDTH, max(_BAR_LEAST, room))
 
     def __call__(self, percent: int) -> None:
-        if percent <= self._shown:
-            return
+        """A percentage by itself, which only grows."""
+        if percent > self._shown:
+            self._draw(percent)
+
+    def show(self, step: ModelOnexUpdateStep) -> None:
+        """What an update does right now and for how long (OMN-26620 AC228)."""
+        if step.note:  # above the bar, which is drawn again below it
+            click.echo(f"\r\x1b[K{step.note}" if self._live else step.note)
+        if not self._live and step.doing == say("update_step_waiting"):
+            if not self._waits:  # once: without a terminal no bar shows it
+                click.echo(f"{step.doing}.")
+            self._waits = True
+        # One line, or the next one would not be drawn over it.
+        room = _columns() - self._width - _LABEL_WIDTH
+        beside = next((x for x in _beside(step) if len(x) <= room), step.time)
+        self._draw(max(self._shown, step.percent), f" {beside}\x1b[K")
+
+    def _draw(self, percent: int, beside: str = "") -> None:
         self._shown = percent
         if not self._live:
             return
-        filled = percent * _BAR_WIDTH // 100
+        filled = percent * self._width // 100
         done = self._full * filled
-        rest = self._empty * (_BAR_WIDTH - filled)
+        rest = self._empty * (self._width - filled)
         if self._colour:
             done = click.style(done, fg=(96, 165, 250))
             rest = click.style(rest, fg="bright_black")
             label = click.style(f"{percent:3d}%", fg=(96, 165, 250))
         else:
             label = f"{percent:3d}%"
-        click.echo(f"\r{done}{rest} {label}", nl=False)
+        click.echo(f"\r{done}{rest} {label}{beside}", nl=False)
 
     def end(self, *, finished: bool) -> None:
         if self._live:
@@ -105,6 +185,7 @@ def update_command(
         if plan.status is EnumOnexUpdateStatus.CURRENT:
             click.echo(f"Version {plan.installed} already installed")
             if not check:
+                handler.remove_leftovers(loaded=target is None)
                 _repair_delegation(handler)
             return
         click.echo(f"Installed version: onex {plan.installed}.")
@@ -112,12 +193,18 @@ def update_command(
             click.echo(
                 f"onex {plan.installed} is newer than {plan.target}; nothing was changed."
             )
+            if not check:
+                handler.remove_leftovers(loaded=target is None)
             return
         if check:
             click.echo(f"Latest version:    onex {plan.target}.")
             click.echo("")
             click.echo("Run onex update to update.")
             return
+        if first := handler.comes_first():
+            click.echo(say("update_other_first", path=first, own=handler.launcher))
+        if to_load := _to_load(plan):
+            click.echo(to_load)
         click.echo("")
         if (
             not yes
@@ -134,9 +221,14 @@ def update_command(
     except ModelOnexError as error:
         fail("cli_failed_try_doctor", command="onex update", detail=error.message)
     click.echo(f"Updating onex to version: {plan.target}")
-    bar = ProgressBar()
+    bar = ProgressBar(numbers=plan.exact is not None)
     try:
-        result = handler.apply(request, plan, progress=bar)
+        with stops_put_back():
+            result = handler.apply(request, plan, progress=bar.show)
+    except KeyboardInterrupt:
+        bar.end(finished=False)
+        click.echo(handler.stopped(plan), err=True)
+        raise SystemExit(130) from None
     except OnexUpdateRefusedError as error:
         bar.end(finished=False)
         log_detail("onex update", error.detail)
