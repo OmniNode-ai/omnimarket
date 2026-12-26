@@ -52,7 +52,7 @@ sleep call:
   family: O
 budget constant:
   path: src/omnimarket/nodes/node_planted_effect/handler_planted.py
-  text: "REPLY_BYTES_LIMIT = 4096\n"
+  text: "OUTPUT_ITEMS_BOUND = 12\n"
   family: B
 first-party repository url:
   path: src/omnimarket/nodes/node_planted_effect/handler_planted.py
