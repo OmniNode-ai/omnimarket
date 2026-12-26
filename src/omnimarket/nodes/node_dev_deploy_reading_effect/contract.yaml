@@ -39,6 +39,13 @@ in_process_handlers:
       module: "omnimarket.nodes.node_dev_deploy_reading_effect.handlers.handler_dev_deploy_merge_probe"
       class: "HandlerDevDeployMergeProbe"
 
+lab_proof_surface:
+  runs_by: command
+  reason: "A systemd user timer on a lab host runs this node's read verb; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, and one probe run there against the dev runtime, which writes no row"
+    host_classes: [lab]
+
 # HandlerDevDeployReadingRun takes the overlay, fact source, appender, clock and host as constructor
 # parameters, so the node runs through its own CLI, not handler_routing.
 
@@ -104,6 +111,9 @@ schedule:
 overlay:
   node: node_dev_deploy_reading_effect
   roots_env: ONEX_SKILL_OVERLAY_ROOTS
+  # The folder of the host's kept copies of the settings store's records. A process that declares no settings store takes
+  # the reading's settings from its copy there, within the copy's stale_after_s in the host's keep list (OMN-28342).
+  store_snapshot_root: ~/.local/state/onex/overlay-store
 
 metadata:
   ticket: OMN-22958
