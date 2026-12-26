@@ -18,8 +18,8 @@ from typing import Any
 
 import yaml
 
+from omnimarket.handlers.routing import byok_provider_backends as byok
 from omnimarket.handlers.routing.byok_model_discovery import get_models_json
-from omnimarket.handlers.routing.byok_provider_backends import load_byok_plan_catalog
 from omnimarket.nodes.node_provider_model_catalogue_effect.models.model_provider_model_catalogue import (
     ModelProviderModelCatalogueRequest,
     ModelProviderModelCatalogueResult,
@@ -63,11 +63,11 @@ def find_unlisted_models(
         if model not in ids:
             missing[backend_id] = model
     # The loader, not the file: the defaults sit in the model overlay (OMN-20555).
-    for row in load_byok_plan_catalog().values():
-        if row.provider == "openrouter":
-            for model in row.default_models:
-                if model not in ids:
-                    missing[f"{row.backend_id}:default:{model}"] = model
+    for plan in byok.byok_provider_plans("openrouter"):
+        row = byok.load_byok_plan_catalog()["openrouter", plan]
+        for model in row.default_models:
+            if model not in ids:
+                missing[f"{row.backend_id}:default:{model}"] = model
     return missing
 
 
