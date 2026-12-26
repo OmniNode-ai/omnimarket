@@ -100,6 +100,9 @@ class ChannelFromSlackApi:
             )
         return ModelAlarmSendReceipt(delivered=True, message_ref=stamp)
 
+    def exists(self, message_ts: str) -> bool | None:
+        return self._api.exists(message_ts)
+
 
 class CommandFiveWhysStarter:
     """Writes the brief beside the delivery state and runs the overlay's argv, without a shell."""

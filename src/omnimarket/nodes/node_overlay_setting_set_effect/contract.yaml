@@ -845,16 +845,6 @@ settable_settings:
     key: lab_parity
     path: lab_parity
     document_model: "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteSettableOverlay"
-  # OMN-21947: the work-ledger parity receipt writer's database login (host, database, db_user and the secret store reference of
-  # the password). The record holds the reference only, never the password. The writer's required keys have no default, so the value
-  # is the whole document, and the first set creates the record.
-  - overlay_id: node_work_ledger_parity_receipt_dsn
-    loader_asserted: false
-    key: login
-    path: login
-    document_model: "omnimarket.nodes.node_work_ledger_parity_receipt_effect.models.model_parity_receipt:ModelParityReceiptDsnDocument"
-    first_document: {}
-    whole_document: true
   # OMN-28366: the database standby alarm's login and limits. The record holds the password's secret NAME, never the secret.
   # Its required keys have no default, so the first set writes the whole document; a limit is then set alone by its own key.
   - overlay_id: node_lab_alarm_db_standby

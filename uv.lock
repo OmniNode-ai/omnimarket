@@ -10,8 +10,8 @@ resolution-markers = [
 
 [manifest]
 overrides = [
-    { name = "omnibase-core", git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261221092308-c0b38edbe005" },
-    { name = "omnibase-infra", git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261224212633-f9ad345e92bd" },
+    { name = "omnibase-core", git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261225082526-7225d4e68f40" },
+    { name = "omnibase-infra", git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261226090758-3fa514d844e8" },
     { name = "omnibase-spi", git = "https://github.com/OmniNode-ai/omnibase_spi.git?tag=dev-20261108170744-52946639a23a" },
     { name = "websockets", specifier = ">=17.4" },
 ]
@@ -3063,8 +3063,8 @@ wheels = [
 
 [[package]]
 name = "omnibase-core"
-version = "0.47.97.dev1+gc0b38edb"
-source = { git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261221092308-c0b38edbe005#c0b38edbe005433ded0e31522e18d9cb3d87f278" }
+version = "0.47.100"
+source = { git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261225082526-7225d4e68f40#7225d4e68f40bee5479da77262ebd25b6e1f7372" }
 dependencies = [
     { name = "blake3" },
     { name = "click" },
@@ -3085,8 +3085,8 @@ dependencies = [
 
 [[package]]
 name = "omnibase-infra"
-version = "0.38.111"
-source = { git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261224212633-f9ad345e92bd#f9ad345e92bd0d1d1352f77913b3d8efce53aa6b" }
+version = "0.38.112"
+source = { git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261226090758-3fa514d844e8#3fa514d844e807724f5a904dbb4d126956015fb2" }
 dependencies = [
     { name = "a2a-sdk" },
     { name = "aiofiles" },
@@ -3152,7 +3152,7 @@ dependencies = [
 
 [[package]]
 name = "omnimarket"
-version = "0.4.363"
+version = "0.4.365"
 source = { editable = "." }
 dependencies = [
     { name = "aiokafka" },
@@ -3237,10 +3237,10 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.27.0" },
     { name = "jsonschema", specifier = ">=4.18.0" },
     { name = "mcp", specifier = ">=2.3.0,<3" },
-    { name = "omnibase-core", git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261221092308-c0b38edbe005" },
-    { name = "omnibase-infra", git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261224212633-f9ad345e92bd" },
+    { name = "omnibase-core", git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261225082526-7225d4e68f40" },
+    { name = "omnibase-infra", git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261226090758-3fa514d844e8" },
     { name = "omnibase-spi", git = "https://github.com/OmniNode-ai/omnibase_spi.git?tag=dev-20261108170744-52946639a23a" },
-    { name = "omninode-memory", git = "https://github.com/OmniNode-ai/omnimemory.git?tag=dev-20261224163734-2226417de017" },
+    { name = "omninode-memory", git = "https://github.com/OmniNode-ai/omnimemory.git?tag=dev-20261226030449-f8d86809fb51" },
     { name = "packaging", specifier = ">=24.0" },
     { name = "pixeltable-pgserver", specifier = ">=0.4.0" },
     { name = "psutil", specifier = ">=7.2.1" },
@@ -3282,8 +3282,8 @@ parity = [{ name = "mutmut", specifier = ">=3.3,<4" }]
 
 [[package]]
 name = "omninode-memory"
-version = "0.18.23"
-source = { git = "https://github.com/OmniNode-ai/omnimemory.git?tag=dev-20261224163734-2226417de017#2226417de017002c0dde5f2b14d631bade503398" }
+version = "0.18.24"
+source = { git = "https://github.com/OmniNode-ai/omnimemory.git?tag=dev-20261226030449-f8d86809fb51#f8d86809fb51a65c4d44628b105217d9f3cead7a" }
 dependencies = [
     { name = "aiohttp" },
     { name = "alembic" },

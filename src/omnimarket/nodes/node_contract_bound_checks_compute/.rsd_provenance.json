@@ -1,0 +1,18 @@
+{
+  "files_sha256": {
+    "__init__.py": "sha256:1cfe3dae3db0154a20a5c84f916e4eecebcd7db27b3eb2cd139b56f3b9b77b78",
+    "contract.yaml": "sha256:86d9006cf16db51243e5e70217de4b13aa4386c6db0008d2ae57d2bf93ab8cf9",
+    "handlers/__init__.py": "sha256:d33e334558d37b9777a4709e72393c740c5f2a62534d2a5e20ffd8af810c3a99",
+    "handlers/handler_contract_bound_checks_compute.py": "sha256:4a47b8d75d53aee91ffc7dbf21c15c58855e965821474376a18828934fa92e22",
+    "metadata.yaml": "sha256:526b14a46abea280bb8c46ae3630f9a92fa9f9586c75456386c5f0cbcbe6c7a5",
+    "models/__init__.py": "sha256:fdc6432ff714c8de3ddccd76ab337600365b8721041666fec9a5d4e9e3c32850",
+    "models/model_contract_bound_checks_compute.py": "sha256:0d0a7421530a7c8b3db3fa67ffd4c2f3b79bc613092e452149f44b7633a8ef8b",
+    "tests/__init__.py": "sha256:2db6d1da1d25aa7ffb2f0f0b6bc74f24af69ee51ad21b9dabb2e35047db00ccd",
+    "tests/test_handler_contract_bound_checks_compute.py": "sha256:986e23cf7aba943b842bec2c48e63b6d94e2b1af5b4de1d042d1f195d9cd036f"
+  },
+  "generated_by": "rsd_delegation",
+  "node_name": "ContractBoundChecksCompute",
+  "producer_node": "node_hybrid_codegen_orchestrator",
+  "receipt_schema": "rsd_provenance_stamp.v1",
+  "run_id": "55d53d22-a1e8-4d87-91a0-0010eaeb324c"
+}
