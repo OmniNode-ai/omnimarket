@@ -347,7 +347,8 @@ class ProtocolSprintCloserSources(Protocol):
         self, plan: ModelSprintCloserPlan, ticket_id: str
     ) -> ModelTicketOutcome: ...
 
-    def publish_readings_owed(self, owed: ModelReadingsOwedList) -> None: ...
+    def publish_readings_owed(self, owed: ModelReadingsOwedList) -> None:
+        """Put one finished run's list of owed readings on the bus; raise when it cannot."""
 
 
 NODE_ID = "node_linear_ticket_write_effect"
