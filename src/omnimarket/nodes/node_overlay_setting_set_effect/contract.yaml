@@ -958,6 +958,15 @@ settable_settings:
     path: units
     document_model: "omnimarket.nodes.node_unit_tree_install_effect.overlay:ModelUnitTreeInstallOverlay"
     first_document: {omni_root_env: OMNIBASE_PATH, units: []}
+  # OMN-27515: how many hours the plugin tree installer keeps a branch install that clashes with main while its pull request is
+  # open. It has no default in the repository: with no record the installer reads no limit. A first set creates the record. A
+  # declared setting holds no secret: a number of hours.
+  - overlay_id: node_plugin_tree_install_effect
+    loader_asserted: false
+    key: branch_hold_hours
+    path: branch_hold_hours
+    document_model: "omnimarket.models.overlay_documents.model_plugin_tree_install_overlay:ModelPluginTreeInstallOverlay"
+    first_document: {}
   # OMN-27121: the host retention node's declared hosts (age classes, runner groups, uv cache rules, cold store). The node reads this
   # document from the store when the process declares one, so a rule set here (a free-disk rule for a cache the file does not
   # cover) is the next pass's rule with no deploy and no merge. The hosts list has required keys with no default, so the value is
