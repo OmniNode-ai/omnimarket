@@ -379,6 +379,7 @@ def evaluate_repo_evidence(
     read_repo_contract: RepoContractReader,
     read_repo_check_runs: RepoEvidenceCheckRunsReader,
     read_change_merged: ChangeMergeReader | None = None,
+    ticket_read_detail: str = "",
 ) -> ModelRepoEvidenceVerdict:
     """Decide a ticket from the product repositories its PRs merged into.
 
@@ -402,6 +403,10 @@ def evaluate_repo_evidence(
        A ``delivered_by`` entry binds its criterion (OMN-26934) but proves
        nothing, so the ticket is REFUSED while any change an engaged contract
        names is not merged, unreadable, or ``read_change_merged`` is absent.
+
+    ``ticket_read_detail`` is why the ticket could not be read (OMN-28325).
+    When set, step 5 REFUSES with a typed read fault instead of judging the
+    empty description; steps 1 to 4 need no description and refuse as before.
     """
     resolved = resolve_repo_contracts(
         ticket_id,
@@ -466,6 +471,17 @@ def evaluate_repo_evidence(
             )
 
     context = ", ".join(sources)
+    if ticket_read_detail:
+        return ModelRepoEvidenceVerdict(
+            outcome=EnumRepoEvidenceOutcome.REFUSED,
+            unresolved_cause=EnumDodVerifyUnresolvedCause.TICKET_UNAVAILABLE,
+            detail=(
+                f"{context}: ticket unreadable: "
+                f"{_diagnostic_text(ticket_read_detail)}; its requirements were "
+                "not read, so nothing was decided about them. Read the ticket "
+                "again."
+            ),
+        )
     criteria = acceptance_criteria_items(ticket_description)
     if not criteria:
         return ModelRepoEvidenceVerdict(
@@ -924,6 +940,7 @@ class DurableEvidenceGate:
         merged_prs: tuple[ModelTicketMergedPr, ...] = (),
         ticket_description: str = "",
         verdict_criteria_revision: str | None = None,
+        ticket_read_detail: str = "",
     ) -> ModelDurableEvidenceGateResult:
         """Run the durable-evidence checks, then re-check the verdict's criteria revision.
 
@@ -943,6 +960,7 @@ class DurableEvidenceGate:
             ticket_labels=ticket_labels,
             merged_prs=merged_prs,
             ticket_description=ticket_description,
+            ticket_read_detail=ticket_read_detail,
         )
 
         if verdict_criteria_revision is None:
@@ -991,6 +1009,7 @@ class DurableEvidenceGate:
         ticket_labels: frozenset[str] = frozenset(),
         merged_prs: tuple[ModelTicketMergedPr, ...] = (),
         ticket_description: str = "",
+        ticket_read_detail: str = "",
     ) -> ModelDurableEvidenceGateResult:
         """Decide a ticket on its product-repository contract, or refuse it.
 
@@ -1016,6 +1035,7 @@ class DurableEvidenceGate:
             read_repo_contract=self._read_repo_contract,
             read_repo_check_runs=self._read_repo_check_runs,
             read_change_merged=self._read_change_merged,
+            ticket_read_detail=ticket_read_detail,
         )
         if repo_verdict.outcome is EnumRepoEvidenceOutcome.NOT_ENGAGED:
             repo_verdict = ModelRepoEvidenceVerdict(
@@ -1096,6 +1116,10 @@ class DurableEvidenceGate:
             is EnumDodVerifyUnresolvedCause.CHECK_RUN_READ_FAILED
         ):
             message = f"CHECK_RUN_READ_FAILED: {verdict.detail} Closure stays blocked."
+        elif (
+            verdict.unresolved_cause is EnumDodVerifyUnresolvedCause.TICKET_UNAVAILABLE
+        ):
+            message = f"TICKET_UNAVAILABLE: {verdict.detail} Closure stays blocked."
         checks.append(
             ModelDurableEvidenceCheckResult(
                 check=EnumDurableEvidenceCheck.CONTRACT_ON_OCC_MAIN,

@@ -20,11 +20,13 @@ import os
 import threading
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
+from functools import partial
 from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
 
 import yaml
+from pydantic import BaseModel
 
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     declared_store_from_inputs,
@@ -116,33 +118,53 @@ def _store_snapshot_root() -> str:
     return str(yaml.safe_load(text)["sprint_closer"]["store_snapshot_root"])
 
 
+def read_stored[ModelT: BaseModel](
+    overlay_id: str,
+    model: type[ModelT],
+    from_store: Callable[..., ModelT],
+    store: ProtocolOverlayStore | None = None,
+    *,
+    now: datetime | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> ModelT | None:
+    """One stored record of the closer, or None when it cannot be read.
+
+    The store handed in, else the one the process declares, is the only source when there is one: a store that does
+    not answer or holds no record is unread. With no store, the host's copy, refreshed within its keep-list bound.
+    ``from_store`` is the caller's ``load_store_setting``, bound to the record it reads, so each record's name stands
+    at its reader.
+    """
+    try:
+        chosen = store
+        if chosen is None:
+            chosen = declared_store_from_inputs(overlay_id, environ)
+        if chosen is not None:
+            return from_store(store=chosen)
+        return read_fresh_snapshot_overlay(
+            overlay_id,
+            model,
+            _store_snapshot_root(),
+            now=datetime.now(UTC) if now is None else now,
+        )
+    except (NodeOverlayError, StoreSnapshotUnusableError):
+        return None
+
+
 def read_exclusions(
     store: ProtocolOverlayStore | None,
     *,
     now: datetime | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> tuple[str, ...] | None:
-    """The exclusion list, or None when it cannot be read.
-
-    The store handed in, else the one the process declares, is the only source when there is one: a store that does
-    not answer or holds no record is unread. With no store, the host's copy, refreshed within its keep-list bound.
-    """
-    try:
-        chosen = store
-        if chosen is None:
-            chosen = declared_store_from_inputs(EXCLUSION_SETTING_ID, environ)
-        if chosen is not None:
-            return load_store_setting(
-                EXCLUSION_SETTING_ID, ModelSprintCloserExclusions, store=chosen
-            ).excluded_ticket_ids
-        held = read_fresh_snapshot_overlay(
-            EXCLUSION_SETTING_ID,
-            ModelSprintCloserExclusions,
-            _store_snapshot_root(),
-            now=datetime.now(UTC) if now is None else now,
-        )
-    except (NodeOverlayError, StoreSnapshotUnusableError):
-        return None
+    """The exclusion list, or None when it cannot be read (:func:`read_stored`)."""
+    held = read_stored(
+        EXCLUSION_SETTING_ID,
+        ModelSprintCloserExclusions,
+        partial(load_store_setting, EXCLUSION_SETTING_ID, ModelSprintCloserExclusions),
+        store,
+        now=now,
+        environ=environ,
+    )
     return None if held is None else held.excluded_ticket_ids
 
 
@@ -186,6 +208,7 @@ class ProtocolCloseoutDecision(Protocol):
         criteria: tuple[str, ...],
         watcher: Mapping[str, object] | None,
         dod_state: Mapping[str, object] | None,
+        answered: tuple[str, ...] = (),
     ) -> ModelCloseoutRuling: ...
 
     def record(
@@ -209,7 +232,7 @@ class CloseoutDecision:
     ) -> None:
         self._node = node
         self._verifier_receipt = verifier_receipt
-        self._home_root = home_root
+        self.home_root = home_root
         self._overlay = overlay
         self.verdicts = verdicts
         self._receipts = receipts
@@ -232,10 +255,14 @@ class CloseoutDecision:
         criteria: tuple[str, ...],
         watcher: Mapping[str, object] | None,
         dod_state: Mapping[str, object] | None,
+        answered: tuple[str, ...] = (),
     ) -> ModelCloseoutRuling:
-        """May the ticket close? A failure to reach an answer is a hold that names itself."""
+        """May the ticket close? A failure to reach an answer is a hold that names itself.
+
+        ``answered`` names the requirements a lab reading answers; the node counts them beside those a check binds.
+        """
         try:
-            return self._ask(ticket_id, read, criteria, watcher, dod_state)
+            return self._ask(ticket_id, read, criteria, watcher, dod_state, answered)
         except Exception as exc:
             return ModelCloseoutRuling(
                 may_close=False,
@@ -247,9 +274,9 @@ class CloseoutDecision:
         unread = [
             r.name
             for r in self._overlay.pr_repositories
-            if not clone_path(self._home_root, r).is_dir()
+            if not clone_path(self.home_root, r).is_dir()
         ]
-        reader = GitCloneMergeReader(self._home_root, self._overlay)
+        reader = GitCloneMergeReader(self.home_root, self._overlay)
         found = reader.merge(ticket_id)
         return found, [*unread, *reader.unread_repositories]
 
@@ -260,6 +287,7 @@ class CloseoutDecision:
         criteria: tuple[str, ...],
         watcher: Mapping[str, object] | None,
         dod_state: Mapping[str, object] | None,
+        answered: tuple[str, ...],
     ) -> ModelCloseoutRuling:
         unread: list[str] = []
         stored_read = True
@@ -328,7 +356,7 @@ class CloseoutDecision:
                     reading,
                 )
 
-        subjects = GitCloneMergeSubjects(self._home_root, self._overlay).subjects()
+        subjects = GitCloneMergeSubjects(self.home_root, self._overlay).subjects()
         excluded = read_exclusions(self.settings_store)
         guard_facts = (
             None
@@ -352,7 +380,9 @@ class CloseoutDecision:
             if counts is None
             else counts.behavior_proving_count,
             criteria=list(criteria),
-            bound_criteria=[] if reading is None else list(reading.bound_criteria),
+            bound_criteria=[]
+            if reading is None
+            else sorted({*reading.bound_criteria, *answered}),
             # The node's request refuses None here: an unread merge state is sent as not merged, which holds, and
             # ``unread`` names it.
             all_prs_merged=bool(all_merged),

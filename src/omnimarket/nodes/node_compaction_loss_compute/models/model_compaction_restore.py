@@ -53,6 +53,13 @@ class ModelCompactionRestoreRequest(_Frozen):
     compact_records: tuple[dict[str, JsonValue], ...] | None = None
     previous_restore_injected_text: str | None = None
     restored: ModelCompactionRestoredEvent | None = None
+    # Added by the hook emit path to every journalled payload; the measure reads none.
+    correlation_id: str | None = None
+    causation_id: str | None = None
+    emitted_at: str | None = None
+    entity_id: str | None = None
+    schema_version: str | None = None
+    hook_fired_at: str | None = None
 
 
 class ModelCompactionRestoreMeasured(_Frozen):

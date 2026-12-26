@@ -22,6 +22,9 @@ import yaml
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
+from omnimarket.nodes.node_closer_run_verdict_compute.handlers.handler_closer_run_verdict import (
+    CloserRunVerdict,
+)
 from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
     LinearIssue,
@@ -39,6 +42,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models import (
     ModelSprintCloserPlan,
     ModelSprintCloserRunResult,
 )
+from tests.nodes.node_sprint_closer_effect.listed_seam import listed
 
 pytestmark = pytest.mark.unit
 
@@ -52,9 +56,6 @@ IDS = [f"OMN-{n}" for n in range(1, 7)]
 
 
 class FakeLinear:
-    def open_issue_ids(self, project_id: str) -> list[str]:
-        return list(IDS)
-
     def read_issue(self, ticket_id: str) -> LinearIssue:
         return LinearIssue(
             identifier=ticket_id,
@@ -112,6 +113,7 @@ def _sources(
 
     return LiveSprintCloserSources(
         linear=cast(Any, FakeLinear()),
+        read_list=listed(IDS),
         dod=cast(Any, dod),
         read_order=TicketReadOrder(state_dir),
         batch_width=width,
@@ -121,7 +123,6 @@ def _sources(
 
 def _plan(**kw: object) -> str:
     base: dict[str, object] = {
-        "project_id": "p",
         "owner_assignees": ("Owner",),
         "actor": "test (none)",
         "retry_initial_seconds": 1,
@@ -143,13 +144,13 @@ async def env() -> AsyncIterator[WorkflowEnvironment]:
 async def _run(
     env: WorkflowEnvironment, sources: LiveSprintCloserSources, plan: str
 ) -> ModelSprintCloserRunResult:
-    acts = SprintCloserActivities(sources)
+    acts = SprintCloserActivities(sources, CloserRunVerdict())
     with ThreadPoolExecutor(max_workers=8) as pool:
         async with Worker(
             env.client,
             task_queue=QUEUE,
             workflows=[SprintCloserWorkflow],
-            activities=[acts.list_tickets, acts.run_ticket],
+            activities=[acts.list_tickets, acts.run_ticket, acts.run_verdict],
             activity_executor=pool,
         ):
             raw = await env.client.execute_workflow(

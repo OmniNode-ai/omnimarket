@@ -43,6 +43,11 @@
       "text": "Your account, look and notifications."
     },
     {
+      "name": "/privacy",
+      "hint": "what leaves this computer",
+      "text": "See what leaves this computer, and keep it all here."
+    },
+    {
       "name": "/theme",
       "hint": "pick a colour theme",
       "text": "Pick a colour theme with a live preview."
@@ -71,6 +76,11 @@
       "name": "/help",
       "hint": "keys and how commands work",
       "text": "Show keys and how commands work."
+    },
+    {
+      "name": "/feedback",
+      "hint": "report a problem or an idea",
+      "text": "Report a problem or an idea on GitHub."
     },
     {
       "name": "/quit",
@@ -153,6 +163,10 @@
         {
           "key": "alt+↑↓",
           "does": "move between answers"
+        },
+        {
+          "key": "ctrl+y",
+          "does": "copy the newest answer"
         },
         {
           "key": "c",
@@ -255,7 +269,7 @@
         },
         {
           "key": "enter",
-          "does": "open the task"
+          "does": "flip the switch, or open a link"
         },
         {
           "key": "pgdn",
@@ -275,28 +289,16 @@
           "does": "open the dashboard in a browser"
         },
         {
+          "key": "c",
+          "does": "open the cloud dashboard"
+        },
+        {
           "key": "s",
           "does": "start or stop the dashboard"
         },
         {
           "key": "r",
-          "does": "refresh the figures"
-        },
-        {
-          "key": "pgdn",
-          "does": "scroll down"
-        },
-        {
-          "key": "pgup",
-          "does": "scroll up"
-        },
-        {
-          "key": "home",
-          "does": "top of the page"
-        },
-        {
-          "key": "end",
-          "does": "bottom of the page"
+          "does": "read its state again"
         }
       ]
     },
@@ -339,6 +341,23 @@
         {
           "key": "enter",
           "does": "press the button"
+        }
+      ]
+    },
+    {
+      "title": "What leaves this computer",
+      "rows": [
+        {
+          "key": "enter",
+          "does": "press the button"
+        },
+        {
+          "key": "pgdn",
+          "does": "scroll down"
+        },
+        {
+          "key": "pgup",
+          "does": "scroll up"
         }
       ]
     },

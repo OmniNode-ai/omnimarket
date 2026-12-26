@@ -172,7 +172,6 @@ def run_closer(
     )
     plan = ModelSprintCloserPlan.model_validate(
         {
-            "project_id": "p",
             "owner_assignees": (OWNER,),
             "actor": "test (none)",
             "dry_run": False,

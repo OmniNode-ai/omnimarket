@@ -17,7 +17,9 @@ from omnimarket.projection.handler_shim import (
     INJECTED_OFFSET_KEY,
     INJECTED_PARTITION_KEY,
     INJECTED_TOPIC_KEY,
+    RUNTIME_INJECTED_KEYS,
 )
+from omnimarket.topic_namespace import strip_topic_namespace
 
 # The runtime-injected key that carries a delivery's dedup identity, beside the topic,
 # partition and offset. handler_shim does not name it because the producer does not
@@ -100,6 +102,17 @@ class ModelProjectionRequest(BaseModel):
             }
         )
 
+    def record_payload(self) -> dict[str, object]:
+        """The record alone: the payload without any key the runtime injects.
+
+        What a handler builds an ``extra="forbid"`` event model from.
+        """
+        return {
+            key: value
+            for key, value in self.payload.items()
+            if key not in RUNTIME_INJECTED_KEYS
+        }
+
     def require_delivery_context(self) -> Self:
         """Return this request, or refuse naming the delivery keys it lacks.
 
@@ -124,6 +137,23 @@ class ModelProjectionRequest(BaseModel):
     def topic_or(self, default: str) -> str:
         """The delivery's topic, else ``default`` when the runtime named none."""
         return default if self.topic is None else self.topic
+
+    def identified_message_meta(self) -> MessageMeta:
+        """``message_meta`` with the record's identity, for a writer that counts it once.
+
+        A caller-supplied identity wins. Otherwise it is the one the consume loop
+        derives from topic, partition and offset, and only when the delivery carried
+        all three: an absent coordinate is never read as 0. With neither, the identity
+        stays empty and the writer refuses the record.
+        """
+        from omnimarket.projection.runner import deterministic_correlation_id
+
+        meta = self.message_meta()
+        if not meta.fallback_id and self.topic is not None and self.has_coordinates:
+            meta.fallback_id = deterministic_correlation_id(
+                strip_topic_namespace(self.topic), self.partition, self.offset
+            )
+        return meta
 
     def message_meta(self, topic: str = "") -> MessageMeta:
         """The dedup coordinates a runner's ``project_event`` takes."""

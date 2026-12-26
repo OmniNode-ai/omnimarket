@@ -25,7 +25,8 @@
  },
  {
   "line": "a workflow-file test in omnibase_infra run with `uv run pytest tests/ci -k hostile_review_agent_accept -v -rs` fails when the step holds more than a node call or the Enforce step run text differs from the default branch",
-  "repository": "omnibase_infra"
+  "repository": "omnibase_infra",
+  "words_in_front": true
  },
  {
   "line": "uv run pytest tests -q -k ctx_ledger_dedupe in omnimarket, failing with the copy path restored",

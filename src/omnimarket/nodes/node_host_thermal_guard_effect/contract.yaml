@@ -7,15 +7,29 @@ node_type: effect
 node_version: {major: 1, minor: 0, patch: 0}
 
 description: >
-  Holds a hot lab host out of placement and releases it when it has cooled (OMN-24562). One run reads the host's CPU package and
-  GPU temperatures once. Above the overlay's hold threshold it writes the host's declared hold file, which lab placement reads from
-  the host and names in its refusal as a thermal hold, and queues one ledger HOLD row; below the overlay's lower release threshold,
+  Holds a hot lab host and releases it when it has cooled (OMN-24562). One run reads the host's CPU package and
+  GPU temperatures once. Above the overlay's hold threshold it writes the host's declared hold file and queues one ledger HOLD
+  row (lab placement judges the CPU bar itself and does not read the hold file); below the overlay's lower release threshold,
   once the minimum hold time has passed, it removes the file and queues one RELEASE row (a reading between the two changes
-  nothing, so a host that oscillates around the hold threshold is held once). Above the overlay's stop threshold it also cuts the
-  remote lanes' own scopes and tagged processes, as the guard it replaces did. It never changes the mode of any folder. A row leaves
+  nothing, so a host that oscillates around the hold threshold is held once). Above the overlay's stop threshold it acts on the
+  part that is hot: a hot processor cuts the remote lanes' own scopes and tagged processes, a hot graphics card cuts only those
+  that hold that card. It also raises the host_thermal alarm through node_lab_alarm_deliver_effect and clears it when the hold
+  is released. It never changes the mode of any folder. A row leaves
   the queue only when the declared ledger bus append command reports it accepted; one that was not delivered stays queued, the run
   is not ok, and the next run sends it again under the same request id. A host that cannot be read, a hold file or episode file
   that cannot be read are typed errors that change nothing and never read as a release. Every setting is the overlay's.
+
+# Where the lab can see this node run.
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "The onex-host-thermal-guard timer of a lab host runs the node's own tick module every 60 s; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then a tick of the installed unit read from its last-run record"
+    host_classes: [lab]
+
+config:
+  # How long one graphics card query may take before the card's processes read as unreadable.
+  card_query_timeout_s: 10
 
 descriptor:
   node_archetype: effect
@@ -26,6 +40,7 @@ descriptor:
     - replaces the node's own episode file
     - stops the lane scopes and tagged lane processes above the stop threshold
     - appends ledger rows through the declared bus append command
+    - posts and clears the host_thermal alarm through the lab alarm delivery
   runtime_profiles:
     - effects
 

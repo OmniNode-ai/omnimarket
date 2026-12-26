@@ -1156,6 +1156,20 @@ jobs:
       # suite, because a contract.yaml change has no import edge to the test.
       # Shrink-only exception lists. SYNC with pre-commit hook
       # 'node-auto-wiring-in-process' and the release workflows.
+      # OMN-20785: the CI twin of the validate-review-rules pre-commit hook, run
+      # through the hook itself so the two cannot diverge. The existence test is
+      # separate because pre-commit skips a path that is not there.
+      - name: Standing review rules file (OMN-20785)
+        run: |
+          set -euo pipefail
+          rules=.onex/review/standing_rules.yaml
+          if [ ! -f "$rules" ]; then
+            echo "::error::$rules is absent; the hostile reviewer does not run without it"
+            exit 1
+          fi
+          uv run pre-commit run validate-review-rules --files "$rules"
+      - name: Standing review rules wiring (OMN-20785)
+        run: uv run --frozen pytest tests/ci/test_hostile_reviewer_standing_rules_omn20785.py -q -n 0 -p no:randomly --no-cov
       - name: Host declaration regressions (OMN-21908)
         run: uv run --frozen pytest tests/unit/nodes/node_host_profile_compute tests/unit/nodes/node_host_drift_check_effect tests/unit/nodes/node_host_gap_unit_effect -q --no-cov -n 0 -p no:randomly -m "not kafka"
 
@@ -3016,6 +3030,22 @@ jobs:
             echo "no base revision on this event; checking the tree against the baseline only"
           fi
           uv run python -m omnimarket.nodes.node_local_file_bus_read_scan_effect.runtime_local_file_bus_read_scan "${args[@]}"
+      # OMN-28335: the list of reducers that state nothing about a second run only
+      # shrinks. It runs here for the full history the merge-base copy needs.
+      - name: Refuse a silent reducer and growth of their list
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          MQ_BASE: ${{ github.event.merge_group.base_sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          base="${PR_BASE:-${MQ_BASE:-${PUSH_BEFORE:-}}}"
+          if [ -n "$base" ] && git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            export SECOND_DELIVERY_BASE_REF="$base"
+          else
+            echo "no base revision on this event; checking the tree against the list only"
+          fi
+          uv run pytest tests/ci/test_second_delivery_reducer_list.py -q
 
   # OMN-26770: release-identity compares versions on release refs and release PRs.
   # A branch and a feature PR can change packaged source at the published version.
@@ -3147,8 +3177,11 @@ jobs:
           git fetch --quiet --tags origin || true
           pins="$(mktemp -d)"
           consumer_dev=https://raw.githubusercontent.com/OmniNode-ai/omniclaude/dev
-          curl -fsSL --retry 3 -o "${pins}/omniclaude.pyproject.toml" "${consumer_dev}/pyproject.toml"
-          curl -fsSL --retry 3 -o "${pins}/omniclaude.uv.lock" "${consumer_dev}/uv.lock"
+          # 2026-12-25 18:21Z and 18:28Z: the raw file host answered 503 to all
+          # of four tries, which curl spends in 7 seconds. Eight retries back
+          # off over about four minutes; a read that still fails refuses.
+          curl -fsSL --retry 8 --retry-max-time 300 -o "${pins}/omniclaude.pyproject.toml" "${consumer_dev}/pyproject.toml"
+          curl -fsSL --retry 8 --retry-max-time 300 -o "${pins}/omniclaude.uv.lock" "${consumer_dev}/uv.lock"
           uv run python scripts/ci/check_wire_compatibility.py \
             --base "origin/${BASE}" \
             --consumer-pyproject "omniclaude=${pins}/omniclaude.pyproject.toml" \

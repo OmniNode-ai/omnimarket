@@ -38,6 +38,9 @@ from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.inmemory_adapters i
     InMemoryAlarmLedger,
     InMemoryDeliveryState,
 )
+from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.owner_adapters import (
+    delivery_alarm_owners,
+)
 from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.runtime_adapters import (
     BusLedger,
     ChannelFromSlackApi,
@@ -129,6 +132,7 @@ def build_routed_delivery(
         ledger=parts.ledger,
         state=parts.state,
         clock=clock,
+        owners=delivery_alarm_owners(),
         # A held or dropped condition's post never reaches the channel, so it has no repeat.
         repeats=lambda condition: (
             table.source(condition).severity

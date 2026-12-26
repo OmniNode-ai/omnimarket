@@ -4,11 +4,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from datetime import datetime
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from omnimarket.models.closer_guard_facts import ModelCloserVerdictCounts
+from omnimarket.models.closer_run_verdict import (
+    ModelCloserRunVerdictRequest,
+    ModelCloserRunVerdictResult,
+)
+from omnimarket.models.criterion_reading import ModelCriterionReading
 
 
 class EnumCheckStatus(StrEnum):
@@ -41,6 +48,82 @@ class EnumFalsifierKind(StrEnum):
 
     TEST_RUN = "test_run"
     UNDETERMINED = "undetermined"
+    # An "integrated:" requirement: answered only by a second worker's lab reading of its current text.
+    LAB_READING = "lab_reading"
+
+
+class EnumLabReadingHold(StrEnum):
+    """Why an "integrated:" requirement stays open. Unread is never reported as absent."""
+
+    NO_SOURCE = "no_source"
+    READINGS_UNREAD = "readings_unread"
+    NO_READING = "no_reading"
+    OLDER_TEXT = "older_text"
+    NOT_MET = "not_met"
+    READER_COULD_NOT_READ = "reader_could_not_read"
+    CHANGES_UNREAD = "changes_unread"
+    NO_MERGED_CHANGE = "no_merged_change"
+    NO_REVISION = "no_revision"
+    REVISION_LACKS_CHANGE = "revision_lacks_change"
+    CONTAINMENT_UNREAD = "containment_unread"
+    MERGE_TIME_UNREAD = "merge_time_unread"
+    READER_STARTED_BEFORE_MERGE = "reader_started_before_merge"
+
+
+class ModelLabReadingHold(BaseModel):
+    """One open "integrated:" requirement and its typed reason."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    label: str
+    reason: EnumLabReadingHold
+    detail: str
+
+
+class ModelMergedChange(BaseModel):
+    """One merged change of the ticket; a part that could not be read is None."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    repository: str
+    name: str = Field(description="<repo>#<n>, or <repo>@<sha> for a commit.")
+    commit: str | None = None
+    merged_at: datetime | None = Field(
+        default=None, description="The merge commit's committer time."
+    )
+
+
+class ModelChangeContainment(BaseModel):
+    """Whether one read revision contains one merge commit; None when that cannot be read."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    repository: str
+    commit: str
+    revision: str
+    contained: bool | None
+
+
+class ModelReadingOwed(BaseModel):
+    """One requirement that only a lab reading stands between and its ticket."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_id: str
+    label: str
+    criterion_hash: str
+    repositories: tuple[str, ...]
+
+
+def _owed_order(owed: ModelReadingOwed) -> tuple[int, str, int, str]:
+    number = owed.ticket_id.rpartition("-")[2]
+    label = owed.label.removeprefix("AC")
+    return (
+        int(number) if number.isdigit() else 0,
+        owed.ticket_id,
+        int(label) if label.isdigit() else 0,
+        owed.label,
+    )
 
 
 class ModelTestTarget(BaseModel):
@@ -110,6 +193,10 @@ class ModelTicketEvidence(BaseModel):
     falsifiers: tuple[ModelCriterionFalsifier, ...] = Field(
         default=(), description="The typed falsifier of each labelled criterion."
     )
+    requirement_holds: tuple[str, ...] = Field(
+        default=(),
+        description="Each requirement number the closer cannot judge, with the reason.",
+    )
     contract_ref: str | None = Field(
         default=None, description="repo@sha:path of the contract dod_verify ran."
     )
@@ -134,6 +221,23 @@ class ModelTicketEvidence(BaseModel):
     child_count: int | None = Field(
         default=None, description="Child tickets of the ticket; None when not read."
     )
+    criterion_hashes: dict[str, str] = Field(
+        default_factory=dict,
+        description="The hash of each labelled requirement's text as this read of the ticket shows it.",
+    )
+    readings: tuple[ModelCriterionReading, ...] | None = Field(
+        default=None,
+        description="The ticket's lab readings; None when no source is declared or it could not be read.",
+    )
+    readings_error: str | None = Field(
+        default=None,
+        description="Why the declared source of readings could not be read.",
+    )
+    merged_changes: tuple[ModelMergedChange, ...] | None = Field(
+        default=None,
+        description="The ticket's merged changes; None when they could not be listed.",
+    )
+    containments: tuple[ModelChangeContainment, ...] = ()
 
 
 class EnumCloserRefusal(StrEnum):
@@ -151,6 +255,46 @@ class ModelEligibility(BaseModel):
     refusal: EnumCloserRefusal | None = None
     evidence: tuple[str, ...] = ()
     missing: tuple[str, ...] = ()
+    lab_answered: tuple[str, ...] = Field(
+        default=(), description="Requirements a lab reading answers."
+    )
+    lab_holds: tuple[ModelLabReadingHold, ...] = ()
+
+
+class EnumLeftOutReason(StrEnum):
+    """Why a ticket of the hourly list is not read by a run; the first that applies is counted."""
+
+    NO_MERGED_CHANGE = "no_merged_change"
+    NO_LABELLED_REQUIREMENT = "no_labelled_requirement"
+    REQUIREMENT_NOT_JUDGEABLE = "requirement_not_judgeable"
+    OPEN_CHILDREN = "open_children"
+
+
+class ModelTicketChoice(BaseModel):
+    """The tickets a run takes from the list, and the rest counted by reason."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_ids: tuple[str, ...] = ()
+    listed: int = Field(default=0, ge=0, description="Tickets on the list.")
+    left_out: dict[EnumLeftOutReason, int] = Field(default_factory=dict)
+
+
+class ModelTicketSelection(ModelTicketChoice):
+    """A choice with the time of the list it was made from, or why the list was not used."""
+
+    list_read_at: str | None = None
+    list_unread: str | None = None
+
+
+class ModelSprintCloserSettings(BaseModel):
+    """The ``node_sprint_closer_effect`` overlay: the values the closer reads from the settings store."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_list_max_age_s: int = Field(
+        ge=1, description="Seconds since the ticket list was written."
+    )
 
 
 class ModelSprintCloserExclusions(BaseModel):
@@ -210,6 +354,11 @@ class ModelTicketOutcome(BaseModel):
         default=None,
         description="Error class of a refused or failed integration-rows read; the verdict rests on the other bases.",
     )
+    readings_owed: tuple[ModelReadingOwed, ...] = ()
+    unread_reason: str | None = Field(
+        default=None,
+        description="Why the ticket was not read; it is not judged, nothing is written, and the next run takes it first.",
+    )
 
 
 class ModelSprintCloserPlan(BaseModel):
@@ -217,7 +366,6 @@ class ModelSprintCloserPlan(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    project_id: str
     owner_assignees: tuple[str, ...]
     actor: str
     dry_run: bool = True
@@ -229,13 +377,18 @@ class ModelSprintCloserPlan(BaseModel):
     activity_max_attempts: int = 3
     retry_initial_seconds: int = 10
 
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_retired_project_id(cls, data: object) -> object:
+        """A run recorded while the plan named a project still replays; the key decides nothing now."""
+        if isinstance(data, dict):
+            return {k: v for k, v in data.items() if k != "project_id"}
+        return data
 
-class ModelSprintCloserTicketList(BaseModel):
+
+class ModelSprintCloserTicketList(ModelTicketSelection):
     """The list activity's answer: the tickets in reading order and the worker's limits for reading them."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    ticket_ids: tuple[str, ...]
     batch_width: int = Field(ge=1, description="Tickets read at once.")
     run_budget_seconds: int = Field(
         ge=1, description="No batch starts after this long."
@@ -251,5 +404,48 @@ class ModelSprintCloserRunResult(BaseModel):
     outcomes: tuple[ModelTicketOutcome, ...] = ()
     not_reached: tuple[str, ...] = Field(
         default=(),
-        description="Tickets no batch started before the run budget ran out; the next run reads them first.",
+        description="Tickets no batch started before the run budget ran out; the next run reads them after the unread ones.",
+    )
+    listed: int = Field(default=0, description="Tickets on the list the run read.")
+    left_out: dict[EnumLeftOutReason, int] = Field(default_factory=dict)
+    list_read_at: str | None = None
+    list_unread: str | None = Field(
+        default=None, description="Why the list was not used; no ticket was read."
+    )
+    readings_owed: tuple[ModelReadingOwed, ...] = Field(
+        default=(),
+        description="Every requirement of a ticket that nothing but lab readings stops, sorted.",
+    )
+    run_verdict: ModelCloserRunVerdictResult | None = Field(
+        default=None,
+        description="node_closer_run_verdict_compute's answer on the run; None when the run did not ask.",
+    )
+
+
+def run_verdict_request_of(
+    listed: Iterable[str],
+    outcomes: Iterable[ModelTicketOutcome],
+    not_reached: Iterable[str],
+) -> ModelCloserRunVerdictRequest:
+    """One run's facts for the verdict node: a ticket that could not be read or decided is in ``errors``,
+    whether its activity used all its attempts (``error``) or ended on an unanswered read (``unread_reason``)."""
+    errors: dict[str, str] = {}
+    for outcome in outcomes:
+        text = outcome.error if outcome.error is not None else outcome.unread_reason
+        if text is not None:
+            errors[outcome.ticket_id] = text
+    return ModelCloserRunVerdictRequest(
+        listed=list(listed), errors=errors, not_reached=list(not_reached)
+    )
+
+
+def readings_owed_of(
+    outcomes: Iterable[ModelTicketOutcome],
+) -> tuple[ModelReadingOwed, ...]:
+    """The readings owed by one run's tickets, in an order that does not depend on the order they were read."""
+    return tuple(
+        sorted(
+            (owed for outcome in outcomes for owed in outcome.readings_owed),
+            key=_owed_order,
+        )
     )

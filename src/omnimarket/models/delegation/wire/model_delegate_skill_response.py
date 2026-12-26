@@ -141,9 +141,11 @@ from omnimarket.models.model_delegation_split_recombine import EnumDelegationSiz
 # from a call nothing recorded. This consumer accepts and drops them first (step
 # 1 of 2, OMN-18868 consumer-first); a later change declares the fields once
 # omniclaude's pin carries this consumer.
-_FORTHCOMING_ATTEMPT_KEYS: frozenset[str] = frozenset(
-    {"backend_pinned", "duration_ms", "inference_posts", "file_tool_calls"}
-)
+#
+# OMN-27977 declared ``inference_posts`` and ``file_tool_calls`` below (step 2 of
+# OMN-26043's two-PR delivery, after omniclaude's pin carried the consumer that
+# accepted them), so they are no longer listed here.
+_FORTHCOMING_ATTEMPT_KEYS: frozenset[str] = frozenset({"backend_pinned", "duration_ms"})
 # OMN-20274: the savings baseline keys omnimarket#3172 (OMN-19969) declares.
 _FORTHCOMING_BASELINE_RESPONSE_KEYS: frozenset[str] = frozenset(
     {"baseline_source", "baseline_state"}
@@ -285,6 +287,21 @@ class ModelDelegateSkillAttemptRecord(BaseModel):
         default=None,
         exclude_if=lambda value: value is None,
         description="Minted tenant key reference this rung ran on; absent otherwise.",
+    )
+    # OMN-27977: the chat-completion POSTs this rung sent and each read-only file
+    # tool call it made (OMN-26043), so a reader can tell a tool round from a call
+    # nothing recorded. Left out of the dump when absent: absent is "not
+    # measured", never a zero to compare against.
+    inference_posts: int | None = Field(
+        default=None,
+        ge=0,
+        exclude_if=lambda value: value is None,
+        description="Chat-completion POSTs this rung sent; absent when not measured.",
+    )
+    file_tool_calls: list[dict[str, Any]] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Each read-only file tool call this rung made; absent when not measured.",
     )
     # OMN-21842: what this rung's gate decision evaluated, skipped and failed and
     # the rule that decided, keyed by correlation id and attempt index. Left out of
@@ -1729,7 +1746,8 @@ def resolve_end_of_ladder_reason(
     3. the quality gate refused an answer and none was accepted,
        ``quality_veto``;
     4. every rung answered with a rate limit, ``every_rung_rate_limited``;
-    5. every rung was unreachable, ``no_rung_reachable``;
+    5. every rung was unreachable, ``no_rung_reachable``; a server that refused
+       the task (a 4xx) was reached (OMN-26620 AC208);
     6. anything else, ``every_rung_failed``.
     """
     if not attempts:
@@ -1744,7 +1762,10 @@ def resolve_end_of_ladder_reason(
         for cls, attempt in zip(classes, attempts, strict=True)
     ):
         return EnumDelegationEndOfLadderReason.EVERY_RUNG_RATE_LIMITED
-    if all(cls == _UNREACHABLE_CLASS for cls in classes):
+    if all(
+        cls == _UNREACHABLE_CLASS and (attempt.http_status or 0) // 100 != 4
+        for cls, attempt in zip(classes, attempts, strict=True)
+    ):
         return EnumDelegationEndOfLadderReason.NO_RUNG_REACHABLE
     return EnumDelegationEndOfLadderReason.EVERY_RUNG_FAILED
 

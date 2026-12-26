@@ -13,6 +13,7 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -48,6 +49,23 @@ CRITERIA = (
 def _umbrella_tickets(monkeypatch: pytest.MonkeyPatch) -> None:
     """The queue's load reads the umbrella set from the environment before any overlay."""
     monkeypatch.setenv("ONEX_UMBRELLA_TICKETS", "OMN-1")
+
+
+@pytest.fixture(autouse=True)
+def _placement_clear(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The placement check answers clear: these tests are about which lines are owed."""
+
+    def clear(
+        config: Any,
+        queue: Any,
+        env: Any,
+        now: Any,
+        lines: Mapping[str, str],
+        limits_store: Any = None,
+    ) -> tuple[dict[str, str], list[Any], list[Any]]:
+        return dict(lines), [], []
+
+    monkeypatch.setattr(fill, "_placement_check", clear)
 
 
 def _git(clone: Path, *args: str) -> None:
@@ -259,7 +277,7 @@ def test_the_queue_plan_step_the_fill_tick_runs_reads_the_owed_criteria(
     """The wiring: the schedule's plan step runs the read before it leases, so the line can be taken in the same pass."""
     calls: list[str] = []
 
-    def read(*_args: object) -> dict[str, object]:
+    def read(*_args: object, **_kwargs: object) -> dict[str, object]:
         calls.append("owed")
         return {"stored_names": [], "unread": []}
 
@@ -289,3 +307,26 @@ def test_the_queue_plan_step_the_fill_tick_runs_reads_the_owed_criteria(
         )
 
     assert calls == ["owed", "lanes"]
+
+
+def test_one_plan_step_reads_the_ticket_of_an_owed_line_once(tmp_path: Path) -> None:
+    """The load of the follow-up line checks the ticket the owed read already holds (OMN-28357)."""
+    _merge(tmp_path, 7, TICKET, 'delivers: ["AC2"]\n')
+    command = _ticket_command(tmp_path)
+    log = tmp_path / "reads.log"
+    script = tmp_path / "ticket_read.py"
+    script.write_text(
+        f"open({str(log)!r}, 'a').write('read\\n')\n"
+        + script.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+
+    answer = fill.queue_owed_criteria(
+        fill.load_queue_config(str(tmp_path)),
+        _queue(InMemoryFloorStateStore()),
+        {"ONEX_TICKET_READ_COMMAND": command},
+        lambda: datetime.now(UTC),
+    )
+
+    assert answer["stored_names"] == ["owed-omnimarket-7"]
+    assert log.read_text(encoding="utf-8").splitlines() == ["read"]

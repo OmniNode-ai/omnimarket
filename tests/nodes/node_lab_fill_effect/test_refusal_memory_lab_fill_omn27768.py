@@ -28,6 +28,10 @@ from omnimarket.nodes.node_lab_fill_effect.protocols import (
     LabFillCommandOutcome,
     LabFillPortError,
 )
+from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_adapters import (
+    LocalMergedWork,
+    LocalOwnerReader,
+)
 
 from .fakes import (
     FakeApproved,
@@ -245,6 +249,52 @@ def _tick_line(n: int, result: ModelLabFillTickResult, world: World) -> str:
         f"waiting={[(w.ticket, w.kind, w.awaits) for w in result.waiting]} "
         f"runner_calls_for_held_ticket={world.refused_tickets().count('OMN-1')}"
     )
+
+
+@dataclass
+class LedgerRows:
+    """A ledger rows reader answering the CLAIM and TERMINAL rows of the asked kinds."""
+
+    lines: tuple[str, ...]
+
+    def rows(
+        self,
+        *,
+        reader: str,
+        window_hours: int,
+        kinds: tuple[str, ...] = (),
+        lanes: tuple[str, ...] = (),
+        ticket: str = "",
+    ) -> tuple[str, ...]:
+        return tuple(
+            x for x in self.lines if x.split(" | ")[1] in kinds and ticket in x
+        )
+
+
+def _ledger(kind: str, at: str, lane: str = "lane-holder-1") -> str:
+    return f"2026-10-17T{at}Z | {kind} | lane={lane} | ticket=OMN-1"
+
+
+@pytest.mark.parametrize(
+    ("lines", "ended"),
+    [
+        ((_ledger("TERMINAL", "09:00:00"), _ledger("CLAIM", "10:00:00")), []),
+        ((_ledger("CLAIM", "10:00:00"), _ledger("TERMINAL", "09:00:00")), []),
+        (
+            (
+                _ledger("TERMINAL", "09:00:00"),
+                _ledger("CLAIM", "10:00:00"),
+                _ledger("TERMINAL", "11:00:00"),
+            ),
+            ["lane-holder-1"],
+        ),
+    ],
+)
+def test_refusal_memory_held_by_a_holder_that_claimed_again_after_its_terminal(
+    lines: tuple[str, ...], ended: list[str]
+) -> None:
+    work = LocalMergedWork(reader=LocalOwnerReader(), rows=LedgerRows(lines))
+    assert list(work.ended_lanes("OMN-1")) == ended
 
 
 # AC3

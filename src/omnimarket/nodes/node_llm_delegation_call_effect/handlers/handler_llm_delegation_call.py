@@ -101,6 +101,7 @@ from omnimarket.inference.secret_store_resolver import (
     SecretResolutionError,
     resolve_api_key_with_source_loop_safe,
 )
+from omnimarket.models.delegation.delegation_attempt_lineage import NOT_THERE
 from omnimarket.models.delegation.llm_cost_routing.model_llm_delegation_all_tiers_failed_event import (
     ModelLlmDelegationAllTiersFailedEvent,
 )
@@ -807,7 +808,7 @@ class HandlerLlmDelegationCall:
             result = self._failure_result(
                 request,
                 EnumDelegationFailureClass.MODEL_UNAVAILABLE,
-                f"endpoint {request.endpoint_ref} failed health probe",
+                f"endpoint {request.endpoint_ref} {NOT_THERE}",
                 endpoint_healthy=False,
             )
             self._emit_all_tiers_failed(request, event_publisher)

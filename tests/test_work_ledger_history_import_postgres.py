@@ -27,14 +27,14 @@ import pytest
 from psycopg2.extensions import parse_dsn
 
 from omnimarket.events.model_ledger_row_event import work_ledger_row_id
+from omnimarket.models.work_ledger_history import (
+    ModelHistoryImportPlan,
+)
 from omnimarket.nodes.node_projection_work_ledger.handlers import (
     work_ledger_history_import as importer,
 )
 from omnimarket.nodes.node_projection_work_ledger.handlers.work_ledger_history_files import (
     read_ledger_history,
-)
-from omnimarket.nodes.node_projection_work_ledger.models.model_work_ledger_history import (
-    ModelHistoryImportPlan,
 )
 from tests.unit.nodes.node_projection_work_ledger.ledger_history_fixture import (
     SimulatedLedger,
