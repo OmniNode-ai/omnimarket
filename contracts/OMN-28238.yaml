@@ -5,7 +5,7 @@ schema_version: 1.0.0
 ticket_id: OMN-28238
 title: "Hermes and Jarvis wake on a message addressed to them and answer it on their own, within declared limits"
 summary: "A message sent to an agent on the agent message topic waited until a person started a turn. A waker now starts one turn per message and sends the answer back, inside declared limits. AC4, the install on both agent machines, is not proven here and is not listed: the second host is not installed."
-delivers: [AC1, AC2, AC5, AC6, AC7]
+delivers: [AC1, AC2, AC5, AC6, AC7, AC8, AC9]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -25,6 +25,10 @@ requirements:
         statement: "AC6: the declared installer renders the wake and turn units, applies them to a listed agent host only, and its rollback restores what it replaced -- falsifier: the installer cases of tests/cli/test_agent_wake.py fail at the merge base, where there is no installer"
       - id: AC7
         statement: "AC7: an unsigned or unverified message starts no turn and is recorded with a typed refusal, whatever the accept_legacy setting says -- falsifier: a wake test with an unsigned message from an allowed sender name fails at the merge base and passes on the change"
+      - id: AC8
+        statement: "AC8: each message the waker refuses writes one journal line with its sender, thread and reason, never its text -- falsifier: a refused message writes no line, or the line carries the message text"
+      - id: AC9
+        statement: "AC9: an answer goes to the sender in the sender's thread, and with thread set to every thread only listed, signed senders writing to the agent start a turn -- falsifier: an answer goes to another name or thread, or an unlisted or unsigned sender starts a turn"
 evidence_requirements:
   - kind: tests
     description: The waker cases pass at the pushed head.
@@ -87,6 +91,16 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/cli/test_agent_wake.py -q --no-cov -p no:randomly --refuse-skips -k unsigned
+        cwd: .
+  - id: dod-omn28238-refusal-line-and-reply
+    description: >-
+      AC8 and AC9: the waker and its journal lines against a fake topic, a fake turn and the in-memory bus. The cases
+      fail at the merge base. It reads no running host.
+    source: manual
+    binds_ac: [AC8, AC9]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/cli/test_agent_wake.py -q --no-cov -p no:randomly --refuse-skips -k "refused or senders_thread or every_thread"
         cwd: .
   - id: "dod-omn28238-integration-proof"
     description: >-
