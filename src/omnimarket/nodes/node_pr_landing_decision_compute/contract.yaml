@@ -219,6 +219,9 @@ join_j8:
   superseded_failure_code: "upstream_lab_check_superseded"
   failed_failure_code: "upstream_lab_check_failed"
   not_merged_failure_code: "landing_not_merged"
+  # How many more times a live run publishes a chain event the bus mirror refused, before it exits 4 (OMN-23087). A floor on
+  # another host than the writer's reads the chain only from the bus.
+  mirror_retries: 2
 # The in-process join handler, bound here and not in handler_routing so the
 # canonical-file-shape ratchet finds it inside this node while the auto-wiring,
 # which reads only handler_routing, never constructs it (OMN-23076).

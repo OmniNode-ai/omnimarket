@@ -1542,7 +1542,6 @@ src/omnimarket/nodes/node_pr_landing_decision_compute/adapters/lease_table_adapt
 src/omnimarket/nodes/node_pr_landing_decision_compute/handlers/handler_landing_join_j8.py 3
 src/omnimarket/nodes/node_pr_landing_decision_compute/handlers/handler_landing_join_j8_live.py 3
 src/omnimarket/nodes/node_pr_landing_decision_compute/handlers/handler_pr_landing_decision.py 2
-src/omnimarket/nodes/node_pr_landing_decision_compute/runtime_join_j8.py 1
 src/omnimarket/nodes/node_pr_landing_github_effect/handlers/handler_pr_landing_github.py 5
 src/omnimarket/nodes/node_pr_landing_github_effect/handlers/landing_app_transport_source.py 1
 src/omnimarket/nodes/node_pr_landing_liveness_read_effect/__init__.py 1

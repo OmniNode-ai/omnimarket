@@ -14,13 +14,17 @@
                            chain (piece 8 failed, no piece 9 event under its id) is appended to the control journal and removed
                            from the floor's; any other id is refused and nothing is moved.
 
+The floor that publishes J8 may run on another host than the one that wrote the chain, and reads it from the bus. An event the
+mirror refused is published again, up to the contract's ``join_j8.mirror_retries`` times. An injected break is never mirrored.
+
 ``--omni-home ROOT``  (every verb) the registry home that ``$OMNI_HOME`` in the overlay's paths stands for. The unit passes it, and a
                            hand run must name the home the floor publisher was started with: the floor reads its journal under
                            that home, and the calling shell's own ``OMNI_HOME`` may be another tree.
 
 Exit codes of ``run``: 0 both chains written; 2 the lab-bound check is still running inside its wait bound (nothing written);
 3 nothing could be judged (no overlay, stale or unreadable watcher state, no head serves the wanted end). ``tick`` exits 0
-when both ends were judged or honestly had no real head, and 3 when the state could not be judged.
+when both ends were judged or honestly had no real head, and 3 when the state could not be judged. Both exit 4 when the chains
+are in the journal but the bus never took one of their events, so a floor on another host does not hold the whole chain.
 """
 
 from __future__ import annotations
@@ -76,7 +80,7 @@ def _handler(
     overlay: ModelJoinJ8LiveOverlay,
     inject: EnumJ8Break | None,
     home: Path | None = None,
-) -> HandlerLandingJoinJ8Live:
+) -> tuple[HandlerLandingJoinJ8Live, JsonlEmissionSink]:
     try:
         state = json.loads(_expand(overlay.watcher_state_path, home).read_text())
     except (OSError, ValueError) as exc:
@@ -89,13 +93,28 @@ def _handler(
         )
     else:
         journal = overlay.control_journal
-    return HandlerLandingJoinJ8Live(
+    sink = JsonlEmissionSink(_expand(journal, home), local_only=inject is not None)
+    handler = HandlerLandingJoinJ8Live(
         subjects=WatcherLabCheckCollector(state, overlay, datetime.now(UTC), inject),
-        sink=JsonlEmissionSink(_expand(journal, home)),
+        sink=sink,
         overlay=overlay,
         policy=load_join_j8_policy(),
         clock=lambda: datetime.now(UTC),
     )
+    return handler, sink
+
+
+def _deliver(sink: JsonlEmissionSink) -> int:
+    """Publish again what the mirror refused; the count of events the bus still does not hold."""
+    for _ in range(load_join_j8_policy().mirror_retries):
+        if not sink.unmirrored:
+            break
+        sink.republish_unmirrored()
+    if sink.unmirrored:
+        sys.stderr.write(
+            f"UNMIRRORED {len(sink.unmirrored)} chain event(s) did not reach the bus\n"
+        )
+    return len(sink.unmirrored)
 
 
 def _emit(result: ModelJoinJ8LiveResult) -> None:
@@ -106,7 +125,8 @@ def _emit(result: ModelJoinJ8LiveResult) -> None:
 def _run(arguments: argparse.Namespace) -> int:
     overlay = load_structured_overlay(OVERLAY_ID, ModelJoinJ8LiveOverlay)
     inject = EnumJ8Break(arguments.inject) if arguments.inject else None
-    result = _handler(overlay, inject, arguments.home).handle(
+    handler, sink = _handler(overlay, inject, arguments.home)
+    result = handler.handle(
         ModelJoinJ8LiveCommand(
             correlation_id=arguments.correlation_id or uuid.uuid4().hex,
             want=EnumJ8Want(arguments.want),
@@ -114,14 +134,18 @@ def _run(arguments: argparse.Namespace) -> int:
             inject=inject,
         )
     )
+    unmirrored = _deliver(sink)
     _emit(result)
     if result.status is EnumJ8LiveStatus.COMPLETED:
-        return 0
+        return 4 if unmirrored else 0
     return 2 if result.status is EnumJ8LiveStatus.PENDING else 3
 
 
 def write_evidence(
-    state_dir: Path, results: dict[str, ModelJoinJ8LiveResult], code: int
+    state_dir: Path,
+    results: dict[str, ModelJoinJ8LiveResult],
+    code: int,
+    unmirrored: int = 0,
 ) -> None:
     """The unit's evidence, written after every tick and replaced whole."""
     state_dir.mkdir(parents=True, exist_ok=True)
@@ -132,6 +156,7 @@ def write_evidence(
             {
                 "finished_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "exit_code": code,
+                "unmirrored_events": unmirrored,
                 "ends": {
                     end: {
                         "status": r.status.value,
@@ -214,7 +239,7 @@ def _relocate(arguments: argparse.Namespace) -> int:
 def _tick(state_dir: Path | None, home: Path | None = None) -> int:
     """What the host unit runs: the golden end, then the error end, each its own real head and correlation id."""
     overlay = load_structured_overlay(OVERLAY_ID, ModelJoinJ8LiveOverlay)
-    handler = _handler(overlay, None, home)
+    handler, sink = _handler(overlay, None, home)
     results: dict[str, ModelJoinJ8LiveResult] = {}
     for want in (EnumJ8Want.GOLDEN, EnumJ8Want.ERROR):
         result = handler.handle(
@@ -222,11 +247,12 @@ def _tick(state_dir: Path | None, home: Path | None = None) -> int:
         )
         _emit(result)
         results[want.value] = result
-    code = (
-        3 if any(r.status is EnumJ8LiveStatus.FAILED for r in results.values()) else 0
-    )
+    unmirrored = _deliver(sink)
+    code = 4 if unmirrored else 0
+    if any(r.status is EnumJ8LiveStatus.FAILED for r in results.values()):
+        code = 3
     if state_dir is not None:
-        write_evidence(state_dir, results, code)
+        write_evidence(state_dir, results, code, unmirrored)
     return code
 
 

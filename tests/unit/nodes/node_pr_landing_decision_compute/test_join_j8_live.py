@@ -23,6 +23,7 @@ from omnimarket.handlers.emission_sink import InMemoryEmissionSink, JsonlEmissio
 from omnimarket.models.floor_17a import (
     ModelFloorReceiptInput,
     ModelJoinDef,
+    ModelNodeEmission,
     ModelPieceDef,
 )
 from omnimarket.nodes.node_floor_emission_compute.handlers.handler_floor_receipt import (
@@ -727,3 +728,80 @@ def test_error_relocate_controls_names_the_journal_it_read_when_the_chain_is_not
     assert str(journal) in text
     assert "4 lines read" in text
     assert journal.read_text() == before
+
+
+# ------------------------------------------------------------------------------- a floor on another host (AC2)
+
+
+class _Bus:
+    """The mirror of a host that writes the chain: it refuses the first ``refusals`` publications, then holds the rest.
+
+    What it holds is all a floor on another host can read of the chain, since that host's journal is not its own.
+    """
+
+    def __init__(self, refusals: int) -> None:
+        self.refusals = refusals
+        self.published: list[ModelNodeEmission] = []
+
+    def publish(self, event: ModelNodeEmission) -> None:
+        if self.refusals:
+            self.refusals -= 1
+            raise TimeoutError
+        self.published.append(event)
+
+
+def _install_bus(monkeypatch: pytest.MonkeyPatch, refusals: int) -> _Bus:
+    bus = _Bus(refusals)
+    monkeypatch.setattr(
+        "omnimarket.handlers.emission_sink.mirror_from_environment",
+        lambda _env: (bus, "mirroring"),
+    )
+    return bus
+
+
+def _floor_elsewhere(bus: _Bus) -> tuple[str, list[str]]:
+    sink = InMemoryEmissionSink()
+    sink.events.extend(bus.published)
+    return _fold(sink, datetime.now(UTC) + timedelta(seconds=CHAIN_DEADLINE_S + 60))
+
+
+def test_a_chain_written_on_another_host_reaches_the_floor_when_a_publish_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first publication of a run was refused with a timeout on a lab host: the start never reached the floor."""
+    journal = _install_overlay(tmp_path, monkeypatch)
+    bus = _install_bus(monkeypatch, refusals=1)
+    for want in ("golden", "error"):
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            assert runtime_join_j8.main(["run", "--want", want]) == 0
+    written = JsonlEmissionSink(journal).read(datetime(2000, 1, 1, tzinfo=UTC))
+    assert len(bus.published) == len(written)
+    assert _floor_elsewhere(bus) == ("passed", [])
+
+
+def test_error_a_chain_the_bus_never_takes_exits_four_and_the_tick_evidence_counts_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    journal = _install_overlay(tmp_path, monkeypatch)
+    bus = _install_bus(monkeypatch, refusals=1000)
+    with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
+        assert runtime_join_j8.main(["tick", "--state-dir", str(tmp_path / "s")]) == 4
+    written = JsonlEmissionSink(journal).read(datetime(2000, 1, 1, tzinfo=UTC))
+    evidence = json.loads((tmp_path / "s" / "last-run.json").read_text())
+    assert written
+    assert bus.published == []
+    assert evidence["exit_code"] == 4
+    assert evidence["unmirrored_events"] == len(written)
+    assert "did not reach the bus" in err.getvalue()
+
+
+def test_control_an_injected_break_is_never_mirrored_to_the_floor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A control chain goes to the control journal; mirrored, it would read broken on every floor that reads the bus."""
+    _install_overlay(tmp_path, monkeypatch)
+    bus = _install_bus(monkeypatch, refusals=0)
+    with redirect_stdout(io.StringIO()):
+        assert runtime_join_j8.main(["run", "--inject", "silent-landing"]) == 0
+    assert (tmp_path / "controls.jsonl").read_text()
+    assert bus.published == []
