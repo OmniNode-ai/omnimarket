@@ -142,6 +142,8 @@ _VIEWS_DEPENDING_ON_TENANT_ID = frozenset(
         "0070_delegation_quality_weekly_view.sql",
         # OMN-26623: 0073 re-creates the weekly view of 0070.
         "0073_delegation_quality_weekly_view_length_guard.sql",
+        # OMN-23169: 0074 re-creates the 0060, 0062, 0065 and 0067 views.
+        "0075_delegation_views_exclude_experiment.sql",
     }
 )
 

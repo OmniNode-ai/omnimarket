@@ -1,8 +1,10 @@
 schema_version: 1.0.0
 ticket_id: OMN-23169
 title: Delegation rows typed experiment are left out of a user's run, token, spend and savings totals and stay listed on Runs
-summary: Migration 0064 stores data_source experiment for a synthetic terminal, but the Postgres delegation summary view, the Postgres metering refresh query and the SQLite metering reader and summary view left out only fixture rows. Migration 0068 and a new SQLite store step rebuild the summary view over the non-experiment rows, the metering refresh query and the SQLite reader skip experiment rows, and delegation_events still holds every row the Runs listing reads.
+summary: Migration 0064 stores data_source experiment for a synthetic terminal, but the Postgres delegation summary view, the Postgres metering refresh query and the SQLite metering reader and summary view left out only fixture rows. Migration 0068 and a new SQLite store step rebuild the summary view over the non-experiment rows, the metering refresh query and the SQLite reader skip experiment rows, and delegation_events still holds every row the Runs listing reads. The delegation per-day, token-usage, quality-gate, model-routing, savings, savings-series and cost-savings-overview views, on Postgres (migrations 0075, 105, 106) and on the local SQLite store, leave experiment rows out too.
 is_seam_ticket: false
+delivers:
+- AC1
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -21,7 +23,7 @@ emergency_bypass:
   follow_up_ticket_id: ''
 dod_evidence:
 - id: dod-omn23169-ac1-tests
-  description: Writes one ordinary run and one synthetic run into a SQLite store and a migrated Postgres schema, and checks the metering summary, the delegation summary view and the Runs listing source against the ordinary run alone.
+  description: Writes one ordinary run and one synthetic run into a SQLite store and a migrated Postgres schema, and checks the metering summary, every delegation and savings view on both stores and the Runs listing source against the ordinary run alone.
   source: manual
   binds_ac:
   - AC1

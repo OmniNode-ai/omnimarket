@@ -158,6 +158,11 @@ DELEGATION_VIEW_REPLACE_STEPS: tuple[tuple[str, tuple[str, str], str], ...] = (
         ),
         "served the third weekly figure, the runs that ended with Claude",
     ),
+    (
+        "omn23169_daily_excludes_experiment",
+        ("projection_delegation_daily", "sqlite/delegation_daily_view_v3.sql"),
+        "left synthetic runs out of the per-day runs and tokens",
+    ),
 )
 
 # OMN-26623: the weekly delegation-quality view reads these delegation_events columns,

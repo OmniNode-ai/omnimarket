@@ -542,6 +542,14 @@ def test_only_the_unpriced_count_differs_from_the_previous_revision(
     previous_sql = re.sub(
         r"(?s)^.*?(CREATE VIEW)", r"\1", _PREVIOUS[view].read_text("utf-8")
     )
+    if view == _SAVINGS_VIEW:
+        # OMN-23169: the later revision also leaves synthetic runs out, so the previous one takes that filter too.
+        previous_sql, hits = re.subn(
+            r"WHERE events\.tenant_id IS NOT NULL",
+            "WHERE events.tenant_id IS NOT NULL AND events.data_source IS NOT 'experiment'",
+            previous_sql,
+        )
+        assert hits == 1
     _replace_view(path, view, previous_sql)
     previous = _without(read(path), _COUNT_FIELD[view])
     ruled = _RULED.get((case, view))

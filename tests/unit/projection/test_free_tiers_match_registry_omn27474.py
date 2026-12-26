@@ -22,7 +22,7 @@ from omnimarket.pricing import _load_routing_config
 _VIEWS = (
     (
         "omnimarket.nodes.node_projection_savings",
-        "sqlite/delegation_savings_view_free_runs_zero.sql",
+        "sqlite/delegation_savings_view_excludes_experiment.sql",
     ),
     (
         "omnimarket.nodes.node_projection_delegation",
@@ -30,7 +30,7 @@ _VIEWS = (
     ),
     (
         "omnimarket.nodes.node_projection_savings",
-        "migrations/103_delegation_savings_free_runs_zero.sql",
+        "migrations/105_savings_views_exclude_experiment.sql",
     ),
     # AC38 revisions (2026-12-24): each still names the free routes.
     (

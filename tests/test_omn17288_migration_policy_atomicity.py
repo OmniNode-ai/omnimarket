@@ -139,6 +139,11 @@ _POST_CONVERSION_WEEKLY_QUALITY_GUARD = (
     "0073_delegation_quality_weekly_view_length_guard.sql"
 )
 
+# OMN-23169: 0074 re-creates the quality-gate, model-routing, token-usage and daily views
+# (without the experiment rows), with the same dependence on 0045 and on tenant_id, so it
+# is withheld with 0065 and 0067.
+_POST_CONVERSION_VIEWS_EXPERIMENT = "0075_delegation_views_exclude_experiment.sql"
+
 _MIRROR = "0000_create_tenant_registry_mirror.sql"
 
 # Synthetic throughout -- see OMN-17288 finding 2. uuid5 over an RFC 2606
@@ -232,6 +237,7 @@ def _pre_conversion_migrations() -> list[Path]:
             _POST_CONVERSION_SUMMARY_EXPERIMENT_VIEW,
             _POST_CONVERSION_WEEKLY_QUALITY_VIEW,
             _POST_CONVERSION_WEEKLY_QUALITY_GUARD,
+            _POST_CONVERSION_VIEWS_EXPERIMENT,
         }
     ]
 

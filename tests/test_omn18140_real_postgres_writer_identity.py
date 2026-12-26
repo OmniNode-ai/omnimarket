@@ -146,7 +146,10 @@ def _row_exposure() -> ProjectionTableConfig:
 
 # OMN-21970: 0067's per-day view reads written_at, which 0038 adds, so a schema
 # built without 0038 cannot hold it either; it is withheld with 0038.
-_READS_WRITER_IDENTITY = frozenset({"0067_delegation_daily_view.sql"})
+# OMN-23169: 0074 re-creates that view without the experiment rows.
+_READS_WRITER_IDENTITY = frozenset(
+    {"0067_delegation_daily_view.sql", "0075_delegation_views_exclude_experiment.sql"}
+)
 
 
 def _live_migration_files(*, exclude: str | None = None) -> list[Path]:
