@@ -40,6 +40,7 @@
     {"id": "generate_invalid_body", "method": "POST", "path": "/api/generate", "json": {}},
     {"id": "generate_broker_down", "method": "POST", "path": "/api/generate", "json": {"task_description": "broker down"}},
     {"id": "generate_wrong_method", "method": "GET", "path": "/api/generate"},
+    {"id": "runtime_open_runs_unbound", "method": "GET", "path": "/v1/runtime/open-runs"},
     {"id": "unknown_path", "method": "GET", "path": "/no/such/route"}
   ]
 }

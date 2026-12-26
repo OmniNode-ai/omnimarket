@@ -250,6 +250,8 @@ async def _publish(request: Any) -> ModelGenerateResponse:
 def apps(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[FastAPI, FastAPI]]:
     # The lane's own tenant would resolve the tenant-scoped exposure for a request that names none.
     monkeypatch.delenv("ONEX_TENANT_ID", raising=False)
+    # OMN-27589: the open-runs route reads this binding itself; unset, it answers its named refusal.
+    monkeypatch.delenv("OMNINODE_INTERNAL_DB_URL", raising=False)
     source = CacheRowSource(_SeededCache())
     service = service_module.app
     node = create_node_app()

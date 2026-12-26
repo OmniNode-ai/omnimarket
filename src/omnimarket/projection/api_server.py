@@ -43,7 +43,6 @@ from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from omnimarket.handlers.network_bindings import network_host, network_port
-from omnimarket.handlers.projection_ordering import sort_for_presentation
 from omnimarket.nodes.node_projection_query_api_effect.handlers.handler_projection_query import (
     HandlerProjectionQuery,
 )
@@ -70,11 +69,8 @@ from omnimarket.projection.models import (
 )
 from omnimarket.projection.morning_page import DEFAULT_REFRESH_SECONDS
 from omnimarket.projection.read_page import (
-    NOT_YET_BUS_BACKED_TICKET,
     PROJECTION_VERSION,
     TENANT_CONTEXT_DEGRADED_REASON,
-    filter_rows,
-    pagination_order_spec,
     read_projection_page,
     read_refusal,
     unranked_order_value_refusal,
@@ -96,11 +92,7 @@ from omnimarket.projection.table_reader import (
 log = logging.getLogger(__name__)
 
 _PROJECTION_VERSION = PROJECTION_VERSION
-_NOT_YET_BUS_BACKED_TICKET = NOT_YET_BUS_BACKED_TICKET
 _TENANT_CONTEXT_DEGRADED_REASON = TENANT_CONTEXT_DEGRADED_REASON
-_pagination_order_spec = pagination_order_spec
-_filter_rows = filter_rows
-_sort_for_presentation = sort_for_presentation
 
 
 def _unranked_order_value_refusal(
@@ -303,6 +295,11 @@ async def morning_page(
     two on a page that reloads itself every 30s.
     """
     return await _render_status_page(refresh, topic_map, source)
+
+
+@app.get("/v1/runtime/open-runs")
+async def runtime_open_runs() -> Response:
+    return await _answer("runtime_open_runs", None, None)
 
 
 @app.get("/projection/{topic:path}")
