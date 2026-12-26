@@ -136,7 +136,6 @@ from omnimarket.events.provider_quota import (
     EnumProviderQuotaSource,
     ModelProviderQuotaObserved,
 )
-from omnimarket.handlers import task_context
 from omnimarket.handlers.delegation_sampling_reader import (
     read_model_sampling_settings,
 )
@@ -226,12 +225,6 @@ from omnimarket.models.delegation.model_transition_decision import (
 )
 from omnimarket.models.delegation.quality_bar_evidence import (
     format_quality_bar_labels,
-)
-from omnimarket.models.delegation.wire.model_given_facts_quality_gate_input import (
-    ModelGivenFactsQualityGateInput,
-)
-from omnimarket.models.delegation.wire.model_given_facts_quality_gate_intent import (
-    ModelQualityGateIntent as ModelGivenFactsQualityGateIntent,
 )
 from omnimarket.models.delegation.wire.model_named_test_run_request import (
     EnumNamedTestRunStatus,
@@ -341,7 +334,6 @@ from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegatio
     lead_backend_refs,
     next_eligible_tier,
     quota_blocked_backend_refs,
-    resolve_task_class_dod_checks,
     resolve_task_class_max_escalations,
     resolve_task_class_response_contract,
     resolve_task_class_transitions,
@@ -1809,44 +1801,6 @@ def _outbound_user_prompt(
     )
 
 
-def _quality_gate_intent(
-    workflow: DelegationWorkflowState, response: ModelInferenceResponseData
-) -> ModelQualityGateIntent:
-    """The answered attempt, as the gate node is asked to judge it.
-
-    A run given facts beside its task names them to the gate and runs the claim
-    check by the same rule as the in-process path (OMN-21367).
-    """
-    assert workflow.request is not None
-    assert workflow.routing_decision is not None
-    task_type = workflow.request.task_type
-    fields: dict[str, Any] = {
-        "correlation_id": response.correlation_id,
-        "task_type": task_type,
-        "llm_response_content": _gate_content(workflow, response),
-        "dod_deterministic": workflow.routing_decision.dod_deterministic,
-        "dod_heuristic": workflow.routing_decision.dod_heuristic,
-        "quality_contract_mode": workflow.request.quality_contract_mode,
-        "acceptance_criteria": workflow.request.acceptance_criteria,
-        "deliverable_evidence": workflow.deliverable_evidence,
-        "response_contract": workflow.effective_response_contract,
-        "grounding_source": workflow.request.prompt,
-    }
-    if workflow.given_facts is None:
-        return ModelQualityGateIntent(payload=ModelQualityGateInput(**fields))
-    fields["dod_heuristic"] = task_context.checks_for_run(
-        fields["dod_heuristic"],
-        resolve_task_class_dod_checks(task_type)[1],
-        task_type,
-        facts_given=True,
-    )
-    return ModelGivenFactsQualityGateIntent(
-        payload=ModelGivenFactsQualityGateInput(
-            **fields, state_claim_source=workflow.given_facts
-        )
-    )
-
-
 def _evaluate_compliance(
     workflow: DelegationWorkflowState,
     response: ModelInferenceResponseData,
@@ -1894,7 +1848,22 @@ def _evaluate_compliance(
         # Compliant or budget ABORT — record this attempt and forward to gate.
         advance(workflow, EnumDelegationState.INFERENCE_COMPLETED)
         _record_inference_response(workflow, response)
-        return [_quality_gate_intent(workflow, response)]
+        return [
+            ModelQualityGateIntent(
+                payload=ModelQualityGateInput(
+                    correlation_id=response.correlation_id,
+                    task_type=workflow.request.task_type,
+                    llm_response_content=_gate_content(workflow, response),
+                    dod_deterministic=workflow.routing_decision.dod_deterministic,
+                    dod_heuristic=workflow.routing_decision.dod_heuristic,
+                    quality_contract_mode=workflow.request.quality_contract_mode,
+                    acceptance_criteria=workflow.request.acceptance_criteria,
+                    deliverable_evidence=workflow.deliverable_evidence,
+                    response_contract=workflow.effective_response_contract,
+                    grounding_source=workflow.request.prompt,
+                )
+            )
+        ]
 
     # Non-compliant, budget allows another attempt — emit repair prompt.
     # ROUTED -> ROUTED self-loop: stay in ROUTED, increment attempt counter.
@@ -2890,9 +2859,6 @@ class DelegationWorkflowState:
     # lost if the request is not intact; storing it here pins the OFF/ON-arm value
     # from acceptance. Defaults to '' (OFF-arm: no context pack supplied).
     context_pack_hash: str = ""
-    # OMN-21367: the facts given beside the task, kept here because ``request`` is
-    # stored as its declared class, which does not name them.
-    given_facts: str | None = None
     # OMN-17802: the pricing-manifest version in force when THIS workflow's
     # current route was accepted, pinned at the route boundary in
     # ``handle_routing_decision`` and re-pinned on every re-route. The v2
@@ -3490,7 +3456,6 @@ class HandlerDelegationWorkflow:
             # OMN-13644: pin the context-pack hash from acceptance so every
             # terminal carries it regardless of later escalation / request loss.
             context_pack_hash=_context_pack_hash_for_event(request),
-            given_facts=getattr(request, "given_facts", None),
             # OMN-14058 (OPERATOR-ACCEPTED INTERIM): pin the tenant identity
             # from acceptance for the same reason — an explicit request-level
             # tenant_id wins; otherwise fall back to the single ONEX_TENANT_ID
@@ -3524,7 +3489,6 @@ class HandlerDelegationWorkflow:
             request=request,
             tenant_id=request.tenant_id or (get_settings().onex_tenant_id or None),
             context_pack_hash=_context_pack_hash_for_event(request),
-            given_facts=getattr(request, "given_facts", None),
         )
         self._register_workflow(workflow)
         self._advance(workflow, EnumDelegationState.FAILED)
@@ -4764,7 +4728,22 @@ class HandlerDelegationWorkflow:
             self._advance(workflow, EnumDelegationState.INFERENCE_COMPLETED)
             _record_inference_response(workflow, response)
             workflow.accumulated_tokens = response.total_tokens
-            return [_quality_gate_intent(workflow, response)]
+            return [
+                ModelQualityGateIntent(
+                    payload=ModelQualityGateInput(
+                        correlation_id=response.correlation_id,
+                        task_type=workflow.request.task_type,
+                        llm_response_content=_gate_content(workflow, response),
+                        dod_deterministic=workflow.routing_decision.dod_deterministic,
+                        dod_heuristic=workflow.routing_decision.dod_heuristic,
+                        quality_contract_mode=workflow.request.quality_contract_mode,
+                        acceptance_criteria=workflow.request.acceptance_criteria,
+                        deliverable_evidence=workflow.deliverable_evidence,
+                        response_contract=workflow.effective_response_contract,
+                        grounding_source=workflow.request.prompt,
+                    )
+                )
+            ]
 
         # Compliance-loop path.
         return _evaluate_compliance(workflow, response, self._advance)
@@ -4908,7 +4887,6 @@ class HandlerDelegationWorkflow:
                 request=request,
                 tenant_id=request.tenant_id or (get_settings().onex_tenant_id or None),
                 context_pack_hash=_context_pack_hash_for_event(request),
-                given_facts=getattr(request, "given_facts", None),
             )
             self._register_workflow(workflow)
         workflow.expired_delegation_request = ModelExpiredDelegationRequest(

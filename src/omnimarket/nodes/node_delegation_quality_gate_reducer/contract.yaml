@@ -113,7 +113,7 @@ handler_routing:
     - operation: delegation_quality_gate
       event_model:
         name: "ModelQualityGateIntent"
-        module: "omnimarket.models.delegation.wire.model_given_facts_quality_gate_intent"
+        module: "omnibase_core.models.delegation.wire"
       handler:
         name: "HandlerQualityGateIntent"
         module: "omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_quality_gate_intent"

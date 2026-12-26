@@ -226,11 +226,6 @@ class StatedPrompt(str):
         stated.state_claim_source = state_claim_source(context)
         return stated
 
-    @classmethod
-    def of_facts(cls, words: str, facts: str) -> StatedPrompt:
-        """``words``, with facts that arrived named apart from them."""
-        return cls(words, TaskContext(texts=(Passage(facts),)))
-
 
 def claim_checks(
     asked: tuple[str, ...],
@@ -252,11 +247,7 @@ def claim_checks(
 
 
 def checks_for_run(
-    asked: tuple[str, ...],
-    declared: tuple[str, ...],
-    task_class: str,
-    *,
-    facts_given: bool | None = None,
+    asked: tuple[str, ...], declared: tuple[str, ...], task_class: str
 ) -> tuple[str, ...]:
     """``claim_checks`` for this run: the given facts, the class's declared output
     kind and the gate contract's ``claim_grounding`` rule."""
@@ -273,7 +264,7 @@ def checks_for_run(
         asked,
         declared,
         None if features is None else features.output_kind,
-        state_claim_source(given()) is not None if facts_given is None else facts_given,
+        state_claim_source(given()) is not None,
         check_name=policy.check_name,
         output_kinds=policy.given_facts_output_kinds,
     )

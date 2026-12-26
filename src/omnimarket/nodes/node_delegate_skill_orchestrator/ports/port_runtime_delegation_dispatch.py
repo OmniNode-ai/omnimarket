@@ -38,9 +38,6 @@ from omnimarket.handlers.routing import routing_tiers_path as rtp
 from omnimarket.models.delegation.model_delegation_routing_overlay import (
     ModelDelegationRoutingOverlay,
 )
-from omnimarket.models.delegation.wire.model_given_facts_delegation_request import (
-    ModelGivenFactsDelegationRequest,
-)
 from omnimarket.models.delegation.wire.model_named_test_run_request import (
     ModelNamedTestSpec,
 )
@@ -224,17 +221,6 @@ class RuntimeDelegationDispatchPort:
                 "the model, so the answers before this task are not sent to it"
             )
         prompt = task_context.with_context(prompt, along)
-        # OMN-21367: the request also names the facts, so the claim check in the
-        # runtime reads them alone and not the task's words.
-        given_facts = task_context.state_claim_source(along)
-        facts_fields: dict[str, str] = (
-            {} if given_facts is None else {"given_facts": given_facts}
-        )
-        request_class = (
-            ModelDelegationRequest
-            if given_facts is None
-            else ModelGivenFactsDelegationRequest
-        )
         # OMN-26220: a pin the routing overlay declares as a kind: harness backend goes
         # to the harness handler on its own topic, never down the generic inference path.
         harness = self._harness_dispatch()
@@ -265,8 +251,7 @@ class RuntimeDelegationDispatchPort:
         # A None here is not a silent default; the field stays None and the
         # downstream projection writer's existing OMN-14058 NULL/omitted-key
         # handling applies (never a masked 'omninode' default).
-        request = request_class(
-            **facts_fields,
+        request = ModelDelegationRequest(
             prompt=prompt,
             task_type=cast("Any", task_type),
             source_session_id=source_session_id,
@@ -473,9 +458,7 @@ class RuntimeDelegationDispatchPort:
                 )
 
     async def _publish_request(self, request: ModelDelegationRequest) -> None:
-        # ``Any``, so the payload is serialized by its own class: a field a
-        # subclass of the request adds is not dropped.
-        envelope = ModelEventEnvelope[Any](
+        envelope = ModelEventEnvelope[ModelDelegationRequest](
             payload=request,
             correlation_id=request.correlation_id,
             envelope_timestamp=datetime.now(UTC),

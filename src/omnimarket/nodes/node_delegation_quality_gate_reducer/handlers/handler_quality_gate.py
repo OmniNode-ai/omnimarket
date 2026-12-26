@@ -119,7 +119,6 @@ from omnimarket.delegation.response_contract_conformance import (
 )
 from omnimarket.events.delegation_judge_verdict import EnumDelegationJudgeVerdict
 from omnimarket.handlers.named_test_outcome import check_passes_existing_tests
-from omnimarket.handlers.task_context import StatedPrompt
 from omnimarket.inference.provider_finish_reason import (
     TRUNCATED_RESPONSE_GATE_FAILURE_REASON,
     TRUNCATION_CHECK_NAME,
@@ -3436,9 +3435,6 @@ def delta(
         # pre-OMN-19529 behaviour -- grounding checks skipped and recorded.
         stamped = getattr(gate_input, "grounding_source", None)
         grounding_source = stamped if isinstance(stamped, str) else None
-    facts = getattr(gate_input, "state_claim_source", None)
-    if grounding_source is not None and isinstance(facts, str):
-        grounding_source = StatedPrompt.of_facts(grounding_source, facts)
     # The adapter's receipt means the leading boundary was already consumed.
     # A later terminator belongs to the answer and must reach the floor intact.
     segmentation = (
