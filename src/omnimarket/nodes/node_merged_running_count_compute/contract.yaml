@@ -37,6 +37,8 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: node_merged_running_count_effect reads the sources and calls HandlerMergedRunningCount.handle with this contract's config block.
+  callers:
+    - path: src/omnimarket/nodes/node_merged_running_count_effect/handlers/handler_merged_running_count_effect.py
 descriptor:
   node_archetype: compute
   purity: pure

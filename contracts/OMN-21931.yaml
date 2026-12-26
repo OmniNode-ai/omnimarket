@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-21931
 title: The factory floor shows merged-and-running work per day and idle slots per host, from a node that counts only merges with running evidence and never a hand-off
 summary: The merged-and-running count gains the reader that supplies evidence kind deployed from the dev lane lab-pass receipt, idle slots that name their source and cause, the additive optional field merged_running on the floor section filled by the floor effect, and a page panel for the Eastern day.
+delivers: [AC1, AC2, AC3, AC4]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched:
@@ -40,6 +41,8 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_merged_running_count_compute/test_handler_merged_running_count.py -k handoff -q --no-cov --tb=line
+      - check_type: test_passes
+        check_value: uv run pytest src/omnimarket/nodes/node_merged_running_count_compute -k handoff -q --no-cov
   - id: dod-omn21931-ac2
     description: AC2 the lab-pass receipt of the dev lane moves running by exactly one, a FAIL or another lane's receipt moves nothing, an unreadable source is named.
     source: manual
@@ -48,6 +51,8 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_merged_running_count_effect/test_deployed_receipts.py tests/nodes/node_merged_running_count_effect/test_effect_merged_running_count.py -k deployed -q --no-cov --tb=line
+      - check_type: test_passes
+        check_value: uv run pytest src/omnimarket/nodes/node_merged_running_count_effect -k deployed -q --no-cov
   - id: dod-omn21931-ac3
     description: AC3 idle slots name the placement advertisement or the table cap with its cause, and an unread host reads unread.
     source: manual
@@ -56,6 +61,8 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_merged_running_count_compute/test_handler_merged_running_count.py tests/nodes/node_merged_running_count_effect -k idle -q --no-cov --tb=line
+      - check_type: test_passes
+        check_value: uv run pytest src/omnimarket/nodes/node_merged_running_count_compute -k idle -q --no-cov
   - id: dod-omn21931-ac4
     description: AC4 the floor section field, the floor effect wiring (including its resolved host table) and the page panel; table-cap fallback causes remain visible for out-of-service hosts.
     source: manual
@@ -64,6 +71,8 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_factory_floor_publish_effect/test_merged_running_page.py tests/nodes/node_factory_floor_effect/test_merged_running_wiring.py -k merged_running -q --no-cov --tb=line
+      - check_type: test_passes
+        check_value: uv run pytest src/omnimarket/nodes/node_factory_floor_publish_effect/tests -k merged_running -q --no-cov
   - id: dod-omn21931-ac5
     description: AC5 the preview readback and the hand count are in the pull request body; the preview is on h051 and not reachable from the hosted runner.
     source: manual
