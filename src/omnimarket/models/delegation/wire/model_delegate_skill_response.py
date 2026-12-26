@@ -145,7 +145,12 @@ from omnimarket.models.model_delegation_split_recombine import EnumDelegationSiz
 # OMN-27977 declared ``inference_posts`` and ``file_tool_calls`` below (step 2 of
 # OMN-26043's two-PR delivery, after omniclaude's pin carried the consumer that
 # accepted them), so they are no longer listed here.
-_FORTHCOMING_ATTEMPT_KEYS: frozenset[str] = frozenset({"backend_pinned", "duration_ms"})
+#
+# OMN-21313 adds ``endpoint_source``, the declared source that supplied the rung's
+# endpoint, under the same consumer-first order.
+_FORTHCOMING_ATTEMPT_KEYS: frozenset[str] = frozenset(
+    {"backend_pinned", "duration_ms", "endpoint_source"}
+)
 # OMN-20274: the savings baseline keys omnimarket#3172 (OMN-19969) declares.
 _FORTHCOMING_BASELINE_RESPONSE_KEYS: frozenset[str] = frozenset(
     {"baseline_source", "baseline_state"}

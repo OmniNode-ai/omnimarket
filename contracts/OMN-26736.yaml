@@ -5,9 +5,18 @@ schema_version: "1.0.0"
 ticket_id: OMN-26736
 title: "The landing controller merges a pull request only when a Lab line names the exact head it merges"
 summary: The landing decision reads the newest Lab line of a pull request; a Lab line naming an older head, or none, holds the head as lab_line_needs_proof and dispatches one proof worker for that head, including a head made by update-branch; a Lab line on the exact head still merges.
+delivers: ["AC7"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn26736-lab-line-pass-rule:
+      - label: AC7
+        criterion_hash: "6e33622a90174425e01570c5991d296e461de92cc1c681392bb75db435e7e125"
+        proposed_by: "lane=q-labpassread26736-0650"
+        accepted_by: "lane=q-accept9207labline-1422"
+        accepted_at: "2026-12-26T14:44:59Z"
 requirements:
   - id: req-omn26736-lab-line-exact-head
     statement: A pull request merges only when its newest Lab line names the exact head; any other reading holds it as needs-proof and dispatches a proof worker for the head.
@@ -18,6 +27,8 @@ requirements:
         statement: "AC2: a head the controller made by updating the branch goes back to needs-proof and a proof lane is dispatched -- falsifier: a test of the update-branch path fails when the next decision is merge without a Lab line at the new head"
       - id: AC3
         statement: "AC3: a pull request whose Lab line names the exact head is still merged -- falsifier: the same test with a matching Lab line fails when the decision is not merge"
+      - id: AC7
+        statement: "AC7: the landing decision facts and the landing proof gate count a Lab line only when it records a pass and no failure or unfinished word, by one rule -- falsifier: a test feeding a Lab line at the head that ends observed=not yet green to each reader fails when either counts it"
 evidence_requirements:
   - kind: tests
     description: The Lab-line gate tests, which fail on the base source (no lab_line fact exists) and pass with the change.
@@ -59,11 +70,19 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_pr_landing_watcher_facts_effect/test_watcher_facts_lab_line.py -q --no-cov
         cwd: .
+  - id: dod-omn26736-lab-line-pass-rule
+    description: "A Lab line at the head that ends observed=not yet green, observed=3 failed or observed=pending is counted by neither the watcher facts reader nor the landing proof gate; a passing line is counted by both, including a result written under the head."
+    source: manual
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest "tests/test_landing_proof_gate.py::test_ac7_a_lab_line_with_no_pass_or_an_unfinished_word_is_not_proof" "tests/test_landing_proof_gate.py::test_ac7_control_a_passing_lab_line_is_proof" "tests/test_landing_proof_gate.py::test_ac7_a_result_written_under_the_lab_line_counts" "tests/nodes/node_pr_landing_watcher_facts_effect/test_watcher_facts_lab_line.py::test_ac7_a_lab_line_at_the_head_with_no_pass_is_not_counted" "tests/nodes/node_pr_landing_watcher_facts_effect/test_watcher_facts_lab_line.py::test_ac7_control_a_passing_lab_line_at_the_head_is_counted" -q --no-cov
+        cwd: .
   - id: dod-omn26736-integration-proof
     description: "Run the Lab-line gate tests and the landing decision node tests on a lab host at the pushed head; the local Done gate runs this unbound check."
     source: manual
     execution_scope: local_done_gate
     checks:
       - check_type: command
-        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26736 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_pr_landing_decision_compute/test_landing_lab_line_gate.py -q --no-cov
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26736 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_pr_landing_decision_compute/test_landing_lab_line_gate.py tests/test_landing_proof_gate.py tests/nodes/node_pr_landing_watcher_facts_effect/test_watcher_facts_lab_line.py -q --no-cov
         cwd: .
