@@ -64,8 +64,12 @@ handler_routing:
         module: omnimarket.nodes.node_sprint_closer_effect.handlers.handler_sprint_closer_eligibility
 event_bus:
   subscribe_topics: []
-  publish_topics:
-    - onex.evt.omnimarket.sprint-closer-readings-owed.v1
+  publish_topics: []
+# The list of owed readings is put on the bus by the run itself (topic in sprint_closer.readings_owed_topic). This is a
+# local invocation, so the event_bus lists stay empty and the publication is declared here.
+published_events:
+  - topic: onex.evt.omnimarket.sprint-closer-readings-owed.v1
+    event_type: ModelReadingsOwedList
 lab_proof_surface:
   runs_by: command
   reason: "The Temporal worker, the schedule or a lab host runs this node's verbs; the node subscribes to no topic and publishes one list per run."
