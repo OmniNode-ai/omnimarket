@@ -2431,7 +2431,11 @@ class HandlerDelegateSkill:
         # command that holds it with different content is refused before any
         # dispatch, so no earlier completion on the shared correlation can
         # answer this one. A true replay carries the same input and runs.
-        context = _request_reap_context(request)
+        # OMN-28298: building the reap context reads contract files, and the
+        # first read parses them, so it runs off the loop with the store calls.
+        context, context_cancelled = await claim_store_call(
+            partial(_request_reap_context, request)
+        )
 
         def check_and_claim() -> UUID | ModelDelegationClaimOutcome:
             # OMN-28298: one step under the store lock, so two commands on one
@@ -2452,6 +2456,7 @@ class HandlerDelegateSkill:
 
         claim_deadline = None if context is None else context.deadline_at
         outcome, cancelled = await claim_store_call(check_and_claim)
+        cancelled = cancelled or context_cancelled
         if isinstance(outcome, UUID):
             return _refused_reuse(
                 request,
