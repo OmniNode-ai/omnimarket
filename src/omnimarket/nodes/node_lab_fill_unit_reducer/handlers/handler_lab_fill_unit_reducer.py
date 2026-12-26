@@ -6,9 +6,10 @@ The row is keyed by the unit key (``work_unit_id``). A planned unit with no row 
 the row ``sent`` and returns that state carrying the unit command; the runtime stores
 both together before it publishes, and node_lab_fill_orchestrator sends the command.
 A planned unit that has a row returns nothing, in this process or the next. A refusal
-writes ``refused``; a receipt or failure ends a ``sent`` row as ``finished``,
-``failed`` or ``refused``. No state says a unit started: the serve process publishes
-nothing when it takes one. Units other callers place on the same work unit topics have
+writes ``refused``; a taken event makes a ``sent`` row ``taken``; a receipt or failure
+ends a ``sent`` or ``taken`` row as ``finished``, ``failed`` or ``refused``. A check-due
+event starts the wait on its first tick and ends it ``not_taken`` once the limit has
+passed; ``not_taken`` is never changed, also not by a late receipt. Units other callers place on the same work unit topics have
 no row here and change nothing.
 """
 
@@ -39,11 +40,48 @@ class ModelLabFillUnitEvent(BaseModel):
     exit_code: int | None = None
     error_message: str | None = None
     refused_reason: str | None = None
+    taken_by: str | None = None
+    tick_now: int | None = None
+    limit_seconds: int | None = None
 
     @property
     def plan_unit_key(self) -> str:
         """The row key the runtime reads before it calls the handler."""
         return self.work_unit_id
+
+
+# The five functions below are generated: function generation loop run
+# e2a4ade1-c897-48a2-bd20-7b4f47725197, only reformatted. Change the contract, not them.
+def over_limit(waiting_since: int, now: int, limit: int) -> bool:
+    if waiting_since < 0:
+        return False
+    return now - waiting_since >= limit
+
+
+def state_after_tick(state: str, waiting_since: int, now: int, limit: int) -> str:
+    if state != "sent":
+        return state
+    if over_limit(waiting_since, now, limit):
+        return "not_taken"
+    return state
+
+
+def waiting_since_after_tick(state: str, waiting_since: int, now: int) -> int:
+    if state == "sent" and waiting_since < 0:
+        return now
+    return waiting_since
+
+
+def state_after_taken(state: str) -> str:
+    if state == "sent":
+        return "taken"
+    return state
+
+
+def state_after_result(state: str, result: str) -> str:
+    if state in ("sent", "taken"):
+        return result
+    return state
 
 
 def _ended_state(event: ModelLabFillUnitEvent) -> UnitState:
@@ -80,11 +118,25 @@ def next_row(
             state="refused",
             detail=event.refused_reason,
         )
-    if row is None or row.state != "sent":
+    if row is None:
+        return None
+    if event.tick_now is not None and event.limit_seconds is not None:
+        since = waiting_since_after_tick(row.state, row.waiting_since, event.tick_now)
+        state = state_after_tick(row.state, since, event.tick_now, event.limit_seconds)
+        if (state, since) == (row.state, row.waiting_since):
+            return None
+        return row.model_copy(update={"state": state, "waiting_since": since})
+    if event.taken_by is not None:
+        state = state_after_taken(row.state)
+        if state == row.state:
+            return None
+        return row.model_copy(update={"state": state})
+    state = state_after_result(row.state, _ended_state(event))
+    if state == row.state:
         return None
     return row.model_copy(
         update={
-            "state": _ended_state(event),
+            "state": state,
             "exit_code": event.exit_code,
             "detail": event.error_message or event.status or "",
         }
@@ -109,6 +161,8 @@ class HandlerLabFillUnitReducer:
         if new_row is None:
             return None
         stage_row(new_row)
+        if row is not None and new_row.state == row.state:
+            return None  # the wait started: the row is stored, the state is not new
         return ModelLabFillUnitState(
             work_unit_id=new_row.plan_unit_key,
             lane=new_row.lane,

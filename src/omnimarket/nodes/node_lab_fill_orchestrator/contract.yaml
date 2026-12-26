@@ -53,6 +53,14 @@ handler_routing:
     event_model:
       name: ModelLabFillUnitState
       module: omnimarket.models.model_lab_fill_work_unit
+  - operation: check_waiting_units
+    topic: onex.intent.platform.runtime-tick.v1
+    handler:
+      name: HandlerLabFillUnitStart
+      module: omnimarket.nodes.node_lab_fill_orchestrator.handlers.handler_lab_fill_unit_start
+    event_model:
+      name: ModelRuntimeTick
+      module: omnibase_infra.runtime.models.model_runtime_tick
 descriptor:
   node_archetype: orchestrator
   purity: effectful
@@ -64,6 +72,7 @@ event_bus:
   - onex.evt.omnimarket.lab-host-capacity-advertised.v1
   - onex.evt.omnimarket.lab-fill-plan-decided.v1
   - onex.evt.omnimarket.lab-fill-unit-state-reduced.v1
+  - onex.intent.platform.runtime-tick.v1
   # The fire-plan request is emitted as an envelope naming this topic.
   publish_topics:
   - onex.cmd.omnimarket.lab-fill-fire-plan-requested.v1
@@ -72,12 +81,14 @@ event_bus:
   - onex.evt.omnimarket.lab-fill-unit-dispatched.v1
   - onex.evt.omnimarket.lab-fill-unit-planned.v1
   - onex.evt.omnimarket.lab-fill-unit-refused.v1
+  - onex.evt.omnimarket.lab-fill-unit-check-due.v1
 # The seam with node_lab_fill_unit_reducer, which says sent once per unit; the command goes out then.
 lab_work_seam:
   command_topic: onex.cmd.omnimarket.lab-work-unit-requested.v1
   dispatched_topic: onex.evt.omnimarket.lab-fill-unit-dispatched.v1
   planned_topic: onex.evt.omnimarket.lab-fill-unit-planned.v1
   refused_topic: onex.evt.omnimarket.lab-fill-unit-refused.v1
+  check_due_topic: onex.evt.omnimarket.lab-fill-unit-check-due.v1
 externally_consumed_topics:
 - onex.cmd.omnimarket.lab-work-unit-requested.v1
 - onex.evt.omnimarket.lab-fill-unit-dispatched.v1
@@ -90,6 +101,15 @@ published_events:
   topic: onex.evt.omnimarket.lab-fill-unit-refused.v1
 - event_type: ModelLabFillUnitPlanned
   topic: onex.evt.omnimarket.lab-fill-unit-planned.v1
+- event_type: ModelLabFillUnitCheckDue
+  topic: onex.evt.omnimarket.lab-fill-unit-check-due.v1
+settings:
+  record: node_lab_fill_orchestrator
+  keys:
+    - name: not_taken_after_seconds
+      type: int
+      unit: seconds
+      description: "Time a sent unit may wait for a worker, counted from the first tick that saw it."
 broker_acl_grants:
 - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
   grants:
@@ -103,6 +123,8 @@ broker_acl_grants:
   - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-fill-unit-planned.v1, operation: DESCRIBE}
   - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-fill-unit-refused.v1, operation: WRITE}
   - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-fill-unit-refused.v1, operation: DESCRIBE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-fill-unit-check-due.v1, operation: WRITE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-fill-unit-check-due.v1, operation: DESCRIBE}
 config:
   lab_fill_orchestrator:
     # The fires this node plans; node_lab_fill_plan_compute's schedule names them.

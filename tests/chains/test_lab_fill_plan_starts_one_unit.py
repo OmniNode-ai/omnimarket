@@ -10,15 +10,22 @@ recorded as refused. An input the test cannot read makes the case "not judged".
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 import yaml
+from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 from omnibase_infra.runtime.state_io.state_store_adapter import (
     CONTEXTVAR_STATE_IO_ROWS,
 )
 
 from omnimarket.models.model_lab_fill_fire_headroom import ModelLabFillDecidedRecord
+from omnimarket.models.model_lab_fill_work_unit import ModelLabFillUnitState
+from omnimarket.nodes.node_lab_fill_orchestrator.handlers import (
+    handler_lab_fill_unit_start as unit_start,
+)
 from omnimarket.nodes.node_lab_fill_orchestrator.handlers.handler_lab_fill_fire_headroom import (
     HandlerLabFillFireHeadroom,
 )
@@ -33,6 +40,9 @@ from omnimarket.nodes.node_lab_fill_unit_reducer.handlers.handler_lab_fill_unit_
 from omnimarket.nodes.node_lab_fill_unit_reducer.state_codec import (
     StateIoCodec,
     stage_row,
+)
+from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit import (
+    ModelLabWorkUnitTaken,
 )
 
 _NODES = Path(__file__).parents[2] / "src" / "omnimarket" / "nodes"
@@ -251,3 +261,170 @@ def test_a_sent_unit_is_not_shown_as_started_and_its_end_is_stored() -> None:
     row = next_row(None, refusal)
     assert row is not None
     assert row.state == "refused"
+
+
+# A limit for these cases only; the running value is read from the settings store.
+_LIMIT = 300
+
+
+def _tick(seconds: int) -> ModelRuntimeTick:
+    at = datetime.fromtimestamp(seconds, tz=UTC)
+    return ModelRuntimeTick(
+        now=at,
+        tick_id=uuid4(),
+        sequence_number=1,
+        scheduled_at=at,
+        correlation_id=uuid4(),
+        scheduler_id="test",
+        tick_interval_ms=1000,
+    )
+
+
+def _fold(table: _Table, payload: object) -> ModelLabFillUnitState | None:
+    """One message into the reducer; whatever it staged is written, as the runtime does."""
+    event = _event(payload)
+    version, state = table.run(event)
+    table.write(event.plan_unit_key, version)
+    assert state is None or isinstance(state, ModelLabFillUnitState)
+    return state
+
+
+def _orchestrator(
+    monkeypatch: pytest.MonkeyPatch, limit: int | None = _LIMIT
+) -> HandlerLabFillUnitStart:
+    """One process with its own registry; units are remembered at second 100."""
+    monkeypatch.setattr(unit_start, "_WAITING", {})
+    monkeypatch.setattr(
+        unit_start, "_utc_now", lambda: datetime.fromtimestamp(100, tz=UTC)
+    )
+    if limit is not None:
+        monkeypatch.setattr(unit_start, "load_not_taken_limit", lambda: limit)
+    return HandlerLabFillUnitStart()
+
+
+def _sent_unit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[_Table, HandlerLabFillUnitStart, str]:
+    """A unit whose command went out, and the orchestrator that remembers it."""
+    table = _Table()
+    orchestrator = _orchestrator(monkeypatch)
+    state = _fold(table, _planned({**_ITEM, "workUnit": _UNIT}))
+    assert state is not None
+    orchestrator.handle(state)
+    return table, orchestrator, state.work_unit_id
+
+
+def _ticked(
+    table: _Table, orchestrator: HandlerLabFillUnitStart, seconds: int
+) -> list[str]:
+    """One tick through both nodes: the states it made the reducer say."""
+    said: list[str] = []
+    for envelope in orchestrator.handle(_tick(seconds)).events:
+        assert envelope.event_type == _topic("check_due_topic")
+        state = _fold(table, envelope.payload)
+        if state is not None:
+            said.append(state.state)
+            assert orchestrator.handle(state).events == ()
+    return said
+
+
+def _stored(table: _Table, key: str) -> str:
+    return StateIoCodec().decode(table.rows[key][0]).state
+
+
+def _taken(key: str) -> ModelLabWorkUnitTaken:
+    return ModelLabWorkUnitTaken(work_unit_id=key, taken_by="h1")
+
+
+def _receipt(key: str) -> ModelLabFillUnitEvent:
+    return ModelLabFillUnitEvent(work_unit_id=key, status="completed", exit_code=0)
+
+
+def test_a_unit_nobody_takes_is_not_taken_is_named_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    table, orchestrator, key = _sent_unit(monkeypatch)
+
+    assert _ticked(table, orchestrator, 1000) == []  # the wait starts
+    assert _ticked(table, orchestrator, 1000 + _LIMIT - 1) == []
+    assert _stored(table, key) == "sent"
+    assert _ticked(table, orchestrator, 1000 + _LIMIT) == ["not_taken"]
+    assert _ticked(table, orchestrator, 1000 + 2 * _LIMIT) == []
+    assert _stored(table, key) == "not_taken"
+
+
+def test_a_unit_taken_in_time_is_not_taken_is_named_never(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    table, orchestrator, key = _sent_unit(monkeypatch)
+    assert _ticked(table, orchestrator, 1000) == []
+    state = _fold(table, _taken(key))
+    assert state is not None
+    orchestrator.handle(state)
+
+    assert _ticked(table, orchestrator, 1000 + 10 * _LIMIT) == []
+    assert _stored(table, key) == "taken"
+    ended = _fold(table, _receipt(key))
+    assert ended is not None
+    assert ended.state == "finished"
+
+
+@pytest.mark.parametrize("late", [_taken, _receipt], ids=["taken", "receipt"])
+def test_a_late_answer_leaves_not_taken_is_named_and_not_started(
+    late: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    table, orchestrator, key = _sent_unit(monkeypatch)
+    _ticked(table, orchestrator, 1000)
+    _ticked(table, orchestrator, 1000 + _LIMIT)
+    assert callable(late)
+
+    assert _fold(table, late(key)) is None
+    assert _stored(table, key) == "not_taken"
+
+
+def test_an_old_tick_does_not_start_the_wait_is_not_taken_is_named_early(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    table, orchestrator, key = _sent_unit(monkeypatch)
+
+    assert _ticked(table, orchestrator, 50) == []
+    row = StateIoCodec().decode(table.rows[key][0])
+    assert (row.state, row.waiting_since) == ("sent", -1)
+
+
+def test_the_wait_is_stored_so_not_taken_is_named_by_another_reducer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The reducer is built anew for each message; the wait's start is in the row."""
+    table, orchestrator, key = _sent_unit(monkeypatch)
+    _ticked(table, orchestrator, 1000)
+
+    row = StateIoCodec().decode(table.rows[key][0])
+    assert (row.state, row.waiting_since) == ("sent", 1000)
+
+
+def test_without_the_stored_limit_not_taken_is_named_as_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in ("KIND", "ADDRESS", "PORT", "DATABASE", "KEY_PREFIX", "LOGIN"):
+        monkeypatch.delenv(f"ONEX_SETTINGS_STORE_{name}", raising=False)
+    table = _Table()
+    orchestrator = _orchestrator(monkeypatch, limit=None)
+    state = _fold(table, _planned({**_ITEM, "workUnit": _UNIT}))
+    assert state is not None
+    orchestrator.handle(state)
+
+    with pytest.raises(ValueError, match=r"not_taken_after_seconds"):
+        orchestrator.handle(_tick(1000))
+
+
+def test_the_declared_topics_carry_the_not_taken_is_named_route() -> None:
+    effect = _contract("node_lab_work_unit_effect")
+    reducer = _contract("node_lab_fill_unit_reducer")["event_bus"]
+    orchestrator = _contract("node_lab_fill_orchestrator")["event_bus"]
+    assert isinstance(reducer, dict)
+    assert isinstance(orchestrator, dict)
+
+    assert _need(effect, "unit_taken_topic") in reducer["subscribe_topics"]
+    assert _topic("check_due_topic") in reducer["subscribe_topics"]
+    assert _topic("check_due_topic") in orchestrator["publish_topics"]

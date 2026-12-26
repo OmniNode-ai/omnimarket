@@ -7,8 +7,9 @@ summary: >-
   The lab-fill orchestrator turns a decided plan into one planned-unit event for each item that declares a work unit,
   and one refused event with its reason for each item it cannot start. The unit reducer keeps one stored row per plan,
   ticket, host and revision, stored with its pending state event; the orchestrator sends the command when the reducer
-  says sent, which it says once per row, also after a restart. No state says a unit was taken, and a command nobody takes stays sent;
-  those criteria stay open.
+  says sent, which it says once per row, also after a restart. The serve process says when it takes a unit, and each
+  runtime tick asks about waiting units, so a unit nobody takes within the stored limit is recorded as not taken.
+  The units a tick asks about are held in process memory, so a unit sent before an orchestrator restart stays sent.
 delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
@@ -24,6 +25,11 @@ requirements:
     acceptance:
       - id: AC2
         statement: "AC2: a planned item that names no work, or that cannot be started, is recorded as refused with its reason and is never skipped without a record"
+  - id: req-omn28431-not-taken
+    statement: A sent command nobody takes within the stored limit is recorded as not taken.
+    acceptance:
+      - id: AC3
+        statement: "AC3: a sent command that no worker takes within the declared time is recorded as not taken, and it is never shown as started"
 evidence_requirements:
   - kind: tests
     description: Run the plan start chain test.

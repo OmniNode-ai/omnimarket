@@ -33,8 +33,14 @@ from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 from omnimarket.models.model_host_capacity_advertisement import (
     ModelHostCapacityAdvertisement,
 )
+from omnimarket.models.overlay_documents.model_lab_fill_orchestrator_overlay import (
+    ModelLabFillOrchestratorOverlay,
+)
 from omnimarket.nodes.node_lab_fill_orchestrator.handlers import (
     LAB_HOST_READINGS,
+)
+from omnimarket.nodes.node_lab_fill_orchestrator.handlers import (
+    handler_lab_fill_unit_start as unit_start,
 )
 
 pytestmark = pytest.mark.unit
@@ -175,11 +181,13 @@ def test_orchestrator_emits_the_fire_plan_and_the_unit_start() -> None:
         "onex.evt.omnimarket.lab-fill-unit-dispatched.v1",
         "onex.evt.omnimarket.lab-fill-unit-planned.v1",
         "onex.evt.omnimarket.lab-fill-unit-refused.v1",
+        "onex.evt.omnimarket.lab-fill-unit-check-due.v1",
     ]
     assert orchestrator["event_bus"]["subscribe_topics"] == [
         CAPACITY_TOPIC,
         DECIDED,
         "onex.evt.omnimarket.lab-fill-unit-state-reduced.v1",
+        "onex.intent.platform.runtime-tick.v1",
     ]
     fire_route = [
         entry
@@ -264,3 +272,65 @@ async def test_replayed_fire_with_the_same_fire_id_publishes_nothing_new() -> No
     assert [row["fire"]["fire_id"] for row in seen[FIRE_PLAN]] == [FIRE_ID]
     assert len(_plans(seen[DECIDED])) == 1
     assert seen[FAILED] == []
+
+
+@pytest.mark.asyncio
+async def test_the_wired_tick_route_asks_about_the_unit_the_state_route_heard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        unit_start,
+        "load_store_setting",
+        lambda *_: ModelLabFillOrchestratorOverlay(not_taken_after_seconds=300),
+    )
+    monkeypatch.setattr(unit_start, "_WAITING", {})
+    manifest = discover_contracts_from_paths([NODES / ORCHESTRATOR / "contract.yaml"])
+    bus = EventBusInmemory(environment="omn28431", group="omn28431")
+    await bus.start()
+    check_due = "onex.evt.omnimarket.lab-fill-unit-check-due.v1"
+    seen: list[dict[str, Any]] = []
+
+    async def on_check(message: object) -> None:
+        seen.append(json.loads(bytes(getattr(message, "value", b"")))["payload"])
+
+    await bus.subscribe(check_due, on_message=on_check, group_id="probe-check")
+    engine = MessageDispatchEngine()
+    report = await wire_from_manifest(
+        ModelAutoWiringManifest(contracts=tuple(manifest.contracts)),
+        engine,
+        event_bus=bus,
+        environment="local",
+    )
+    assert report.total_failed == 0
+    engine.freeze()
+
+    state_topic = "onex.evt.omnimarket.lab-fill-unit-state-reduced.v1"
+    state = {
+        "work_unit_id": "lf-12345678",
+        "lane": "lab-fill-omn1-0101",
+        "ticket": "OMN-1",
+        "host": "h1",
+        "state": "sent",
+    }
+    at = dt.datetime.now(dt.UTC) + dt.timedelta(seconds=5)
+    tick = ModelRuntimeTick(
+        now=at,
+        tick_id=uuid.uuid4(),
+        sequence_number=1,
+        scheduled_at=at,
+        correlation_id=uuid.uuid4(),
+        scheduler_id="test",
+        tick_interval_ms=1000,
+    )
+    for topic, payload in (
+        (state_topic, state),
+        ("onex.intent.platform.runtime-tick.v1", tick.model_dump(mode="json")),
+    ):
+        envelope = ModelEventEnvelope[object](
+            payload=payload, correlation_id=uuid.uuid4(), event_type=topic
+        )
+        await bus.publish(topic, b"k", envelope.model_dump_json().encode("utf-8"))
+        await asyncio.sleep(0.5)
+
+    await bus.close()
+    assert [item["work_unit_id"] for item in seen] == ["lf-12345678"]

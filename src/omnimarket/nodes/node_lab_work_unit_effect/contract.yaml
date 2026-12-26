@@ -109,6 +109,8 @@ capacity:
     requirements: tests/skill_suites_requirements.txt
     stamp: .venv/.onex-proof-env.sha256
     interpreter: .venv/bin/python
+# The serve process says here that it took a unit, before it runs it (OMN-28431).
+unit_taken_topic: "onex.evt.omnimarket.lab-work-unit-taken.v1"
 # HOW THE CALLER READS. The caller (omnimarket.lab_work.bus.LabWorkCaller, behind
 # `onex lab-work run` and `onex lab-work hosts`) is a one-shot reader: it listens for
 # one capacity window and one receipt and leaves. It joins no consumer group
@@ -124,6 +126,9 @@ caller_subscription:
 externally_consumed_topics:
   - onex.evt.omnimarket.lab-host-capacity-advertised.v1
 published_events:
+  - event_type: ModelLabWorkUnitTaken
+    topic: onex.evt.omnimarket.lab-work-unit-taken.v1
+    description: "This host took the unit and is about to run it."
   - event_type: ModelLabWorkUnitReceipt
     topic: onex.evt.omnimarket.lab-work-unit-completed.v1
     description: "The receipt of a unit this host ran, refused or could not run."

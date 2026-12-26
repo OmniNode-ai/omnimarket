@@ -243,6 +243,16 @@ class ModelLabWorkUnitReceipt(BaseModel):
     code_edit_result: ModelCodeEditResult | None = None
 
 
+class ModelLabWorkUnitTaken(BaseModel):
+    """A pool host took one unit and is about to run it (OMN-28431)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    work_unit_id: str
+    taken_by: str
+    lane: str = ""
+
+
 __all__ = [
     "MAX_DRAFT_DIFF_BYTES",
     "MAX_TAIL_CHARS",
@@ -253,5 +263,6 @@ __all__ = [
     "ModelLabCodeDraft",
     "ModelLabWorkUnitReceipt",
     "ModelLabWorkUnitRequest",
+    "ModelLabWorkUnitTaken",
     "WorkKind",
 ]

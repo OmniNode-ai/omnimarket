@@ -9542,6 +9542,7 @@
         "node_lab_copy_lease_effect",
         "node_lab_disk_watermark_effect",
         "node_lab_fill_effect",
+        "node_lab_fill_orchestrator",
         "node_lab_fill_temporal_effect",
         "node_lab_sli_schedule_compute",
         "node_lab_state_alarm_scheduled_effect",

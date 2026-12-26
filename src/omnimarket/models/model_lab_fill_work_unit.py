@@ -60,10 +60,20 @@ class ModelLabFillUnitState(BaseModel):
     lane: str
     ticket: str
     host: str
-    state: Literal["sent", "finished", "failed", "refused"]
+    state: Literal["sent", "taken", "not_taken", "finished", "failed", "refused"]
     exit_code: int | None = None
     detail: str = ""
     command: ModelLabWorkUnitRequest | None = None
+
+
+class ModelLabFillUnitCheckDue(BaseModel):
+    """One runtime tick asks whether one sent unit has waited past the stored limit."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    work_unit_id: str
+    tick_now: int
+    limit_seconds: int = Field(..., ge=1)
 
 
 class ModelLabFillUnitRefused(BaseModel):
@@ -79,6 +89,7 @@ class ModelLabFillUnitRefused(BaseModel):
 
 
 __all__: list[str] = [
+    "ModelLabFillUnitCheckDue",
     "ModelLabFillUnitDispatched",
     "ModelLabFillUnitPlanned",
     "ModelLabFillUnitRefused",

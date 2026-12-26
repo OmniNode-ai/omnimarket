@@ -13,7 +13,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-UnitState = Literal["sent", "finished", "failed", "refused"]
+UnitState = Literal["sent", "taken", "not_taken", "finished", "failed", "refused"]
 
 
 class ModelLabFillUnitRow(BaseModel):
@@ -28,6 +28,8 @@ class ModelLabFillUnitRow(BaseModel):
     host: str = ""
     revision: str = ""
     state: UnitState
+    #: The time of the first tick that saw the row ``sent``, in epoch seconds; -1 before.
+    waiting_since: int = -1
     in_flight: bool = False
     exit_code: int | None = None
     detail: str = ""
