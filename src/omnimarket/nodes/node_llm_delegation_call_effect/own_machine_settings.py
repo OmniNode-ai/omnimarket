@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Self
+from typing import TYPE_CHECKING, Self
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -18,6 +18,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     load_store_setting,
 )
+
+if TYPE_CHECKING:
+    from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 NODE_NAME = "node_llm_delegation_call_effect"
 
@@ -42,14 +45,21 @@ class ModelOwnMachineSettings(BaseModel):
 
 
 def load_own_machine_settings(
-    contract_path: Path, environ: Mapping[str, str] | None = None
+    contract_path: Path,
+    environ: Mapping[str, str] | None = None,
+    *,
+    store: ProtocolOverlayStore | None = None,
 ) -> ModelOwnMachineSettings:
-    """This node's stored record, or the defaults its contract at ``contract_path`` declares."""
+    """This node's stored record, or the defaults its contract at ``contract_path`` declares.
+
+    ``store`` is the store to read when given; else the one the process declares.
+    """
     contract = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
     return load_store_setting(
         NODE_NAME,
         ModelOwnMachineSettings,
         environ,
+        store=store,
         default=ModelOwnMachineSettings.model_validate(contract["overlay"]["defaults"]),
     )
 

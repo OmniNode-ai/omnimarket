@@ -7,7 +7,7 @@ summary: >-
   This change delivers AC32: a host on battery stops itself by its own declared charge and runtime limits, read from the
   settings store, and not by the low-battery flag of its UPS. It also delivers AC34: the net unit installer takes a GPU
   power limit from the settings store over any number the units file carries.
-delivers: ["AC32", "AC34"]
+delivers: ["AC63"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -29,6 +29,8 @@ requirements:
     acceptance:
       - id: "AC7"
         statement: "AC7: isolated: with customer_reserved_slots set to 1 in the settings store, a request of the house tenant to a server of two slots names a slot outside the reserve and a request of any other tenant names none; with the contract default 0, with no store, or with a server that states no slot count, the body is unchanged -- falsifier: uv run pytest tests/unit/routing/test_customer_reserved_slots.py -q in omnimarket fails at the merge base and passes on the change"
+      - id: "AC63"
+        statement: "AC63: isolated: a delegation that runs in its caller's own process, which declares no settings store, reads the customer-slot reserve from the lane's snapshot store, searched where the settings get command searches, and names a slot outside it; a declared store is read before the lane's; a reserve that cannot be read keeps the number of places the node contract states -- falsifier: uv run pytest tests/unit/routing/test_customer_reserved_slots.py -q --no-cov in omnimarket fails at the merge base and passes on the change"
   - id: "req-omn28167-late-answer-kept"
     statement: "The delegate-skill time budget is a measured setting and a late answer is kept."
     acceptance:
@@ -290,4 +292,14 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_lab_run_walk_kept_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-in-process-house-slot"
+    description: >-
+      With no declared store, the lane store's reserve is named by both chat body builders; a declared store is read
+      before the lane's; a store that does not answer keeps a slot; a lane store with no record says so.
+    source: "manual"
+    binds_ac: ["AC63"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/routing/test_customer_reserved_slots.py -q --no-cov -p no:randomly"
         cwd: "."
