@@ -1998,7 +1998,10 @@ class OnexTui(OnexApp):
             "body": _say("feedback_body", used=used),
         }
         address = f"{page}?{urlencode(form, quote_via=quote)}"
-        if await on_daemon_thread(partial(system_programs.open_page, address)):
+        opened = await on_daemon_thread(partial(system_programs.open_page, address))
+        if not self.is_running:  # it was closed while the browser was opening
+            return
+        if opened:
             self._write(Text(_say("feedback_opened")))
             return
         by_hand = _say("feedback_by_hand", page=page, used=used)

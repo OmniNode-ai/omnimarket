@@ -238,6 +238,10 @@ from omnimarket.handlers.routing.local_byok_route import (
 from omnimarket.handlers.routing.measured_correct_ceiling import (
     refuse_above_measured_correct_ceiling,
 )
+from omnimarket.handlers.routing.repeated_floor import (
+    backend_refs_serving_model,
+    second_model_confirms_floor,
+)
 from omnimarket.handlers.routing.spread_load_snapshot import (
     read_spread_load_snapshot,
 )
@@ -4528,7 +4532,7 @@ class LocalDelegationDispatchPort:
             )
             # An empty answer never reaches the bus gate (its effect refuses an
             # empty body first), so only an answer with content can repeat a floor.
-            repeated_deterministic_floor = (
+            floor_repeated = (
                 bool(floor_rules)
                 and bool((result.content or "").strip())
                 and not is_truncated_by_output_budget(result.finish_reason)
@@ -4542,6 +4546,19 @@ class LocalDelegationDispatchPort:
                 )
             )
             floor_rules_seen.add(floor_rules)
+            # OMN-18831: only a second model failing the same rules ends the
+            # run. One model failing them twice is excluded and the run moves on.
+            failed_model = result.served_model_id or backend.model_id
+            repeated_deterministic_floor = (
+                floor_repeated
+                and second_model_confirms_floor(
+                    failed_model,
+                    (str(earlier.get("model_id")) for earlier in attempts),
+                )
+            )
+            same_model_floor_repeat = (
+                floor_repeated and not repeated_deterministic_floor
+            )
             # OMN-19205: a customer call that was throttled (or whose upstream
             # was down) on its first model and answered on a second one, both
             # on this one backend. The first call is a rejected routing attempt
@@ -4955,6 +4972,7 @@ class LocalDelegationDispatchPort:
             redraft_budget = (
                 tier_max_retries(current_tier)
                 if not ladder_stopped_by_veto
+                and not same_model_floor_repeat
                 and is_free_tier(current_tier)
                 and redrafts < tier_max_retries(current_tier)
                 and redraft_leaves_reserve()
@@ -4987,6 +5005,9 @@ class LocalDelegationDispatchPort:
 
             excluded_backend_refs.add(backend.backend_id)
             quality_rejected_model_ids.add(backend.model_id)
+            if same_model_floor_repeat:
+                quality_rejected_model_ids.add(failed_model)
+                excluded_backend_refs.update(backend_refs_serving_model(failed_model))
 
             # OMN-13640: same posture as the transport branch above — the tier
             # is only abandoned once the routing authority reports no untried
@@ -5183,7 +5204,10 @@ class LocalDelegationDispatchPort:
 
             if next_backend is None:
                 ladder_stop_reason = (
-                    ladder_stop_reasons[-1]
+                    # OMN-18831: no other model is left to try.
+                    "repeated_deterministic_floor"
+                    if same_model_floor_repeat
+                    else ladder_stop_reasons[-1]
                     if ladder_stop_reasons
                     else f"{NO_HIGHER_TIER_REASON_TOKEN}: task_class='{task_type}' "
                     f"current_tier='{current_tier}'"
@@ -5675,12 +5699,15 @@ class LocalDelegationDispatchPort:
                 None,
             )
         tried: set[str] = set(excluded_backend_refs)
+        # OMN-19215: a silent lab server is not taken by order; one read serves the walk.
+        load_state = read_spread_load_snapshot() if current_tier == "local" else None
         while True:
             sibling_ref = sibling_backend_available_in_tier(
                 current_tier,
                 task_type,
                 frozenset(tried) | quota_blocked_backend_refs(quota_state),
                 prompt=_ACTIVE_PROMPT.get(),
+                load_state=load_state,
             )
             if sibling_ref is None:
                 return None
@@ -5865,6 +5892,7 @@ class LocalDelegationDispatchPort:
             spread_key=spread_key,
             prompt=_ACTIVE_PROMPT.get(),
             **byok_kwargs,
+            load_state=(read_spread_load_snapshot() if next_tier == "local" else None),
         )
         if backend_id is None:
             stopped(f"{stop_prefix} selects no backend for the task class")

@@ -1,0 +1,68 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-27909
+title: Client install check before every omninode-onex PyPI upload (unpinned pip and pipx must select the new wheel)
+summary: An effect node checks that unpinned pip and pipx select the candidate wheel, and the client release workflow uploads only on its pass. The full plan fixture set (AC1), the live replays, the pull_request run and the first release run (AC3, AC5, AC6) stay unbound here.
+delivers:
+- AC2
+- AC4
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27909-ac2:
+    - label: AC2
+      criterion_hash: 2899df8a81cc260452ead6df2ec1076fa0481a96f1f80f67f8b04f5ce3388973
+      proposed_by: lane=q-sprint-omn-27909
+    dod-omn27909-ac4:
+    - label: AC4
+      criterion_hash: 4f0ffc1fe030623cd33aced8fb2907383b87a4ef333244c3666b85e8c126ec12
+      proposed_by: lane=q-sprint-omn-27909
+requirements:
+- id: req-omn27909-install-check
+  statement: The client upload is preceded by a check that unpinned installs select the candidate wheel.
+  acceptance:
+  - id: AC2
+    statement: 'AC2: the install check sits in the release job after the pin check and immediately before the only upload step, which runs only on decision=pass, and the order test rejects its fifteen altered workflow copies -- falsifier: uv run pytest tests/ci/test_client_release_order.py -q in omnimarket'
+  - id: AC4
+    statement: 'AC4: the node is registered under the onex.nodes entry points -- falsifier: uv run pytest tests/test_market_node_runtime_dogfood.py -q in omnimarket'
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27909-ac2
+  description: AC2 proven by its named tests.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_client_release_order.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn27909-ac4
+  description: AC4 proven by its named tests.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_market_node_runtime_dogfood.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn27909-deploy-probe
+  description: 'Deploy probe: the release workflow at the checked-out commit gates its upload on the install check''s pass, which the merge base does not.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/.github/workflows/release-omninode-onex.yml?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "steps.install_check.outputs.decision" > /dev/null'
+    cwd: .
+- id: dod-omn27909-integration-proof
+  description: The node's tests and the order test pass on a lab host at the pushed head. A hosted runner cannot reach the lab, so only the local Done gate runs it and it binds no criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27909 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_client_install_resolve_effect tests/ci/test_client_release_order.py -q --no-cov

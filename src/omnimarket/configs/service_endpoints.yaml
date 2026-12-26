@@ -50,6 +50,10 @@ pypi:
   release_json_template: "https://pypi.org/pypi/{distribution}/{version}/json"
   # Where the index keeps the files; onex names it on its /privacy page (OMN-26620 AC234).
   files_url: "https://files.pythonhosted.org"
+  # The Simple index installers resolve from, and the one origin of its files
+  # (the client install check before upload, OMN-27909).
+  simple_index_url: "https://pypi.org/simple/"
+  files_origin_url: "https://files.pythonhosted.org/"
 
 claude:
   # Claude web origin; cloud-session pages live under /code/.
