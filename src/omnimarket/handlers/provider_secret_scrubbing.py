@@ -14,7 +14,7 @@ from typing import Any
 
 #: Shapes of a credential that must never survive into a message, even though a
 #: provider's own error text is not expected to echo one.
-_SECRET_SHAPES: re.Pattern[str] = re.compile(
+_KEY_VALUES: re.Pattern[str] = re.compile(
     r"AIza[0-9A-Za-z_\-]{20,}|sk-[A-Za-z0-9_\-]{16,}|"
     # OMN-26620 Amendment 23, item 10: the other providers' key shapes. Google's
     # newer "AQ." keys, Hopscotch ub_live_, Z.AI's "<32 hex id>.<secret>",
@@ -24,8 +24,11 @@ _SECRET_SHAPES: re.Pattern[str] = re.compile(
     r"(?<![A-Za-z0-9])AQ\.(?=[A-Za-z0-9_.\-]{12,})[A-Za-z0-9_\-]+"
     r"(?:\.[A-Za-z0-9_\-]+)*|ub_live_[A-Za-z0-9_\-]{8,}|"
     r"\b[0-9a-f]{32}\.[A-Za-z0-9]{8,}|fw_[A-Za-z0-9]{12,}|hf_[A-Za-z0-9]{16,}|"
-    r"nvapi-[A-Za-z0-9_\-]{16,}|"
-    r"(?i:bearer)\s+[A-Za-z0-9._\-]{8,}|(?i:(?:api_?key|key)=)[^&\s\"']+"
+    r"nvapi-[A-Za-z0-9_\-]{16,}"
+)
+_SECRET_SHAPES: re.Pattern[str] = re.compile(
+    _KEY_VALUES.pattern
+    + r"|(?i:bearer)\s+[A-Za-z0-9._\-]{8,}|(?i:(?:api_?key|key)=)[^&\s\"']+"
 )
 
 #: OMN-26620 Amendment 23 item 3: a provider's own masked copy of a key ("sk-proj-...WxYz",
@@ -88,6 +91,12 @@ def scrub_secrets(text: str, secrets: tuple[str, ...] = ()) -> str:
             text = _masked_forms_of(secret).sub("[redacted]", text)
     text = _MASKED_SHAPES.sub("[redacted]", text)
     return _SECRET_SHAPES.sub("[redacted]", text)
+
+
+def scrub_key_values(text: str) -> str:
+    """Replace what is shaped like a provider's key, and nothing that only names one:
+    ``api_key=os.environ[...]`` in a person's own text stays (OMN-26620 AC233)."""
+    return _KEY_VALUES.sub("[redacted]", text)
 
 
 #: Bound on the provider text a message carries, so a large HTML error page
