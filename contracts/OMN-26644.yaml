@@ -2,6 +2,10 @@ schema_version: 1.0.0
 ticket_id: OMN-26644
 title: A typed agent message contract carries a verified sender, so a message whose declared sender differs from its authenticated producer is refused by every reader
 summary: The agent message topic node's contract declares one frozen typed message (message id stable across retries, thread, sender bound to a registered principal, recipient, kind, size-limited body, sent_at, schema version, sender proof). Readers verify the sender against the settings store registry and the signature with the sender's registered key, and refuse a mismatch, an unknown sender and a malformed message with a typed reason; the legacy wire shape stays readable until the cutover flag is turned off.
+delivers:
+- AC1
+- AC2
+- AC3
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -141,4 +145,14 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/test_uv_lock_security_floors_omn17427.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26644-projection-reader-refuses-spoof
+  description: The agent message projection, the reader behind the message board, stores a spoofed sender as a refused row with sender_mismatch, and an unknown sender, a missing field and an oversize body as refused rows with their typed reason; the test fails on a projection that stores one as an ok row.
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_projection_agent_message/test_agent_message_projection_sender_proof.py -q --no-cov -n 0 -p no:randomly
     cwd: .

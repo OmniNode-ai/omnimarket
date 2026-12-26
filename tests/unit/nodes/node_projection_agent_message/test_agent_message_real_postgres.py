@@ -20,11 +20,17 @@ from uuid import uuid4
 import asyncpg
 import pytest
 
+from omnimarket.handlers.agent_message.signature import sign_message
+from omnimarket.models.agent_message.model_agent_message import ModelAgentMessage
 from omnimarket.nodes.node_projection_agent_message.writer_agent_message import (
     AgentMessageRowWriter,
 )
 from omnimarket.projection.runner import MessageMeta
 from tests.helpers.isolated_schema_sql import for_isolated_schema
+from tests.unit.nodes.node_agent_message_effect.agent_directory_fakes import (
+    FakeAgentDirectory,
+    make_agent,
+)
 
 TOPIC = "onex.evt.omnimarket.agent-message.v1"
 MIGRATIONS = (
@@ -66,7 +72,9 @@ class _ConnectionDb:
 
 
 @asynccontextmanager
-async def _migrated() -> AsyncIterator[tuple[AgentMessageRowWriter, Any]]:
+async def _migrated(
+    registry: FakeAgentDirectory | None = None,
+) -> AsyncIterator[tuple[AgentMessageRowWriter, Any]]:
     connection = await _connect_or_skip()
     schema = f"omn28236_{uuid4().hex[:12]}"
     try:
@@ -84,7 +92,7 @@ async def _migrated() -> AsyncIterator[tuple[AgentMessageRowWriter, Any]]:
                 (MIGRATIONS / "0002_agent_messages_one_row_per_message.sql").read_text()
             )
         )
-        writer = AgentMessageRowWriter()
+        writer = AgentMessageRowWriter(registry=registry or FakeAgentDirectory())
         writer._db = cast(Any, _ConnectionDb(connection))
         yield writer, connection
     finally:
@@ -132,3 +140,38 @@ async def test_a_resend_and_a_replay_are_one_row_and_other_messages_are_kept() -
         assert [r["source_offset"] for r in stored] == [0, 2, 3, 4, 5]
         board = await connection.fetchval("SELECT COUNT(*) FROM agent_message_board")
         assert board == 5
+
+
+@pytest.mark.integration
+async def test_a_spoofed_sender_is_stored_as_a_refused_row_with_its_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A signed record another registered key vouches for is a refused row the real table accepts."""
+    alice = make_agent("claude-a", "dev-login-a")
+    mallory = make_agent("codex-b", "dev-login-b")
+    directory = FakeAgentDirectory(
+        registered={a.name: a.registered() for a in (alice, mallory)}
+    )
+    message = ModelAgentMessage.model_validate(_wire(message_schema_version=1))
+    spoofed = message.model_copy(
+        update={"sender_proof": sign_message(message, mallory.signing_key())}
+    ).model_dump(mode="json", by_alias=True, exclude_none=True)
+    async with _migrated(directory) as (writer, connection):
+        # The dead-letter publisher is not part of this write path.
+        monkeypatch.setattr(writer, "publish_dlq", _discard)
+        assert await writer.project_event(
+            TOPIC, spoofed, MessageMeta(partition=0, offset=0, fallback_id="r-0")
+        )
+        row = await connection.fetchrow(
+            "SELECT status, refusal_reason, refusal_detail, from_agent FROM agent_messages"
+        )
+        assert (row["status"], row["refusal_reason"], row["from_agent"]) == (
+            "refused",
+            "refused",
+            None,
+        )
+        assert row["refusal_detail"].startswith("sender_mismatch: ")
+
+
+async def _discard(topic: str, value: bytes) -> None:
+    return None

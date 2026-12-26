@@ -14,6 +14,9 @@ from __future__ import annotations
 import os
 from typing import Final, cast
 
+from omnimarket.handlers.agent_message.settings_store_directory import (
+    SettingsStoreAgentDirectory,
+)
 from omnimarket.handlers.bus_binding.node_broker import (
     NodeBrokerResolutionError,
     resolve_dialable_broker,
@@ -23,9 +26,6 @@ from omnimarket.handlers.bus_record_reader_kafka import (
     ProtocolOffsetConsumer,
 )
 from omnimarket.models.bus_binding.model_node_broker import ModelNodeBroker
-from omnimarket.nodes.node_agent_message_effect.adapters.adapter_settings_store_agent_directory import (
-    SettingsStoreAgentDirectory,
-)
 from omnimarket.nodes.node_event_emit_effect.handlers.handler_event_emit_effect import (
     HandlerEventEmitEffect,
 )
