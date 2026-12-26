@@ -1397,6 +1397,12 @@ settable_settings:
     key: hosts.{name}.cap
     path: hosts/[name={name}]/cap
     document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  # OMN-19513: the machine names a lab host's hook events carry, the whole list of one host's row. The quiet-host alarm
+  # attributes an event to the row that declares its name, so a host reached by address alone is named here.
+  - overlay_id: lab_hosts
+    key: hosts.{name}.hostnames
+    path: hosts/[name={name}]/hostnames
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
   # OMN-28320: the repository copies a lab host holds, the whole list of one host's row. An entry names repo, ref and path; one
   # with a missing or unknown field is refused with nothing written. The list is replaced as a whole.
   - overlay_id: lab_hosts
