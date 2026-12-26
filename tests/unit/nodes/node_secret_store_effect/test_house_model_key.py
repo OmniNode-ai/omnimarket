@@ -264,6 +264,10 @@ def _exec_capture(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
     import os
 
     seen: dict[str, list[str]] = {}
+    # --exec-names writes the resolved key into os.environ. delenv of an unset name
+    # records nothing to undo, so set it first: teardown then removes what the CLI wrote.
+    monkeypatch.setenv(_NAME, "")
+    monkeypatch.delenv(_NAME)
 
     def fake_execvp(file: str, args: list[str]) -> None:
         seen["args"] = list(args)
@@ -293,6 +297,19 @@ def test_exec_mode_hands_the_command_the_resolved_key_and_prints_no_value(
     assert seen["args"] == ["agent", "-m", "deploy_agent"]
     assert seen[_NAME] == [PLANTED]
     assert PLANTED not in out.out + out.err
+
+
+def test_exec_mode_leaves_no_resolved_key_in_the_environment(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import os
+
+    before = os.environ.get(_NAME)
+    with pytest.MonkeyPatch.context() as patch:
+        test_exec_mode_hands_the_command_the_resolved_key_and_prints_no_value(
+            tmp_path, patch, capsys
+        )
+    assert os.environ.get(_NAME) == before
 
 
 def test_exec_mode_keeps_a_value_the_environment_already_sets(
