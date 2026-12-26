@@ -1104,6 +1104,10 @@ def _every_single_module_change() -> list[list[str]]:
     ]
 
 
+# One cold import-graph build over the whole checkout plus one selection per adjacency module:
+# more work than the suite's 300 s per-test limit holds on a shared runner, where the timeout
+# kills the worker and the split reads it as a crash.
+@pytest.mark.timeout(900)
 def test_split_count_by_duration_no_narrowed_shard_past_target() -> None:
     target = load_policy().target_shard_seconds
     narrowed = 0
