@@ -1308,22 +1308,7 @@ def _response_from_result(
     # names timeout, whatever its earlier rungs record. The budget stopped the
     # ladder with a rung in flight, so the gate did not decide it; any earlier
     # gate refusals stay on their own rungs in ``attempts``.
-    pre_dispatch_refusal = (
-        status_value == "failed"
-        and result.get("attempts_count") == 0
-        and not attempts
-        and result.get("operational_outcome") == "boundary_failure"
-    )
-    if pre_dispatch_refusal:
-        # The inner canonical terminal reports an ingress boundary failure,
-        # before a provider or quality gate ran. The consumer-facing wire uses
-        # REFUSED_BEFORE_DISPATCH for that same zero-attempt fact; classifying
-        # its error prose as PROVIDER_ERROR makes the outer terminal invalid.
-        terminal_failure_cause = (
-            EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
-        )
-        quality_failures = []
-    elif (
+    if (
         status_value == "timeout"
         and explicit_terminal_failure_cause
         is EnumDelegationTerminalFailureCause.TIMEOUT
@@ -1336,24 +1321,48 @@ def _response_from_result(
         terminal_failure_cause = (
             explicit_terminal_failure_cause or terminal_failure_cause
         )
+    # OMN-18925 AC18: a port that states no attempt made no provider call. The
+    # response model admits a zero count only for a refusal before dispatch or a
+    # run with no reachable rung, so every other zero-attempt result is the
+    # former; a cause the port reported stays readable in the message.
+    zero_attempt = (
+        status_value != "completed"
+        and not attempts
+        and result.get("attempts_count") == 0
+    )
+    # OMN-23165: a run that made no provider call because no rung could be
+    # called is handed back to its caller. The port states that fact on
+    # ``terminal_failure_reason``; a zero-attempt refusal at the ingress
+    # boundary stays ``refused_before_dispatch``.
+    zero_attempt_no_rung_reachable = (
+        zero_attempt
+        and status_value == "failed"
+        and result.get("operational_outcome") != "boundary_failure"
+        and result.get("terminal_failure_reason")
+        == EnumDelegationEndOfLadderReason.NO_RUNG_REACHABLE.value
+        and terminal_failure_cause not in _NOT_AN_EXHAUSTED_LADDER
+    )
+    pre_dispatch_refusal = zero_attempt and not zero_attempt_no_rung_reachable
+    refusal_reason: str | None = None
+    if pre_dispatch_refusal:
+        if explicit_terminal_failure_cause not in (
+            None,
+            EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH,
+        ):
+            error_message = (
+                f"{error_message} (reported cause: "
+                f"{explicit_terminal_failure_cause.value}; no attempt was made)"
+            )
+        terminal_failure_cause = (
+            EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
+        )
+        refusal_reason = str(result.get("terminal_failure_reason") or "") or None
+        quality_failures = []
     # OMN-21264, decision D3: every model the developer chose was tried and none
     # was accepted, so the run goes back to its caller. Each attempt's own
     # cause stays on its attempt record; the run's cause names the hand-back,
     # and the message tells the caller plainly that the session does the task.
     #
-    # OMN-23165: a run that made no provider call because no rung could be
-    # called ends the same way. The port states that fact on
-    # ``terminal_failure_reason``; a zero-attempt refusal at the ingress
-    # boundary (``pre_dispatch_refusal``) stays ``refused_before_dispatch``.
-    zero_attempt_no_rung_reachable = (
-        status_value == "failed"
-        and not attempts
-        and not pre_dispatch_refusal
-        and result.get("attempts_count") == 0
-        and result.get("terminal_failure_reason")
-        == EnumDelegationEndOfLadderReason.NO_RUNG_REACHABLE.value
-        and terminal_failure_cause not in _NOT_AN_EXHAUSTED_LADDER
-    )
     returned_to_caller = zero_attempt_no_rung_reachable or (
         status_value == "failed"
         and bool(attempts)
@@ -1536,11 +1545,13 @@ def _response_from_result(
         quality_score=None
         if pre_dispatch_refusal
         else _as_float(result.get("quality_score")),
-        required_quality_bar=_as_optional_float(result.get("required_quality_bar")),
-        score_vs_required_bar=score_vs_required_bar,
+        required_quality_bar=None
+        if pre_dispatch_refusal
+        else _as_optional_float(result.get("required_quality_bar")),
+        score_vs_required_bar=None if pre_dispatch_refusal else score_vs_required_bar,
         failed_acceptance_criteria=failed_acceptance_criteria,
         terminal_failure_cause=terminal_failure_cause,
-        terminal_failure_reason=returned_reason,
+        terminal_failure_reason=returned_reason or refusal_reason,
         response_contract_evidence=result.get("response_contract_evidence"),
         budget_evidence=budget_evidence,
         budget_source=budget_source,
