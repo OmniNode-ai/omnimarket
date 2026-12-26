@@ -963,12 +963,6 @@ db_io:
       migration: src/omnimarket/nodes/node_evidence_dashboard_reducer/migrations/0001_create_evidence_dashboard_projection_tables.sql
       access: read_write
       role: evidence_readiness_aggregate_projection_table
-    - name: llm_delegation_daily_projection
-      database_ref: application
-      schema: omninode_internal
-      migration: src/omnimarket/nodes/node_llm_delegation_projection/migrations/0001_create_llm_delegation_daily_projection.sql
-      access: read_write
-      role: llm_delegation_daily_projection_table
     - name: nightly_loop_decisions
       database_ref: application
       schema: omninode_internal

@@ -29526,21 +29526,6 @@ entries:
   - path: tests/unit/nodes/node_llm_delegation_call_effect/test_transport_verbatim_url.py
     family: M
     content_sha1: 939f091ac55409496c995837739addd37b30cbcb
-  - path: tests/unit/nodes/node_llm_delegation_projection/test_handler_llm_delegation_projection.py
-    family: M
-    content_sha1: 4ae47d48041c7519145afa56be68bcfaf7de5e02
-  - path: tests/unit/nodes/node_llm_delegation_projection/test_handler_llm_delegation_projection.py
-    family: M
-    content_sha1: 81144b324fa721d511ecd8740fe8af57a5fd77dc
-  - path: tests/unit/nodes/node_llm_delegation_projection/test_handler_llm_delegation_projection.py
-    family: M
-    content_sha1: ba9e4cceb27b92f09f293638afccff25758a8306
-  - path: tests/unit/nodes/node_llm_delegation_projection/test_handler_llm_delegation_projection.py
-    family: M
-    content_sha1: dcc98bcd81ded92db0fc985166806f5fbe3c24d7
-  - path: tests/unit/nodes/node_llm_delegation_projection/test_handler_llm_delegation_projection.py
-    family: M
-    content_sha1: ea84a18654636eeac45aa404746a745539dd13bf
   - path: tests/unit/nodes/node_model_router/test_declared_output_parity_omn18159.py
     family: M
     content_sha1: a5e23375aa8fbf084b766d64616e607a43bc81ee

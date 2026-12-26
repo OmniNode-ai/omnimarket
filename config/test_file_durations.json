@@ -6668,8 +6668,6 @@
   "tests/unit/nodes/node_llm_delegation_call_effect/test_probe_health_retry_omn14063.py": 0.03,
   "tests/unit/nodes/node_llm_delegation_call_effect/test_secret_file_refusal.py": 7.42,
   "tests/unit/nodes/node_llm_delegation_call_effect/test_transport_verbatim_url.py": 0.1,
-  "tests/unit/nodes/node_llm_delegation_projection/test_handler_llm_delegation_projection.py": 0.07,
-  "tests/unit/nodes/node_llm_delegation_projection/test_handler_llm_delegation_projection_branches.py": 0.15,
   "tests/unit/nodes/node_llm_delegation_routing_compute/test_contract.py": 0.03,
   "tests/unit/nodes/node_llm_delegation_routing_compute/test_defb_flip_omn14834.py": 0.12,
   "tests/unit/nodes/node_llm_delegation_routing_compute/test_handler_delegation_routing.py": 0.15,
