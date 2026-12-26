@@ -50,6 +50,7 @@ __all__ = [
     "LOCAL_TIER_NAME",
     "SERVER_UNREADABLE",
     "WRAPPER_MARGIN_TOKENS",
+    "NoOutputRoomError",
     "ProtocolServedBackend",
     "clamp_max_tokens",
     "input_bound_members",
@@ -90,6 +91,10 @@ def _letter_run_tokens(run: str) -> float:
     if len(_CASE_SWITCH.findall(run)) >= 2:
         return float(len(run))
     return len(run) * _LETTER_TOKENS
+
+
+class NoOutputRoomError(ValueError):
+    """The server's window holds the prompt and not one token of an answer."""
 
 
 def input_token_upper_bound(text: str) -> int:
@@ -153,7 +158,7 @@ def clamp_max_tokens(
     server when the upper bound does not already leave room for ``max_tokens``.
     A tier other than the local one, and a server that states no window, keep
     ``max_tokens``. A prompt that leaves no room for one output token is refused
-    with ``ValueError`` rather than sent with ``max_tokens`` 1.
+    with :class:`NoOutputRoomError` rather than sent with ``max_tokens`` 1.
     """
     if tier_name != LOCAL_TIER_NAME:
         return max_tokens
@@ -167,7 +172,7 @@ def clamp_max_tokens(
         if counted is not None:
             room = window - WRAPPER_MARGIN_TOKENS - counted
     if room < 1:
-        raise ValueError(
+        raise NoOutputRoomError(
             f"prompt leaves no output room on {backend_ref}: "
             f"window {window}, margin {WRAPPER_MARGIN_TOKENS}, room {room}"
         )
