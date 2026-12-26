@@ -7895,6 +7895,7 @@ class _LocalShrinkPorts:
                 "rubric_verdict": verdict.model_dump(mode="json"),
             }
         )
+        _record_endpoint_source(attempt, backend)
         return ModelShrinkUnitOutcome(
             answer=result.content or "", passed=passed, attempt=attempt
         )

@@ -18,7 +18,7 @@ from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
@@ -42,6 +42,9 @@ from omnimarket.handlers.routing.local_endpoint_bindings import (
 )
 from omnimarket.models.delegation.wire.model_delegate_skill_response import (
     ModelDelegateSkillAttemptRecord,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
+    port_local_delegation_dispatch as dispatch_port,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegation_dispatch import (
     LocalDelegationDispatchPort,
@@ -387,3 +390,47 @@ def test_the_receipt_of_a_successful_rung_names_the_endpoint_source(
         }
     )
     assert f"endpoint_source={expected}" in record.acceptance_detail
+
+
+def test_a_successful_split_unit_rung_names_the_endpoint_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, declared_rung: _Rung
+) -> None:
+    """A split unit is a rung of its own and its receipt names the source too."""
+    _declare_local_endpoint(tmp_path, monkeypatch, declared_rung.url)
+    backend = _resolve()
+    outcome = MagicMock()
+    outcome.recorded_backend.return_value = backend
+    outcome.result.actual_cost_usd = 0
+    outcome.result.latency_ms = 5
+    outcome.result.content = "answer"
+    ports = object.__new__(dispatch_port._LocalShrinkPorts)
+    ports.__dict__.update(
+        _run_attempt=AsyncMock(return_value=outcome),
+        _is_accepted=lambda *_: True,
+        _caps=MagicMock(),
+        _task_type="document",
+        _correlation_id=uuid4(),
+        _max_tokens=256,
+        _temperature=None,
+        _quality_contract_mode="extend_task_class",
+        _acceptance_criteria=(),
+        _system_prompt=None,
+        _response_format=None,
+    )
+    unit = MagicMock()
+    unit.size_band.value = "S"
+
+    with (
+        patch.object(dispatch_port, "unit_slice_text", return_value="text"),
+        patch.object(dispatch_port, "record_attempt_rubric_verdict") as verdict,
+        patch.object(dispatch_port, "apply_measured_rubric") as gate,
+    ):
+        verdict.return_value.model_dump.return_value = {}
+        gate.return_value.quality_score = 1.0
+        gate.return_value.failure_reasons = ()
+        unit_outcome = asyncio.run(ports._run(backend, unit))
+
+    assert unit_outcome.passed is True
+    assert unit_outcome.attempt["acceptance_detail"] == (
+        "endpoint_source=local_endpoints"
+    )
